@@ -49,6 +49,22 @@ fn seed_read_only(home: &Path, alias: &str) {
     save_v2(home, &v2).unwrap();
 }
 
+/// Settings shows no pacing control, as no start reads the value: a stored one loads and stays through another change.
+#[test]
+fn stored_pacing_loads_and_another_policy_change_keeps_it() {
+    let h = TempHome::new("pol-pace");
+    let raw = serde_json::json!({ "version": 2, "this_machine": { "pacing": "off" } });
+    fs::write(path_v2(h.path()), raw.to_string()).unwrap();
+    let mut v2 = load_v2(h.path()).unwrap();
+    assert_eq!(v2.this_machine.pacing, Pacing::Off);
+    let patch: PolicyPatch =
+        serde_json::from_value(serde_json::json!({ "max_workers": 3 })).unwrap();
+    apply_policy_patch(&mut v2.this_machine, &mut v2.fleet, &patch).unwrap();
+    save_v2(h.path(), &v2).unwrap();
+    let back = load_v2(h.path()).unwrap().this_machine;
+    assert_eq!((back.pacing, back.max_workers), (Pacing::Off, Some(3)));
+}
+
 #[test]
 fn v2_keeps_unknown_fields() {
     let h = TempHome::new("pol-unk");

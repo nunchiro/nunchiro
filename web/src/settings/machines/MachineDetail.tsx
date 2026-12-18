@@ -16,7 +16,7 @@ import { imeKey } from '../../keys';
 
 /** The core's worker cap range (`meta::validate_max_workers`). */
 const CAP_MAX = 64;
-export type PolicyPatch = { display_name?: string | null; max_workers?: number | null; heavy_jobs?: number | null; placement?: Placement; pacing?: 'automatic' | 'off'; disk_low_gb?: number | null; role_note?: string | null; labels_add?: string[]; labels_remove?: string[] };
+export type PolicyPatch = { display_name?: string | null; max_workers?: number | null; heavy_jobs?: number | null; placement?: Placement; disk_low_gb?: number | null; role_note?: string | null; labels_add?: string[]; labels_remove?: string[] };
 export type DetailActs = {
   set: (m: FleetMachine, patch: PolicyPatch) => Promise<boolean>;
   rename?: (m: FleetMachine, displayName: string | null) => Promise<{ ok: boolean; error?: string }>;
@@ -399,13 +399,6 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
             <NumberStep id={`hj-${m.id}`} label={t('machineUi.heavy')} value={m.policy?.heavy_jobs} placeholder={t('machineUi.automaticNow', { n: heavyAuto })} min={1} max={64} busy={busy} lower={t('machineUi.lowerHeavy')} raise={t('machineUi.raiseHeavy')} onSave={(v) => void acts.set(m, { heavy_jobs: v })} />
           </div>
           <p className="mach-help">{t('machineUi.heavyHelp')}</p>
-          <div className="mach-frow">
-            <span>{t('machineUi.pacing')}</span>
-            <div className="mach-seg" role="radiogroup" aria-label={t('machineUi.pacing')}>
-              {(['automatic', 'off'] as const).map((p) => <button key={p} type="button" role="radio" aria-checked={(m.policy?.pacing ?? 'automatic') === p} disabled={busy} onClick={() => void acts.set(m, { pacing: p })}>{t(p === 'off' ? 'machineUi.off' : 'machineUi.automatic')}</button>)}
-            </div>
-          </div>
-          <p className="mach-help">{t('machineUi.pacingHelp')}</p>
           <div className="mach-frow">
             <label htmlFor={`dm-${m.id}`}>{t('machineUi.diskMark')}</label>
             <NumberStep id={`dm-${m.id}`} label={t('machineUi.diskMark')} value={m.policy?.disk_low_gb} placeholder={t('machineUi.diskMarkAuto')} min={1} max={10000} busy={busy} lower={t('machineUi.lowerDisk')} raise={t('machineUi.raiseDisk')} onSave={(v) => void acts.set(m, { disk_low_gb: v })} />

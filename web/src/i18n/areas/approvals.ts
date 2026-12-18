@@ -1,5 +1,5 @@
 // SET-PARITY-01: Settings > Permissions & Approvals (features/approvals.tsx), Pause everything (chrome/pauseAll.ts) and
-// the two S5 rows on Git & worktrees (settings/git/MergeQueueRows.tsx). The seven translations are a first pass.
+// the two S5 values the PR queue reads out (pr/PrQueueView.tsx). The seven translations are a first pass.
 declare module '../index' {
   interface AreaKeys {
     'settings.page.approvals': true;
@@ -31,11 +31,8 @@ declare module '../index' {
     'approvals.reachOff.turnOn': true;
     'field.allowFullAccess': true;
     'field.pauseEverything': true;
-    'git.s5.section': true;
     'git.s5.guard': true;
-    'git.s5.guardDesc': true;
     'git.s5.stale': true;
-    'git.s5.staleDesc': true;
     'git.s5.days': true;
   }
 }
@@ -70,11 +67,8 @@ export const en = {
   'approvals.reachOff.turnOn': 'Turn reach on',
   'field.allowFullAccess': 'Allow Full access',
   'field.pauseEverything': 'Pause everything',
-  'git.s5.section': 'Merge queue and stale worktrees',
   'git.s5.guard': 'Auto-enqueue guard',
-  'git.s5.guardDesc': 'Add a pull request to the merge queue only with approval and all checks green. Nunchiro does not add pull requests to a merge queue by itself yet, so this has no effect today.',
   'git.s5.stale': 'Keep stale worktrees',
-  'git.s5.staleDesc': 'How long a stale worktree is kept. Nunchiro does not remove stale worktrees by itself yet, so this has no effect today.',
   'git.s5.days': '{n}d',
 };
 export const ko = {
@@ -107,11 +101,8 @@ export const ko = {
   'approvals.reachOff.turnOn': '제한 켜기',
   'field.allowFullAccess': '전체 접근 허용',
   'field.pauseEverything': '모두 일시 중지',
-  'git.s5.section': '병합 대기열과 멈춘 워크트리',
   'git.s5.guard': '자동 대기열 추가 보호',
-  'git.s5.guardDesc': '승인이 있고 모든 검사가 통과한 풀 리퀘스트만 병합 대기열에 넣습니다. Nunchiro는 아직 풀 리퀘스트를 스스로 대기열에 넣지 않으므로 지금은 효과가 없습니다.',
   'git.s5.stale': '멈춘 워크트리 보관',
-  'git.s5.staleDesc': '멈춘 워크트리를 보관하는 기간입니다. Nunchiro는 아직 멈춘 워크트리를 스스로 지우지 않으므로 지금은 효과가 없습니다.',
   'git.s5.days': '{n}일',
 };
 export const ja = {
@@ -144,11 +135,8 @@ export const ja = {
   'approvals.reachOff.turnOn': 'リーチ制限をオン',
   'field.allowFullAccess': 'フルアクセスを許可',
   'field.pauseEverything': 'すべて一時停止',
-  'git.s5.section': 'マージキューと古いワークツリー',
   'git.s5.guard': '自動キュー追加ガード',
-  'git.s5.guardDesc': '承認があり、すべてのチェックが成功したプルリクエストだけをマージキューに追加します。Nunchiro はまだ自分でプルリクエストをキューに追加しないため、現在は効果がありません。',
   'git.s5.stale': '古いワークツリーの保持',
-  'git.s5.staleDesc': '古いワークツリーを保持する期間です。Nunchiro はまだ古いワークツリーを自分で削除しないため、現在は効果がありません。',
   'git.s5.days': '{n}日',
 };
 export const zhHans = {
@@ -181,11 +169,8 @@ export const zhHans = {
   'approvals.reachOff.turnOn': '开启触达限制',
   'field.allowFullAccess': '允许完全访问',
   'field.pauseEverything': '全部暂停',
-  'git.s5.section': '合并队列与陈旧工作树',
   'git.s5.guard': '自动入队保护',
-  'git.s5.guardDesc': '只有获得批准且所有检查通过的拉取请求才加入合并队列。Nunchiro 目前不会自行把拉取请求加入合并队列，因此现在没有效果。',
   'git.s5.stale': '保留陈旧工作树',
-  'git.s5.staleDesc': '陈旧工作树的保留时间。Nunchiro 目前不会自行删除陈旧工作树，因此现在没有效果。',
   'git.s5.days': '{n} 天',
 };
 export const zhHant = {
@@ -218,11 +203,8 @@ export const zhHant = {
   'approvals.reachOff.turnOn': '開啟觸達限制',
   'field.allowFullAccess': '允許完整存取',
   'field.pauseEverything': '全部暫停',
-  'git.s5.section': '合併佇列與過舊的工作樹',
   'git.s5.guard': '自動排入佇列防護',
-  'git.s5.guardDesc': '只有獲得核准且所有檢查通過的提取要求才排入合併佇列。Nunchiro 目前不會自行把提取要求排入合併佇列，因此現在沒有作用。',
   'git.s5.stale': '保留過舊的工作樹',
-  'git.s5.staleDesc': '過舊工作樹的保留時間。Nunchiro 目前不會自行移除過舊的工作樹，因此現在沒有作用。',
   'git.s5.days': '{n} 天',
 };
 export const es = {
@@ -255,11 +237,8 @@ export const es = {
   'approvals.reachOff.turnOn': 'Activar alcance',
   'field.allowFullAccess': 'Permitir acceso total',
   'field.pauseEverything': 'Pausar todo',
-  'git.s5.section': 'Cola de fusión y árboles de trabajo antiguos',
   'git.s5.guard': 'Protección de entrada automática en la cola',
-  'git.s5.guardDesc': 'Añadir una solicitud de cambios a la cola de fusión solo con aprobación y todas las comprobaciones correctas. Nunchiro aún no añade solicitudes a la cola por sí mismo, así que hoy no tiene efecto.',
   'git.s5.stale': 'Conservar árboles de trabajo antiguos',
-  'git.s5.staleDesc': 'Cuánto tiempo se conserva un árbol de trabajo antiguo. Nunchiro aún no elimina árboles de trabajo antiguos por sí mismo, así que hoy no tiene efecto.',
   'git.s5.days': '{n} d',
 };
 export const fr = {
@@ -292,11 +271,8 @@ export const fr = {
   'approvals.reachOff.turnOn': 'Activer la portée',
   'field.allowFullAccess': 'Autoriser l’accès complet',
   'field.pauseEverything': 'Tout mettre en pause',
-  'git.s5.section': 'File de fusion et anciens arbres de travail',
   'git.s5.guard': 'Garde de mise en file automatique',
-  'git.s5.guardDesc': 'N’ajouter une pull request à la file de fusion qu’avec une approbation et toutes les vérifications au vert. Nunchiro n’ajoute pas encore de pull requests à la file de lui-même : ce réglage est sans effet aujourd’hui.',
   'git.s5.stale': 'Garder les anciens arbres de travail',
-  'git.s5.staleDesc': 'Durée de conservation d’un ancien arbre de travail. Nunchiro ne supprime pas encore les anciens arbres de travail de lui-même : ce réglage est sans effet aujourd’hui.',
   'git.s5.days': '{n} j',
 };
 export const pt = {
@@ -329,10 +305,7 @@ export const pt = {
   'approvals.reachOff.turnOn': 'Ativar alcance',
   'field.allowFullAccess': 'Permitir acesso total',
   'field.pauseEverything': 'Pausar tudo',
-  'git.s5.section': 'Fila de mesclagem e árvores de trabalho paradas',
   'git.s5.guard': 'Proteção de entrada automática na fila',
-  'git.s5.guardDesc': 'Adicionar um pull request à fila de mesclagem só com aprovação e todas as verificações verdes. O Nunchiro ainda não adiciona pull requests à fila sozinho, então hoje não há efeito.',
   'git.s5.stale': 'Manter árvores de trabalho paradas',
-  'git.s5.staleDesc': 'Por quanto tempo uma árvore de trabalho parada é mantida. O Nunchiro ainda não remove árvores de trabalho paradas sozinho, então hoje não há efeito.',
   'git.s5.days': '{n} d',
 };

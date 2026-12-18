@@ -1379,6 +1379,12 @@
         {
           "additionalProperties": false,
           "properties": {
+            "bundle_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "lease_id": {
               "type": [
                 "string",
@@ -1388,6 +1394,12 @@
             "op": {
               "const": "hands_lease_revoke",
               "type": "string"
+            },
+            "session_id": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

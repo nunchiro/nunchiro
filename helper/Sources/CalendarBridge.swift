@@ -108,6 +108,8 @@ enum CalendarBridge {
         } else {
             event.calendar = store.defaultCalendarForNewEvents
         }
+        // The owner can have stopped the helper while this job waited for access or read the store.
+        try ActGate.shared.refuseIfEnding("calendar_create")
         try store.save(event, span: .thisEvent, commit: true)
         return ["event": serializeEvent(event)]
     }
@@ -147,6 +149,8 @@ enum CalendarBridge {
         }
         event.startDate = start
         event.endDate = end
+        // The owner can have stopped the helper while this job waited for access or read the store.
+        try ActGate.shared.refuseIfEnding("calendar_move")
         try store.save(event, span: .thisEvent, commit: true)
         return ["event": serializeEvent(event)]
     }

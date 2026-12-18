@@ -599,8 +599,14 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReq::LeaseList,
         HandsReq::LeaseRevoke {
             lease_id: Some("hlease-1".into()),
+            session_id: None,
+            bundle_id: None,
         },
-        HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseRevoke {
+            lease_id: None,
+            session_id: None,
+            bundle_id: None,
+        },
         HandsReq::LeaseDone {
             bundle_id: "com.apple.TextEdit".into(),
         },
@@ -1295,7 +1301,14 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
             },
         ),
         ("LeaseList", HandsReq::LeaseList),
-        ("LeaseRevoke", HandsReq::LeaseRevoke { lease_id: None }),
+        (
+            "LeaseRevoke",
+            HandsReq::LeaseRevoke {
+                lease_id: None,
+                session_id: None,
+                bundle_id: None,
+            },
+        ),
         (
             "LeaseDone",
             HandsReq::LeaseDone {
@@ -1632,7 +1645,11 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             bundle_id: "com.apple.TextEdit".into(),
         },
         HandsReq::AppAllowlist,
-        HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseRevoke {
+            lease_id: None,
+            session_id: None,
+            bundle_id: None,
+        },
         HandsReq::StepAllow {
             card_id: "card-1".into(),
             remember: false,

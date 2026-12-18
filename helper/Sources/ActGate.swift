@@ -84,6 +84,19 @@ final class ActGate: @unchecked Sendable {
         }
     }
 
+    /// The helper is on its way out after Pause, Esc or the kill-switch.
+    var isEnding: Bool {
+        lock.withLock { ending } || AXEngine.shared.isKilled
+    }
+
+    /// The same last look for a write that is no AX write (Calendar, Reminders, Shortcuts): none starts once the helper
+    /// ends. Called right before the write itself.
+    func refuseIfEnding(_ op: String) throws {
+        if isEnding {
+            throw HelperError.message("hands_handoff: \(op): the owner stopped Nunchiro Hands before this write; nothing ran")
+        }
+    }
+
     func isStopped(_ job: Job) -> Bool {
         lock.withLock {
             ending || job.serial <= stoppedThrough || paused.contains(job.callerKey) || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
@@ -294,6 +307,12 @@ final class ActGate: @unchecked Sendable {
         try check(after == 0, "no write runs after Pause")
         appDone.signal()
         writeBack.wait()
+
+        // calendar_and_reminder_writes_stop_with_pause: they pass the same gate as every AX write.
+        try check((try? gate.refuseIfEnding("calendar_create")) != nil, "a write before Pause runs")
+        var refused = false
+        do { try ending.refuseIfEnding("reminder_add") } catch { refused = true }
+        try check(refused, "a Calendar or Reminders write after Pause must not run")
 
         // badge: "run" only on the job that acts
         try check(held.badge, "the acting job shows the cursor")

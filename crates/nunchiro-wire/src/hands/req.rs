@@ -161,8 +161,13 @@ pub enum HandsReq {
     },
     /// List active non-expired Hands leases (owner sees all; agent session sees own leases only).
     LeaseList,
-    /// Owner-only: immediately revoke one Hands lease by id, or all active leases when `None`.
-    LeaseRevoke { lease_id: Option<String> },
+    /// Owner-only: immediately revoke one Hands lease by id, or all active leases when `None`. A row also names the chat
+    /// and app it showed, so a revoke still finds a lease that replaced it; a row that resolves to nothing is an error.
+    LeaseRevoke {
+        lease_id: Option<String>,
+        session_id: Option<String>,
+        bundle_id: Option<String>,
+    },
     /// Agent session: give its own lease for one app back. Stops nothing else.
     LeaseDone { bundle_id: String },
     /// Owner-window-only: Yes on a Lease card, with the owner's choice whether the session may read window text.

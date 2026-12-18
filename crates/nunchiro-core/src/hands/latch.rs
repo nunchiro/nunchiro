@@ -103,14 +103,35 @@ pub(crate) fn marker_waits(home: &Path) -> bool {
     )
 }
 
-/// The scopes in force now. An unreadable file or a waiting helper marker is `All`.
+/// The scopes in force now. An unreadable file or a waiting helper marker is `All`, and so is a stop that is not on
+/// disk yet: a restart would lose it, so nothing runs until a save of it works (tried here) or the owner resumes.
 pub fn scopes(home: &Path) -> Vec<LatchScope> {
-    let held = unsaved();
+    let mut held = unsaved();
     if marker_waits(home) {
         return vec![LatchScope::All];
     }
-    let mut now = read(home).unwrap_or_else(|| vec![LatchScope::All]);
-    now.extend(held.get(&key(home)).cloned().unwrap_or_default());
+    let now = read(home).unwrap_or_else(|| vec![LatchScope::All]);
+    let Some(waiting) = held.get(&key(home)).filter(|w| !w.is_empty()) else {
+        return now;
+    };
+    let next = merged(now, waiting);
+    if write(home, &next).is_err() {
+        return vec![LatchScope::All];
+    }
+    held.remove(&key(home));
+    next
+}
+
+/// `now` with `add`, each once; past `SCOPES_MAX`, or with `All`, it is `All` alone.
+fn merged(mut now: Vec<LatchScope>, add: &[LatchScope]) -> Vec<LatchScope> {
+    for scope in add {
+        if !now.contains(scope) {
+            now.push(scope.clone());
+        }
+    }
+    if now.contains(&LatchScope::All) || now.len() > SCOPES_MAX {
+        return vec![LatchScope::All];
+    }
     now
 }
 
@@ -138,21 +159,30 @@ pub fn covers(home: &Path, session_id: &str, bundle_id: &str) -> bool {
     scopes(home).iter().any(|s| s.covers(session_id, bundle_id))
 }
 
-/// Adds stops and saves them. A save that fails keeps them in memory, so the Stop holds either way.
-pub fn set(home: &Path, add: &[LatchScope]) {
+/// Adds stops and saves them, with any that an earlier save did not get to disk. A save that fails keeps them in
+/// memory, so the Stop holds either way, and everything stays stopped until a save works (`scopes`). `Err`: not saved,
+/// which the owner must hear.
+pub fn set(home: &Path, add: &[LatchScope]) -> Result<(), String> {
     let mut held = unsaved();
-    let mut next = read(home).unwrap_or_else(|| vec![LatchScope::All]);
-    for scope in add {
-        if !next.contains(scope) {
-            next.push(scope.clone());
+    let now = read(home).unwrap_or_else(|| vec![LatchScope::All]);
+    let waiting = held.get(&key(home)).cloned().unwrap_or_default();
+    let next = merged(merged(now, &waiting), add);
+    match write(home, &next) {
+        Ok(()) => {
+            held.remove(&key(home));
+            Ok(())
         }
-    }
-    if next.contains(&LatchScope::All) || next.len() > SCOPES_MAX {
-        next = vec![LatchScope::All];
-    }
-    if let Err(e) = write(home, &next) {
-        eprintln!("hands stop: not saved, held in memory until this core ends: {e}");
-        held.entry(key(home)).or_default().extend_from_slice(add);
+        Err(e) => {
+            let mine = held.entry(key(home)).or_default();
+            for scope in add {
+                if !mine.contains(scope) {
+                    mine.push(scope.clone());
+                }
+            }
+            Err(format!(
+                "the stop holds now, but it was not saved ({e}), so Hands stays stopped for every chat until it is saved or you resume"
+            ))
+        }
     }
 }
 
@@ -180,7 +210,9 @@ pub fn take_marker(home: &Path) -> bool {
     if !marker_waits(home) {
         return false;
     }
-    set(home, &[LatchScope::All]);
+    if let Err(e) = set(home, &[LatchScope::All]) {
+        eprintln!("hands stop: {e}");
+    }
     if read(home).is_some_and(|s| s.contains(&LatchScope::All))
         && let Err(e) = remove_marker(home)
     {

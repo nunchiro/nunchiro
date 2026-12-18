@@ -155,6 +155,8 @@ pub enum StartRefused {
     Busy(String),
     Revoked,
     NotReady,
+    /// The run nobody watches is over: its budget or the time of one of its apps.
+    RunOver,
 }
 
 impl StartRefused {
@@ -167,6 +169,7 @@ impl StartRefused {
             Self::NotReady => HandsRefusalCode::AppDenied.format(
                 "hands kill-switch is not ready; leases and mutating verbs are refused fail-closed",
             ),
+            Self::RunOver => run_over(),
         }
     }
 }
@@ -239,6 +242,9 @@ struct LeaseState {
     holds: Vec<HoldRecord>,
     /// The run, the breaker and the log of each session that used Hands.
     seats: HashMap<String, runs::Seat>,
+    /// The same home's broker. Every revoke, stop and restart raises its fence under this lock, so a read or act that
+    /// passed its lease check before is refused when the helper would take it (lock order: leases, then broker).
+    broker: Arc<super::broker::Broker>,
 }
 
 /// Per-home in-memory manager for active Hands per-app leases.
@@ -255,7 +261,17 @@ pub fn for_home(home: &Path) -> Arc<LeaseManager> {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    all.entry(key).or_default().clone()
+    let broker = || super::broker::for_home(&key);
+    let made = || {
+        let state = LeaseState {
+            broker: broker(),
+            ..LeaseState::default()
+        };
+        Arc::new(LeaseManager {
+            state: Mutex::new(state),
+        })
+    };
+    all.entry(key.clone()).or_insert_with(made).clone()
 }
 
 fn record_expired_bundle(expired_bundles: &mut Vec<String>, bundle_id: &str) {
@@ -318,6 +334,7 @@ fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
         state.leases.clear();
         state.holds.clear();
         state.forget_runs();
+        state.broker.fence(None);
         state.last_wall_ms = now_ms;
         if had_leases {
             state.expired_to_empty = true;
@@ -429,11 +446,9 @@ impl LeaseManager {
         }
         s.kill_switch_ready = false;
         s.arm_epoch = s.arm_epoch.saturating_add(1);
-        let mut revoked = Vec::new();
-        for l in s.leases.drain(..) {
-            revoked.push((l.session_id, l.bundle_id));
-        }
-        s.holds.clear();
+        // As every revoke: what ran and what it spent counts before the holds go, and what was queued stops.
+        let revoked = s.drop_where(|_, _, _| true);
+        s.broker.fence(None);
         Some(revoked)
     }
 
@@ -652,6 +667,9 @@ impl LeaseManager {
         let Some(idx) = live_lease(&s, session_id, bundle_id, team_id) else {
             return Err(no_lease(&s, session_id, bundle_id));
         };
+        if s.run_is_over(session_id, now_ms) {
+            return Err(run_over());
+        }
         if s.leases[idx].ops_left == 0 {
             return Err(HandsRefusalCode::AppDenied.format(
                 "this lease has no actions left; request a new one with hands_lease_request",
@@ -692,6 +710,9 @@ impl LeaseManager {
         );
         if let Some(other) = other_holder(&s, &session, &bundle) {
             return Err(StartRefused::Busy(other));
+        }
+        if s.run_is_over(&session, now_ms) {
+            return Err(StartRefused::RunOver);
         }
         s.holds[idx].running = true;
         s.holds[idx].until_ms = now_ms.saturating_add(RUN_MAX_MS);
@@ -769,7 +790,13 @@ impl LeaseManager {
     /// A hold can outlive its lease, so an expired lease's id still revokes. Returns the `(session_id, bundle_id)`
     /// pairs that lost something, so callers can close their cards.
     pub fn revoke(&self, lease_id: Option<&str>) -> Vec<(String, String)> {
-        self.revoke_where(|id, _, _| lease_id.is_none_or(|want| want == id))
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let lost = s.drop_where(|id, _, _| lease_id.is_none_or(|want| want == id));
+        if lease_id.is_none() {
+            // Also what no lease shows now: nothing let in before an "end everything" goes on.
+            s.broker.fence(None);
+        }
+        lost
     }
 
     /// Revokes one lease, and every other lease and held op of the chats and apps it held (`held`, from `held_under`).
@@ -842,21 +869,31 @@ impl LeaseManager {
     /// `hit` reads `(lease_id, session_id, bundle_id)`.
     fn revoke_where(&self, hit: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, String)> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        // A lease with no op left whose last op runs now: that op is spent, but its hold goes here, so `settle_op`
-        // finds nothing to count when it comes back.
-        let spent: Vec<String> = s
-            .leases
+        s.drop_where(hit)
+    }
+}
+
+impl LeaseState {
+    /// Ends the leases and held ops `hit` picks (`(lease_id, session_id, bundle_id)`) and returns the pairs that lost
+    /// something. An op that runs now may have run: it is counted, and the lease whose last op it was is spent, before
+    /// its hold goes, so `settle_op` finds nothing to count when it comes back. The sessions' fences go up last.
+    fn drop_where(&mut self, hit: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, String)> {
+        let now_ms = crate::queue::now_ms();
+        let running: Vec<(String, String)> = self
+            .holds
             .iter()
-            .filter(|l| l.ops_left == 0 && hit(&l.lease_id, &l.session_id, &l.bundle_id))
-            .filter(|l| {
-                s.holds
-                    .iter()
-                    .any(|h| h.lease_id == l.lease_id && h.running)
-            })
-            .map(|l| l.session_id.clone())
+            .filter(|h| h.running && hit(&h.lease_id, &h.session_id, &h.bundle_id))
+            .map(|h| (h.session_id.clone(), h.lease_id.clone()))
             .collect();
-        for session_id in spent {
-            s.note_spent(&session_id);
+        for (session_id, lease_id) in running {
+            self.note_ran(&session_id, now_ms);
+            if self
+                .leases
+                .iter()
+                .any(|l| l.lease_id == lease_id && l.ops_left == 0)
+            {
+                self.note_spent(&session_id);
+            }
         }
         let mut lost: Vec<(String, String)> = Vec::new();
         let mut note = |session: &str, bundle: &str| {
@@ -867,20 +904,24 @@ impl LeaseManager {
                 lost.push((session.to_string(), bundle.to_string()));
             }
         };
-        s.leases.retain(|l| {
+        self.leases.retain(|l| {
             let gone = hit(&l.lease_id, &l.session_id, &l.bundle_id);
             if gone {
                 note(&l.session_id, &l.bundle_id);
             }
             !gone
         });
-        s.holds.retain(|h| {
+        self.holds.retain(|h| {
             let gone = hit(&h.lease_id, &h.session_id, &h.bundle_id);
             if gone {
                 note(&h.session_id, &h.bundle_id);
             }
             !gone
         });
+        let sessions: Vec<String> = lost.iter().map(|(sid, _)| sid.clone()).collect();
+        if !sessions.is_empty() {
+            self.broker.fence(Some(&sessions));
+        }
         lost
     }
 }

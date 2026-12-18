@@ -415,6 +415,8 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
                 &agent_a,
                 HandsReq::LeaseRevoke {
                     lease_id: Some(lease_id.clone()),
+                    session_id: None,
+                    bundle_id: None,
                 },
                 &bridge_a,
             )
@@ -429,6 +431,8 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
         &owner,
         HandsReq::LeaseRevoke {
             lease_id: Some(lease_id),
+            session_id: None,
+            bundle_id: None,
         },
         &bridge_a,
     )
@@ -1233,7 +1237,7 @@ fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
             b_v2.next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(4),
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected v3 job")
@@ -1343,7 +1347,7 @@ fn hands_ax_verbs_mark_source_tool_and_cli_outside_scan_marks_hands() {
                 .next_with_protocol(
                     Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(4),
+                    Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
                     Duration::from_secs(5),
                 )
                 .expect("expected job");
@@ -1666,7 +1670,7 @@ pub(crate) fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(4),
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected hands broker job");
@@ -1796,7 +1800,7 @@ fn lease_refused_when_hotkey_registration_fails() {
         let _ = b_helper.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(4),
+            Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1877,7 +1881,7 @@ fn stuck_verb_does_not_block_kill_switch() {
         let _ = b_helper.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(4),
+            Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -2298,6 +2302,8 @@ fn lease_revoke_retires_matching_pending_hands_cards_for_single_and_all() {
         &owner,
         HandsReq::LeaseRevoke {
             lease_id: Some(l_text.lease_id),
+            session_id: None,
+            bundle_id: None,
         },
         &bridge,
     )
@@ -2323,7 +2329,11 @@ fn lease_revoke_retires_matching_pending_hands_cards_for_single_and_all() {
     hands::handle_request(
         &home.0,
         &owner,
-        HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseRevoke {
+            lease_id: None,
+            session_id: None,
+            bundle_id: None,
+        },
         &bridge,
     )
     .unwrap();
@@ -2445,7 +2455,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
     b.next_with_protocol(
         Some("0.2.0".into()),
         vec![],
-        Some(4),
+        Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
         Duration::from_millis(5),
     );
     let _ = t.join();
@@ -2463,7 +2473,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec![],
-            protocol_version: Some(4),
+            protocol_version: Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
             kill_switch_ready: Some(true),
             control_only: false,
         },
@@ -2497,7 +2507,13 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
     assert!(!lease::for_home(&home.0).is_kill_switch_ready());
     arm_helper.join().unwrap();
     // Drain the disarm control job queued by stale-epoch defense.
-    let _ = b.next_with_options(None, vec![], Some(4), true, Duration::from_millis(50));
+    let _ = b.next_with_options(
+        None,
+        vec![],
+        Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+        true,
+        Duration::from_millis(50),
+    );
 
     // 3. Unarmed HelperNext (kill_switch_ready=false) disarms, revokes active leases & StepBook!
     lease::for_home(&home.0).set_kill_switch_ready(true);
@@ -2507,7 +2523,13 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         .unwrap();
     let send = raise_send(&sessions, "sess-ep", "com.apple.TextEdit").unwrap();
     // The card's snapshot pin goes to the helper first.
-    let pin = b.next_with_options(None, vec![], Some(4), true, Duration::from_millis(50));
+    let pin = b.next_with_options(
+        None,
+        vec![],
+        Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+        true,
+        Duration::from_millis(50),
+    );
     assert_eq!(pin.unwrap().op, "snapshot_pin");
     let polled = hands::handle_request(
         &home.0,
@@ -2515,7 +2537,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec![],
-            protocol_version: Some(4),
+            protocol_version: Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
             kill_switch_ready: Some(false),
             control_only: false,
         },
@@ -3045,7 +3067,7 @@ fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutat
     let _ = b.next_with_protocol(
         Some("0.2.0".into()),
         vec!["com.apple.reminders".into()],
-        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
         Duration::from_millis(5),
     );
 
@@ -3091,7 +3113,7 @@ fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutat
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec!["com.apple.reminders".into()],
-            protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            protocol_version: Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
             kill_switch_ready: Some(false),
             control_only: false,
         },
@@ -3416,7 +3438,7 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
         let _ = b_h.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(4),
+            Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();

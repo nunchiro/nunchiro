@@ -109,6 +109,9 @@ impl LeaseState {
             .partition(|l| l.auto && l.session_id == session_id);
         self.leases = kept;
         let gone: Vec<LeaseRecord> = gone;
+        if !gone.is_empty() {
+            self.broker.fence(Some(&[session_id.to_string()]));
+        }
         for lease in gone {
             if !self
                 .leases
@@ -160,6 +163,22 @@ impl LeaseState {
         if let Some(log) = &mut seat.log {
             log.end = HandsEnd::LimitReached;
         }
+    }
+
+    /// The run of the session may not act any more. A run nobody watches is also over once the time of any of its apps
+    /// is over, also of an app whose lease went idle or was given back: asked at every start, not only at a new grant.
+    pub(super) fn run_is_over(&mut self, session_id: &str, now_ms: u64) -> bool {
+        let Some(run) = self.seat(session_id).run.as_ref() else {
+            return false;
+        };
+        if run.over {
+            return true;
+        }
+        let late = run.unattended && run.spent.iter().any(|spent| spent.until_ms <= now_ms);
+        if late {
+            self.note_spent(session_id);
+        }
+        late
     }
 
     pub(super) fn note_ran(&mut self, session_id: &str, now_ms: u64) {
@@ -229,7 +248,7 @@ impl LeaseManager {
 
     pub(crate) fn check_run(&self, session_id: &str) -> Result<(), String> {
         let mut s = self.locked();
-        match s.seat(session_id).run.as_ref().is_some_and(|r| r.over) {
+        match s.run_is_over(session_id, crate::queue::now_ms()) {
             true => Err(run_over()),
             false => Ok(()),
         }
@@ -339,18 +358,15 @@ impl LeaseManager {
         };
         let profile = terms.profile.min(cap);
         let budget = hands_budget(profile);
-        let Some(run) = &mut seat.run else {
+        if seat.run.is_none() {
+            return Ok(Auto::NoRun);
+        }
+        if s.run_is_over(session_id, now_ms) {
+            return Err(run_over());
+        }
+        let Some(run) = &mut s.seat(session_id).run else {
             return Ok(Auto::NoRun);
         };
-        if run.over {
-            return Err(run_over());
-        }
-        // The time of every app counts, also of one whose lease went idle or was given back: no lease is left to end
-        // the run when that time is over.
-        if run.unattended && run.spent.iter().any(|spent| spent.until_ms <= now_ms) {
-            s.note_spent(session_id);
-            return Err(run_over());
-        }
         let whole = Spent {
             bundle_id: bundle_id.to_string(),
             ops_left: budget.ops,
@@ -489,6 +505,11 @@ impl LeaseManager {
             })
             .map(|(id, _)| id.clone())
             .collect();
+        // The core's tick looks at the time of every run too, not only a start.
+        let ids: Vec<String> = s.seats.keys().cloned().collect();
+        for id in ids {
+            s.run_is_over(&id, now_ms);
+        }
         let mut logs = Vec::new();
         for id in quiet {
             s.end_autos(&id);

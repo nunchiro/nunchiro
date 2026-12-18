@@ -173,6 +173,9 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     /// chats stopped and keeps them stopped (`hands_owner_stop`), also when it starts the helper again for the others.
     /// When it cannot be told within the deadline, the stop marker stops everything instead: a stop never goes unheard.
     private static func ownerStopExit(_ callers: [String], homePath: String, socketPath: String, tokenPath: String) {
+        // On disk before anything waits: if the core never hears the stop, or this process dies on the way, the marker
+        // stops everything. A marker that cannot be written holds up nothing either.
+        let placed = StopMarker.place(homePath: homePath, reason: "menu_bar")
         AXEngine.shared.markKilled()
         ActGate.shared.ownerStopped(callers) {
             let group = DispatchGroup()
@@ -203,8 +206,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             }
             _ = group.wait(timeout: .now() + 1.5)
             // Counted at the deadline: a report that comes later is not waited for.
-            if told.withLock({ heard }) < callers.count {
-                StopMarker.write(homePath: homePath, reason: "menu_bar")
+            if !StopMarker.stays(placed, heard: told.withLock({ heard }), of: callers.count) {
+                StopMarker.remove(homePath: homePath)
             }
             Darwin._exit(0)
         }
@@ -415,6 +418,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         tokenPath: String
     ) async {
         while !Task.isCancelled {
+            // On the way out after Pause or Esc: no more jobs, and no poll that could take the core's look at the marker.
+            if ActGate.shared.isEnding {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                continue
+            }
             let token: String
             do {
                 try Self.verifySecureHomeDirectory(homePath)
@@ -490,6 +498,10 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     ) async {
         var consecutivePollFailures = 0
         while true {
+            if ActGate.shared.isEnding {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                continue
+            }
             let (killSwitchReady, streamActive) = await MainActor.run {
                 (KillSwitch.shared.isArmed, LiveStream.shared.isActive)
             }

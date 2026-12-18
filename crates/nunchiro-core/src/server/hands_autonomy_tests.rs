@@ -120,7 +120,8 @@ impl Core {
 
 /// An approved step, and the helper's answers, run on threads of their own.
 fn wait_for(what: &str, done: impl Fn() -> bool) {
-    for _ in 0..500 {
+    // A minute: a request goes through every check a real one does, also on a busy machine.
+    for _ in 0..6_000 {
         if done() {
             return;
         }
@@ -1352,3 +1353,6 @@ fn an_app_added_while_nothing_is_kept_keeps_its_text_off() {
     core.change(json!({ "kind": "read_text", "bundle_id": NOTES, "on": true }));
     assert_eq!(text(), true);
 }
+
+#[path = "hands_stop_tests.rs"]
+mod stop;

@@ -7,7 +7,7 @@ import { Face } from '../../bots/Face';
 import type { Bot } from '../../bots/bots';
 import { plain } from '../../chat/pending';
 import { ErrorLine, rawError } from '../../errors';
-import { runningApps, useMacApps, type Change, type Claim, type MacApp, type MacAppsPage } from '../../hands/macapps/macApps';
+import { runningApps, useMacApps, type Change, type Claim, type MacApp, type MacAppLease, type MacAppsPage } from '../../hands/macapps/macApps';
 import { AppIcon, Item, Pop, PROFILE, StartChip } from '../../hands/macapps/parts';
 import { Icon } from '../../icons/Icon';
 import type { Key, T } from '../../i18n';
@@ -27,7 +27,7 @@ const WEB_OFF: ReadonlySet<HandsProfile> = new Set(['trusted_app']);
 const WHY = 'why-mac-apps';
 type View = 'app' | 'bot';
 /** What the rows need from the section: the page, the names, and the ways to change something. */
-type Ctx = { core: CoreClient; t: T; page: MacAppsPage; team: Team; sessions: Session[]; locked: boolean; change: (c: Change) => Promise<boolean>; stop: (app: MacApp, lease: string, who: string) => void; removeApp: (app: MacApp) => void; removeBot: (app: MacApp, bot: string, auto: boolean) => void };
+type Ctx = { core: CoreClient; t: T; page: MacAppsPage; team: Team; sessions: Session[]; locked: boolean; change: (c: Change) => Promise<boolean>; stop: (app: MacApp, lease: MacAppLease, who: string) => void; removeApp: (app: MacApp) => void; removeBot: (app: MacApp, bot: string, auto: boolean) => void };
 
 const botOf = (team: Team, id: string) => team.bots?.find((b) => b.id === id);
 const botName = (team: Team, id: string) => plain(botOf(team, id)?.name ?? id);
@@ -54,7 +54,8 @@ export function MacApps({ core, t, sessions }: { core: CoreClient; t: T; session
   const ctx: Ctx | null = page && {
     core, t, page, team, sessions, locked,
     change: (c) => (setNote(''), change(c)),
-    stop: (app, lease_id, who) => void act('hands_lease_revoke', { lease_id }).then((ok) => did(ok, t('hands.apps.stopped', { who, app: plain(app.name) }))),
+    // The row's chat and app go too: a lease that replaced the row since it was shown still ends.
+    stop: (app, l, who) => void act('hands_lease_revoke', { lease_id: l.lease_id, session_id: l.session_id, bundle_id: app.bundle_id }).then((ok) => did(ok, t('hands.apps.stopped', { who, app: plain(app.name) }))),
     removeApp: (app) => {
       next.current = mark('add-app');
       void act('hands_app_revoke', { bundle_id: app.bundle_id }).then((ok) => did(ok, t('hands.apps.appRemoved', { app: plain(app.name) })));
@@ -198,7 +199,7 @@ function Live({ t, team, sessions, stop, app, inBot }: Ctx & { app: MacApp; inBo
                 <b>{inBot ? t('hands.apps.workingIn', { app: plain(app.name) }) : t('hands.apps.working', { who })}</b>
                 <em> · {t('hands.apps.steps', { n: Math.max(0, l.ops_total - l.ops_left), total: l.ops_total })}</em>
               </span>
-              <button type="button" className="btn sm ma-stop" aria-label={t('hands.apps.stopIn', { who, app: plain(app.name) })} onClick={() => stop(app, l.lease_id, who)}>
+              <button type="button" className="btn sm ma-stop" aria-label={t('hands.apps.stopIn', { who, app: plain(app.name) })} onClick={() => stop(app, l, who)}>
                 <Icon name="square-fill" size={12} />
                 {t('hands.apps.stop')}
               </button>

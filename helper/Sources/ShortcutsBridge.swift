@@ -80,6 +80,8 @@ enum ShortcutsBridge {
         }
 
         let inputData = (args["input"] as? String)?.data(using: .utf8)
+        // A shortcut changes things too: none starts once the owner stopped the helper.
+        try ActGate.shared.refuseIfEnding("shortcut_run")
         // Always pass `--` before the shortcut identifier to prevent `-`-prefixed option injection.
         let output = try runSubprocess(
             arguments: ["run", "--", resolved.identifier],

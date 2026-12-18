@@ -152,7 +152,7 @@ pub fn claim(home: &Path, card_id: &str, now_ms: u64) -> Result<OpenStep, NotNow
             .start_op(&open.hold, now_ms)
             .map_err(|e| match e {
                 StartRefused::Busy(other) => NotNow::Busy(other),
-                StartRefused::Revoked => NotNow::Superseded,
+                StartRefused::Revoked | StartRefused::RunOver => NotNow::Superseded,
                 StartRefused::NotReady => NotNow::NotReady,
             })?;
         b.remove(card_id).ok_or(NotNow::Superseded)
@@ -238,7 +238,7 @@ pub fn revoke_bundle(home: &Path, bundle_id: &str) -> Vec<String> {
     })
 }
 
-/// Closes every open Step (called on global `LeaseRevoke { lease_id: None }`).
+/// Closes every open Step (called on global `LeaseRevoke { lease_id: None, .. }`).
 pub fn revoke_all(home: &Path) -> Vec<String> {
     close_where(home, |_, _| true)
 }

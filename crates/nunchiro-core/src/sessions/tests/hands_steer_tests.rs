@@ -6,7 +6,7 @@ use super::super::hands::tests::{
 };
 use super::*;
 use crate::hands::steer::{self, Steer};
-use crate::hands::{self, broker, lease, signin, step};
+use crate::hands::{self, broker, lease, step};
 use nunchiro_wire::{HandVerb, HandsReply, HandsReq};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +30,7 @@ struct FakeHelper {
 
 impl FakeHelper {
     fn start(home: &Path) -> Self {
-        Self::speaking(home, signin::SIGN_IN_PROTOCOL)
+        Self::speaking(home, crate::hands::verbs::HANDS_ACT_PROTOCOL)
     }
 
     /// A helper of protocol `version`.
@@ -217,13 +217,21 @@ impl Fixture {
         hands::handle_request(&self.home.0, &window, req, &self.bridge("owner"))
     }
 
-    /// Esc in the app, as the helper says it.
+    /// Esc in the app, as the helper says it. The helper then exits and a new one comes back armed; every lease ended
+    /// with the old one.
     fn esc(&self, sid: &str) {
         let stop = HandsReq::OwnerStop {
             caller_key: sid.into(),
         };
         let helper = verified_helper_caller();
         hands::handle_request(&self.home.0, &helper, stop, &self.bridge("owner")).unwrap();
+        assert!(
+            lease::for_home(&self.home.0)
+                .list(None, queue::now_ms())
+                .is_empty()
+        );
+        assert!(broker::for_home(&self.home.0).wait_until_attached(Duration::from_secs(5)));
+        lease::for_home(&self.home.0).set_kill_switch_ready(true);
     }
 
     fn take_over(&self, sid: &str) -> Result<HandsReply, String> {
@@ -325,6 +333,8 @@ fn revoke_by_expired_lease_id_kills_detached_hold() {
         },
         HandsReq::LeaseRevoke {
             lease_id: Some(lease_id),
+            session_id: None,
+            bundle_id: None,
         },
         &f.bridge("owner"),
     )
@@ -430,17 +440,11 @@ fn stopped_turn_cannot_act_with_fresh_snapshot() {
     let helper = FakeHelper::start(&f.home.0);
     f.lease("one");
     let card = f.card("one");
-    // Esc in the app: the verified helper says so.
-    hands::handle_request(
-        &f.home.0,
-        &verified_helper_caller(),
-        HandsReq::OwnerStop {
-            caller_key: "one".into(),
-        },
-        &f.bridge("owner"),
-    )
-    .unwrap();
+    // Esc in the app: the verified helper says so, and the chat's lease ends with it.
+    f.esc("one");
     assert!(!f.has_card(&card));
+    // A new lease after that is no new turn: the stop still holds for the chat.
+    f.lease("one");
     let act = |why: &str| {
         let seen = f.look("one");
         let id = seen["snapshot_id"].as_str().unwrap();
@@ -782,7 +786,14 @@ fn losing_an_app_cancels_the_acts_on_their_way() {
     for (how, take) in takes {
         let f = Fixture::new(&format!("cancel-{}", how.len()));
         let b = broker::for_home(&f.home.0);
-        let poll = |ms| b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(ms));
+        let poll = |ms| {
+            b.next_with_protocol(
+                None,
+                vec![],
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+                Duration::from_millis(ms),
+            )
+        };
         poll(1);
         f.lease("one");
         let epoch = steer::stamp(&f.home.0, "one").epoch;
@@ -825,7 +836,7 @@ fn losing_an_app_cancels_the_acts_on_their_way() {
 /// An older helper does not know how to stop before a write, so nothing is checked, done or armed through it.
 #[test]
 fn a_protocol_3_helper_acts_for_nobody() {
-    for (version, acts) in [(3, 0), (4, 2)] {
+    for (version, acts) in [(3, 0), (6, 0), (crate::hands::verbs::HANDS_ACT_PROTOCOL, 2)] {
         let f = Fixture::new(&format!("protocol-{version}"));
         let helper = FakeHelper::speaking(&f.home.0, version);
         f.lease("one");
@@ -839,7 +850,7 @@ fn a_protocol_3_helper_acts_for_nobody() {
             },
         );
         let check = press_send(&f.bridge("one"), &f.home.0);
-        let works = version == 4;
+        let works = version == crate::hands::verbs::HANDS_ACT_PROTOCOL;
         for (what, reply) in [("act", scroll.map(drop)), ("check", check.map(drop))] {
             assert_eq!(reply.is_ok(), works, "{version} {what}: {reply:?}");
             if let Err(e) = reply {
@@ -964,7 +975,12 @@ fn a_single_revoke_shows_in_the_pane_and_resume_or_a_yes_clears_it() {
     let f = Fixture::new("single-revoke");
     let revoke = || {
         let lease_id = Some(f.lease("one"));
-        f.owner(HandsReq::LeaseRevoke { lease_id }).unwrap();
+        f.owner(HandsReq::LeaseRevoke {
+            lease_id,
+            session_id: None,
+            bundle_id: None,
+        })
+        .unwrap();
         lease::for_home(&f.home.0).set_kill_switch_ready(true);
     };
     let covered = || latch::covers(&f.home.0, "one", APP);
@@ -980,13 +996,13 @@ fn a_single_revoke_shows_in_the_pane_and_resume_or_a_yes_clears_it() {
     assert!(!covered(), "the owner's Yes ends the single stops");
     assert!(!f.pane_says_stopped());
 
-    latch::set(&f.home.0, &[latch::LatchScope::All]);
+    latch::set(&f.home.0, &[latch::LatchScope::All]).unwrap();
     yes().unwrap();
     assert!(latch::all_stopped(&f.home.0), "a stop of everything stays");
 
     // An app that is off the list has nothing left to stop.
     f.owner(HandsReq::Resume).unwrap();
-    latch::set(&f.home.0, &[latch::LatchScope::App(APP.into())]);
+    latch::set(&f.home.0, &[latch::LatchScope::App(APP.into())]).unwrap();
     let bundle_id = APP.to_uppercase();
     f.owner(HandsReq::AppRevoke { bundle_id }).unwrap();
     assert!(!f.pane_says_stopped());
@@ -1007,7 +1023,12 @@ fn a_new_lease_ends_the_card_of_the_lease_it_replaces() {
 
     let second = lease::for_home(&f.home.0).list(Some("one"), queue::now_ms());
     let lease_id = Some(second[0].lease_id.clone());
-    f.owner(HandsReq::LeaseRevoke { lease_id }).unwrap();
+    f.owner(HandsReq::LeaseRevoke {
+        lease_id,
+        session_id: None,
+        bundle_id: None,
+    })
+    .unwrap();
     lease::for_home(&f.home.0).set_kill_switch_ready(true);
     f.refused_yes(&card);
     assert_eq!(helper.acts(), 0);

@@ -195,12 +195,23 @@ fn serialize_lease_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S
             }
             map.end()
         }
-        HandsReq::LeaseRevoke { lease_id } => {
-            let len = 1 + usize::from(lease_id.is_some());
+        HandsReq::LeaseRevoke {
+            lease_id,
+            session_id,
+            bundle_id,
+        } => {
+            let fields = [
+                ("lease_id", lease_id),
+                ("session_id", session_id),
+                ("bundle_id", bundle_id),
+            ];
+            let len = 1 + fields.iter().filter(|(_, v)| v.is_some()).count();
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("op", "hands_lease_revoke")?;
-            if let Some(id) = lease_id {
-                map.serialize_entry("lease_id", id)?;
+            for (name, value) in fields {
+                if let Some(v) = value {
+                    map.serialize_entry(name, v)?;
+                }
             }
             map.end()
         }
@@ -483,8 +494,14 @@ fn decode_lease_req<E: de::Error>(
         }
         "hands_lease_revoke" => {
             let lease_id = take_opt_string(fields, "lease_id")?;
-            reject_extra(fields, &["op", "lease_id"])?;
-            Ok(HandsReq::LeaseRevoke { lease_id })
+            let session_id = take_opt_string(fields, "session_id")?;
+            let bundle_id = take_opt_string(fields, "bundle_id")?;
+            reject_extra(fields, &["op", "lease_id", "session_id", "bundle_id"])?;
+            Ok(HandsReq::LeaseRevoke {
+                lease_id,
+                session_id,
+                bundle_id,
+            })
         }
         "hands_lease_done" => {
             let bundle_id = take_typed(fields, "bundle_id")?;

@@ -134,7 +134,7 @@ test('mac_apps_live: a lease shows its steps as they go, in blue, and one press 
   await live.getByRole('button', { name: 'Stop Nova in Notes' }).click();
   await expect(live).toHaveCount(0);
   await expect(list(app).getByRole('status')).toHaveText('Stopped. Nova no longer controls Notes.');
-  expect(wire.sent).toContainEqual({ op: 'hands_lease_revoke', lease_id: 'l1' });
+  expect(wire.sent).toContainEqual({ op: 'hands_lease_revoke', lease_id: 'l1', session_id: 's1', bundle_id: NOTES });
 });
 
 test('mac_apps_live_after_a_stricter_profile: the steps never count below none', async ({ app, core }) => {
@@ -155,7 +155,7 @@ test('mac_apps_by_bot_live: a bot the owner let in once shows its work and Stop,
   await expect(list(app).locator('[data-live]')).toHaveCount(1);
   await live.getByRole('button', { name: 'Stop Nova in Notes' }).click();
   await expect(live).toHaveCount(0);
-  expect(wire.sent).toContainEqual({ op: 'hands_lease_revoke', lease_id: 'l1' });
+  expect(wire.sent).toContainEqual({ op: 'hands_lease_revoke', lease_id: 'l1', session_id: 's1', bundle_id: NOTES });
 });
 
 test('mac_apps_by_bot: the same settings from the bot’s side', async ({ app, core }) => {

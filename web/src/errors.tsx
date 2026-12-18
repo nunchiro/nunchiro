@@ -306,6 +306,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^hands_app_not_allowed: /, 'step.err.handsAppNotAllowed'],
   // hands/latch.rs: a Yes, or anything else for the helper, while the owner's stop holds.
   [/^(?:hands_app_denied: )?hands_stopped: /, 'step.err.handsStopped'],
+  [/^hands_app_denied: lease_not_found: /, 'step.err.handsLeaseGone'],
+  [/^(?:hands_effect_blocked: )?the stop holds now, but it was not saved /, 'step.err.handsStopUnsaved'],
   [/^hands_app_denied: /, 'step.err.handsAppDenied'],
   // sessions/hands.rs, server/hands.rs: a Yes of this Mac's window that could not run its action.
   [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],

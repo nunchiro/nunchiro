@@ -335,7 +335,7 @@ pub fn ensure_helper_running(home: &Path) {
     };
     // Armed means that a lease or a run depends on this helper.
     if !super::lease::for_home(home).is_kill_switch_ready() {
-        super::broker::for_home(home).end_outdated_helper(super::signin::SIGN_IN_PROTOCOL);
+        super::broker::for_home(home).end_outdated_helper(super::verbs::HANDS_ACT_PROTOCOL);
     }
     let _ = ensure_helper_running_with(home, ATTACH_WAIT, || {
         stage_and_launch_headless(&src_bundle, &user_home, channel).map(|_| ())

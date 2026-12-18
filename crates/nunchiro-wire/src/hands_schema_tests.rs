@@ -228,14 +228,26 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
         (
             HandsReq::LeaseRevoke {
                 lease_id: Some("hlease-1".into()),
+                session_id: None,
+                bundle_id: None,
             },
             HandsReqMirror::LeaseRevoke {
                 lease_id: Some("hlease-1".into()),
+                session_id: None,
+                bundle_id: None,
             },
         ),
         (
-            HandsReq::LeaseRevoke { lease_id: None },
-            HandsReqMirror::LeaseRevoke { lease_id: None },
+            HandsReq::LeaseRevoke {
+                lease_id: None,
+                session_id: None,
+                bundle_id: None,
+            },
+            HandsReqMirror::LeaseRevoke {
+                lease_id: None,
+                session_id: None,
+                bundle_id: None,
+            },
         ),
         (
             HandsReq::LeaseDone {

@@ -21,11 +21,12 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Protocol version required unconditionally for arming the kill-switch and for all Layer 2 AX verbs (`Snapshot`,
-/// `Windows`, `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`). An older helper does not know
-/// `hands_cancel`, the owner's Esc and the epoch check before a write, so a stop would not stop its act. Floor
-/// `HANDS_PROTOCOL_VERSION = 2` remains for KillSwitch, pixel witnesses and Layer 1 bridges only.
-pub const HANDS_ACT_PROTOCOL: u32 = 4;
+/// Protocol version required unconditionally for arming the kill-switch, for all Layer 2 AX verbs (`Snapshot`,
+/// `Windows`, `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`) and for Layer 1 writes. v7: Pause and Esc end
+/// the helper at once, with the stop marker on disk first. An older helper keeps running and writing after them, so it
+/// is not used, and `stage` ends one that is idle. Floor `HANDS_PROTOCOL_VERSION = 2` remains for pixel witnesses and
+/// Layer 1 reads only.
+pub const HANDS_ACT_PROTOCOL: u32 = 7;
 
 /// The time one request has in the core, launches and checks included: the CLI gives up after 70 s, and an answer the
 /// core still has must reach it first.

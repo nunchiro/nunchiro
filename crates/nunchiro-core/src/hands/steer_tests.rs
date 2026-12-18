@@ -153,7 +153,12 @@ fn app(b: &broker::Broker) -> broker::AppTicket {
 }
 
 fn attach(b: &broker::Broker) {
-    b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(1));
+    b.next_with_protocol(
+        None,
+        vec![],
+        Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+        Duration::from_millis(1),
+    );
 }
 
 /// The message comes while the session's press waits for the helper: it ends as "nothing ran", another session's press
@@ -179,14 +184,27 @@ fn a_message_ends_the_sessions_waiting_press_and_no_other() {
             (false, Err(broker::NOT_STARTED.into()))
         );
         let cancel = b
-            .next_with_options(None, vec![], Some(4), true, wait)
+            .next_with_options(
+                None,
+                vec![],
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+                true,
+                wait,
+            )
             .unwrap();
         assert_eq!(cancel.op, "hands_cancel");
         assert_eq!(
             cancel.args,
             json!({ "caller_key": "a", "epoch": stamp(home, "a").epoch })
         );
-        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+        let job = b
+            .next_with_protocol(
+                None,
+                vec![],
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+                wait,
+            )
+            .unwrap();
         assert_eq!(job.args["caller_key"], json!("b"));
         b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
         assert_eq!(other.join().unwrap(), (true, Ok(json!({ "ok": true }))));
@@ -222,7 +240,14 @@ fn a_closed_app_ends_what_waits_and_what_comes_late() {
         held(waits.join().unwrap());
         held(b.run_verb(&mine, args(), 3, Duration::ZERO));
         assert!(b.if_open(&mine, || ()).is_none() && b.is_open(&other));
-        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+        let job = b
+            .next_with_protocol(
+                None,
+                vec![],
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+                wait,
+            )
+            .unwrap();
         b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
         assert_eq!(goes_on.join().unwrap(), (true, Ok(json!({ "ok": true }))));
     });
@@ -247,7 +272,14 @@ fn kill_switch_cancels_queued_jobs_and_a_foreign_job_id_completes_nothing() {
 
         attach(&b);
         let running = s.spawn(|| b.run_verb(&app(&b), verb_args("a", 1, &press, false), 3, wait));
-        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+        let job = b
+            .next_with_protocol(
+                None,
+                vec![],
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+                wait,
+            )
+            .unwrap();
         let count = job.id & u64::from(u32::MAX);
         assert_ne!(job.id, count, "the id carries this core's own random part");
         let foreign = count | (((job.id >> 32) ^ 1) << 32);
@@ -275,7 +307,12 @@ fn a_lost_reply_names_its_result_and_comes_later() {
             )
         });
         let job = b
-            .next_with_protocol(None, vec![], Some(4), Duration::from_secs(5))
+            .next_with_protocol(
+                None,
+                vec![],
+                Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+                Duration::from_secs(5),
+            )
             .unwrap();
         let (started, told) = gone.join().unwrap();
         let told = told.unwrap_err();
@@ -298,7 +335,14 @@ fn a_lost_reply_names_its_result_and_comes_later() {
 fn waiting_control_ops_stay_few() {
     let h = Home::new("control-cap");
     let b = broker::for_home(&h.0);
-    let poll = || b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(1));
+    let poll = || {
+        b.next_with_protocol(
+            None,
+            vec![],
+            Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+            Duration::from_millis(1),
+        )
+    };
     poll();
     let mut last = 0;
     for i in 0..200 {
@@ -380,7 +424,14 @@ fn a_verb_acts_for_the_dispatch_exactly_when_a_stop_ends_it() {
             assert!(b.wait_for_queued_job_for_test(1, wait));
             let ended = b.abort_queued_mutating_jobs() == 1;
             if !ended {
-                let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+                let job = b
+                    .next_with_protocol(
+                        None,
+                        vec![],
+                        Some(crate::hands::verbs::HANDS_ACT_PROTOCOL),
+                        wait,
+                    )
+                    .unwrap();
                 b.done(job.id, Ok(json!({}))).unwrap();
             }
             let _ = run.join().unwrap();

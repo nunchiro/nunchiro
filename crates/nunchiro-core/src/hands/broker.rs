@@ -219,6 +219,11 @@ struct State {
     steer_floor: HashMap<String, u64>,
     /// Per app, in lower case: how often it was closed to reads and acts for a secret (`close_app`).
     closed: HashMap<String, u64>,
+    /// Raised by every revoke, stop and restart (`fence`), under the lease lock. A ticket taken below the fence of its
+    /// session, or below `fence_all`, lets nothing in: its job never starts, and a read's answer is dropped.
+    fence: u64,
+    fence_all: u64,
+    fence_of: HashMap<String, u64>,
     /// Acting jobs the helper took and whose caller gave up, with their session.
     late: HashMap<u64, (Instant, String)>,
     /// Who uses which app, for the helper's menu bar item: what it was told last, and whether that still waits.
@@ -238,6 +243,8 @@ struct State {
 pub struct AppTicket {
     bundle_id: String,
     closed: u64,
+    /// The fence when the ticket was taken, before any lease was checked for it.
+    fence: u64,
 }
 
 impl AppTicket {
@@ -249,6 +256,42 @@ impl AppTicket {
         let now = s.closed.get(&self.bundle_id.to_lowercase());
         now.copied().unwrap_or(0) == self.closed
     }
+
+    /// `holds`, and the session the job runs for lost nothing since the ticket was taken.
+    fn holds_for(&self, s: &State, caller: Option<&str>) -> bool {
+        let floor = caller.and_then(|c| s.fence_of.get(c)).copied();
+        self.holds(s) && self.fence >= s.fence_all && floor.is_none_or(|f| self.fence >= f)
+    }
+}
+
+/// The session a job runs for.
+fn caller_of(job: &HandsJob) -> Option<&str> {
+    job.args.get("caller_key").and_then(Value::as_str)
+}
+
+/// A refusal for what a revoke, a stop or a restart caught before the helper took it, or before its read came back.
+pub fn fenced() -> String {
+    HandsRefusalCode::AppDenied.format(
+        "the lease behind this was revoked or stopped, or Nunchiro Hands restarted, before it ran; nothing ran and nothing it read is kept. Ask again if it is still needed",
+    )
+}
+
+/// Ends every queued job whose ticket no longer lets it in.
+fn end_fenced(s: &mut State) -> u32 {
+    let gone: Vec<u64> = s
+        .queue
+        .iter()
+        .filter(|q| {
+            q.ticket
+                .as_ref()
+                .is_some_and(|t| !t.holds_for(s, caller_of(&q.job)))
+        })
+        .map(|q| q.job.id)
+        .collect();
+    if gone.is_empty() {
+        return 0;
+    }
+    end_queued(s, &fenced(), |job, _| gone.contains(&job.id))
 }
 
 #[derive(Default)]
@@ -260,11 +303,13 @@ pub struct Broker {
 /// Returns the per-home hands broker (isolated per `NUNCHIRO_HOME`).
 pub fn for_home(home: &Path) -> Arc<Broker> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Broker>>>> = OnceLock::new();
+    // The same key as `lease::for_home`, whose manager holds this broker: one home, one broker, however it is spelled.
+    let key = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let mut all = ALL
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    all.entry(home.to_path_buf()).or_default().clone()
+    all.entry(key).or_default().clone()
 }
 
 fn reap_stale(s: &mut State, now: Instant) {
@@ -555,6 +600,26 @@ impl Broker {
         AppTicket {
             closed: closed.copied().unwrap_or(0),
             bundle_id,
+            fence: s.fence,
+        }
+    }
+
+    /// A revoke, a stop or a restart ended leases: of these sessions, or of all with `None`. What was let in before
+    /// never starts, and a read that is with the helper now gives nothing back. Called under the lease lock.
+    pub(super) fn fence(&self, sessions: Option<&[String]>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.fence += 1;
+        let at = s.fence;
+        match sessions {
+            None => s.fence_all = at,
+            Some(ids) => {
+                for id in ids {
+                    s.fence_of.insert(id.clone(), at);
+                }
+            }
+        }
+        if end_fenced(&mut s) > 0 {
+            self.wake.notify_all();
         }
     }
 
@@ -729,6 +794,10 @@ impl Broker {
             if let Some(job) = control_job(&mut s) {
                 return Some(job);
             }
+            // The last look before the helper takes a job, under the lock every fence takes.
+            if !control_only && end_fenced(&mut s) > 0 {
+                self.wake.notify_all();
+            }
             if !control_only
                 && let Some(pos) = s.queue.iter().position(|q| q.min_protocol <= poller_proto)
             {
@@ -782,6 +851,13 @@ impl Broker {
         s.queue.len() >= min_jobs
     }
 
+    /// The jobs that wait for the helper now.
+    #[cfg(test)]
+    pub fn queued_for_test(&self) -> Vec<HandsJob> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.queue.iter().map(|q| q.job.clone()).collect()
+    }
+
     /// Helper completion report for job `id`. Returns the reply when its caller had already given up on it.
     pub fn done(
         &self,
@@ -829,6 +905,13 @@ impl Broker {
         if ticket.is_some_and(|t| !t.holds(&s)) {
             return (false, Err(super::steer::SIGNED_IN.told()));
         }
+        let caller = args
+            .get("caller_key")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if ticket.is_some_and(|t| !t.holds_for(&s, caller.as_deref())) {
+            return (false, Err(fenced()));
+        }
         if !s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
             return (
                 false,
@@ -855,6 +938,8 @@ impl Broker {
             s.kill_switch_disarm_pending = false;
         }
         let steered = steered_by(op, &args);
+        // A read hands over what it saw; an act that ran did run, and says so.
+        let reads = !acts(op, &args);
         // A check reads only: its lost reply is no lost action.
         let precheck = args.get("precheck").and_then(Value::as_bool) == Some(true);
         if let Some((caller, epoch)) = &steered
@@ -879,6 +964,13 @@ impl Broker {
         loop {
             if let Some(done) = s.done.remove(&id) {
                 s.waiting.remove(&id);
+                // Only what came back is dropped: an error carries nothing that was read, and says what happened.
+                if reads
+                    && done.result.is_ok()
+                    && ticket.is_some_and(|t| !t.holds_for(&s, caller.as_deref()))
+                {
+                    return (done.started, Err(fenced()));
+                }
                 return (done.started, done.result);
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -997,6 +1089,8 @@ impl Broker {
                     .format("outbox emit payload does not match permit fingerprint")),
             );
         }
-        self.run_detailed(&target.target_id, args, 0, None, wait)
+        // A helper that would write on after Pause or Esc writes nothing.
+        let min = super::verbs::HANDS_ACT_PROTOCOL;
+        self.run_detailed(&target.target_id, args, min, None, wait)
     }
 }

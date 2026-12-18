@@ -127,6 +127,10 @@ pub(super) enum HandsReqMirror {
     LeaseRevoke {
         #[serde(skip_serializing_if = "Option::is_none")]
         lease_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bundle_id: Option<String>,
     },
     #[serde(rename = "hands_lease_done")]
     LeaseDone { bundle_id: String },

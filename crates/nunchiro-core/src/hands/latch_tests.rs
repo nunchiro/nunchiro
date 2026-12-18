@@ -29,7 +29,8 @@ fn a_stop_is_on_disk_and_scopes_cover_only_their_own() {
             LatchScope::Session("s1".into()),
             LatchScope::App("com.apple.TextEdit".into()),
         ],
-    );
+    )
+    .unwrap();
     // Nothing is cached: what a restarted core reads is what these calls read.
     assert!(covers(&h.0, "s1", "com.apple.Preview"));
     assert!(covers(&h.0, "s2", "COM.apple.textedit"));
@@ -37,7 +38,7 @@ fn a_stop_is_on_disk_and_scopes_cover_only_their_own() {
     assert!(!all_stopped(&h.0));
     forget_session(&h.0, "s1");
     assert!(!covers(&h.0, "s1", "com.apple.Preview"));
-    set(&h.0, &[LatchScope::All]);
+    set(&h.0, &[LatchScope::All]).unwrap();
     assert!(all_stopped(&h.0) && covers(&h.0, "s9", "any"));
     resume(&h.0).unwrap();
     assert!(!covers(&h.0, "s1", "com.apple.TextEdit"));
@@ -74,7 +75,7 @@ fn an_unreadable_latch_is_stopped_until_resume() {
     assert!(all_stopped(&h.0));
     // A stop added to an unreadable file keeps "everything", and a resume repairs the file.
     private(b"{");
-    set(&h.0, &[LatchScope::Session("s1".into())]);
+    set(&h.0, &[LatchScope::Session("s1".into())]).unwrap();
     assert!(all_stopped(&h.0));
     private(b"{");
     resume(&h.0).unwrap();
@@ -103,7 +104,7 @@ fn a_helper_marker_is_a_stop_before_and_after_it_is_taken() {
 fn a_stop_that_cannot_be_saved_still_holds_and_resume_fails_closed() {
     let h = Home::new("readonly");
     std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o500)).unwrap();
-    set(&h.0, &[LatchScope::All]);
+    set(&h.0, &[LatchScope::All]).unwrap_err();
     assert!(all_stopped(&h.0));
     assert!(resume(&h.0).is_err());
     assert!(all_stopped(&h.0));
@@ -118,7 +119,7 @@ fn many_single_stops_become_everything() {
     let many: Vec<_> = (0..=SCOPES_MAX)
         .map(|n| LatchScope::Session(format!("s{n}")))
         .collect();
-    set(&h.0, &many);
+    set(&h.0, &many).unwrap();
     assert_eq!(scopes(&h.0), vec![LatchScope::All]);
 }
 
@@ -133,7 +134,8 @@ fn a_closed_chats_stop_goes_from_memory_too() {
             LatchScope::Session("s1".into()),
             LatchScope::Session("s2".into()),
         ],
-    );
+    )
+    .unwrap_err();
     std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(covers(&h.0, "s1", "any") && covers(&h.0, "s2", "any"));
     forget_session(&h.0, "s1");
@@ -153,7 +155,7 @@ fn a_pause_is_on_disk_until_the_owner_speaks_or_says_yes() {
         |h| resume(h).unwrap(),
     ];
     for end in ends {
-        set(&h.0, &[paused()]);
+        set(&h.0, &[paused()]).unwrap();
         assert!(covers(&h.0, "s1", "com.apple.TextEdit"));
         assert!(!covers(&h.0, "s2", "com.apple.TextEdit"));
         assert!(!all_stopped(&h.0));
@@ -161,7 +163,7 @@ fn a_pause_is_on_disk_until_the_owner_speaks_or_says_yes() {
         assert!(scopes(&h.0).is_empty());
     }
     // Words alone never take back a Stop that asks for a Yes.
-    set(&h.0, &[paused(), LatchScope::Session("s1".into())]);
+    set(&h.0, &[paused(), LatchScope::Session("s1".into())]).unwrap();
     unpause(&h.0, "s1");
     assert_eq!(scopes(&h.0), [LatchScope::Session("s1".into())]);
 }

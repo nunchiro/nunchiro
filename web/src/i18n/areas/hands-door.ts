@@ -121,6 +121,16 @@ declare module '../index' {
     'hands.ax.desc': true;
     'hands.ax.open': true;
     'hands.ax.hint': true;
+    'hands.tcc.title': true;
+    'hands.tcc.desc': true;
+    'hands.tcc.open': true;
+    'hands.tcc.grant.accessibility': true;
+    'hands.tcc.grant.automationNotes': true;
+    'hands.tcc.grant.automationSystemEvents': true;
+    'hands.tcc.grant.calendar': true;
+    'hands.tcc.grant.reminders': true;
+    'hands.pane.permissions': true;
+    'hands.apps.openHands': true;
   }
 }
 
@@ -243,4 +253,105 @@ export const en = {
   'hands.ax.desc': 'Lets Nunchiro Hands press buttons and type in the apps you allow. Only Nunchiro Hands holds it, never an agent.',
   'hands.ax.open': 'Open Accessibility settings',
   'hands.ax.hint': 'Turn on Nunchiro Hands in that list. This page updates by itself.',
+  'hands.tcc.title': 'Main app holds macOS permissions ({grants})',
+  'hands.tcc.desc': 'Agent shells started by Nunchiro can inherit permissions granted to Nunchiro.app. Remove these grants from Nunchiro.app in System Settings so only Nunchiro Hands.app holds them.',
+  'hands.tcc.open': 'Open Privacy Settings',
+  'hands.tcc.grant.accessibility': 'Accessibility',
+  'hands.tcc.grant.automationNotes': 'Automation (Notes)',
+  'hands.tcc.grant.automationSystemEvents': 'Automation (System Events)',
+  'hands.tcc.grant.calendar': 'Calendar',
+  'hands.tcc.grant.reminders': 'Reminders',
+  'hands.pane.permissions': 'Settings > macOS permissions',
+  'hands.apps.openHands': 'Open Hands',
+};
+
+export const ko = {
+  'hands.tcc.title': '기본 앱에 macOS 권한이 부여되어 있습니다 ({grants})',
+  'hands.tcc.desc': 'Nunchiro가 실행하는 에이전트 셸은 Nunchiro.app에 부여된 권한을 물려받을 수 있습니다. Nunchiro Hands.app만 권한을 갖도록 시스템 설정에서 Nunchiro.app의 권한을 제거하세요.',
+  'hands.tcc.open': '개인정보 보호 설정 열기',
+  'hands.tcc.grant.accessibility': '손쉬운 사용',
+  'hands.tcc.grant.automationNotes': '자동화 (메모)',
+  'hands.tcc.grant.automationSystemEvents': '자동화 (System Events)',
+  'hands.tcc.grant.calendar': '캘린더',
+  'hands.tcc.grant.reminders': '미리 알림',
+  'hands.pane.permissions': '설정 > macOS 권한',
+  'hands.apps.openHands': '핸즈 열기',
+};
+
+export const ja = {
+  'hands.tcc.title': 'メインアプリに macOS の権限が付与されています（{grants}）',
+  'hands.tcc.desc': 'Nunchiro が起動するエージェントシェルは Nunchiro.app の権限を引き継ぐ可能性があります。Nunchiro Hands.app のみが権限を持つよう、システム設定で Nunchiro.app の権限を削除してください。',
+  'hands.tcc.open': 'プライバシー設定を開く',
+  'hands.tcc.grant.accessibility': 'アクセシビリティ',
+  'hands.tcc.grant.automationNotes': 'オートメーション（メモ）',
+  'hands.tcc.grant.automationSystemEvents': 'オートメーション（System Events）',
+  'hands.tcc.grant.calendar': 'カレンダー',
+  'hands.tcc.grant.reminders': 'リマインダー',
+  'hands.pane.permissions': '設定 > macOS の権限',
+  'hands.apps.openHands': 'Handsを開く',
+};
+
+export const zhHans = {
+  'hands.tcc.title': '主应用持有 macOS 权限（{grants}）',
+  'hands.tcc.desc': '由 Nunchiro 启动的代理 Shell 可能会继承授予 Nunchiro.app 的权限。请在系统设置中移除 Nunchiro.app 的这些权限，仅保留给 Nunchiro Hands.app。',
+  'hands.tcc.open': '打开隐私设置',
+  'hands.tcc.grant.accessibility': '辅助功能',
+  'hands.tcc.grant.automationNotes': '自动化（备忘录）',
+  'hands.tcc.grant.automationSystemEvents': '自动化（System Events）',
+  'hands.tcc.grant.calendar': '日历',
+  'hands.tcc.grant.reminders': '提醒事项',
+  'hands.pane.permissions': '设置 > macOS 权限',
+  'hands.apps.openHands': '打开 Hands',
+};
+
+export const zhHant = {
+  'hands.tcc.title': '主應用程式持有 macOS 權限（{grants}）',
+  'hands.tcc.desc': '由 Nunchiro 啟動的代理 shell 可能會繼承授予 Nunchiro.app 的權限。請在系統設定中移除 Nunchiro.app 的這些權限，僅保留給 Nunchiro Hands.app。',
+  'hands.tcc.open': '開啟隱私權設定',
+  'hands.tcc.grant.accessibility': '輔助使用',
+  'hands.tcc.grant.automationNotes': '自動化（備忘錄）',
+  'hands.tcc.grant.automationSystemEvents': '自動化（System Events）',
+  'hands.tcc.grant.calendar': '行事曆',
+  'hands.tcc.grant.reminders': '提醒事項',
+  'hands.pane.permissions': '設定 > macOS 權限',
+  'hands.apps.openHands': '開啟 Hands',
+};
+
+export const es = {
+  'hands.tcc.title': 'La app principal tiene permisos de macOS ({grants})',
+  'hands.tcc.desc': 'Los shells de agentes iniciados por Nunchiro pueden heredar permisos concedidos a Nunchiro.app. Quita estos permisos de Nunchiro.app en Ajustes del Sistema para que solo los tenga Nunchiro Hands.app.',
+  'hands.tcc.open': 'Abrir ajustes de privacidad',
+  'hands.tcc.grant.accessibility': 'Accesibilidad',
+  'hands.tcc.grant.automationNotes': 'Automatización (Notas)',
+  'hands.tcc.grant.automationSystemEvents': 'Automatización (System Events)',
+  'hands.tcc.grant.calendar': 'Calendario',
+  'hands.tcc.grant.reminders': 'Recordatorios',
+  'hands.pane.permissions': 'Ajustes > Permisos de macOS',
+  'hands.apps.openHands': 'Abrir Hands',
+};
+
+export const fr = {
+  'hands.tcc.title': 'L’app principale détient des autorisations macOS ({grants})',
+  'hands.tcc.desc': 'Les shells d’agents lancés par Nunchiro peuvent hériter des autorisations accordées à Nunchiro.app. Retirez ces autorisations de Nunchiro.app dans Réglages Système afin que seule Nunchiro Hands.app les détienne.',
+  'hands.tcc.open': 'Ouvrir les réglages de confidentialité',
+  'hands.tcc.grant.accessibility': 'Accessibilité',
+  'hands.tcc.grant.automationNotes': 'Automatisation (Notes)',
+  'hands.tcc.grant.automationSystemEvents': 'Automatisation (System Events)',
+  'hands.tcc.grant.calendar': 'Calendrier',
+  'hands.tcc.grant.reminders': 'Rappels',
+  'hands.pane.permissions': 'Réglages > Autorisations macOS',
+  'hands.apps.openHands': 'Ouvrir Hands',
+};
+
+export const pt = {
+  'hands.tcc.title': 'O app principal possui permissões do macOS ({grants})',
+  'hands.tcc.desc': 'Shells de agentes iniciados pelo Nunchiro podem herdar permissões concedidas ao Nunchiro.app. Remova essas permissões do Nunchiro.app nos Ajustes do Sistema para que apenas o Nunchiro Hands.app as possua.',
+  'hands.tcc.open': 'Abrir Ajustes do Sistema',
+  'hands.tcc.grant.accessibility': 'Acessibilidade',
+  'hands.tcc.grant.automationNotes': 'Automação (Notas)',
+  'hands.tcc.grant.automationSystemEvents': 'Automação (System Events)',
+  'hands.tcc.grant.calendar': 'Calendário',
+  'hands.tcc.grant.reminders': 'Lembretes',
+  'hands.pane.permissions': 'Configurações > Permissões do macOS',
+  'hands.apps.openHands': 'Abrir Hands',
 };

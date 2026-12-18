@@ -16,6 +16,7 @@ import { sessionName } from '../../sessionNames';
 import type { Session } from '../../types';
 import { push as pushUndo } from '../../undo/store';
 import type { HandsProfile } from '../../wire/hands.gen';
+import { openHands } from '../agents/open';
 import { Row, Sec, Seg, Switch } from '../shell/Row';
 import { SavedSignIns } from './SavedSignIns';
 
@@ -86,6 +87,9 @@ export function MacApps({ core, t, sessions }: { core: CoreClient; t: T; session
           <Pop className="btn" end label={t('hands.apps.addRunning')} mark="add-app" disabled={!page} trigger={<><Icon name="plus" size={12} />{t('hands.apps.addRunning')}</>}>
             {(close) => <Running core={core} t={t} add={(bundle_id) => (close(), setView('app'), setNote(''), void change({ kind: 'add', bundle_id }))} />}
           </Pop>
+          <button type="button" className="btn q" data-ma="open-hands" onClick={openHands}>
+            {t('hands.apps.openHands')}
+          </button>
         </>
       }
     >

@@ -15,3 +15,5 @@ export const openAgents = (name?: string): void => void window.dispatchEvent(new
  *  `at` finds a field that is in no list (Providers' Use switch, from the Schedules widget's form). */
 export const SETTING_EVENT = 'nunchiro:settings.field';
 export const openSetting = (page: string, key: string, at?: string): void => void window.dispatchEvent(new CustomEvent(SETTING_EVENT, { detail: { page, key, at } }));
+export const HANDS_EVENT = 'nunchiro:hands';
+export const openHands = (): void => void window.dispatchEvent(new CustomEvent(HANDS_EVENT));

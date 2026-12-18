@@ -2000,7 +2000,8 @@ Dispatches an approved Exact-card Layer 1 write through the durable Effect State
 dispatch; ambiguous failures transition to `Unknown` and hold the resource blocked until reconciled).
 
 ### `nunchiro life reconcile <effect-id> --applied|--refused [--json]`
-Owner-only reconciliation of an `Unknown` Layer 1 effect record after checking the external state.
+Owner-only reconciliation of an `Unknown` Layer 1 effect record after checking the external state. The window shows such
+an action as a card in Needs you ("Did this happen?"); its two buttons, "It happened" and "It did not", do the same.
 
 ## Mac apps (Nunchiro Hands)
 

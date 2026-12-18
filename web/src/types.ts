@@ -102,7 +102,9 @@ export type OwnerAsk =
   // it, `plain` a field that shows its text, `note` the agent's line.
   | { type: 'hands_fill'; space: string; kind: 'password' | 'code'; place: VerifiedPlace; field?: string; plain?: boolean; state: string; note?: string }
   // A project lead proposes a machine policy change (`nunchiro machines propose`); nothing is written until Allow.
-  | { type: 'machine_policy'; target: { kind: 'this_mac' } | { kind: 'alias'; alias: string }; patch: Record<string, unknown>; reason: string; summary: string; from: string; place: string };
+  | { type: 'machine_policy'; target: { kind: 'this_mac' } | { kind: 'alias'; alias: string }; patch: Record<string, unknown>; reason: string; summary: string; from: string; place: string }
+  // An outward action whose result the core never saw: a yes says that it happened, a no that it did not. `at`: sent off.
+  | { type: 'effect_unknown'; effect_id: string; op: string; target: string; at: number };
 
 /** The verb a Step card would run once (crates/nunchiro-core/src/browser/mod.rs `Verb`). */
 export type StepVerb = { verb: 'click'; index: number } | { verb: 'press'; key: string } | { verb: 'snapshot'; full?: boolean; tree?: boolean };

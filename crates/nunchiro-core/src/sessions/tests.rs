@@ -11552,6 +11552,7 @@ mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
+mod effect_unknown_tests; // an outward action whose result is unknown waits for the owner's word
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
 mod hands_fill_tests; // a saved sign-in goes into a field: the owner's click and the lock first, and no secret in the core

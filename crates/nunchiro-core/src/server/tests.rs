@@ -521,6 +521,45 @@ fn window_answer_on_outbox_card_is_refused_even_for_verified_relay() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// The card of an outward action whose result is unknown: neither word counts through `core.sock`, where an agent's shell
+/// may ask, not even from a verified relay. The owner's window settles it.
+#[test]
+fn an_unknown_result_card_is_refused_on_the_socket_yes_and_no() {
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("srv-effunk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let mut s = Sessions::open(&home).unwrap();
+    let ask = crate::queue::OwnerAsk::EffectUnknown {
+        effect_id: "eff-1".into(),
+        op: "calendar_create".into(),
+        target: "calendar:Work".into(),
+        at: 1,
+    };
+    let item = s.queue.ask_owner("owner", ask).unwrap();
+    for answer in [crate::queue::Answer::AllowOnce, crate::queue::Answer::Deny] {
+        for relay in [false, true] {
+            let (item, answer) = (item.clone(), answer.clone());
+            let confirmed = true;
+            let mut plain = Request::Approval(crate::api::ApprovalReq::Answer {
+                item: item.clone(),
+                answer: answer.clone(),
+                confirmed,
+            });
+            let mut window = Request::Approval(crate::api::ApprovalReq::WindowAnswer {
+                item,
+                answer,
+                confirmed,
+            });
+            assert!(peer::check_window_only(&s, &mut plain, relay).is_err());
+            assert!(peer::check_window_only(&s, &mut window, relay).is_err());
+        }
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// A winding-down core answers NOT_SERVED and closes without reading a late request (`refuse_stopping`). The
 /// caller's write then fails with a broken pipe, but the answer is still read, so the CLI reruns the request on the
 /// next core instead of failing. A request larger than the socket buffer makes the write fail every time.

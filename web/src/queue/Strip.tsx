@@ -30,6 +30,7 @@ const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
  *  resolve their Lead ancestor via `top` and render as `Lead ▸ child`; board items use the board label. */
 export function trayWho(s: Session | undefined, d: Decision, byId: ReadonlyMap<string, Session>): string {
   if (d.board) return boardWho(d.board); // v1b-18: board
+  if (d.owner?.type === 'effect_unknown') return words()('outbox.card.kindHelper'); // the core's own card: no session asked
   if (!s) return words()('decisions.someSession');
   const child = sessionName(s);
   if (s.parent) {

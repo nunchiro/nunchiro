@@ -247,11 +247,12 @@ impl Sessions {
             },
         );
     }
-    /// Ticket 1002 lane 2 (check M7f): whether `id` is an Outbox card, which only the owner's window answers.
+    /// Ticket 1002 lane 2 (check M7f): whether `id` is an Outbox card, or the card of an outward action whose result is
+    /// unknown: only the owner's window answers these, yes or no.
     pub(crate) fn outward_card(&self, id: &str) -> bool {
         matches!(
             self.queue.owner_decision(id).and_then(|i| i.owner),
-            Some(queue::OwnerAsk::Outward { .. })
+            Some(queue::OwnerAsk::Outward { .. } | queue::OwnerAsk::EffectUnknown { .. })
         )
     }
     /// Ticket 1002 lane 2: the Outbox cards waiting for the user.
@@ -274,6 +275,7 @@ impl Sessions {
     /// Ticket 1002 lane 2, each tick: a yes past its undo time is approved and wakes the Home lead to send it; an
     /// approved card unspent for 10 minutes lapses; a card unanswered for 24 h expires. Each is a line in Home's room.
     pub(crate) fn expire_outbox(&mut self, now: u64) {
+        self.queue.sync_unknown_effects();
         let shown_of = |i: &queue::Decision| match &i.owner {
             Some(queue::OwnerAsk::Outward { tool, args, .. }) => {
                 crate::outbox::check(tool, args).ok()
@@ -434,3 +436,36 @@ impl Sessions {
 /// lives 10 minutes; a send runs in seconds).
 const OUTBOX_SENDING_MS: u64 = 15 * 60 * 1000;
 const OUTBOX_SENDING_MAX: usize = 16;
+/// The owner's word on an outward action whose result is unknown: the same write as `nunchiro life reconcile`.
+/// `None`: not such a card.
+pub(super) fn effect_unknown_answer(
+    sessions: &mut Sessions,
+    id: &str,
+    answer: &queue::Answer,
+    confirmed: bool,
+) -> Result<Option<Reply>, String> {
+    use crate::outbox::effect::{EffectStore, ReconcileOutcome};
+    let Some(queue::OwnerAsk::EffectUnknown { effect_id, .. }) =
+        sessions.queue.owner_decision(id).and_then(|i| i.owner)
+    else {
+        return Ok(None);
+    };
+    let outcome = match answer {
+        queue::Answer::AllowOnce => ReconcileOutcome::Applied,
+        queue::Answer::Deny => ReconcileOutcome::Refused,
+        _ => return Err("an owner item takes allow_once or deny".into()),
+    };
+    // A no from a row or a key would read as "not now", but it lets the same target run again.
+    if !confirmed {
+        return Err(answer::ON_ITS_CARD.into());
+    }
+    EffectStore::with_lock(&sessions.home, |s| {
+        // Settled on the command line since the card was drawn: its word stands, and the card goes.
+        if !s.unsettled().any(|r| r.id == effect_id) {
+            return Ok(());
+        }
+        s.reconcile_unknown(&effect_id, outcome, queue::now_ms())
+    })?;
+    sessions.queue.answer_owner(|i| i.id == id)?;
+    Ok(Some(Reply::Ack))
+}

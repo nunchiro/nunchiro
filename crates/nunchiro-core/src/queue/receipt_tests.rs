@@ -260,6 +260,15 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
         ),
         ("seal_agent_browser", OwnerAsk::SealAgentBrowser),
         (
+            "effect_unknown",
+            OwnerAsk::EffectUnknown {
+                effect_id: "eff-1".into(),
+                op: "calendar_create".into(),
+                target: "calendar:Work".into(),
+                at: 1,
+            },
+        ),
+        (
             "face_offer",
             OwnerAsk::FaceOffer {
                 bot: "b1".into(),

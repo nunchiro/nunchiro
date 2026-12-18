@@ -97,6 +97,7 @@ impl Queue {
             resized: BTreeMap::new(),
             graced: BTreeSet::new(),
             outbox_yes: BTreeMap::new(),
+            effects_seen: None,
             outbox_approved: vec![],
             foreign_owner,
             revision: Default::default(),

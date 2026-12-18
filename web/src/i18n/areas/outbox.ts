@@ -32,6 +32,15 @@ declare module '../index' {
     'outbox.card.sending': true;
     'outbox.card.undo': true;
     'outbox.effect.target': true;
+    'outbox.unknown.title': true;
+    'outbox.unknown.calendarCreate': true;
+    'outbox.unknown.calendarMove': true;
+    'outbox.unknown.reminderAdd': true;
+    'outbox.unknown.reminderComplete': true;
+    'outbox.unknown.shortcutRun': true;
+    'outbox.unknown.why': true;
+    'outbox.unknown.yes': true;
+    'outbox.unknown.no': true;
     'outbox.effect.reversibleYes': true;
     'outbox.effect.reversibleUndo': true;
     'outbox.effect.reversibleNo': true;
@@ -92,6 +101,16 @@ export const en = {
   'outbox.card.sending': "Sending in {n} s",
   'outbox.card.undo': "Undo",
   'outbox.effect.target': "Target",
+  // An action whose result is unknown. English only until release; other languages fall back to it.
+  'outbox.unknown.title': "Did this happen? {action}",
+  'outbox.unknown.calendarCreate': "New calendar event",
+  'outbox.unknown.calendarMove': "Move a calendar event",
+  'outbox.unknown.reminderAdd': "New reminder",
+  'outbox.unknown.reminderComplete': "Complete a reminder",
+  'outbox.unknown.shortcutRun': "Run a shortcut",
+  'outbox.unknown.why': "Nunchiro started this action but did not see its result, so it does not know whether it happened. Look in the app first. Other actions on the same target wait until you answer.",
+  'outbox.unknown.yes': "It happened",
+  'outbox.unknown.no': "It did not",
   'outbox.effect.reversibleYes': "Reversible",
   'outbox.effect.reversibleUndo': "{n} s undo",
   'outbox.effect.reversibleNo': "Not reversible",

@@ -6,6 +6,7 @@
 
 pub mod approval;
 pub mod board;
+pub mod bot_skills;
 pub mod browser;
 pub mod chat;
 pub mod envelope;
@@ -28,6 +29,10 @@ pub use approval::{APPROVAL_ALL_OPS, Answer, ApprovalReq, Level as ApprovalLevel
 pub use board::{
     Attachment as BoardAttachment, BOARD_ALL_OPS, BoardReq, Column as BoardColumn,
     Receipt as BoardReceipt, Source as BoardSource, State as BoardState,
+};
+pub use bot_skills::{
+    AttachedBotSkill, BOT_SKILL_ALL_OPS, BotSkillReply, BotSkillReq, DisabledGlobalSkill,
+    LocalSkillCandidate, LocalSkillSource, SkillAttachMode,
 };
 pub use browser::{BROWSER_ALL_OPS, BrowserReq, Verb};
 pub use chat::{CHAT_ALL_OPS, ChatReq, DiffScope};

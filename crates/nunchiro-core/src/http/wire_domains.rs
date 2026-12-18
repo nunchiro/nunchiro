@@ -4,8 +4,8 @@ use super::remote_tab::Registry;
 use crate::api::{Reply, Response};
 use nunchiro_safety::authorize::{CallerClass, authorize};
 use nunchiro_wire::{
-    BROWSER_ALL_OPS, BrowserReq, HANDS_ALL_OPS, HandsReply, HandsReq, PAGE_ALL_OPS, PageReq,
-    STEP_ALL_OPS, StepReq, WireResponse,
+    BOT_SKILL_ALL_OPS, BROWSER_ALL_OPS, BotSkillReq, BrowserReq, HANDS_ALL_OPS, HandsReply,
+    HandsReq, PAGE_ALL_OPS, PageReq, STEP_ALL_OPS, StepReq, WireResponse,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,6 +26,7 @@ enum Domain {
     Step,
     Page,
     Hands,
+    BotSkills,
 }
 
 fn peek_frame_domain(text: &str) -> Option<Domain> {
@@ -46,6 +47,8 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
         Some(Domain::Page)
     } else if HANDS_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::Hands)
+    } else if BOT_SKILL_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::BotSkills)
     } else {
         None
     }
@@ -56,6 +59,8 @@ enum WindowFrame {
     Inline(Value),
     /// Blocking owner-window Hands frame (the window picker, a live stream, a lease or fill Yes, a sign-in, the vault) that runs off-loop via `jobs.spawn_result`.
     AsyncHands { id: u64, req: HandsReq },
+    /// Owner-window local bot-skills I/O frame that runs off-loop via `jobs.spawn_result`.
+    AsyncBotSkills { id: u64, req: BotSkillReq },
 }
 
 fn run_owner_window_hands(
@@ -165,14 +170,29 @@ fn try_route_window_frame(
                 frame.id, &response,
             )))
         }
+        Domain::BotSkills => {
+            let frame = serde_json::from_str::<WindowWireFrame<BotSkillReq>>(text).ok()?;
+            Some(WindowFrame::AsyncBotSkills {
+                id: frame.id,
+                req: frame.request,
+            })
+        }
     }
 }
 
+fn run_owner_window_bot_skills(
+    home: &Path,
+    req: BotSkillReq,
+) -> WireResponse<nunchiro_wire::BotSkillReply> {
+    let authed = authorize(req, CallerClass::OwnerWindow).map_err(|e| e.to_string())?;
+    crate::team::bot_skills::handle_owner_request(home, authed.into_request())
+}
+
 /// Dispatches an owner-window WebSocket frame (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`,
-/// `HandsReq`). A Hands request that waits for the helper runs off-loop via `jobs.spawn_result` so `hands_kill_switch`
-/// and session output never stall behind it, such as an open macOS window picker. Returns `None` when `text`
-/// belongs to legacy `Frame`, `Some(None)` when spawned off-loop, or `Some(Some(out))` for an
-/// immediate reply.
+/// `HandsReq`, `BotSkillReq`). A Hands or bot-skills request runs off-loop via `jobs.spawn_result`
+/// so `hands_kill_switch` and session output never stall behind disk or helper I/O. Returns `None`
+/// when `text` belongs to legacy `Frame`, `Some(None)` when spawned off-loop, or `Some(Some(out))`
+/// for an immediate reply.
 pub(super) fn try_dispatch(
     text: &str,
     registry: &Registry,
@@ -189,6 +209,10 @@ pub(super) fn try_dispatch(
                 run_owner_window_hands(&registry, &stopping, &home, req)
             }))
         }
+        WindowFrame::AsyncBotSkills { id, req } => {
+            let home = home.to_path_buf();
+            Some(jobs.spawn_result(id, move || run_owner_window_bot_skills(&home, req)))
+        }
     }
 }
 
@@ -204,6 +228,10 @@ pub(crate) fn try_handle_window_frame(
         WindowFrame::Inline(out) => Some(out),
         WindowFrame::AsyncHands { id, req } => {
             let response = run_owner_window_hands(registry, &stopping, home, req);
+            Some(super::refusal::reply_frame(id, &response))
+        }
+        WindowFrame::AsyncBotSkills { id, req } => {
+            let response = run_owner_window_bot_skills(home, req);
             Some(super::refusal::reply_frame(id, &response))
         }
     }

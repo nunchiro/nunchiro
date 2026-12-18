@@ -1,6 +1,7 @@
 // Ticket 1168 (mockup docs/design/bots-1166.html): a bot as the core keeps it (crates/nunchiro-core/src/team/bots.rs). It is
 // the teammate with the same id, plus a face, a seat and a model rule; `team_list` answers both lists in the same order.
 import { useSyncExternalStore } from 'react';
+import type { CoreClient } from '../api';
 import { shownStatus, type Session } from '../types';
 
 export type Seat = { kind: 'none' } | { kind: 'chief' } | { kind: 'lead'; project: string };
@@ -97,3 +98,103 @@ export const onTemplates = (f: () => void) => (galleryAsks.add(f), () => void ga
 const hands = new Set<(path: string) => void>();
 export const askHand = (path: string) => hands.forEach((f) => f(path));
 export const onHand = (f: (path: string) => void) => (hands.add(f), () => void hands.delete(f));
+
+export type LocalSkillSource = 'agents' | 'claude' | 'codex' | 'nunchiro';
+export type SkillAttachMode = 'copy' | 'move_global';
+
+export type AttachedBotSkill = {
+  name: string;
+  bytes: number;
+  description: string;
+  moved_from?: LocalSkillSource;
+  moved_from_path?: string;
+  can_restore_global: boolean;
+};
+
+export type DisabledGlobalSkill = {
+  source_kind: LocalSkillSource;
+  name: string;
+  display_path: string;
+  attached_bots: string[];
+  moved_at_ms: number;
+};
+
+export type LocalSkillCandidate = {
+  name: string;
+  source_kind: LocalSkillSource;
+  display_path: string;
+  bytes: number;
+  description: string;
+  is_symlink: boolean;
+  already_attached: boolean;
+  extra_files_count: number;
+  ineligible_reason?: string;
+};
+
+export type BotSkillsListReply = {
+  bot_id: string;
+  skills: AttachedBotSkill[];
+  max_skills: number;
+  disabled_globals?: DisabledGlobalSkill[];
+};
+
+export type BotLocalSkillsScanReply = {
+  skills: LocalSkillCandidate[];
+  disabled_globals?: DisabledGlobalSkill[];
+};
+
+export type BotSkillRestoredReply = {
+  source_kind: LocalSkillSource;
+  name: string;
+  restored_path: string;
+  skills?: AttachedBotSkill[];
+  disabled_globals?: DisabledGlobalSkill[];
+};
+
+const BOT_SKILL_OP = {
+  list: 'bot_skills_list',
+  scan: 'bot_local_skills_scan',
+  attach: 'bot_skill_attach',
+  remove: 'bot_skill_remove',
+  restoreGlobal: 'bot_skill_restore_global',
+} as const;
+
+type BotSkillOp = (typeof BOT_SKILL_OP)[keyof typeof BOT_SKILL_OP];
+
+function callBotSkill<T>(core: CoreClient, op: BotSkillOp, body: Record<string, unknown>): Promise<T> {
+  return core.request({ op, ...body }) as Promise<T>;
+}
+
+export const listBotSkills = (core: CoreClient, botId: string) =>
+  callBotSkill<BotSkillsListReply>(core, BOT_SKILL_OP.list, { bot_id: botId });
+
+export const scanLocalSkills = (core: CoreClient, botId: string) =>
+  callBotSkill<BotLocalSkillsScanReply>(core, BOT_SKILL_OP.scan, { bot_id: botId });
+
+export const attachLocalSkill = (
+  core: CoreClient,
+  botId: string,
+  sourceKind: LocalSkillSource,
+  name: string,
+  mode: SkillAttachMode,
+) =>
+  callBotSkill<BotSkillsListReply>(core, BOT_SKILL_OP.attach, {
+    bot_id: botId,
+    source_kind: sourceKind,
+    name,
+    mode,
+  });
+
+export const removeBotSkill = (core: CoreClient, botId: string, name: string, restoreGlobal = false) =>
+  callBotSkill<BotSkillsListReply>(core, BOT_SKILL_OP.remove, {
+    bot_id: botId,
+    name,
+    ...(restoreGlobal ? { restore_global: true } : {}),
+  });
+
+export const restoreGlobalSkill = (core: CoreClient, sourceKind: LocalSkillSource, name: string, botId: string) =>
+  callBotSkill<BotSkillRestoredReply>(core, BOT_SKILL_OP.restoreGlobal, {
+    source_kind: sourceKind,
+    name,
+    bot_id: botId,
+  });

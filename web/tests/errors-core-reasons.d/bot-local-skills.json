@@ -1,0 +1,4 @@
+{
+  "could not serialize skill backup: {}": "internal: serde_json serialization of the in-memory DisabledGlobalBackup struct cannot fail",
+  "invalid skill file": "guard: SKILL_FILE is the compile-time constant SKILL.md and never contains a NUL byte"
+}

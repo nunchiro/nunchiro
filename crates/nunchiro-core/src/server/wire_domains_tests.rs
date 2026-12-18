@@ -822,3 +822,156 @@ fn unix_list_omits_persisted_post_v010_owner_asks_after_rollback() {
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn bot_skill_rpcs_are_strictly_owner_only_and_refuse_agents_tokens_and_browsers() {
+    use nunchiro_wire::{BotSkillReply, BotSkillReq, LocalSkillSource, SkillAttachMode};
+
+    let home = scratch_home("bot-skills-auth");
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "Scout".into(),
+                job: "Triages issues.".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: None,
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let bot_id = saved[0].id.clone();
+
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let quitting = AtomicBool::new(false);
+    let owner_token = "owner-secret-token";
+    let agent_token = "agent-session-token";
+    let outside_token = format!("{}outside-test", crate::tokens::SECRET_PREFIX);
+
+    let all_reqs = vec![
+        BotSkillReq::BotSkillsList {
+            bot_id: bot_id.clone(),
+        },
+        BotSkillReq::BotLocalSkillsScan {
+            bot_id: Some(bot_id.clone()),
+        },
+        BotSkillReq::BotSkillAttach {
+            bot_id: bot_id.clone(),
+            source_kind: LocalSkillSource::Claude,
+            name: "demo".into(),
+            mode: SkillAttachMode::Copy,
+        },
+        BotSkillReq::BotSkillRemove {
+            bot_id: bot_id.clone(),
+            name: "demo".into(),
+            restore_global: false,
+        },
+        BotSkillReq::BotSkillRestoreGlobal {
+            source_kind: LocalSkillSource::Claude,
+            name: "demo".into(),
+            bot_id: Some(bot_id.clone()),
+        },
+    ];
+
+    // 1. Owner socket succeeds for bot_skills_list.
+    let mut owner_line = serde_json::to_string(&WireEnvelope {
+        token: owner_token.into(),
+        request: BotSkillReq::BotSkillsList {
+            bot_id: bot_id.clone(),
+        },
+    })
+    .unwrap();
+    owner_line.push('\n');
+    let raw = send_raw(
+        &home,
+        &sessions,
+        &stopping,
+        &quitting,
+        None,
+        owner_token,
+        &owner_line,
+    );
+    let reply: WireResponse<BotSkillReply> = serde_json::from_str(&raw).unwrap();
+    assert!(
+        matches!(
+            reply,
+            Ok(BotSkillReply::BotSkills {
+                ref skills,
+                max_skills,
+                ..
+            }) if skills.is_empty() && max_skills == crate::team::bot_skills::MAX_BOT_SKILLS
+        ),
+        "owner socket list reply: {reply:?}"
+    );
+
+    // 2. Agent socket token, outside token, remote forwarding, and paired browser are all refused.
+    for req in &all_reqs {
+        for bad_tok in [agent_token, outside_token.as_str()] {
+            let mut env_line = serde_json::to_string(&WireEnvelope {
+                token: bad_tok.into(),
+                request: req.clone(),
+            })
+            .unwrap();
+            env_line.push('\n');
+            let out = send_raw(
+                &home,
+                &sessions,
+                &stopping,
+                &quitting,
+                None,
+                owner_token,
+                &env_line,
+            );
+            let resp: WireResponse<BotSkillReply> = serde_json::from_str(&out).unwrap();
+            assert!(
+                resp.is_err(),
+                "non-owner token {bad_tok} must be refused for {}",
+                req.op_name()
+            );
+        }
+
+        let mut remote_line = json!({
+            "token": owner_token,
+            "request": {
+                "op": "remote",
+                "machine": "peer-1",
+                "request": req,
+            }
+        })
+        .to_string();
+        remote_line.push('\n');
+        let remote_out = send_raw(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            None,
+            owner_token,
+            &remote_line,
+        );
+        assert!(
+            remote_out.contains("Err"),
+            "remote forward must be refused for {}: {remote_out}",
+            req.op_name()
+        );
+
+        let ws_frame = json!({ "id": 1, "request": req }).to_string();
+        let browser_res = crate::http::browser::allowed(&ws_frame);
+        assert!(
+            browser_res.is_err(),
+            "paired browser must be refused for {}: {browser_res:?}",
+            req.op_name()
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+}

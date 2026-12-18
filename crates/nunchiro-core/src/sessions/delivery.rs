@@ -102,6 +102,8 @@ pub(super) struct EntryDelivery {
     pub(super) touched: Option<u64>,
     /// Queued parent-wake provenance: `send_id -> (child_id, reached, completion_seq)`.
     pub(super) wake_keys: BTreeMap<String, (String, Reached, u64)>,
+    /// Queued non-ACP hand-off picks: `send_id -> (model, effort)` that the seat must run on.
+    pub(super) handoff_picks: BTreeMap<String, (Option<String>, Option<String>)>,
     /// UX-MID-01: model/effort switch queued during a turn and applied at the turn boundary.
     pub(super) next_switch: Option<super::next_switch::NextSwitch>,
 }
@@ -246,6 +248,7 @@ impl EntryDelivery {
         self.typing_until = None;
         self.direct_until = None;
         self.wake_keys.clear();
+        self.handoff_picks.clear();
         self.next_switch = None;
     }
 
@@ -283,6 +286,8 @@ impl EntryDelivery {
             self.dropped_copy = None;
         }
         self.wake_keys
+            .retain(|send_id, _| meta.send_queue.iter().any(|s| s.id == *send_id));
+        self.handoff_picks
             .retain(|send_id, _| meta.send_queue.iter().any(|s| s.id == *send_id));
     }
 

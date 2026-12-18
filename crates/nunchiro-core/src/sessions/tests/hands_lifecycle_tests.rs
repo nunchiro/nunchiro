@@ -158,7 +158,7 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
 
     // 3. Handoff (`handoff_target`, Claude -> Codex) succeeds and preserves `reach.hands == true`.
     let (_, handoff_res) = core
-        .handoff_target("owner-hands-1", AgentKind::Codex, None)
+        .handoff_target("owner-hands-1", AgentKind::Codex, None, (None, None))
         .expect("handoff_target must succeed");
     let mut handoff_launch = match handoff_res {
         Err(launch) => *launch,

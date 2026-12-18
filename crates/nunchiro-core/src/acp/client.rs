@@ -1,7 +1,6 @@
 //! The ACP v1 client side of one agent: a stdio child of the core (its own session, ended with the core), one reader
-//! thread and one writer thread. The reader answers the client capabilities itself (files confined to the session
-//! root, terminals in core PTYs) and hands everything a person or the registry must see to `events`; nothing here
-//! takes the registry lock, and nothing the registry calls blocks on the agent.
+//! and one writer thread. The reader answers client capabilities itself (files confined to the session root, terminals
+//! in core PTYs) and sends user/registry messages to `events`; nothing here takes the registry lock or blocks the registry.
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -20,13 +19,11 @@ use std::{
 pub const PROTOCOL: u64 = 1;
 /// One agent message at most; a longer line refuses the agent (the session ends failed).
 const LINE_MAX: u64 = 1024 * 1024;
-/// What one queued event may hold: the reader cuts payloads to this before queueing (same rule as the chat feed),
-/// so the bounded channel holds at most EVENTS_MAX of these.
+/// Max queued event payload size (cut by reader before queueing, matching chat feed).
 pub const QUEUED_MAX: usize = 64 * 1024;
 const TERMINALS_MAX: usize = 16;
 const TERMINAL_OUTPUT_MAX: usize = 1024 * 1024;
-/// Messages waiting for the registry's next pass; a full channel holds the reader, so the agent waits on its own
-/// stdout (backpressure) instead of the core growing.
+/// Bounded event queue; a full channel applies backpressure to the reader and agent stdout.
 const EVENTS_MAX: usize = 1024;
 /// At most this many events per registry pass, so a flooding agent cannot hold the registry lock.
 const EVENTS_PER_PASS: usize = 256;
@@ -58,10 +55,15 @@ pub enum Event {
     },
     /// One `session/update` body.
     Update(Value),
-    /// Ticket 358: the answer to `session/set_config_option`: the agent's config options (`Null` when it sent none), or its error.
+    /// Late answer to a timed-out/revert request, delivered atomically across `EVENTS_PER_PASS`.
+    LateReply {
+        config: Option<Value>,
+        mode_id: Option<String>,
+    },
+    /// Answer to `session/set_config_option`: its result (with updated config options, if sent) or error.
     ConfigSet(Result<Value, String>),
-    /// Answer to `session/set_mode` (or mode `session/set_config_option`): optional reported mode id, or error.
-    ModeSet(Result<Option<String>, String>),
+    /// Answer to `session/set_mode` (or mode `session/set_config_option`): its result, or its error.
+    ModeSet(Result<Value, String>),
     /// A prompt's response: prompt id plus `(stop_reason, optional_usage)` or the error.
     TurnEnd {
         prompt: u64,
@@ -78,8 +80,7 @@ pub struct Client {
     next: u64,
     /// The id of the prompt in flight (0: none). Only its response ends a turn.
     prompting: Arc<AtomicU64>,
-    /// The id of the `session/set_config_option` in flight (0: none). A newer one replaces it, so an agent that never
-    /// answers cannot lock the choice.
+    /// In-flight `session/set_config_option` id (0: none); replaced by newer calls to prevent lockup.
     setting: Arc<AtomicU64>,
     mode_setting: Arc<AtomicU64>,
     terminals: Arc<Terminals>,
@@ -502,15 +503,12 @@ impl Reader {
             }
             Some(OPEN) if self.initialized && !self.opened => self.handle_open(m, error),
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.mode_setting, id) => {
-                let res = error.map_or_else(
-                    || Ok(super::modes::extract_set_mode_reply(&m["result"])),
-                    Err,
-                );
+                let res = error.map_or_else(|| Ok(m["result"].clone()), Err);
                 let _ = self.tell.send(Event::ModeSet(res));
                 true
             }
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.setting, id) => {
-                let res = error.map_or_else(|| Ok(m["result"]["configOptions"].clone()), Err);
+                let res = error.map_or_else(|| Ok(m["result"].clone()), Err);
                 let _ = self.tell.send(Event::ConfigSet(res));
                 true
             }
@@ -527,6 +525,29 @@ impl Reader {
                     Err,
                 );
                 let _ = self.tell.send(Event::TurnEnd { prompt: id, end });
+                true
+            }
+            // A set's answer after its 15 s, or a revert's, ends nothing, but any config or mode in it is the
+            // agent's now: taken as the update the agent may send at any time.
+            Some(id) if id >= FIRST_PROMPT && error.is_none() => {
+                let res = &m["result"];
+                let config = res["configOptions"]
+                    .is_array()
+                    .then(|| {
+                        let mut u = json!({"configOptions": res["configOptions"]});
+                        (fit(&mut u) && u["truncated"] != true).then(|| u["configOptions"].take())
+                    })
+                    .flatten();
+                let mode_id =
+                    super::modes::unforwarded_mode_reply(res, config.is_some()).filter(|m| {
+                        let mut u = json!({"currentModeId": m});
+                        fit(&mut u) && u["truncated"] != true
+                    });
+                if config.is_some() || mode_id.is_some() {
+                    let _ = self.tell.send(Event::LateReply { config, mode_id });
+                } else if !res["configOptions"].is_array() {
+                    eprintln!("acp: ignored a response to no request in flight");
+                }
                 true
             }
             _ => {

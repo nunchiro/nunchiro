@@ -333,7 +333,7 @@ impl Sessions {
                 return Err("pick one of the agent's models".into());
             }
             let acp = self.entry(id)?.acp.as_mut().ok_or("agent is not running")?;
-            acp.switch(&meta, model, effort)?;
+            acp.switch(model, effort)?;
             return Ok(Reply::Ack);
         }
         // Ticket 358: Claude's own picker, which this switch walks, lists only its models, so a custom id starts a
@@ -343,6 +343,11 @@ impl Sessions {
         } else {
             check_model(meta.kind, model.as_deref(), effort.as_deref())?;
         }
+        handoff::check_switch_against_handoffs(
+            self.entry(id)?,
+            model.as_deref(),
+            effort.as_deref(),
+        )?;
         let (snapshot, screen) = self.switch_checks(id, meta.kind)?; // W35: claude_modes.rs
         if meta.kind == AgentKind::Codex {
             let args = carried_codex_args(self.entry(id)?.args.as_deref())?;

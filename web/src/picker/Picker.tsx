@@ -234,11 +234,12 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   };
   /** What the pick does where the session cannot start anew: another agent's hands the chat over (an ACP session has no
    *  hand-off), its own agent switches (`choose`) or, on an id Claude's picker lacks, starts beside it (`startOn`). */
-  const usual = (pick: Required<Draft>, why: 'pk.notMoved' | 'pk.modeHandoff' | 'pk.modeKept') => {
+  const usual = (pick: Required<Draft>, why?: 'pk.notMoved' | 'pk.modeHandoff' | 'pk.modeKept') => {
     if (pick.agent === tabId) return void (switchable(pick.model) ? choose({ model: pick.model, effort: pick.effort }) : startOn(pick.model));
     const { base, name } = agentAt(pick.agent);
-    if (kind !== 'acp') handOff(s.id, base, base === 'acp' ? pick.agent.slice(4) : undefined);
-    setMsg({ text: docT()(why, { who: name }), error: true }); // after the hand-off, which clears this chip's message
+    // OD28-01i: the other agent starts on the model and level picked for it.
+    if (kind !== 'acp') handOff(s.id, base, base === 'acp' ? pick.agent.slice(4) : undefined, undefined, { model: pick.model, effort: pick.effort });
+    if (why) setMsg({ text: docT()(why, { who: name }), error: true }); // after the hand-off, which clears this chip's message
   };
   /** A pick in a fresh session: waits for the transcript read of the popover's opening, then starts anew on it. */
   const anew = (pick: Required<Draft>, read = emptyRead.current) => {
@@ -259,7 +260,9 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     setDraft(null);
     // A fresh Codex has no conversation to resume yet (the core refuses its switch), so its own model is a new start too.
     const own = !!pending && !pending.agent && kind === 'codex' && mayBeFresh && (pending.model !== activeModel || pending.effort !== activeEffort);
-    if (pending && (pending.agent || own)) anew({ agent: pending.agent ?? tabId, model: pending.model, effort: pending.effort });
+    // After a message, another agent's pick hands the chat over to it on that model (OD28-01i).
+    if (pending?.agent && !mayBeFresh) usual({ agent: pending.agent, model: pending.model, effort: pending.effort });
+    else if (pending && (pending.agent || own)) anew({ agent: pending.agent ?? tabId, model: pending.model, effort: pending.effort });
     else if (pending) void choose(pending);
     if (refocus) trigger.current?.focus();
   };
@@ -333,14 +336,32 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     ),
     extra: yours.length ? { heading: t('pk.yourModels', { who }), rows: yours.map((o) => modelRow(o, !to && o.value === model, act(() => o.value !== model && (free ? anew({ agent: tabId, model: o.value, effort: null }) : void startOn(o.value))))) } : undefined,
   };
-  // Another agent's tab hands this chat over; choosing it starts nothing (Enter does).
+  /** Another agent's models, as a new session of it starts on them; `Default` only where a start can take it. */
+  const startRows = (id: string, withDefault: boolean): ModelRow[] => {
+    const { base, row } = agentAt(id);
+    return startModels(base, custom, row)
+      .filter((o) => (withDefault || o.value !== null) && !isOff(off, base, o.value, row?.name))
+      .map((o) => ({
+        key: `${id}:${o.value ?? ''}`,
+        label: o.value === null ? t('mw.picker.defaultRow') : o.label,
+        checked: draft?.agent === id && draft.model === o.value,
+        pick: () => {
+          const { effort } = startChoice(sessions, null, id as QuickKind, s.project, { model: o.value });
+          // OD28-01i: an ACP agent's saved level only while it still lists it; the core refuses an unlisted one.
+          const listed = base !== 'acp' || !!row?.efforts?.some((e) => e.value === effort);
+          setDraft({ agent: id, model: o.value, effort: listed ? effort : null });
+        },
+      }));
+  };
+  // Another agent's tab hands this chat over; choosing it starts nothing (Enter does). OD28-01i: its models start it on
+  // one (the popover's close hands over); the action starts it as it last ran. A hand-off has no Default to start on.
   const handTab = (id: string, name: string, logo: ReactNode, words: string, run: () => void): AgentTab => ({
     id,
     name,
     logo,
     heading: t('mw.picker.handoff'),
     explain: t('pk.handNote', { who: name }),
-    rows: [],
+    rows: startRows(id, false),
     actions: [{ id: `handoff-${id}`, label: words, run: act(run) }],
   });
   // With nothing said yet there is nothing to hand over: the other agent's tab picks its model, as the start screen does.
@@ -351,14 +372,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       name,
       logo: <AgentLogo kind={base} name={row?.name} size={18} />,
       heading: t('mw.picker.modelGroup', { who: name }),
-      rows: startModels(base, custom, row)
-        .filter((o) => !isOff(off, base, o.value, row?.name))
-        .map((o) => ({
-          key: `${id}:${o.value ?? ''}`,
-          label: o.value === null ? t('mw.picker.defaultRow') : o.label,
-          checked: draft?.agent === id && draft.model === o.value,
-          pick: () => setDraft({ agent: id, model: o.value, effort: startChoice(sessions, null, id as QuickKind, s.project, { model: o.value }).effort }),
-        })),
+      rows: startRows(id, true),
     };
   };
   const others = [...AGENTS.filter((k) => !agentsOff.includes(k as AgentCli)), ...acpAgents.map((r) => `acp:${r.name}`)].filter((id) => id !== tabId);
@@ -379,7 +393,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
         ];
   const order = kind === 'acp' && !free ? [tabId] : [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
   // Another agent's tab shows no level of this one: its own come with a model picked there.
-  const browsing = free && !!viewing && viewing !== draft?.agent && others.includes(viewing) ? agentAt(viewing) : undefined;
+  const browsing = (free || kind !== 'acp') && !!viewing && viewing !== draft?.agent && others.includes(viewing) ? agentAt(viewing) : undefined;
   const tabs = [ownTab, ...handTabs].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
   // Levels: Claude's (no Default row: a running session cannot be sent back to it), Codex's per-model reasoning levels

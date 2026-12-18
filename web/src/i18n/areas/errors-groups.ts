@@ -34,6 +34,8 @@ declare module '../index' {
     'err.h.cleanup': true;
     'err.h.teamLeft': true;
     'err.h.outboxOpen': true;
+    'err.h.modeFirst': true;
+    'err.h.ownModel': true;
   }
 }
 
@@ -70,6 +72,8 @@ export const en = {
   'err.h.cleanup': "The cleanup script of the worktree failed, so the worktree was kept. Its cleanup tab shows the reason. Fix the script in Settings › Git & worktrees, then remove the worktree again.",
   'err.h.teamLeft': "The bot was removed, but something it left could not be stopped or switched off. Details below say what is left to do.",
   'err.h.outboxOpen': "Your mail app or Calendar did not open, so the card is still waiting. Details below say why. Check that app, then press the button again.",
+  'err.h.modeFirst': "This chat’s permission mode is not in effect yet. Pick its permission mode first, then pick the model again.",
+  'err.h.ownModel': "That agent already runs in this conversation on its own model. Change the model in its chat, or hand off without picking one.",
 };
 
 export const ko = {

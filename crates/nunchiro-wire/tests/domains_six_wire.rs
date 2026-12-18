@@ -117,6 +117,8 @@ fn chat_corpus() -> Vec<ChatReq> {
             to: AgentKind::Codex,
             text: "continue".into(),
             acp_agent: None,
+            model: None,
+            effort: None,
         },
         ChatReq::Subagents {
             id: "s1".into(),
@@ -495,6 +497,8 @@ fn minimal_payload_deserialization_omitting_optional_and_default_fields() {
             to: AgentKind::Codex,
             text: "hi".into(),
             acp_agent: None,
+            model: None,
+            effort: None,
         }
     );
     assert_eq!(
@@ -587,4 +591,45 @@ fn from_value_enforces_max_json_depth_on_2mib_stack() {
     handle
         .join()
         .expect("2 MiB thread completed without stack overflow");
+}
+
+/// OD28-01i: a hand-off's model and effort round-trip; an old client's request without them reads as before and a new
+/// one without them writes no key.
+#[test]
+fn handoff_send_model_and_effort_round_trip() {
+    let old = r#"{"op":"handoff_send","from":"s1","to":"claude","text":"hi"}"#;
+    let read: ChatReq = serde_json::from_str(old).unwrap();
+    assert!(matches!(
+        &read,
+        ChatReq::HandoffSend {
+            model: None,
+            effort: None,
+            ..
+        }
+    ));
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        serde_json::from_str::<Value>(old).unwrap(),
+        "no model or effort key is written"
+    );
+    let picked = json!({"op":"handoff_send","from":"s1","to":"codex","text":"hi","model":"gpt-5.5","effort":"high"});
+    let read: ChatReq = serde_json::from_value(picked.clone()).unwrap();
+    assert_eq!(
+        read,
+        ChatReq::HandoffSend {
+            from: "s1".into(),
+            to: AgentKind::Codex,
+            text: "hi".into(),
+            acp_agent: None,
+            model: Some("gpt-5.5".into()),
+            effort: Some("high".into()),
+        }
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), picked);
+    assert!(
+        serde_json::from_value::<ChatReq>(
+            json!({"op":"handoff_send","from":"s1","to":"codex","text":"hi","model":5})
+        )
+        .is_err()
+    );
 }

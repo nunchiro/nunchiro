@@ -1,0 +1,3 @@
+{
+  "not a hand-off": "guard: handoff_send's own handler refuses any other chat request; the dispatch sends it only ChatReq::HandoffSend"
+}

@@ -7,6 +7,12 @@ appended to LOG as received, so a test reads the answers the core gave. `load` d
 `fsask` asks for a file and a terminal before answering `session/new`; `child-writes` leaves a child that keeps sending
 updates on the shared stdout and exits after its first prompt. Ticket 358: `nomodels` reports no model option;
 `set-fails` answers session/set_config_option with an error; `many:N` adds N long model ids after the two short ones.
+OD28-01i: `set-ignores` answers session/set_config_option Ok with its options unchanged; `mode-set-fails-once`
+refuses its first session/set_mode only. `set-empty` answers session/set_config_option `{}` and changes nothing;
+`set-empty-late` answers `{}`, then changes and reports it in a config_option_update; `effort-resets-model` goes back to
+its first model when its level is set; `model-resets-mode:ID` goes to mode ID when its model is set; `mode-resets-model`
+goes to the model `smart` when its mode is set and says so in that reply; `mode-set-silent` answers session/set_mode `{}`
+and reports nothing, as Gemini CLI does; `mode-set-contrary` reports its old mode again, then answers `{}`. The prompt `become-smart` goes to the model `smart`, reports it, ends the turn.
 `held`: a prompt that names handoff.md (not a takeover) holds its turn until a file LOG.go exists, then removes it and ends the turn
 (the test writes the note meanwhile, as a coordinator would in that turn).
 Ticket 1130: while a file LOG.noload exists, `session/load` answers an error (a resume whose load fails).
@@ -387,6 +393,61 @@ def on_prompt(message):
         end_turn()
     elif text == "longline":
         raw("x" * (17 * 1024 * 1024) + "\n")
+    elif text == "become-smart":
+        set_option("model", "smart")
+        update(session, {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
+        end_turn()
+    elif text.startswith("leave-plan:"):
+        # Asks to leave its mode (ACP `switch_mode`); on the owner's allow it goes to the named mode(s) and says so.
+        def answered(m):
+            if m.get("result", {}).get("outcome", {}).get("optionId") == "once":
+                modes = [x for x in text[11:].split(",") if x]
+                if len(modes) > 1 and SESSION_MODES is not None:
+                    lines = []
+                    for mode_id in modes:
+                        set_option("mode", mode_id)
+                        SESSION_MODES["currentModeId"] = mode_id
+                        lines.append(json.dumps({
+                            "jsonrpc": "2.0", "method": "session/update",
+                            "params": {"sessionId": session,
+                                       "update": {"sessionUpdate": "current_mode_update",
+                                                  "currentModeId": mode_id}},
+                        }))
+                    if prompt["id"] is not None:
+                        lines.append(json.dumps({
+                            "jsonrpc": "2.0", "id": prompt["id"],
+                            "result": {"stopReason": "end_turn"},
+                        }))
+                        prompt["id"] = None
+                        prompt["mode"] = None
+                    raw("\n".join(lines) + "\n")
+                    open(LOG + ".burst", "w").close()
+                    return
+                go_to_mode(session, modes[0])
+            end_turn()
+        request("session/request_permission",
+                {"sessionId": session, "options": ALL_OPTIONS,
+                 "toolCall": {"toolCallId": "leave-%d" % (next_id[0] + 1), "title": "Ready to code?",
+                              "kind": "switch_mode"}},
+                answered)
+    elif text.startswith("leave-plan-unused:"):
+        # Asks `switch_mode`; on owner's allow, ends the turn with NO mode change, then later sends the named mode.
+        target = text[18:]
+        def answered_unused(m):
+            end_turn()
+            if m.get("result", {}).get("outcome", {}).get("optionId") == "once":
+                open(LOG + ".turn-ended", "w").close()
+                def send_later():
+                    while not os.path.exists(LOG + ".send-mode"):
+                        time.sleep(0.01)
+                    go_to_mode(session, target)
+                    open(LOG + ".mode-sent-after-turn", "w").close()
+                threading.Thread(target=send_later, daemon=True).start()
+        request("session/request_permission",
+                {"sessionId": session, "options": ALL_OPTIONS,
+                 "toolCall": {"toolCallId": "leave-%d" % (next_id[0] + 1), "title": "Ready to code?",
+                              "kind": "switch_mode"}},
+                answered_unused)
     elif text.startswith("spoof-mode:"):
         update(session, {"sessionUpdate": "current_mode_update", "currentModeId": text[11:]})
         end_turn()
@@ -424,6 +485,20 @@ for spec in [m[12:] for m in MODES if m.startswith("mode-config:")]:
             "currentValue": ids[0],
             "options": [{"value": x, "name": x} for x in ids],
         })
+
+
+def set_option(config, value):
+    for option in CONFIG:
+        if option["id"] == config:
+            option["currentValue"] = value
+
+
+def go_to_mode(session, mode_id):
+    """The agent is in `mode_id` from now and says so (its mode option is in the next configOptions)."""
+    set_option("mode", mode_id)
+    if SESSION_MODES is not None:
+        SESSION_MODES["currentModeId"] = mode_id
+        update(session, {"sessionUpdate": "current_mode_update", "currentModeId": mode_id})
 
 
 def open_result(session_id=None):
@@ -479,12 +554,68 @@ for line in sys.stdin:
         session = message["params"]["sessionId"]
         update(session, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "replayed"}})
         send({"jsonrpc": "2.0", "id": rid, "result": open_result()})
+    elif method == "session/set_mode" and "mode-set-fails-once" in MODES and not os.path.exists(LOG + ".mode-failed"):
+        open(LOG + ".mode-failed", "w").close()
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
     elif method == "session/set_mode" and "mode-set-fails" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
     elif method == "session/set_mode" and "mode-set-huge-error" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "\x1b[31m" + "E" * 50000 + "\nsecond-line"}})
     elif method == "session/set_mode" and "mode-set-hang" in MODES:
         continue
+    elif method == "session/set_mode" and (
+            "mode-set-late-reply" in MODES
+            or "mode-set-late-burst" in MODES
+            or "mode-set-late-config-mode" in MODES):
+        if not os.path.exists(LOG + ".mode-sent"):
+            open(LOG + ".mode-sent", "w").close()
+            mode_id = message["params"]["modeId"]
+            sid = message["params"]["sessionId"]
+            burst = "mode-set-late-burst" in MODES
+            cfg_and_mode = "mode-set-late-config-mode" in MODES
+            def reply_late(req_id=rid, target=mode_id, session=sid, with_burst=burst, with_cfg=cfg_and_mode):
+                while not os.path.exists(LOG + ".answer"):
+                    time.sleep(0.01)
+                if with_burst:
+                    set_option("model", "smart")
+                    lines = [
+                        json.dumps({
+                            "jsonrpc": "2.0", "method": "session/update",
+                            "params": {"sessionId": session,
+                                       "update": {"sessionUpdate": "agent_thought_chunk",
+                                                  "content": {"type": "text", "text": "."}}},
+                        })
+                        for _ in range(255)
+                    ]
+                    lines.append(json.dumps({
+                        "jsonrpc": "2.0", "id": req_id,
+                        "result": {"configOptions": CONFIG, "currentModeId": target},
+                    }))
+                    raw("\n".join(lines) + "\n")
+                    open(LOG + ".burst", "w").close()
+                elif with_cfg:
+                    set_option("model", "smart")
+                    send({"jsonrpc": "2.0", "id": req_id,
+                          "result": {"configOptions": CONFIG, "currentModeId": target}})
+                else:
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"currentModeId": target}})
+            threading.Thread(target=reply_late, daemon=True).start()
+    elif method == "session/set_mode" and "mode-set-config-contrary" in MODES:
+        # The config options still name the old mode, then a bare Ok.
+        update(message["params"]["sessionId"], {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/set_mode" and "mode-set-then-leaves" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        go_to_mode(message["params"]["sessionId"], "auto")
+    elif method == "session/set_mode" and "mode-set-silent" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/set_mode" and "mode-set-contrary" in MODES:
+        go_to_mode(message["params"]["sessionId"], SESSION_MODES["currentModeId"])
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/set_mode" and "mode-resets-model" in MODES:
+        set_option("model", "smart")
+        go_to_mode(message["params"]["sessionId"], message["params"]["modeId"])
+        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})
     elif method == "session/set_mode" and any(m.startswith("mode-set-clamps:") for m in MODES):
         clamped = next(m[16:] for m in MODES if m.startswith("mode-set-clamps:"))
         send({"jsonrpc": "2.0", "id": rid, "result": {"currentModeId": clamped}})
@@ -503,6 +634,27 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "thinking unavailable"}})
     elif method == "session/set_config_option" and "set-hang" in MODES:
         continue
+    elif method == "session/set_config_option" and "set-ignores" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})
+    elif method == "session/set_config_option" and "set-empty" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/set_config_option" and "set-empty-late" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        time.sleep(0.3)
+        set_option(message["params"]["configId"], message["params"]["value"])
+        update(message["params"]["sessionId"], {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
+    elif method == "session/set_config_option" and message["params"]["configId"] != "mode" and any(
+            m == "effort-resets-model" or m.startswith("model-resets-mode:") for m in MODES):
+        params = message["params"]
+        set_option(params["configId"], params["value"])
+        # An answer that comes when the test lets it: after the core stopped waiting for it.
+        while "set-waits" in MODES and not os.path.exists(LOG + ".answer"):
+            time.sleep(0.01)
+        if params["configId"] == "think" and "effort-resets-model" in MODES:
+            set_option("model", "fast")
+        for mode_id in [m[18:] for m in MODES if m.startswith("model-resets-mode:") and params["configId"] == "model"]:
+            go_to_mode(params["sessionId"], mode_id)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})
     elif method == "session/set_config_option":
         next(o for o in CONFIG if o["id"] == message["params"]["configId"])["currentValue"] = message["params"]["value"]
         send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})

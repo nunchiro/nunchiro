@@ -824,6 +824,7 @@ fn diagnose_features_drop_numbers() {
             "usage.codex_reset_weekly_only",
             "usage.codex_reset_keep_last",
             "usage.codex_reset_expiring",
+            "usage.claude_quota",
             "env.inherit_shell",
             "env.names",
             "env.strip_secrets",

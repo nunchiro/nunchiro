@@ -16,6 +16,7 @@ import { ageText } from '../chat/PrChip';
 import { openUsage, USAGE_POPOVER_EVENT } from '../settings/agents/open';
 import { ACCOUNTS_CHANGED } from '../tree';
 import { AgentLogo } from '../tree/AgentLogo';
+import { barAccount, useClaudeQuota } from '../usage/ClaudeQuota';
 import { ResetLineView, useResets, useResetsOn } from '../usage/CodexResets';
 import { AgyBar, Meter, ProviderBar, tone } from './UsageBar';
 import { accountWindows, agyGroups, allWindows, barRows, most, timeLeft, type AgyGroupView, type Window } from './usageWindows';
@@ -108,6 +109,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   });
   const [resetsOn, setResetsOn] = useResetsOn(core);
   const resets = useResets(core);
+  const quota = useClaudeQuota(core);
   const root = useRef<HTMLSpanElement>(null);
 
   // `refresh` is the owner's press: the core may then start `agy` for fresh Antigravity limits.
@@ -132,6 +134,8 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
       window.removeEventListener(ACCOUNTS_CHANGED, changed);
     };
   }, [connected, read]);
+  // OD28-01h: a Claude read from Anthropic finished: the kept numbers again.
+  useEffect(() => void (quota.done && read()), [quota.done, read]);
   // The ask came from a text box: focus moves into the popover, so Escape closes it there and never reaches the composer.
   const asked = useRef(false);
   useEffect(() => {
@@ -171,10 +175,18 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const mine = (agent: AccountAgent) => accounts.filter((a) => a.agent === agent);
   const rowOf = (a: Account) => rows?.find((r) => r.agent === a.agent && r.id === a.id);
   const codexIds = mine('codex').map((a) => a.id);
-  // The owner's press: the records again, and (only with the reset feature on) one codex per Codex account.
+  // OD28-01h: a failed Anthropic read hides that account's model lines (they may be out of date) and says why.
+  const windowsOf = (a: Account) => {
+    const limits = accountWindows(t, rowOf(a), now / 1000);
+    return a.agent === 'claude' && quota.failed(a.id) ? { ...limits, extras: [] } : limits;
+  };
+  // The owner's press: the records again, and (only with the reset feature on) one codex per Codex account, and (only
+  // with Claude usage from Anthropic on) one read for the bar's Claude account.
   const refresh = () => {
     read(true);
     if (resetsOn) void resets.refresh(codexIds);
+    const claude = barAccount(accounts);
+    if (quota.on && claude) void quota.refresh(claude.id);
   };
   const density = (v: boolean) => {
     setCompact(v);
@@ -192,7 +204,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   const asOf = (row?: AccountUsage) => (stale(row?.limits_at) ? t('usageBar.asOf', { time: stamp(row!.limits_at!) }) : '');
   const groups = agyGroups(t, agy, now / 1000);
   const refreshButton = (cls: string) => (
-    <button type="button" className={cls} data-hint-quiet aria-label={t('usage.v4.refreshAria')} data-tip={t('usage.v4.refreshAria')} disabled={resets.busy} aria-busy={resets.busy || undefined} onClick={refresh}>
+    <button type="button" className={cls} data-hint-quiet aria-label={t('usage.v4.refreshAria')} data-tip={t('usage.v4.refreshAria')} disabled={resets.busy || quota.busy} aria-busy={resets.busy || quota.busy || undefined} onClick={refresh}>
       <Refresh />
     </button>
   );
@@ -218,7 +230,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
           const a = list.find((x) => x.session_default) ?? list.find((x) => x.default) ?? list[0];
           if (!a) return null;
           const row = rowOf(a);
-          const limits = accountWindows(t, row, now / 1000);
+          const limits = windowsOf(a);
           const top = most(allWindows(limits));
           return (
             <ProviderBar
@@ -258,7 +270,8 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
             {AGENTS.flatMap(([agent, name]) =>
               mine(agent).map((a, i) => {
                 const row = rowOf(a);
-                const ws = allWindows(accountWindows(t, row, now / 1000));
+                const ws = allWindows(windowsOf(a));
+                const failed = agent === 'claude' ? quota.failed(a.id) : undefined;
                 const top = most(ws);
                 const soon = ws.reduce<Window | undefined>((x, w) => (!x || w.resets_at < x.resets_at ? w : x), undefined);
                 const line = resets.lines[a.id] ?? {};
@@ -284,6 +297,11 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
                     {top && asOf(row) && <div className="u-line dim">{asOf(row)}</div>}
                     {!top && <div className="u-line dim">{row?.limit_resets ? t('settings.accounts.limit', { when: row.limit_resets }) : t('usage.v4.noRecords')}</div>}
                     {top && !compact && <Bars windows={ws} left={left} />}
+                    {failed && (
+                      <div className="u-line dim" role="status" data-claude-quota-error>
+                        {t('claudeQuota.failed', { reason: failed })}
+                      </div>
+                    )}
                     {/* The reset tickets stay in Compact too: an action is never hidden by a density. */}
                     {agent === 'codex' && resetsOn && <ResetLineView t={t} line={line} onAsk={() => resets.confirm(a.id, true)} onUse={() => void resets.use(a.id).then(() => read())} onCancel={() => resets.confirm(a.id, false)} />}
                     {agent === 'codex' && !resetsOn && i === 0 && (

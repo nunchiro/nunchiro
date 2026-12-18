@@ -592,9 +592,9 @@ fn connection(
             drop(sessions);
             return crate::git_providers::handle(registry, Some(stopping), login, logout);
         }
-        if let Request::AccountUsage { limits, refresh } = env.request {
+        if let usage @ Request::AccountUsage { .. } = &env.request {
             drop(sessions); // v2-2c: reads transcripts, so off the registry lock
-            let reply = crate::usage::reply(home, limits, refresh);
+            let reply = crate::usage::reply_to(home, usage);
             crate::account_near::after_usage(
                 registry,
                 home,

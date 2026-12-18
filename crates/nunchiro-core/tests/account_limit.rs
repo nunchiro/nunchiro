@@ -141,6 +141,7 @@ impl Core {
             Request::AccountUsage {
                 limits: false,
                 refresh: false,
+                cached: false,
             },
         ) {
             Ok(Reply::AccountUsage { rows, .. }) => rows

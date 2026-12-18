@@ -329,6 +329,8 @@ const BEFORE: Record<string, string> = {
   'composer.opens.terminal': 'Opens terminal',
   'composer.opens.usage': 'Opens Usage',
   'composer.opens.settings': 'Opens Settings',
+  'composer.opens.model': 'Opens model picker',
+  'composer.opens.effort': 'Opens effort picker',
   'composer.cmd.claude.access': 'Verification programs',
   'composer.cmd.claude.advisor': 'Advisor model',
   'composer.cmd.claude.artifacts': 'Attach an artifact',

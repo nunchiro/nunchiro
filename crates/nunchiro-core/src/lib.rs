@@ -11,6 +11,7 @@ mod agent_permission; // ticket 362
 mod agent_update; // ticket 358
 pub mod api;
 pub mod caps; // ORCH-2 K3 (O2-03): a seat's capabilities, the meet of request, parent and place
+pub mod claude_quota; // OD28-01h
 pub mod codex_reset; // needs 225
 mod dirfd; // ticket 452
 pub mod folder_grant; // the Assistant's folders, given in the owner's message
@@ -129,4 +130,6 @@ mod gate_memory_tests; // memory is context, not permission
 pub mod pressure; // a new seat waits while the Mac is low on memory
 pub mod problems;
 #[cfg(test)]
-mod worktree_base_tests; // ticket 374
+mod test_alloc;
+#[cfg(test)]
+mod worktree_base_tests; // ticket 374 // the test binary's allocator: allocation counts and freed-secret probe

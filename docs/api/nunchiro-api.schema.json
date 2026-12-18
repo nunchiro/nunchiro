@@ -18161,6 +18161,11 @@
         },
         {
           "properties": {
+            "cached": {
+              "default": false,
+              "description": "OD28-01h: the kept `agy` snapshot at any age, as with `limits`, but with the full rows; never starts `agy`,\nalso with `refresh`. The usage page's one read after a read in flight.",
+              "type": "boolean"
+            },
             "limits": {
               "default": false,
               "type": "boolean"

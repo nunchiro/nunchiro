@@ -54,6 +54,7 @@ modules = [
   "browser",
   "caps",
   "chat",
+  "claude_quota",
   "codex_reset",
   "codex_sandbox",
   "delivery",

@@ -595,6 +595,7 @@ fn browser_role_allowlist_table() {
         r#"{"id":1,"watch":"s","request":{"op":"first_run"}}"#,
         r#"{"id":1,"watch":"s","request":{"op":"list"}}"#,
         r#"{"id":1,"request":{"op":"theme_index"}}"#,
+        r#"{"id":1,"request":{"op":"claude_usage_read","account":"own"}}"#, // OD28-01h
         r#"{"id":1,"request":{"op":"pr_view","url":"https://github.com/o/r/pull/1"}}"#,
         r#"{"id":1,"request":{"op":"pr_list"}}"#,
         r#"{"id":1,"request":{"op":"pr_branch","path":"/tmp"}}"#, // ticket 373

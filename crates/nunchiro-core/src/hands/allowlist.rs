@@ -225,7 +225,11 @@ impl AllowlistStore {
         crate::store::write_capped(path, &bytes, crate::store::READ_MAX).map_err(|e| {
             HandsRefusalCode::EffectBlocked
                 .format(&format!("hands app allowlist write failed: {e}"))
-        })
+        })?;
+        if let Some(home) = path.parent() {
+            super::authority::revised(home);
+        }
+        Ok(())
     }
 
     pub fn entries(&self) -> &[AllowedAppRecord] {

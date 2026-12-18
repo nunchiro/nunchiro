@@ -269,6 +269,30 @@ fn slot(home: &Path) -> Slot {
     all.entry(key).or_default().clone()
 }
 
+/// Counts each write of the owner's app list or of these settings in this home. A lease given without a card is
+/// published only while the count is the one its terms were read at (`autonomy::start_unasked`). A write that takes
+/// an app or a bot back ends the leases it finds after it counted, so the count stops the lease it could not find yet.
+/// Its own lock, held for nothing else: the lease lock is held while it is read, and the settings lock is held while
+/// the app list is read, which takes the lease lock to remove an app.
+pub(crate) fn revision(home: &Path) -> u64 {
+    *revisions().entry(home_key(home)).or_default()
+}
+
+/// After the write and before any lease ends because of it.
+pub(super) fn revised(home: &Path) {
+    *revisions().entry(home_key(home)).or_default() += 1;
+}
+
+fn revisions() -> std::sync::MutexGuard<'static, HashMap<PathBuf, u64>> {
+    static ALL: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    let all = ALL.get_or_init(Default::default).lock();
+    all.unwrap_or_else(|e| e.into_inner())
+}
+
+fn home_key(home: &Path) -> PathBuf {
+    home.canonicalize().unwrap_or_else(|_| home.to_path_buf())
+}
+
 /// The keychain this home's seal lives in. `None`: no seal is kept, as for start secrets (a test or temp home).
 fn keychain(home: &Path) -> Option<PathBuf> {
     #[cfg(test)]
@@ -450,6 +474,7 @@ fn write(
         )));
     }
     *held = Held::Seal(seal);
+    revised(home);
     Ok(())
 }
 

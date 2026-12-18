@@ -284,6 +284,11 @@ fn without_a_keychain_every_app_is_careful_and_nothing_is_saved() {
     restart(&home);
     assert_eq!(read(&home).standing, Standing::Unavailable);
     assert_eq!(profile(&home, NOTES), HandsProfile::Careful);
+    // A listed app whose own "off" was never written down (it was allowed with its text on) still starts unticked: a
+    // later "off" for it may be in the file that cannot be read. An app that is not on the list still has its card.
+    assert!(!app(&home, NOTES).text_off);
+    let offers = |app| crate::hands::autonomy::offers_text(&home, app);
+    assert!(!offers(NOTES) && offers("com.example.new"));
     assert!(change(&home, |_, _| Ok(())).is_err());
     assert!(confirm(&home, None).is_err());
 }

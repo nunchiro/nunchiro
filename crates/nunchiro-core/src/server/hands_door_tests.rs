@@ -200,18 +200,7 @@ impl Core {
     }
 
     pub(super) fn line(&self, token: &str, request: Value) -> Result<Value, String> {
-        let (mut near, mut far) = UnixStream::pair().unwrap();
-        let peer = crate::peer::of(&far);
-        let line = format!("{}\n", json!({ "token": token, "request": request }));
-        handle_connection(&mut far, &peer, &line, "owner", &self.reg, &self.home).unwrap();
-        drop(far);
-        let mut text = String::new();
-        near.read_to_string(&mut text).unwrap();
-        let reply: Value = serde_json::from_str(&text).unwrap();
-        match reply.get("Ok") {
-            Some(ok) => Ok(ok.clone()),
-            None => Err(reply["Err"].as_str().unwrap().to_string()),
-        }
+        line_to(&self.reg, &self.home, token, request)
     }
 
     pub(super) fn ask(&self, id: &str, request: Value) -> Result<Value, String> {
@@ -288,6 +277,27 @@ impl Core {
             .as_array()
             .unwrap()
             .clone()
+    }
+}
+
+/// `Core::line` with the registry and the home only, for a hook that cannot borrow the `Core`.
+pub(super) fn line_to(
+    reg: &Registry,
+    home: &Path,
+    token: &str,
+    request: Value,
+) -> Result<Value, String> {
+    let (mut near, mut far) = UnixStream::pair().unwrap();
+    let peer = crate::peer::of(&far);
+    let line = format!("{}\n", json!({ "token": token, "request": request }));
+    handle_connection(&mut far, &peer, &line, "owner", reg, home).unwrap();
+    drop(far);
+    let mut text = String::new();
+    near.read_to_string(&mut text).unwrap();
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    match reply.get("Ok") {
+        Some(ok) => Ok(ok.clone()),
+        None => Err(reply["Err"].as_str().unwrap().to_string()),
     }
 }
 

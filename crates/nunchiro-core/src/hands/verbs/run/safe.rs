@@ -5,12 +5,15 @@ use super::{
     redact_snapshot_reply, run_helper_verb, signin, steer, step, taint,
 };
 use crate::hands::{authority, batch::Series, gate, latch};
-use nunchiro_wire::BatchStatus::{self, MayHaveRun, Stopped};
+use nunchiro_wire::{
+    BatchStatus::{self, MayHaveRun, Stopped},
+    HandsRefusalCode,
+};
 
 fn check_current(act: &Act<'_>, lease: &LeaseView, revision: u64) -> Result<(), String> {
     check_context(act, revision)?;
     if act.deadline.1.is_some() && lease::for_home(act.home).tripped(act.session_id) {
-        return Err("Careful does not allow batches".into());
+        return Err(HandsRefusalCode::AppDenied.format("Careful does not allow batches"));
     }
     if let Some(why) = gate::refusal(act.home, &lease.under()) {
         return Err(why);

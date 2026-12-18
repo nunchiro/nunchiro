@@ -90,3 +90,17 @@ test('effect_unknown_strip_open: clicking Open on the Needs-you strip opens the 
   await expect(app.locator('.tab[data-tab="owner"]')).toHaveCount(0);
   await expect(card(app, 'calendar:Work')).toBeVisible();
 });
+
+test('effect_unknown_waiting_next: waiting.next walks effect_unknown items instead of getting stuck on the first', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'main');
+  await cutInTheMiddle(app, core, [record('eff-1', 'calendar_create', 'calendar:Work'), record('eff-2', 'shortcut_run', 'shortcut:Morning Brief')]);
+  await openWindow(app);
+  const first = app.locator('.qstrip .qcard').filter({ hasText: 'calendar:Work' });
+  const second = app.locator('.qstrip .qcard').filter({ hasText: 'shortcut:Morning Brief' });
+  await expect(first).toBeVisible();
+  for (const target of [first, second, first]) {
+    await app.keyboard.press('Control+Space');
+    await app.keyboard.press('KeyW');
+    await expect(target).toBeFocused();
+  }
+});

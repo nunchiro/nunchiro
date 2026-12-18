@@ -280,7 +280,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
         if (!items.length) return;
         // From the item it last brought up while that is still in view (a board or owner item has no session tab),
         // else from the active session's item.
-        const last = items.findIndex((d) => d.id === lastNext.current && (!d.session_id || d.session_id === active));
+        const last = items.findIndex((d) => d.id === lastNext.current && (!d.session_id || d.session_id === active || !sessions.some((s) => s.id === d.session_id)));
         const d = items[((last >= 0 ? last : items.findIndex((d) => d.session_id === active)) + 1) % items.length];
         lastNext.current = d.id;
         onAction(d);

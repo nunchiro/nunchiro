@@ -1356,3 +1356,9 @@ fn an_app_added_while_nothing_is_kept_keeps_its_text_off() {
 
 #[path = "hands_stop_tests.rs"]
 mod stop;
+
+#[path = "hands_jobs_tests.rs"]
+mod jobs;
+
+#[path = "hands_rules_tests.rs"]
+mod rules;

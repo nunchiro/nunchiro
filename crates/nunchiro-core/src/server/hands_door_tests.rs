@@ -105,10 +105,19 @@ impl Helper {
     }
 }
 
+impl Helper {
+    /// The helper is gone, for a test that brings its own.
+    pub(super) fn stop(&mut self) {
+        self.end.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 impl Drop for Helper {
     fn drop(&mut self) {
-        self.end.store(true, Ordering::SeqCst);
-        let _ = self.thread.take().unwrap().join();
+        self.stop();
     }
 }
 

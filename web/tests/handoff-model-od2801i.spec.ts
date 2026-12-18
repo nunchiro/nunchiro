@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import { STORE_VERSION } from '../src/settings';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 
@@ -31,6 +32,18 @@ function watch(app: Page) {
   );
   return (op: string) => sent.filter((r) => r.op === op);
 }
+
+/** Seeds the window's settings once (the first load only), as accounts-default-picker.spec.ts does. */
+const seed = (app: Page, features: Record<string, unknown>) =>
+  app.addInitScript(
+    ([version, f]) => {
+      if (!sessionStorage.getItem('seeded')) {
+        localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ version, features: f }));
+        sessionStorage.setItem('seeded', '1');
+      }
+    },
+    [STORE_VERSION, features] as const,
+  );
 
 const popover = (app: Page) => app.locator('.pk-pop');
 const rows = (app: Page) => popover(app).locator('[data-menu="model"]').getByRole('menuitemradio');
@@ -76,14 +89,18 @@ test('after a message, the Codex tab lists its models and the hand-off starts Co
   await expect(app.locator('[data-picker="model"]')).toContainText(picked);
 });
 
-test('after a message, an ACP agent tab lists the models it reported and the hand-off starts it on the pick', async ({ app, core }) => {
+/** An approved fake ACP agent `acme` that has run once (the core lists its models then: Fast, Smart; levels Low, High). */
+async function acmeRan(core: Core) {
   fakeAgents(core);
   fs.writeFileSync(agentsToml(core), tomlEntry('acme', fakeAcp(core, 'acme', 'acme 0.9.1')));
   ownerOk(core, { op: 'acp_agent_grant', name: 'acme', hash: ownerOk(core, { op: 'acp_agent_status', name: 'acme' }).view.hash });
-  // The core lists an agent's models once it has run.
   const before = ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['acme'], model: null, effort: null, resume: null } }).session.id as string;
   await expect.poll(() => (ownerOk(core, { op: 'acp_agents' }).acp as { name: string; models?: unknown[] }[]).find((r) => r.name === 'acme')?.models?.length ?? 0).toBeGreaterThan(0);
   core.cli('session', 'close', before);
+}
+
+test('after a message, an ACP agent tab lists the models it reported and the hand-off starts it on the pick', async ({ app, core }) => {
+  await acmeRan(core);
   const s = claudeWithMessage(core);
   const ops = watch(app);
   await openWindow(app);
@@ -101,5 +118,28 @@ test('after a message, an ACP agent tab lists the models it reported and the han
 
   await expect.poll(() => ops('handoff_send').length).toBe(1);
   expect(ops('handoff_send')[0]).toMatchObject({ from: s.id, to: 'acp', acp_agent: 'acme', model: 'smart', effort: 'high' });
+  await expect.poll(() => running(core).filter((x) => x.kind === 'acp').map((x) => [x.acp_agent, x.model])).toEqual([['acme', 'smart']]);
+});
+
+// OD28-01i R1 NIT 5: a saved level for new acme sessions that acme no longer lists is not carried into a hand-off (the
+// core refuses an unlisted level); the hand-off starts on the picked model at acme's own level.
+test('a saved ACP level the agent does not list is not sent with the hand-off', async ({ app, core }) => {
+  await acmeRan(core);
+  await seed(app, { 'agents.acp_new_defaults': { acme: { model: 'smart', effort: 'max' } } });
+  const s = claudeWithMessage(core);
+  const ops = watch(app);
+  await openWindow(app);
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+
+  await openTab(app, 'acme');
+  await rows(app).filter({ hasText: /^Smart/ }).click();
+  await app.keyboard.press('Escape');
+  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+  await app.locator('#composer').fill('carry on');
+  await app.locator('#composer').press('Enter');
+
+  await expect.poll(() => ops('handoff_send').length).toBe(1);
+  expect(ops('handoff_send')[0]).toMatchObject({ to: 'acp', acp_agent: 'acme', model: 'smart' });
+  expect(ops('handoff_send')[0].effort).toBeUndefined();
   await expect.poll(() => running(core).filter((x) => x.kind === 'acp').map((x) => [x.acp_agent, x.model])).toEqual([['acme', 'smart']]);
 });

@@ -580,6 +580,16 @@ pub(crate) struct Acp {
     want: Option<(Option<String>, Option<String>)>,
     /// True when the active `want`/`setting` came from an owner `switch()` (vs a seat's start-time `want()`).
     owner_switch: bool,
+    /// OD28-01i: the model and thinking level a hand-off's start picked, while they are being set. They must apply
+    /// exactly: a part that does not stops the rest (`fail_start_pick`).
+    start_pick: Option<(Option<String>, Option<String>)>,
+    /// OD28-01i: the start pick or the startup mode did not apply. The registry then stops the rows this start queued
+    /// (`take_start_failed`), so no hand-off text goes in on the wrong model or mode.
+    start_failed: bool,
+    /// OD28-01i: the owner's stricter startup mode could not be set: no prompt goes in until a mode change succeeds.
+    mode_blocked: Option<String>,
+    /// OD28-01i: the mode switch in flight is the startup one (`apply_startup_mode_if_idle`).
+    startup_switch: bool,
     /// Last error from an owner `switch()` (or its 15 s timeout), read once by `next_switch::advance`.
     switch_error: Option<String>,
     /// Set once when an owner switch errors or times out so the registry bumps its snapshot revision.
@@ -703,6 +713,10 @@ impl Acp {
             setting: None,
             want: None,
             owner_switch: false,
+            start_pick: None,
+            start_failed: false,
+            mode_blocked: None,
+            startup_switch: false,
             switch_error: None,
             switch_dirty: false,
             session: None,
@@ -748,15 +762,18 @@ impl Acp {
     }
     /// A prompt can go now: the handshake finished, no turn is in flight, no mode switch is in flight,
     /// and a seat's model is set (ticket 994: its first prompt must not run on the agent's default).
+    /// OD28-01i: and its start applied: the owner's startup mode is set and the start pick did not fail.
     pub fn ready(&self) -> bool {
-        let startup_pending = self
-            .pending_startup_mode
-            .is_some_and(|(_, since)| since.elapsed() < modes::MODE_SWITCH_TIMEOUT);
-        self.session.is_some()
-            && !self.prompting
-            && self.want.is_none()
-            && !self.modes.in_flight()
-            && !startup_pending
+        self.session.is_some() && !self.prompting && !self.modes.in_flight() && self.started()
+    }
+    /// OD28-01i: nothing of the start is pending or failed: its startup mode and its model and level are set (or the
+    /// start had none), and no failure waits for the registry. A pending startup mode never expires.
+    fn started(&self) -> bool {
+        self.want.is_none()
+            && self.setting.is_none()
+            && self.pending_startup_mode.is_none()
+            && !self.start_failed
+            && self.mode_blocked.is_none()
     }
     /// V2-CF4: the children this agent announced (`subagent_update`), read-only.
     pub fn kids(&self) -> &crate::chat::kids::Kids {
@@ -869,9 +886,10 @@ impl Acp {
                     self.modes.apply_ready(&modes, cfg, ceiling, allow_full);
                     self.config(meta, cfg, ceiling, allow_full);
                     self.flush(); // what `session/load` replayed
+                    // OD28-01i: the owner's permission mode goes in before any model or level.
                     self.queue_startup_mode(meta);
-                    self.apply_want(meta);
                     self.apply_startup_mode_if_idle(meta, ceiling);
+                    self.apply_want(meta);
                 }
                 Event::Failed(reason) => {
                     self.client.stop();
@@ -1216,6 +1234,17 @@ impl Acp {
         let session = self.session.clone().ok_or("agent is starting")?;
         if self.prompting || self.modes.in_flight() {
             return Err("agent is busy".into());
+        }
+        // OD28-01i: refused here too, not only by `ready`: no prompt runs looser than the owner's mode or on a model
+        // or level the start has not set.
+        if let Some(why) = &self.mode_blocked {
+            return Err(why.clone());
+        }
+        if !self.started() {
+            return Err(
+                "agent is starting: its permission mode, model or thinking level is not set yet"
+                    .into(),
+            );
         }
         self.flush();
         self.push(json!({"kind":"turn","turn_id":null,"state":"started"}));

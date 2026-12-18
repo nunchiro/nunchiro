@@ -161,10 +161,6 @@ impl Sessions {
             // V2-4a: an ACP agent's messages since the last pass; it ends exited (resumable when it declared
             // `loadSession`) or failed.
             if entry.acp.is_some() {
-                let cap = acp_caps
-                    .get(&entry.meta.id)
-                    .copied()
-                    .unwrap_or(PermissionChoice::Ask);
                 changed |= pump_acp_entry(
                     entry,
                     &self.settings,
@@ -172,10 +168,11 @@ impl Sessions {
                     &mut self.queue,
                     &self.close_hold.acp_loading,
                     &mut acp_settled,
-                    cap,
+                    &acp_caps,
                     acp_allow_full,
                     acp_ledger.as_ref(),
                 )?;
+                changed |= stop_failed_start(entry, &mut self.send_meta.spent);
                 continue;
             }
             let state = match entry.pty.as_mut().map(|p| (p.alive(), p.lost())) {
@@ -538,6 +535,21 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     file.write_all(format!("seen {code}\n").as_bytes())
 }
 
+/// OD28-01i: a start pick or startup mode that did not apply: what the start queued (the hand-off text) stays shown,
+/// stopped (`spent`), never sent on the wrong model or mode; Cancel send puts it back in the box. True when it did.
+fn stop_failed_start(entry: &mut Entry, spent: &mut std::collections::BTreeSet<String>) -> bool {
+    if !entry.acp.as_mut().is_some_and(|a| a.take_start_failed()) {
+        return false;
+    }
+    let queued = entry
+        .meta
+        .send_queue
+        .iter()
+        .filter(|s| s.status == "queued");
+    spent.extend(queued.map(|s| s.id.clone()));
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pump_acp_entry(
     entry: &mut Entry,
@@ -546,13 +558,17 @@ fn pump_acp_entry(
     queue: &mut queue::Queue,
     acp_loading: &BTreeMap<String, Vec<String>>,
     acp_settled: &mut Vec<(String, bool)>,
-    cap: PermissionChoice,
+    caps: &BTreeMap<String, PermissionChoice>,
     allow_full: bool,
     ledger: Option<&crate::ledger::LedgerSnapshot>,
 ) -> Result<bool, String> {
     let Some(acp) = entry.acp.as_mut() else {
         return Ok(false);
     };
+    let cap = caps
+        .get(&entry.meta.id)
+        .copied()
+        .unwrap_or(PermissionChoice::Ask);
     let before = acp_meta_key(&entry.meta);
     let linked = entry.linked.as_deref();
     let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);

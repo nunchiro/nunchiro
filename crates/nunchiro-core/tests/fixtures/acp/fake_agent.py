@@ -7,6 +7,8 @@ appended to LOG as received, so a test reads the answers the core gave. `load` d
 `fsask` asks for a file and a terminal before answering `session/new`; `child-writes` leaves a child that keeps sending
 updates on the shared stdout and exits after its first prompt. Ticket 358: `nomodels` reports no model option;
 `set-fails` answers session/set_config_option with an error; `many:N` adds N long model ids after the two short ones.
+OD28-01i: `set-ignores` answers session/set_config_option Ok with its options unchanged; `mode-set-fails-once`
+refuses its first session/set_mode only.
 `held`: a prompt that names handoff.md (not a takeover) holds its turn until a file LOG.go exists, then removes it and ends the turn
 (the test writes the note meanwhile, as a coordinator would in that turn).
 Ticket 1130: while a file LOG.noload exists, `session/load` answers an error (a resume whose load fails).
@@ -479,6 +481,9 @@ for line in sys.stdin:
         session = message["params"]["sessionId"]
         update(session, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "replayed"}})
         send({"jsonrpc": "2.0", "id": rid, "result": open_result()})
+    elif method == "session/set_mode" and "mode-set-fails-once" in MODES and not os.path.exists(LOG + ".mode-failed"):
+        open(LOG + ".mode-failed", "w").close()
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
     elif method == "session/set_mode" and "mode-set-fails" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
     elif method == "session/set_mode" and "mode-set-huge-error" in MODES:
@@ -503,6 +508,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "thinking unavailable"}})
     elif method == "session/set_config_option" and "set-hang" in MODES:
         continue
+    elif method == "session/set_config_option" and "set-ignores" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})
     elif method == "session/set_config_option":
         next(o for o in CONFIG if o["id"] == message["params"]["configId"])["currentValue"] = message["params"]["value"]
         send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})

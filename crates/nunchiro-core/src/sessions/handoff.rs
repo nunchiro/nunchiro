@@ -18,13 +18,14 @@ fn start_pick(pick: Pick, acp: bool, ran: Option<&Session>) -> (Option<String>, 
         .map_or((None, None), |m| (m.model.clone(), m.effort.clone()))
 }
 /// A target that runs keeps its model, as a just-started Claude refuses a later switch: a different pick is refused.
+/// `runs`: the model and level it runs on, or (an ACP start still setting its pick) the ones it is being set to.
 fn running_pick(
     to: AgentKind,
     acp_agent: Option<&str>,
-    ran: &Session,
+    runs: Pick,
     pick: Pick,
 ) -> Result<(), String> {
-    if pick == (None, None) || (ran.model.as_deref(), ran.effort.as_deref()) == pick {
+    if pick == (None, None) || runs == pick {
         return Ok(());
     }
     Err(format!(
@@ -94,7 +95,10 @@ impl Sessions {
             .max_by_key(newest);
         if let Some(e) = earlier {
             if e.meta.state == SessionState::Running && (e.pty.is_some() || e.acp.is_some()) {
-                running_pick(to, acp_agent, &e.meta, pick)?;
+                // OD28-01i: an ACP start still setting its pick reports the agent's default meanwhile.
+                let runs = (e.acp.as_ref().and_then(|a| a.pick_in_flight()))
+                    .unwrap_or((e.meta.model.as_deref(), e.meta.effort.as_deref()));
+                running_pick(to, acp_agent, runs, pick)?;
                 return Ok((conversation, Ok(e.meta.id.clone())));
             }
             // A Claude conversation exists on disk only after its first finished turn (`--resume` fails before).

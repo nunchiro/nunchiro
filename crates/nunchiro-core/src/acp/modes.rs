@@ -724,14 +724,19 @@ impl super::Acp {
             ),
         };
     }
+    /// A model or level set with no answer in 15 s ends. OD28-01i: a pending startup mode never expires here (it is
+    /// sent before any config; a startup switch that fails blocks the seat instead, `block_startup_mode`).
     pub(super) fn expire_startup_mode_timeout(&mut self) {
         if self
             .setting
             .as_ref()
             .is_some_and(|(_, _, since)| since.elapsed() >= MODE_SWITCH_TIMEOUT)
         {
-            self.setting = None;
+            let set = self.setting.take();
             self.client.clear_setting();
+            if let Some((effort, value, _)) = set.filter(|_| self.start_pick.is_some()) {
+                self.fail_start_pick(effort, &value, "no answer in 15 s");
+            }
             self.want = None;
             if self.owner_switch {
                 self.owner_switch = false;
@@ -739,19 +744,33 @@ impl super::Acp {
                 self.switch_dirty = true;
             }
         }
-        if self
-            .pending_startup_mode
-            .is_some_and(|(_, since)| since.elapsed() >= MODE_SWITCH_TIMEOUT)
-        {
-            self.pending_startup_mode = None;
-        }
+    }
+    /// OD28-01i: the owner's stricter startup mode did not apply: the seat takes no prompt (`ready`, `prompt`) and
+    /// sets no model or level until a mode change succeeds, and the rows its start queued are stopped.
+    fn block_startup_mode(&mut self, want: CanonicalMode, error: &str) {
+        self.want = None;
+        self.start_pick = None;
+        self.start_failed = true;
+        let why = format!(
+            "the permission mode {} could not be set ({error})",
+            want.as_str()
+        );
+        self.flush();
+        self.push(json!({"kind":"message","role":"assistant","notice":true,
+            "text":format!("This chat takes no messages: {why}. Your message was not sent; pick a permission mode for this chat, or close it.")}));
+        self.mode_blocked = Some(why);
     }
     pub(super) fn expire_mode_timeout(&mut self, meta: Option<&crate::api::Session>) {
         let (ceiling, allow_full) = self.last_ceiling;
-        if let Some((_, revert)) = self.modes.expire_in_flight(ceiling, allow_full) {
+        if let Some((target_of_timeout, revert)) = self.modes.expire_in_flight(ceiling, allow_full)
+        {
             self.client.clear_mode_setting();
             if let Some(target) = revert {
                 self.send_best_effort_revert(target, ceiling);
+            }
+            if std::mem::take(&mut self.startup_switch) {
+                self.block_startup_mode(target_of_timeout, "no answer in 15 s");
+                return;
             }
             self.flush();
             self.push(json!({"kind":"message","role":"assistant","notice":true,
@@ -802,12 +821,12 @@ impl super::Acp {
         let Some((want, _)) = self.pending_startup_mode else {
             return;
         };
+        // OD28-01i: a start's model and level (`want`) wait for it, not it for them.
         if self.session.is_none()
             || self.prompting
             || !self.asks.is_empty()
             || self.modes.in_flight()
             || self.setting.is_some()
-            || self.want.is_some()
         {
             return;
         }
@@ -819,7 +838,10 @@ impl super::Acp {
             && (self.modes.dropped_over_ceiling() || self.modes.current() != Some(native_id))
             && crate::caps::check_acp_mode_option(ceiling, native_id).is_ok()
         {
-            let _ = self.start_live_mode_switch(want, ceiling);
+            match self.send_mode_switch(want, ceiling) {
+                Ok(sent) => self.startup_switch = sent,
+                Err(error) => self.block_startup_mode(want, &error),
+            }
         }
     }
     pub(super) fn handle_mode_set(
@@ -829,12 +851,20 @@ impl super::Acp {
         ceiling: PermissionChoice,
         allow_full: bool,
     ) {
-        if let Some((_, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full) {
+        if let Some((wanted, outcome, revert)) =
+            self.modes.finish_switch(answer, ceiling, allow_full)
+        {
+            let startup = std::mem::take(&mut self.startup_switch);
             if let Some(target) = revert {
                 self.send_best_effort_revert(target, ceiling);
             }
             match outcome {
-                Ok(effective) => meta.ran_mode = Some(effective.as_str().into()),
+                Ok(effective) => {
+                    meta.ran_mode = Some(effective.as_str().into());
+                    // A mode the agent took (never wider than asked: `finish_switch`) ends a startup block.
+                    self.mode_blocked = None;
+                }
+                Err(error) if startup => self.block_startup_mode(wanted, &error),
                 Err(error) => {
                     self.flush();
                     self.push(json!({"kind":"message","role":"assistant","notice":true,
@@ -852,7 +882,7 @@ impl super::Acp {
         self.last_ceiling = (ceiling, self.last_ceiling.1);
         self.expire_startup_mode_timeout();
         self.expire_mode_timeout(None);
-        let session = self.session.clone().ok_or("agent is starting")?;
+        self.session.as_ref().ok_or("agent is starting")?;
         if self.prompting
             || !self.asks.is_empty()
             || self.modes.in_flight()
@@ -861,6 +891,16 @@ impl super::Acp {
         {
             return Err("switch when the agent is idle".into());
         }
+        self.send_mode_switch(canonical, ceiling)
+    }
+    /// Sends the switch to `canonical` when it is not the agent's mode already. OD28-01i: the startup mode goes
+    /// through here before the start's model and level (`want`), which `start_live_mode_switch` would wait for.
+    fn send_mode_switch(
+        &mut self,
+        canonical: CanonicalMode,
+        ceiling: PermissionChoice,
+    ) -> Result<bool, String> {
+        let session = self.session.clone().ok_or("agent is starting")?;
         let (native_id, source) = self
             .modes
             .live_target(canonical)

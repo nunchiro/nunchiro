@@ -31,6 +31,38 @@ impl Acp {
         std::mem::take(&mut self.switch_dirty)
     }
 
+    /// OD28-01i: true once when the start pick or the startup mode did not apply; the registry then stops the rows
+    /// queued for this start (`Sessions::refresh`).
+    pub fn take_start_failed(&mut self) -> bool {
+        std::mem::take(&mut self.start_failed)
+    }
+
+    /// OD28-01i: the model and level the start is still setting: what this target runs on for a hand-off that meets
+    /// it meanwhile (the agent reports its own default until the pick is set).
+    pub fn pick_in_flight(&self) -> Option<(Option<&str>, Option<&str>)> {
+        self.start_pick
+            .as_ref()
+            .map(|(m, e)| (m.as_deref(), e.as_deref()))
+    }
+
+    /// OD28-01i: the model and level this start still has to set are a hand-off's pick: unlike a plain start's or a
+    /// seat's level slot, they must apply exactly, or the rows queued for the start never go in.
+    pub fn strict_start_pick(&mut self) {
+        self.start_pick = self.want.clone();
+    }
+
+    /// OD28-01i: a part of the start pick that did not apply stops the rest (no level onto the wrong model) and the
+    /// rows queued for the start (`take_start_failed`); the chat names the pick.
+    pub(super) fn fail_start_pick(&mut self, effort: bool, value: &str, why: &str) {
+        let what = if effort { "thinking level" } else { "model" };
+        self.want = None;
+        self.start_pick = None;
+        self.start_failed = true;
+        self.flush();
+        self.push(json!({"kind":"message","role":"assistant","notice":true,
+            "text":format!("The {what} {value} picked for this chat could not be set ({why}). Your message was not sent; Cancel send puts it back in the box.")}));
+    }
+
     pub(super) fn handle_config_set(
         &mut self,
         meta: &mut Session,
@@ -40,11 +72,17 @@ impl Acp {
     ) {
         let set = self.setting.take();
         let effort = set.as_ref().is_some_and(|(effort, _, _)| *effort);
+        if let (Err(error), Some((effort, value, _))) = (&answer, &set)
+            && self.start_pick.is_some()
+        {
+            self.fail_start_pick(*effort, value, error);
+            return;
+        }
         match answer {
             Ok(config) if config.is_array() => self.config(meta, &config, ceiling, allow_full),
-            Ok(_) => match set {
-                Some((true, value, _)) => meta.effort = Some(value),
-                Some((false, value, _)) => meta.model = Some(value),
+            Ok(_) => match &set {
+                Some((true, value, _)) => meta.effort = Some(value.clone()),
+                Some((false, value, _)) => meta.model = Some(value.clone()),
                 None => {}
             },
             Err(error) => {
@@ -62,6 +100,14 @@ impl Acp {
                     return;
                 }
             }
+        }
+        // OD28-01i: an Ok answer that left the agent on another value did not apply the pick.
+        if let Some((effort, value, _)) = &set
+            && self.start_pick.is_some()
+            && (if *effort { &meta.effort } else { &meta.model }).as_deref() != Some(value.as_str())
+        {
+            self.fail_start_pick(*effort, value, "the agent kept another one");
+            return;
         }
         self.apply_want(meta);
         if self.owner_switch && self.setting.is_none() && self.want.is_none() {
@@ -147,7 +193,11 @@ impl Acp {
     /// answer to the one before. A part the agent does not list, or cannot take now, is said in the chat and left as
     /// the agent has it.
     pub(super) fn apply_want(&mut self, meta: &Session) {
-        if self.modes.in_flight() {
+        // OD28-01i: the startup mode first; nothing is set on a seat whose mode could not be.
+        if self.modes.in_flight()
+            || self.pending_startup_mode.is_some()
+            || self.mode_blocked.is_some()
+        {
             return;
         }
         let Some(session) = self.session.clone() else {
@@ -163,6 +213,7 @@ impl Acp {
                 .or_else(|| effort.take().map(|e| (true, e)))
             else {
                 self.want = None;
+                self.start_pick = None;
                 return;
             };
             let now = if effort { &meta.effort } else { &meta.model };
@@ -175,6 +226,10 @@ impl Acp {
                 .and_then(|option| self.client.set_config_option(&session, &option, &value));
             match sent {
                 Ok(()) => self.setting = Some((effort, value, std::time::Instant::now())),
+                Err(error) if self.start_pick.is_some() => {
+                    self.fail_start_pick(effort, &value, &error);
+                    return;
+                }
                 Err(error) => {
                     let what = if effort { "thinking level" } else { "model" };
                     self.flush();

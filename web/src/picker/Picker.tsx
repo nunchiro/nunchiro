@@ -338,7 +338,12 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
         key: `${id}:${o.value ?? ''}`,
         label: o.value === null ? t('mw.picker.defaultRow') : o.label,
         checked: draft?.agent === id && draft.model === o.value,
-        pick: () => setDraft({ agent: id, model: o.value, effort: startChoice(sessions, null, id as QuickKind, s.project, { model: o.value }).effort }),
+        pick: () => {
+          const { effort } = startChoice(sessions, null, id as QuickKind, s.project, { model: o.value });
+          // OD28-01i: an ACP agent's saved level only while it still lists it; the core refuses an unlisted one.
+          const listed = base !== 'acp' || !!row?.efforts?.some((e) => e.value === effort);
+          setDraft({ agent: id, model: o.value, effort: listed ? effort : null });
+        },
       }));
   };
   // Another agent's tab hands this chat over; choosing it starts nothing (Enter does). OD28-01i: its models start it on

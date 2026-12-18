@@ -6,7 +6,8 @@ use super::{
 use crate::api::{Reply, Response};
 use nunchiro_safety::authorize::{AuthRefusal, CallerClass, authorize};
 use nunchiro_wire::{
-    BROWSER_ALL_OPS, BrowserReq, PAGE_ALL_OPS, PageReq, STEP_ALL_OPS, StepReq, WireEnvelope,
+    BOT_SKILL_ALL_OPS, BROWSER_ALL_OPS, BotSkillReply, BotSkillReq, BrowserReq, PAGE_ALL_OPS,
+    PageReq, STEP_ALL_OPS, StepReq, WireEnvelope, WireResponse,
 };
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -20,6 +21,7 @@ enum Domain {
     Browser,
     Step,
     Page,
+    BotSkills,
     RefuseLocalOnly(&'static str),
 }
 
@@ -47,7 +49,10 @@ fn peek_domain(line: &str) -> Option<Domain> {
                 "browser verbs are local to this Mac",
             ));
         }
-        if STEP_ALL_OPS.contains(&inner_op.as_str()) || PAGE_ALL_OPS.contains(&inner_op.as_str()) {
+        if STEP_ALL_OPS.contains(&inner_op.as_str())
+            || PAGE_ALL_OPS.contains(&inner_op.as_str())
+            || BOT_SKILL_ALL_OPS.contains(&inner_op.as_str())
+        {
             return Some(Domain::RefuseLocalOnly(
                 "operation is local owner-only; remote forwarding is not permitted",
             ));
@@ -59,6 +64,8 @@ fn peek_domain(line: &str) -> Option<Domain> {
         Some(Domain::Step)
     } else if PAGE_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::Page)
+    } else if BOT_SKILL_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::BotSkills)
     } else {
         None
     }
@@ -265,8 +272,70 @@ fn dispatch_page(
     (response, holds, outside, presented)
 }
 
-/// If `line` carries a `BrowserReq`, `StepReq`, or `PageReq`, handles it and writes the wire reply.
-/// Returns `None` when `line` belongs to legacy `api::Request`.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_bot_skills(
+    line: &str,
+    peer: &std::io::Result<crate::peer::Peer>,
+    is_hands_peer: bool,
+    token: &str,
+    sessions: &Registry,
+    stopping: &AtomicBool,
+    quitting: &AtomicBool,
+    home: &Path,
+) -> (WireResponse<BotSkillReply>, bool, bool, Option<String>) {
+    let mut outside = false;
+    let mut presented = None;
+    let mut holds = false;
+    let response: WireResponse<BotSkillReply> = (|| {
+        let env: WireEnvelope<BotSkillReq> =
+            serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if is_hands_peer {
+            let _ = authorize(env.request, CallerClass::Hands).map_err(|e| e.to_string())?;
+            return Err(AuthRefusal::HandsDenied.to_string());
+        }
+        holds = env.request.access().holds_active;
+        let auth = resolve_token(&env.token, token, peer, sessions)?;
+        outside = auth.outside;
+        presented = auth.presented;
+        if auth.outside || !auth.owner {
+            return Err("operation not granted".into());
+        }
+        let authed = authorize(env.request, CallerClass::OwnerSocket)
+            .map_err(|_| "operation not granted".to_string())?;
+        check_wind_down(stopping, quitting)?;
+        crate::team::bot_skills::handle_owner_request(home, authed.into_request())
+    })();
+    (response, holds, outside, presented)
+}
+
+fn finish_wire_reply<T: serde::Serialize>(
+    stream: &mut UnixStream,
+    sessions: &Registry,
+    token: &str,
+    fast: Option<&Mutex<FastWindow>>,
+    response: &Result<T, String>,
+    holds: bool,
+    mut outside: bool,
+    presented: Option<String>,
+) -> Result<(), String> {
+    if holds {
+        cadence::note_post_request(fast, true, response.is_ok());
+    }
+    if !outside && let Some(presented) = &presented {
+        outside = sessions.lock().is_ok_and(|s| {
+            s.agent_caller(presented)
+                .is_ok_and(|c| s.token_of(&c).is_some())
+        });
+    }
+    let redact = (outside && !token.is_empty()).then_some(token);
+    match reply::write(&mut *stream, response, redact) {
+        Ok(()) => Ok(()),
+        Err(reply::WriteError::Encode(e)) | Err(reply::WriteError::Io(e)) => Err(e),
+    }
+}
+
+/// If `line` carries a `BrowserReq`, `StepReq`, `PageReq`, or `BotSkillReq`, handles it and writes
+/// the wire reply. Returns `None` when `line` belongs to legacy `api::Request`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_handle_connection(
     stream: &mut UnixStream,
@@ -280,7 +349,34 @@ pub(super) fn try_handle_connection(
     fast: Option<&Mutex<FastWindow>>,
 ) -> Option<Result<(), String>> {
     let domain = peek_domain(line)?;
-    let (response, holds, mut outside, presented) = if !line.ends_with('\n') {
+    if matches!(domain, Domain::BotSkills) {
+        let (response, holds, outside, presented) = if !line.ends_with('\n') {
+            (
+                Err("incomplete or oversized request".into()),
+                false,
+                false,
+                None,
+            )
+        } else {
+            let is_hands_peer = peer.as_ref().map_or(true, |p| {
+                crate::hands::peer_sig::is_hands_helper_peer(stream, p)
+            });
+            dispatch_bot_skills(
+                line,
+                peer,
+                is_hands_peer,
+                token,
+                sessions,
+                stopping,
+                quitting,
+                home,
+            )
+        };
+        return Some(finish_wire_reply(
+            stream, sessions, token, fast, &response, holds, outside, presented,
+        ));
+    }
+    let (response, holds, outside, presented) = if !line.ends_with('\n') {
         (
             Err("incomplete or oversized request".into()),
             false,
@@ -313,6 +409,7 @@ pub(super) fn try_handle_connection(
                 quitting,
                 home,
             ),
+            Domain::BotSkills => unreachable!(),
             Domain::RefuseLocalOnly(msg) => {
                 if is_hands_peer {
                     (
@@ -327,20 +424,9 @@ pub(super) fn try_handle_connection(
             }
         }
     };
-    if holds {
-        cadence::note_post_request(fast, true, response.is_ok());
-    }
-    if !outside && let Some(presented) = &presented {
-        outside = sessions.lock().is_ok_and(|s| {
-            s.agent_caller(presented)
-                .is_ok_and(|c| s.token_of(&c).is_some())
-        });
-    }
-    let redact = (outside && !token.is_empty()).then_some(token);
-    Some(match reply::write(&mut *stream, &response, redact) {
-        Ok(()) => Ok(()),
-        Err(reply::WriteError::Encode(e)) | Err(reply::WriteError::Io(e)) => Err(e),
-    })
+    Some(finish_wire_reply(
+        stream, sessions, token, fast, &response, holds, outside, presented,
+    ))
 }
 
 #[cfg(test)]

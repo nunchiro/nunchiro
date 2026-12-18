@@ -1,5 +1,5 @@
 //! Stream JSON replies to unix socket clients without buffering whole snapshots on the heap.
-use crate::api::Response;
+use serde::Serialize;
 use std::io::{BufWriter, Write};
 
 pub(super) enum WriteError {
@@ -7,9 +7,9 @@ pub(super) enum WriteError {
     Io(String),
 }
 
-pub(super) fn write(
+pub(super) fn write<T: Serialize>(
     stream: &mut impl Write,
-    response: &Response,
+    response: &Result<T, String>,
     redact: Option<&str>,
 ) -> Result<(), WriteError> {
     if let Some(token) = redact {

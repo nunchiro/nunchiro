@@ -12,6 +12,7 @@ import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
 import type { Session } from '../types';
 import type { Bot } from './bots';
+import { BotSkills } from './BotSkills';
 
 function Info({ t, label, text }: { t: T; label: string; text: string }) {
   return (
@@ -52,63 +53,66 @@ export function BotDetails({ core, t, bot, mate, projects, home }: { core: CoreC
   };
 
   return (
-    <section className="bot-card bot-details settings bots-levels" role="region" data-bot-details aria-label={t('team.form')}>
-      <form onSubmit={(e) => void save(e)}>
-        {!isChief && (
+    <>
+      <section className="bot-card bot-details settings bots-levels" role="region" data-bot-details aria-label={t('team.form')}>
+        <form onSubmit={(e) => void save(e)}>
+          {!isChief && (
+            <label className="bot-field">
+              <span>
+                {t('team.name')} <small className="req">{t('team.required')}</small>
+              </span>
+              <input {...PLAIN} className="sinp" aria-label={t('team.name')} required value={draft.name} maxLength={40} autoComplete="off" spellCheck={false} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+              {draft.name.length >= 40 && (
+                <small className="req" role="status">
+                  {t('team.nameMax')}
+                </small>
+              )}
+            </label>
+          )}
           <label className="bot-field">
             <span>
-              {t('team.name')} <small className="req">{t('team.required')}</small>
+              {t('team.job')} <small className="req">{t('team.required')}</small>
             </span>
-            <input {...PLAIN} className="sinp" aria-label={t('team.name')} required value={draft.name} maxLength={40} autoComplete="off" spellCheck={false} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-            {draft.name.length >= 40 && (
-              <small className="req" role="status">
-                {t('team.nameMax')}
-              </small>
-            )}
+            <textarea {...PLAIN} className="sinp bot-job-in" aria-label={t('team.job')} required rows={3} value={draft.job} maxLength={2000} placeholder={t('team.jobHint')} onChange={(e) => setDraft({ ...draft, job: e.target.value })} />
           </label>
-        )}
-        <label className="bot-field">
-          <span>
-            {t('team.job')} <small className="req">{t('team.required')}</small>
-          </span>
-          <textarea {...PLAIN} className="sinp bot-job-in" aria-label={t('team.job')} required rows={3} value={draft.job} maxLength={2000} placeholder={t('team.jobHint')} onChange={(e) => setDraft({ ...draft, job: e.target.value })} />
-        </label>
-        {!isChief && (
-          <div className="team-f">
-            <span className="team-k">
-              <span aria-hidden>{t('team.where')}</span>
-              <Info t={t} label={t('team.where')} text={t('team.whereTip')} />
-            </span>
-            <Select label={t('team.where')} value={draft.project} onChange={(project) => setDraft({ ...draft, project })}>
-              <option value="">{t('team.home')}</option>
-              {places.map((p) => (
-                <option key={p} value={p}>
-                  {basename(p)}
-                </option>
-              ))}
-            </Select>
-          </div>
-        )}
-        <div className="team-leads">
-          <label className="team-lead">
-            <input type="checkbox" checked={draft.lead} onChange={(e) => setDraft({ ...draft, lead: e.target.checked })} />
-            <span>{t('lead.leads')}</span>
-          </label>
-          <Info t={t} label={t('lead.leads')} text={t('lead.leadsNote')} />
-        </div>
-        <ErrorLine t={t} error={error ? rawError(error) : ''} />
-        <div className="bot-acts">
-          <button type="submit" className="btn p" disabled={busy || !dirty || !draft.name.trim() || !draft.job.trim()} aria-busy={busy || undefined}>
-            {t('team.save')}
-          </button>
-          {dirty && (
-            <button type="button" className="btn" disabled={busy} onClick={() => (setDraft(draftOf(mate)), setError(''))}>
-              {t('team.cancel')}
-            </button>
+          {!isChief && (
+            <div className="team-f">
+              <span className="team-k">
+                <span aria-hidden>{t('team.where')}</span>
+                <Info t={t} label={t('team.where')} text={t('team.whereTip')} />
+              </span>
+              <Select label={t('team.where')} value={draft.project} onChange={(project) => setDraft({ ...draft, project })}>
+                <option value="">{t('team.home')}</option>
+                {places.map((p) => (
+                  <option key={p} value={p}>
+                    {basename(p)}
+                  </option>
+                ))}
+              </Select>
+            </div>
           )}
-        </div>
-      </form>
-    </section>
+          <div className="team-leads">
+            <label className="team-lead">
+              <input type="checkbox" checked={draft.lead} onChange={(e) => setDraft({ ...draft, lead: e.target.checked })} />
+              <span>{t('lead.leads')}</span>
+            </label>
+            <Info t={t} label={t('lead.leads')} text={t('lead.leadsNote')} />
+          </div>
+          <ErrorLine t={t} error={error ? rawError(error) : ''} />
+          <div className="bot-acts">
+            <button type="submit" className="btn p" disabled={busy || !dirty || !draft.name.trim() || !draft.job.trim()} aria-busy={busy || undefined}>
+              {t('team.save')}
+            </button>
+            {dirty && (
+              <button type="button" className="btn" disabled={busy} onClick={() => (setDraft(draftOf(mate)), setError(''))}>
+                {t('team.cancel')}
+              </button>
+            )}
+          </div>
+        </form>
+      </section>
+      <BotSkills core={core} t={t} bot={bot} />
+    </>
   );
 }
 

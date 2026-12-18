@@ -1221,3 +1221,128 @@ button.bot-sched:hover {
   color: var(--muted);
   font-size: var(--fs-12);
 }
+
+/* Per-bot local skills section (BotSkills.tsx). */
+.bot-skills .dim {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.bot-skills-empty {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.bot-skills-notice {
+  font-size: var(--fs-12);
+  color: var(--run);
+}
+.bot-skills-list,
+.bot-skills-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+.bot-skill-row,
+.bot-skill-cand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  padding: var(--sp-8) var(--sp-10, 10px);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+}
+.bot-skill-cand[data-ineligible] {
+  opacity: 0.72;
+}
+.bot-skill-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2, 2px);
+}
+.bot-skill-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-13);
+}
+.bot-skill-name {
+  font-weight: 600;
+}
+.bot-skill-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-skill-reason {
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.bot-skill-badge,
+.bot-skill-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--panel);
+}
+.bot-skill-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.bot-skills-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10, 10px);
+  margin-top: var(--sp-4);
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--panel);
+}
+.bot-skills-picker-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  font-size: var(--fs-12);
+}
+.bot-skills-picker-head .sp {
+  flex: 1;
+}
+.bot-skills-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-8);
+}
+.bot-skills-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-10, 10px);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  cursor: pointer;
+  font-size: var(--fs-12);
+}
+.bot-skills-mode[data-selected] {
+  border-color: var(--accent, var(--text));
+  background: var(--tint-1);
+}
+.bot-skills-mode > span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2, 2px);
+}
+.bot-skills-cap {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}

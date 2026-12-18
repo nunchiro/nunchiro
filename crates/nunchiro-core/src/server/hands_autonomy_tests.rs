@@ -755,6 +755,11 @@ impl Core {
             caller_key: self.id(chat),
         };
         crate::hands::handle_request(&self.home, &caller, stop, &outbox).unwrap();
+        // `owner_stop` clears `polled` as a real helper exits; wait for the test helper's next poll.
+        assert!(
+            crate::hands::broker::for_home(&self.home)
+                .wait_until_attached(std::time::Duration::from_secs(5))
+        );
     }
 
     fn armed(&self) -> bool {
@@ -1008,6 +1013,10 @@ fn resume_lets_a_schedule_start_again_and_a_yes_opens_one_app() {
     core.fire("seat");
     core.use_app("seat", CALC).unwrap_err();
     core.window(json!({ "op": "hands_resume" })).unwrap();
+    assert!(
+        crate::hands::broker::for_home(&core.home)
+            .wait_until_attached(std::time::Duration::from_secs(5))
+    );
     core.fire("seat");
     started(core.use_app("seat", CALC));
 

@@ -135,3 +135,24 @@ export function useCoreFeature<T>(key: string, fallback: T, overrideCore?: CoreC
   // The fifth: the core's value is in (until then the first is the fallback; a summary line leaves it out).
   return [pending ? pending.value : value, set, error, read || !error ? undefined : load, read];
 }
+
+// A core flag that readers mounted at once share (the status bar and a Settings page: "Show Codex resets", needs 225;
+// "Ask Anthropic for Claude usage", OD28-01h): one value per key, read from the core, written through `quit_settings`,
+// every reader told.
+const flags = new Map<string, boolean>();
+const flagListeners = new Set<() => void>();
+const subscribeFlags = (l: () => void) => (flagListeners.add(l), () => void flagListeners.delete(l));
+export function useSharedFlag(core: CoreClient, key: string): [boolean, (v: boolean) => Promise<void>, string] {
+  const on = useSyncExternalStore(subscribeFlags, () => flags.get(key)) ?? false;
+  const [error, setError] = useState('');
+  const settings = useCallback(
+    (v?: boolean) =>
+      core.request({ op: 'quit_settings', ...(v === undefined ? {} : { patch: { features: { [key]: v } } }) }).then(
+        (r) => (flags.set(key, (r as Reply).settings.features?.[key] === true), flagListeners.forEach((l) => l()), setError('')),
+        (e) => setError(rawError(e)),
+      ),
+    [core, key],
+  );
+  useEffect(() => void settings(), [settings]);
+  return [on, settings, error];
+}

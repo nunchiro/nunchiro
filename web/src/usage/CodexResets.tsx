@@ -5,12 +5,12 @@
 // agent policy is the core's `settings.json` `features`, written only through the owner's `quit_settings`. The log is
 // the core's `codex-resets.json` (who, when, why, rule, outcome). Confirm copy lifted from Orca (MIT License, Copyright
 // (c) 2026 Lovecast Inc.; CodexSwitcherMenu.tsx "Reset Codex limits?").
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { accountName, type CoreClient, type UsageLimit } from '../api';
 import type { Key } from '../i18n';
 import { RadioCards, Reset, Row, Sec, Switch } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
-import { useCoreFeature } from '../settings/useFeatureSetting';
+import { useCoreFeature, useSharedFlag } from '../settings/useFeatureSetting';
 import './codex-resets.css';
 import { ErrorLine, rawError } from '../errors';
 
@@ -31,27 +31,8 @@ const day = (s: number) => new Date(s * 1000).toLocaleDateString(document.docume
 const when = (s: number) => new Date(s * 1000).toLocaleString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // "Show Codex resets" is read by the Accounts part (its switch) and the Usage part (the limits card), so one value
-// serves both: read once from the core, written through `quit_settings`, every reader told.
-let shownOn: boolean | null = null;
-const listeners = new Set<() => void>();
-const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
-const publish = (v: boolean) => ((shownOn = v), listeners.forEach((l) => l()));
-type SettingsReply = { settings: { features?: Record<string, unknown> } };
-const take = (r: unknown) => publish((r as SettingsReply).settings.features?.[KEY] === true);
-export function useResetsOn(core: CoreClient): [boolean, (v: boolean) => Promise<void>, string] {
-  const on = useSyncExternalStore(subscribe, () => shownOn) ?? false;
-  const [error, setError] = useState('');
-  useEffect(() => void core.request({ op: 'quit_settings' }).then(take, (e) => setError(message(e))), [core]);
-  const set = useCallback(
-    (v: boolean) =>
-      core.request({ op: 'quit_settings', patch: { features: { [KEY]: v } } }).then(
-        (r) => (take(r), setError('')),
-        (e) => setError(message(e)),
-      ),
-    [core],
-  );
-  return [on, set, error];
-}
+// serves both.
+export const useResetsOn = (core: CoreClient) => useSharedFlag(core, KEY);
 
 export function resetCount(t: T, r: ResetRead) {
   if (r.available === 0) return t('usage.reset.none');

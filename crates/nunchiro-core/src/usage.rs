@@ -1736,7 +1736,7 @@ fn parse_extra_windows(limits: &Value) -> BTreeMap<String, Limit> {
             || k.len() > 64
             || !k
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
         {
             continue;
         }

@@ -8,6 +8,7 @@ import type { Session } from '../types';
 import { AgentLogo } from '../tree/AgentLogo';
 import { openExternal } from '../sandbox/link';
 import { tokens } from '../settings/accounts/AccountsPage';
+import { ClaudeQuotaSettings, type useClaudeQuota } from './ClaudeQuota';
 import { CodexResetSettings, ResetLineView, ResetLog, type LogProblem, type ResetEntry, type ResetLine } from './CodexResets';
 import { formatCacheAge, type DedupedAgyLimit, type MachineFreshness } from './fleetMerge';
 import { THIS_MAC } from '../machines/fleet';
@@ -1162,6 +1163,7 @@ export function UsageLimits({
   now,
   resetsOn,
   resets,
+  quota,
   prefsOpen,
   onTogglePrefs,
   linkNote,
@@ -1185,12 +1187,14 @@ export function UsageLimits({
     use: (id: string) => Promise<void>;
     confirm: (id: string, open: boolean) => void;
   };
+  quota: ReturnType<typeof useClaudeQuota>;
   prefsOpen: boolean;
   onTogglePrefs: (open: boolean) => void;
   linkNote: (r: AccountUsage) => ReactNode;
   onSpotlightAgy: () => void;
 }) {
   let renderedCodexPrefs = false;
+  let renderedClaudeQuota = false;
   return (
     <div className="u5-limits-list" role="group" aria-label={t('usage.v4.limits')}>
       {accounts.map(({ r, agent, title, key, displayLabel, machineId, machineName, machines, local, freshness, cachedAt }) => {
@@ -1198,7 +1202,11 @@ export function UsageLimits({
         const readLine = agent === 'codex' && isLocal ? resets.lines[r.id]?.read : undefined;
         const sessionLim = readLine?.session ?? r.session;
         const weeklyLim = readLine?.weekly ?? r.weekly;
-        const extraLims = r.extra_limits ?? [];
+        // OD28-01h: a failed Anthropic read hides the account's model lines and says why.
+        const quotaFailed = agent === 'claude' && isLocal ? quota.failed(r.id) : undefined;
+        const extraLims = quotaFailed ? [] : r.extra_limits ?? [];
+        const showQuota = agent === 'claude' && isLocal && !renderedClaudeQuota;
+        if (showQuota) renderedClaudeQuota = true;
         const hasAny = Boolean(sessionLim || weeklyLim || extraLims.length > 0);
         const showPrefs = agent === 'codex' && !renderedCodexPrefs;
         if (showPrefs) renderedCodexPrefs = true;
@@ -1288,6 +1296,13 @@ export function UsageLimits({
                 colorClass={agent}
               />
             ))}
+
+            {quotaFailed && (
+              <div className="u5-absent-hint" role="status" data-claude-quota-error>
+                {t('claudeQuota.failed', { reason: quotaFailed })}
+              </div>
+            )}
+            {showQuota && <ClaudeQuotaSettings t={t} quota={quota} />}
 
             {agent === 'claude' && !sessionLim && (
               <div className="u5-absent-hint">

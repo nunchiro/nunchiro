@@ -1,0 +1,100 @@
+// OD28-01h: Claude usage from Anthropic (usage/ClaudeQuota.tsx; core claude_quota.rs). Off by default; turning it on
+// fetches nothing; only a Refresh press sends one `claude_usage_read`, for the bar's Claude account; a failure hides the
+// model lines and says why. The window's socket is routed here: every `claude_usage_read` is answered by the test and
+// never reaches the core, so no test reads a Keychain or calls Anthropic. The "answer" writes the numbers the core
+// would keep (claude-limits.json), as a real read does before its Ack.
+import type { Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { type Core, expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
+import { told, used } from './usage-seed';
+
+const DAY = 86_400;
+const LABEL = 'Ask Anthropic for Claude usage';
+const SENTENCE = 'Reads your Claude sign-in on this Mac to ask Anthropic for your usage. Nothing is stored except the numbers.';
+const pop = (app: Page) => app.getByRole('dialog', { name: 'Usage' });
+
+/** Routes the window's socket: `claude_usage_read` gets `answer`'s reply; everything else goes to the core. */
+async function route(app: Page, answer: (account: string) => string | null) {
+  const asked: string[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (f?.request?.op !== 'claude_usage_read') return void server.send(m);
+      asked.push(f.request.account);
+      const err = answer(f.request.account);
+      ws.send(JSON.stringify({ id: f.id, response: err === null ? { Ok: 'ack' } : { Err: err } }));
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  return asked;
+}
+const features = (core: Core) => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {};
+
+async function usageLimits(app: Page) {
+  await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
+  await goPage(app, 'Usage');
+  await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
+  return app.locator('#s-usage');
+}
+
+test('claude_quota_off_by_default_turning_on_fetches_nothing_and_refresh_reads_once', async ({ app, core }) => {
+  told(core, { weekly: used(40, 2 * DAY) });
+  const asked = await route(app, () => (told(core, { weekly: used(55, 2 * DAY), extra: { seven_day_fable: used(100, 2 * DAY) } }), null));
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  const usage = await usageLimits(app);
+  const card = usage.locator('[data-limit="claude:own"]');
+  const toggle = card.getByRole('switch', { name: LABEL });
+  await expect(toggle).not.toBeChecked();
+  await expect(card).toContainText(SENTENCE);
+  // Off: the page's Refresh reads the kept records only.
+  await usage.getByRole('button', { name: 'Refresh usage' }).click();
+  await expect(card).toContainText('40%');
+  expect(asked).toEqual([]);
+  // On: stored in the core's settings, and still nothing fetched until a press.
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect.poll(() => features(core)['usage.claude_quota']).toBe(true);
+  expect(asked).toEqual([]);
+  await usage.getByRole('button', { name: 'Refresh usage' }).click();
+  await expect(card).toContainText('Weekly · Fable');
+  await expect(card).toContainText('55%');
+  expect(asked).toEqual(['own']);
+
+  // The status bar's popover names the model line too, and its own Refresh asks once more.
+  await app.getByRole('button', { name: 'Close Settings' }).click();
+  await app.locator('footer.status button.usg').click();
+  const row = pop(app).locator('[data-usage-row="claude:own"]');
+  await expect(row.locator('.u-m .l')).toHaveText(['7d', 'Fable (7d)']);
+  await pop(app).getByRole('button', { name: 'Refresh usage' }).click();
+  await expect.poll(() => asked).toEqual(['own', 'own']);
+  // Reading on the bar's timer never asks.
+  await app.waitForTimeout(500);
+  expect(asked).toEqual(['own', 'own']);
+});
+
+test('claude_quota_failure_hides_model_lines_and_says_why', async ({ app, core }) => {
+  told(core, { weekly: used(40, 2 * DAY), extra: { seven_day_fable: used(90, 2 * DAY) } });
+  const asked = await route(app, () => 'the Keychain did not allow reading Claude\'s sign-in');
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  const usage = await usageLimits(app);
+  await usage.locator('[data-limit="claude:own"]').getByRole('switch', { name: LABEL }).click();
+  await expect.poll(() => features(core)['usage.claude_quota']).toBe(true);
+  await app.getByRole('button', { name: 'Close Settings' }).click();
+  const bar = app.locator('footer.status button.usg [data-usage="claude"]');
+  await expect(bar.locator('.usg-row .usg-tag')).toHaveText(['7d', 'Fbl']);
+  await app.locator('footer.status button.usg').click();
+  const row = pop(app).locator('[data-usage-row="claude:own"]');
+  await expect(row.locator('.u-m .l')).toHaveText(['7d', 'Fable (7d)']);
+  await pop(app).getByRole('button', { name: 'Refresh usage' }).click();
+  await expect(row.getByRole('status')).toHaveText("Claude usage not updated: the Keychain did not allow reading Claude's sign-in");
+  await expect(row.locator('.u-m .l')).toHaveText(['7d']);
+  await expect(bar.locator('.usg-row .usg-tag')).toHaveText(['7d']);
+  // One ask, no retry.
+  await app.waitForTimeout(500);
+  expect(asked).toEqual(['own']);
+});

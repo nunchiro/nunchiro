@@ -20,6 +20,7 @@ import { PageSummary } from '../settings/shell/PageActions';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
 import type { Session } from '../types';
 import '../settings/accounts/accounts.css';
+import { barAccount, useClaudeQuota } from './ClaudeQuota';
 import { useResets, useResetsOn } from './CodexResets';
 import { UsageChart, fmtTok } from './UsageChart';
 import {
@@ -354,6 +355,7 @@ export function UsagePage({
   const [now, setNow] = useState(() => Date.now());
   const [resetsOn] = useResetsOn(core);
   const resets = useResets(core);
+  const quota = useClaudeQuota(core);
 
   const localSessionIds = useMemo(
     () => [...new Set(sessions.filter((s) => !s.machine).flatMap((s) => (s.agent_session_id ? [s.agent_session_id, s.id] : [s.id])))],
@@ -659,7 +661,11 @@ export function UsagePage({
       void loadRemoteDetails(remotePeers, days, scope, account, sessions);
     }
     if (resetsOn) void resets.refresh((rows ?? []).filter((r) => r.agent === 'codex').map((r) => r.id));
+    const claude = barAccount(labels);
+    if (quota.on && claude) void quota.refresh(claude.id); // OD28-01h: one Anthropic read, the bar's Claude account
   };
+  // OD28-01h: a Claude read from Anthropic finished (here or in the status bar): the kept numbers again.
+  useEffect(() => void (quota.done && load()), [quota.done, load]);
 
   // Resolve per-peer detail & account entries (combining in-memory live state with bounded in-memory-synced cache fallback).
   const peerDetailOf = useCallback(
@@ -1184,8 +1190,8 @@ export function UsagePage({
               type="button"
               className="btn sm"
               aria-label={t('usage.v4.refreshAria')}
-              disabled={resets.busy}
-              aria-busy={resets.busy || undefined}
+              disabled={resets.busy || quota.busy}
+              aria-busy={resets.busy || quota.busy || undefined}
               onClick={refresh}
             >
               {t('usage.v4.refresh')}
@@ -1354,6 +1360,7 @@ export function UsagePage({
           now={now}
           resetsOn={resetsOn}
           resets={resets}
+          quota={quota}
           prefsOpen={prefsOpen}
           onTogglePrefs={setPrefsOpen}
           linkNote={(r) => (r.link ? <LinkNote t={t} link={r.link} onAllow={allow} /> : null)}

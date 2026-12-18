@@ -39,6 +39,8 @@ import { FirstChat } from '../bots/FirstChat';
 import { TurnoverCard, TurnoverLine } from '../lead/Turnover';
 import { DesignFirst } from '../projectnotes/DesignFirst';
 import { ReplyAsks } from '../ask/ReplyAsk';
+import { turnsOf, type Turn } from './turnRail';
+import { TurnRail } from './TurnRailView';
 
 interface State {
   generation: number | null;
@@ -259,6 +261,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
   const compacting = main && !readOnly && !!session.attention.compacting && session.state === 'running';
   const ready = main && !readOnly && shownStatus(session) === 'ready' ? readyParts(t, session, !!isLead?.(session)) : null;
   const pending = useMemo(() => ({ session, boot, matched: matches(built, session.pending) }), [session, boot, built]);
+  const turns = useMemo(() => (main ? turnsOf(rows, !!asks, pending.matched) : []), [main, rows, asks, pending.matched]);
   const was = kept.get(session.id);
   const follow = useRef(was?.follow ?? true);
   const anchor = useRef<{ key: number; offset: number } | null>(was?.anchor ?? null);
@@ -359,6 +362,18 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
       lastHeight.current = el.scrollHeight;
     }
   }, [rows, total, v, catchUp, working, compacting]);
+
+  // The turn rail's jump: the reader leaves the end, the turn's first row goes to the top and is marked for a moment.
+  const unmark = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const toTurn = (turn: Turn) => {
+    follow.current = false;
+    anchor.current = null;
+    v.scrollToIndex(turn.index, { align: 'start' });
+    scroller.current?.dispatchEvent(new Event('scroll')); // as the Search jump below: WebKit reports a scroll late
+    setMarked(turn.key);
+    clearTimeout(unmark.current);
+    unmark.current = setTimeout(() => setMarked((m) => (m === turn.key ? null : m)), 1500);
+  };
 
   // The frame that first shows the newest row inside the view after this chat opened: the long-chat open figure reads this mark (scripts/measure/measurelib.py chat_open).
   // Checked once a frame for 5 s at most (a reader scrolled up in a kept chat never shows it).
@@ -564,6 +579,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, isLead, on
         </div>
       )}
       </div>
+      {main && <TurnRail t={t} turns={turns} scroller={scroller} measured={() => v.measurementsCache} total={total} more={state.before !== null} older={older} onJump={toTurn} />}
       <PlanStrip events={state.events} session={session.id} /> {/* needs 168: above the composer, in the chat column */}
       {unseen && (
         <button className="newchip" onClick={toBottom}>

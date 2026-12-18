@@ -13,6 +13,8 @@ const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c
 /** Ids that never reach the palette of a test window, each with the reason. */
 const ABSENT: Record<string, string> = {
   'rc.update.check': 'only an RC build lists it (rcUpdates() is false in the test build)',
+  // #677: the bundle is written by the desktop app. about-page.spec.ts checks the row there and its absence in a browser.
+  'diagnostics.bundle': 'only the desktop app lists it (inApp() is false in a test window)',
 };
 /** Commands a palette row cannot run: they act on the right-clicked item (data-menu-arg), so the palette leaves them out
  *  (ticket 991 A10; it greyed them before). */

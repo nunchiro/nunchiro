@@ -11,6 +11,7 @@ async function fake(page: Page, counts: { used: number; window: number; used_per
   const requests: string[] = [];
   const sends: string[] = [];
   let unknown = false;
+  let busy = 0;
   let sessions: Session[] = [];
   const pushes: (() => void)[] = [];
   const overrides = new Map<string, Partial<Session>>();
@@ -24,6 +25,7 @@ async function fake(page: Page, counts: { used: number; window: number; used_per
       if (['send_text', 'send_keys'].includes(frame?.request?.op)) sends.push(frame.request.op);
       if (frame?.request?.op === 'session_context') {
         requests.push(frame.request.id);
+        if (busy > 0) { busy--; return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'too many requests in flight; try again' } })); }
         ws.send(JSON.stringify({ id: frame.id, response: { Ok: unknown ? { type: 'unknown' } : { type: 'session_context', ...counts } } }));
       } else server.send(m);
     });
@@ -32,7 +34,7 @@ async function fake(page: Page, counts: { used: number; window: number; used_per
       if (frame?.event === 'snapshot') { sessions = frame.sessions; push(); } else ws.send(m);
     });
   });
-  return { requests, sends, unknown: () => { unknown = true; }, known: () => { unknown = false; }, state: (id: string, patch: Partial<Session>) => { overrides.set(id, patch); pushes.forEach((push) => push()); }, copy: (from: string, id: string) => { copies.splice(0, copies.length, [from, id]); pushes.forEach((push) => push()); } };
+  return { requests, sends, busy: (n: number) => { busy = n; }, unknown: () => { unknown = true; }, known: () => { unknown = false; }, state: (id: string, patch: Partial<Session>) => { overrides.set(id, patch); pushes.forEach((push) => push()); }, copy: (from: string, id: string) => { copies.splice(0, copies.length, [from, id]); pushes.forEach((push) => push()); } };
 }
 function sessions(core: ChatCore) { return [core.chat('first', true, false, 'pair'), core.chat('second', true, false, 'pair')]; } // ticket 570: one project, one strip
 test('ring_shows_fraction', async ({ page, chatCore }) => {
@@ -51,6 +53,13 @@ test('ring_uses_used_percentage_for_fill_and_keeps_token_tooltip', async ({ page
   await expect(ring(page)).toHaveAttribute('title', 'Context 280k / 1M');
   expect(await ring(page).evaluate((e) => e.style.getPropertyValue('--context-fill'))).toBe('70%');
   expect(await ring(page).getAttribute('title')).not.toMatch(/limit|remaining|%/i);
+});
+// The window's connect sends more reads than the core's job places, so this one can be refused. A refusal is no
+// reading: kept as "unknown", it hid the ring for 30 s.
+test('ring_asks_again_after_a_busy_refusal', async ({ page, chatCore }) => {
+  const s = chatCore.chat('busy'); const f = await fake(page); f.busy(1); await openChat(page, s.id);
+  await expect(ring(page)).toHaveAttribute('aria-label', 'Context 124k / 200k');
+  expect(f.requests.filter((id) => id === s.id)).toHaveLength(2);
 });
 test('ring_hidden_when_unknown', async ({ page, chatCore }) => {
   const [a,b] = sessions(chatCore); const f = await fake(page); await openChat(page, a.id);

@@ -11,19 +11,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const NOTES: &str = "com.apple.Notes";
-const CALC: &str = "com.apple.calculator";
+pub(super) const NOTES: &str = "com.apple.Notes";
+pub(super) const CALC: &str = "com.apple.calculator";
 const CHROME: &str = "com.google.Chrome";
 
 /// Runs right before the helper answers a job, with the job's name.
-type Hook = Box<dyn FnMut(&str) + Send>;
+pub(super) type Hook = Box<dyn FnMut(&str) + Send>;
 
 /// A helper that knows three apps. It keeps the arguments of every verb.
-struct Helper {
-    hook: Arc<Mutex<Option<Hook>>>,
+pub(super) struct Helper {
+    pub(super) hook: Arc<Mutex<Option<Hook>>>,
     /// What a verb gives back besides its snapshot.
-    seen: Arc<Mutex<Value>>,
-    verbs: Arc<Mutex<Vec<Value>>>,
+    pub(super) seen: Arc<Mutex<Value>>,
+    pub(super) verbs: Arc<Mutex<Vec<Value>>>,
+    /// What the menu bar item shows.
+    pub(super) menu: Arc<Mutex<Value>>,
     team: Arc<Mutex<String>>,
     identified: Arc<Mutex<Vec<String>>>,
     end: Arc<AtomicBool>,
@@ -39,7 +41,9 @@ impl Helper {
         let end = Arc::new(AtomicBool::new(false));
         let hook: Arc<Mutex<Option<Hook>>> = Arc::default();
         let seen = Arc::new(Mutex::new(json!({})));
+        let menu: Arc<Mutex<Value>> = Arc::default();
         let thread = {
+            let menu = menu.clone();
             let (b, verbs, end) = (b.clone(), verbs.clone(), end.clone());
             let (hook, seen) = (hook.clone(), seen.clone());
             let (team, identified) = (team.clone(), identified.clone());
@@ -54,6 +58,9 @@ impl Helper {
                     ) else {
                         continue;
                     };
+                    if job.op == "menu_status" {
+                        *menu.lock().unwrap() = job.args["rows"].clone();
+                    }
                     if job.id == 0 {
                         continue;
                     }
@@ -89,6 +96,7 @@ impl Helper {
             hook,
             seen,
             verbs,
+            menu,
             team,
             identified,
             end,
@@ -97,17 +105,26 @@ impl Helper {
     }
 }
 
-impl Drop for Helper {
-    fn drop(&mut self) {
+impl Helper {
+    /// The helper is gone, for a test that brings its own.
+    pub(super) fn stop(&mut self) {
         self.end.store(true, Ordering::SeqCst);
-        let _ = self.thread.take().unwrap().join();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
-struct Core {
-    home: PathBuf,
-    reg: Registry,
-    helper: Helper,
+impl Drop for Helper {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub(super) struct Core {
+    pub(super) home: PathBuf,
+    pub(super) reg: Registry,
+    pub(super) helper: Helper,
     /// The session id of each chat, by the name the test gave it.
     ids: Mutex<BTreeMap<String, String>>,
 }
@@ -118,7 +135,7 @@ impl Drop for Core {
     }
 }
 
-fn reach(private: bool, hands: bool) -> Reach {
+pub(super) fn reach(private: bool, hands: bool) -> Reach {
     Reach {
         private,
         web: WebReach::None,
@@ -128,7 +145,7 @@ fn reach(private: bool, hands: bool) -> Reach {
 
 impl Core {
     /// A core as it is after an install: no setting was touched.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let home = std::env::temp_dir().join(format!("hd-{}", crate::store::new_id().unwrap()));
         std::fs::create_dir_all(&home).unwrap();
         let home = home.canonicalize().unwrap();
@@ -144,7 +161,7 @@ impl Core {
     }
 
     /// A running Claude chat the test calls `name`, whose record also holds `more`.
-    fn chat(&self, name: &str, mut more: Value) {
+    pub(super) fn chat(&self, name: &str, mut more: Value) {
         let mut reg = self.reg.lock().unwrap();
         let args = ["/bin/sh", "-c", "exec /bin/sleep 60"];
         let mut launch = reg
@@ -177,59 +194,48 @@ impl Core {
         self.ids().insert(name.into(), id);
     }
 
-    fn ids(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
+    pub(super) fn ids(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
         self.ids.lock().unwrap()
     }
 
-    fn id(&self, name: &str) -> String {
+    pub(super) fn id(&self, name: &str) -> String {
         self.ids()[name].clone()
     }
 
-    fn bot(&self, id: &str, reach: Reach) {
+    pub(super) fn bot(&self, id: &str, reach: Reach) {
         crate::team::reach::save(&self.home, id, reach).unwrap();
     }
 
-    fn allow(&self, bundle: &str, team: &str, browser: bool) {
+    pub(super) fn allow(&self, bundle: &str, team: &str, browser: bool) {
         crate::hands::allowlist::AllowlistStore::with_lock(&self.home, |s| {
             s.allow(bundle, team, false, browser, 1_000).map(drop)
         })
         .unwrap();
     }
 
-    fn line(&self, token: &str, request: Value) -> Result<Value, String> {
-        let (mut near, mut far) = UnixStream::pair().unwrap();
-        let peer = crate::peer::of(&far);
-        let line = format!("{}\n", json!({ "token": token, "request": request }));
-        handle_connection(&mut far, &peer, &line, "owner", &self.reg, &self.home).unwrap();
-        drop(far);
-        let mut text = String::new();
-        near.read_to_string(&mut text).unwrap();
-        let reply: Value = serde_json::from_str(&text).unwrap();
-        match reply.get("Ok") {
-            Some(ok) => Ok(ok.clone()),
-            None => Err(reply["Err"].as_str().unwrap().to_string()),
-        }
+    pub(super) fn line(&self, token: &str, request: Value) -> Result<Value, String> {
+        line_to(&self.reg, &self.home, token, request)
     }
 
-    fn ask(&self, id: &str, request: Value) -> Result<Value, String> {
+    pub(super) fn ask(&self, id: &str, request: Value) -> Result<Value, String> {
         self.line(&format!("token-of-{id}"), request)
     }
 
-    fn use_app(&self, id: &str, bundle: &str) -> Result<Value, String> {
+    pub(super) fn use_app(&self, id: &str, bundle: &str) -> Result<Value, String> {
         self.ask(
             id,
             json!({ "op": "hands_lease_request", "bundle_id": bundle }),
         )
     }
 
-    fn card(&self, id: &str, bundle: &str) -> String {
+    pub(super) fn card(&self, id: &str, bundle: &str) -> String {
         self.use_app(id, bundle).unwrap()["card_id"]
             .as_str()
             .unwrap()
             .to_string()
     }
 
-    fn snapshot(&self, id: &str, bundle: &str) -> Result<Value, String> {
+    pub(super) fn snapshot(&self, id: &str, bundle: &str) -> Result<Value, String> {
         let verb = json!({ "verb": "snapshot", "window": "main", "tree": false });
         self.ask(
             id,
@@ -238,7 +244,7 @@ impl Core {
     }
 
     /// The cards on the owner's list, as the window reads them.
-    fn cards(&self) -> Vec<Value> {
+    pub(super) fn cards(&self) -> Vec<Value> {
         let items = self.reg.lock().unwrap().queue.owner_items();
         items
             .iter()
@@ -247,7 +253,7 @@ impl Core {
     }
 
     /// One frame from the window on this Mac.
-    fn window(&self, request: Value) -> Result<Value, String> {
+    pub(super) fn window(&self, request: Value) -> Result<Value, String> {
         let frame = json!({ "id": 1, "request": request }).to_string();
         let out = crate::http::wire_domains::try_handle_window_frame(&frame, &self.reg, &self.home)
             .unwrap();
@@ -257,11 +263,11 @@ impl Core {
         }
     }
 
-    fn yes(&self, card: &str, read_text: bool) -> Result<Value, String> {
+    pub(super) fn yes(&self, card: &str, read_text: bool) -> Result<Value, String> {
         self.window(json!({ "op": "hands_lease_allow", "card_id": card, "read_text": read_text }))
     }
 
-    fn recorded_reach(&self, id: &str) -> Option<Reach> {
+    pub(super) fn recorded_reach(&self, id: &str) -> Option<Reach> {
         self.reg
             .lock()
             .unwrap()
@@ -271,7 +277,7 @@ impl Core {
     }
 
     /// What the core told the chat.
-    fn heard(&self, id: &str) -> Vec<String> {
+    pub(super) fn heard(&self, id: &str) -> Vec<String> {
         let meta = self.reg.lock().unwrap().session_meta(&self.id(id)).unwrap();
         meta.send_log
             .iter()
@@ -280,7 +286,7 @@ impl Core {
             .collect()
     }
 
-    fn leases(&self, id: &str) -> Vec<Value> {
+    pub(super) fn leases(&self, id: &str) -> Vec<Value> {
         self.ask(id, json!({ "op": "hands_lease_list" })).unwrap()["leases"]
             .as_array()
             .unwrap()
@@ -288,7 +294,28 @@ impl Core {
     }
 }
 
-fn refused(result: Result<Value, String>, code: HandsRefusalCode) -> String {
+/// `Core::line` with the registry and the home only, for a hook that cannot borrow the `Core`.
+pub(super) fn line_to(
+    reg: &Registry,
+    home: &Path,
+    token: &str,
+    request: Value,
+) -> Result<Value, String> {
+    let (mut near, mut far) = UnixStream::pair().unwrap();
+    let peer = crate::peer::of(&far);
+    let line = format!("{}\n", json!({ "token": token, "request": request }));
+    handle_connection(&mut far, &peer, &line, "owner", reg, home).unwrap();
+    drop(far);
+    let mut text = String::new();
+    near.read_to_string(&mut text).unwrap();
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    match reply.get("Ok") {
+        Some(ok) => Ok(ok.clone()),
+        None => Err(reply["Err"].as_str().unwrap().to_string()),
+    }
+}
+
+pub(super) fn refused(result: Result<Value, String>, code: HandsRefusalCode) -> String {
     let err = result.unwrap_err();
     assert_eq!(HandsRefusalCode::parse(&err), Some(code), "{err}");
     err
@@ -845,7 +872,7 @@ fn done_ends_only_the_callers_own_lease() {
     core.card("a", CALC);
 }
 
-fn wait_for_card(card: &str, wait_ms: Option<u64>) -> Value {
+pub(super) fn wait_for_card(card: &str, wait_ms: Option<u64>) -> Value {
     let mut ask = json!({ "op": "hands_card_wait", "card_id": card, "left_ms": 45_000 });
     if let Some(ms) = wait_ms {
         ask["wait_ms"] = json!(ms);
@@ -997,7 +1024,13 @@ fn a_yes_that_fails_while_the_helper_answers_leaves_nothing_armed() {
 fn an_unattended_run_does_not_wait_unless_it_says_so() {
     let core = Core::new();
     core.chat("night", json!({ "schedule": "sched-1" }));
+    // The owner asked for the card, and their schedule fired before they answered it.
+    let id = core.id("night");
+    let words = crate::hands::steer::Steer::OwnerPrompt;
+    crate::sessions::hands_steer::steered(&mut core.reg.lock().unwrap(), &id, words);
     let card = core.card("night", NOTES);
+    let now = crate::queue::now_ms();
+    core.reg.lock().unwrap().scheduled_run(&id, "sched-1", now);
     let start = std::time::Instant::now();
     let reply = core.ask("night", wait_for_card(&card, None)).unwrap();
     assert_eq!(reply["data"]["answer"], "waiting");

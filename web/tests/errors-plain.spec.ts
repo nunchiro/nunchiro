@@ -545,3 +545,16 @@ for (const [name, fail] of [
     await expect(alert).toContainText(name === 'a dropped connection' ? /fetch|Load failed/i : /JSON|token|expected pattern/i); // WebKit words a bad JSON answer as "did not match the expected pattern"
     await page.context().close();
   });
+
+test('hands_unsaved_stop tells the owner what holds before and after restart', async () => {
+  const { explainError } = await import('../src/errors');
+  const { CoreRefusal } = await import('../src/api');
+  const { pausedNote } = await import('../src/chrome/pauseAll');
+  const t = words('en') as Parameters<typeof explainError>[0];
+  for (const prefix of ['', 'hands_app_denied: ']) {
+    const hands = new CoreRefusal(prefix + 'hands_stopped: not saved: permission denied');
+    expect(explainError(t, hands)).toMatchObject({ what: t('step.err.handsStopUnsaved'), known: true });
+    const note = pausedNote(t, { hands, agents: 0, schedules: 0, triggers: 0, failed: [] });
+    expect(note).toMatchObject({ text: expect.stringMatching(/^Nunchiro Hands stopped.*could not be saved/) });
+  }
+});

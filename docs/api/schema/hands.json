@@ -1,5 +1,25 @@
 {
   "$defs": {
+    "BotStart": {
+      "description": "How a bot starts in an app.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "On its own, with one budget per run.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "With a request card first.",
+          "type": "string"
+        },
+        {
+          "const": "remove",
+          "description": "The bot is taken off the app.",
+          "type": "string"
+        }
+      ]
+    },
     "FillKind": {
       "description": "Which part of a sign-in goes into a field.",
       "oneOf": [
@@ -207,6 +227,15 @@
           "type": "object"
         }
       ]
+    },
+    "HandsProfile": {
+      "description": "How much a chat does in one Mac app before it asks the owner. Ordered: a cap is the smaller of two.",
+      "enum": [
+        "careful",
+        "smooth",
+        "trusted_app"
+      ],
+      "type": "string"
     },
     "HandsRefusalCode": {
       "enum": [
@@ -454,6 +483,20 @@
           "required": [
             "type",
             "entries"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": true,
+            "type": {
+              "const": "hands_mac_apps",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
           ],
           "type": "object"
         },
@@ -1336,6 +1379,12 @@
         {
           "additionalProperties": false,
           "properties": {
+            "bundle_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "lease_id": {
               "type": [
                 "string",
@@ -1345,6 +1394,12 @@
             "op": {
               "const": "hands_lease_revoke",
               "type": "string"
+            },
+            "session_id": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1387,6 +1442,87 @@
             "op",
             "card_id",
             "read_text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_step_allow",
+              "type": "string"
+            },
+            "remember": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "card_id",
+            "remember"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_mac_apps",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/MacAppChange"
+            },
+            "op": {
+              "const": "hands_mac_app_change",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "change"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_mac_app_icon",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "hands_running_apps",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
           ],
           "type": "object"
         },
@@ -1916,6 +2052,134 @@
             "width",
             "height",
             "seq"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MacAppChange": {
+      "description": "One change of the sealed Mac app settings.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "profile",
+              "type": "string"
+            },
+            "profile": {
+              "$ref": "#/$defs/HandsProfile"
+            }
+          },
+          "required": [
+            "kind",
+            "bundle_id",
+            "profile"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "read_text",
+              "type": "string"
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "bundle_id",
+            "on"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bot": {
+              "type": "string"
+            },
+            "bundle_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "bot",
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/BotStart"
+            }
+          },
+          "required": [
+            "kind",
+            "bundle_id",
+            "bot",
+            "start"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Forgets one remembered button.",
+          "properties": {
+            "kind": {
+              "const": "forget",
+              "type": "string"
+            },
+            "rule_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "rule_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Puts a running app on the list. The helper reads who signed it.",
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "bundle_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Takes the settings the page showed (`seen` names them), or starts over without any.",
+          "properties": {
+            "kind": {
+              "const": "confirm",
+              "type": "string"
+            },
+            "seen": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         }

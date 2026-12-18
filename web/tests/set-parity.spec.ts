@@ -155,7 +155,7 @@ test('pause_everything_hold: a short press does nothing; a 300 ms hold stops wor
   expect(listed(core).map((s) => !!s.paused)).toEqual([false]);
   await hold(app).hover();
   await app.mouse.down();
-  await expect(paused(app)).toHaveText('Stopped agents: 1 · Schedules off: 1 · Triggers off: 1');
+  await expect(paused(app)).toHaveText('Mac apps: stopped · Stopped agents: 1 · Schedules off: 1 · Triggers off: 1');
   await app.mouse.up();
   expect(sent.escapes()).toEqual([agent.id]);
   await expect.poll(() => listed(core).map((s) => !!s.paused)).toEqual([true]);
@@ -170,11 +170,11 @@ test('pause_everything_keyboard: Enter on the button pauses at once', async ({ a
   await openApprovals(app);
   await hold(app).focus();
   await app.keyboard.press('Enter');
-  await expect(paused(app)).toHaveText('Stopped agents: 1 · Schedules off: 1 · Triggers off: 1');
+  await expect(paused(app)).toHaveText('Mac apps: stopped · Stopped agents: 1 · Schedules off: 1 · Triggers off: 1');
   expect(sent.escapes()).toEqual([agent.id]);
 });
 
-const DONE = 'Stopped agents: 1 · Schedules off: 1 · Triggers off: 1';
+const DONE = 'Mac apps: stopped · Stopped agents: 1 · Schedules off: 1 · Triggers off: 1';
 
 /** The page on a clock the test drives, with the pointer down on the hold button: its 300 ms have not passed. */
 async function holding(app: Page) {

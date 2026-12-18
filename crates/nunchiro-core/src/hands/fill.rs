@@ -495,6 +495,15 @@ pub(super) fn request(
         return Err(HandsRefusalCode::AppDenied
             .format("this chat has no Hands lease for that app; request one first"));
     };
+    if super::autonomy::unattended(home, session_id, outbox) {
+        super::autonomy::end_unattended(
+            home,
+            session_id,
+            crate::queue::receipt::HandsEnd::NeedsYou,
+            outbox,
+        );
+        return Err(lease::run_over());
+    }
     let under = lease.under();
     let fill = Fill {
         home,

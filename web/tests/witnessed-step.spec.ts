@@ -227,12 +227,13 @@ const owner = (id: string, ask: object, text = '', after_reading?: string) => ({
   id, session_id: 's-bot', scope: 'owner', kind: 'owner', text, choices: [], sources: [], observed_at: Date.now(), actionable: true, owner: ask, after_reading,
 });
 async function wire(page: Page, cards: object[] | (() => object[]), shot: 'ok' | 'missing' = 'ok') {
-  const st = { answers: [] as Record<string, unknown>[], shots: [] as string[] };
+  const st = { answers: [] as Record<string, unknown>[], shots: [] as string[], remembered: [] as Record<string, unknown>[] };
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const f = typeof m === 'string' ? JSON.parse(m) : null;
       if (f?.request?.op === 'answer') return (st.answers.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: 'Ack' } })));
+      if (f?.request?.op === 'hands_step_allow') return (st.remembered.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'hands_ack' } } })));
       if (f?.request?.op === 'step_shot' && shot === 'missing') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Err: 'no such picture' } })));
       if (f?.request?.op === 'step_shot') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'step_shot', png_b64: PNG } } })));
       server.send(m);
@@ -396,7 +397,7 @@ test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) =>
 
   const lease = app.locator('[data-lease="sess-hands"]');
   await expect(lease).toContainText('wants to control com.apple.Notes');
-  await expect(lease.locator('[data-act="yes"]')).toHaveText('Allow & start 15m lease');
+  await expect(lease.locator('[data-act="yes"]')).toHaveText('Allow & start 1h lease');
   await expect(lease.locator('.hl-bot')).toHaveText('The bot says: organizing meeting notes');
 
   const pay = app.locator('[data-handoff="pay"][data-hands="com.example.Shop"]');
@@ -404,4 +405,26 @@ test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) =>
   await expect(pay).toContainText('Handle payment yourself in the app.');
   await expect(pay).toContainText('after reading: web');
   await expect(pay.getByRole('button')).toHaveText(['Close']);
+});
+
+test('hands_step_remember: the box is there only when the core offers it, starts empty, and goes with the held yes', async ({ app }) => {
+  const step = (id: string, can_remember?: boolean) =>
+    owner(id, {
+      type: 'step', space: `sess-${id}`, verb: { verb: 'snapshot', full: false, tree: false }, label: 'New Folder', url: 'Notes', fields: [{ label: 'Control', value: 'New Folder (AXButton)' }],
+      shot: '', state: 'ef'.repeat(32),
+      hands: { bundle_id: 'com.apple.Notes', team_id: 'APPLE', app_name: 'Notes', verb: { verb: 'press', index: 2 }, verb_summary: 'press “New Folder” [2]', can_remember },
+    }, 'press it', 'tool');
+  const st = await wire(app, [step('hs1', true), step('hs2')]);
+  await openWindow(app);
+  await icon(app, 'right', 'Decisions').click();
+  await expect(app.locator('[data-step="sess-hs2"]').getByRole('checkbox')).toHaveCount(0);
+  const card = app.locator('[data-step="sess-hs1"]');
+  const box = card.getByRole('checkbox', { name: /Do not ask again for this button in Notes/ });
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await card.locator('[data-act="hold-yes"]').hover();
+  await app.mouse.down();
+  await expect.poll(() => st.remembered, { timeout: 4000 }).toEqual([{ op: 'hands_step_allow', card_id: 'hs1', remember: true }]);
+  await app.mouse.up();
+  expect(st.answers).toEqual([]); // one yes, not two
 });

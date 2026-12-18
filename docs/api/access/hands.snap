@@ -30,6 +30,9 @@ LiveFrame | owner=window_only agent=deny token=never home_lock=deny browser=deny
 LiveFramePush | owner=socket_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=allow route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=false
 LiveStreamStart | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 LiveStreamStop | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
+MacAppChange | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
+MacAppIcon | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
+MacApps | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 NotesRead | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 NotesSearch | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 OwnerStop | owner=socket_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=allow route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=false
@@ -37,6 +40,7 @@ PaneState | owner=any agent=deny token=never home_lock=deny browser=deny peer=lo
 Ping | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 RemindersList | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 Resume | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
+RunningApps | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 SecretSheet | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 SecretSheetState | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 ShortcutAllow | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
@@ -45,6 +49,7 @@ ShortcutList | owner=any agent=allow_check token=never home_lock=allow_check bro
 ShortcutRevoke | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 SignInPlace | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 Status | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
+StepAllow | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 Takeover | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 TccCheck | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false
 VaultList | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=false

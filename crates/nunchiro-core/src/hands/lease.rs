@@ -2,14 +2,17 @@
 //! revocation, and a fail-closed kill-switch readiness seam.
 //!
 //! Leases live in memory only so any core restart revokes every active lease fail-closed.
-//! Each lease is strictly bound to `(session_id, bundle_id, team_id, generation)` and covers
-//! up to `LEASE_OPS` non-commit actions within `LEASE_MS` (checked against both a monotonic
-//! `Instant` and wall-clock epoch ms, failing closed on backward clock jumps).
+//! Each lease is strictly bound to `(session_id, bundle_id, team_id, generation)` and covers what the app's profile
+//! says (`nunchiro_safety::hands_budget`): so many non-commit actions, within a time, and no longer than its idle time
+//! after the last use. Time is checked against both a monotonic `Instant` and wall-clock epoch ms, failing closed on
+//! backward clock jumps.
 //!
 //! One app belongs to one session at a time. Every acting verb runs under an `OpHold`: one op set aside first, then
 //! started, then settled. An owner card keeps its hold while it waits, so its Yes still runs once after the lease ran
 //! out, and a revoke of that lease still kills it.
 use super::gate::Authority;
+use nunchiro_safety::{HandsBudget, hands_budget};
+use nunchiro_vocab::HandsProfile;
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,10 +21,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Maximum lifetime of one granted per-app Hands lease (15 minutes).
-pub const LEASE_MS: u64 = 15 * 60 * 1000;
-/// Maximum number of non-commit mutating verbs covered by one per-app Hands lease.
-pub const LEASE_OPS: u32 = 40;
+mod runs;
+pub use runs::RunLog;
+pub(crate) use runs::{Auto, run_over};
+
+/// How long a lease lasts and how many acts it covers at `Careful`, where every app starts.
+pub const LEASE_MS: u64 = match CAREFUL.lease_ms {
+    Some(ms) => ms,
+    None => 0,
+};
+pub const LEASE_OPS: u32 = CAREFUL.ops;
+const CAREFUL: HandsBudget = hands_budget(HandsProfile::Careful);
 /// Global kill-switch shortcut label shown in the Hands Control Pane and helper menu bar.
 pub const KILL_SWITCH_HOTKEY: &str = "⌃⌥⌘.";
 /// How long one held op can wait: the life of an owner card and a little more, so a Yes in the last second still runs.
@@ -41,10 +51,36 @@ pub struct LeaseView {
     pub team_id: String,
     pub generation: u64,
     pub ops_left: u32,
-    pub expires_at_ms: u64,
+    /// What the lease started with, for "12 / 300 steps".
+    #[serde(default)]
+    pub ops_total: u32,
+    /// Absent: the lease lasts until the chat ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
     /// The owner let this chat read the window's text under this lease. It ends with the lease.
     #[serde(default)]
     pub read_text: bool,
+    #[serde(default)]
+    pub profile: HandsProfile,
+    /// It started without a card, because the owner lets this bot start here on its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// The bot whose own session this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+}
+
+/// What a lease is given with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Terms {
+    pub profile: HandsProfile,
+    pub read_text: bool,
+    pub auto: bool,
+    /// The session's own bot id.
+    pub bot: Option<String>,
+    /// Who the Digest names. `None`: the owner's own chat, whose work they saw.
+    pub who: Option<String>,
+    pub app_name: String,
 }
 
 impl LeaseView {
@@ -65,14 +101,22 @@ struct LeaseRecord {
     team_id: String,
     generation: u64,
     ops_left: u32,
-    expires_at_ms: u64,
-    expires_at_mono: Instant,
+    ops_total: u32,
+    /// `None`: until the chat ends.
+    expires: Option<(u64, Instant)>,
+    idle_ms: u64,
+    used: (u64, Instant),
     read_text: bool,
+    profile: HandsProfile,
+    auto: bool,
+    bot: Option<String>,
 }
 
 /// One op set aside for one verb. Not `Clone`: it is spent or given back once, by `LeaseManager::settle_op`.
 #[derive(Debug)]
 pub struct OpHold {
+    /// Set only for an action that would ask without the sealed settings.
+    pub(super) revision: Option<u64>,
     id: u64,
 }
 
@@ -83,7 +127,14 @@ impl OpHold {
         Authority::Op {
             hold: self.id,
             needs_lease: !owner_yes,
+            revision: self.revision,
         }
+    }
+
+    /// The helper took this action, as the broker notes it at the hand-over.
+    #[cfg(test)]
+    pub(crate) fn sent(&self, leases: &LeaseManager) -> bool {
+        leases.send_op(self.id, true, || Ok(())).is_ok()
     }
 }
 
@@ -137,6 +188,8 @@ pub enum StartRefused {
     /// The lease behind an action nobody said Yes to ran out before the helper took it.
     Over,
     NotReady,
+    /// The run nobody watches is over: its budget or the time of one of its apps.
+    RunOver,
 }
 
 impl StartRefused {
@@ -152,6 +205,7 @@ impl StartRefused {
             Self::NotReady => HandsRefusalCode::AppDenied.format(
                 "hands kill-switch is not ready; leases and mutating verbs are refused fail-closed",
             ),
+            Self::RunOver => run_over(),
         }
     }
 }
@@ -164,12 +218,19 @@ struct HoldRecord {
     bundle_id: String,
     until_ms: u64,
     running: bool,
+    /// The helper took its action: from then on it may have reached the app, whatever is heard of it later.
+    sent: bool,
+    log_id: Option<u64>,
 }
 
 pub(super) fn busy() -> String {
     HandsRefusalCode::AppDenied.format(
         "app_busy_by_other_chat: another chat is using this app now; stop here and tell the user",
     )
+}
+
+fn before(end: (u64, Instant), now_mono: Instant, now_ms: u64) -> bool {
+    now_mono < end.1 && now_ms < end.0
 }
 
 impl LeaseRecord {
@@ -181,13 +242,22 @@ impl LeaseRecord {
             team_id: self.team_id.clone(),
             generation: self.generation,
             ops_left: self.ops_left,
-            expires_at_ms: self.expires_at_ms,
+            ops_total: self.ops_total,
+            expires_at_ms: self.expires.map(|(ms, _)| ms),
             read_text: self.read_text,
+            profile: self.profile,
+            auto: self.auto,
+            bot: self.bot.clone(),
         }
     }
 
     fn is_live(&self, now_mono: Instant, now_ms: u64) -> bool {
-        now_mono < self.expires_at_mono && now_ms < self.expires_at_ms
+        let before = |end| before(end, now_mono, now_ms);
+        let idle_end = (
+            self.used.0.saturating_add(self.idle_ms),
+            self.used.1 + Duration::from_millis(self.idle_ms),
+        );
+        before(idle_end) && self.expires.is_none_or(before)
     }
 }
 
@@ -209,6 +279,8 @@ struct LeaseState {
     next_hold: u64,
     /// Held ops. One outlives its lease's natural end, never a revoke.
     holds: Vec<HoldRecord>,
+    /// The run, the breaker and the log of each session that used Hands.
+    seats: HashMap<String, runs::Seat>,
 }
 
 /// Per-home in-memory manager for active Hands per-app leases.
@@ -280,13 +352,14 @@ fn no_lease(state: &LeaseState, session_id: &str, bundle_id: &str) -> String {
 
 fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
     let had_leases = !state.leases.is_empty();
-    if now_ms.saturating_add(WALL_JITTER_MS) < state.last_wall_ms {
+    if state.clock_went_back(now_ms) {
         // Backward wall-clock jump: expire all live leases and held ops fail-closed.
         for lease in &state.leases {
             record_expired_bundle(&mut state.expired_bundles, &lease.bundle_id);
         }
         state.leases.clear();
         state.holds.clear();
+        state.forget_runs();
         state.last_wall_ms = now_ms;
         if had_leases {
             state.expired_to_empty = true;
@@ -296,6 +369,7 @@ fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
     state.last_wall_ms = now_ms.max(state.last_wall_ms);
     state.holds.retain(|h| now_ms < h.until_ms);
     let mut dropped_bundles = Vec::new();
+    let mut spent = Vec::new();
     let holds = &state.holds;
     state.leases.retain(|l| {
         // A lease whose last op is held is not over: the op may still come back.
@@ -303,9 +377,16 @@ fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
         let live = ops && l.is_live(now_mono, now_ms);
         if !live {
             dropped_bundles.push(l.bundle_id.clone());
+            // Not used for a while is no limit: what is left of the budget stays.
+            if !ops || !l.expires.is_none_or(|end| before(end, now_mono, now_ms)) {
+                spent.push(l.session_id.clone());
+            }
         }
         live
     });
+    for session_id in spent {
+        state.note_spent(&session_id);
+    }
     for bid in dropped_bundles {
         if !state
             .leases
@@ -317,6 +398,47 @@ fn purge_stale(state: &mut LeaseState, now_mono: Instant, now_ms: u64) {
     }
     if had_leases && state.leases.is_empty() {
         state.expired_to_empty = true;
+    }
+}
+
+impl LeaseState {
+    fn record(
+        &mut self,
+        session_id: &str,
+        bundle_id: &str,
+        team_id: &str,
+        terms: &Terms,
+        now_mono: Instant,
+        now_ms: u64,
+    ) -> LeaseRecord {
+        self.next_generation = self.next_generation.saturating_add(1);
+        let generation = self.next_generation;
+        let lease_id = format!(
+            "hlease-{}",
+            crate::store::new_id().unwrap_or_else(|_| format!("g{generation}"))
+        );
+        let budget = hands_budget(terms.profile);
+        LeaseRecord {
+            lease_id,
+            session_id: session_id.to_string(),
+            bundle_id: bundle_id.to_string(),
+            team_id: team_id.to_string(),
+            generation,
+            ops_left: budget.ops,
+            ops_total: budget.ops,
+            expires: budget.lease_ms.map(|ms| {
+                (
+                    now_ms.saturating_add(ms),
+                    now_mono + Duration::from_millis(ms),
+                )
+            }),
+            idle_ms: budget.idle_ms,
+            used: (now_ms, now_mono),
+            read_text: terms.read_text,
+            profile: terms.profile,
+            auto: terms.auto,
+            bot: terms.bot.clone(),
+        }
     }
 }
 
@@ -354,12 +476,8 @@ impl LeaseManager {
         }
         s.kill_switch_ready = false;
         s.arm_epoch = s.arm_epoch.saturating_add(1);
-        let mut revoked = Vec::new();
-        for l in s.leases.drain(..) {
-            revoked.push((l.session_id, l.bundle_id));
-        }
-        s.holds.clear();
-        Some(revoked)
+        // As every revoke: what ran and what it spent counts before the holds go.
+        Some(s.drop_where(|_, _, _| true))
     }
 
     /// Arms `kill_switch_ready = true` ONLY if `arm_epoch` is unchanged since `expected_epoch`.
@@ -486,28 +604,23 @@ impl LeaseManager {
         now_mono: Instant,
         now_ms: u64,
     ) -> Result<LeaseView, String> {
-        self.replace_at(session_id, bundle_id, team_id, false, now_mono, now_ms)
+        let terms = Terms::default();
+        self.replace_at(session_id, bundle_id, team_id, &terms, now_mono, now_ms)
             .map(|(view, _)| view)
     }
 
     /// `grant` that also says whether the session had a lease or a held op for the app before. Both end here: a new
     /// lease never adds its ops to what an older one set aside.
-    pub fn replace(
+    pub(crate) fn replace(
         &self,
         session_id: &str,
         bundle_id: &str,
         team_id: &str,
-        read_text: bool,
+        terms: &Terms,
         now_ms: u64,
     ) -> Result<(LeaseView, bool), String> {
-        self.replace_at(
-            session_id,
-            bundle_id,
-            team_id,
-            read_text,
-            Instant::now(),
-            now_ms,
-        )
+        let now_mono = Instant::now();
+        self.replace_at(session_id, bundle_id, team_id, terms, now_mono, now_ms)
     }
 
     fn replace_at(
@@ -515,7 +628,7 @@ impl LeaseManager {
         session_id: &str,
         bundle_id: &str,
         team_id: &str,
-        read_text: bool,
+        terms: &Terms,
         now_mono: Instant,
         now_ms: u64,
     ) -> Result<(LeaseView, bool), String> {
@@ -525,12 +638,6 @@ impl LeaseManager {
         if other_holder(&s, session_id, bundle_id).is_some() {
             return Err(busy());
         }
-        s.next_generation = s.next_generation.saturating_add(1);
-        let generation = s.next_generation;
-        let lease_id = format!(
-            "hlease-{}",
-            crate::store::new_id().unwrap_or_else(|_| format!("g{generation}"))
-        );
         let same = |session: &str, bundle: &str| {
             session == session_id && bundle.eq_ignore_ascii_case(bundle_id)
         };
@@ -538,19 +645,10 @@ impl LeaseManager {
         s.leases.retain(|l| !same(&l.session_id, &l.bundle_id));
         s.holds.retain(|h| !same(&h.session_id, &h.bundle_id));
         let replaced = s.leases.len() + s.holds.len() != before;
-        let record = LeaseRecord {
-            lease_id,
-            session_id: session_id.to_string(),
-            bundle_id: bundle_id.to_string(),
-            team_id: team_id.to_string(),
-            generation,
-            ops_left: LEASE_OPS,
-            expires_at_ms: now_ms.saturating_add(LEASE_MS),
-            expires_at_mono: now_mono + Duration::from_millis(LEASE_MS),
-            read_text,
-        };
+        let record = s.record(session_id, bundle_id, team_id, terms, now_mono, now_ms);
         let view = record.view();
         s.leases.push(record);
+        s.note_lease(session_id, terms, now_ms);
         Ok((view, replaced))
     }
 
@@ -577,9 +675,13 @@ impl LeaseManager {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         check_ready(&s)?;
         purge_stale(&mut s, now_mono, now_ms);
-        live_lease(&s, session_id, bundle_id, team_id)
-            .map(|idx| s.leases[idx].view())
-            .ok_or_else(|| no_lease(&s, session_id, bundle_id))
+        let Some(idx) = live_lease(&s, session_id, bundle_id, team_id) else {
+            return Err(no_lease(&s, session_id, bundle_id));
+        };
+        // Looking at the app is using it.
+        s.leases[idx].used = (now_ms, now_mono);
+        s.note_used(session_id, now_ms);
+        Ok(s.leases[idx].view())
     }
 
     /// Sets one op of the live lease aside for a verb that is about to run or for a card that waits for the owner.
@@ -608,12 +710,18 @@ impl LeaseManager {
         let Some(idx) = live_lease(&s, session_id, bundle_id, team_id) else {
             return Err(no_lease(&s, session_id, bundle_id));
         };
+        if s.run_is_over(session_id, now_ms) {
+            return Err(run_over());
+        }
         if s.leases[idx].ops_left == 0 {
             return Err(HandsRefusalCode::AppDenied.format(
                 "this lease has no actions left; request a new one with hands_lease_request",
             ));
         }
         s.leases[idx].ops_left -= 1;
+        s.leases[idx].used = (now_ms, now_mono);
+        s.note_used(session_id, now_ms);
+        s.note_auto_ops(idx);
         s.next_hold += 1;
         let id = s.next_hold;
         let hold = HoldRecord {
@@ -623,9 +731,11 @@ impl LeaseManager {
             bundle_id: bundle_id.to_string(),
             until_ms: now_ms.saturating_add(HOLD_MS),
             running: false,
+            sent: false,
+            log_id: s.log_id(session_id),
         };
         s.holds.push(hold);
-        Ok(OpHold { id })
+        Ok(OpHold { id, revision: None })
     }
 
     /// The last check before a held op reaches the helper: the hold was not revoked and no other chat has the app.
@@ -646,8 +756,33 @@ impl LeaseManager {
         if let Some(other) = other_holder(&s, &session, &bundle) {
             return Err(StartRefused::Busy(other));
         }
+        if s.run_is_over(&session, now_ms) {
+            return Err(StartRefused::RunOver);
+        }
         s.holds[idx].running = true;
         s.holds[idx].until_ms = now_ms.saturating_add(RUN_MAX_MS);
+        Ok(())
+    }
+
+    /// Commit a dispatch once, while the same lock excludes expiry, disarm, replacement and log flush.
+    /// A later reply can refund budget, but cannot change what the helper received.
+    pub(super) fn send_op(
+        &self,
+        hold: u64,
+        needs_lease: bool,
+        check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        check()?;
+        let now_ms = crate::queue::now_ms();
+        let idx = Self::validate_op(&mut s, hold, needs_lease, now_ms).map_err(|e| e.told())?;
+        let h = &s.holds[idx];
+        let session = h.session_id.clone();
+        if h.sent || h.log_id != s.log_id(&session) {
+            return Err(StartRefused::Revoked.told());
+        }
+        s.holds[idx].sent = true;
+        s.note_ran(&session, now_ms);
         Ok(())
     }
 
@@ -669,17 +804,31 @@ impl LeaseManager {
         now_ms: u64,
     ) -> Result<(), StartRefused> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Self::validate_op(&mut s, hold, needs_lease, now_ms).map(drop)
+    }
+
+    fn validate_op(
+        s: &mut LeaseState,
+        hold: u64,
+        needs_lease: bool,
+        now_ms: u64,
+    ) -> Result<usize, StartRefused> {
         if !s.kill_switch_ready {
             return Err(StartRefused::NotReady);
         }
-        purge_stale(&mut s, Instant::now(), now_ms);
-        let Some(held) = s.holds.iter().find(|h| h.id == hold && h.running) else {
+        purge_stale(s, Instant::now(), now_ms);
+        let Some(idx) = s.holds.iter().position(|h| h.id == hold && h.running) else {
             return Err(StartRefused::Revoked);
         };
-        if needs_lease && !s.leases.iter().any(|l| l.lease_id == held.lease_id) {
+        let held = &s.holds[idx];
+        let (session, lease_id) = (held.session_id.clone(), held.lease_id.clone());
+        if needs_lease && !s.leases.iter().any(|l| l.lease_id == lease_id) {
             return Err(StartRefused::Over);
         }
-        Ok(())
+        if s.run_is_over(&session, now_ms) {
+            return Err(StartRefused::RunOver);
+        }
+        Ok(idx)
     }
 
     /// Ends a hold. Only an op that never reached the app goes back to the lease. Returns `true` when that ended the
@@ -689,16 +838,20 @@ impl LeaseManager {
         let Some(idx) = s.holds.iter().position(|h| h.id == hold.id) else {
             return true; // revoked meanwhile: whoever revoked it also cleaned up after the lease
         };
-        let lease_id = s.holds.remove(idx).lease_id;
+        let hold = s.holds.remove(idx);
+        let lease_id = hold.lease_id;
         let Some(idx) = s.leases.iter().position(|l| l.lease_id == lease_id) else {
             return true;
         };
         if end == OpEnd::NotStarted {
-            s.leases[idx].ops_left = s.leases[idx].ops_left.saturating_add(1);
+            let lease = &mut s.leases[idx];
+            lease.ops_left = lease.ops_left.saturating_add(1).min(lease.ops_total);
+            s.note_auto_ops(idx);
         }
         let ended = s.leases[idx].ops_left == 0 && !s.holds.iter().any(|h| h.lease_id == lease_id);
         if ended {
             s.leases.remove(idx);
+            s.note_spent(&hold.session_id);
         }
         ended
     }
@@ -749,6 +902,40 @@ impl LeaseManager {
         self.revoke_where(|id, _, _| lease_id.is_none_or(|want| want == id))
     }
 
+    /// Revokes one lease, and every other lease and held op of the chats and apps it held (`held`, from `held_under`).
+    /// A chat that was done with the app and started in it again while the revoke was on its way loses that lease too.
+    pub(super) fn revoke_row(
+        &self,
+        lease_id: &str,
+        held: &[(String, String)],
+    ) -> Vec<(String, String)> {
+        self.revoke_where(|id, session, bundle| {
+            id == lease_id
+                || held
+                    .iter()
+                    .any(|(sid, bid)| sid == session && bid.eq_ignore_ascii_case(bundle))
+        })
+    }
+
+    /// What `revoke(lease_id)` would end now.
+    pub(super) fn held_under(&self, lease_id: Option<&str>) -> Vec<(String, String)> {
+        let held = {
+            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let hit = |id: &str| lease_id.is_none_or(|want| want == id);
+            let leases = s.leases.iter().filter(|l| hit(&l.lease_id));
+            let holds = s.holds.iter().filter(|h| hit(&h.lease_id));
+            leases
+                .map(|l| (l.session_id.clone(), l.bundle_id.clone()))
+                .chain(holds.map(|h| (h.session_id.clone(), h.bundle_id.clone())))
+                .collect()
+        };
+        #[cfg(test)]
+        if let Some(hook) = AFTER_HELD_UNDER.with(|cell| cell.take()) {
+            hook();
+        }
+        held
+    }
+
     /// Immediately revokes all active leases targeting `bundle_id` and returns the sessions that lost something.
     fn revoke_bundle(&self, bundle_id: &str) -> Vec<String> {
         let needle = bundle_id.trim();
@@ -785,6 +972,29 @@ impl LeaseManager {
     /// `hit` reads `(lease_id, session_id, bundle_id)`.
     fn revoke_where(&self, hit: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, String)> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.drop_where(hit)
+    }
+}
+
+impl LeaseState {
+    /// Ends the leases and held ops `hit` picks (`(lease_id, session_id, bundle_id)`) and returns the pairs that lost
+    /// something. Sent actions already belong to the log. The last op spends the lease even on revocation.
+    fn drop_where(&mut self, hit: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, String)> {
+        let running: Vec<_> = self
+            .holds
+            .iter()
+            .filter(|h| h.running && hit(&h.lease_id, &h.session_id, &h.bundle_id))
+            .map(|h| (h.session_id.clone(), h.lease_id.clone()))
+            .collect();
+        for (session_id, lease_id) in running {
+            if self
+                .leases
+                .iter()
+                .any(|l| l.lease_id == lease_id && l.ops_left == 0)
+            {
+                self.note_spent(&session_id);
+            }
+        }
         let mut lost: Vec<(String, String)> = Vec::new();
         let mut note = |session: &str, bundle: &str| {
             if !lost
@@ -794,14 +1004,14 @@ impl LeaseManager {
                 lost.push((session.to_string(), bundle.to_string()));
             }
         };
-        s.leases.retain(|l| {
+        self.leases.retain(|l| {
             let gone = hit(&l.lease_id, &l.session_id, &l.bundle_id);
             if gone {
                 note(&l.session_id, &l.bundle_id);
             }
             !gone
         });
-        s.holds.retain(|h| {
+        self.holds.retain(|h| {
             let gone = hit(&h.lease_id, &h.session_id, &h.bundle_id);
             if gone {
                 note(&h.session_id, &h.bundle_id);
@@ -810,6 +1020,18 @@ impl LeaseManager {
         });
         lost
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static AFTER_HELD_UNDER: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs once on this thread, right after the next `held_under` looked: what a chat does while a revoke is on its way.
+#[cfg(test)]
+pub(crate) fn set_after_held_under_hook(hook: Box<dyn FnOnce()>) {
+    AFTER_HELD_UNDER.with(|cell| cell.set(Some(hook)));
 }
 
 /// The sessions that lost an app, each with the cards of its other Steps that ended with it.
@@ -1030,11 +1252,26 @@ pub fn disarm_if_idle(home: &Path) {
     super::log::for_home(home).clear_all();
 }
 
-/// Core-authored sentence displayed on a Mac-app Hands Lease card.
-pub fn lease_sentence(target: &super::step::HandsLeaseTarget) -> String {
+/// What a lease at `profile` covers, in the words of the card and of the session's own line.
+pub fn lease_sentence(target: &super::step::HandsLeaseTarget, profile: HandsProfile) -> String {
+    let budget = hands_budget(profile);
+    let time = match budget.lease_ms.map(|ms| ms / 60_000) {
+        Some(60) => "for up to 1 hour".to_string(),
+        Some(minutes) => format!("for up to {} hours", minutes / 60),
+        None => "until this chat ends".into(),
+    };
+    let changes = match profile {
+        HandsProfile::TrustedApp => {
+            "local changes run without a question, and sending, posting, deleting or paying still asks"
+        }
+        _ => {
+            "without sending, posting, deleting or paying (every commit still asks you; payments always hand off)"
+        }
+    };
     format!(
-        "act in {} for up to {} minutes and at most {LEASE_OPS} non-commit actions, without sending, posting, deleting or paying (every commit still asks you; payments always hand off); ends when revoked or closed",
+        "act in {} {time} and at most {} actions, {changes}; ends after {} minutes without use, or when revoked or closed",
         target.display_name(),
-        LEASE_MS / 60_000
+        budget.ops,
+        budget.idle_ms / 60_000
     )
 }

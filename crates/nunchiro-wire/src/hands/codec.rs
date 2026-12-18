@@ -81,3 +81,17 @@ pub(super) fn take_opt_string<E: de::Error>(
         ))),
     }
 }
+
+/// Only an omitted selector can mean "all". Null or whitespace cannot widen a revoke.
+pub(super) fn revoke_selector<E: de::Error>(
+    fields: &mut JsonMap<String, Value>,
+    key: &'static str,
+) -> Result<Option<String>, E> {
+    match fields.remove(key) {
+        None => Ok(None),
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s)),
+        Some(_) => Err(de::Error::custom(format!(
+            "expected a nonblank string for `{key}`"
+        ))),
+    }
+}

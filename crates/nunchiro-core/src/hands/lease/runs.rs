@@ -345,6 +345,12 @@ impl LeaseManager {
         if run.over {
             return Err(run_over());
         }
+        // The time of every app counts, also of one whose lease went idle or was given back: no lease is left to end
+        // the run when that time is over.
+        if run.unattended && run.spent.iter().any(|spent| spent.until_ms <= now_ms) {
+            s.note_spent(session_id);
+            return Err(run_over());
+        }
         let whole = Spent {
             bundle_id: bundle_id.to_string(),
             ops_left: budget.ops,

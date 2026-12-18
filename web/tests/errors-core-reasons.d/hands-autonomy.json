@@ -1,8 +1,8 @@
 {
  "a web-based app goes up to Smooth": "guard: the window turns Trusted app off for a web-based app, so its own requests do not trip it",
  "this is no app bundle id": "guard: the window sends only the bundle ids the core gave it, so it does not trip",
- "this control always asks": "guard: the window shows the remember box only where the core offers it, so it does not trip",
  "this button always asks": "guard: the window shows the remember box only where the core offers it, so it does not trip",
+ "the chat read the web or mail meanwhile": "internal: a button that cannot be remembered after it ran is only written to the core's log, never sent to the window",
  "this card is not a Mac app step": "guard: the window sends this request only from a Mac app step card, so it does not trip",
  "this card is not a Mac app lease": "guard: the window sends this request only from a Mac app lease card, so it does not trip",
  "the helper did not name the running apps": "internal: Nunchiro Hands answers with its own fixed shape; another shape is a broken build",

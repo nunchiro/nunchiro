@@ -772,16 +772,38 @@ impl LeaseManager {
         self.revoke_where(|id, _, _| lease_id.is_none_or(|want| want == id))
     }
 
+    /// Revokes one lease, and every other lease and held op of the chats and apps it held (`held`, from `held_under`).
+    /// A chat that was done with the app and started in it again while the revoke was on its way loses that lease too.
+    pub(super) fn revoke_row(
+        &self,
+        lease_id: &str,
+        held: &[(String, String)],
+    ) -> Vec<(String, String)> {
+        self.revoke_where(|id, session, bundle| {
+            id == lease_id
+                || held
+                    .iter()
+                    .any(|(sid, bid)| sid == session && bid.eq_ignore_ascii_case(bundle))
+        })
+    }
+
     /// What `revoke(lease_id)` would end now.
     pub(super) fn held_under(&self, lease_id: Option<&str>) -> Vec<(String, String)> {
-        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let hit = |id: &str| lease_id.is_none_or(|want| want == id);
-        let leases = s.leases.iter().filter(|l| hit(&l.lease_id));
-        let holds = s.holds.iter().filter(|h| hit(&h.lease_id));
-        leases
-            .map(|l| (l.session_id.clone(), l.bundle_id.clone()))
-            .chain(holds.map(|h| (h.session_id.clone(), h.bundle_id.clone())))
-            .collect()
+        let held = {
+            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let hit = |id: &str| lease_id.is_none_or(|want| want == id);
+            let leases = s.leases.iter().filter(|l| hit(&l.lease_id));
+            let holds = s.holds.iter().filter(|h| hit(&h.lease_id));
+            leases
+                .map(|l| (l.session_id.clone(), l.bundle_id.clone()))
+                .chain(holds.map(|h| (h.session_id.clone(), h.bundle_id.clone())))
+                .collect()
+        };
+        #[cfg(test)]
+        if let Some(hook) = AFTER_HELD_UNDER.with(|cell| cell.take()) {
+            hook();
+        }
+        held
     }
 
     /// Immediately revokes all active leases targeting `bundle_id` and returns the sessions that lost something.
@@ -820,6 +842,22 @@ impl LeaseManager {
     /// `hit` reads `(lease_id, session_id, bundle_id)`.
     fn revoke_where(&self, hit: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, String)> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // A lease with no op left whose last op runs now: that op is spent, but its hold goes here, so `settle_op`
+        // finds nothing to count when it comes back.
+        let spent: Vec<String> = s
+            .leases
+            .iter()
+            .filter(|l| l.ops_left == 0 && hit(&l.lease_id, &l.session_id, &l.bundle_id))
+            .filter(|l| {
+                s.holds
+                    .iter()
+                    .any(|h| h.lease_id == l.lease_id && h.running)
+            })
+            .map(|l| l.session_id.clone())
+            .collect();
+        for session_id in spent {
+            s.note_spent(&session_id);
+        }
         let mut lost: Vec<(String, String)> = Vec::new();
         let mut note = |session: &str, bundle: &str| {
             if !lost
@@ -845,6 +883,18 @@ impl LeaseManager {
         });
         lost
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static AFTER_HELD_UNDER: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs once on this thread, right after the next `held_under` looked: what a chat does while a revoke is on its way.
+#[cfg(test)]
+pub(crate) fn set_after_held_under_hook(hook: Box<dyn FnOnce()>) {
+    AFTER_HELD_UNDER.with(|cell| cell.set(Some(hook)));
 }
 
 /// The sessions that lost an app, each with the cards of its other Steps that ended with it.

@@ -1096,9 +1096,20 @@ fn an_action_given_back_never_lifts_a_lease_above_its_stricter_profile() {
 }
 
 /// The core's outbox of one chat. `then` runs once, after the request read that no stop holds and before its lease.
+/// Each later call looks, as another chat of the bot could, whether the session holds a lease: `saw` says it did.
 struct Midway<'a> {
     core: RegistryOutbox<'a>,
     then: std::sync::Mutex<Option<Box<dyn FnOnce() + 'a>>>,
+    peek: Box<dyn Fn() -> bool + 'a>,
+    saw: std::sync::atomic::AtomicBool,
+}
+
+impl Midway<'_> {
+    fn look(&self) {
+        if self.then.lock().unwrap().is_none() && (self.peek)() {
+            self.saw.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
 }
 
 impl crate::hands::OutboxBridge for Midway<'_> {
@@ -1122,10 +1133,13 @@ impl crate::hands::OutboxBridge for Midway<'_> {
         self.core.ask_hands_step(ask, step)
     }
     fn own_bot(&self) -> Option<crate::hands::autonomy::OwnBot> {
+        self.look();
         self.core.own_bot()
     }
     fn reads_clean(&self) -> bool {
-        if let Some(then) = self.then.lock().unwrap().take() {
+        self.look();
+        let then = self.then.lock().unwrap().take();
+        if let Some(then) = then {
             then();
         }
         self.core.reads_clean()
@@ -1182,6 +1196,8 @@ fn a_request_on_its_way_gets_no_lease_once_the_owner_said_stop() {
                 caller_key: core.id("seat"),
             },
             then: std::sync::Mutex::new(Some(Box::new(owner))),
+            peek: Box::new(|| !core.leases("seat").is_empty()),
+            saw: Default::default(),
         };
         let ask = HandsReq::LeaseRequest {
             bundle_id: CALC.into(),
@@ -1192,14 +1208,37 @@ fn a_request_on_its_way_gets_no_lease_once_the_owner_said_stop() {
             outbox.then.lock().unwrap().is_none(),
             "{stop}: it was asked"
         );
+        // Not even for a moment: a snapshot of another chat of the bot can take a lease that shows.
+        let saw = outbox.saw.load(std::sync::atomic::Ordering::SeqCst);
         match reply {
-            Err(e) if core.leases("seat").is_empty() => {
+            Err(e) if core.leases("seat").is_empty() && !saw => {
                 assert!(e.contains("step_superseded"), "{stop}: {e}");
             }
             _ => got.push(stop),
         }
     }
     assert!(got.is_empty(), "a lease after the stop: {got:?}");
+}
+
+#[test]
+fn a_revoked_row_takes_the_lease_that_replaced_it_on_the_way() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    let row = core.leases("seat")[0]["lease_id"].clone();
+    // After the revoke read its row and before the stop stands, the bot is done with the app and starts in it again.
+    let (reg, home) = (core.reg.clone(), core.home.clone());
+    let token = "token-of-seat";
+    lease::set_after_held_under_hook(Box::new(move || {
+        let ask = |op: Value| super::door_tests::line_to(&reg, &home, token, op);
+        ask(json!({ "op": "hands_lease_done", "bundle_id": CALC })).unwrap();
+        let again = ask(json!({ "op": "hands_lease_request", "bundle_id": CALC }));
+        assert_eq!(again.unwrap()["data"]["started"], true);
+    }));
+    let revoke = json!({ "op": "hands_lease_revoke", "lease_id": row });
+    core.window(revoke).unwrap();
+    assert!(core.leases("seat").is_empty(), "the new lease stays");
+    let snapshot = core.snapshot("seat", CALC);
+    assert!(snapshot.is_err(), "the new lease still acts: {snapshot:?}");
 }
 
 #[test]
@@ -1240,21 +1279,56 @@ fn the_last_action_ends_an_unattended_run_at_once() {
 
 #[test]
 fn a_budget_whose_time_is_over_ends_an_unattended_run_too() {
+    // Also when its lease was given back before the time was over: its time still counted.
+    for returned in [false, true] {
+        let (core, bot) = seated("smooth");
+        core.fire("seat");
+        started(core.use_app("seat", CALC));
+        if returned {
+            core.done("seat");
+            // Another chat keeps the helper armed.
+            lease::ensure_kill_switch_armed(&core.home).unwrap();
+        }
+        let terms = lease::Terms {
+            profile: nunchiro_vocab::HandsProfile::Smooth,
+            read_text: false,
+            auto: true,
+            bot: Some(bot),
+            who: Some("Mira".into()),
+            app_name: "Notes".into(),
+        };
+        let (id, leases) = (core.id("seat"), lease::for_home(&core.home));
+        let later = crate::queue::now_ms() + 121 * 60_000;
+        let next = leases.grant_auto(&id, NOTES, "APPLE", &terms, later, || true);
+        assert_eq!(next, Err(lease::run_over()), "returned: {returned}");
+        assert_eq!(
+            leases.check_run(&id),
+            Err(lease::run_over()),
+            "returned: {returned}"
+        );
+    }
+}
+
+#[test]
+fn done_while_the_last_action_runs_still_ends_an_unattended_run() {
     let (core, bot) = seated("smooth");
+    core.allow(NOTES, "APPLE", false);
+    core.change(json!({ "kind": "bot", "bundle_id": NOTES, "bot": bot, "start": "auto" }));
     core.fire("seat");
     started(core.use_app("seat", CALC));
-    let terms = lease::Terms {
-        profile: nunchiro_vocab::HandsProfile::Smooth,
-        read_text: false,
-        auto: true,
-        bot: Some(bot),
-        who: Some("Mira".into()),
-        app_name: "Notes".into(),
-    };
+    core.spend_to("seat", 1);
     let (id, leases) = (core.id("seat"), lease::for_home(&core.home));
-    let later = crate::queue::now_ms() + 121 * 60_000;
-    let next = leases.grant_auto(&id, NOTES, "APPLE", &terms, later, || true);
-    assert_eq!(next, Err(lease::run_over()));
+    let hold = leases
+        .reserve_op(&id, CALC, "APPLE", crate::queue::now_ms())
+        .unwrap();
+    leases.start_op(&hold, crate::queue::now_ms()).unwrap();
+    // The bot gives the app back while its last action is still with the helper.
+    core.done("seat");
+    leases.settle_op(hold, lease::OpEnd::Ran);
+    assert_eq!(leases.check_run(&id), Err(lease::run_over()));
+    refused(core.use_app("seat", NOTES), HandsRefusalCode::AppDenied);
+    assert!(core.leases("seat").is_empty(), "no second app");
+    assert_eq!(core.ends(), [HandsEnd::LimitReached]);
 }
 
 #[test]

@@ -812,7 +812,12 @@ fn handle_lease_revoke(
     if lease_id.is_none() {
         steer::stop_all(home);
     }
-    let late = leases.revoke(lease_id.as_deref());
+    // Every lease of the row's chat and app, not only the row: one can have replaced it since the first look, and the
+    // stop came too late to refuse it.
+    let late = match lease_id.as_deref() {
+        Some(id) => leases.revoke_row(id, &revoked),
+        None => leases.revoke(None),
+    };
     if lease_id.is_none() {
         // Also what a request got between the first look and the stop.
         stay_stopped(&late);

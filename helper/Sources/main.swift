@@ -55,19 +55,15 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
 
         MainActor.assumeIsolated {
             KillSwitch.shared.onPause = { callers in
-                // Here and now: the core hears of it only after a round trip, and a write could land meanwhile.
-                ActGate.shared.pause(callers)
                 BotCursorOverlay.shared.hide()
-                for caller in callers {
-                    Self.reportOwnerStop(caller, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
-                }
+                Self.ownerStopExit(callers, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
             }
         }
 
         ActGate.shared.watchOwnerLeavingApps()
         EscapeWatch.shared.onStop = { job in
             DispatchQueue.main.async { BotCursorOverlay.shared.hide() }
-            Self.reportOwnerStop(job.callerKey, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
+            Self.ownerStopExit([job.callerKey], homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
         }
 
         Task.detached {
@@ -172,20 +168,59 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         Darwin._exit(0)
     }
 
-    /// Tells the core that the owner pressed Esc, or Pause in the menu bar. `ActGate` stopped the work here already, so a
-    /// core that cannot be reached changes nothing for it.
-    private static func reportOwnerStop(_ callerKey: String, homePath: String, socketPath: String, tokenPath: String) {
-        DispatchQueue.global(qos: .userInteractive).async {
-            for _ in 0..<3 {
-                do {
-                    try verifySecureHomeDirectory(homePath)
-                    let client = CoreClient(socketPath: socketPath, token: try readSecureToken(at: tokenPath))
-                    _ = try client.send(request: ["op": "hands_owner_stop", "caller_key": callerKey], timeoutSeconds: 2)
-                    return
-                } catch {
-                    logError("hands_owner_stop: \(error.localizedDescription)")
+    /// Esc, or Pause in the menu bar: the helper ends at once, as for the kill-switch, so nothing that waits or runs here
+    /// writes or moves the cursor afterwards. Returns at once; the rest runs off the main thread. The core hears which
+    /// chats stopped and keeps them stopped (`hands_owner_stop`), also when it starts the helper again for the others.
+    /// When it cannot be told within the deadline, the stop marker stops everything instead: a stop never goes unheard.
+    private static func ownerStopExit(_ callers: [String], homePath: String, socketPath: String, tokenPath: String) {
+        AXEngine.shared.markKilled()
+        ActGate.shared.ownerStopped(callers) {
+            let group = DispatchGroup()
+            let told = NSLock()
+            var heard = 0
+            for caller in callers {
+                group.enter()
+                DispatchQueue.global(qos: .userInteractive).async {
+                    defer { group.leave() }
+                    if Self.reportOwnerStop(caller, homePath: homePath, socketPath: socketPath, tokenPath: tokenPath) {
+                        told.withLock { heard += 1 }
+                    }
                 }
             }
+            group.enter()
+            DispatchQueue.global(qos: .userInteractive).async {
+                defer { group.leave() }
+                Self.leaveNothing()
+            }
+            AXEngine.shared.dispatchEmergencyRestoreManualAX(into: group)
+            group.enter()
+            DispatchQueue.main.async {
+                defer { group.leave() }
+                LiveStream.shared.emergencyStopSync()
+                BotCursorOverlay.shared.hide()
+                KillSwitch.shared.disarm()
+                WitnessCapture.shared.clearFilters()
+            }
+            _ = group.wait(timeout: .now() + 1.5)
+            // Counted at the deadline: a report that comes later is not waited for.
+            if told.withLock({ heard }) < callers.count {
+                StopMarker.write(homePath: homePath, reason: "menu_bar")
+            }
+            Darwin._exit(0)
+        }
+    }
+
+    /// Tells the core that the owner pressed Esc, or Pause in the menu bar, for one chat. `false`: the core did not
+    /// answer.
+    private static func reportOwnerStop(_ callerKey: String, homePath: String, socketPath: String, tokenPath: String) -> Bool {
+        do {
+            try verifySecureHomeDirectory(homePath)
+            let client = CoreClient(socketPath: socketPath, token: try readSecureToken(at: tokenPath))
+            _ = try client.send(request: ["op": "hands_owner_stop", "caller_key": callerKey], timeoutSeconds: 1)
+            return true
+        } catch {
+            logError("hands_owner_stop: \(error.localizedDescription)")
+            return false
         }
     }
 

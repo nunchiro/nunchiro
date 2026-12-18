@@ -63,14 +63,18 @@ pub(crate) fn app_name(home: &Path, bundle_id: &str) -> String {
 }
 
 /// Whether "Read window text" starts ticked on the app's card, as far as the owner's settings say. Off while the
-/// settings wait to be confirmed: an "off" may be among them. Without a choice it is what the owner read when they
-/// allowed the app.
+/// settings wait to be confirmed: an "off" may be among them. Off too for an app on the list when no setting can be
+/// kept, since an "off" chosen for it later could not be. Without a choice it is what the owner read when they allowed
+/// the app.
 pub(crate) fn offers_text(home: &Path, bundle_id: &str) -> bool {
     let now = authority::read(home);
     if matches!(now.standing, Standing::Confirm(_)) {
         return false;
     }
     record_of(home, bundle_id).is_none_or(|app| {
+        if now.standing == Standing::Unavailable {
+            return false;
+        }
         let chosen = now.decisions.setting(&app).and_then(|s| s.read_text);
         chosen.unwrap_or(!app.text_off)
     })
@@ -266,24 +270,23 @@ pub(super) fn start_unasked(
     if target.first_use || stopped(home, session_id, &target.bundle_id) {
         return Ok(None);
     }
-    let Some(own) = own_terms(home, &target.bundle_id, outbox) else {
+    // Before the terms are read: a change that comes after it was counted finds the lease, or the lease is not given.
+    let revision = authority::revision(home);
+    let Some((app, terms)) = own_terms(home, &target.bundle_id, outbox) else {
         return Ok(None);
     };
-    let (app, terms) = &own;
     caller.door.check_app(&app.bundle_id, app.allow_browser)?;
     let (bundle, team) = (&app.bundle_id, &app.team_id);
     let now_ms = crate::queue::now_ms();
-    let leases = lease::for_home(home);
-    let holds =
-        || steer::current(home, session_id, stamp) && !stopped(home, session_id, &app.bundle_id);
-    match leases.grant_auto(session_id, bundle, team, terms, now_ms, holds)? {
+    // Under the lease lock, before the lease is there for anyone to use. Any change of the owner's apps or settings
+    // since the terms were read refuses it, also one that took nothing back: the bot asks again.
+    let holds = || {
+        steer::current(home, session_id, stamp)
+            && !stopped(home, session_id, &app.bundle_id)
+            && authority::revision(home) == revision
+    };
+    match lease::for_home(home).grant_auto(session_id, bundle, team, &terms, now_ms, holds)? {
         Auto::Given(view) => {
-            // The settings have locks of their own, so a change of them is looked for after the grant: one that comes
-            // later finds the lease and ends it itself.
-            if view.auto && own_terms(home, &app.bundle_id, outbox).as_ref() != Some(&own) {
-                leases.revoke(Some(&view.lease_id));
-                return Err(step::superseded());
-            }
             let reads = match view.read_text {
                 true => "Snapshots show the text in its windows",
                 false => "Snapshots show labels only, not the text in its windows",

@@ -271,7 +271,7 @@ const BEFORE: Record<string, string> = {
   'composer.waitsHint': 'Answer its question first. A message you send now waits until you answer.', // A9 (ticket 991)
   'composer.toCard': 'Shift+Tab: to the card.', // ticket 1030
   'composer.digitsCard': "Or press an option's number.",
-  // Ticket 1044: a clipboard image's chip name, and /new in Claude's slash menu (English only until ticket 1035).
+  // Ticket 1044: a clipboard image's chip name (English only until ticket 1035).
   'composer.imageN': 'Image #{n}',
   // Ticket 1056: the true reason a held message waits, and Send now for Claude (English only until ticket 1035).
   'chat.held.working': 'Waiting for the agent to finish its turn:',

@@ -191,6 +191,13 @@ export const SLASH_COMMANDS: Record<'claude' | 'codex', SlashCommand[]> = { clau
 /** The badge a row carries: where its answer shows when it is not the chat. */
 export const OPENS_KEY: Record<Opens, Key> = { terminal: 'composer.opens.terminal', usage: 'composer.opens.usage', settings: 'composer.opens.settings' };
 
+/** A whole typed `/name` (or `/alias`) whose built-in Nunchiro has its own view for; null for anything else. */
+export function nativeCommand(kind: string, text: string): { name: string; view: NativeView } | null {
+  const name = /^\/([\w:-]+)\s*$/.exec(text)?.[1];
+  const c = name ? SLASH_COMMANDS[kind as 'claude' | 'codex']?.find((c) => c.name === name || c.aliases?.includes(name)) : undefined;
+  return name && c?.opens && c.opens !== 'terminal' ? { name, view: c.opens } : null;
+}
+
 /** Opens Nunchiro's own view for a command instead of sending it. */
 export function openNative(view: NativeView): void {
   if (view === 'usage') openUsagePopover();

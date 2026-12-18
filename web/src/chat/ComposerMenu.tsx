@@ -36,6 +36,8 @@ type Item = {
   opens?: Opens;
   aliases?: string[];
   unlocked?: boolean;
+  /** Where a command row comes from: the CLI's own table, the project's folder, or the user's. */
+  src?: 'builtin' | 'project' | 'user';
 };
 type Kind = 'slash' | 'at' | 'hash';
 type Open = { kind: Kind; start: number; end: number; q: string };
@@ -50,7 +52,7 @@ const b = (name: string, hint: Key, sec: Sec = 'commands'): Item => ({ label: `/
 
 // The CLIs' own commands (slashCommands.ts, a fixed table, not read from the CLI).
 const BUILTIN: Record<string, Item[]> = Object.fromEntries(
-  Object.entries(SLASH_COMMANDS).map(([kind, list]) => [kind, list.map((c) => ({ ...b(c.name, c.hint), opens: c.opens, aliases: c.aliases, unlocked: c.unlocked }))]),
+  Object.entries(SLASH_COMMANDS).map(([kind, list]) => [kind, list.map((c): Item => ({ ...b(c.name, c.hint), opens: c.opens, aliases: c.aliases, unlocked: c.unlocked, src: 'builtin' }))]),
 );
 /** Claude's reload commands are offered to a Claude seat that is neither Home-locked nor read-only. A locked seat starts
  *  with a fixed set of tools, so it is not offered one that loads more. */
@@ -75,14 +77,21 @@ async function projectItems(core: CoreClient, id: string): Promise<Item[]> {
   return [
     ...cmds.filter((e) => e.kind === 'file' && e.name.endsWith('.md')).map((e) => b(e.name.slice(0, -3), 'composer.hint.projectCommand')),
     ...[...skills, ...agents].filter((e) => e.kind === 'dir').map((e) => b(e.name, 'composer.hint.projectSkill', 'skills')),
-  ];
+  ].map((i) => ({ ...i, src: 'project' }));
 }
 
 /** The user's own commands, skills and prompts (read only by the core); an error leaves the menu as it was. */
 async function userItems(core: CoreClient, kind: 'claude' | 'codex'): Promise<Item[]> {
   const hint = { command: 'composer.hint.userCommand', skill: 'composer.hint.userSkill', prompt: 'composer.hint.userPrompt' } as const;
   const reply = await core.userCommands(kind).catch(() => ({ rows: [] }));
-  return reply.rows.map((r) => ({ ...b(r.name, hint[r.source] ?? 'composer.hint.userCommand', r.source === 'skill' ? 'skills' : 'commands'), description: r.description }));
+  return reply.rows.map((r) => ({ ...b(r.name, hint[r.source] ?? 'composer.hint.userCommand', r.source === 'skill' ? 'skills' : 'commands'), description: r.description, src: 'user' }));
+}
+
+/** OD28-01f: whether the project (Claude) or the user has its own `/name` command, which then wins over a built-in's
+ *  Nunchiro view when the typed command is sent (useComposerSend). */
+export async function ownCommand(core: CoreClient, s: Session, name: string): Promise<boolean> {
+  const own = [...(s.kind === 'claude' ? await projectItems(core, s.id) : []), ...(await userItems(core, s.kind as 'claude' | 'codex'))];
+  return own.some((i) => i.sec === 'commands' && i.label === `/${name}`);
 }
 
 const MAX = 8;
@@ -204,7 +213,9 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
     const reload = unlockedClaude(session);
     for (const i of [...(BUILTIN[kind ?? ''] ?? []), ...(project && project.id === session.id ? project.items : []), ...(user && user.id === session.id ? user.items : [])])
       // A project or user file of the same name must not put the command back on a seat that may not have it.
-      if (!list.some((x) => x.label === i.label) && (reload || !GATED.has(i.label.toLowerCase()))) list.push(i); // built-in wins, then project, then user
+      // OD28-01f: a project or user row stands beside a built-in of the same name (its own hint, no badge, no route);
+      // between project and user rows of one section the project's wins.
+      if (!list.some((x) => x.src !== 'builtin' && i.src !== 'builtin' && x.sec === i.sec && x.label === i.label) && (reload || !GATED.has(i.label.toLowerCase()))) list.push(i);
     // Name from its start, name anywhere, then description (ticket 371); 3 is no match.
     const at = (name: string) => name.toLowerCase().indexOf(want);
     const rank = (i: Item) => (at(i.label.slice(1)) === 0 ? 0 : at(i.label.slice(1)) > 0 ? 1 : i.description?.toLowerCase().includes(want) ? 2 : 3);
@@ -414,7 +425,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                   const i = ++n;
                   return (
                     <div
-                      key={it.ref ? `${it.sec}:${refKey(it.ref)}` : `${it.sec}:${it.label}`}
+                      key={it.ref ? `${it.sec}:${refKey(it.ref)}` : `${it.sec}:${it.src ?? ''}:${it.label}`}
                       id={`${listId}-${i}`}
                       role="option"
                       className={`i${it.kid ? ' kid' : ''}${it.appRow === 'header' ? ' app-hdr' : ''}${it.appRow === 'window' ? ' app-win' : ''}`}

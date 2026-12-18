@@ -21,6 +21,8 @@ import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
 import { panelCommand } from './panelCommands';
+import { ownCommand } from './ComposerMenu';
+import { nativeCommand, openNative } from './slashCommands';
 import type { T } from '../i18n';
 
 type Deps = {
@@ -343,6 +345,18 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // Write by itself): the core holds the text until the card is answered, as behind a question.
     // One message waits at a time; a second stays in the box and the composer says why.
     if (!released && !ho && !retry && !sentTo.current.has(target.id) && blocked(target) && heldIds().includes(target.id)) return refuseSecond(target.id);
+    // OD28-01f: a typed `/config` or `/usage` (or an alias) sent with Enter opens Nunchiro's own view, as its menu row does,
+    // and nothing reaches the agent; a project or user command of that name goes to the agent as typed.
+    const native = !ho && !row && !released && !retry && !chips.length && !refsOf(target.id).length ? nativeCommand(target.kind, boxText(el)) : null;
+    if (native) {
+      if (!(await ownCommand(core, target, native.name))) {
+        el.value = '';
+        el.style.height = '';
+        noDraft(target.id);
+        return openNative(native.view);
+      }
+      target = latest.current.find((s) => s.id === target!.id) ?? target; // a start that ended meanwhile no longer holds it
+    }
     if (ho?.fork || retry) sendingFork.current.add(target.id);
     let saved: { paths: string[]; done: () => void } = { paths: [], done: () => {} };
     if (chips.length)

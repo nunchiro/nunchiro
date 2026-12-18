@@ -147,7 +147,9 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
       e.preventDefault();
       setPos(above(b));
       setOpen(true);
-      asked.current = true;
+      const pop = root.current?.querySelector<HTMLElement>('.usg-pop');
+      if (pop) pop.focus(); // already open: no open change runs the focus effect
+      else asked.current = true;
     };
     window.addEventListener(USAGE_POPOVER_EVENT, ask);
     return () => window.removeEventListener(USAGE_POPOVER_EVENT, ask);

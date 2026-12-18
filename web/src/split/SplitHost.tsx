@@ -13,7 +13,7 @@ import { resizing } from '../layout/resizing';
 import { kindOf } from '../layout/model';
 import { sessionName } from '../Sidebar';
 import { openInspector } from '../inspector/open';
-import { focusSplit, useInspectorShown } from '../inspector/useAuto';
+import { focusSplit, useInspectorShown, useSplitFocus } from '../inspector/useAuto';
 import type { Session } from '../types';
 import { Chooser, type Choice } from './Chooser';
 import { BROWSER, CHOOSER, PTY, SIDE_START, RATIO, closeCenterPreview, ratioOf, selectCenterPreview, sessionOf, setRatio, useCenterPreviews, useRatios, useSplits, type CenterPreview, type Split } from './store';
@@ -88,6 +88,7 @@ export function SplitHost(p: Props) {
   useRatios();
   const [maxId, setMaxId] = useState<string | null>(null);
   const inspShown = useInspectorShown();
+  const aim = useSplitFocus();
   // A press or focus in a split with a session of its own aims the Inspector at it; anywhere else in the view, back at
   // the session in view. Outside the view (a sidebar, the Inspector itself) the aim stays.
   useEffect(() => {
@@ -97,10 +98,16 @@ export function SplitHost(p: Props) {
     };
     document.addEventListener('focusin', at);
     document.addEventListener('pointerdown', at, true);
-    return () => (document.removeEventListener('focusin', at), document.removeEventListener('pointerdown', at, true));
+    return () => (document.removeEventListener('focusin', at), document.removeEventListener('pointerdown', at, true), focusSplit(null));
   }, []);
   useEffect(() => focusSplit(null), [p.session?.id]);
   const mine = p.session ? (all[p.session.id] ?? []) : [];
+  // A closed split takes the aim with it. Its session can outlive it, so target() alone would keep showing it, and the
+  // focus closeSplit gives the composer says nothing when the composer's zone is outside this view.
+  const aimGone = !!aim && !mine.some((s) => sessionOf(s.what) === aim);
+  useEffect(() => {
+    if (aimGone) focusSplit(null);
+  }, [aimGone]);
   const preview: CenterPreview | null = p.session ? (previews[p.session.id] ?? null) : null;
   // When a horizontal split is already open, attach the reusable file Preview as a tab beside it instead of adding a 4th column.
   const hostSplit = preview ? (mine.find((s) => s.side === 'right') ?? mine.find((s) => s.side === 'left') ?? null) : null;

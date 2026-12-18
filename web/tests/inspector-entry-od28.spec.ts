@@ -1,6 +1,8 @@
 // OD28-01e: the Inspector has a place on the right bar (fresh arrangements, and saved ones once), opens by itself on a
 // wide window (a switch in its own target bar), follows the split pane in focus unless pinned, and a split pane's ⓘ
 // shows it while it is closed. The side pane's terminal tabs cut their names with an ellipsis and stand apart.
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openChat, test } from './fixtures/chat/harness';
 import { cleanBars, DEFAULT_BARS, PLACED, type Bars } from '../src/layout/bars';
@@ -183,6 +185,69 @@ test('split_pane_focus_aims_the_inspector_and_its_i_opens_it', async ({ page, ch
   // A press in the session view aims it back at the session in view.
   await page.locator('[data-split-host] > .scol').click({ position: { x: 40, y: 160 } });
   await expect(sidebar(page).locator('[data-insp-target]')).toContainText('host');
+});
+
+const zone = (id: string, widget: string, extra = '') => `\n[[root.children]]\nid = "${id}"\n${extra}widgets = ["${widget}"]\n`;
+const layoutFile = (home: string, zones: string) => fs.writeFileSync(path.join(home, 'layout.toml'), `version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n${zones}`);
+
+test('closing_the_focused_split_returns_the_inspector_to_the_session_in_view', async ({ page, chatCore }) => {
+  const host = chatCore.chat('host', true, false, 'pair');
+  const side = chatCore.chat('sidekick', true, false, 'pair');
+  await page.addInitScript(([h, sd]) => localStorage.setItem('nunchiro.splits.v1', JSON.stringify({ [h]: [{ id: 'od28', side: 'right', what: `session:${sd}` }] })), [host.id, side.id]);
+  // A resized composer keeps a zone of its own, outside the split view: the focus closeSplit gives it aims nothing.
+  layoutFile(chatCore.home, zone('terminal', 'terminal') + zone('composer', 'composer', 'size = 200\n'));
+  await openChat(page, host.id);
+  const split = page.locator('[data-split-id="od28"]');
+  await split.locator('[data-split-inspector]').click();
+  const name = sidebar(page).locator('[data-insp-target]');
+  await expect(name).toContainText('sidekick');
+  // The press on ✕ aims at the split before the click removes it.
+  await split.getByRole('button', { name: 'Close split' }).click();
+  await expect(split).toHaveCount(0);
+  await expect(name).toContainText('host');
+});
+
+test('a_layout_pinned_inspector_has_no_pin_of_its_own', async ({ page, chatCore }) => {
+  const s = chatCore.chat('pinned');
+  layoutFile(chatCore.home, zone('held', `inspector@${s.id}`) + zone('terminal', 'terminal') + zone('composer', 'composer'));
+  await openChat(page, s.id);
+  const held = page.locator('[data-zone-id="held"]');
+  await expect(held.locator('[data-insp-target]')).toContainText('pinned');
+  // The other Inspector pins the same session: its 📌 is not the layout pin's to show or clear.
+  await rightBar(page).getByRole('button', { name: 'Inspector', exact: true }).click();
+  await sidebar(page).getByRole('button', { name: 'Keep showing pinned' }).click();
+  await expect(sidebar(page).getByRole('button', { name: 'Unpin: follow the session in focus' })).toBeVisible();
+  await expect(held.getByRole('button', { name: /^(Unpin|Keep showing)/ })).toHaveCount(0);
+});
+
+test('shell_tabs_share_a_narrow_side_pane', async ({ page, chatCore }) => {
+  const s = chatCore.chat('narrow');
+  await openChat(page, s.id);
+  // The pane's own markup (SidePane.tsx: the PTY tab, then three shells with their ✕), styled by the window's CSS.
+  const box = await page.evaluate(() => {
+    const host = document.createElement('div');
+    host.className = 'spane';
+    host.style.width = '260px';
+    const tab = (name: string) => `<button role="tab" class="tt" aria-selected="false"><span class="tl">${name}</span></button>`;
+    const shell = (n: number) => `<span class="pt">${tab(`New Claude session with a long name ${n}`)}<button class="px">✕</button></span>`;
+    host.innerHTML = `<div class="tdh"><div class="ptabs" role="tablist">${tab('Claude · New Claude session with a long name <i>PTY</i>')}${shell(1)}${shell(2)}${shell(3)}</div></div>`;
+    document.body.append(host);
+    const rect = (e: Element) => e.getBoundingClientRect();
+    const pty = host.querySelector('.ptabs > .tt')!;
+    const shells = [...host.querySelectorAll('.pt')];
+    const widths = shells.map((e) => rect(e).width);
+    const out = {
+      over: Math.max(0, Math.round(rect(shells.at(-1)!).right - rect(host).right)),
+      spread: Math.round(Math.max(...widths) - Math.min(...widths)),
+      // A shell tab (with its ✕) gets about the PTY tab's share, not only what the PTY tab leaves.
+      even: Math.min(...widths, rect(pty).width) / Math.max(...widths, rect(pty).width) > 0.8,
+      closeInside: shells.every((e) => rect(e.querySelector('.px')!).right <= rect(e).right + 0.5),
+      cut: shells.every((e) => e.querySelector('.tl')!.scrollWidth > e.querySelector('.tl')!.clientWidth),
+    };
+    host.remove();
+    return out;
+  });
+  expect(box).toEqual({ over: 0, spread: 0, even: true, closeInside: true, cut: true });
 });
 
 test('terminal_tab_names_cut_with_an_ellipsis_and_the_shown_tab_stands_apart', async ({ page, chatCore }) => {

@@ -110,6 +110,9 @@
 .spane .pt {
   display: inline-flex;
   align-items: center;
+  /* chat/plan-strip.css styles a bare `.pt` with `flex: 1` (basis 0): a shell tab then got only what the PTY tab left. */
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .spane .tt {
   display: inline-flex;
@@ -227,6 +230,12 @@
   min-width: 0;
   max-width: 170px;
   overflow: hidden;
+}
+/* The label is capped too (170 less the tab's padding): Chromium shares the shrink by the uncapped name, so a long PTY
+   name kept far more of a narrow pane than each shell tab. */
+.spane .ptabs:first-of-type > .tt:first-child > .tl,
+.spane .pt > .tt > .tl {
+  max-width: 154px;
 }
 .spane .need {
   flex: 0 1 auto;

@@ -47,7 +47,7 @@ function Target({ session, branch, pin, own, setOwn, gone, t }: { session: Sessi
         <b>{name}</b>
         {where && <span className="insp-dim"> · {where}</span>}
       </span>
-      {!(pin && pin !== own) && (session || own) && (
+      {!pin && (session || own) && (
         <button type="button" className="insp-tbtn" aria-pressed={!!own} aria-label={pinTip} data-tip={pinTip} onClick={() => setOwn(own ? '' : session!.id)}>
           📌
         </button>

@@ -114,3 +114,7 @@ task-deps.spec.ts
 
 # sidebar snapshot descendant counts, live working activity append, and read-only project location popover
 sidebar-snapshot.spec.ts
+
+# chat turn rail (ticket OD28-01c): ticks, previews and jumps in a real page, and the pure turn and slice logic (no page)
+turn-rail.spec.ts
+turn-rail-model.spec.ts

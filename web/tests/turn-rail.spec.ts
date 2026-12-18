@@ -229,6 +229,46 @@ test('a long conversation draws a sliding slice of at most 28 ticks, 32 on a tal
   expect(await ticks(view).count()).toBeGreaterThanOrEqual(12);
 });
 
+test('a long chat\'s slice stays still while the pointer is over the rail or a tick has keyboard focus', async ({ page, chatCore }) => {
+  const { view } = await open(page, chatCore, turns(45));
+  await expect(ticks(view)).toHaveCount(28);
+  const first = () => expect(ticks(view).first());
+  const activeIs = (n: number) => expect(active(view)).toHaveAttribute('aria-label', `Turn ${n}`);
+  await first().toHaveAttribute('aria-label', 'Turn 18');
+
+  // Keyboard: ArrowUp walks to Turn 21 and Enter jumps there.
+  await ticks(view).nth(4).focus();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await activeIs(21);
+  await expect.poll(() => offset(view, 'question 21')).toBeLessThanOrEqual(20);
+  await first().toHaveAttribute('aria-label', 'Turn 18');
+  await expect(ticks(view).nth(3)).toBeFocused();
+  await ticks(view).nth(3).blur();
+  await first().toHaveAttribute('aria-label', 'Turn 7');
+
+  // Pointer: the clicked tick stays under it, so the preview still shows the same turn.
+  await ticks(view).nth(3).hover();
+  await ticks(view).nth(3).click();
+  await activeIs(10);
+  await expect.poll(() => offset(view, 'question 10')).toBeLessThanOrEqual(20);
+  await first().toHaveAttribute('aria-label', 'Turn 7');
+  await expect(view.locator('.trpop .trq')).toHaveText('question 10');
+  // The arrows still move the slice one turn per press.
+  await previous(view).click();
+  await activeIs(9);
+  await first().toHaveAttribute('aria-label', 'Turn 6');
+  await next(view).click();
+  await next(view).click();
+  await activeIs(11);
+  await first().toHaveAttribute('aria-label', 'Turn 8');
+  await ticks(view).nth(0).hover();
+  await ticks(view).nth(0).click();
+  await first().toHaveAttribute('aria-label', 'Turn 8');
+  await view.locator('.cscroll').hover({ position: { x: 300, y: 40 } });
+  await first().toHaveAttribute('aria-label', 'Turn 1');
+});
+
 test('a turn that waits for your answer has an orange tick', async ({ page, chatCore }) => {
   await patch(page, { asks: 'waiting' });
   const { view } = await open(page, chatCore, turns(2), 'asks');

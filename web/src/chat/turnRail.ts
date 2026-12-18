@@ -60,3 +60,10 @@ export const windowSize = (paneHeight: number) => Math.min(paneHeight >= 1000 ? 
 
 /** The first turn of the drawn slice: centred on the active one, held inside both ends. */
 export const windowStart = (total: number, size: number, active: number) => Math.max(0, Math.min(active - Math.floor(size / 2), total - size));
+
+/** The held slice after an arrow press from turn `from` to turn `to`. A slice still centred on `from` moves as the
+ *  centred one does; one that a click left off centre moves one turn a press. Either way it draws `to`. */
+export function heldStart(total: number, size: number, held: number, from: number, to: number) {
+  const start = held === windowStart(total, size, from) ? windowStart(total, size, to) : held + to - from;
+  return Math.max(0, Math.min(total - size, to, Math.max(start, to - size + 1)));
+}

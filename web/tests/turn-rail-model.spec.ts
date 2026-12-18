@@ -1,7 +1,7 @@
 // The chat turn rail's pure half: which rows are turns, what each preview says, and which slice of them is drawn.
 import { expect, test } from '@playwright/test';
 import type { Row, Tool } from '../src/chat/model';
-import { snippet, turnsOf, windowSize, windowStart } from '../src/chat/turnRail';
+import { heldStart, snippet, turnsOf, windowSize, windowStart } from '../src/chat/turnRail';
 
 const user = (key: number, text: string): Row => ({ kind: 'user', key, text, images: [] });
 const reply = (key: number, text: string): Row => ({ kind: 'assistant', key, text });
@@ -72,4 +72,16 @@ test('window: everything up to the size, then a slice centred on the active turn
   expect(windowStart(45, 28, 20)).toBe(6);
   expect(windowStart(45, 28, 31)).toBe(17);
   expect(windowStart(45, 28, 44)).toBe(17);
+});
+
+test('window held: an arrow press slides an off-centre slice one turn, moves a centred one as before, and keeps the active turn drawn', () => {
+  // Held off centre after a click: one turn per press, also where a centred slice would sit at an end.
+  expect(heldStart(45, 28, 6, 9, 8)).toBe(5);
+  expect(heldStart(80, 28, 40, 40, 39)).toBe(39);
+  expect(heldStart(80, 28, 40, 40, 41)).toBe(41);
+  // Still centred: at an end it does not move.
+  expect(heldStart(45, 28, 17, 44, 43)).toBe(17);
+  // The new active turn would leave the slice, which follows it.
+  expect(heldStart(45, 28, 10, 37, 38)).toBe(11);
+  expect(heldStart(20, 28, 0, 5, 4)).toBe(0);
 });

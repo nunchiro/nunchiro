@@ -4,7 +4,7 @@ import type { VirtualItem } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
-import { windowSize, windowStart, type Turn } from './turnRail';
+import { heldStart, windowSize, windowStart, type Turn } from './turnRail';
 import './turn-rail.css';
 
 /** A pane this narrow (a side chat split) keeps its whole width for reading. */
@@ -32,6 +32,9 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
   const [pane, setPane] = useState({ width: 0, height: 0, top: 0 });
   const [activeKey, setActive] = useState<number | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  // The first drawn turn while the pointer is over the rail or a tick has keyboard focus: a jump must not slide the
+  // ticks under either. A key, not an index, because older history loads in front of it.
+  const [held, setHeld] = useState<number | null>(null);
   const card = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -102,10 +105,16 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
   const found = turns.findIndex((x) => x.key === activeKey);
   const at = found < 0 ? turns.length - 1 : found;
   const size = windowSize(pane.height);
-  const start = windowStart(turns.length, size, at);
+  const kept = turns.findIndex((x) => x.key === held);
+  const start = kept < 0 ? windowStart(turns.length, size, at) : Math.max(0, Math.min(kept, turns.length - size));
   const drawn = turns.slice(start, start + size);
   const hovered = drawn.findIndex((x) => x.key === preview);
   const shown = turns.length >= 2 && pane.width > NARROW && pane.height >= SHORT;
+
+  // A rail that goes away sends no leave or blur event.
+  useEffect(() => {
+    if (!shown) setHeld(null);
+  }, [shown]);
 
   // Beside its tick, and held inside the pane at both ends.
   useLayoutEffect(() => {
@@ -125,9 +134,12 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
   };
   const step = (by: 1 | -1) => {
     const to = turns[at + by];
-    if (to) go(to);
-    else if (by < 0 && more) older();
+    if (to) {
+      if (held !== null) setHeld(turns[heldStart(turns.length, size, start, at, at + by)].key);
+      go(to);
+    } else if (by < 0 && more) older();
   };
+  const hold = () => setHeld((key) => key ?? drawn[0].key);
   const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
@@ -145,7 +157,16 @@ export function TurnRail({ t, turns, scroller, measured, total, more, older, onJ
   const peek = hovered < 0 ? null : drawn[hovered];
   return (
     <>
-      <nav className="trail" aria-label={t('turnRail.nav')} style={{ top: pane.top + pane.height / 2 }}>
+      <nav
+        className="trail"
+        aria-label={t('turnRail.nav')}
+        style={{ top: pane.top + pane.height / 2 }}
+        onMouseEnter={hold}
+        onMouseLeave={(e) => !e.currentTarget.querySelector('.trtick:focus-visible') && setHeld(null)}
+        // A tick the mouse clicked keeps focus in Chromium: only keyboard focus may hold the slice.
+        onFocus={(e) => e.target.matches('.trtick:focus-visible') && hold()}
+        onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(':hover') && setHeld(null)}
+      >
         {arrow(-1)}
         <div className="trticks" ref={list} onMouseLeave={() => setPreview(null)}>
           {drawn.map((turn, i) => (

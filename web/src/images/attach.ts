@@ -165,8 +165,10 @@ export function useImages(core: CoreClient) {
     const list = latest.current[from] ?? [];
     if (!list.length) return;
     setChips((all) => ({ ...all, [from]: [], [to]: [...(all[to] ?? []), ...list].slice(0, MAX_IMAGES) }));
-    blobStore.remove(list.map((c) => chipKey(from, c.id))).catch(unsaved);
-    list.forEach((c, i) => blobStore.write(chipKey(to, c.id), { session: to, id: c.id, file: c.blob as File, at: Date.now() + i } satisfies ChipRecord).catch(unsaved));
+    // The old copies go only once the new ones are stored: a failed write leaves the images where they were.
+    Promise.all(list.map((c, i) => blobStore.write(chipKey(to, c.id), { session: to, id: c.id, file: c.blob as File, at: Date.now() + i } satisfies ChipRecord)))
+      .then(() => blobStore.remove(list.map((c) => chipKey(from, c.id))))
+      .catch(unsaved);
   }, []);
 
   /**

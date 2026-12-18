@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
+import { keepMode } from '../src/picker/keep';
+import type { AgentPermissions } from '../src/settings/accounts/sections';
+import type { Session } from '../src/types';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 
 const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
@@ -335,6 +338,52 @@ test('fresh session: the attached image is there the moment the composer moves t
   await expect.poll(() => running(core).map((x) => x.kind)).toEqual(['codex']);
 });
 
+// R2 review: the moved image's stored copy leaves the old session only once the new session's copy is written.
+// WebKit refuses Blobs in IndexedDB on an ephemeral context; the app's webview keeps a persistent one (draft-stash.spec.ts).
+const persisted = test.extend({
+  context: async ({ context, browserName, playwright, baseURL, viewport }, use, info) => {
+    if (browserName !== 'webkit') return use(context);
+    const persistent = await playwright.webkit.launchPersistentContext(info.outputPath('webkit-profile'), { baseURL, viewport });
+    await use(persistent);
+    await persistent.close();
+  },
+});
+persisted('fresh session: a moved image whose new copy fails to store keeps the old copy', async ({ app, core }) => {
+  fakeAgents(core);
+  await app.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...a: Parameters<typeof put>) {
+      if ((window as { failPut?: boolean }).failPut) throw new DOMException('disk full', 'QuotaExceededError');
+      return put.apply(this, a);
+    };
+  });
+  const keys = () =>
+    app.evaluate(
+      () =>
+        new Promise<string[]>((ok) => {
+          const r = indexedDB.open('nunchiro-composer-blobs');
+          r.onsuccess = () => {
+            const q = r.result.transaction('blobs', 'readonly').objectStore('blobs').getAllKeys();
+            q.onsuccess = () => (r.result.close(), ok(q.result.map(String)));
+          };
+        }),
+    );
+  await openWindow(app);
+  const s = await start(app, core, 'claude');
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+  await app.locator('.composer input[type=file]').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: PNG });
+  await expect.poll(keys).toEqual([expect.stringMatching(`^chip:${s.id}:`)]);
+  await app.evaluate(() => ((window as { failPut?: boolean }).failPut = true));
+
+  await openTab(app, 'Codex');
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+  await expect.poll(() => running(core).map((x) => x.kind)).toEqual(['codex']);
+  await expect(app.locator('.composer .ichip')).toHaveCount(1);
+  await app.waitForTimeout(500); // the store's remove, when it wrongly runs first, lands well within this
+  expect(await keys()).toEqual([expect.stringMatching(`^chip:${s.id}:`)]);
+});
+
 // R1 review 4: the level column follows the agent tab being browsed, not the session's own agent.
 test('fresh session: browsing another agent shows no levels or switches of this one until a model is picked', async ({ app, core }) => {
   fakeAgents(core);
@@ -352,4 +401,31 @@ test('fresh session: browsing another agent shows no levels or switches of this 
   await rows(app).nth(1).click();
   await expect(popover(app).locator('[data-menu="effort"]').getByRole('menuitemradio', { name: 'High', exact: true })).toBeVisible();
   await expect(popover(app).locator('[data-toggle]')).toHaveCount(0);
+});
+
+// R2 review: keepMode alone, for the cases a real core does not reach on demand.
+const sess = (kind: string, canonical_mode: string, permission_mode?: string) => ({ kind, canonical_mode, permission_mode }) as unknown as Session;
+const perms = (p: Partial<AgentPermissions>) => ({ claude: 'full-access', codex: 'full-access', ...p }) as AgentPermissions;
+
+test('keepMode: Codex left to its own setting with Full access locked hands over, as the core would start it in Auto', () => {
+  const own = perms({ codex: 'own', allow_full_access: false });
+  expect(keepMode(sess('codex', 'manual', 'own'), 'codex', own)).toBeNull();
+  expect(keepMode(sess('codex', 'full-access', 'own'), 'codex', own)).toBeNull();
+  // Unlocked, the core passes no flag: the same own setting starts the same way.
+  expect(keepMode(sess('codex', 'manual', 'own'), 'codex', perms({ codex: 'own', allow_full_access: true }))).toEqual({});
+});
+
+test("keepMode: Claude left to its own setting switches only from Plan, as its own may be stricter than the mode passed", () => {
+  const own = perms({ claude: 'own' });
+  expect(keepMode(sess('claude', 'plan'), 'claude', own)).toEqual({ args: ['--permission-mode', 'plan'] });
+  for (const m of ['manual', 'accept-edits', 'auto', 'full-access']) expect(keepMode(sess('claude', m), 'claude', own)).toBeNull();
+});
+
+test('keepMode: an unmigrated Claude default and the stored choice cap at the stricter of the two', () => {
+  expect(keepMode(sess('claude', 'full-access'), 'claude', perms({ claude: 'ask' }), 'auto')).toEqual({ args: ['--permission-mode', 'manual'] });
+  expect(keepMode(sess('claude', 'auto'), 'claude', perms({ claude: 'auto' }), 'plan')).toEqual({ args: ['--permission-mode', 'plan'] });
+});
+
+test('keepMode: a Claude mode not known here hands over rather than start with no mode', () => {
+  expect(keepMode(sess('claude', 'dontAsk'), 'claude', perms({}))).toBeNull();
 });

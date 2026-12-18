@@ -274,6 +274,11 @@ export class Core {
     const line = (type: string, content: unknown) => JSON.stringify({ type, uuid: crypto.randomUUID(), message: { role: type, content } }) + '\n';
     fs.appendFileSync(file, line('user', 'hello') + line('assistant', [{ type: 'text', text: 'Hi.' }]));
   }
+  /** One finished turn. A session with a message hands off; one without changes agent in place (OD28-01d). */
+  turn(id: string) {
+    this.hook(id, 'UserPromptSubmit', { prompt: 'hello' });
+    this.hook(id, 'Stop');
+  }
   /** An agent hook event through the core's socket, as Claude's own hooks send it (`UserPromptSubmit` starts a turn). */
   hook(id: string, event: 'UserPromptSubmit' | 'Stop' | 'StatusLine' | 'PreCompact' | 'PostCompact', payload: object = {}) {
     const reply = JSON.parse(execFileSync(process.execPath, ['-e', HOOK, this.home, id, event, JSON.stringify(payload)], { encoding: 'utf8', timeout: 10_000 }));

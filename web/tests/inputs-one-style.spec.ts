@@ -255,7 +255,7 @@ for (const scheme of SCHEMES)
     const fixtures = path.join(REPO, 'crates/nunchiro/tests/fixtures');
     fs.copyFileSync(path.join(fixtures, 'claude-picker'), path.join(core.home, 'bin/claude'));
     fs.copyFileSync(path.join(fixtures, 'codex-picker'), path.join(core.home, 'bin/codex'));
-    core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude');
+    core.turn(core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude').session.id);
     await app.emulateMedia({ colorScheme: scheme });
     await openWindow(app);
     const want = await settingsPages(app, []);

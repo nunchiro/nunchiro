@@ -52,6 +52,7 @@ test('picker_lists_approved_acp_agents', async ({ app, core }) => {
   const view = ownerOk(core, { op: 'acp_agent_status', name: 'good' }).view;
   ownerOk(core, { op: 'acp_agent_grant', name: 'good', hash: view.hash });
   const from = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude').session as { id: string };
+  core.turn(from.id);
   const frames = sent(app);
   await openWindow(app);
   await expect.poll(() => core.read(from.id)).toContain('❯');

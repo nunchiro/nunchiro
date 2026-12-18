@@ -20,6 +20,7 @@ import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
+import { leaving } from '../picker/fresh';
 import { panelCommand } from './panelCommands';
 import { ownCommand } from './ComposerMenu';
 import { nativeCommand, openNative } from './slashCommands';
@@ -113,7 +114,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       const from = s.id;
       forking.current = true;
       try {
-        const preview = (await core.request({ op: 'handoff_preview', id: from, through })) as Preview;
+        const preview = (await core.handoffPreview(from, { through })) as Preview;
         const { model, effort } = s as Session & { model?: string | null; effort?: string | null };
         const startReq = startOp(
           {
@@ -146,7 +147,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (through !== undefined) return void (await fork(s, through));
       if (!to || s.side_chat || sideChats.includes(from)) return;
       setHandoff({ from, fromKind: s.kind, to, acp, preview: null, text: '', error: null });
-      core.request({ op: 'handoff_preview', id: from }).then(
+      core.handoffPreview(from).then(
         (r) => setHandoff((h) => (h?.from === from && h.to === to && h.acp === acp ? { ...h, preview: r as Preview, text: (r as Preview).text } : h)),
         (err) => setHandoff((h) => (h?.from === from && h.to === to && h.acp === acp ? { ...h, error: t('err.note.handoffRead', { error: plainError(t, err) }), details: rawError(err) } : h)),
       );
@@ -334,7 +335,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   const send = async (el: HTMLTextAreaElement, target: Session | null, released = false, row?: Row) => {
     // v1b-05 (block): images are saved first (nothing is written to the PTY if one fails or every chip is removed
     // meanwhile), then each absolute path goes on its own line after the text, in chip order, in the same write.
-    if (target && sendingFork.current.has(target.id)) return;
+    if (target && (sendingFork.current.has(target.id) || leaving.has(target.id))) return;
     const retry = !!target && !!pendingEnter[target.id];
     const chips = target && !released ? images.of(target.id) : []; // a released message carries no chips added since
     const ho = !row && (handoff?.fork?.id ?? handoff?.from) === target?.id ? handoff : null; // v2-3b
@@ -442,7 +443,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       let outgoing = body;
       if (ho?.fork) {
         setHandoff(null);
-        const preview = (await core.request({ op: 'handoff_preview', id: ho.from, through: ho.fork.through, ...((target.side_chat || sideChats.includes(target.id)) ? { last_five: true } : {}) })) as Preview;
+        const preview = (await core.handoffPreview(ho.from, { through: ho.fork.through, ...((target.side_chat || sideChats.includes(target.id)) ? { last_five: true as const } : {}) })) as Preview;
         const handoff = ho.text === ho.preview?.text ? preview.text : ho.text;
         const context = handoff && (target.side_chat || sideChats.includes(target.id)) ? sideContext(handoff) : handoff; // B12
         clean = [context, clean].filter(Boolean).join('\n\n').replace(/\x1b\[20[01]~/g, '');
@@ -500,7 +501,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   // turn to break refuses with `no_interrupt:` and leaves the queue as it was.
   // An empty box with rows waiting sends the top row, as its own button would.
   const steerNow = async (el: HTMLTextAreaElement, target: Session | null) => {
-    if (!target) return;
+    if (!target || leaving.has(target.id)) return;
     const chips = images.of(target.id);
     // Chips count as words, except in bash mode, where they never go.
     if (!el.value.trim() && !chips.length && (!refsOf(target.id).length || boxText(el).startsWith('!'))) {

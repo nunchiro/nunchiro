@@ -159,6 +159,18 @@ export function useImages(core: CoreClient) {
     blobStore.remove([chipKey(session, id)]).catch(unsaved);
   }, []);
 
+  /** Moves every chip of `from` to `to` in this render, so the next send on `to` has them (a draft that follows its
+   *  session to a new start, picker/fresh.ts). */
+  const move = useCallback((from: string, to: string) => {
+    const list = latest.current[from] ?? [];
+    if (!list.length) return;
+    setChips((all) => ({ ...all, [from]: [], [to]: [...(all[to] ?? []), ...list].slice(0, MAX_IMAGES) }));
+    // The old copies go only once the new ones are stored: a failed write leaves the images where they were.
+    Promise.all(list.map((c, i) => blobStore.write(chipKey(to, c.id), { session: to, id: c.id, file: c.blob as File, at: Date.now() + i } satisfies ChipRecord)))
+      .then(() => blobStore.remove(list.map((c) => chipKey(from, c.id))))
+      .catch(unsaved);
+  }, []);
+
   /**
    * Saves the chips in order, skipping any the user removes meanwhile (also the one uploading). Rejects, keeping
    * the chips, if one fails or if every chip was removed: then nothing is sent.
@@ -208,7 +220,7 @@ export function useImages(core: CoreClient) {
     [core],
   );
 
-  return { of: (session: string) => chips[session] ?? [], error: (session: string) => error[session] ?? '', add, remove, save };
+  return { of: (session: string) => chips[session] ?? [], error: (session: string) => error[session] ?? '', add, remove, move, save };
 }
 export type Images = ReturnType<typeof useImages>;
 

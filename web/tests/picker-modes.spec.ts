@@ -179,7 +179,7 @@ test('picker_modes_popover_stays_inside_a_narrow_window', async ({ app, core }) 
 
 test('picker_modes_popover_by_keys: arrows stay in their column, Left reaches the agents, a digit in the search box types', async ({ app, core }) => {
   fakeAgents(core);
-  start(core, 'claude', '--model', 'opus');
+  core.turn(start(core, 'claude', '--model', 'opus').id);
   const sent = watch(app);
   await openWindow(app);
   await chip(app).focus();

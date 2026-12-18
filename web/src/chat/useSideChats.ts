@@ -35,7 +35,7 @@ export function useSideChats({ core, sessions, t, setPaneNote }: Deps) {
     sideOpening.current = true;
     let slot: string | null = null;
     try {
-      const preview = (await core.request({ op: 'handoff_preview', id: source.id, last_five: true })) as Preview;
+      const preview = (await core.handoffPreview(source.id, { last_five: true })) as Preview;
       slot = addSplit(source.id, 'right', SIDE_START);
       const args = sideChatArgs(source, slot);
       const startReq = startOp({ op: 'start', session: { kind: source.kind, project: source.cwd, args, label: 'Side chat', resume: null, ...(source.account ? { account: source.account } : {}) } }, anyway);

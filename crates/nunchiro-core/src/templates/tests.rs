@@ -62,9 +62,9 @@ pub(super) fn write_bundle_dir(dir: &Path, manifest: &str, soul: &str) {
 #[test]
 fn all_shipped_templates_pass_check() {
     let keys = catalog::keys();
-    assert_eq!(keys.len(), 8);
+    assert_eq!(keys.len(), 28);
     let list = catalog::list_info();
-    assert_eq!(list.len(), 8);
+    assert_eq!(list.len(), 28);
     for key in keys {
         let bundle = catalog::get(key).unwrap_or_else(|| panic!("missing catalog key {key}"));
         let checked = check_bundle(&bundle, ReachCeiling::home(), true)
@@ -626,7 +626,7 @@ fn a_card_staged_after_outside_content_starts_unchecked() {
 #[test]
 fn all_shipped_templates_declare_typed_grants_and_bundled_portraits() {
     let keys = catalog::keys();
-    assert_eq!(keys.len(), 8);
+    assert_eq!(keys.len(), 28);
     for key in keys {
         let bundle = catalog::get(key).expect("catalog bundle");
         let manifest_text = std::str::from_utf8(bundle.files.get("bot.toml").unwrap()).unwrap();

@@ -1,5 +1,5 @@
 // Declarative bot template types mirroring crates/nunchiro-core/src/templates.rs and caps/reach.rs.
-export type TemplateGroup = 'meta' | 'coding' | 'daily' | 'research';
+export type TemplateGroup = 'meta' | 'coding' | 'daily' | 'research' | 'specialist';
 export type SeatHint = 'none' | 'chief' | 'lead';
 export type InstallPartKind = 'bot' | 'routine' | 'trigger' | 'skill' | 'need';
 

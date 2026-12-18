@@ -297,7 +297,12 @@ pub fn evaluate_tick(
         stale_sources,
         diff.counts(),
     );
-    let prompt_appendix = format_diff_appendix(&diff, reason, config.page.as_deref());
+    let prompt_appendix = format_diff_appendix_with_current(
+        &diff,
+        &pending_state.items,
+        reason,
+        config.page.as_deref(),
+    );
     Ok(TickDecision::Wake {
         reason,
         input_hash,
@@ -464,7 +469,7 @@ fn sanitize_line(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn diff_body_lines(diff: &KeyedDiff) -> Vec<String> {
+fn diff_body_lines(diff: &KeyedDiff, current_items: &[KeyedItem]) -> Vec<String> {
     let mut lines = Vec::new();
     let mut budget = PROMPT_MAX_ITEMS;
     for item in &diff.added {
@@ -491,7 +496,8 @@ fn diff_body_lines(diff: &KeyedDiff) -> Vec<String> {
         }
         budget -= 1;
         let id = sanitize_line(&item.id, PROMPT_ID_MAX);
-        lines.push(format!("- [{}] {id}", item.source.as_str()));
+        let val = sanitize_line(&item.payload.to_string(), PROMPT_VALUE_MAX);
+        lines.push(format!("- [{}] {id}: {val}", item.source.as_str()));
     }
     if diff.is_empty_delta() && diff.dropped_items == 0 {
         lines.push("(no item deltas; forced refresh)".into());
@@ -514,11 +520,57 @@ fn diff_body_lines(diff: &KeyedDiff) -> Vec<String> {
             diff.dropped_items
         ));
     }
+    append_unchanged_lines(diff, current_items, &mut budget, &mut lines);
     lines
+}
+
+fn append_unchanged_lines(
+    diff: &KeyedDiff,
+    current_items: &[KeyedItem],
+    budget: &mut usize,
+    lines: &mut Vec<String>,
+) {
+    if current_items.is_empty() || *budget == 0 {
+        return;
+    }
+    let mut delta_keys: BTreeSet<(InputSource, &str)> = BTreeSet::new();
+    for item in &diff.added {
+        delta_keys.insert((item.source, item.id.as_str()));
+    }
+    for item in &diff.changed {
+        delta_keys.insert((item.source, item.id.as_str()));
+    }
+    let unchanged: Vec<&KeyedItem> = current_items
+        .iter()
+        .filter(|item| !delta_keys.contains(&(item.source, item.id.as_str())))
+        .collect();
+    if unchanged.is_empty() {
+        return;
+    }
+    lines.push("Current unchanged items:".into());
+    for item in unchanged {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let id = sanitize_line(&item.id, PROMPT_ID_MAX);
+        let val = sanitize_line(&item.payload.to_string(), PROMPT_VALUE_MAX);
+        lines.push(format!("= [{}] {id}: {val}", item.source.as_str()));
+    }
 }
 
 /// Builds a compact, fenced untrusted-data diff + stale-source block passed to a woken seat.
 pub fn format_diff_appendix(diff: &KeyedDiff, reason: WakeReason, page: Option<&str>) -> String {
+    format_diff_appendix_with_current(diff, &[], reason, page)
+}
+
+/// Builds a compact, fenced untrusted-data diff + stale-source + current unchanged items block.
+pub fn format_diff_appendix_with_current(
+    diff: &KeyedDiff,
+    current_items: &[KeyedItem],
+    reason: WakeReason,
+    page: Option<&str>,
+) -> String {
     const CLOSING: &str = "\n>>>";
     const TRUNCATED: &str = "\n... (truncated)";
     let why = match reason {
@@ -540,7 +592,7 @@ pub fn format_diff_appendix(diff: &KeyedDiff, reason: WakeReason, page: Option<&
     };
     let mut out = format!("{header}\n<<<");
     let mut truncated = false;
-    for line in diff_body_lines(diff) {
+    for line in diff_body_lines(diff, current_items) {
         let needed = out.len() + 1 + line.len() + TRUNCATED.len() + CLOSING.len();
         if needed > PROMPT_APPENDIX_MAX_BYTES {
             truncated = true;

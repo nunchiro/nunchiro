@@ -1,0 +1,21 @@
+[bot]
+key = "open-loops"
+group = "daily"
+name = "Open Loops"
+job = "Gathers unanswered questions, deferred decisions, and stalled reviews ranked by what unblocks the most work."
+description = "Daily tracker for open questions, deferred decisions, and stalled cards ranked by unblock impact."
+seat = "none"
+level = "light"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Weekday open loops triage"
+when = "weekdays 09:00"
+mode = "alongside"
+inputs = ["loops", "digest"]
+page = "loops"
+task = "Gather unanswered questions, deferred decisions, and stalled reviews or cards, ranked by what unblocks the most work next. Never reply externally or close items autonomously."
+
+[grants]
+native_mcp = "off"

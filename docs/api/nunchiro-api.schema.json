@@ -25396,7 +25396,8 @@
         "meta",
         "coding",
         "daily",
-        "research"
+        "research",
+        "specialist"
       ],
       "type": "string"
     },

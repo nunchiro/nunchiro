@@ -12,7 +12,7 @@ import './templates.css';
 import { useTrap } from '../useTrap';
 
 type Filter = 'all' | TemplateGroup;
-const FILTERS: readonly Filter[] = ['all', 'meta', 'coding', 'daily', 'research'];
+const FILTERS: readonly Filter[] = ['all', 'meta', 'coding', 'daily', 'research', 'specialist'];
 
 type Props = {
   core: CoreClient;

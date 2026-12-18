@@ -1,0 +1,13 @@
+[bot]
+key = "release-guardian"
+group = "specialist"
+name = "Release Guardian"
+job = "Runs pre-ship release gates, checks secrets and packaging checklists, drafts PR summaries, and triages incoming items."
+description = "On-demand release specialist for pre-ship verification, packaging checklists, and PR summaries."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[grants]
+native_mcp = "off"

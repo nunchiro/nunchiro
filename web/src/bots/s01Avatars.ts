@@ -31,8 +31,31 @@ export const S01_AVATARS: readonly S01Avatar[] = [
 
 const BY_SLUG = new Map(S01_AVATARS.map((a) => [a.slug, a]));
 
+const TEMPLATE_AVATAR_FALLBACK: Readonly<Record<string, string>> = {
+  'workspace-cleanup': 'nightly-audit',
+  'service-watcher': 'pr-watcher',
+  'evening-chief': 'morning-chief',
+  'open-loops': 'receipts-clerk',
+  'change-watcher': 'researcher',
+  'pr-closer': 'pr-watcher',
+  'docs-sync': 'release-notes',
+  triage: 'errand-runner',
+  'bug-investigation': 'nightly-audit',
+  'dependency-updates': 'receipts-clerk',
+  'design-director': 'bot-designer',
+  'security-redteam': 'nightly-audit',
+  'system-architect': 'researcher',
+  'qa-breaker': 'pr-watcher',
+  'perf-sre': 'pr-watcher',
+  'product-strategist': 'morning-chief',
+  'deep-researcher': 'researcher',
+  'media-writer': 'release-notes',
+  'agent-smith': 'bot-designer',
+  'release-guardian': 'receipts-clerk',
+};
+
 export function bundledAvatarFor(slug: string): S01Avatar | undefined {
-  return BY_SLUG.get(slug);
+  return BY_SLUG.get(slug) ?? BY_SLUG.get(TEMPLATE_AVATAR_FALLBACK[slug] ?? '');
 }
 
 /** Builds one shared Sunlit PixelBot portrait prompt for user-chosen agents or external generators. */

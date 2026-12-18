@@ -107,16 +107,6 @@ fn valid_skill_name(name: &str) -> bool {
     crate::team::bot_skills::valid_name(name)
 }
 
-fn valid_input_key(input: &str) -> bool {
-    !input.is_empty()
-        && input.len() <= 64
-        && !input.starts_with([':', '-', '_'])
-        && !input.ends_with([':', '-'])
-        && input.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b':')
-        })
-}
-
 pub(crate) fn valid_host(host: &str) -> bool {
     if host.is_empty() || host.len() > 253 || !host.contains('.') {
         return false;
@@ -204,7 +194,7 @@ fn check_multiline(field: &str, text: &str, max_bytes: usize) -> Result<(), Stri
 }
 
 /// Validates a non-catalog pure-data template bundle against all security invariants and `place_ceiling`.
-/// Refuses `routine.precheck` so folder/session-staged templates stay strictly pure data.
+/// Refuses `routine.precheck` and `routine.inputs` so folder/session-staged templates stay strictly pure data.
 pub fn check(bundle: &Bundle, place_ceiling: ReachCeiling) -> Result<CheckedTemplate, String> {
     check_bundle(bundle, place_ceiling, false)
 }
@@ -246,6 +236,7 @@ pub fn check_bundle(
         hash,
         parts,
         details,
+        is_catalog,
     })
 }
 
@@ -357,9 +348,13 @@ fn validate_routines(routines: &[RoutineSpec], is_catalog: bool) -> Result<(), S
         {
             return Err(format!("template routine mode invalid: {mode}"));
         }
-        for input in &routine.inputs {
-            if !valid_input_key(input) {
-                return Err(format!("template routine input invalid: {input}"));
+        if !routine.inputs.is_empty() {
+            if !is_catalog {
+                return Err("template routine.inputs is only allowed in built-in templates".into());
+            }
+            for input in &routine.inputs {
+                crate::schedule::routine::InputSource::parse(input)
+                    .map_err(|e| format!("template routine input invalid: {e}"))?;
             }
         }
         if let Some(page) = &routine.page

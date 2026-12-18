@@ -1,0 +1,20 @@
+[bot]
+key = "dependency-updates"
+group = "coding"
+name = "Dependency Watch"
+job = "Audits manifests and security advisories in a sealed browser, ranking security patches first and summarizing breaking-change impact."
+description = "Read-only dependency and security advisory monitor that summarizes update impact in the Digest."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "sealed", hands = false }
+
+[[routine]]
+label = "Weekly dependency audit"
+when = "weekly monday 08:30"
+mode = "alongside"
+page = "dependencies"
+task = "Inspect project manifests (Cargo.toml, package.json, and lockfiles) and official security advisories in the sealed browser. Prioritize security patches, summarize breaking-change impact in the Digest, and never upgrade dependencies automatically."
+
+[grants]
+native_mcp = "off"

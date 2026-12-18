@@ -43,11 +43,39 @@ pub const BUNDLED_PORTRAITS: &[BundledPortrait] = &[
     },
 ];
 
-/// Returns the embedded 256x256 PNG bytes for a known portrait slug (one of the 8 launch templates).
+/// Maps expanded catalog template keys onto existing bundled Sunlit PixelBot portrait presets.
+fn canonical_slug(slug: &str) -> &str {
+    match slug {
+        "workspace-cleanup" => "nightly-audit",
+        "service-watcher" => "pr-watcher",
+        "evening-chief" => "morning-chief",
+        "open-loops" => "receipts-clerk",
+        "change-watcher" => "researcher",
+        "pr-closer" => "pr-watcher",
+        "docs-sync" => "release-notes",
+        "triage" => "errand-runner",
+        "bug-investigation" => "nightly-audit",
+        "dependency-updates" => "receipts-clerk",
+        "design-director" => "bot-designer",
+        "security-redteam" => "nightly-audit",
+        "system-architect" => "researcher",
+        "qa-breaker" => "pr-watcher",
+        "perf-sre" => "pr-watcher",
+        "product-strategist" => "morning-chief",
+        "deep-researcher" => "researcher",
+        "media-writer" => "release-notes",
+        "agent-smith" => "bot-designer",
+        "release-guardian" => "receipts-clerk",
+        _ => slug,
+    }
+}
+
+/// Returns the embedded 256x256 PNG bytes for a known portrait slug or shipped template key.
 pub fn bundled_png(slug: &str) -> Option<&'static [u8]> {
+    let target = canonical_slug(slug);
     BUNDLED_PORTRAITS
         .iter()
-        .find(|entry| entry.slug == slug)
+        .find(|entry| entry.slug == target)
         .map(|entry| entry.png)
 }
 

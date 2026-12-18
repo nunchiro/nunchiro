@@ -1,0 +1,3 @@
+- Added 20 built-in bot templates to the gallery (10 automation bots and 10 specialist personas) along with a `Specialists` filter in the Templates view, and expanded `receipts-clerk` to track recurring bills and due dates alongside receipts.
+- Installing built-in daily templates such as `evening-chief` and `open-loops` now automatically configures their built-in brief data (with full rollback on failure) so scheduled runs receive pre-fetched digests and open loops without needing Home-lead privileges.
+- Note on downgrade: pending specialist install cards saved in `queue.json` use the new `specialist` template group and cannot be loaded by older core versions until approved or dismissed.

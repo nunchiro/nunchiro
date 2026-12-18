@@ -1,0 +1,20 @@
+[bot]
+key = "triage"
+group = "coding"
+name = "Issue Triage"
+job = "Classifies newly opened issues and bug reports by potential duplicate, severity, and missing repro info, proposing label and reply cards."
+description = "Read-only issue intake clerk that flags duplicates, severity, and missing repro details with draft cards."
+seat = "none"
+level = "light"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Weekday issue triage"
+when = "weekdays 09:30"
+mode = "alongside"
+page = "triage"
+task = "Classify newly opened issues and bug reports by potential duplicates, severity estimate, and missing reproduction info. Propose label and reply draft cards for review. Never close issues or post external comments without approval."
+
+[grants]
+native_mcp = "off"

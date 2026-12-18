@@ -1,8 +1,15 @@
 //! Preflight validation, transactional artifact writes, and rollback for template installs.
-use super::super::CheckedTemplate;
+use super::super::{CheckedTemplate, RoutineSpec};
 use super::io;
 use crate::api::AgentKind;
-use crate::schedule::{Entry as ScheduleEntry, MAX_ENTRIES, Run, When, triggers};
+use crate::schedule::{
+    Entry as ScheduleEntry, MAX_ENTRIES, Run, When,
+    routine::{
+        self, AlongsideConfig, AlongsideStore, InputSource, MAX_ROUTINES, RoutineMode,
+        validate_config,
+    },
+    triggers,
+};
 use crate::sessions::Sessions;
 use crate::store;
 use crate::team::{
@@ -16,12 +23,55 @@ use std::path::Path;
 pub(super) struct RollbackJournal {
     pub(super) created_bot: Option<String>,
     pub(super) created_schedules: Vec<String>,
+    pub(super) created_alongside: Vec<String>,
+    pub(super) created_alongside_file: bool,
+    pub(super) created_alongside_dir: bool,
     pub(super) retired_schedules: Vec<ScheduleEntry>,
     pub(super) created_triggers: Vec<String>,
     pub(super) skill_backups: Vec<bot_skills::SkillBackup>,
 }
 
 impl RollbackJournal {
+    fn rollback_alongside(
+        home: &Path,
+        created_alongside: Vec<String>,
+        created_file: bool,
+        created_dir: bool,
+    ) {
+        if !created_alongside.is_empty() {
+            match AlongsideStore::load(home) {
+                Ok(mut store) => {
+                    for id in created_alongside.into_iter().rev() {
+                        if store.get(&id).is_some()
+                            && let Err(e) = store.remove(&id)
+                        {
+                            eprintln!("template rollback: alongside {id} remove failed: {e}");
+                        }
+                    }
+                }
+                Err(e) => eprintln!("template rollback: alongside load failed: {e}"),
+            }
+        }
+        if created_file
+            && AlongsideStore::load(home).is_ok_and(|store| store.list().is_empty())
+            && let Err(e) = fs::remove_file(routine::sidecar_path(home))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("template rollback: alongside file remove failed: {e}");
+        }
+        if created_dir {
+            let dir = home.join(routine::SIDECAR_DIR);
+            if let Err(e) = fs::remove_dir(&dir)
+                && !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                )
+            {
+                eprintln!("template rollback: alongside dir remove failed: {e}");
+            }
+        }
+    }
+
     pub(super) fn rollback(self, sessions: &mut Sessions) {
         let home = sessions.home().to_path_buf();
         for backup in self.skill_backups.into_iter().rev() {
@@ -67,6 +117,12 @@ impl RollbackJournal {
                 eprintln!("template rollback: schedule {id} remove failed: {e}");
             }
         }
+        Self::rollback_alongside(
+            &home,
+            self.created_alongside,
+            self.created_alongside_file,
+            self.created_alongside_dir,
+        );
         if !self.retired_schedules.is_empty() {
             crate::schedule::restore_seeded_briefs(sessions, self.retired_schedules);
         }
@@ -80,6 +136,65 @@ impl RollbackJournal {
             bot_reach::remove_fresh_bot_dir(&home, &bot_id);
         }
     }
+}
+
+fn parse_alongside_config(
+    entry_id: &str,
+    routine: &RoutineSpec,
+    is_catalog: bool,
+) -> Result<Option<AlongsideConfig>, String> {
+    if !routine.inputs.is_empty() && !is_catalog {
+        return Err("template routine.inputs is only allowed in built-in templates".into());
+    }
+    if routine.mode.as_deref() != Some("alongside") || routine.inputs.is_empty() {
+        return Ok(None);
+    }
+    let mut inputs: Vec<InputSource> = routine
+        .inputs
+        .iter()
+        .map(|raw| InputSource::parse(raw))
+        .collect::<Result<_, _>>()?;
+    inputs.sort();
+    inputs.dedup();
+    let cfg = AlongsideConfig {
+        entry_id: entry_id.to_string(),
+        mode: RoutineMode::Alongside,
+        inputs,
+        page: routine.page.clone(),
+        min_force_hours: None,
+        seal: String::new(),
+    };
+    validate_config(&cfg)?;
+    Ok(Some(cfg))
+}
+
+fn preflight_routines(
+    sessions: &Sessions,
+    chosen_routines: &[(usize, &RoutineSpec)],
+    is_catalog: bool,
+) -> Result<(), String> {
+    if sessions.schedules.list()?.len() + chosen_routines.len() > MAX_ENTRIES {
+        return Err(format!("too many scheduled runs (limit {MAX_ENTRIES})"));
+    }
+    let mut alongside_count = 0usize;
+    for (_, routine) in chosen_routines {
+        When::parse(&routine.when)?;
+        if let Some(cmd) = &routine.precheck {
+            crate::schedule::check_precheck(cmd.trim())?;
+        }
+        if parse_alongside_config("t1", routine, is_catalog)?.is_some() {
+            alongside_count += 1;
+        }
+    }
+    if alongside_count > 0 {
+        let store = AlongsideStore::load(sessions.home())?;
+        if store.list().len() + alongside_count > MAX_ROUTINES {
+            return Err(format!(
+                "too many alongside routines (limit {MAX_ROUTINES})"
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn preflight(
@@ -114,15 +229,7 @@ pub(super) fn preflight(
     if !chosen_routines.is_empty() && !bot_checked && matching_bot.is_none() {
         return Err("routines require the bot part to be checked or already installed".into());
     }
-    if sessions.schedules.list()?.len() + chosen_routines.len() > MAX_ENTRIES {
-        return Err(format!("too many scheduled runs (limit {MAX_ENTRIES})"));
-    }
-    for (_, routine) in &chosen_routines {
-        When::parse(&routine.when)?;
-        if let Some(cmd) = &routine.precheck {
-            crate::schedule::check_precheck(cmd.trim())?;
-        }
-    }
+    preflight_routines(sessions, &chosen_routines, checked.is_catalog)?;
     let chosen_skills: Vec<&String> = checked
         .skills
         .keys()
@@ -284,6 +391,20 @@ fn install_routines(
         journal.created_schedules.push(entry.id.clone());
         if let Some(cmd) = &routine.precheck {
             sessions.schedules.set_precheck(&entry.id, cmd.trim())?;
+        }
+        if let Some(cfg) = parse_alongside_config(&entry.id, routine, checked.is_catalog)? {
+            let home = sessions.home();
+            let sidecar_existed = fs::symlink_metadata(routine::sidecar_path(home)).is_ok();
+            let dir_existed = fs::symlink_metadata(home.join(routine::SIDECAR_DIR)).is_ok();
+            let mut store = AlongsideStore::load(home)?;
+            if !dir_existed {
+                journal.created_alongside_dir = true;
+            }
+            store.upsert(cfg)?;
+            journal.created_alongside.push(entry.id.clone());
+            if !sidecar_existed {
+                journal.created_alongside_file = true;
+            }
         }
         added_schedule = true;
     }

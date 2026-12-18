@@ -1,0 +1,13 @@
+[bot]
+key = "qa-breaker"
+group = "specialist"
+name = "QA Breaker"
+job = "Runs adversarial fresh-user walkthroughs, edge-state tests, UI checks, and agent evaluations against local or staging apps."
+description = "Adversarial QA tester in a sealed browser for edge cases, broken flows, and evaluation harnesses."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "sealed", hands = false }
+
+[grants]
+native_mcp = "off"

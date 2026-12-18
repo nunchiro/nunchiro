@@ -76,12 +76,12 @@ fn a_file_with_the_s5_values_loads_and_another_save_keeps_them() {
     let old = json!({ "git.auto_enqueue_guard": false, "git.stale_worktree_retention": 14 });
     std::fs::write(&path, json!({ "features": old }).to_string()).unwrap();
     let mut core = Sessions::open(&home).unwrap();
-    save(&mut core, "git.branch_prefix", json!("kud/")).unwrap();
+    save(&mut core, "git.branch_prefix", json!("feat/")).unwrap();
     let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     for (key, value) in old.as_object().unwrap() {
         assert_eq!(&file["features"][key], value, "{key}");
     }
-    assert_eq!(file["features"]["git.branch_prefix"], "kud/");
+    assert_eq!(file["features"]["git.branch_prefix"], "feat/");
     drop(core);
     let _ = std::fs::remove_dir_all(&home);
 }

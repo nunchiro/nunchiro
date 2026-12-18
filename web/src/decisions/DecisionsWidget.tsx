@@ -248,7 +248,7 @@ function UnknownResultCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
   const [done, setDone] = useState(false);
   if (d.owner?.type !== 'effect_unknown') return null;
   const { op, target, at } = d.owner;
-  const what = t('outbox.unknown.title', { action: op in UNKNOWN_OPS ? t(UNKNOWN_OPS[op]) : plain(op) });
+  const what = t('outbox.unknown.title', { action: Object.hasOwn(UNKNOWN_OPS, op) ? t(UNKNOWN_OPS[op]) : plain(op) });
   const send = (happened: boolean) => {
     const p = onAnswer(d, { type: happened ? 'allow_once' : 'deny' }, true);
     if (!p) return;

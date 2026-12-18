@@ -78,3 +78,15 @@ test('effect_unknown_long_target: a long name wraps inside the 250 px pane, and 
   expect((await one.boundingBox())!.width).toBeLessThanOrEqual(250);
   for (const l of [one, one.locator('[data-target]'), ...(await one.getByRole('button').all())]) expect(await l.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 });
+
+test('effect_unknown_strip_open: clicking Open on the Needs-you strip opens the Decisions pane instead of a phantom owner tab', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'main');
+  await cutInTheMiddle(app, core, [record('eff-strip', 'calendar_create', 'calendar:Work')]);
+  await openWindow(app);
+  await expect(card(app, 'calendar:Work')).toHaveCount(0);
+  const strip = app.locator('.qstrip').filter({ hasText: 'calendar:Work' });
+  await expect(strip).toBeVisible();
+  await strip.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(app.locator('.tab[data-tab="owner"]')).toHaveCount(0);
+  await expect(card(app, 'calendar:Work')).toBeVisible();
+});

@@ -1,13 +1,20 @@
 //! Catalog-wide schema, reach ceiling, secret-redaction, and 3-consecutive-clean-run verification for all 28 shipped templates.
-use super::apply::{apply_card, stage_card};
+use super::apply::{apply_card, exercise_mid_apply_rollback, stage_card};
 use super::tests::scratch_dir;
 use super::*;
 use crate::caps::ReachCeiling;
+use crate::ledger::Ledger;
+use crate::loops::{Loops, draft as draft_loop};
+use crate::pressure::Who;
+use crate::schedule::routine::{
+    AlongsideStore, InputSource, RoutineMode, eval_before_start, sidecar_path,
+};
 use crate::sessions::Sessions;
 use crate::team::{Team, mask_secrets};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 
 const AUTOMATION_NEW_KEYS: &[&str] = &[
     "workspace-cleanup",
@@ -77,6 +84,14 @@ fn expected_home_files(bot_id: &str, checked: &CheckedTemplate) -> BTreeSet<Stri
     if !checked.manifest.routines.is_empty() {
         expected.insert("schedules.json".to_string());
     }
+    if checked
+        .manifest
+        .routines
+        .iter()
+        .any(|r| r.mode.as_deref() == Some("alongside") && !r.inputs.is_empty())
+    {
+        expected.insert("schedule/alongside.json".to_string());
+    }
     expected
 }
 
@@ -130,6 +145,13 @@ fn check_template_bundle_and_ceilings(
         TemplateGroup::Specialist => "specialist",
     };
     *counts.entry(group_label).or_insert(0) += 1;
+
+    for routine in &checked.manifest.routines {
+        for raw_input in &routine.inputs {
+            InputSource::parse(raw_input)
+                .unwrap_or_else(|e| panic!("{key} invalid routine input {raw_input:?}: {e}"));
+        }
+    }
 
     if SPECIALIST_KEYS.contains(&key) {
         assert_eq!(bot.group, TemplateGroup::Specialist, "{key} group");
@@ -190,6 +212,8 @@ fn check_template_contracts() {
     assert!(service.details.soul.contains("launchd"));
     assert!(service.details.soul.contains("launchctl"));
     assert!(service.details.soul.contains("read-only"));
+    assert!(!service.details.soul.contains("precheck"));
+    assert!(!service.manifest.needs.notes.is_empty());
 
     let redteam = check_bundle(
         &catalog::get("security-redteam").unwrap(),
@@ -213,6 +237,8 @@ fn check_template_contracts() {
         evening.manifest.routines[0].inputs,
         vec!["digest", "loops", "outbox"]
     );
+    assert!(evening.details.soul.contains("alongside brief inputs"));
+    assert!(evening.details.soul.contains("removed or resolved"));
 
     let loops = check_bundle(
         &catalog::get("open-loops").unwrap(),
@@ -221,6 +247,25 @@ fn check_template_contracts() {
     )
     .unwrap();
     assert_eq!(loops.manifest.routines[0].inputs, vec!["loops", "digest"]);
+    assert!(loops.details.soul.contains("alongside brief inputs"));
+
+    let alongside_keys: BTreeSet<&str> = catalog::keys()
+        .into_iter()
+        .filter(|key| {
+            let checked =
+                check_bundle(&catalog::get(key).unwrap(), ReachCeiling::home(), true).unwrap();
+            checked
+                .manifest
+                .routines
+                .iter()
+                .any(|r| r.mode.as_deref() == Some("alongside") && !r.inputs.is_empty())
+        })
+        .collect();
+    assert_eq!(
+        alongside_keys,
+        BTreeSet::from(["evening-chief", "morning-chief", "open-loops"]),
+        "only morning-chief, evening-chief, and open-loops should write alongside sidecars"
+    );
 }
 
 #[test]
@@ -359,4 +404,199 @@ fn all_28_shipped_templates_pass_three_consecutive_clean_install_and_dry_run_pas
     }
 
     assert_eq!(total_passes, 28 * 3);
+}
+
+fn verify_alongside_template_runtime(
+    key: &str,
+    expected_inputs: &[InputSource],
+    expected_page: &str,
+) {
+    let home = scratch_dir(&format!("alongside-{key}-home"));
+    let team_home = Team::open(&home).home();
+    fs::create_dir_all(&team_home).unwrap();
+    let now = 1_760_000_000_000u64;
+
+    Ledger::open(&home)
+        .make(&team_home, None, "Ship release checklist", &[], false, now)
+        .unwrap();
+    let row = draft_loop(
+        "waiting",
+        "Mina",
+        "Confirm rollout window",
+        Some("2026-12-20"),
+        "test",
+    )
+    .unwrap();
+    Loops::open(&home).add(row, now).unwrap();
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(&mut sessions, Some(key.to_string()), None, None, None).unwrap();
+    let selected = vec!["bot".to_string(), "routine:0".to_string()];
+    let applied = apply_card(&mut sessions, &staged.item_id, Some(&selected)).unwrap();
+    assert!(applied.installed, "{key} did not install");
+
+    let bots = Team::open(&home).list().unwrap();
+    assert_eq!(bots.len(), 1);
+    assert!(!bots[0].lead, "{key} must install with seat = none");
+
+    let schedules = sessions.schedules.list().unwrap();
+    assert_eq!(schedules.len(), 1);
+    let entry = schedules[0].clone();
+
+    let store = AlongsideStore::load(&home).unwrap();
+    let cfg = store
+        .get(&entry.id)
+        .unwrap_or_else(|| panic!("{key} must write alongside sidecar for {}", entry.id));
+    assert_eq!(cfg.mode, RoutineMode::Alongside);
+    let mut want_inputs = expected_inputs.to_vec();
+    want_inputs.sort();
+    assert_eq!(cfg.inputs, want_inputs);
+    assert_eq!(cfg.page.as_deref(), Some(expected_page));
+
+    let registry = Mutex::new(sessions);
+    let prep = eval_before_start(&registry, &entry, now, Who::Session)
+        .unwrap()
+        .unwrap_or_else(|| panic!("{key} initial eval_before_start must wake with seeded data"));
+    assert!(prep.pending_state.is_some());
+    let prompt = prep.entry.run.task.as_deref().unwrap_or_default();
+    assert!(
+        prompt.contains("Ship release checklist"),
+        "{key} prompt missing seeded digest task: {prompt}"
+    );
+    assert!(
+        prompt.contains("Confirm rollout window"),
+        "{key} prompt missing seeded open loop: {prompt}"
+    );
+    assert!(
+        prompt.contains(&format!("page={expected_page}")),
+        "{key} prompt missing page={expected_page}: {prompt}"
+    );
+
+    drop(registry);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn alongside_templates_write_sidecar_inject_data_and_rollback_cleanly() {
+    verify_alongside_template_runtime(
+        "evening-chief",
+        &[InputSource::Digest, InputSource::Loops, InputSource::Outbox],
+        "evening",
+    );
+    verify_alongside_template_runtime(
+        "open-loops",
+        &[InputSource::Loops, InputSource::Digest],
+        "loops",
+    );
+
+    // Rollback on a fresh home removes the newly created sidecar file cleanly.
+    let home = scratch_dir("alongside-rollback-fresh");
+    let team_home = Team::open(&home).home();
+    fs::create_dir_all(&team_home).unwrap();
+    let canon_home = fs::canonicalize(&team_home).unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+    let checked = check_bundle(
+        &catalog::get("evening-chief").unwrap(),
+        ReachCeiling::home(),
+        true,
+    )
+    .unwrap();
+    let chosen: BTreeSet<String> = ["bot", "routine:0"].into_iter().map(String::from).collect();
+    let known = BTreeSet::from([canon_home.to_string_lossy().into_owned()]);
+    let err = exercise_mid_apply_rollback(
+        &mut sessions,
+        &canon_home,
+        &checked,
+        &chosen,
+        &known,
+        Vec::new(),
+    )
+    .unwrap_err();
+    assert!(err.contains("simulated late failure"), "unexpected: {err}");
+    assert!(Team::open(&home).list().unwrap().is_empty());
+    assert!(sessions.schedules.list().unwrap().is_empty());
+    assert!(AlongsideStore::load(&home).unwrap().list().is_empty());
+    assert!(
+        !sidecar_path(&home).exists(),
+        "rollback must remove newly created schedule/alongside.json"
+    );
+
+    // Rollback preserves any pre-existing alongside sidecar entries.
+    let staged = stage_card(
+        &mut sessions,
+        Some("open-loops".to_string()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    apply_card(
+        &mut sessions,
+        &staged.item_id,
+        Some(&["bot".into(), "routine:0".into()]),
+    )
+    .unwrap();
+    let prior_ids: Vec<String> = AlongsideStore::load(&home)
+        .unwrap()
+        .list()
+        .iter()
+        .map(|c| c.entry_id.clone())
+        .collect();
+    assert_eq!(prior_ids.len(), 1);
+    let err = exercise_mid_apply_rollback(
+        &mut sessions,
+        &canon_home,
+        &checked,
+        &chosen,
+        &known,
+        Vec::new(),
+    )
+    .unwrap_err();
+    assert!(err.contains("simulated late failure"), "unexpected: {err}");
+    let after_ids: Vec<String> = AlongsideStore::load(&home)
+        .unwrap()
+        .list()
+        .iter()
+        .map(|c| c.entry_id.clone())
+        .collect();
+    assert_eq!(
+        after_ids, prior_ids,
+        "rollback must preserve existing alongside sidecar entries"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn specialist_template_installs_into_project_place() {
+    let home = scratch_dir("specialist-project-home");
+    let proj = scratch_dir("specialist-project-dir");
+    fs::create_dir_all(Team::open(&home).home()).unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+
+    let staged = stage_card(
+        &mut sessions,
+        Some("system-architect".to_string()),
+        Some(proj.clone()),
+        None,
+        None,
+    )
+    .unwrap();
+    let applied = apply_card(&mut sessions, &staged.item_id, Some(&["bot".into()])).unwrap();
+    assert!(applied.installed);
+    let bot_id = applied.bot_id.expect("specialist bot_id must be present");
+
+    let team = Team::open(&home);
+    let canon_proj = fs::canonicalize(&proj).unwrap();
+    let expected_project = team.place(&canon_proj);
+    assert!(expected_project.is_some());
+    let bots = team.list().unwrap();
+    assert_eq!(bots.len(), 1);
+    assert_eq!(bots[0].id, bot_id);
+    assert_eq!(bots[0].project, expected_project);
+    assert!(sessions.schedules.list().unwrap().is_empty());
+    assert!(!sidecar_path(&home).exists());
+    assert!(snapshot_rel_paths(&proj).is_empty());
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&proj);
 }

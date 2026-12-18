@@ -13,7 +13,6 @@ reach = { private = false, web = "none", hands = false }
 label = "Daily failure investigation"
 when = "daily 08:30"
 mode = "alongside"
-inputs = ["schedule_failures"]
 page = "investigations"
 task = "Trace recent error logs and failing tests to concrete reproduction paths, suspect files and lines, and 1-2 likely root causes in an investigation report. Never apply unapproved patches."
 

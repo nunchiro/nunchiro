@@ -13,7 +13,6 @@ reach = { private = false, web = "none", hands = false }
 label = "Weekday PR readiness check"
 when = "weekdays 10:00"
 mode = "alongside"
-inputs = ["prs"]
 page = "prs"
 task = "Inspect open pull requests for failed checks, unresolved review comments, and merge conflicts. Produce a concrete what's-left-before-merge checklist card for each PR. Never merge, push, or resolve threads without owner approval."
 

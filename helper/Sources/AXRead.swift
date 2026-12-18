@@ -1781,7 +1781,9 @@ extension AXEngine {
         callerKey: String,
         windowQuery: String,
         includeTree: Bool,
-        readText: Bool = false
+        readText: Bool = false,
+        batchSource: String? = nil,
+        batchIndex: UInt32? = nil
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -1804,12 +1806,24 @@ extension AXEngine {
             }
         }
 
-        guard let query = readText ? windowQuery : Self.labelsOnlyWindowQuery(windowQuery) else {
+        guard var query = readText ? windowQuery : Self.labelsOnlyWindowQuery(windowQuery) else {
             return [
                 "handoff": true,
                 "reason": "window_not_found",
                 "detail": "this lease is labels only, so name the window by its number from `windows`",
             ]
+        }
+        var container: AXUIElement?
+        if let source = batchSource {
+            guard let snap = snapshotCache.lookup(id: source, callerKey: callerKey),
+                  snap.pid == proc.pid, snap.startStamp == proc.startStamp,
+                  let index = batchIndex, let item = snap.elements[index],
+                  let parent = axAttribute(item.element, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID(),
+                  let n = axWindows(of: appEl, expectedPid: proc.pid).firstIndex(where: { CFEqual($0, snap.windowElement) }),
+                  !batchDialog(snap) else { return ["handoff": true, "reason": "ref_stale"] }
+            query = String(n)
+            container = unsafeBitCast(parent, to: AXUIElement.self)
         }
         guard let (windowEl, windowTitle, windowIndex) = findWindow(
             appElement: appEl,
@@ -1839,7 +1853,14 @@ extension AXEngine {
             ]
         }
 
-        let rootNode = RealAXNode(element: windowEl, timeoutSeconds: axTimeoutSeconds)
+        if let source = batchSource {
+            guard let snap = snapshotCache.lookup(id: source, callerKey: callerKey),
+                  CFEqual(windowEl, snap.windowElement), windowTitle == snap.windowTitle,
+                  let container, elementBelongsToPid(container, proc.pid),
+                  CFEqual(container, windowEl) || axAttribute(container, kAXWindowAttribute).map({ CFEqual($0, windowEl) }) == true
+            else { return ["handoff": true, "reason": "ref_stale"] }
+        }
+        let rootNode = RealAXNode(element: container ?? windowEl, timeoutSeconds: axTimeoutSeconds)
         let walked = walkSnapshotNodes(
             root: rootNode,
             expectedPid: proc.pid,

@@ -441,7 +441,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
             ) : d.owner?.type === 'lease' ? (
               <LeaseCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
             ) : (
-              <HandoffCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
+              <HandoffCard core={core} key={d.id} d={d} onAnswer={onAnswer} t={t} />
             ),
           )}
           {setups.map((d) =>

@@ -22,7 +22,7 @@
 //!   when a required pixel witness is unavailable, returns structured Handoff
 //!   (`pixel_witness_unavailable`) and never silently substitutes an AX outline.
 mod facts;
-mod run;
+pub(super) mod run;
 
 use super::allowlist::{AllowlistStore, format_policy_refusal};
 use super::gate::Authority;
@@ -43,8 +43,12 @@ use std::path::Path;
 /// queued jobs all ask it, and it names every verb: a new one does not build until it is decided here.
 pub(crate) fn verb_act(verb: &HandVerb) -> Option<HandsVerbKind> {
     match verb {
-        HandVerb::Press { .. } => Some(HandsVerbKind::Press),
-        HandVerb::SetValue { .. } => Some(HandsVerbKind::SetValue),
+        HandVerb::Highlight {
+            cue: nunchiro_wire::HighlightCue::TypeHere,
+            ..
+        }
+        | HandVerb::SetValue { .. } => Some(HandsVerbKind::SetValue),
+        HandVerb::Highlight { .. } | HandVerb::Press { .. } => Some(HandsVerbKind::Press),
         HandVerb::Select { .. } => Some(HandsVerbKind::Select),
         HandVerb::Menu { .. } => Some(HandsVerbKind::Menu),
         HandVerb::Scroll { .. } => Some(HandsVerbKind::Scroll),
@@ -283,7 +287,8 @@ pub fn handle_verb(
                 outbox,
             )
         }
-        HandVerb::Press { .. }
+        HandVerb::Highlight { .. }
+        | HandVerb::Press { .. }
         | HandVerb::SetValue { .. }
         | HandVerb::Select { .. }
         | HandVerb::Scroll { .. } => {

@@ -2,6 +2,8 @@
 // shows (decisions/DecisionsWidget.tsx), and the plain lines of their refused answers (errors.tsx).
 declare module '../index' {
   interface AreaKeys {
+    'step.preview': true;
+    'step.err.guide': true;
     'step.title': true;
     'step.click': true;
     'step.press': true;
@@ -121,6 +123,8 @@ export const en = {
   'step.err.noText': 'This card’s No takes no words. Press its No, then tell the bot in its chat.',
   'step.err.stale': 'The page changed after the Yes, so nothing was pressed.',
   'step.err.handsAppNotAllowed': 'This Mac app is no longer allowed in Nunchiro Hands, so nothing was granted.',
+  'step.preview': 'Show on screen',
+  'step.err.guide': 'Hands can’t point to this control. Check that the window is visible and the card is still open.',
   'step.err.handsAppDenied': 'Nunchiro Hands refused this action right now; check that the kill-switch and lease are active.',
   'step.err.handsStopped': 'You stopped Nunchiro Hands, so nothing ran. Press Resume Hands in the Hands panel on this Mac to use it again.',
   'step.err.handsLeaseGone': 'This work had already ended, so nothing was stopped. Look at the list again.',

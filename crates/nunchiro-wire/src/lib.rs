@@ -41,8 +41,8 @@ pub use envelope::{
     decode_wire_response,
 };
 pub use hands::{
-    BotStart, HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb, HandsRefusalCode, HandsReply,
-    HandsReq, MacAppChange,
+    BatchStatus, BatchStep, BotStart, HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandVerb,
+    HandsRefusalCode, HandsReply, HandsReq, HighlightCue, MacAppChange,
 };
 pub use nunchiro_vocab::{
     self, AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice,

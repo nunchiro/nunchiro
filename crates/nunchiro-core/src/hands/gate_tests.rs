@@ -75,6 +75,29 @@ fn rows() -> Vec<Row> {
             Who::Lease,
         ),
         verb(HandVerb::Screenshot { window: window() }, false, Who::Lease),
+        verb(
+            HandVerb::Highlight {
+                index,
+                cue: nunchiro_wire::HighlightCue::Look,
+            },
+            true,
+            Who::Lease,
+        ),
+        verb(
+            HandVerb::Highlight {
+                index,
+                cue: nunchiro_wire::HighlightCue::Look,
+            },
+            false,
+            Who::Op,
+        ),
+        job("guide_preview", Who::Owner),
+        Row {
+            name: "press in a batch".into(),
+            op: "hands_verb",
+            args: json!({"verb":press(), "batch_until_ms": u64::MAX}),
+            who: Who::Op,
+        },
         verb(press(), true, Who::Lease),
         verb(press(), false, Who::Op),
         verb(HandVerb::SetValue { index, text }, false, Who::Op),
@@ -424,8 +447,12 @@ fn every_write_needs_the_helper_with_the_gate() {
     let home = Path::new("/nonexistent");
     for row in rows() {
         let class = class(home, row.op, &row.args).unwrap();
+        if row.args.get("batch_until_ms").is_some() {
+            assert_eq!(class.floor, GUIDE_PROTOCOL);
+        }
         let acts = matches!(row.who, Who::Op | Who::YesOp) && row.args["precheck"] != json!(true);
         let writes = acts
+            || row.op == "guide_preview"
             || crate::outbox::is_helper_op(row.op)
             || matches!(row.op, "vault_remove" | "vault_wipe");
         assert_eq!(!class.reads, writes, "{}", row.name);

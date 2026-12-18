@@ -1,4 +1,5 @@
 //! Helper verb dispatch, precheck/classify/execute pipeline, screenshot handling, and lease cleanup.
+mod safe;
 use super::facts::{
     control_facts, ingest_witness_png, is_valid_witness_hash, parse_precheck_witness,
     redact_json_reply, redact_snapshot_reply, update_live_cursor,
@@ -7,6 +8,7 @@ use super::{mint_target_permit, permit_for, verb_act};
 use crate::hands::autonomy::{self, Ruling};
 use crate::hands::broker::AppTicket;
 use crate::hands::gate::Authority;
+use crate::hands::guide;
 use crate::hands::lease::{LeaseView, OpEnd, OpHold};
 use crate::hands::wait::{How, Outcome};
 use crate::hands::{
@@ -29,18 +31,27 @@ const ACT_MIN: Duration = Duration::from_secs(5);
 
 /// One deadline for every wait of a request.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Deadline(Instant);
+pub(in crate::hands) struct Deadline(
+    pub(in crate::hands) Instant,
+    pub(in crate::hands) Option<u64>,
+);
 
 impl Deadline {
     pub(super) fn start() -> Self {
-        Self(Instant::now())
+        Self(Instant::now() + CALL_BUDGET, None)
     }
 
     /// What is left for the next helper wait.
-    pub(super) fn left(self) -> Duration {
-        CALL_BUDGET
-            .saturating_sub(self.0.elapsed())
-            .min(broker::BRIDGE_WAIT)
+    pub(in crate::hands) fn left(self) -> Duration {
+        let left = self
+            .0
+            .saturating_duration_since(Instant::now())
+            .min(broker::BRIDGE_WAIT);
+        self.1.map_or(left, |until| {
+            left.min(Duration::from_millis(
+                until.saturating_sub(crate::queue::now_ms()),
+            ))
+        })
     }
 }
 
@@ -50,6 +61,7 @@ struct HelperVerbOpts<'a> {
     /// Set on the one job that acts: it shows the badge, names its epoch and carries the hash of what was decided on.
     run: Option<RunOpts<'a>>,
     steering_epoch: u64,
+    container_index: Option<u32>,
     allow_picker: Option<bool>,
     read_text: Option<bool>,
     deadline: Deadline,
@@ -61,6 +73,7 @@ struct RunOpts<'a> {
     expected_witness_hash: Option<&'a str>,
     /// The owner said Yes to exactly this: that they left the app for the card a moment ago is no reason to wait.
     approved: bool,
+    guide_id: Option<u64>,
 }
 
 impl<'a> HelperVerbOpts<'a> {
@@ -70,6 +83,7 @@ impl<'a> HelperVerbOpts<'a> {
             precheck: false,
             run: None,
             steering_epoch: 0,
+            container_index: None,
             allow_picker: None,
             read_text: None,
             deadline,
@@ -101,11 +115,25 @@ fn run_helper_verb(
         "steering_epoch": opts.steering_epoch,
         "verb": verb_json,
     });
+    if let Some(until) = opts.deadline.1 {
+        if opts.deadline.left().is_zero() {
+            return (false, Err(broker::NOT_STARTED.into()));
+        }
+        payload["batch_until_ms"] = json!(until);
+        if let Some(i) = opts.container_index {
+            payload["container_index"] = json!(i);
+        }
+    }
     if opts.precheck {
         payload["precheck"] = json!(true);
     }
     if let Some(run) = &opts.run {
-        payload["badge"] = json!("run");
+        if let Some(token) = run.guide_id {
+            payload["guide_id"] = json!(token);
+        }
+        if !matches!(verb, HandVerb::Highlight { .. }) {
+            payload["badge"] = json!("run");
+        }
         payload["approved"] = json!(run.approved);
         if let Some(wh) = run.expected_witness_hash {
             payload["expected_witness_hash"] = json!(wh);
@@ -389,18 +417,18 @@ pub(super) fn handle_screenshot(
 }
 
 /// One acting verb on its way to the app: who asked, what, and the moment it was decided in.
-struct Act<'a> {
-    home: &'a Path,
-    caller: &'a HandsCaller,
-    session_id: &'a str,
-    bundle: String,
-    team: String,
-    snapshot_id: &'a str,
-    kind: HandsVerbKind,
-    verb: &'a HandVerb,
-    stamp: steer::Stamp,
-    ticket: AppTicket,
-    deadline: Deadline,
+pub(in crate::hands) struct Act<'a> {
+    pub(in crate::hands) home: &'a Path,
+    pub(in crate::hands) caller: &'a HandsCaller,
+    pub(in crate::hands) session_id: &'a str,
+    pub(in crate::hands) bundle: String,
+    pub(in crate::hands) team: String,
+    pub(in crate::hands) snapshot_id: &'a str,
+    pub(in crate::hands) kind: HandsVerbKind,
+    pub(in crate::hands) verb: &'a HandVerb,
+    pub(in crate::hands) stamp: steer::Stamp,
+    pub(in crate::hands) ticket: AppTicket,
+    pub(in crate::hands) deadline: Deadline,
 }
 
 /// What the read-only check found.
@@ -414,6 +442,7 @@ struct Decided {
     witness: step::LiveElementWitness,
     decision: StepDecision,
     ruling: Ruling,
+    safe: bool,
 }
 
 impl Act<'_> {
@@ -487,25 +516,32 @@ impl Act<'_> {
             _ => Vec::new(),
         };
         let facts = control_facts(self.kind, self.verb, &witness, &menu_refs);
+        let class = classify_hands_action(&facts);
         let state_hash = step::witness_state_hash_for_class(
             &self.bundle,
             &self.team,
             self.verb,
             &witness,
-            Some(classify_hands_action(&facts)),
+            Some(class),
         );
         let decision = decide_hands_step(&facts, &state_hash, approved);
         let ruling = match decision {
-            StepDecision::Step(_) => autonomy::rule(
-                self.home,
-                self.session_id,
-                &self.bundle,
-                (self.verb, &witness, &facts),
-                outbox,
-            ),
+            StepDecision::Step(_)
+                if self.deadline.1.is_none()
+                    && !matches!(self.verb, HandVerb::Highlight { .. }) =>
+            {
+                autonomy::rule(
+                    self.home,
+                    self.session_id,
+                    &self.bundle,
+                    (self.verb, &witness, &facts),
+                    outbox,
+                )
+            }
             _ => Ruling::default(),
         };
         Ok(Checked::Decided(Box::new(Decided {
+            safe: class.is_safe(),
             witness,
             decision,
             ruling,
@@ -519,12 +555,14 @@ impl Act<'_> {
         hold: OpHold,
         witness: Option<&step::LiveElementWitness>,
         approved: bool,
-    ) -> (OpEnd, Result<Value, String>) {
+        guide_id: Option<u64>,
+    ) -> (OpEnd, Result<Value, String>, lease::Settlement) {
         let leases = lease::for_home(self.home);
         let under = hold.under(approved);
         let (started, mut res) = match self.ready(&hold, witness) {
             Ok(permit) => {
-                if let Some(w) = witness
+                if !matches!(self.verb, HandVerb::Highlight { .. })
+                    && let Some(w) = witness
                     && let Some(ring) = &w.element_ring
                 {
                     update_live_cursor(
@@ -548,6 +586,7 @@ impl Act<'_> {
                             expected_witness_hash: witness
                                 .and_then(|w| w.helper_witness_hash.as_deref()),
                             approved,
+                            guide_id,
                         }),
                         ..self.opts(&under)
                     },
@@ -556,7 +595,7 @@ impl Act<'_> {
             Err(e) => (false, Err(e)),
         };
         let end = op_end(started, &res);
-        let ended = leases.settle_op(hold, end);
+        let settlement = leases.settle(hold, end);
         if let Ok(data) = &mut res {
             // Do NOT attach the stale pre-action `witness.element_ring` onto a post-action PNG.
             let now_ms = crate::queue::now_ms();
@@ -565,7 +604,7 @@ impl Act<'_> {
                 signin::hide(data);
             }
         }
-        if ended
+        if settlement != lease::Settlement::Active
             && lease::end_if_unused(self.home, &self.bundle)
             && let Ok(Value::Object(obj)) = &mut res
         {
@@ -574,7 +613,7 @@ impl Act<'_> {
         if let Ok(data) = &mut res {
             redact_json_reply(data);
         }
-        (end, res)
+        (end, res, settlement)
     }
 
     /// Runs the verb without a card, on one op of the lease.
@@ -586,7 +625,7 @@ impl Act<'_> {
     ) -> Result<HandsReply, String> {
         let mut hold = self.reserve()?;
         hold.revision = revision;
-        let (_, res) = self.run(hold, witness, false);
+        let (_, res, _) = self.run(hold, witness, false, None);
         autonomy::end_if_over(self.home, self.session_id, outbox);
         Ok(self.reply(res?))
     }
@@ -651,6 +690,14 @@ impl Act<'_> {
             &fallback,
         );
         let card_id = outbox.ask_hands_card(card)?;
+        guide::remember(
+            self.home,
+            &card_id,
+            self.session_id,
+            &self.bundle,
+            witness,
+            &self.stamp,
+        );
         let app = witness.app_name.as_deref().unwrap_or(&self.bundle);
         Ok((card_id, step::told_pay(app)))
     }
@@ -700,6 +747,14 @@ impl Act<'_> {
                 stamp: self.stamp.clone(),
             },
         )?;
+        guide::remember(
+            self.home,
+            &card_id,
+            self.session_id,
+            &self.bundle,
+            witness,
+            &self.stamp,
+        );
         Ok(self.reply(json!({
             "waiting": step::told_step(&summary, &self.bundle, &card_id),
             "card": card_id,
@@ -727,6 +782,9 @@ fn dispatch_agent_mutating_verb(
     act: Act<'_>,
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
+    if matches!(act.verb, HandVerb::Highlight { .. }) {
+        return safe::highlight(&act, outbox);
+    }
     let held = steer::check_act(act.home, act.session_id, &act.bundle, act.snapshot_id).err();
     // The owner's stop comes before anything that could arm the helper; a missing lease is told before an old snapshot.
     if let Some(held) = held.filter(|h| *h != steer::STALE) {
@@ -754,6 +812,7 @@ fn dispatch_agent_mutating_verb(
         witness,
         decision,
         ruling,
+        ..
     } = match act.check(None, &under, outbox)? {
         Checked::Off(data) => return Ok(act.reply(data)),
         Checked::Decided(decided) => *decided,
@@ -894,7 +953,7 @@ impl Act<'_> {
         };
         match decision {
             StepDecision::Press(_) => {
-                let (end, res) = self.run(hold, Some(&witness), true);
+                let (end, res, _) = self.run(hold, Some(&witness), true, None);
                 if remember && end == OpEnd::Ran {
                     self.remember(&witness, outbox);
                 }

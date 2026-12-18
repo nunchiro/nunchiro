@@ -54,15 +54,31 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         MainActor.assumeIsolated {
+            GuideOverlay.shared.onHide = { id in
+                DispatchQueue.global().async {
+                    do {
+                        try Self.verifySecureHomeDirectory(homePath)
+                        let client = CoreClient(socketPath: sockPath, token: try Self.readSecureToken(at: tokenPath))
+                        _ = try client.send(request: ["op": "hands_guide_hidden", "guide_id": id], timeoutSeconds: 1)
+                    } catch {
+                        // The core also expires a guide if the helper disconnects before this acknowledgement.
+                        Self.logError("could not acknowledge guide removal")
+                    }
+                }
+            }
             KillSwitch.shared.onPause = { callers in
                 BotCursorOverlay.shared.hide()
+                GuideOverlay.shared.hide()
                 Self.ownerStopExit(callers, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
             }
         }
 
         ActGate.shared.watchOwnerLeavingApps()
+        EscapeWatch.shared.onDismissPreview = { id in
+            DispatchQueue.main.async { GuideOverlay.shared.hide(through: id) }
+        }
         EscapeWatch.shared.onStop = { job in
-            DispatchQueue.main.async { BotCursorOverlay.shared.hide() }
+            DispatchQueue.main.async { BotCursorOverlay.shared.hide(); GuideOverlay.shared.hide() }
             Self.ownerStopExit([job.callerKey], homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
         }
 
@@ -76,6 +92,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             await MainActor.run {
                 LiveStream.shared.emergencyStopSync()
                 BotCursorOverlay.shared.hide()
+                GuideOverlay.shared.hide()
                 KillSwitch.shared.disarm()
                 WitnessCapture.shared.clearFilters()
             }
@@ -89,6 +106,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             LiveStream.shared.emergencyStopSync()
             BotCursorOverlay.shared.hide()
+            GuideOverlay.shared.hide()
             KillSwitch.shared.disarm()
             WitnessCapture.shared.clearFilters()
         }
@@ -166,6 +184,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 LiveStream.shared.emergencyStopSync()
                 BotCursorOverlay.shared.hide()
+                GuideOverlay.shared.hide()
                 KillSwitch.shared.disarm()
                 WitnessCapture.shared.clearFilters()
             }
@@ -175,6 +194,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 defer { group.leave() }
                 LiveStream.shared.emergencyStopSync()
                 BotCursorOverlay.shared.hide()
+                GuideOverlay.shared.hide()
                 KillSwitch.shared.disarm()
                 WitnessCapture.shared.clearFilters()
             }
@@ -218,6 +238,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 defer { group.leave() }
                 LiveStream.shared.emergencyStopSync()
                 BotCursorOverlay.shared.hide()
+                GuideOverlay.shared.hide()
                 KillSwitch.shared.disarm()
                 WitnessCapture.shared.clearFilters()
             }
@@ -479,6 +500,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                         await MainActor.run {
                             LiveStream.shared.emergencyStopSync()
                             BotCursorOverlay.shared.hide()
+                            GuideOverlay.shared.hide()
                             KillSwitch.shared.disarm()
                             WitnessCapture.shared.clearFilters()
                         }
@@ -488,6 +510,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                         await LiveStream.shared.stop(bundleId: bundleId)
                         await MainActor.run {
                             BotCursorOverlay.shared.hide()
+                            GuideOverlay.shared.hide()
                             WitnessCapture.shared.evictFilters(forBundleId: bundleId)
                         }
                     } else if op == "live_stream_stop" {
@@ -495,6 +518,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                         await LiveStream.shared.stop(bundleId: bundleId)
                         await MainActor.run {
                             BotCursorOverlay.shared.hide()
+                            GuideOverlay.shared.hide()
                         }
                     }
                 }
@@ -652,9 +676,12 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try await AppCatalog.icon(args: args)
             case "apps_running":
                 result = await ["apps": AppCatalog.running()]
+            case "guide_preview":
+                result = await ["ok": GuideOverlay.shared.preview(args)]
             case "hands_verb":
                 result = try await AXEngine.shared.execute(args: args)
             case "sign_in_place", "sign_in_drain", "sign_in_form":
+                if op == "sign_in_drain" { await GuideOverlay.shared.hide() }
                 result = try await AXEngine.shared.executeSignIn(op: op, args: args)
             case "fill_look", "fill_secret":
                 result = try await AXEngine.shared.executeFill(op: op, args: args)
@@ -674,6 +701,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 await LiveStream.shared.stop(bundleId: bundleId)
                 await MainActor.run {
                     BotCursorOverlay.shared.hide()
+                    GuideOverlay.shared.hide()
                 }
                 result = ["active": false]
             case "kill_switch_arm":
@@ -691,6 +719,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 await MainActor.run {
                     LiveStream.shared.emergencyStopSync()
                     BotCursorOverlay.shared.hide()
+                    GuideOverlay.shared.hide()
                     KillSwitch.shared.disarm()
                     WitnessCapture.shared.clearFilters()
                 }
@@ -700,6 +729,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                     await LiveStream.shared.stop(bundleId: bundleId)
                     await MainActor.run {
                         BotCursorOverlay.shared.hide()
+                        GuideOverlay.shared.hide()
                         WitnessCapture.shared.evictFilters(forBundleId: bundleId)
                     }
                 }
@@ -763,6 +793,7 @@ if CommandLine.arguments.contains("--self-test") {
             try MenuRow.runSelfTest()
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
+            try GuideOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(
                 elementFrame: CGRect(x: 50, y: 60, width: 100, height: 40),
                 windowFrame: CGRect(x: 10, y: 20, width: 200, height: 150)

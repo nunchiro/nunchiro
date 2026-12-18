@@ -53,3 +53,14 @@ The exit code says who acts next:
 
 Passwords, sign-in codes and payments are always the owner's. `🔒 Password for <app>` in the owner's message says that they
 saved one for that app. It holds no password and opens nothing for you, so ask with `fill`.
+
+## Short groups and on-screen guidance
+
+With Smooth or Trusted app, use `nunchiro hands batch Notes <snapshot> --file steps.json` or supply the JSON array
+on `--stdin`. Use indices from one snapshot. For example, `[{"verb":"press","index":2},{"verb":"select","index":4,"option":"List"}]`.
+Only `press`, `select` and `set_value` are eligible. The default limit is three. Use `--max-steps 5` for up to five.
+The batch has 20 seconds. Read the statuses in order. A stopped step ends the batch and later steps are `not_run`.
+Never repeat a `may_have_run` step. Take a fresh snapshot and check the result first. Ask separately for any action that needs a card.
+
+To point without acting, use `nunchiro hands highlight Notes <snapshot> <index> --cue look`.
+The only cues are `look`, `click_here` and `type_here`. Sensitive controls and windows are excluded.

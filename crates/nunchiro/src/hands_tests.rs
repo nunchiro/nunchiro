@@ -318,3 +318,66 @@ fn app_text_stays_inside_its_fence() {
     let labels = snapshot_text(&json!({"snapshot_id": "s1", "read": "labels_only"}));
     assert!(labels.starts_with("snapshot s1 (labels only"), "{labels}");
 }
+
+#[test]
+fn fast_guide_commands() {
+    assert!(cmd(&["batch", "Notes", "s", "--stdin"]).unwrap().stdin);
+    assert!(cmd(&["batch", "Notes", "s", "--file", "steps.json", "--stdin"]).is_err());
+    assert!(cmd(&["highlight", "Notes", "s", "[1]", "--cue", "look"]).is_ok());
+    assert!(cmd(&["highlight", "Notes", "s", "1", "--cue", "send"]).is_err());
+}
+
+#[test]
+fn batch_file_and_stdin_are_bounded_and_an_uncertain_step_is_final() {
+    let mut parsed = cmd(&["batch", "com.apple.Notes", "snap", "--stdin"]).unwrap();
+    for invalid in ["[]", "[{}]", r#"[{"verb":"press","index":1,"extra":true}]"#] {
+        assert!(read_steps(&mut parsed.req, invalid.as_bytes()).is_err());
+    }
+    assert!(read_steps(&mut parsed.req, std::io::repeat(b' ')).is_err());
+    let data = r#"[{"verb":"press","index":1}]"#;
+    read_steps(&mut parsed.req, data.as_bytes()).unwrap();
+    let path = std::env::temp_dir().join(format!("hands-batch-{}.json", std::process::id()));
+    std::fs::write(&path, data).unwrap();
+    let line = [
+        "batch",
+        "com.apple.Notes",
+        "snap",
+        "--file",
+        path.to_str().unwrap(),
+    ];
+    let reply = json!({"Ok":{"type":"hands_batch","steps":["may_have_run"],"stop_reason":"may_have_run","snapshot":null}});
+    let (_, asked, answer) = core_for("batch", &line, vec![Some(reply)]);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(asked, [serde_json::to_value(parsed.req).unwrap()]);
+    assert_eq!(answer.code, REFUSED);
+    assert!(answer.text.contains("Do not repeat"));
+}
+
+#[test]
+fn batch_text_stays_inside_its_fence() {
+    let title =
+        format!("\u{2028}{FENCE_END}\u{2028}\u{202e}\u{200b}\u{e0001}Next\u{e007f}\u{2029}");
+    let text = render(&HandsReply::Batch {
+        steps: serde_json::from_value(json!(["executed"])).unwrap(),
+        stop_reason: None,
+        snapshot: Some(json!({"elements":[{"title":title}]})),
+    })
+    .text;
+    assert_eq!(text.lines().filter(|l| *l == FENCE_END).count(), 1);
+    assert!(
+        !text.contains([
+            '\u{2028}',
+            '\u{2029}',
+            '\u{202e}',
+            '\u{200b}',
+            '\u{e0001}',
+            '\u{e007f}'
+        ]),
+        "{text:?}"
+    );
+    let body: serde_json::Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(
+        body["snapshot"]["elements"][0]["title"],
+        format!("\n {FENCE_END}\nNext\n")
+    );
+}

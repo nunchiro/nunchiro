@@ -325,6 +325,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [UNSAVED_HANDS_STOP, 'step.err.handsStopUnsaved'],
   [/^(?:hands_app_denied: )?hands_stopped: /, 'step.err.handsStopped'],
   [/^hands_app_denied: lease_not_found: /, 'step.err.handsLeaseGone'],
+  [/^guide_not_allowed(?:$|: )/, 'step.err.guide'],
   [/^hands_app_denied: /, 'step.err.handsAppDenied'],
   // sessions/hands.rs, server/hands.rs: a Yes of this Mac's window that could not run its action.
   [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],

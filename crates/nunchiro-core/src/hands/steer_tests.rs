@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const APP: &str = "com.apple.TextEdit";
-// These tests are about the queue and the epoch, so the jobs are the owner's own and the helper is a current one.
+// Queue and epoch tests use owner authority unless exercising a session's action.
 const OWNER: &crate::hands::gate::Authority = &crate::hands::gate::Authority::Owner;
 const ACT: u32 = crate::hands::gate::HANDS_ACT_PROTOCOL;
 
@@ -271,13 +271,19 @@ fn a_lost_reply_names_its_result_and_comes_later() {
     let home = Home::new("late");
     let b = broker::for_home(&home.0);
     attach(&b);
+    let leases = crate::hands::lease::for_home(&home.0);
+    leases.set_kill_switch_ready(true);
+    let now = crate::queue::now_ms();
+    leases.grant("a", APP, "APPLE", now).unwrap();
+    let hold = leases.reserve_op("a", APP, "APPLE", now).unwrap();
+    leases.start_op(&hold, now).unwrap();
     let press = HandVerb::Press { index: 1 };
     std::thread::scope(|s| {
         let gone = s.spawn(|| {
             b.run_verb(
                 &app(&b),
                 verb_args("a", 1, &press, false),
-                OWNER,
+                &hold.under(false),
                 Duration::from_millis(80),
             )
         });

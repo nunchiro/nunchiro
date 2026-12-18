@@ -357,6 +357,23 @@ impl OutboxBridge for RegistryOutbox<'_> {
         crate::sessions::hands::ask_card(&mut reg, &self.caller_key, ask)
     }
 
+    fn preview_open(&self, card_id: &str, session: &str, bundle: &str) -> bool {
+        use crate::queue::OwnerAsk;
+        self.sessions.lock().is_ok_and(|reg| {
+            reg.queue.owner_decision(card_id).is_some_and(|item| {
+                item.session_id == session
+                    && match item.owner {
+                        Some(OwnerAsk::Step { hands: Some(h), .. }) => {
+                            h.bundle_id == bundle
+                                && crate::hands::step::is_open(reg.home(), card_id)
+                        }
+                        Some(OwnerAsk::Handoff { hands: Some(h), .. }) => h.bundle_id == bundle,
+                        _ => false,
+                    }
+            })
+        })
+    }
+
     fn card_is_open(&self, card_id: &str) -> bool {
         self.sessions.lock().is_ok_and(|reg| {
             reg.queue.owner_decision(card_id).is_some_and(|i| {
@@ -515,6 +532,7 @@ pub(super) fn handle_connection(
         let needs_sig = matches!(
             req,
             HandsReq::HelperNext { .. }
+                | HandsReq::GuideHidden { .. }
                 | HandsReq::HelperDone { .. }
                 | HandsReq::LiveFramePush { .. }
                 | HandsReq::OwnerStop { .. }

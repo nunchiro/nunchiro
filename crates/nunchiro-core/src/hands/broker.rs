@@ -163,7 +163,7 @@ fn acts(op: &str, args: &Value) -> bool {
             .and_then(|v| nunchiro_wire::HandVerb::deserialize(v).ok())
             .is_none_or(|verb| super::verbs::verb_act(&verb).is_some())
     };
-    op == super::fill::FILL_OP || (op == "hands_verb" && verb_acts())
+    op == "guide_preview" || op == super::fill::FILL_OP || (op == "hands_verb" && verb_acts())
 }
 
 /// The session an acting job runs for and the steering epoch it was asked under.
@@ -208,6 +208,7 @@ impl Done {
 
 #[derive(Default)]
 struct State {
+    hide_guide: Option<u64>,
     next_id: u64,
     queue: VecDeque<QueuedJob>,
     taken: HashMap<u64, Instant>,
@@ -361,6 +362,9 @@ fn control_job(broker: &Broker, s: &mut State) -> Option<HandsJob> {
         s.polled = None;
         return Some(job("kill_switch_exit", serde_json::json!({})));
     }
+    if let Some(id) = s.hide_guide.take() {
+        return Some(job("guide_hide", serde_json::json!({"guide_id":id})));
+    }
     if let Some(disarm) = broker.owed_disarm(s) {
         return Some(disarm);
     }
@@ -394,6 +398,18 @@ impl Broker {
         helper_protocol: u32,
         dispatch: bool,
     ) -> Verdict {
+        if queued.job.args["guide_id"].as_u64().is_some_and(|id| {
+            !super::lease::for_home(&self.home)
+                .guide_active(id, super::authority::revision(&self.home))
+        }) {
+            return Verdict::End(super::guide::refused());
+        }
+        if queued.job.args["batch_until_ms"]
+            .as_u64()
+            .is_some_and(|end| crate::queue::now_ms() >= end)
+        {
+            return Verdict::End(NOT_STARTED.into());
+        }
         if queued.ticket.as_ref().is_some_and(|t| !t.holds(s)) {
             return Verdict::End(super::steer::SIGNED_IN.told());
         }
@@ -659,6 +675,12 @@ impl Broker {
             closed: closed.copied().unwrap_or(0),
             bundle_id,
         }
+    }
+
+    pub(super) fn hide_guide(&self, id: u64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.hide_guide = Some(id.max(s.hide_guide.unwrap_or(0)));
+        self.wake.notify_all();
     }
 
     /// Ends every ticket of an app, once its lock is written and before its drain. What still waits for the helper never
@@ -940,8 +962,7 @@ impl Broker {
         &self,
         s: &mut State,
         id: u64,
-        steered: Option<(String, u64)>,
-        precheck: bool,
+        late_caller: Option<String>,
     ) -> (bool, Result<Value, String>) {
         s.waiting.remove(&id);
         let still_queued = s.queue.iter().any(|q| q.job.id == id);
@@ -952,7 +973,7 @@ impl Broker {
         if still_queued {
             return (false, Err(NOT_STARTED.into()));
         }
-        let Some((caller, _)) = steered.filter(|_| !precheck) else {
+        let Some(caller) = late_caller else {
             return (true, Err(MAY_HAVE_RUN.into()));
         };
         s.late.insert(id, (Instant::now(), caller));
@@ -977,6 +998,8 @@ impl Broker {
         under: &Authority,
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
+        // A cold helper launch and queue contention consume the same batch budget.
+        let batch_deadline = args.get("batch_until_ms").map(|_| Instant::now() + wait);
         let Some(class) = gate::class(&self.home, op, &args) else {
             let why = format!("Nunchiro Hands has no job {op:?}");
             return (false, Err(HandsRefusalCode::UnsupportedOp.format(&why)));
@@ -1027,14 +1050,19 @@ impl Broker {
                 Err(HandsRefusalCode::EffectBlocked.format("Nunchiro Hands queue is busy")),
             );
         }
-        let steered = steered_by(op, &queued.job.args);
-        // A check reads only: its lost reply is no lost action.
-        let precheck = queued.job.args.get("precheck").and_then(Value::as_bool) == Some(true);
+        // An owner preview follows the session's steering epoch but is never its action.
+        let late_caller = steered_by(op, &queued.job.args)
+            .filter(|_| {
+                op != "guide_preview"
+                    && !matches!(under, Authority::Owner)
+                    && queued.job.args["precheck"] != true
+            })
+            .map(|(caller, _)| caller);
         s.waiting.insert(id);
         // A copy stays here: the same check is asked again when a read comes back.
         s.queue.push_back(queued.clone());
         self.wake.notify_all();
-        let deadline = now + wait;
+        let deadline = batch_deadline.unwrap_or(now + wait);
         loop {
             if let Some(done) = s.done.remove(&id) {
                 s.waiting.remove(&id);
@@ -1050,7 +1078,7 @@ impl Broker {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return self.finish_timed_out(&mut s, id, steered, precheck);
+                return self.finish_timed_out(&mut s, id, late_caller);
             }
             s = self
                 .wake

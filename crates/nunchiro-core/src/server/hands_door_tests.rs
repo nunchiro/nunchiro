@@ -50,12 +50,7 @@ impl Helper {
             std::thread::spawn(move || {
                 while !end.load(Ordering::SeqCst) {
                     let wait = Duration::from_millis(20);
-                    let Some(job) = b.next_with_protocol(
-                        None,
-                        vec![],
-                        Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
-                        wait,
-                    ) else {
+                    let Some(job) = b.next_with_protocol(None, vec![], Some(9), wait) else {
                         continue;
                     };
                     if job.op == "menu_status" {
@@ -77,6 +72,10 @@ impl Helper {
                                 "team_id": *team.lock().unwrap(),
                                 "electron": false, "browser": false,
                             })
+                        }
+                        "guide_preview" => {
+                            verbs.lock().unwrap().push(job.args);
+                            json!({"ok":true})
                         }
                         "hands_verb" => {
                             verbs.lock().unwrap().push(job.args);

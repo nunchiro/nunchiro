@@ -117,6 +117,24 @@ extension AXEngine {
         cursor = (CGPoint(x: frame.midX, y: frame.midY), windowID, label)
     }
 
+    /// An attached sheet can cover a sibling of the control. Inspect the window and app as well as its ancestors.
+    func batchDialog(_ stored: StoredSnapshot) -> Bool {
+        let app = AXUIElementCreateApplication(stored.pid)
+        setAXTimeout(app)
+        let windows = axWindows(of: app, expectedPid: stored.pid)
+        guard windows.contains(where: { CFEqual($0, stored.windowElement) }) else { return true }
+        for window in windows {
+            if axBool(window, kAXModalAttribute) == true
+                || ["AXDialog", "AXSystemDialog"].contains(axString(window, kAXSubroleAttribute) ?? "") { return true }
+            let (sheets, status) = axAttributeWithStatus(window, "AXSheets")
+            if status == .success {
+                guard let list = sheets as? [AXUIElement], list.isEmpty else { return true }
+            } else if status != .attributeUnsupported && status != .noValue { return true }
+        }
+        guard let children = axAttribute(stored.windowElement, kAXChildrenAttribute) as? [AXUIElement] else { return true }
+        return children.contains { axString($0, kAXRoleAttribute) == "AXSheet" }
+    }
+
     func checkElementPreconditions(
         stored: StoredSnapshot,
         item: IndexedElement,
@@ -181,6 +199,9 @@ extension AXEngine {
             window: stored.windowElement,
             expectedPid: stored.pid
         )
+        if currentJob?.batchUntil != nil && (sheet != nil || batchDialog(stored)) {
+            return .refusal(["handoff": true, "reason": "ref_stale"])
+        }
         let (cancelBtns, closeBtns) = collectCancelAndCloseButtons(
             sheet: sheet,
             window: stored.windowElement,
@@ -242,7 +263,8 @@ extension AXEngine {
         snapshotId: String?,
         index: UInt32,
         precheck: Bool,
-        expectedWitnessHash: String?
+        expectedWitnessHash: String?,
+        guide: String? = nil
     ) throws -> [String: Any] {
         if let handoff = preflightActiveDisplay() { return handoff }
         try requireAccessibilityTrust()
@@ -257,7 +279,7 @@ extension AXEngine {
         case .stale:
             return ["handoff": true, "reason": "ref_stale", "index": Int(index)]
         }
-        if !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
+        if guide == nil, !precheck, let yield = checkOwnerActivityYield(targetPid: proc.pid) { return yield }
         let appEl = AXUIElementCreateApplication(proc.pid)
         setAXTimeout(appEl)
         if let yield = ensureElectronManualAX(proc: proc, appElement: appEl, waitForTree: false) {
@@ -295,6 +317,19 @@ extension AXEngine {
                 liveWindowTitle: liveWindowTitle,
                 scopedCtx: scopedCtx
             )
+        }
+        if let guide {
+            guard let cue = GuideCue(rawValue: guide), let job = currentJob, job.canGuide,
+                  let id = job.guideID, expectedWitnessHash?.count == 64,
+                  let frame = axFrame(item.element),
+                  let (window, bounds) = resolveWindowID(pid: proc.pid, windowElement: stored.windowElement, windowTitle: liveWindowTitle),
+                  let ring = WitnessCapture.computeElementRing(elementFrame: frame, windowFrame: bounds)
+            else { return ["handoff": true, "reason": "guide_not_allowed"] }
+            let shown = DispatchQueue.main.sync {
+                GuideOverlay.shared.show(window: window, pid: proc.pid, bundle: proc.bundleId,
+                                         ring: ring.toDict(), cue: cue, job: job, id: id)
+            }
+            return shown ? ["ok": true] : ["handoff": true, "reason": "guide_not_allowed"]
         }
         let err: AXError
         switch try writeOnce(in: proc.pid, { AXUIElementPerformAction(item.element, kAXPressAction as CFString) }) {

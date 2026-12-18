@@ -163,6 +163,9 @@ pub struct LiveElementWitness {
     pub rest_payment: PaymentEvidence,
     /// A password field is in the window: what a button does there is not for a standing yes.
     pub secure_field: bool,
+    pub dialog: Option<bool>,
+    pub guide_window: Option<u32>,
+    pub guide_pid: Option<i32>,
     pub window_inputs: Vec<EditableFieldValue>,
     pub window_inputs_sha256: String,
     pub window_inputs_complete: Option<bool>,
@@ -230,6 +233,9 @@ impl Default for LiveElementWitness {
             rest_read: ScopeRead::Unread,
             rest_payment: PaymentEvidence::default(),
             secure_field: false,
+            dialog: None,
+            guide_window: None,
+            guide_pid: None,
             window_inputs: Vec::new(),
             window_inputs_sha256: String::new(),
             window_inputs_complete: None,
@@ -609,6 +615,12 @@ impl LiveElementWitness {
             window_edited: b("window_edited"),
             target_value_luhn: b("target_value_luhn"),
             in_web_content: b("in_web_content"),
+            secure_field: b("secure_field"),
+            dialog: data["dialog"].as_bool(),
+            guide_window: data["guide_window"]
+                .as_u64()
+                .and_then(|v| v.try_into().ok()),
+            guide_pid: data["guide_pid"].as_i64().and_then(|v| v.try_into().ok()),
             window_state_hash: s("window_state_hash"),
             fields: parse_display_fields(data),
             option_title: s("option_title"),

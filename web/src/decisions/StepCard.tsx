@@ -133,6 +133,53 @@ const HANDS_FIELD_LABELS: Record<string, Key> = {
   Value: 'step.field.value',
 };
 
+function Preview({ core, card, t }: { core: CoreClient; card: string; t: T }) {
+  const seq = useRef(0);
+  const showingUntil = useRef(0);
+  const [err, setErr] = useState('');
+  const dismiss = () => void sendHands(core, 'hands_step_preview', { card_id: card, show: false }).catch(() => {});
+  const hide = () => {
+    if (!showingUntil.current) return;
+    seq.current++;
+    showingUntil.current = 0;
+    dismiss();
+  };
+  const show = () => {
+    if (performance.now() < showingUntil.current) return;
+    const request = ++seq.current;
+    showingUntil.current = Infinity;
+    setErr('');
+    void sendHands(core, 'hands_step_preview', { card_id: card, show: true }).then(
+      () => {
+        if (seq.current === request) showingUntil.current = performance.now() + 5000;
+        // Leave may have reached the core before it finished arming. Never hide a later hover.
+        else if (seq.current === request + 1 && !showingUntil.current) dismiss();
+      },
+      (e) => {
+        if (seq.current !== request) return;
+        showingUntil.current = 0;
+        setErr(rawError(e));
+      },
+    );
+  };
+  useEffect(() => {
+    window.addEventListener('blur', hide);
+    return () => {
+      window.removeEventListener('blur', hide);
+      hide();
+    };
+  }, [core, card]);
+  return (
+    <>
+      <button type="button" className="b sc-preview" data-act="preview" onPointerEnter={show} onFocus={show} onClick={show}
+        onPointerLeave={hide} onPointerCancel={hide} onBlur={hide}>
+        {t('step.preview')}
+      </button>
+      <ErrorLine t={t} error={err} className="dc-hint err" />
+    </>
+  );
+}
+
 export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   const hands = d.owner?.type === 'step' ? d.owner.hands : undefined;
@@ -205,6 +252,7 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
       )}
       <ErrorLine t={t} error={refused || err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
+        {hands && !off && <Preview core={core} card={d.id} t={t} />}
         <HoldButton label={t('step.hold')} holding={t('step.holding')} disabled={off || !shown} onDone={yes} />
         <button type="button" className="b" data-act="no" disabled={off} onClick={() => void send({ type: 'deny' }, false)}>
           {t('step.no')}
@@ -244,7 +292,7 @@ export function LeaseCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer;
   );
 }
 
-export function HandoffCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
+export function HandoffCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   if (d.owner?.type !== 'handoff') return null;
   const { host, label, link, hands } = d.owner;
@@ -267,6 +315,7 @@ export function HandoffCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswe
       <p className="mc-quiet">{t('handoff.noYes')}</p>
       <ErrorLine t={t} error={err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
+        {hands && !busy && <Preview core={core} card={d.id} t={t} />}
         <button type="button" className="b" data-act="close" disabled={busy} onClick={() => void send({ type: 'deny' }, false)}>
           {t('handoff.close')}
         </button>

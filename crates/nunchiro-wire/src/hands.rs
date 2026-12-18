@@ -29,6 +29,6 @@ pub use mac_apps::{BotStart, MacAppChange};
 pub use refusal::HandsRefusalCode;
 pub use reply::HandsReply;
 pub use req::{HANDS_ALL_OPS, HandsReq};
-pub use verb::HandVerb;
+pub use verb::{BatchStatus, BatchStep, HandVerb, HighlightCue};
 
 use codec::{reject_extra, take_opt_string, take_opt_typed, take_typed};

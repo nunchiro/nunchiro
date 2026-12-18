@@ -138,6 +138,14 @@ impl OpHold {
     }
 }
 
+/// Distinguish spending the last op from losing the lease during the call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settlement {
+    Active,
+    Spent,
+    Gone,
+}
+
 /// How a held op ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpEnd {
@@ -164,13 +172,15 @@ impl OpEnd {
     }
 
     pub(super) fn of_data(data: &Value) -> Self {
+        if data["may_have_run"] == true || data["reason"] == "may_have_run" {
+            return Self::MayHaveRun;
+        }
         if data.get("handoff").and_then(Value::as_bool) != Some(true) {
             return Self::Ran;
         }
-        let unsure = match data.get("ax_error") {
-            Some(code) => !code.as_i64().is_some_and(|c| AX_NOTHING_RAN.contains(&c)),
-            None => data.get("reason").and_then(Value::as_str) == Some("may_have_run"),
-        };
+        let unsure = data
+            .get("ax_error")
+            .is_some_and(|code| !code.as_i64().is_some_and(|c| AX_NOTHING_RAN.contains(&c)));
         if unsure {
             Self::MayHaveRun
         } else {
@@ -263,6 +273,8 @@ impl LeaseRecord {
 
 #[derive(Default)]
 struct LeaseState {
+    guide: Option<(u64, Option<String>, u64)>,
+    guide_seq: u64,
     next_generation: u64,
     last_wall_ms: u64,
     /// Readiness seam for the helper-owned Carbon `⌃⌥⌘.` global kill-switch ("No kill-switch, no
@@ -443,6 +455,37 @@ impl LeaseState {
 }
 
 impl LeaseManager {
+    pub(super) fn start_guide(&self, card: Option<&str>, revision: u64) -> (u64, Option<u64>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.guide_seq = (s.guide_seq + 1).max(crate::queue::now_ms());
+        let seq = s.guide_seq;
+        let old = s.guide.replace((seq, card.map(str::to_owned), revision));
+        (seq, old.map(|g| g.0))
+    }
+    pub(super) fn guide_for(&self, card: &str) -> Option<u64> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .guide
+            .as_ref()
+            .filter(|(_, id, _)| id.as_deref() == Some(card))
+            .map(|(n, _, _)| *n)
+    }
+    pub(super) fn guide_active(&self, id: u64, revision: u64) -> bool {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.kill_switch_ready
+            && s.guide
+                .as_ref()
+                .is_some_and(|(n, _, r)| *n == id && *r == revision)
+    }
+    pub(super) fn end_guide(&self, id: u64) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .guide
+            .take_if(|(n, _, _)| *n == id)
+            .is_some()
+    }
     /// Returns the current monotonic kill-switch arm epoch.
     pub fn arm_epoch(&self) -> u64 {
         self.state
@@ -459,6 +502,7 @@ impl LeaseManager {
     /// Read and clear readiness under the same lock so a concurrent arm cannot slip between them.
     fn disarm_and_take_readiness(&self) -> (u64, bool) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.guide = None;
         let was_ready = std::mem::take(&mut s.kill_switch_ready);
         s.arm_epoch = s.arm_epoch.saturating_add(1);
         (s.arm_epoch, was_ready)
@@ -834,14 +878,18 @@ impl LeaseManager {
     /// Ends a hold. Only an op that never reached the app goes back to the lease. Returns `true` when that ended the
     /// lease, or when the lease was already gone.
     pub fn settle_op(&self, hold: OpHold, end: OpEnd) -> bool {
+        self.settle(hold, end) != Settlement::Active
+    }
+
+    pub(super) fn settle(&self, hold: OpHold, end: OpEnd) -> Settlement {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(idx) = s.holds.iter().position(|h| h.id == hold.id) else {
-            return true; // revoked meanwhile: whoever revoked it also cleaned up after the lease
+            return Settlement::Gone;
         };
         let hold = s.holds.remove(idx);
         let lease_id = hold.lease_id;
         let Some(idx) = s.leases.iter().position(|l| l.lease_id == lease_id) else {
-            return true;
+            return Settlement::Gone;
         };
         if end == OpEnd::NotStarted {
             let lease = &mut s.leases[idx];
@@ -852,8 +900,10 @@ impl LeaseManager {
         if ended {
             s.leases.remove(idx);
             s.note_spent(&hold.session_id);
+            Settlement::Spent
+        } else {
+            Settlement::Active
         }
-        ended
     }
 
     /// The session other than `session_id` that has this app now, for the owner's eyes only.
@@ -1238,10 +1288,19 @@ pub fn end_if_unused(home: &Path, bundle_id: &str) -> bool {
 /// witness frames and live pane state go too, unless an open card still shows them.
 pub fn disarm_if_idle(home: &Path) {
     let leases = for_home(home);
-    if leases.op_running() || !leases.list(None, crate::queue::now_ms()).is_empty() {
-        return;
+    {
+        let mut state = leases.state.lock().unwrap_or_else(|e| e.into_inner());
+        // A running operation may outlive its lease. Leave its clock and hold to the operation.
+        if state.guide.is_some() || state.holds.iter().any(|h| h.running) {
+            return;
+        }
+        purge_stale(&mut state, Instant::now(), crate::queue::now_ms());
+        if !state.leases.is_empty() {
+            return;
+        }
+        state.kill_switch_ready = false;
+        state.arm_epoch = state.arm_epoch.saturating_add(1);
     }
-    leases.disarm_kill_switch();
     // Helper's `kill_switch_disarm` handler also stops any active LiveStream & hides BotCursorOverlay.
     super::broker::for_home(home).request_disarm();
     if leases.op_held() {

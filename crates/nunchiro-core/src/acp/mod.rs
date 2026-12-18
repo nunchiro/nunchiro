@@ -541,7 +541,7 @@ struct Ask {
     options: Option<Vec<Value>>,
     /// Ticket 1149: the `terminal/create` this asks about (an outward command), run only on the owner's allow.
     terminal: Option<Value>,
-    /// OD28-01i: the agent asks to change its own mode (a tool call of kind `switch_mode`, as to leave a plan).
+    /// The agent asks to change its own mode (a tool call of kind `switch_mode`, as to leave a plan).
     switch_mode: bool,
 }
 /// What the agent reads when the owner did not allow its outward command.
@@ -563,7 +563,7 @@ pub(crate) struct Acp {
     models: Option<ModelOption>,
     /// Ticket 994: its thinking level option (`thought_level`), likewise.
     efforts: Option<ModelOption>,
-    /// OD28-01i: the model and level it last reported in effect (the mode: `modes`): what `release` goes by.
+    /// The model and level it last reported in effect (the mode: `modes`): what `release` goes by.
     in_effect: InEffect,
     /// Live ACP session modes (`availableModes` / `configOptions` category `mode`) and switch state.
     modes: modes::ModeTracker,
@@ -580,7 +580,7 @@ pub(crate) struct Acp {
     want: Option<(Option<String>, Option<String>)>,
     /// True when the active `want`/`setting` came from an owner `switch()` (vs a seat's start-time `want()`).
     owner_switch: bool,
-    /// OD28-01i: the loosest permission mode the owner allows here (`mode_unmet`): their permission for this agent at
+    /// The loosest permission mode the owner allows here (`mode_unmet`): their permission for this agent at
     /// its start, then each mode they pick. `None`: the agent's own.
     allowed: Option<crate::api::CanonicalMode>,
     /// The owner allowed the agent's ask to change its mode; the mode it reports next is theirs (`judge`).
@@ -880,7 +880,7 @@ impl Acp {
                     self.modes.apply_ready(&modes, cfg, ceiling, allow_full);
                     self.config(meta, cfg, ceiling, allow_full);
                     self.flush(); // what `session/load` replayed
-                    // OD28-01i: the owner's permission mode goes in before any model or level.
+                    // The owner's permission mode goes in before any model or level.
                     self.require_startup_mode(meta, ceiling);
                     self.apply_want();
                 }
@@ -897,6 +897,16 @@ impl Acp {
                     queue.activity(&id, queue::now_ms())?;
                     self.update(meta, &update, ceiling, allow_full);
                 }
+                Event::LateReply { config, mode_id } => {
+                    queue.activity(&id, queue::now_ms())?;
+                    self.apply_late_reply(
+                        meta,
+                        config.as_ref(),
+                        mode_id.as_deref(),
+                        ceiling,
+                        allow_full,
+                    );
+                }
                 Event::ConfigSet(answer) => {
                     self.handle_config_set(meta, answer, ceiling, allow_full);
                 }
@@ -905,31 +915,7 @@ impl Acp {
                     self.apply_want();
                 }
                 Event::TurnEnd { prompt, end } => {
-                    self.flush();
-                    self.prompting = false;
-                    if self.prompt_id == prompt {
-                        self.prompt_id = 0;
-                    }
-                    if self.steer.as_ref().is_some_and(|s| s.prompt == prompt) {
-                        self.steer = None;
-                    }
-                    let state = match &end {
-                        Ok((reason, _)) if reason == "cancelled" => "interrupted",
-                        Ok(_) => "completed",
-                        Err(_) => "interrupted",
-                    };
-                    if let Ok((_, usage)) = &end {
-                        self.record_usage(meta, usage.clone());
-                    }
-                    self.push(json!({"kind":"turn","turn_id":null,"state":state}));
-                    if let Err(error) = end {
-                        self.push(json!({"kind":"message","role":"assistant","notice":true,"text":format!("Agent error: {error}")}));
-                    }
-                    // Done only when nothing the turn asked is still open (not from `end_turn` alone).
-                    self.ended = !self.asks.is_empty();
-                    if !self.ended {
-                        queue.acp_turn(&id, false)?;
-                    }
+                    self.handle_turn_end(meta, queue, &id, prompt, end)?;
                 }
                 // Closed before the handshake finished: the agent does not speak ACP (or exited at once).
                 Event::Closed if self.session.is_none() => {
@@ -945,6 +931,41 @@ impl Acp {
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
+    }
+    fn handle_turn_end(
+        &mut self,
+        meta: &Session,
+        queue: &mut Queue,
+        id: &str,
+        prompt: u64,
+        end: Result<(String, Option<crate::usage::PromptUsage>), String>,
+    ) -> Result<(), String> {
+        self.flush();
+        self.prompting = false;
+        if self.prompt_id == prompt {
+            self.prompt_id = 0;
+        }
+        if self.steer.as_ref().is_some_and(|s| s.prompt == prompt) {
+            self.steer = None;
+        }
+        let state = match &end {
+            Ok((reason, _)) if reason == "cancelled" => "interrupted",
+            Ok(_) => "completed",
+            Err(_) => "interrupted",
+        };
+        if let Ok((_, usage)) = &end {
+            self.record_usage(meta, usage.clone());
+        }
+        self.push(json!({"kind":"turn","turn_id":null,"state":state}));
+        if let Err(error) = end {
+            self.push(json!({"kind":"message","role":"assistant","notice":true,"text":format!("Agent error: {error}")}));
+        }
+        // Done only when nothing the turn asked is still open (not from `end_turn` alone).
+        self.ended = !self.asks.is_empty();
+        if !self.ended {
+            queue.acp_turn(id, false)?;
+        }
+        Ok(())
     }
     fn record_usage(&mut self, meta: &Session, usage: Option<crate::usage::PromptUsage>) {
         let session = meta
@@ -994,7 +1015,7 @@ impl Acp {
             let _ = self.refuse(&ask);
             return;
         }
-        // OD28-01i: the agent asks to change its own mode (the tool call's kind, given here or in an earlier update).
+        // The agent asks to change its own mode (the tool call's kind, given here or in an earlier update).
         let call = &params["toolCall"];
         let kind = call["kind"].as_str().or_else(|| self.kind_of(call));
         let switch_mode = method == "session/request_permission" && kind == Some("switch_mode");
@@ -1186,7 +1207,9 @@ impl Acp {
                 crate::session_context::observe_acp_usage(&meta.id, u);
             }
             _ => {
-                self.modes.apply_update(u, ceiling, allow_full);
+                if self.modes.apply_update(u, ceiling, allow_full) {
+                    self.take_allowed_switch();
+                }
             }
         }
     }
@@ -1230,7 +1253,30 @@ impl Acp {
         self.show_in_effect(meta);
         if options.is_array() {
             (self.models, self.efforts) = remember_options(&self.home, &self.agent, options);
-            self.modes.apply_config(options, ceiling, allow_full);
+            if self.modes.apply_config(options, ceiling, allow_full) {
+                self.take_allowed_switch();
+            }
+        }
+    }
+
+    /// Applies both parts of a late config/mode reply atomically in one event step.
+    pub(super) fn apply_late_reply(
+        &mut self,
+        meta: &mut Session,
+        config: Option<&Value>,
+        mode_id: Option<&str>,
+        ceiling: crate::api::PermissionChoice,
+        allow_full: bool,
+    ) {
+        if let Some(options) = config {
+            self.config(meta, options, ceiling, allow_full);
+            self.config_reported();
+        }
+        if let Some(mode_id) = mode_id {
+            let u = json!({"sessionUpdate": "current_mode_update", "currentModeId": mode_id});
+            if self.modes.apply_update(&u, ceiling, allow_full) {
+                self.take_allowed_switch();
+            }
         }
     }
 

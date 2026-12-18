@@ -13,7 +13,7 @@ pub(super) struct Setting {
     pub(super) acked: bool,
 }
 
-/// OD28-01i: a hand-off's row that waits in this seat's queue, and the model and level it must go in on (`None`: any).
+/// A hand-off's row that waits in this seat's queue, and the model and level it must go in on (`None`: any).
 pub(super) struct Handoff {
     pub(super) row: String,
     model: Option<String>,
@@ -42,7 +42,7 @@ impl Acp {
         Ok(())
     }
 
-    /// OD28-01i: no model or level is taken while the seat's permission mode is not in effect, so neither waits for
+    /// No model or level is taken while the seat's permission mode is not in effect, so neither waits for
     /// the other.
     fn mode_first(&self) -> Result<(), String> {
         match &self.mode_blocked {
@@ -69,7 +69,7 @@ impl Acp {
         std::mem::take(&mut self.switch_dirty)
     }
 
-    /// OD28-01i: the one check before anything goes into the seat, for a waiting row (`ready`) and for the prompt itself:
+    /// The one check before anything goes into the seat, for a waiting row (`ready`) and for the prompt itself:
     /// nothing is being changed, and each value the seat requires (the owner's permission mode, a hand-off's model and
     /// level) is the one the agent last reported in effect.
     pub(super) fn release(&self) -> Result<(), String> {
@@ -95,17 +95,17 @@ impl Acp {
             .find(|(effort, value)| !self.in_effect.is(*effort, value))
     }
 
-    /// OD28-01i: the hand-off queued as `row` goes in only on this model and level.
+    /// The hand-off queued as `row` goes in only on this model and level.
     pub fn hold_handoff(&mut self, row: String, model: Option<String>, effort: Option<String>) {
         self.handoffs.push(Handoff { row, model, effort });
     }
 
-    /// OD28-01i: the hand-off rows that will not go in (`Sessions::refresh` shows them stopped).
+    /// The hand-off rows that will not go in (`Sessions::refresh` shows them stopped).
     pub fn take_stopped(&mut self) -> Vec<String> {
         std::mem::take(&mut self.stopped)
     }
 
-    /// OD28-01i: the model and level this agent runs on once what is being set is set, and whether anything is.
+    /// The model and level this agent runs on once what is being set is set, and whether anything is.
     pub fn heading(&self) -> ((Option<&str>, Option<&str>), bool) {
         let part = |effort: bool| {
             let want =
@@ -125,7 +125,7 @@ impl Acp {
         ((part(false), part(true)), switching)
     }
 
-    /// OD28-01i: after each pass, with nothing left to wait for, what the seat requires and the agent does not report
+    /// After each pass, with nothing left to wait for, what the seat requires and the agent does not report
     /// in effect will not come by itself: the chat says so, and the hand-offs waiting on it are stopped. The one place
     /// a seat is blocked on its mode, and where it is let go again.
     pub(super) fn judge(&mut self) {
@@ -193,11 +193,12 @@ impl Acp {
         self.mode_blocked = Some(why);
     }
 
-    /// OD28-01i: the owner allowed the agent's own ask to change its mode (`answer`), so the mode it reports after
-    /// that, within the seat's ceiling, is the owner's choice: the seat allows it from now.
-    fn take_allowed_switch(&mut self) {
+    /// The owner allowed the agent's own ask to change its mode (`answer`), so the first looser mode it reports
+    /// after that, within the seat's ceiling, becomes the seat's allowed mode and consumes the single approval.
+    pub(super) fn take_allowed_switch(&mut self) {
         let (ceiling, allow_full) = self.last_ceiling;
         if self.switch_allowed
+            && !self.modes.in_flight()
             && self.mode_unmet()
             && let Some(now) = self.modes.now_within(ceiling, allow_full)
         {
@@ -229,10 +230,18 @@ impl Acp {
         allow_full: bool,
     ) {
         let Some(set) = self.setting.take() else {
-            // OD28-01i: the set ended at its 15 s with this answer still unread: what it says the agent runs on (its
+            // The set ended at its 15 s with this answer still unread: what it says the agent runs on (its
             // mode too) counts all the same.
             if let Ok(result) = &answer {
-                self.config(meta, &result["configOptions"], ceiling, allow_full);
+                let has_cfg = result["configOptions"].is_array();
+                let mode = super::modes::unforwarded_mode_reply(result, has_cfg);
+                self.apply_late_reply(
+                    meta,
+                    has_cfg.then_some(&result["configOptions"]),
+                    mode.as_deref(),
+                    ceiling,
+                    allow_full,
+                );
             }
             return;
         };
@@ -241,7 +250,12 @@ impl Acp {
                 if !self.in_effect.is(set.effort, &set.value) {
                     *self.in_effect.part(set.effort) = None;
                 }
+                let has_cfg = result["configOptions"].is_array();
+                let mode = super::modes::unforwarded_mode_reply(&result, has_cfg);
                 self.config(meta, &result["configOptions"], ceiling, allow_full);
+                if let Some(mode_id) = mode {
+                    self.apply_late_reply(meta, None, Some(&mode_id), ceiling, allow_full);
+                }
                 if self.in_effect.part(set.effort).is_none() {
                     self.setting = Some(Setting { acked: true, ..set });
                     return;
@@ -374,7 +388,7 @@ impl Acp {
     /// answer to the one before. A part the agent does not list, or cannot take now, is said in the chat and left as
     /// the agent has it.
     pub(super) fn apply_want(&mut self) {
-        // OD28-01i: the permission mode first; nothing is set on a seat whose mode is not in effect.
+        // The permission mode first; nothing is set on a seat whose mode is not in effect.
         if self.modes.in_flight() || self.mode_unmet() {
             return;
         }

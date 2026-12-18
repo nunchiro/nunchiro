@@ -398,10 +398,32 @@ def on_prompt(message):
         update(session, {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
         end_turn()
     elif text.startswith("leave-plan:"):
-        # Asks to leave its mode (ACP `switch_mode`); on the owner's allow it goes to the named mode and says so.
+        # Asks to leave its mode (ACP `switch_mode`); on the owner's allow it goes to the named mode(s) and says so.
         def answered(m):
             if m.get("result", {}).get("outcome", {}).get("optionId") == "once":
-                go_to_mode(session, text[11:])
+                modes = [x for x in text[11:].split(",") if x]
+                if len(modes) > 1 and SESSION_MODES is not None:
+                    lines = []
+                    for mode_id in modes:
+                        set_option("mode", mode_id)
+                        SESSION_MODES["currentModeId"] = mode_id
+                        lines.append(json.dumps({
+                            "jsonrpc": "2.0", "method": "session/update",
+                            "params": {"sessionId": session,
+                                       "update": {"sessionUpdate": "current_mode_update",
+                                                  "currentModeId": mode_id}},
+                        }))
+                    if prompt["id"] is not None:
+                        lines.append(json.dumps({
+                            "jsonrpc": "2.0", "id": prompt["id"],
+                            "result": {"stopReason": "end_turn"},
+                        }))
+                        prompt["id"] = None
+                        prompt["mode"] = None
+                    raw("\n".join(lines) + "\n")
+                    open(LOG + ".burst", "w").close()
+                    return
+                go_to_mode(session, modes[0])
             end_turn()
         request("session/request_permission",
                 {"sessionId": session, "options": ALL_OPTIONS,
@@ -523,14 +545,34 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "\x1b[31m" + "E" * 50000 + "\nsecond-line"}})
     elif method == "session/set_mode" and "mode-set-hang" in MODES:
         continue
-    elif method == "session/set_mode" and "mode-set-late-reply" in MODES:
+    elif method == "session/set_mode" and ("mode-set-late-reply" in MODES or "mode-set-late-burst" in MODES):
         if not os.path.exists(LOG + ".mode-sent"):
             open(LOG + ".mode-sent", "w").close()
             mode_id = message["params"]["modeId"]
-            def reply_late(req_id=rid, target=mode_id):
+            sid = message["params"]["sessionId"]
+            burst = "mode-set-late-burst" in MODES
+            def reply_late(req_id=rid, target=mode_id, session=sid, with_burst=burst):
                 while not os.path.exists(LOG + ".answer"):
                     time.sleep(0.01)
-                send({"jsonrpc": "2.0", "id": req_id, "result": {"currentModeId": target}})
+                if with_burst:
+                    set_option("model", "smart")
+                    lines = [
+                        json.dumps({
+                            "jsonrpc": "2.0", "method": "session/update",
+                            "params": {"sessionId": session,
+                                       "update": {"sessionUpdate": "agent_thought_chunk",
+                                                  "content": {"type": "text", "text": "."}}},
+                        })
+                        for _ in range(255)
+                    ]
+                    lines.append(json.dumps({
+                        "jsonrpc": "2.0", "id": req_id,
+                        "result": {"configOptions": CONFIG, "currentModeId": target},
+                    }))
+                    raw("\n".join(lines) + "\n")
+                    open(LOG + ".burst", "w").close()
+                else:
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"currentModeId": target}})
             threading.Thread(target=reply_late, daemon=True).start()
     elif method == "session/set_mode" and "mode-set-config-contrary" in MODES:
         # The config options still name the old mode, then a bare Ok.

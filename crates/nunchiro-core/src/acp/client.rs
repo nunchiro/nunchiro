@@ -58,6 +58,8 @@ pub enum Event {
     },
     /// One `session/update` body.
     Update(Value),
+    /// Late answer to a timed-out/revert request, delivered atomically across `EVENTS_PER_PASS`.
+    LateReply { config: Option<Value>, mode_id: Option<String> },
     /// Ticket 358: the answer to `session/set_config_option`: its result (with the agent's config options, when it sent them), or its error.
     ConfigSet(Result<Value, String>),
     /// Answer to `session/set_mode` (or mode `session/set_config_option`): its result, or its error.
@@ -530,20 +532,20 @@ impl Reader {
             // agent's now: taken as the update the agent may send at any time.
             Some(id) if id >= FIRST_PROMPT && error.is_none() => {
                 let res = &m["result"];
-                let mut sent_cfg = false;
-                if res["configOptions"].is_array() {
-                    let mut u = json!({"sessionUpdate":"config_option_update","configOptions":res["configOptions"]});
-                    if fit(&mut u) {
-                        sent_cfg = u["truncated"] != true;
-                        let _ = self.tell.send(Event::Update(u));
-                    }
-                }
-                if let Some(mode_id) = super::modes::unforwarded_mode_reply(res, sent_cfg) {
-                    let mut u =
-                        json!({"sessionUpdate":"current_mode_update","currentModeId":mode_id});
-                    if fit(&mut u) {
-                        let _ = self.tell.send(Event::Update(u));
-                    }
+                let config = res["configOptions"]
+                    .is_array()
+                    .then(|| {
+                        let mut u = json!({"configOptions": res["configOptions"]});
+                        (fit(&mut u) && u["truncated"] != true).then(|| u["configOptions"].take())
+                    })
+                    .flatten();
+                let mode_id =
+                    super::modes::unforwarded_mode_reply(res, config.is_some()).filter(|m| {
+                        let mut u = json!({"currentModeId": m});
+                        fit(&mut u) && u["truncated"] != true
+                    });
+                if config.is_some() || mode_id.is_some() {
+                    let _ = self.tell.send(Event::LateReply { config, mode_id });
                 } else if !res["configOptions"].is_array() {
                     eprintln!("acp: ignored a response to no request in flight");
                 }

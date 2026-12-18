@@ -283,7 +283,15 @@ pub(super) fn try_queue_or_cancel(sessions: &mut Sessions, request: &Request) ->
     }
     // 3 & 4. Busy -> validate now (keeping any earlier valid pick on error), then store/replace pending switch, Ack.
     if is_busy(sessions, id, &snapshot) {
-        if let Err(err) = validate_pick(sessions, id, kind, model.as_deref(), effort.as_deref()) {
+        if let Err(err) = validate_pick(sessions, id, kind, model.as_deref(), effort.as_deref())
+            .and_then(|()| {
+                super::handoff::check_switch_against_handoffs(
+                    &sessions.entries[id],
+                    model.as_deref(),
+                    effort.as_deref(),
+                )
+            })
+        {
             model_mode::switch_log(id, Some(kind), model, effort, &format!("refused: {err}"));
             return Some(Err(err));
         }
@@ -477,6 +485,21 @@ fn try_start_queued(sessions: &mut Sessions, id: &str, kind: AgentKind) {
         let since = *ns.rest_since.get_or_insert_with(Instant::now);
         (ns.model.clone(), ns.effort.clone(), since)
     };
+    if let Err(reason) = super::handoff::check_switch_against_handoffs(
+        &sessions.entries[id],
+        model.as_deref(),
+        effort.as_deref(),
+    ) {
+        if let Some(ns) = sessions
+            .entries
+            .get_mut(id)
+            .and_then(|e| e.delivery.next_switch.as_mut())
+        {
+            ns.state = SwitchState::Failed(reason);
+        }
+        sessions.changed();
+        return;
+    }
     let attempt: Result<Option<String>, String> = match kind {
         AgentKind::Claude => sessions
             .switch_model(id, model, effort)
@@ -536,6 +559,11 @@ pub(crate) fn check_codex_job(sessions: &mut Sessions, id: &str, nonce: u64) -> 
     if ns.nonce != nonce || !ns.is_applying() {
         return Err(STALE_JOB.into());
     }
+    super::handoff::check_switch_against_handoffs(
+        entry,
+        ns.model.as_deref(),
+        ns.effort.as_deref(),
+    )?;
     let rest_since = ns.rest_since;
     let meta = entry.meta.clone();
     let snapshot = sessions.snapshot_session(&meta);
@@ -655,20 +683,22 @@ pub(super) fn run_codex_job(
     }
 }
 
-/// Queued sends, wake provenance, and worktree grant taken from an entry right before a resumed restart replaces it.
+/// Queued sends, wake provenance, hand-off picks, and worktree grant taken from an entry right before a resumed restart replaces it.
 pub(super) struct Carried {
     rows: Vec<crate::delivery::Send>,
     wake_keys: BTreeMap<String, (String, Reached, u64)>,
+    handoff_picks: BTreeMap<String, (Option<String>, Option<String>)>,
     worktree: Option<PathBuf>,
 }
 
-/// Reads and removes queued sends, wake provenance, and worktree grant before `start_with_parent` drops `old`.
+/// Reads and removes queued sends, wake provenance, hand-off picks, and worktree grant before `start_with_parent` drops `old`.
 pub(super) fn take(sessions: &mut Sessions, old: &str) -> Carried {
     let worktree = sessions.grants.worktrees.remove(old);
     let Some(entry) = sessions.entries.get_mut(old) else {
         return Carried {
             rows: Vec::new(),
             wake_keys: BTreeMap::new(),
+            handoff_picks: BTreeMap::new(),
             worktree,
         };
     };
@@ -677,14 +707,19 @@ pub(super) fn take(sessions: &mut Sessions, old: &str) -> Carried {
         .partition(|s| s.status == "queued");
     entry.meta.send_queue = kept;
     let mut wake_keys = BTreeMap::new();
+    let mut handoff_picks = BTreeMap::new();
     for row in &rows {
         if let Some(key) = entry.delivery.wake_keys.remove(&row.id) {
             wake_keys.insert(row.id.clone(), key);
+        }
+        if let Some(pick) = entry.delivery.handoff_picks.remove(&row.id) {
+            handoff_picks.insert(row.id.clone(), pick);
         }
     }
     Carried {
         rows,
         wake_keys,
+        handoff_picks,
         worktree,
     }
 }
@@ -693,8 +728,18 @@ pub(super) fn take(sessions: &mut Sessions, old: &str) -> Carried {
 /// after a resumed restart succeeds. Runs under the registry lock before one `save()`.
 pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried: Carried) {
     if let Some(entry) = sessions.entries.get_mut(new) {
+        let actual = (entry.meta.model.clone(), entry.meta.effort.clone());
+        for (row_id, pick) in &carried.handoff_picks {
+            if !super::handoff::pick_matches(pick, (actual.0.as_deref(), actual.1.as_deref())) {
+                sessions.send_meta.spent.insert(row_id.clone());
+                eprintln!(
+                    "session {new} hand-off {row_id}: stopped because model/effort changed"
+                );
+            }
+        }
         entry.meta.send_queue.extend(carried.rows);
         entry.delivery.wake_keys.extend(carried.wake_keys);
+        entry.delivery.handoff_picks.extend(carried.handoff_picks);
     }
     if let Some(wt) = carried.worktree {
         sessions.grants.worktrees.insert(new.to_string(), wt);
@@ -762,6 +807,7 @@ pub(super) fn restore_canceled(sessions: &mut Sessions, old: &str, carried: Carr
     if let Some(entry) = sessions.entries.get_mut(old) {
         entry.meta.send_queue.extend(carried.rows);
         entry.delivery.wake_keys.extend(carried.wake_keys);
+        entry.delivery.handoff_picks.extend(carried.handoff_picks);
     }
     let _ = send::cancel_own_queue(sessions, old);
 }

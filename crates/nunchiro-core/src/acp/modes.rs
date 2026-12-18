@@ -46,7 +46,7 @@ pub(crate) struct ModeTracker {
     from_session_modes: bool,
     /// The last reported mode within the seat's ceiling: what the window shows.
     current: Option<String>,
-    /// OD28-01i: the mode the agent last said it is in, whatever it is, never one only asked for: what a prompt runs
+    /// The mode the agent last said it is in, whatever it is, never one only asked for: what a prompt runs
     /// in. Written by `said` alone, from every update and answer.
     reported: Option<String>,
     in_flight: Option<InFlightMode>,
@@ -118,7 +118,7 @@ impl ModeTracker {
         self.current.as_deref()
     }
 
-    /// OD28-01i: the mode the agent last reported; `None` when it reported none or one the core does not know.
+    /// The mode the agent last reported; `None` when it reported none or one the core does not know.
     pub(super) fn now(&self) -> Option<CanonicalMode> {
         let id = self.reported.as_deref()?;
         crate::caps::canonical::from_native(AgentKind::Acp, id)
@@ -142,7 +142,7 @@ impl ModeTracker {
         }
     }
 
-    /// OD28-01i: the agent said which mode it is in, in an update or an answer, asked for or not, in time or late. A
+    /// The agent said which mode it is in, in an update or an answer, asked for or not, in time or late. A
     /// switch in flight no longer takes a bare Ok for the mode it asked for.
     fn said(&mut self, mode_id: &str) {
         self.reported = Some(mode_id.into());
@@ -234,20 +234,22 @@ impl ModeTracker {
 
     /// Parses `category == "mode"` from ACP `configOptions` (handshake or `config_option_update`).
     /// Never overwrites `current` or advertised modes once `session/modes` (`availableModes`) is authoritative.
+    /// Returns `true` when `configOptions` reported a current mode id.
     pub(crate) fn apply_config(
         &mut self,
         config: &Value,
         ceiling: PermissionChoice,
         allow_full: bool,
-    ) {
+    ) -> bool {
         let Some((config_id, current, values)) = parse_config_mode_option(config) else {
-            return;
+            return false;
         };
+        let reported = current.is_some();
         if self.from_session_modes {
             if let Some(cur) = current {
                 self.said(&cur);
             }
-            return;
+            return reported;
         }
         if let Some(cur) = current {
             self.set_current_checked(cur, ceiling, allow_full);
@@ -264,6 +266,7 @@ impl ModeTracker {
             self.advertised = next;
             self.dirty = true;
         }
+        reported
     }
 
     /// Handles ACP `session/update` mode notifications (`current_mode_update`, `available_modes_update`,
@@ -423,7 +426,7 @@ impl ModeTracker {
         self.dirty = true;
         match answer {
             Ok(named) => {
-                // OD28-01i: an Ok that names no mode is the one asked for only where it cannot name one and the agent
+                // An Ok that names no mode is the one asked for only where it cannot name one and the agent
                 // reported nothing since; else the agent is where it last said.
                 if let Some(id) = named.or_else(|| flight.ok_is_set.then_some(flight.native_id)) {
                     self.said(&id);
@@ -802,7 +805,7 @@ impl super::Acp {
             ),
         };
     }
-    /// OD28-01i: the agent's mode, as it last said, is looser than the owner allows, or it said none the core knows.
+    /// The agent's mode, as it last said, is looser than the owner allows, or it said none the core knows.
     /// The one question a prompt, a model set and a waiting row ask about the mode (`release`).
     pub(crate) fn mode_unmet(&self) -> bool {
         self.allowed.is_some_and(|allowed| {
@@ -832,7 +835,7 @@ impl super::Acp {
     pub(crate) fn backdate_mode_in_flight(&mut self, ago: Duration) {
         self.modes.backdate_in_flight(ago);
     }
-    /// OD28-01i: the owner's permission for this agent is what the seat allows from its start, and is sent before any
+    /// The owner's permission for this agent is what the seat allows from its start, and is sent before any
     /// model or level. An agent that does not offer it keeps its own, as before.
     pub(super) fn require_startup_mode(
         &mut self,
@@ -883,6 +886,7 @@ impl super::Acp {
         let answer = answer.map(|result| extract_set_mode_reply(&result));
         let Some((_, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full)
         else {
+            self.take_allowed_switch();
             return;
         };
         if let Some(target) = revert {
@@ -910,7 +914,7 @@ impl super::Acp {
         self.last_ceiling = (ceiling, self.last_ceiling.1);
         self.expire_mode_timeout();
         self.session.as_ref().ok_or("agent is starting")?;
-        // A `want` that waits for the mode is no reason to refuse the mode (OD28-01i).
+        // A `want` that waits for the mode is no reason to refuse the mode.
         if self.prompting
             || !self.asks.is_empty()
             || self.modes.in_flight()
@@ -920,7 +924,7 @@ impl super::Acp {
         }
         let sent = self.send_mode_switch(canonical, ceiling)?;
         self.switch_allowed = false;
-        // OD28-01i: the owner's pick is what the seat allows from now, whether or not the agent takes it; a looser one
+        // The owner's pick is what the seat allows from now, whether or not the agent takes it; a looser one
         // than before only once it is in effect (`handle_mode_set`), so a pick that fails allows nothing new.
         if !sent || (self.allowed).is_none_or(|a| mode_rank(canonical) <= mode_rank(a)) {
             self.allowed = Some(canonical);

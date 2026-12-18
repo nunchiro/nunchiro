@@ -1552,3 +1552,289 @@ fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
     drop(guard);
     end_handoff(registry, home);
 }
+
+/// Approving one `switch_mode` ask from Plan authorizes only the first looser mode reported (`accept-edits`),
+/// never a subsequent escalation (`auto`) arriving in the same `pump()` pass.
+#[test]
+fn acp_switch_mode_approval_consumes_on_first_report_and_blocks_same_pass_escalation() {
+    for (name, sequence) in [
+        ("acp-mf1-two-step", "leave-plan:accept-edits,auto"),
+        ("acp-mf1-redundant-plan", "leave-plan:plan,accept-edits,auto"),
+    ] {
+        let (registry, home, id, log) = acp_handoff(
+            name,
+            &["modes:auto,request-review,plan,accept-edits"],
+            Some(crate::api::PermissionChoice::Ask),
+            (None, None),
+        );
+        let prompts = || received(&log, "session/prompt").len();
+        let mode_is = |core: &Sessions, mode: &str| {
+            let acp = core.entries[&id].acp.as_ref().unwrap();
+            acp.current_mode() == Some(mode) && acp.ready()
+        };
+        passes(&registry, "the hand-off text went in", |core| {
+            prompts() == 1 && mode_is(core, "request-review")
+        });
+        (registry.lock().unwrap())
+            .set_mode("user", &id, "plan")
+            .unwrap();
+        passes(&registry, "Plan is in effect", |core| mode_is(core, "plan"));
+        (registry.lock().unwrap())
+            .send("user", &id, sequence.into(), vec![], true)
+            .unwrap();
+        let mut item = None;
+        passes(&registry, "the agent asks to leave Plan", |core| {
+            item = core.queue.items_of(&id).first().map(|i| i.id.clone());
+            item.is_some()
+        });
+        (registry.lock().unwrap())
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
+                item: item.unwrap(),
+                answer: queue::Answer::AllowOnce,
+                confirmed: true,
+            }))
+            .unwrap();
+        // Wait until the agent has written all mode updates + TurnEnd in one burst, then let the reader
+        // queue them before running one pump pass.
+        wait_for("agent sent mode burst", &mut || {
+            home.join("agent.log.burst").exists()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        registry.lock().unwrap().flush_delivery().unwrap();
+        let mut guard = registry.lock().unwrap();
+        let core = &mut *guard;
+        assert!(
+            chat_of(core, &id).contains("permission mode accept-edits is not in effect"),
+            "{name}: seat must lock allowed=accept-edits and block auto, chat={}",
+            chat_of(core, &id)
+        );
+        let entry = core.entries.get_mut(&id).unwrap();
+        let acp = entry.acp.as_mut().unwrap();
+        assert_eq!(acp.reported_mode(), Some("auto"), "{name}");
+        assert!(acp.mode_unmet(), "{name}: auto must violate allowed=accept-edits");
+        assert!(!acp.ready(), "{name}: seat must block subsequent prompts");
+        assert!(
+            acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
+            "{name}: prompt must be refused in unapproved auto"
+        );
+        drop(guard);
+        end_handoff(registry, home);
+    }
+}
+
+/// A late reply carrying both `configOptions` and `currentModeId` landing at event #256 (`EVENTS_PER_PASS`)
+/// must apply both atomically in one `pump()` pass so `delivery_pass` cannot release a queued prompt under
+/// the stale permission mode.
+#[test]
+fn acp_late_reply_with_config_and_mode_at_batch_boundary_blocks_before_deliver() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-mf2-late-boundary",
+        &["modes:request-review,auto", "mode-set-late-burst"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    let idle = |core: &Sessions| core.entries[&id].acp.as_ref().unwrap().ready();
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && acp_mode(core, &id) == Some("request-review") && idle(core)
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "auto")
+        .unwrap();
+    passes(&registry, "set_mode went in", |_| {
+        !received(&log, "session/set_mode").is_empty()
+    });
+    sixteen_seconds_on(&registry, &id);
+    passes(&registry, "the timeout expired", |core| {
+        chat_of(core, &id).contains("timed out")
+    });
+    // Drain any residual events before the 255-event + late-reply burst.
+    registry.lock().unwrap().refresh().unwrap();
+    fs::write(home.join("agent.log.answer"), "").unwrap();
+    wait_for("agent sent 255 updates plus late reply", &mut || {
+        home.join("agent.log.burst").exists()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    {
+        let mut core = registry.lock().unwrap();
+        core.begin_send(
+            "user",
+            &id,
+            "should-not-deliver-on-stale-mode".into(),
+            vec![],
+            true,
+            "queued",
+        )
+        .unwrap();
+        core.delivery_pass().unwrap();
+    }
+    // Give the writer thread a moment in case a prompt was mistakenly written.
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let mut guard = registry.lock().unwrap();
+    let core = &mut *guard;
+    assert_eq!(
+        core.entries[&id].meta.model.as_deref(),
+        Some("smart"),
+        "configOptions from event #256 must have been applied in this pass"
+    );
+    let entry = core.entries.get_mut(&id).unwrap();
+    let acp = entry.acp.as_mut().unwrap();
+    assert_eq!(
+        acp.reported_mode(),
+        Some("auto"),
+        "currentModeId from event #256 must be applied in the same pass as configOptions"
+    );
+    assert!(
+        acp.mode_unmet(),
+        "mode_unmet must already be enforced on the same pass"
+    );
+    assert!(
+        !acp.ready(),
+        "seat must already be blocked before deliver() runs"
+    );
+    assert_eq!(
+        prompts(),
+        1,
+        "delivery_pass must not release the queued prompt under the stale Manual mode"
+    );
+    drop(guard);
+    end_handoff(registry, home);
+}
+
+/// A queued terminal hand-off pinned to model/effort A refuses conflicting deferred or immediate model
+/// switches while queued, and if carried onto a mismatched replacement seat is stopped rather than
+/// delivered on model B.
+#[test]
+fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over() {
+    let (registry, home, _, _) = pick_core("handoff-mf3-terminal-pick");
+    let (from, codex) = {
+        let mut core = registry.lock().unwrap();
+        let from = cat_as(&mut core, &home, AgentKind::Claude);
+        let codex = cat_as(&mut core, &home, AgentKind::Codex);
+        let conversation = store::new_id().unwrap();
+        core.entries.get_mut(&from).unwrap().meta.conversation = Some(conversation.clone());
+        let entry = core.entries.get_mut(&codex).unwrap();
+        entry.meta.conversation = Some(conversation);
+        entry.meta.model = Some("gpt-6-sol".into());
+        entry.meta.effort = Some("high".into());
+        // Mark Codex busy so both the hand-off row and a switch attempt see an active turn.
+        core.queue
+            .observe(
+                &codex,
+                "UserPromptSubmit",
+                &serde_json::json!({}),
+                "hook",
+                queue::now_ms(),
+            )
+            .unwrap();
+        (from, codex)
+    };
+    let reply = handoff_send(
+        &registry,
+        None,
+        &from,
+        AgentKind::Codex,
+        None,
+        "pinned terminal handoff",
+        (Some("gpt-6-sol"), Some("high")),
+    );
+    let Ok(Reply::Switched { session, send }) = reply else {
+        panic!("expected queued hand-off on busy Codex seat, got {reply:?}");
+    };
+    assert_eq!(session.id, codex);
+    assert_eq!(send.status, "queued");
+
+    // Part A: conflicting deferred switch (different model or different effort) while busy must be refused.
+    for (model, effort, label) in [
+        (Some("gpt-6-luna"), Some("high"), "different model"),
+        (Some("gpt-6-sol"), Some("low"), "different effort"),
+        (None, None, "default model/effort"),
+    ] {
+        let err = crate::sessions::switch_model(
+            &registry,
+            Request::Session(SessionReq::SwitchModel {
+                id: codex.clone(),
+                model: model.map(String::from),
+                effort: effort.map(String::from),
+                fast: None,
+                ultracode: None,
+            }),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("queued hand-off"),
+            "{label}: expected refusal for conflicting queued hand-off, got: {err}"
+        );
+        assert!(
+            registry.lock().unwrap().entries[&codex]
+                .delivery
+                .next_switch
+                .is_none(),
+            "{label}: refused switch must not queue next_switch"
+        );
+    }
+
+    // Part B: immediate switch when at rest while pinned hand-off is still queued must also be refused.
+    {
+        let mut core = registry.lock().unwrap();
+        core.queue
+            .observe(&codex, "Stop", &serde_json::json!({}), "hook", queue::now_ms())
+            .unwrap();
+        let err = core
+            .switch_model(&codex, Some("gpt-6-luna".into()), Some("high".into()))
+            .unwrap_err();
+        assert!(
+            err.contains("queued hand-off"),
+            "immediate switch must refuse conflicting queued hand-off, got: {err}"
+        );
+    }
+
+    // Part C: defense-in-depth: carrying the queued hand-off onto a mismatched model-B replacement seat
+    // must stop it rather than delivering it onto model B.
+    let replacement = {
+        let mut core = registry.lock().unwrap();
+        let repl = cat_as(&mut core, &home, AgentKind::Codex);
+        let entry = core.entries.get_mut(&repl).unwrap();
+        entry.meta.model = Some("gpt-6-luna".into());
+        entry.meta.effort = Some("high".into());
+        entry
+            .observer
+            .screen
+            .feed("› \r\n\r\n  gpt-6-luna high · /tmp\r\n".as_bytes());
+        entry.observer.behind = false;
+        entry.observer.unlisted = false;
+        entry.observer.before_box = false;
+        let carried = crate::sessions::next_switch::take(&mut core, &codex);
+        crate::sessions::next_switch::carry_over(&mut core, &codex, &repl, carried);
+        core.deliver().unwrap();
+        let snap = core.snapshot_session(&core.entries[&repl].meta.clone());
+        assert!(
+            snap.stopped_sends.contains(&send.id),
+            "mismatched carried hand-off must be marked stopped, stopped={:?}",
+            snap.stopped_sends
+        );
+        assert!(
+            core.entries[&repl].delivery.pending_enter.is_none()
+                && core.entries[&repl].delivery.inflight.is_none(),
+            "mismatched carried hand-off must never be pasted or submitted into model-B seat"
+        );
+        assert!(
+            !core.entries[&repl]
+                .meta
+                .send_log
+                .iter()
+                .any(|s| s.id == send.id),
+            "mismatched carried hand-off must not be recorded as delivered in send_log"
+        );
+        let row = core.entries[&repl]
+            .meta
+            .send_queue
+            .iter()
+            .find(|s| s.id == send.id)
+            .expect("stopped hand-off remains queued for user cancellation");
+        assert_eq!(row.status, "queued");
+        repl
+    };
+    let _ = replacement;
+    end_handoff(registry, home);
+}

@@ -343,6 +343,11 @@ impl Sessions {
         } else {
             check_model(meta.kind, model.as_deref(), effort.as_deref())?;
         }
+        handoff::check_switch_against_handoffs(
+            self.entry(id)?,
+            model.as_deref(),
+            effort.as_deref(),
+        )?;
         let (snapshot, screen) = self.switch_checks(id, meta.kind)?; // W35: claude_modes.rs
         if meta.kind == AgentKind::Codex {
             let args = carried_codex_args(self.entry(id)?.args.as_deref())?;

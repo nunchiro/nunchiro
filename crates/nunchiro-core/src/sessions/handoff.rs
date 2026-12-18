@@ -1,7 +1,56 @@
 //! Where a handoff between agents goes and how it finishes (`handoff_send` is in handoff_acp.rs).
 use super::*;
-/// OD28-01i: the model and effort a hand-off asks its target to start on; neither: the target's last-run ones.
+/// The model and effort a hand-off asks its target to start on; neither: the target's last-run ones.
 pub(crate) type Pick<'a> = (Option<&'a str>, Option<&'a str>);
+
+/// True when `actual` satisfies every explicit part of a hand-off's recorded `pick`.
+pub(super) fn pick_matches(
+    (pick_model, pick_effort): &(Option<String>, Option<String>),
+    (actual_model, actual_effort): (Option<&str>, Option<&str>),
+) -> bool {
+    pick_model.as_deref().is_none_or(|m| actual_model == Some(m))
+        && pick_effort
+            .as_deref()
+            .is_none_or(|e| actual_effort == Some(e))
+}
+
+/// Refuses a model/effort switch when a queued non-ACP hand-off row on `entry` requires another
+/// model or effort than the switch's effective target.
+pub(super) fn check_switch_against_handoffs(
+    entry: &Entry,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(), String> {
+    if entry.delivery.handoff_picks.is_empty() {
+        return Ok(());
+    }
+    let target = match entry.meta.kind {
+        AgentKind::Claude => {
+            let eff = if effort.is_some() || entry.meta.model.as_deref() != model {
+                effort
+            } else {
+                entry.meta.effort.as_deref()
+            };
+            (model, eff)
+        }
+        _ => (model, effort),
+    };
+    let conflict = entry.meta.send_queue.iter().any(|s| {
+        matches!(s.status.as_str(), "queued" | "attempting")
+            && entry
+                .delivery
+                .handoff_picks
+                .get(&s.id)
+                .is_some_and(|pick| !pick_matches(pick, target))
+    });
+    if conflict {
+        return Err(
+            "a queued hand-off requires another model or thinking level; wait for it or cancel it first"
+                .into(),
+        );
+    }
+    Ok(())
+}
 /// A hand-off target's name in its errors.
 fn who(to: AgentKind, acp_agent: Option<&str>) -> String {
     acp_agent.map_or_else(
@@ -18,7 +67,7 @@ fn start_pick(pick: Pick, acp: bool, ran: Option<&Session>) -> (Option<String>, 
         .map_or((None, None), |m| (m.model.clone(), m.effort.clone()))
 }
 /// A target that runs keeps its model, as a just-started Claude refuses a later switch: each picked part must be what
-/// it runs on, or (OD28-01i, an ACP agent) what a start or a model switch that still runs sets it to. With a switch
+/// it runs on, or (for an ACP agent) what a start or a model switch that still runs sets it to. With a switch
 /// that waits for the turn's end, or one that restarts a terminal seat and moves its rows to the new one, neither what
 /// it runs on nor what it will run on is sure, so no pick is taken.
 fn running_pick(entry: &Entry, pick: Pick) -> Result<(), String> {
@@ -51,7 +100,7 @@ impl Sessions {
     /// v2-3b: where a handoff from `from` to `to` goes: the conversation's newest session of `to` when it runs (reused,
     /// same id) or can resume (resumed, not duplicated), else a new one in `from`'s folder with the model, effort and
     /// account `to` last ran with. Changes nothing; `handoff_finish` records the conversation once the target exists.
-    /// OD28-01i: a `pick` (checked by `check_pick`) replaces the model and effort of a new or resumed target; a running
+    /// A `pick` (checked by `check_pick`) replaces the model and effort of a new or resumed target; a running
     /// one keeps its own, so a different pick is refused.
     pub(crate) fn handoff_target(
         &mut self,
@@ -161,7 +210,7 @@ impl Sessions {
         launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
         Ok((conversation, Err(Box::new(launch))))
     }
-    /// OD28-01i: a hand-off's pick is one `to` offers: Claude's and Codex's models and levels with the owner's own ids
+    /// A hand-off's pick is one `to` offers: Claude's and Codex's models and levels with the owner's own ids
     /// (`check_stored_model`, the model chip's list), an ACP agent's as it last reported them (the shared listing).
     /// Anything else refuses the hand-off, so no unlisted text reaches an agent's command line or its config.
     fn check_pick(&self, to: AgentKind, acp_agent: Option<&str>, pick: Pick) -> Result<(), String> {
@@ -182,7 +231,7 @@ impl Sessions {
         }
         Ok(())
     }
-    /// OD28-01i: a hand-off's text to an ACP agent waits as a row of its own, tied to its pick, before anything the
+    /// A hand-off's text to an ACP agent waits as a row of its own, tied to its pick, before anything the
     /// agent sent is read: a pick or permission mode that fails, however fast, then stops this row (`Acp::judge`).
     fn queue_handoff(
         &mut self,
@@ -222,6 +271,15 @@ impl Sessions {
         let send = if self.entry(target)?.acp.is_some() {
             self.queue_handoff(target, text, pick)?
         } else if let Reply::Delivery { send } = self.send("user", target, text, vec![], true)? {
+            if pick != (None, None)
+                && let Some(entry) = self.entries.get_mut(target)
+                && entry.meta.send_queue.iter().any(|s| s.id == send.id)
+            {
+                entry.delivery.handoff_picks.insert(
+                    send.id.clone(),
+                    (pick.0.map(String::from), pick.1.map(String::from)),
+                );
+            }
             send
         } else {
             return Err("handoff not sent".into());

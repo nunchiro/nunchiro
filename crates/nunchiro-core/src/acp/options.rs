@@ -110,7 +110,7 @@ pub(super) fn select_option(options: &Value, category: &str) -> Option<ModelOpti
     })
 }
 
-/// OD28-01i: the model and thinking level the agent last reported in effect, never ones only asked for; `None`: not
+/// The model and thinking level the agent last reported in effect, never ones only asked for; `None`: not
 /// reported, or set without the agent saying what it runs on now. `Session::model` and `effort` show them.
 #[derive(Default)]
 pub(super) struct InEffect {

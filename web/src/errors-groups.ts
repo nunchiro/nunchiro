@@ -76,6 +76,7 @@ export const GROUPS: Record<string, string[]> = {
     "skill {}: SKILL.md is over 64 KB", "skill {}: SKILL.md has a hidden or bidi character the review would not show", "skill {}: SKILL.md has a tab or control character; only plain lines and spaces", "skill {}: SKILL.md has a !`command`, which Claude runs when the skill loads; a plugin skill is text only", "skill {}: its SKILL.md name is not the folder's name", "skill {}: SKILL.md frontmatter has \"{}\"; only name and description, since keys such as hooks or allowed-tools run commands", "skill {}: SKILL.md frontmatter needs its name", "skill {}: no {}", "skill {}: SKILL.md is not UTF-8", "skill \"{}\" is invalid or repeated, or past {} skills", // plugins/skills.rs, plugins.rs: a plugin skill the Plugins page cannot approve
     "a link or a file is in the way at plugins/{}: move it away first", "skill folder is a symlink or file", // plugins_online.rs: Browse plugins > Install
     "skill folder unreadable: {}", "skill file unreadable: {}", "existing skill file is unsafe or oversized", "existing skill file unreadable: {}", // team/bot_skills.rs: bot-scoped skill I/O
+    "local skill is not a readable directory", "local skill is not a readable directory: {}", "local skill entry is neither a directory nor a symlink", "skill file not found: {}", "disabled global backup metadata mismatch", "backup metadata missing symlink target", // team/bot_skills.rs: local skill and backup validation
     "unsupported bot reach version: {}", "bot reach folder is a symlink or file: {}", "bot reach folder unreadable: {}", "bot reach folder unsafe: {}", "bot reach sidecar is a symlink or non-regular file", "bot reach sidecar unreadable: {}", "bot reach sidecar exceeds size limit", "bot reach sidecar invalid: {}", // team/reach.rs: bot reach sidecar I/O
   ],
   'err.h.limit': [
@@ -156,6 +157,7 @@ export const GROUPS: Record<string, string[]> = {
     "test results unavailable", "plugin runs unavailable", // acp/turn.rs, plugins.rs
     "triggers unavailable", // schedule/triggers.rs
     "plugin installs unavailable", // plugins_online.rs: Browse plugins > Install
+    "bot skill store unavailable", // team/bot_skills.rs: bot skill store lock
   ],
   'err.h.io': [
     'room: {}', // sessions/locate.rs: Locate could not move the project's room folder (ticket 1040)
@@ -163,6 +165,7 @@ export const GROUPS: Record<string, string[]> = {
     "the {} was not recorded: {}", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     'account folder: {}', 'could not make {}: {}', 'logout status: {}', 'account trash: {}', 'account remove: {}', 'agents.toml: {}', '{} could not be saved: {}', '{} is unreadable: {}', 'could not save the library: {}', 'worktree start failed: {}', 'worktree metadata failed: {}; inspect {}',
     'the home\'s path cannot be named to the keychain', 'secrets not encoded', 'could not run curl: {}',
+    'could not resolve local skill directory: {}', 'could not inspect local skill directory: {}', 'could not read local skill directory', 'could not read local skill symlink: {}', 'could not disable global symlink: {}', 'could not move global skill to backup: {}', 'could not remove skill file: {}', 'could not recreate global skills folder: {}', 'could not restore global skill symlink: {}', 'could not restore global skill directory: {}', // team/bot_skills.rs: local skill filesystem I/O
   ],
   'err.h.changed': [
     "nothing to undo: this bot's first chat is over", // team/bots/first.rs: Undo on the SOUL card after the first chat ended

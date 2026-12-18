@@ -19,12 +19,9 @@ declare module '../index' {
     'bots.skills.pickerTitle': true;
     'bots.skills.refresh': true;
     'bots.skills.close': true;
-    'bots.skills.modeLabel': true;
     'bots.skills.modeForSkill': true;
     'bots.skills.modeMove': true;
-    'bots.skills.modeMoveHint': true;
     'bots.skills.modeCopy': true;
-    'bots.skills.modeCopyHint': true;
     'bots.skills.multiFileOne': true;
     'bots.skills.multiFileMany': true;
     'bots.skills.scanning': true;
@@ -40,6 +37,15 @@ declare module '../index' {
     'bots.skills.source.claude': true;
     'bots.skills.source.codex': true;
     'bots.skills.source.nunchiro': true;
+    'bots.skills.err.multiFileMove': true;
+    'bots.skills.err.destExists': true;
+    'bots.skills.err.maxSkills': true;
+    'bots.skills.err.backupExists': true;
+    'bots.skills.err.backupMissing': true;
+    'bots.skills.err.botNotFound': true;
+    'bots.skills.err.invalidName': true;
+    'bots.skills.err.localNotFound': true;
+    'bots.skills.err.notAttached': true;
   }
 }
 
@@ -62,12 +68,9 @@ export const en = {
   'bots.skills.pickerTitle': 'Local skills',
   'bots.skills.refresh': 'Refresh',
   'bots.skills.close': 'Done',
-  'bots.skills.modeLabel': 'When attaching a local skill',
   'bots.skills.modeForSkill': 'Attach mode for {name}',
   'bots.skills.modeMove': 'Move to this bot only',
-  'bots.skills.modeMoveHint': 'Recommended — disables in global skills with reversible backup so other chats stay lean.',
   'bots.skills.modeCopy': 'Copy only',
-  'bots.skills.modeCopyHint': 'Keeps skill active in global chats too.',
   'bots.skills.multiFileOne': 'Has 1 extra file — Copy SKILL.md only; Move disabled to keep supporting files intact',
   'bots.skills.multiFileMany': 'Has {n} extra files — Copy SKILL.md only; Move disabled to keep supporting files intact',
   'bots.skills.scanning': 'Scanning local skills…',
@@ -83,4 +86,13 @@ export const en = {
   'bots.skills.source.claude': 'Claude',
   'bots.skills.source.codex': 'Codex',
   'bots.skills.source.nunchiro': 'Nunchiro',
+  'bots.skills.err.multiFileMove': 'This skill has supporting files beyond SKILL.md, so it cannot be moved out of global skills. Use Copy only instead.',
+  'bots.skills.err.destExists': 'A skill with this name already exists in the global skills folder, so nothing was overwritten. Move or remove the existing global folder first, then try restoring again.',
+  'bots.skills.err.maxSkills': 'This bot already has the maximum of {max} skills. Remove one before adding another.',
+  'bots.skills.err.backupExists': 'A global skill backup already exists for this skill. Restore or remove the existing backup before moving it again.',
+  'bots.skills.err.backupMissing': 'No global backup was found for this skill. Refresh the list and try again.',
+  'bots.skills.err.botNotFound': 'That bot is no longer in your team. Refresh the list.',
+  'bots.skills.err.invalidName': 'That skill name is not valid. Rename the skill folder using letters, digits, hyphens, or underscores.',
+  'bots.skills.err.localNotFound': 'That local skill folder is no longer on disk. Refresh the list and try again.',
+  'bots.skills.err.notAttached': 'That skill is no longer attached to this bot. Refresh the list.',
 };

@@ -308,26 +308,32 @@ fn dispatch_bot_skills(
     (response, holds, outside, presented)
 }
 
+struct ReplyMeta {
+    holds: bool,
+    outside: bool,
+    presented: Option<String>,
+}
+
 fn finish_wire_reply<T: serde::Serialize>(
     stream: &mut UnixStream,
     sessions: &Registry,
     token: &str,
     fast: Option<&Mutex<FastWindow>>,
     response: &Result<T, String>,
-    holds: bool,
-    mut outside: bool,
-    presented: Option<String>,
+    mut meta: ReplyMeta,
 ) -> Result<(), String> {
-    if holds {
+    if meta.holds {
         cadence::note_post_request(fast, true, response.is_ok());
     }
-    if !outside && let Some(presented) = &presented {
-        outside = sessions.lock().is_ok_and(|s| {
+    if !meta.outside
+        && let Some(presented) = &meta.presented
+    {
+        meta.outside = sessions.lock().is_ok_and(|s| {
             s.agent_caller(presented)
                 .is_ok_and(|c| s.token_of(&c).is_some())
         });
     }
-    let redact = (outside && !token.is_empty()).then_some(token);
+    let redact = (meta.outside && !token.is_empty()).then_some(token);
     match reply::write(&mut *stream, response, redact) {
         Ok(()) => Ok(()),
         Err(reply::WriteError::Encode(e)) | Err(reply::WriteError::Io(e)) => Err(e),
@@ -373,7 +379,16 @@ pub(super) fn try_handle_connection(
             )
         };
         return Some(finish_wire_reply(
-            stream, sessions, token, fast, &response, holds, outside, presented,
+            stream,
+            sessions,
+            token,
+            fast,
+            &response,
+            ReplyMeta {
+                holds,
+                outside,
+                presented,
+            },
         ));
     }
     let (response, holds, outside, presented) = if !line.ends_with('\n') {
@@ -425,7 +440,16 @@ pub(super) fn try_handle_connection(
         }
     };
     Some(finish_wire_reply(
-        stream, sessions, token, fast, &response, holds, outside, presented,
+        stream,
+        sessions,
+        token,
+        fast,
+        &response,
+        ReplyMeta {
+            holds,
+            outside,
+            presented,
+        },
     ))
 }
 

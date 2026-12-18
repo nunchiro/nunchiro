@@ -637,7 +637,8 @@ fn count_extra_files(skill_dir: &Path) -> Result<u32, String> {
                 extra = extra.saturating_add(1);
                 continue;
             };
-            if depth == 0 && entry.file_name() == SKILL_FILE {
+            let file_name = entry.file_name();
+            if file_name == ".DS_Store" || (depth == 0 && file_name == SKILL_FILE) {
                 continue;
             }
             had_child = true;
@@ -837,7 +838,17 @@ fn clear_stale_backup_slot_if_safe(
     }
     let stale = match read_backup_at(nunchiro_home, source, name) {
         Some(backup) => !backup_is_active(nunchiro_home, Some(user_home), &backup),
-        None => fs::symlink_metadata(backup_dir.join(DISABLED_ENTRY_NAME)).is_err(),
+        None => {
+            let meta_absent = matches!(
+                fs::symlink_metadata(backup_dir.join(DISABLED_META_FILE)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound
+            );
+            let entry_absent = matches!(
+                fs::symlink_metadata(backup_dir.join(DISABLED_ENTRY_NAME)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound
+            );
+            meta_absent && entry_absent
+        }
     };
     if stale {
         remove_stale_backup_dir(nunchiro_home, source, name);
@@ -1185,15 +1196,6 @@ fn remove_single_skill_nofollow(
     Ok(())
 }
 
-fn any_other_bot_has_skill(nunchiro_home: &Path, skip_bot_id: &str, name: &str) -> bool {
-    let team_dir = nunchiro_home.join("team");
-    Team::open(nunchiro_home)
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .any(|m| m.id != skip_bot_id && has_bot_skill(&team_dir, &m.id, name))
-}
-
 fn restore_global_unlocked(
     nunchiro_home: &Path,
     user_home: &Path,
@@ -1257,7 +1259,7 @@ fn restore_global_unlocked(
 }
 
 /// Removes an attached skill from `bot_id` without following symlinks, optionally restoring its
-/// disabled global backup when no other bot still requires it.
+/// disabled global backup.
 pub fn remove_bot_skill(
     nunchiro_home: &Path,
     user_home: &Path,
@@ -1283,9 +1285,7 @@ fn remove_bot_skill_unlocked(
 
     let backups = load_all_backups(nunchiro_home, Some(user_home));
     let matching_backup = find_backup_for_skill(&backups, bot_id, name);
-    let should_restore = restore_global
-        && matching_backup.is_some()
-        && !any_other_bot_has_skill(nunchiro_home, bot_id, name);
+    let should_restore = restore_global && matching_backup.is_some();
 
     if should_restore && let Some(ref backup) = matching_backup {
         // Fail closed BEFORE deleting the bot's copy if global restore conflicts or fails.
@@ -1308,6 +1308,14 @@ fn remove_bot_skill_unlocked(
     list_attached_skills_unlocked(nunchiro_home, Some(user_home), bot_id)
 }
 
+/// Result of restoring a disabled global skill backup.
+#[derive(Debug, Clone)]
+pub struct RestoreGlobalResult {
+    pub display_path: String,
+    pub skills: Option<Vec<AttachedBotSkill>>,
+    pub disabled_globals: Vec<DisabledGlobalSkill>,
+}
+
 /// Explicitly restores a disabled global skill backup back to its original global slot.
 pub fn restore_global_skill(
     nunchiro_home: &Path,
@@ -1318,7 +1326,7 @@ pub fn restore_global_skill(
 ) -> Result<(String, Option<Vec<AttachedBotSkill>>), String> {
     let _lock = op_lock()?;
     restore_global_skill_unlocked(nunchiro_home, user_home, source, name, bot_id)
-        .map(|(path, skills, _)| (path, skills))
+        .map(|res| (res.display_path, res.skills))
 }
 
 fn restore_global_skill_unlocked(
@@ -1327,28 +1335,29 @@ fn restore_global_skill_unlocked(
     source: LocalSkillSource,
     name: &str,
     bot_id: Option<&str>,
-) -> Result<
-    (
-        String,
-        Option<Vec<AttachedBotSkill>>,
-        Vec<DisabledGlobalSkill>,
-    ),
-    String,
-> {
+) -> Result<RestoreGlobalResult, String> {
     if let Some(id) = bot_id {
         ensure_bot_exists(nunchiro_home, id)?;
     }
-    let restored_path = restore_global_unlocked(nunchiro_home, user_home, source, name)?;
+    let display_path = restore_global_unlocked(nunchiro_home, user_home, source, name)?;
     match bot_id {
         Some(id) => {
             let (skills, disabled_globals) =
                 list_attached_skills_unlocked(nunchiro_home, Some(user_home), id)?;
-            Ok((restored_path, Some(skills), disabled_globals))
+            Ok(RestoreGlobalResult {
+                display_path,
+                skills: Some(skills),
+                disabled_globals,
+            })
         }
         None => {
             let disabled_globals =
                 disabled_globals_from_backups(&load_all_backups(nunchiro_home, Some(user_home)));
-            Ok((restored_path, None, disabled_globals))
+            Ok(RestoreGlobalResult {
+                display_path,
+                skills: None,
+                disabled_globals,
+            })
         }
     }
 }
@@ -1427,7 +1436,7 @@ pub fn handle_request(
             bot_id,
         } => {
             let _lock = op_lock()?;
-            let (restored_path, skills, disabled_globals) = restore_global_skill_unlocked(
+            let restored = restore_global_skill_unlocked(
                 nunchiro_home,
                 user_home,
                 source_kind,
@@ -1437,9 +1446,9 @@ pub fn handle_request(
             Ok(BotSkillReply::BotSkillRestored {
                 source_kind,
                 name,
-                restored_path,
-                skills,
-                disabled_globals,
+                restored_path: restored.display_path,
+                skills: restored.skills,
+                disabled_globals: restored.disabled_globals,
             })
         }
     }

@@ -276,19 +276,19 @@ fn bot_skill_move_failure_rolls_back_bot_write() {
 }
 
 #[test]
-fn bot_skill_remove_restore_respects_other_bot_usage() {
+fn bot_skill_remove_restore_restores_global_when_other_bot_has_copy() {
     let h = Harness::new("shared");
     let src_dir = h.write_skill_dir(
-        LocalSkillSource::Claude,
-        "shared-skill",
-        &valid_skill_md("shared-skill", "Shared across bots."),
+        LocalSkillSource::Agents,
+        "foo",
+        &valid_skill_md("foo", "Shared across bots."),
     );
     attach_local_skill(
         &h.nunchiro_home,
         &h.user_home,
         &h.bot_b_id,
-        LocalSkillSource::Claude,
-        "shared-skill",
+        LocalSkillSource::Agents,
+        "foo",
         SkillAttachMode::Copy,
     )
     .unwrap();
@@ -296,34 +296,36 @@ fn bot_skill_remove_restore_respects_other_bot_usage() {
         &h.nunchiro_home,
         &h.user_home,
         &h.bot_id,
-        LocalSkillSource::Claude,
-        "shared-skill",
+        LocalSkillSource::Agents,
+        "foo",
         SkillAttachMode::MoveGlobal,
     )
     .unwrap();
     assert!(!src_dir.exists());
 
-    // Bot B still uses shared-skill, so removing from Bot A with restore_global=true keeps backup.
-    remove_bot_skill(
-        &h.nunchiro_home,
-        &h.user_home,
-        &h.bot_id,
-        "shared-skill",
-        true,
-    )
-    .unwrap();
-    assert!(!src_dir.exists());
-
-    // Explicit restore_global_skill restores it immediately.
-    restore_global_skill(
-        &h.nunchiro_home,
-        &h.user_home,
-        LocalSkillSource::Claude,
-        "shared-skill",
-        Some(&h.bot_b_id),
-    )
-    .unwrap();
-    assert!(src_dir.join("SKILL.md").is_file());
+    // Bot B has its own independent copy, so Remove & restore on Bot A must restore agents/foo
+    // to global while removing Bot A's copy and leaving Bot B's copy intact.
+    let remaining =
+        remove_bot_skill(&h.nunchiro_home, &h.user_home, &h.bot_id, "foo", true).unwrap();
+    assert!(remaining.is_empty());
+    assert!(
+        src_dir.join("SKILL.md").is_file(),
+        "agents/foo must be restored to global when Bot A runs Remove & restore"
+    );
+    assert!(
+        !has_bot_skill(&h.nunchiro_home.join("team"), &h.bot_id, "foo"),
+        "Bot A's copy must be removed"
+    );
+    assert!(
+        has_bot_skill(&h.nunchiro_home.join("team"), &h.bot_b_id, "foo"),
+        "Bot B's independent copy must remain intact"
+    );
+    assert!(
+        list_disabled_global_skills(&h.nunchiro_home, Some(&h.user_home))
+            .unwrap()
+            .is_empty(),
+        "backup must be cleared after restore"
+    );
 }
 
 #[test]
@@ -824,4 +826,67 @@ fn bot_skill_stale_crash_window_backup_does_not_brick_move() {
         !backup_dir.exists(),
         "stale backup dir must be removed after recovery"
     );
+}
+
+#[test]
+fn bot_skill_ds_store_ignored_as_extra_file() {
+    let h = Harness::new("dsstore");
+    let src_dir = h.write_skill_dir(
+        LocalSkillSource::Claude,
+        "finder-opened",
+        &valid_skill_md("finder-opened", "Opened in Finder once."),
+    );
+    fs::write(src_dir.join(".DS_Store"), b"finder-meta").unwrap();
+
+    let scanned = scan_local_skills(&h.nunchiro_home, &h.user_home, Some(&h.bot_id)).unwrap();
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(
+        scanned[0].extra_files_count, 0,
+        ".DS_Store must not mark a single-file skill as multi-file"
+    );
+
+    attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Claude,
+        "finder-opened",
+        SkillAttachMode::MoveGlobal,
+    )
+    .expect("MoveGlobal must allow a single-file skill that only has .DS_Store");
+    assert!(!src_dir.exists());
+}
+
+#[test]
+fn bot_skill_unreadable_backup_json_is_never_deleted_as_stale() {
+    let h = Harness::new("symlink-meta-keep");
+    let src_dir = h.write_skill_dir(
+        LocalSkillSource::Agents,
+        "sym-meta",
+        &valid_skill_md("sym-meta", "Has existing backup metadata."),
+    );
+    let backup_dir = backup_dir_path(&h.nunchiro_home, LocalSkillSource::Agents, "sym-meta");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let meta_path = backup_dir.join(DISABLED_META_FILE);
+    // Simulate a backup.json present on disk (e.g. symlink backup) that fails to parse/read.
+    fs::write(&meta_path, b"{corrupt-or-transient").unwrap();
+
+    let err = attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Agents,
+        "sym-meta",
+        SkillAttachMode::MoveGlobal,
+    )
+    .expect_err("MoveGlobal must fail closed when backup.json exists but cannot be parsed");
+    assert!(
+        err.contains("global backup already exists"),
+        "unexpected error: {err}"
+    );
+    assert!(
+        meta_path.is_file(),
+        "clear_stale_backup_slot_if_safe must never delete an existing backup.json on read/parse failure"
+    );
+    assert!(src_dir.join("SKILL.md").is_file());
 }

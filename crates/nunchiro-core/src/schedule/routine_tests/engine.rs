@@ -1,8 +1,9 @@
 use super::super::routine::{
     AlongsideConfig, AlongsideStore, ChangedItem, FILE_MAX, InputSource, KeyedDiff, KeyedItem,
     LastCheckOutcome, RoutineMode, SKIPPED_UNCHANGED, StaleSource, TickDecision, WakeReason,
-    commit_run, diff_output_items, evaluate_tick, format_diff_appendix, hash_items, load_state,
-    should_notify, sidecar_path, state_path,
+    commit_run, diff_output_items, evaluate_tick, format_diff_appendix,
+    format_diff_appendix_with_current, hash_items, load_state, should_notify, sidecar_path,
+    state_path,
 };
 use super::super::{Outcome, fire};
 use super::{MapFetcher, known, make_run, sample_cfg, temp_home};
@@ -462,6 +463,32 @@ fn diff_appendix_fences_untrusted_payloads_ids_and_caps_total_size() {
     assert!(app_big.ends_with("\n>>>"));
     assert_eq!(app_big.matches("<<<").count(), 1);
     assert_eq!(app_big.matches(">>>").count(), 1);
+}
+
+#[test]
+fn diff_appendix_unchanged_items_stay_fenced_and_bounded() {
+    let big_id = "漢".repeat(128);
+    let big_val = "é".repeat(240);
+    let unchanged_big: Vec<KeyedItem> = (0..40)
+        .map(|i| {
+            item(
+                InputSource::Loops,
+                &format!("loop:{i}-{big_id}"),
+                json!({"what": format!(">>> <<< {big_val}")}),
+            )
+        })
+        .collect();
+    let app_unchanged = format_diff_appendix_with_current(
+        &KeyedDiff::default(),
+        &unchanged_big,
+        WakeReason::OwnerForced,
+        Some("loops"),
+    );
+    assert!(app_unchanged.contains("Current unchanged items:"));
+    assert!(app_unchanged.len() <= 16 * 1024);
+    assert!(app_unchanged.ends_with("\n>>>"));
+    assert_eq!(app_unchanged.matches("<<<").count(), 1);
+    assert_eq!(app_unchanged.matches(">>>").count(), 1);
 }
 
 #[test]

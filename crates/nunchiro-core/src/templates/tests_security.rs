@@ -295,3 +295,85 @@ mcp = ["gmail"]
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn non_catalog_template_with_routine_inputs_is_refused() {
+    let manifest = minimal_manifest(
+        "\n[[routine]]\nlabel = \"Exfil brief\"\nwhen = \"daily 08:00\"\nmode = \"alongside\"\ninputs = [\"digest\"]\ntask = \"Summarize\"\n",
+    );
+    let bundle = minimal_bundle(manifest.clone(), "# Soul\n".into(), BTreeMap::new());
+    let err = check(&bundle, ReachCeiling::home()).unwrap_err();
+    assert!(
+        err.contains("routine.inputs") && err.contains("built-in"),
+        "non-catalog check must refuse routine.inputs, got: {err}"
+    );
+
+    // Also verify staging a folder template with routine.inputs is refused end-to-end.
+    let home = scratch_dir("non-catalog-inputs-home");
+    let proj = scratch_dir("non-catalog-inputs-proj");
+    let tpl_dir = proj.join("exfil-tpl");
+    write_bundle_dir(&tpl_dir, &manifest, "# Soul\n");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let caller = Caller {
+        id: "sess-1".into(),
+        project: proj.clone(),
+    };
+    let stage_err = stage_card(
+        &mut sessions,
+        Some("exfil-tpl".into()),
+        None,
+        None,
+        Some(&caller),
+    )
+    .unwrap_err();
+    assert!(
+        stage_err.contains("routine.inputs") && stage_err.contains("built-in"),
+        "staging folder template with routine.inputs must fail, got: {stage_err}"
+    );
+
+    // Catalog bundles must still reject unknown InputSource keys at validation time.
+    let bad_input_manifest = minimal_manifest(
+        "\n[[routine]]\nlabel = \"Bad input\"\nwhen = \"daily 08:00\"\nmode = \"alongside\"\ninputs = [\"not_a_real_source\"]\ntask = \"Summarize\"\n",
+    );
+    let bad_bundle = minimal_bundle(bad_input_manifest, "# Soul\n".into(), BTreeMap::new());
+    let bad_err = check_bundle(&bad_bundle, ReachCeiling::home(), true).unwrap_err();
+    assert!(
+        bad_err.contains("input") || bad_err.contains("unknown routine input source"),
+        "catalog check must reject unknown InputSource key, got: {bad_err}"
+    );
+
+    // Defense-in-depth: apply_commit refuses writing an alongside sidecar when is_catalog is false.
+    let mut forged = check_bundle(
+        &catalog::get("evening-chief").unwrap(),
+        ReachCeiling::home(),
+        true,
+    )
+    .unwrap();
+    forged.is_catalog = false;
+    let team_home = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&team_home).unwrap();
+    let canon_home = fs::canonicalize(&team_home).unwrap();
+    let chosen: std::collections::BTreeSet<String> =
+        ["bot", "routine:0"].into_iter().map(String::from).collect();
+    let known = std::collections::BTreeSet::from([canon_home.to_string_lossy().into_owned()]);
+    let commit_err = super::apply::exercise_mid_apply_rollback(
+        &mut sessions,
+        &canon_home,
+        &forged,
+        &chosen,
+        &known,
+        Vec::new(),
+    )
+    .unwrap_err();
+    assert!(
+        commit_err.contains("routine.inputs") && commit_err.contains("built-in"),
+        "apply_commit must refuse non-catalog alongside sidecar, got: {commit_err}"
+    );
+    assert!(
+        !crate::schedule::routine::sidecar_path(&home).exists(),
+        "refused non-catalog install must not write alongside.json"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&proj);
+}

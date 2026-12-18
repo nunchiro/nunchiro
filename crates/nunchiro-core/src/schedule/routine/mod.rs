@@ -12,7 +12,8 @@ mod sidecar;
 
 pub use engine::{
     canonicalize_value, commit_run, diff_keyed_records, diff_output_items, evaluate_tick,
-    format_diff_appendix, hash_items, normalize_items, should_notify,
+    format_diff_appendix, format_diff_appendix_with_current, hash_items, normalize_items,
+    should_notify,
 };
 pub use fetch::{CoreFetcher, CoreSnapshot, SourceFetcher};
 pub(crate) use hook::{

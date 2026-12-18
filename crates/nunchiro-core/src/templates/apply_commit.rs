@@ -141,7 +141,11 @@ impl RollbackJournal {
 fn parse_alongside_config(
     entry_id: &str,
     routine: &RoutineSpec,
+    is_catalog: bool,
 ) -> Result<Option<AlongsideConfig>, String> {
+    if !routine.inputs.is_empty() && !is_catalog {
+        return Err("template routine.inputs is only allowed in built-in templates".into());
+    }
     if routine.mode.as_deref() != Some("alongside") || routine.inputs.is_empty() {
         return Ok(None);
     }
@@ -167,6 +171,7 @@ fn parse_alongside_config(
 fn preflight_routines(
     sessions: &Sessions,
     chosen_routines: &[(usize, &RoutineSpec)],
+    is_catalog: bool,
 ) -> Result<(), String> {
     if sessions.schedules.list()?.len() + chosen_routines.len() > MAX_ENTRIES {
         return Err(format!("too many scheduled runs (limit {MAX_ENTRIES})"));
@@ -177,7 +182,7 @@ fn preflight_routines(
         if let Some(cmd) = &routine.precheck {
             crate::schedule::check_precheck(cmd.trim())?;
         }
-        if parse_alongside_config("t1", routine)?.is_some() {
+        if parse_alongside_config("t1", routine, is_catalog)?.is_some() {
             alongside_count += 1;
         }
     }
@@ -224,7 +229,7 @@ pub(super) fn preflight(
     if !chosen_routines.is_empty() && !bot_checked && matching_bot.is_none() {
         return Err("routines require the bot part to be checked or already installed".into());
     }
-    preflight_routines(sessions, &chosen_routines)?;
+    preflight_routines(sessions, &chosen_routines, checked.is_catalog)?;
     let chosen_skills: Vec<&String> = checked
         .skills
         .keys()
@@ -387,18 +392,18 @@ fn install_routines(
         if let Some(cmd) = &routine.precheck {
             sessions.schedules.set_precheck(&entry.id, cmd.trim())?;
         }
-        if let Some(cfg) = parse_alongside_config(&entry.id, routine)? {
+        if let Some(cfg) = parse_alongside_config(&entry.id, routine, checked.is_catalog)? {
             let home = sessions.home();
             let sidecar_existed = fs::symlink_metadata(routine::sidecar_path(home)).is_ok();
             let dir_existed = fs::symlink_metadata(home.join(routine::SIDECAR_DIR)).is_ok();
             let mut store = AlongsideStore::load(home)?;
+            if !dir_existed {
+                journal.created_alongside_dir = true;
+            }
             store.upsert(cfg)?;
             journal.created_alongside.push(entry.id.clone());
             if !sidecar_existed {
                 journal.created_alongside_file = true;
-            }
-            if !dir_existed {
-                journal.created_alongside_dir = true;
             }
         }
         added_schedule = true;

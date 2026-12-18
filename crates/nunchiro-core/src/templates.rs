@@ -365,6 +365,7 @@ pub struct CheckedTemplate {
     pub hash: String,
     pub parts: Vec<InstallPart>,
     pub details: InstallDetails,
+    pub(crate) is_catalog: bool,
 }
 
 impl CheckedTemplate {

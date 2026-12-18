@@ -7,7 +7,7 @@ use crate::ledger::Ledger;
 use crate::loops::{Loops, draft as draft_loop};
 use crate::pressure::Who;
 use crate::schedule::routine::{
-    AlongsideStore, InputSource, RoutineMode, eval_before_start, sidecar_path,
+    AlongsideStore, InputSource, RoutineMode, commit_after_start, eval_before_start, sidecar_path,
 };
 use crate::sessions::Sessions;
 use crate::team::{Team, mask_secrets};
@@ -263,8 +263,8 @@ fn check_template_contracts() {
         .collect();
     assert_eq!(
         alongside_keys,
-        BTreeSet::from(["evening-chief", "morning-chief", "open-loops"]),
-        "only morning-chief, evening-chief, and open-loops should write alongside sidecars"
+        BTreeSet::from(["evening-chief", "open-loops"]),
+        "only evening-chief and open-loops should write alongside sidecars"
     );
 }
 
@@ -599,4 +599,158 @@ fn specialist_template_installs_into_project_place() {
 
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&proj);
+}
+
+fn seed_two_open_items(home: &Path, team_home: &Path, now: u64, use_loops: bool) -> String {
+    if use_loops {
+        let loops = Loops::open(home);
+        let r1 = loops
+            .add(
+                draft_loop(
+                    "waiting",
+                    "Mina",
+                    "Fix login crash",
+                    Some("2026-12-20"),
+                    "t",
+                )
+                .unwrap(),
+                now,
+            )
+            .unwrap();
+        loops
+            .add(
+                draft_loop(
+                    "waiting",
+                    "Sam",
+                    "Review Q4 budget",
+                    Some("2026-12-22"),
+                    "t",
+                )
+                .unwrap(),
+                now,
+            )
+            .unwrap();
+        return r1.id;
+    }
+    let ledger = Ledger::open(home);
+    let (a, _) = ledger
+        .make(team_home, None, "Fix login crash", &[], false, now)
+        .unwrap();
+    ledger
+        .make(team_home, None, "Review Q4 budget", &[], false, now)
+        .unwrap();
+    a.id
+}
+
+fn close_first_and_add_deploy(
+    home: &Path,
+    team_home: &Path,
+    first_id: &str,
+    now: u64,
+    use_loops: bool,
+) {
+    if use_loops {
+        let loops = Loops::open(home);
+        loops.close(first_id, now).unwrap();
+        loops
+            .add(
+                draft_loop("waiting", "Kai", "Approve deploy", Some("2026-12-23"), "t").unwrap(),
+                now,
+            )
+            .unwrap();
+    } else {
+        let ledger = Ledger::open(home);
+        ledger.close(first_id, "done", now).unwrap();
+        ledger
+            .make(team_home, None, "Approve deploy", &[], false, now)
+            .unwrap();
+    }
+}
+
+fn verify_second_run_and_forced_refresh(key: &str, use_loops: bool) {
+    let home = scratch_dir(&format!("alongside-runs-{key}"));
+    let team_home = Team::open(&home).home();
+    fs::create_dir_all(&team_home).unwrap();
+    let t1 = 1_760_000_000_000u64;
+    let first_id = seed_two_open_items(&home, &team_home, t1, use_loops);
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(&mut sessions, Some(key.to_string()), None, None, None).unwrap();
+    apply_card(
+        &mut sessions,
+        &staged.item_id,
+        Some(&["bot".into(), "routine:0".into()]),
+    )
+    .unwrap();
+    let entry = sessions.schedules.list().unwrap().remove(0);
+    let registry = Mutex::new(sessions);
+
+    // Run 1 (initial baseline): both items appear as added.
+    let prep1 = eval_before_start(&registry, &entry, t1, Who::Session)
+        .unwrap()
+        .expect("run 1 must wake");
+    let prompt1 = prep1.entry.run.task.as_deref().unwrap_or_default();
+    assert!(
+        prompt1.contains("Fix login crash"),
+        "{key} run 1: {prompt1}"
+    );
+    assert!(
+        prompt1.contains("Review Q4 budget"),
+        "{key} run 1: {prompt1}"
+    );
+    commit_after_start(&prep1);
+
+    // Run 2 (diff wake): removed includes title/summary, unchanged includes carried item, added includes new item.
+    let t2 = t1 + 3_600_000;
+    close_first_and_add_deploy(&home, &team_home, &first_id, t2, use_loops);
+    let prep2 = eval_before_start(&registry, &entry, t2, Who::Session)
+        .unwrap()
+        .expect("run 2 must wake on diff");
+    let prompt2 = prep2.entry.run.task.as_deref().unwrap_or_default();
+    assert!(
+        prompt2
+            .lines()
+            .any(|l| l.starts_with("- [") && l.contains("Fix login crash")),
+        "{key} run 2 must include removed item summary: {prompt2}"
+    );
+    assert!(
+        prompt2
+            .lines()
+            .any(|l| l.starts_with("= [") && l.contains("Review Q4 budget")),
+        "{key} run 2 must include unchanged item: {prompt2}"
+    );
+    assert!(
+        prompt2
+            .lines()
+            .any(|l| l.starts_with("+ [") && l.contains("Approve deploy")),
+        "{key} run 2 must include added item: {prompt2}"
+    );
+    commit_after_start(&prep2);
+
+    // Run 3 (forced refresh with no changes): unchanged items stay visible in the prompt.
+    let prep3 = eval_before_start(&registry, &entry, t2 + 60_000, Who::Window)
+        .unwrap()
+        .expect("run 3 forced refresh must wake");
+    let prompt3 = prep3.entry.run.task.as_deref().unwrap_or_default();
+    assert!(
+        prompt3
+            .lines()
+            .any(|l| l.starts_with("= [") && l.contains("Review Q4 budget")),
+        "{key} run 3 forced refresh must include Review Q4 budget: {prompt3}"
+    );
+    assert!(
+        prompt3
+            .lines()
+            .any(|l| l.starts_with("= [") && l.contains("Approve deploy")),
+        "{key} run 3 forced refresh must include Approve deploy: {prompt3}"
+    );
+
+    drop(registry);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn alongside_templates_second_run_and_forced_refresh_preserve_context() {
+    verify_second_run_and_forced_refresh("evening-chief", false);
+    verify_second_run_and_forced_refresh("open-loops", true);
 }

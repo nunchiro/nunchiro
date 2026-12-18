@@ -10943,6 +10943,37 @@
             "place"
           ],
           "type": "object"
+        },
+        {
+          "description": "The core's own card for an outward action whose result it never saw (a crash or a timeout in the middle of it):\na yes says that it happened, a no that it did not, as `nunchiro life reconcile` does. Until then the same `target`\nwaits. `at` is when the action was sent off. Both answers settle, so both come from the card only (`confirmed`).",
+          "properties": {
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "effect_id": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "type": {
+              "const": "effect_unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "effect_id",
+            "op",
+            "target",
+            "at"
+          ],
+          "type": "object"
         }
       ]
     },

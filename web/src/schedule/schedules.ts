@@ -19,9 +19,11 @@ export type Run = { kind: string; project: string; label: string; model?: string
 /** `session` absent: the run could not start. `result` absent: the session still works on it. `skipped` (ticket 1002):
  *  more than 2 h late, so not run. */
 export type Last = { session?: string; at: number; result?: 'finished' | 'needs_you' | 'failed' | 'skipped' | 'held'; reason?: string };
-/** `days`: 0 Sunday to 6 Saturday, only on a repeating one; absent is every day. `next_ms` means nothing while paused.
+/** `days`: 0 Sunday to 6 Saturday, only on a repeating one; absent is every day. `next_ms` means nothing while paused or
+ *  held. `pause_for_unknown` (schedule/unknown.rs): the core holds it, since it never saw the end of the run in `session`;
+ *  only that session's end, seen by the core, lifts it, never the owner's switch.
  *  `earlier` (ticket 1002): the runs before `last`, newest first, for the run log. */
-export type Schedule = { id: string; run: Run; at: string; daily: boolean; next_ms: number; days?: number[]; paused?: boolean; last?: Last; earlier?: Last[] };
+export type Schedule = { id: string; run: Run; at: string; daily: boolean; next_ms: number; days?: number[]; paused?: boolean; pause_for_unknown?: { session: string; since: number }; last?: Last; earlier?: Last[] };
 
 let state: Schedule[] | null = null;
 const subs = new Set<() => void>();
@@ -146,6 +148,7 @@ export function dayWords(t: T, ms: number, now = Date.now()): string {
 /** The next run, short and never a second time of day beside the schedule's own: "running now", "paused", "in 40 min",
  *  "in 9 hours" (under a day), "in 2 days" (under a week), else the date alone ("Dec 31, 2027"). `nextExact` has the moment. */
 export function nextWords(t: T, s: Schedule, now = Date.now()): string {
+  if (s.pause_for_unknown) return t(s.paused ? 'schedule.paused' : 'schedule.result.held'); // before "running now": its last run has no result either
   if (s.last && !s.last.result) return t('schedule.running');
   if (ranOnce(s)) return t(s.last?.result === 'failed' ? 'schedule.result.failed' : s.last?.result === 'skipped' ? 'schedule.result.skipped' : s.last?.result === 'held' ? 'schedule.result.held' : 'look8.ran'); // look v11 Home S3-1: a failed (or skipped) run never reads "ran"
   if (s.paused) return t('schedule.paused');
@@ -157,7 +160,10 @@ export function nextWords(t: T, s: Schedule, now = Date.now()): string {
   return dateWords(new Date(s.next_ms));
 }
 /** The next run's exact day and time, for the row's tooltip and its accessible text; '' while it has none. */
-export const nextExact = (t: T, s: Schedule, now = Date.now()) => (s.paused || ranOnce(s) || (s.last && !s.last.result) ? '' : dayWords(t, s.next_ms, now));
+export const nextExact = (t: T, s: Schedule, now = Date.now()) => (s.paused || s.pause_for_unknown || ranOnce(s) || (s.last && !s.last.result) ? '' : dayWords(t, s.next_ms, now));
+
+/** The last run is the one whose end the core never saw. A later Run now is a run of its own, with its own result. */
+export const endUnknown = (s: Schedule) => !!s.pause_for_unknown && s.last?.session === s.pause_for_unknown.session && s.last.result !== 'failed';
 
 /** A failed scheduled run as an owner card (eighth look, Home S2-B). The one place that reads the core's fields for it
  *  (`owner: {type: 'schedule', change: 'failed', id, run, when, place, line, reason}`; the item's `session_id` is the

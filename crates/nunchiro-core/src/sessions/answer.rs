@@ -1,5 +1,7 @@
 //! Answering a waiting item: a permission, question, dialog or card, from the owner or a session.
 use super::*;
+pub(super) const ON_ITS_CARD: &str =
+    "answer it on its card: the card shows all of what the yes applies";
 impl Sessions {
     pub(super) fn answer(&mut self, id: &str, answer: queue::Answer, confirmed: bool) -> Response {
         // A card kind's yes is given on its card, which shows all of what the yes applies; its request says so
@@ -11,7 +13,7 @@ impl Sessions {
             && let Some(item) = self.queue.owner_decision(id)
             && !item.owner.as_ref().is_some_and(|o| o.yes_off_card())
         {
-            return Err("answer it on its card: the card shows all of what the yes applies".into());
+            return Err(ON_ITS_CARD.into());
         }
         if let Some(reply) = crate::project_notes::answer_card(self, id, &answer) {
             return reply;
@@ -23,6 +25,9 @@ impl Sessions {
             return Ok(reply);
         }
         if let Some(reply) = self.seal_agent_browser_answer(id, &answer)? {
+            return Ok(reply);
+        }
+        if let Some(reply) = super::outbox::effect_unknown_answer(self, id, &answer, confirmed)? {
             return Ok(reply);
         }
         if let Some(reply) = crate::team::skills::answer_card(self, id, &answer, queue::now_ms())? {

@@ -115,6 +115,7 @@ export const KNOWN_OWNER_TYPES = new Set([
   'hands_handoff',
   'hands_fill',
   'machine_policy',
+  'effect_unknown',
   'item_ask',
 ]);
 
@@ -155,6 +156,8 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
     // Unrecognized future or retired owner ask kinds fail closed as read-only (matching UnknownOwnerCard).
     if (!d.owner || !KNOWN_OWNER_TYPES.has(d.owner.type))
       return { acts: [], terminal: [], note: t('settings.err.version') };
+    // Its no says "it did not happen", which frees the target: never offered here as a Not now.
+    if (d.owner.type === 'effect_unknown') return { acts: [], terminal: [], note: t('decisions.openCard') };
     // Every other known interactive card kind: the strip/tree row shows one cut line, so it offers
     // only the kind's own no (never an unconfirmed Y key) and prompts opening the card directly (no bounce to Decisions).
     const no: Record<string, Key> = {

@@ -6,6 +6,8 @@ import { Fragment, useEffect, useRef, useState, type ReactElement } from 'react'
 import { accountName } from '../api';
 import { DecisionCard } from '../chat/DecisionCard';
 import { plain } from '../chat/pending';
+import type { Key } from '../i18n';
+import { dayWords } from '../schedule/schedules';
 import { whoOf, type Answer } from '../queue/answer';
 import { asks, isUnknownOwnerAsk, waitingCount } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
@@ -232,6 +234,56 @@ function MachinePolicyCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
   );
 }
 
+const UNKNOWN_OPS: Record<string, Key> = {
+  calendar_create: 'outbox.unknown.calendarCreate',
+  calendar_move: 'outbox.unknown.calendarMove',
+  reminder_add: 'outbox.unknown.reminderAdd',
+  reminder_complete: 'outbox.unknown.reminderComplete',
+  shortcut_run: 'outbox.unknown.shortcutRun',
+};
+/** An outward action whose result Nunchiro never saw (a crash or a timeout in the middle). Both buttons settle it, as
+ *  `nunchiro life reconcile` does; until then its target waits. */
+function UnknownResultCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState(false);
+  if (d.owner?.type !== 'effect_unknown') return null;
+  const { op, target, at } = d.owner;
+  const what = t('outbox.unknown.title', { action: Object.hasOwn(UNKNOWN_OPS, op) ? t(UNKNOWN_OPS[op]) : plain(op) });
+  const send = (happened: boolean) => {
+    const p = onAnswer(d, { type: happened ? 'allow_once' : 'deny' }, true);
+    if (!p) return;
+    setDone(true);
+    p.then(
+      () => {},
+      (e: Error) => (setErr(rawError(e)), setDone(false)),
+    );
+  };
+  return (
+    <div className="deccard hosted" role="group" aria-label={what} data-item={d.id} data-unknown-result>
+      <div className="dwh">
+        <b>{t('outbox.card.kindHelper')}</b>
+        <span className="tm">{dayWords(t, at)}</span>
+      </div>
+      <div className="dc-item">
+        <p className="dc-what">{what}</p>
+        <p className="dc-why" data-target>
+          {t('outbox.effect.target')}: {plain(target)}
+        </p>
+        <p className="dc-why">{t('outbox.unknown.why')}</p>
+        <ErrorLine t={t} error={err} className="dc-hint err" />
+        <div className="dc-btns">
+          <button type="button" className="b" data-act="happened" disabled={done} onClick={() => send(true)}>
+            {t('outbox.unknown.yes')}
+          </button>
+          <button type="button" className="b" data-act="not-happened" disabled={done} onClick={() => send(false)}>
+            {t('outbox.unknown.no')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const projected = useAsks();
@@ -264,6 +316,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff' || isSignIn(d) || isFill(d));
   const machinePolicies = owner.filter((d) => d.owner?.type === 'machine_policy');
+  const unknownResults = owner.filter((d) => d.owner?.type === 'effect_unknown');
   const unknownAsks = owner.filter(isUnknownOwnerAsk);
   const count = waitingCount(sessions, owner);
   // Every owner card says what its session read from outside first ("after reading: web").
@@ -319,6 +372,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           )}
           {outbox.map((d) => (
             <OutboxCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
+          ))}
+          {unknownResults.map((d) => (
+            <UnknownResultCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
           ))}
           {schedules.map((d) =>
             read(

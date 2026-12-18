@@ -349,6 +349,15 @@ pub enum OwnerAsk {
         from: String,
         place: PathBuf,
     },
+    /// The core's own card for an outward action whose result it never saw (a crash or a timeout in the middle of it):
+    /// a yes says that it happened, a no that it did not, as `nunchiro life reconcile` does. Until then the same `target`
+    /// waits. `at` is when the action was sent off. Both answers settle, so both come from the card only (`confirmed`).
+    EffectUnknown {
+        effect_id: String,
+        op: String,
+        target: String,
+        at: u64,
+    },
     /// A kind this build does not know: a newer core's, read by an older CLI or window. Never stored (the store sets
     /// such an item aside on load, `OWNER_KINDS`), never answered with a yes: it reads as "answer this on a supported
     /// Mac", so a reader keeps the rest of the snapshot instead of failing on it.
@@ -426,6 +435,7 @@ impl OwnerAsk {
             | OwnerAsk::HandsHandoff { .. }
             | OwnerAsk::HandsFill { .. }
             | OwnerAsk::MachinePolicy { .. }
+            | OwnerAsk::EffectUnknown { .. }
             | OwnerAsk::Unknown => false,
         }
     }
@@ -515,6 +525,7 @@ fn owner_text(ask: &OwnerAsk) -> String {
                 "task {task} ({title}) is stuck: nothing changed in the last two check-ins of {seat}"
             ),
         },
+        OwnerAsk::EffectUnknown { .. } => effect_unknown_text(ask),
         _ => owner_text_more(ask),
     }
 }
@@ -632,6 +643,18 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
         _ => unreachable!("owner_text says the other kinds"),
     }
 }
+fn effect_unknown_text(ask: &OwnerAsk) -> String {
+    let OwnerAsk::EffectUnknown {
+        effect_id,
+        op,
+        target,
+        ..
+    } = ask
+    else {
+        return String::new();
+    };
+    format!("say whether {op} on {target} happened: its result is unknown ({effect_id})")
+}
 /// Ticket 1002 lane 2: every `OwnerAsk` tag this core reads. A stored owner item of another tag (a newer core's kind)
 /// is left out at load, so a downgrade keeps the rest of the store.
 pub(super) const OWNER_KINDS: &[&str] = &[
@@ -667,6 +690,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "hands_handoff",
     "hands_fill",
     "machine_policy",
+    "effect_unknown",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
@@ -828,6 +852,10 @@ fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
                 ..
             },
         ) => target == t && place == p,
+        (
+            OwnerAsk::EffectUnknown { effect_id, .. },
+            OwnerAsk::EffectUnknown { effect_id: e, .. },
+        ) => effect_id == e,
         _ => false,
     }
 }
@@ -1210,6 +1238,51 @@ impl Queue {
             }
         };
         self.purge_effect_cards_not_in(&live)
+    }
+    /// Each tick: one card for each outward action whose result is unknown and unsettled, and none for a settled one, also
+    /// when the command line settled it. The store is read again only when its file changed: a restart, a timeout, a
+    /// press and `nunchiro life reconcile` each write it.
+    pub(crate) fn sync_unknown_effects(&mut self) {
+        use crate::outbox::effect::{EFFECTS_FILE, EffectStore};
+        use std::os::unix::fs::MetadataExt;
+        let seen = std::fs::symlink_metadata(self.home.join(EFFECTS_FILE))
+            .ok()
+            .map(|m| (m.ino(), m.mtime(), m.mtime_nsec(), m.len()));
+        if seen == self.effects_seen {
+            return;
+        }
+        match EffectStore::open(&self.home) {
+            // Not all stored (the owner's list is full): the next tick tries again.
+            Ok(store) if self.unknown_effect_cards(&store).is_err() => return,
+            Ok(_) => {}
+            Err(e) => eprintln!("outbox: actions with an unknown result not read: {e}"),
+        }
+        self.effects_seen = seen;
+    }
+    fn unknown_effect_cards(
+        &mut self,
+        store: &crate::outbox::effect::EffectStore,
+    ) -> Result<(), String> {
+        let open = |id: &str| store.unsettled().any(|r| r.id == id);
+        let settled = |i: &Decision| matches!(&i.owner, Some(OwnerAsk::EffectUnknown { effect_id, .. }) if !open(effect_id));
+        if self.disk.owner.iter().any(settled) {
+            self.answer_owner(settled)?;
+        }
+        for r in store.unsettled() {
+            let crate::outbox::effect::EffectState::Unknown { at, .. } = r.state else {
+                continue;
+            };
+            self.ask_owner(
+                "owner",
+                OwnerAsk::EffectUnknown {
+                    effect_id: r.id.clone(),
+                    op: r.op.clone(),
+                    target: r.resource.clone(),
+                    at: r.started_at.unwrap_or(at),
+                },
+            )?;
+        }
+        Ok(())
     }
     fn purge_effect_cards_not_in(&mut self, live: &BTreeSet<String>) -> Result<usize, String> {
         self.outbox_approved

@@ -1,6 +1,7 @@
 // Tree: the jump from a decision row (split out of App.tsx, needs 183).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { failedRunCard } from '../schedule/schedules';
+import { hasCard } from '../tree/decisions';
 import type { Decision, Session } from '../types';
 
 /** `queue.focus <id>`: ticket 08's strip listens for this to focus the item's answer card. Ticket 197: an item with no
@@ -17,10 +18,10 @@ export function emitQueueFocus(d: Pick<Decision, 'id' | 'session_id'>) {
 /** Ticket 197: opens the Board modal (useBoardRail), never closes it. */
 export const BOARD_OPEN = 'nunchiro:board.open';
 
-type Deps = { open: (id: string) => void; active: string | null; tabs: string[]; setActive: (id: string | null) => void; /** unused since the chat lost its decision line; App.tsx:311 stops passing it (seam, REPORT Handoff) */ sessions?: Session[] };
+type Deps = { open: (id: string) => void; active: string | null; tabs: string[]; setActive: (id: string | null) => void; sessions?: Session[] };
 
 /** V2-8e: a decision row's action and its jump to the Decisions widget (and back). `onAnswer` stays in App (the answer path). */
-export function useDecisionJump({ open, active, tabs, setActive }: Deps) {
+export function useDecisionJump({ open, active, tabs, setActive, sessions }: Deps) {
   // V2-8e: a jump from a decision row to its session's item in the Decisions widget; the session tab it came from
   // (Esc, Cmd+[ return there), the tab the window was on, and a number that changes with each jump (the focus ask).
   const [jump, setJump] = useState<{ to: string; from: string | null; tab: string | null; n: number; asked: boolean } | null>(null);
@@ -28,11 +29,14 @@ export function useDecisionJump({ open, active, tabs, setActive }: Deps) {
   const onAction = useCallback(
     (d: Decision) => {
       // v1b-18: a board item has no session tab. Nor has a failed scheduled run's card: its `session_id` is the
-      // schedule's id (the core's shape, eighth look), never a session to open.
-      if (d.session_id && !failedRunCard(d)) open(d.session_id);
+      // schedule's id (the core's shape, eighth look), never a session to open. Synthetic owner session ids (such as
+      // `effect_unknown`'s `"owner"`) are not real sessions either; open the Decisions pane for their card.
+      const realSession = !!d.session_id && !failedRunCard(d) && (!sessions || sessions.some((s) => s.id === d.session_id));
+      if (realSession) open(d.session_id);
+      else if (hasCard(d)) showDecisions.current();
       emitQueueFocus(d);
     },
-    [open],
+    [open, sessions],
   );
   const onDetails = useCallback(
     (d: Decision) => {

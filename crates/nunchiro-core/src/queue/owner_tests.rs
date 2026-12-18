@@ -597,6 +597,12 @@ fn known_in_v010_classifies_legacy_and_post_v010_owner_asks() {
     // All post-v0.1.0 variants + Unknown must return false so v0.1.0 Request::List never fails.
     let post_v010 = [
         OwnerAsk::SealAgentBrowser,
+        OwnerAsk::EffectUnknown {
+            effect_id: "eff-1".into(),
+            op: "calendar_create".into(),
+            target: "calendar:Work".into(),
+            at: 1,
+        },
         OwnerAsk::ItemAsk {
             task: "t".into(),
             title: "T".into(),

@@ -76,8 +76,6 @@ declare module '../index' {
     "field.autoCleanWorktrees": true;
     "field.branchPrefix": true;
     "field.worktreeRoot": true;
-    "field.autoEnqueueGuard": true;
-    "field.staleRetention": true;
     "field.keepAwake": true;
     "lifetime.keepAwake": true;
     "lifetime.keepAwakeHint": true;
@@ -204,8 +202,6 @@ export const en = {
   "field.autoCleanWorktrees": "Auto-clean merged worktrees",
   "field.branchPrefix": 'Branch name prefix for new worktrees',
   "field.worktreeRoot": 'Folder for new worktrees',
-  "field.autoEnqueueGuard": 'Auto-enqueue guard',
-  "field.staleRetention": 'Keep stale worktrees',
   "field.keepAwake": "Keep this Mac awake while a session is working",
   "lifetime.keepAwake": "Keep this Mac awake while a session is working",
   "lifetime.keepAwakeHint": "The display can still sleep. This ends 2 minutes after the agent’s last reply. A cup icon shows in the menu bar while it is on.",
@@ -326,8 +322,6 @@ export const ko = {
   "field.autoCleanWorktrees": "병합된 워크트리 자동 정리",
   "field.branchPrefix": "새 워크트리 브랜치 이름 접두사",
   "field.worktreeRoot": "워크트리를 만들 폴더",
-  "field.autoEnqueueGuard": '자동 대기열 추가 보호',
-  "field.staleRetention": '멈춘 워크트리 보관',
   "field.keepAwake": "세션이 작업 중이면 이 Mac의 잠자기 방지",
   "lifetime.keepAwake": "세션이 작업 중이면 이 Mac의 잠자기 방지",
   "lifetime.keepAwakeHint": "화면은 잠자기 상태가 될 수 있습니다. 마지막 턴이 끝난 뒤 2분 후 해제됩니다. 메뉴 막대에 컵이 표시됩니다.",
@@ -453,8 +447,6 @@ export const ja = {
   "field.autoCleanWorktrees": "マージ済みワークツリーを自動でクリーンアップ",
   "field.branchPrefix": '新しいワークツリーのブランチ名の接頭辞',
   "field.worktreeRoot": 'ワークツリーを作るフォルダー',
-  "field.autoEnqueueGuard": '自動キュー追加ガード',
-  "field.staleRetention": '古いワークツリーの保持',
   "field.keepAwake": "セッションの動作中は Mac をスリープさせない",
   "lifetime.keepAwake": "セッションの動作中は Mac をスリープさせない",
   "lifetime.keepAwakeHint": "ディスプレイはスリープすることがあります。エージェントの最後の返信から 2 分後に解除されます。オンの間はメニューバーにカップのアイコンが表示されます。",
@@ -580,8 +572,6 @@ export const zhHans = {
   "field.autoCleanWorktrees": "自动清理已合并的工作树",
   "field.branchPrefix": '新工作树的分支名前缀',
   "field.worktreeRoot": '新工作树所在的文件夹',
-  "field.autoEnqueueGuard": '自动入队保护',
-  "field.staleRetention": '保留陈旧工作树',
   "field.keepAwake": "在会话运行时保持 Mac 唤醒",
   "lifetime.keepAwake": "在会话运行时保持 Mac 唤醒",
   "lifetime.keepAwakeHint": "显示器仍可休眠。代理最后一次回复 2 分钟后结束。开启时菜单栏会显示杯子图标。",
@@ -707,8 +697,6 @@ export const zhHant = {
   "field.autoCleanWorktrees": "自動清理已合併的工作樹",
   "field.branchPrefix": '新工作樹的分支名稱前綴',
   "field.worktreeRoot": '新工作樹所在的資料夾',
-  "field.autoEnqueueGuard": '自動排入佇列防護',
-  "field.staleRetention": '保留過舊的工作樹',
   "field.keepAwake": "工作階段執行時讓這台 Mac 保持喚醒",
   "lifetime.keepAwake": "工作階段執行時讓這台 Mac 保持喚醒",
   "lifetime.keepAwakeHint": "顯示器仍可能休眠。最後一輪結束 2 分鐘後解除。選單列會顯示咖啡杯圖示。",
@@ -834,8 +822,6 @@ export const es = {
   "field.autoCleanWorktrees": "Limpieza automática de árboles de trabajo fusionados",
   "field.branchPrefix": 'Prefijo de rama para árboles de trabajo nuevos',
   "field.worktreeRoot": 'Carpeta para árboles de trabajo nuevos',
-  "field.autoEnqueueGuard": 'Protección de entrada automática en la cola',
-  "field.staleRetention": 'Conservar árboles de trabajo antiguos',
   "field.keepAwake": "Mantener este Mac activo mientras una sesión está trabajando",
   "lifetime.keepAwake": "Mantener este Mac activo mientras una sesión está trabajando",
   "lifetime.keepAwakeHint": "La pantalla puede entrar en reposo igualmente. Termina 2 minutos después de la última respuesta del agente. Mientras está activo, se muestra un icono de taza en la barra de menús.",
@@ -961,8 +947,6 @@ export const fr = {
   "field.autoCleanWorktrees": "Nettoyer automatiquement les arbres de travail fusionnés",
   "field.branchPrefix": 'Préfixe de branche des nouveaux arbres de travail',
   "field.worktreeRoot": 'Dossier des nouveaux arbres de travail',
-  "field.autoEnqueueGuard": 'Garde de mise en file automatique',
-  "field.staleRetention": 'Garder les anciens arbres de travail',
   "field.keepAwake": "Garder ce Mac éveillé pendant qu’une session travaille",
   "lifetime.keepAwake": "Garder ce Mac éveillé pendant qu’une session travaille",
   "lifetime.keepAwakeHint": "L’écran peut quand même se mettre en veille. Cela prend fin 2 minutes après la dernière réponse de l’agent. Une icône de tasse s’affiche dans la barre des menus tant que c’est actif.",
@@ -1088,8 +1072,6 @@ export const pt = {
   "field.autoCleanWorktrees": "Limpeza automática de árvores de trabalho mescladas",
   "field.branchPrefix": 'Prefixo de branch para árvores de trabalho novas',
   "field.worktreeRoot": 'Pasta para árvores de trabalho novas',
-  "field.autoEnqueueGuard": 'Proteção de entrada automática na fila',
-  "field.staleRetention": 'Manter árvores de trabalho paradas',
   "field.keepAwake": "Manter este Mac ativo enquanto uma sessão estiver trabalhando",
   "lifetime.keepAwake": "Manter este Mac ativo enquanto uma sessão estiver trabalhando",
   "lifetime.keepAwakeHint": "A tela ainda pode entrar em repouso. Termina 2 minutos após a última resposta do agente. Um ícone de xícara aparece na barra de menus enquanto estiver ativo.",

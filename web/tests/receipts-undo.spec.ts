@@ -278,6 +278,7 @@ test('retired_on_card_in_decisions_route_is_removed', () => {
     { type: 'handoff' },
     { type: 'face_offer' },
     { type: 'machine_policy' },
+    { type: 'effect_unknown' },
     { type: 'a_future_kind' },
   ]) {
     const p = plan(mk(owner), undefined, t);

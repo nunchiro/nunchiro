@@ -409,6 +409,8 @@ pub struct Queue {
     /// Ticket 1002 lane 2 (check M7f): the user's yes on an Outbox card (card id, when) and the approved cards. Memory
     /// only, never on disk: nothing written to the store can approve or spend a card, and a restart drops both.
     outbox_yes: BTreeMap<String, u64>,
+    /// The effect store's file as `sync_unknown_effects` last read it (inode, mtime, length).
+    effects_seen: Option<(u64, i64, i64, u64)>,
     outbox_approved: Vec<Approved>,
     /// Round 2: owner items of a kind this core does not know (a newer core's), shown nowhere and written back as read.
     foreign_owner: Vec<Value>,

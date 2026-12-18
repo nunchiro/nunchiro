@@ -79,6 +79,9 @@ export const ROWS: Record<string, Row> = {
   // Machine policy proposals carry validated policy fields (including role_note); reason is shown apart and applies nothing.
   machine_policy: { seat: 'Main', args: (v) => ['machines', 'propose', 'this', '--role-note', v, '--reason', 'Keep heavy work off laptop'], applied: ['patch', 'role_note'] },
 
+  // The action's name is one of the core's own and the target is the one the user said yes to on its Outbox card.
+  effect_unknown: { none: "the core's own words and the target of an Outbox card the user approved" },
+
   codex_reset: { later: 'an agent writes the reason' },
   merge: { later: 'an agent writes the title and the lessons' },
   stall: { later: "the title and the error are a task's and a run's words" },

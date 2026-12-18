@@ -108,7 +108,7 @@ const FEATURE_FIELDS: { file: string; keys: string[]; tail: (k: string) => strin
   { file: 'features/user-env.tsx', keys: ['envInheritShell', 'envNames', 'envStripSecrets', 'envKeepSecrets'], tail: (k) => `field.${k}` }, // ticket 260 (4210e1239); ticket 1008 (bf1143e1b)
   { file: 'features/approvals.tsx', keys: ['allowFullAccess', 'pauseEverything', 'homeChief'], tail: (k) => k }, // Permissions & Approvals; Home chief: ticket 1002 (38ba57d59)
   { file: 'features/wt-files.tsx', keys: ['sharedFiles', 'sparsePreset'], tail: (k) => `field.${k}` }, // ticket 253 (5527d53b6)
-  { file: 'features/builtin.ts', keys: ['barsAutohide', 'extWidgets', 'autoEnqueueGuard', 'staleRetention'], tail: (k) => k }, // the Layout page's auto-hide row; the Layout page's widgets; the Git page's two
+  { file: 'features/builtin.ts', keys: ['barsAutohide', 'extWidgets'], tail: (k) => k }, // the Layout page's auto-hide row; the Layout page's widgets
   { file: 'lead/place.tsx', keys: ['place'], tail: (k) => k }, // ticket 1099 A: PLACE_FIELD, registered by features/team.tsx
   { file: 'features/plugins.tsx', keys: ['plugins'], tail: (k) => k }, // #86: the Settings > Plugins page
 ];

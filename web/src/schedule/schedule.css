@@ -237,7 +237,8 @@ button.sched-dot:hover {
   background: var(--tint-1); /* ticket 1041 (A): one tint step, no outline */
 }
 .sched-whole,
-.sched-last {
+.sched-last,
+.sched-held {
   margin: 0;
   overflow-wrap: anywhere;
 }

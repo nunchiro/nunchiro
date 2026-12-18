@@ -144,9 +144,6 @@ declare module '../index' {
     'machineUi.lowerHeavy': true;
     'machineUi.raiseHeavy': true;
     'machineUi.heavyHelp': true;
-    'machineUi.pacing': true;
-    'machineUi.off': true;
-    'machineUi.pacingHelp': true;
     'machineUi.diskMark': true;
     'machineUi.diskMarkAuto': true;
     'machineUi.lowerDisk': true;
@@ -359,9 +356,6 @@ export const en = {
   'machineUi.lowerHeavy': 'Lower Heavy jobs at once',
   'machineUi.raiseHeavy': 'Raise Heavy jobs at once',
   'machineUi.heavyHelp': 'Builds and test runs wait in line above this number.',
-  'machineUi.pacing': 'Start pacing',
-  'machineUi.off': 'Off',
-  'machineUi.pacingHelp': 'Slows a project that starts sessions very fast, and tells you if it does not stop.',
   'machineUi.diskMark': 'Low disk mark (GB)',
   'machineUi.diskMarkAuto': 'Automatic (10 GB)',
   'machineUi.lowerDisk': 'Lower Low disk mark',
@@ -573,9 +567,6 @@ export const ko = {
   'machineUi.lowerHeavy': '동시 무거운 작업 낮추기',
   'machineUi.raiseHeavy': '동시 무거운 작업 높이기',
   'machineUi.heavyHelp': '이 수를 넘는 빌드와 테스트 실행은 줄을 서서 기다립니다.',
-  'machineUi.pacing': '시작 속도 조절',
-  'machineUi.off': '끔',
-  'machineUi.pacingHelp': '세션을 매우 빠르게 시작하는 프로젝트를 늦추고, 멈추지 않으면 알려 줍니다.',
   'machineUi.diskMark': '디스크 부족 기준 (GB)',
   'machineUi.diskMarkAuto': '자동 (10 GB)',
   'machineUi.lowerDisk': '디스크 부족 기준 낮추기',
@@ -787,9 +778,6 @@ export const ja = {
   'machineUi.lowerHeavy': '同時の重い作業を下げる',
   'machineUi.raiseHeavy': '同時の重い作業を上げる',
   'machineUi.heavyHelp': 'この数を超えるビルドとテスト実行は順番待ちになります。',
-  'machineUi.pacing': '開始ペース',
-  'machineUi.off': 'オフ',
-  'machineUi.pacingHelp': 'セッションを非常に速く開始するプロジェクトを遅らせ、止まらない場合は知らせます。',
   'machineUi.diskMark': 'ディスク不足の目安 (GB)',
   'machineUi.diskMarkAuto': '自動 (10 GB)',
   'machineUi.lowerDisk': 'ディスク不足の目安を下げる',
@@ -1001,9 +989,6 @@ export const zhHans = {
   'machineUi.lowerHeavy': '降低同时运行的重任务',
   'machineUi.raiseHeavy': '提高同时运行的重任务',
   'machineUi.heavyHelp': '超过此数量的构建和测试会排队等待。',
-  'machineUi.pacing': '启动节奏',
-  'machineUi.off': '关闭',
-  'machineUi.pacingHelp': '放慢启动会话过快的项目，若它不停止会告诉你。',
   'machineUi.diskMark': '磁盘不足阈值 (GB)',
   'machineUi.diskMarkAuto': '自动（10 GB）',
   'machineUi.lowerDisk': '降低磁盘不足阈值',
@@ -1215,9 +1200,6 @@ export const zhHant = {
   'machineUi.lowerHeavy': '降低同時執行的重任務',
   'machineUi.raiseHeavy': '提高同時執行的重任務',
   'machineUi.heavyHelp': '超過此數量的建置和測試會排隊等待。',
-  'machineUi.pacing': '啟動節奏',
-  'machineUi.off': '關閉',
-  'machineUi.pacingHelp': '放慢啟動工作階段過快的專案，若它不停止會告訴你。',
   'machineUi.diskMark': '磁碟不足門檻 (GB)',
   'machineUi.diskMarkAuto': '自動（10 GB）',
   'machineUi.lowerDisk': '降低磁碟不足門檻',
@@ -1429,9 +1411,6 @@ export const es = {
   'machineUi.lowerHeavy': 'Bajar tareas pesadas a la vez',
   'machineUi.raiseHeavy': 'Subir tareas pesadas a la vez',
   'machineUi.heavyHelp': 'Las compilaciones y pruebas por encima de este número esperan en cola.',
-  'machineUi.pacing': 'Ritmo de inicio',
-  'machineUi.off': 'Desactivado',
-  'machineUi.pacingHelp': 'Frena un proyecto que inicia sesiones muy rápido y te avisa si no para.',
   'machineUi.diskMark': 'Umbral de disco bajo (GB)',
   'machineUi.diskMarkAuto': 'Automático (10 GB)',
   'machineUi.lowerDisk': 'Bajar el umbral de disco bajo',
@@ -1643,9 +1622,6 @@ export const fr = {
   'machineUi.lowerHeavy': 'Baisser les tâches lourdes simultanées',
   'machineUi.raiseHeavy': 'Augmenter les tâches lourdes simultanées',
   'machineUi.heavyHelp': 'Au-delà de ce nombre, builds et tests attendent leur tour.',
-  'machineUi.pacing': 'Rythme de démarrage',
-  'machineUi.off': 'Désactivé',
-  'machineUi.pacingHelp': 'Ralentit un projet qui lance des sessions très vite et vous prévient s’il ne s’arrête pas.',
   'machineUi.diskMark': 'Seuil de disque bas (Go)',
   'machineUi.diskMarkAuto': 'Automatique (10 Go)',
   'machineUi.lowerDisk': 'Baisser le seuil de disque bas',
@@ -1857,9 +1833,6 @@ export const pt = {
   'machineUi.lowerHeavy': 'Diminuir tarefas pesadas ao mesmo tempo',
   'machineUi.raiseHeavy': 'Aumentar tarefas pesadas ao mesmo tempo',
   'machineUi.heavyHelp': 'Builds e testes acima deste número esperam na fila.',
-  'machineUi.pacing': 'Ritmo de início',
-  'machineUi.off': 'Desligado',
-  'machineUi.pacingHelp': 'Desacelera um projeto que inicia sessões muito rápido e avisa se ele não parar.',
   'machineUi.diskMark': 'Limite de disco baixo (GB)',
   'machineUi.diskMarkAuto': 'Automático (10 GB)',
   'machineUi.lowerDisk': 'Diminuir o limite de disco baixo',

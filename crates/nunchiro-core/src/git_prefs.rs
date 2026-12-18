@@ -1,6 +1,6 @@
-//! SET-PARITY-01: the two `S5` values (mobile-and-approvals spec 3.3), kept in `settings.json` `features` so the Git page
-//! and, later, the phone read one value. Nothing acts on them yet: this core neither enqueues a pull request nor removes
-//! a stale worktree. Whoever builds either reads these keys and treats a missing key as guard on, 7 days.
+//! SET-PARITY-01: the two `S5` values (mobile-and-approvals spec 3.3), kept in `settings.json` `features`. Nothing acts
+//! on them yet: this core neither enqueues a pull request nor removes a stale worktree, so Settings shows no control for
+//! them; a file that holds them still loads and keeps them. Whoever builds either reads these keys and treats a missing key as guard on, 7 days.
 use serde_json::Value;
 
 const GUARD_KEY: &str = "git.auto_enqueue_guard";

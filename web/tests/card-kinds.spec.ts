@@ -67,6 +67,9 @@ const NO_CARD_YET: Record<string, string> = {};
 // tree row and the chat card offer no act at all, so no Not now can close the question; their note sends the user to
 // the reply in the chat (the same reply is in Decisions). The window reads this from the AskView, never from the kind.
 const IN_CHAT = ['item_ask'];
+// Kinds whose no is a word of its own ("It did not" frees the target of an action with an unknown result): no row offers
+// it as a Not now; the note opens the card, which has both words.
+const CARD_ONLY = ['effect_unknown'];
 const reply = (id: string): AskView => ({ v: 1, id, shape: 'reply', tier: 'tap', title: id, bound: 'b', actions: [{ type: 'choose', index: 0, label: 'A' }, { type: 'words' }], who: { session: 's' }, kind: 'metrics only' });
 
 test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {
@@ -96,7 +99,7 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
     if (type in YES_OFF_CARD || IN_CHAT.includes(type)) continue;
     const p = plan(item(type), undefined, t);
     // What is left is the kind's own no. No kind bounces the user with "Answer it on its card in Decisions".
-    expect(p.acts.map((a) => a.answer.type), type).toEqual(['deny']);
+    expect(p.acts.map((a) => a.answer.type), type).toEqual(CARD_ONLY.includes(type) ? [] : ['deny']);
     expect(p.note ?? '', type).not.toMatch(/in Decisions/i);
     // (Approval/setup go through the permission sheet; receipt kinds live in Digest.)
     if (!['approval', 'setup', ...RECEIPT_KINDS].includes(type)) expect(p.note, type).toBe(t('decisions.openCard'));

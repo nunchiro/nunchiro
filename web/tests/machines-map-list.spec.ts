@@ -123,6 +123,18 @@ test('max_workers_has_no_presets: a number input with a stepper, empty = Automat
   await expect.poll(() => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action)).toContainEqual({ op: 'set', target: { kind: 'this_mac' }, max_workers: 3 });
 });
 
+test('start_pacing_row_gone: nothing slows a start, so Advanced has no pacing control; its other rows stay', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await fleet(app, TWO);
+  await openMachines(app);
+  await openNode(app, 'this-mac');
+  const panel = detail(app, 'this-mac');
+  await panel.getByRole('button', { name: /^Advanced/ }).click();
+  await expect(panel.getByRole('spinbutton', { name: 'Heavy jobs at once' })).toBeVisible();
+  await expect(panel.getByRole('spinbutton', { name: 'Low disk mark (GB)' })).toBeVisible();
+  await expect(panel).not.toContainText(/pacing|very fast/i);
+});
+
 test('own_sessions_sentence_only_on_this_mac: a capped This Mac says it, a capped linked machine does not; the interim 16 line on both', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await fleet(app, [{ alias: 'macbook', access: 'auto', max: 3 }], { localMax: 2 });

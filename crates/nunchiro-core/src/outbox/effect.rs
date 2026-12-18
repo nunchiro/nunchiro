@@ -96,6 +96,9 @@ pub struct EffectRecord {
     pub state: EffectState,
     #[serde(default)]
     pub reconciled: bool,
+    /// When it was sent off, kept once its result is unknown: the owner's card says when the action was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,7 +184,8 @@ impl EffectStore {
                     };
                     changed = true;
                 }
-                EffectState::Executing { .. } => {
+                EffectState::Executing { started_at } => {
+                    rec.started_at = Some(started_at);
                     rec.state = EffectState::Unknown {
                         at: now_ms,
                         reason: "crash_or_restart_while_executing".into(),
@@ -242,6 +246,7 @@ impl EffectStore {
                 expires_at: now_ms.saturating_add(EXPIRE_MS),
             },
             reconciled: false,
+            started_at: None,
         });
         self.last_wall_ms = now_ms;
         self.save_or_rollback(prev_records, prev_wall)
@@ -508,6 +513,13 @@ impl EffectStore {
         &self.records
     }
 
+    /// The records whose result is unknown and not settled yet: each blocks its target.
+    pub fn unsettled(&self) -> impl Iterator<Item = &EffectRecord> {
+        self.records
+            .iter()
+            .filter(|r| matches!(r.state, EffectState::Unknown { .. }) && !r.reconciled)
+    }
+
     pub fn resource_blocked(&self, resource: &str) -> bool {
         self.records.iter().any(|r| {
             r.resource == resource
@@ -522,9 +534,9 @@ impl EffectStore {
 
     fn finish_executing(&mut self, id: &str, now_ms: u64, next: EffectState) -> Result<(), String> {
         let idx = self.index_of(id)?;
-        if !matches!(self.records[idx].state, EffectState::Executing { .. }) {
+        let EffectState::Executing { started_at } = self.records[idx].state else {
             return Err("effect is not executing".into());
-        }
+        };
         let prev_records = self.records.clone();
         let prev_wall = self.last_wall_ms;
         if now_ms < self.last_wall_ms {
@@ -532,6 +544,8 @@ impl EffectStore {
         } else {
             self.last_wall_ms = now_ms;
         }
+        self.records[idx].started_at =
+            matches!(next, EffectState::Unknown { .. }).then_some(started_at);
         self.records[idx].state = next;
         self.records[idx].reconciled = false;
         self.save_or_rollback(prev_records, prev_wall)
@@ -1324,7 +1338,6 @@ mod tests {
                 now,
             )
             .unwrap();
-
         // Seed MAX_TERMINAL_RECORDS - 2 historical terminal records directly so we avoid 1,000+ redundant
         // fsyncs, then push the final 22 through real stage()/refuse() transitions to exercise pruning and persistence.
         let total_terminal = MAX_TERMINAL_RECORDS + 20;
@@ -1343,6 +1356,7 @@ mod tests {
                     reason: "bulk".into(),
                 },
                 reconciled: false,
+                started_at: None,
             });
         }
         for i in seeded..total_terminal {

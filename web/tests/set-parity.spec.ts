@@ -1,6 +1,6 @@
 // SET-PARITY-01: Settings > macOS permissions (the renamed page), Settings > Permissions & Approvals (Allow Full access,
-// Pause everything, the Mac hold, Home chief of staff, which took the Assistants row), the two S5 values on Git &
-// worktrees, and the Chief's name on its Bot page. A real core and a fake Claude.
+// Pause everything, the Mac hold, Home chief of staff, which took the Assistants row), the two S5 values that left Git
+// & worktrees, and the Chief's name on its Bot page. A real core and a fake Claude.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -273,21 +273,25 @@ test('pause_everything_palette: the command palette runs the same pause', async 
   await expect.poll(() => triggers(core).map((t) => !!t.paused)).toEqual([true]);
 });
 
-test('git_s5_values: the enqueue guard and the stale worktree retention are stored in core', async ({ app, core }) => {
+test('git_s5_rows_gone: the two values nothing acts on have no row and no search entry, and a file that holds them keeps them', async ({ app, core }) => {
+  const file = path.join(core.home, 'settings.json');
+  const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const old = { 'git.auto_enqueue_guard': false, 'git.stale_worktree_retention': 14 };
+  fs.writeFileSync(file, JSON.stringify({ ...before, features: { ...before.features, ...old } }));
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'git');
-  const guard = app.locator('.settings input[data-setting="autoEnqueueGuard"]');
-  await expect(guard).toBeChecked();
-  await guard.click();
-  await expect.poll(() => features(core)['git.auto_enqueue_guard']).toBe(false);
-  const days = (n: number) => app.locator(`.settings input[name="stale-retention"][value="${n}"]`);
-  await expect(days(7)).toBeChecked();
-  await days(14).check({ force: true });
-  await expect.poll(() => features(core)['git.stale_worktree_retention']).toBe(14);
-  // Both rows say that nothing acts on them yet.
-  await expect(app.locator('.settings [data-row="s5-guard"]')).toContainText('does not add pull requests to a merge queue by itself');
-  await expect(app.locator('.settings [data-row="s5-stale"]')).toContainText('does not remove stale worktrees by itself');
+  const clean = app.locator('.settings input[data-setting="autoCleanWorktrees"]');
+  await expect(clean).toBeVisible();
+  await expect(app.locator('.settings #h-merge-queue, .settings [data-row^="s5-"], .settings [data-setting="autoEnqueueGuard"], .settings [data-setting="staleRetention"]')).toHaveCount(0);
+  // Another save on the page leaves the stored values as they were.
+  await clean.click();
+  await expect.poll(() => JSON.parse(fs.readFileSync(file, 'utf8')).auto_clean_worktrees).toBe(true);
+  expect(features(core)).toMatchObject(old);
+  for (const word of ['Auto-enqueue guard', 'Keep stale worktrees']) {
+    await search(app).fill(word);
+    await expect(app.locator('.settings > nav button[data-page="git"]')).toHaveCount(0);
+  }
 });
 
 test('chief_rename_on_bot_page: the Chief\'s head holds the name input; other bots have none', async ({ app, core }) => {

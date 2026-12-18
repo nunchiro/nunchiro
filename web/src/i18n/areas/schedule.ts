@@ -80,6 +80,10 @@ declare module '../index' {
     // Ticket 1002 lane 3: a skipped run, the run log (lane 4 shows it), the paused row's button, the Home brief line.
     'schedule.result.skipped': true;
     'schedule.result.held': true;
+    'schedule.held.why': true;
+    'schedule.held.title': true;
+    'schedule.held.end': true;
+    'schedule.held.help': true;
     'schedule.runLog': true;
     'schedule.turnOn': true;
     'home.brief.label': true;
@@ -164,6 +168,10 @@ export const en = {
   'schedule.result.skipped': "skipped",
   // English only until release; other languages fall back to it.
   'schedule.result.held': "held",
+  'schedule.held.why': "held: its last run's end is unknown",
+  'schedule.held.title': "Held: its last run's end is unknown.",
+  'schedule.held.end': "end unknown",
+  'schedule.held.help': "The hold ends when Nunchiro sees that run's session end. Turning it off and on, Edit and Run now do not end it. If that session is gone, remove this schedule and add it again.",
   'schedule.runLog': "Run log",
   'schedule.turnOn': "Turn on",
   'home.brief.label': "Brief from {name}, {time}",

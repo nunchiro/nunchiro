@@ -640,9 +640,11 @@ fn claim_armed(
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
         check_still_hands(&reg, target)?;
-        // The helper can have stopped on the hotkey while it was armed for this Yes.
-        if crate::hands::latch::marker_waits(&target.home) {
-            return Err(crate::hands::latch::stopped());
+        // A waiting helper marker, an in-progress global stop, or an unsaved stop shuts every Yes.
+        if let crate::hands::latch::Standing::Shut(why) =
+            crate::hands::latch::standing(&target.home)
+        {
+            return Err(why);
         }
         claim(&mut reg, crate::queue::now_ms())?
     };

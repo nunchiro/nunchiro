@@ -61,7 +61,7 @@ pub(super) struct Class {
 
 /// Every job the core sends to the helper. `None`: no such job.
 pub(super) fn class(home: &Path, op: &str, args: &Value) -> Option<Class> {
-    let picture = || signin::picture_protocol(home, nunchiro_wire::HANDS_PROTOCOL_VERSION);
+    let picture = || signin::picture_protocol(home, HANDS_ACT_PROTOCOL);
     let (writes, floor) = match op {
         // `verbs::verb_act` says which verb acts, the same match that dispatches it. A verb this build cannot read
         // acts. The check ahead of an action reads only.
@@ -72,13 +72,17 @@ pub(super) fn class(home: &Path, op: &str, args: &Value) -> Option<Class> {
         },
         "kill_switch_arm" | "app_identify" => (false, HANDS_ACT_PROTOCOL),
         "witness_pick" | "live_stream_start" => (false, picture()),
-        "sign_in_place" | "sign_in_drain" | "sign_in_form" => (false, signin::SIGN_IN_PROTOCOL),
+        "sign_in_place" | "sign_in_drain" | "sign_in_form" => {
+            (false, signin::SIGN_IN_PROTOCOL.max(HANDS_ACT_PROTOCOL))
+        }
         "fill_look" | "vault_list" | "vault_unlock" | "secret_sheet" | "secret_sheet_state"
-        | "code_panel" => (false, vault::VAULT_PROTOCOL),
-        "fill_secret" | "vault_remove" | "vault_wipe" => (true, vault::VAULT_PROTOCOL),
+        | "code_panel" => (false, vault::VAULT_PROTOCOL.max(HANDS_ACT_PROTOCOL)),
+        "fill_secret" | "vault_remove" | "vault_wipe" => {
+            (true, vault::VAULT_PROTOCOL.max(HANDS_ACT_PROTOCOL))
+        }
         "calendar_list" | "calendar_get" | "reminders_list" | "notes_search" | "notes_read"
         | "shortcut_list" => (false, 0),
-        op if crate::outbox::is_helper_op(op) => (true, 0),
+        op if crate::outbox::is_helper_op(op) => (true, HANDS_ACT_PROTOCOL),
         _ => return None,
     };
     Some(Class {
@@ -131,24 +135,20 @@ pub(crate) fn refusal(home: &Path, under: &Authority) -> Option<String> {
             .op_stands(*hold, *needs_lease, now_ms)
             .err()
             .map(|e| e.told()),
-        Authority::Asks { .. } => all.then(latch::stopped),
+        Authority::Asks {
+            session_id,
+            bundle_id,
+        } => scopes
+            .iter()
+            .any(|s| s.covers(session_id, bundle_id))
+            .then(latch::stopped),
         Authority::Yes { .. } => None,
     }
 }
 
-/// Why no helper may be started for a job under `under`. A helper that already runs may still answer a chat that asks
-/// for an app after a stop of its own; only the owner's Yes starts one for it.
+/// Why no helper may be started for a job under `under`. Enforces the same rule as `refusal` before launching.
 pub(super) fn no_start(home: &Path, under: &Authority) -> Option<String> {
-    if let Some(why) = refusal(home, under) {
-        return Some(why);
-    }
-    match under {
-        Authority::Asks {
-            session_id,
-            bundle_id,
-        } if latch::covers(home, session_id, bundle_id) => Some(latch::stopped()),
-        _ => None,
-    }
+    refusal(home, under)
 }
 
 #[cfg(test)]

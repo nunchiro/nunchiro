@@ -1369,9 +1369,9 @@ fn stop_all(
     why: &str,
     outbox: &impl OutboxBridge,
 ) -> Result<(u32, u32, u32), String> {
-    // The stop counts first, in memory: from here on the gate lets nothing through that was made before it. Then the
-    // leases end, and helper jobs are preempted + SIGTERM, all before the Sessions registry lock.
-    let saved = latch::set(home, &[latch::LatchScope::All]);
+    // Shut the gate in memory BEFORE revoking leases or writing disk, so no pre-stop lease, op, or queued job can
+    // reach the helper while revocation and disk persistence run.
+    let stopping = latch::begin_stop(home, &[latch::LatchScope::All]);
     let leases = lease::for_home(home);
     leases.disarm_kill_switch();
     let leases_ended = leases.revoke(None).len() as u32;
@@ -1383,6 +1383,8 @@ fn stop_all(
     let step_log = log::for_home(home);
     step_log.clear_all();
     let cards_retired = outbox.retire_all_hands_cards("kill_switch");
+    let saved = latch::persist(home);
+    drop(stopping);
     let jobs_aborted = in_flight_aborted.saturating_add(queued_dropped);
     step_log.record(log::NewStepLog {
         ts_ms: crate::queue::now_ms(),
@@ -1405,9 +1407,13 @@ fn stop_all(
 
 /// A helper that stopped and exited without reaching the core left a marker: the stop it stands for happens now.
 pub fn absorb_helper_stop(home: &Path, outbox: &impl OutboxBridge) {
-    if latch::take_marker(home).is_some() {
-        // Not saved: the marker stays and says the same, and the gate lets nothing through meanwhile.
-        let _ = stop_all(home, true, "helper_stop", outbox);
+    if !latch::marker_waits(home) {
+        return;
+    }
+    // Keep the marker on disk (and Standing::Shut in memory) until pre-stop leases/ops/steps are revoked and the
+    // durable latch is written, then unlink it.
+    if stop_all(home, true, "helper_stop", outbox).is_ok() {
+        latch::remove_marker_best_effort(home);
     }
 }
 
@@ -1481,10 +1487,12 @@ fn handle_helper_next(
     if let Some(pid) = caller.peer_pid {
         broker.record_helper_pid(pid);
     }
-    // HelperNext MUST NEVER flip kill_switch_ready false -> true. On an unarmed poll, ONLY a real
+    // HelperNext MUST NEVER flip kill_switch_ready false -> true, and an outdated helper below
+    // `HANDS_ACT_PROTOCOL` is always treated as unarmed. On an unarmed poll, ONLY a real
     // armed/leased -> unarmed transition bumps arm_epoch, revokes StepBook, and retires Hands cards.
     // Idle unarmed polls with 0 leases never wipe pending 30-min cards or sabotage kill_switch_arm.
-    if !kill_switch_ready.unwrap_or(false) {
+    let current_helper = protocol_version.unwrap_or(1) >= gate::HANDS_ACT_PROTOCOL;
+    if !(current_helper && kill_switch_ready.unwrap_or(false)) {
         let leases = lease::for_home(home);
         if let Some(revoked) = leases.handle_passive_unarmed_poll() {
             step::revoke_all(home);

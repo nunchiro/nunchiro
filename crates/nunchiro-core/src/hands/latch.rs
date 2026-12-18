@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub const LATCH_FILE: &str = "hands-stop.json";
@@ -37,7 +38,7 @@ pub enum LatchScope {
 }
 
 impl LatchScope {
-    fn covers(&self, session_id: &str, bundle_id: &str) -> bool {
+    pub(crate) fn covers(&self, session_id: &str, bundle_id: &str) -> bool {
         match self {
             Self::All => true,
             Self::Session(id) => id == session_id,
@@ -60,15 +61,41 @@ struct Disk {
     scopes: Vec<LatchScope>,
 }
 
+/// Monotonic generation shared across every state mutation in `held`, preventing torn
+/// memory-to-disk reads and ensuring a concurrent `resume`/`clear` never discards a newer Stop.
+fn next_gen() -> u64 {
+    static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
+    NEXT_GEN.fetch_add(1, Ordering::Relaxed)
+}
+
 /// What this core holds of a home's stops in memory.
 #[derive(Default)]
 struct Held {
-    /// Stops that are in force and not known to be on disk: one that is being saved, or one whose save failed.
-    pending: Vec<LatchScope>,
+    /// Generation of the last in-memory mutation for this home.
+    epoch: u64,
+    /// Stops in force and not yet confirmed on disk, each tagged with the generation it was added at.
+    pending: Vec<(LatchScope, u64)>,
+    /// Number of in-flight global `stop_all` calls revoking leases/ops/steps before persisting.
+    draining: usize,
     /// Why the last save failed. While it is set, nothing of Hands runs.
     unsaved: Option<String>,
     /// When a save of `pending` was last tried from a look at the stops.
     tried: Option<std::time::Instant>,
+}
+
+/// Holds `Standing::Shut` in memory while `stop_all` revokes pre-stop authority and writes disk.
+pub(crate) struct StopGuard {
+    home: PathBuf,
+}
+
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        let mut all = held();
+        if let Some(h) = all.get_mut(&self.home) {
+            h.draining = h.draining.saturating_sub(1);
+            h.epoch = next_gen();
+        }
+    }
 }
 
 fn held() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Held>> {
@@ -121,16 +148,57 @@ pub(crate) fn marker_waits(home: &Path) -> bool {
     )
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_AFTER_SCOPES_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_AFTER_RESUME_WRITE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Coherent memory + disk snapshot: reads memory generation before disk and retries if a save,
+/// stop, resume, or clear mutated memory while disk was read.
+fn coherent_read(home: &Path) -> (bool, Option<String>, Vec<LatchScope>) {
+    let k = key(home);
+    loop {
+        let (g1, draining, unsaved, pending) = {
+            let all = held();
+            match all.get(&k) {
+                Some(h) => (
+                    h.epoch,
+                    h.draining > 0,
+                    h.unsaved.clone(),
+                    h.pending.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>(),
+                ),
+                None => (0, false, None, Vec::new()),
+            }
+        };
+        let disk = read(home).unwrap_or_else(|| vec![LatchScope::All]);
+        #[cfg(test)]
+        TEST_AFTER_SCOPES_READ.with(|hook| {
+            if let Some(f) = hook.borrow_mut().as_mut() {
+                f();
+            }
+        });
+        let g2 = held().get(&k).map_or(0, |h| h.epoch);
+        if g1 == g2 {
+            let mut combined = disk;
+            for scope in pending {
+                if !combined.iter().any(|s| s.same(&scope)) {
+                    combined.push(scope);
+                }
+            }
+            return (draining, unsaved, combined);
+        }
+    }
+}
+
 /// The scopes in force now. An unreadable file or a waiting helper marker is `All`.
 pub fn scopes(home: &Path) -> Vec<LatchScope> {
     if marker_waits(home) {
         return vec![LatchScope::All];
     }
-    let mut now = read(home).unwrap_or_else(|| vec![LatchScope::All]);
-    if let Some(held) = held().get(&key(home)) {
-        now.extend(held.pending.iter().cloned());
-    }
-    now
+    coherent_read(home).2
 }
 
 /// What the stops say to a job that is about to reach the helper.
@@ -148,20 +216,36 @@ pub(crate) fn standing(home: &Path) -> Standing {
     if marker_waits(home) {
         return Standing::Shut(stopped());
     }
-    let due = held().get_mut(&key(home)).is_some_and(|h| {
-        let due = h.unsaved.is_some() && h.tried.is_none_or(|at| at.elapsed() >= RETRY);
-        if due {
-            h.tried = Some(std::time::Instant::now());
+    let (draining_now, due) = {
+        let mut all = held();
+        match all.get_mut(&key(home)) {
+            Some(h) => {
+                let draining = h.draining > 0;
+                let due = !draining
+                    && h.unsaved.is_some()
+                    && h.tried.is_none_or(|at| at.elapsed() >= RETRY);
+                if due {
+                    h.tried = Some(std::time::Instant::now());
+                }
+                (draining, due)
+            }
+            None => (false, false),
         }
-        due
-    });
+    };
+    if draining_now {
+        return Standing::Shut(stopped());
+    }
     if due {
         let _ = save(home);
     }
-    if let Some(e) = held().get(&key(home)).and_then(|h| h.unsaved.clone()) {
+    let (draining, unsaved, scopes) = coherent_read(home);
+    if draining {
+        return Standing::Shut(stopped());
+    }
+    if let Some(e) = unsaved {
         return Standing::Shut(not_saved(&e));
     }
-    Standing::Stops(scopes(home))
+    Standing::Stops(scopes)
 }
 
 /// The owner stopped everything and has not resumed.
@@ -187,31 +271,63 @@ pub fn covers(home: &Path, session_id: &str, bundle_id: &str) -> bool {
     scopes(home).iter().any(|s| s.covers(session_id, bundle_id))
 }
 
+fn publish_pending(home: &Path, add: &[LatchScope], drain: bool) -> PathBuf {
+    let k = key(home);
+    let mut all = held();
+    let h = all.entry(k.clone()).or_default();
+    let g = next_gen();
+    h.epoch = g;
+    if drain {
+        h.draining += 1;
+    }
+    for scope in add {
+        if let Some(existing) = h.pending.iter_mut().find(|(s, _)| s.same(scope)) {
+            existing.1 = g;
+        } else {
+            h.pending.push((scope.clone(), g));
+        }
+    }
+    k
+}
+
+/// Publishes a global stop in memory and holds `Standing::Shut` while `stop_all` revokes pre-stop
+/// leases/ops/steps and persists to disk.
+pub(crate) fn begin_stop(home: &Path, add: &[LatchScope]) -> StopGuard {
+    let k = publish_pending(home, add, true);
+    StopGuard { home: k }
+}
+
+/// Persists pending stops published by `begin_stop`.
+pub(crate) fn persist(home: &Path) -> Result<(), String> {
+    save(home)
+}
+
 /// Adds stops. They are in force from the first line, in memory, and then saved. `Err`: they are in force and not on
 /// disk, so they would not outlive this core; until a save works or the owner resumes, nothing of Hands runs.
 pub fn set(home: &Path, add: &[LatchScope]) -> Result<(), String> {
-    {
-        let mut all = held();
-        let pending = &mut all.entry(key(home)).or_default().pending;
-        for scope in add {
-            if !pending.contains(scope) {
-                pending.push(scope.clone());
-            }
-        }
-    }
+    publish_pending(home, add, false);
     save(home)
 }
 
 /// Writes the stops on disk with everything that still waits in memory. What reached the disk leaves memory.
 fn save(home: &Path) -> Result<(), String> {
     let _one = writer();
-    let waiting = held()
-        .get(&key(home))
-        .map(|h| h.pending.clone())
-        .unwrap_or_default();
+    save_locked(home)
+}
+
+/// Caller must hold `writer()`.
+fn save_locked(home: &Path) -> Result<(), String> {
+    let k = key(home);
+    let (snap_gen, waiting): (u64, Vec<LatchScope>) = {
+        let all = held();
+        match all.get(&k) {
+            Some(h) => (h.epoch, h.pending.iter().map(|(s, _)| s.clone()).collect()),
+            None => (0, Vec::new()),
+        }
+    };
     let mut next = read(home).unwrap_or_else(|| vec![LatchScope::All]);
     for scope in &waiting {
-        if !next.contains(scope) {
+        if !next.iter().any(|s| s.same(scope)) {
             next.push(scope.clone());
         }
     }
@@ -220,15 +336,19 @@ fn save(home: &Path) -> Result<(), String> {
     }
     let saved = write(home, &next);
     let mut all = held();
-    let held = all.entry(key(home)).or_default();
+    let h = all.entry(k).or_default();
+    h.epoch = next_gen();
     match &saved {
         Ok(()) => {
-            held.pending.retain(|p| !waiting.contains(p));
-            held.unsaved = None;
+            // Only remove pending entries snapshotted before `write`; newer concurrent stops stay.
+            h.pending.retain(|(_, g)| *g > snap_gen);
+            if h.pending.is_empty() {
+                h.unsaved = None;
+            }
         }
         Err(e) => {
             eprintln!("hands stop: not saved, held in memory until this core ends: {e}");
-            held.unsaved = Some(e.clone());
+            h.unsaved = Some(e.clone());
         }
     }
     saved.map_err(|e| not_saved(&e))
@@ -237,10 +357,38 @@ fn save(home: &Path) -> Result<(), String> {
 /// The owner's "Resume Hands": clears every stop. On an error the Stop stays.
 pub fn resume(home: &Path) -> Result<(), String> {
     let _one = writer();
+    let k = key(home);
+    let snap_gen = held().get(&k).map_or(0, |h| h.epoch);
     let failed = |e: String| format!("Hands stays stopped: {e}");
     write(home, &[]).map_err(failed)?;
     remove_marker(home).map_err(failed)?;
-    held().remove(&key(home));
+    #[cfg(test)]
+    TEST_AFTER_RESUME_WRITE.with(|hook| {
+        if let Some(f) = hook.borrow_mut().as_mut() {
+            f();
+        }
+    });
+    let newer_stop = {
+        let mut all = held();
+        if let Some(h) = all.get_mut(&k) {
+            h.epoch = next_gen();
+            // Never discard stops that arrived after this resume snapshotted `snap_gen`.
+            h.pending.retain(|(_, g)| *g > snap_gen);
+            if h.pending.is_empty() && h.draining == 0 {
+                h.unsaved = None;
+                h.tried = None;
+                false
+            } else {
+                true
+            }
+        } else {
+            false
+        }
+    };
+    if newer_stop {
+        // Re-persist the newer stop immediately while holding `writer()` so disk never stays empty.
+        let _ = save_locked(home);
+    }
     Ok(())
 }
 
@@ -252,6 +400,12 @@ fn remove_marker(home: &Path) -> Result<(), String> {
     }
 }
 
+pub(crate) fn remove_marker_best_effort(home: &Path) {
+    if let Err(e) = remove_marker(home) {
+        eprintln!("hands stop: the helper's marker stays: {e}");
+    }
+}
+
 /// Turns a waiting helper marker into the latch. `Some` when there was one: the caller then ends every lease too.
 /// The marker goes only once the latch is on disk, so a crash between the two loses nothing. `Some(Err)`: the stop is
 /// in force and not saved, and the marker stays.
@@ -260,10 +414,8 @@ pub fn take_marker(home: &Path) -> Option<Result<(), String>> {
         return None;
     }
     let saved = set(home, &[LatchScope::All]);
-    if saved.is_ok()
-        && let Err(e) = remove_marker(home)
-    {
-        eprintln!("hands stop: the helper's marker stays: {e}");
+    if saved.is_ok() {
+        remove_marker_best_effort(home);
     }
     Some(saved)
 }
@@ -289,23 +441,51 @@ pub fn forget_app(home: &Path, bundle_id: &str) {
     clear(home, &[LatchScope::App(bundle_id.to_string())]);
 }
 
-/// Clears single stops, on disk and in memory. A stop of everything stays.
+/// Clears single stops, on disk and in memory. A stop of everything stays. Never clears `unsaved`
+/// (`Standing::Shut`) unless the resulting state actually persists to disk.
 fn clear(home: &Path, gone: &[LatchScope]) {
     let _one = writer();
+    let k = key(home);
     let stays = |s: &LatchScope| !gone.iter().any(|g| g.same(s));
-    if let Some(held) = held().get_mut(&key(home)) {
-        held.pending.retain(stays);
-        if held.pending.is_empty() {
-            held.unsaved = None;
+    let (snap_gen, pending, had_unsaved) = {
+        let all = held();
+        match all.get(&k) {
+            Some(h) => (
+                h.epoch,
+                h.pending.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>(),
+                h.unsaved.is_some(),
+            ),
+            None => (0, Vec::new(), false),
+        }
+    };
+    let Some(disk) = read(home) else { return };
+    let mut next: Vec<LatchScope> = disk.iter().filter(|s| stays(s)).cloned().collect();
+    for scope in &pending {
+        if stays(scope) && !next.iter().any(|s| s.same(scope)) {
+            next.push(scope.clone());
         }
     }
-    let Some(now) = read(home) else { return };
-    if now.iter().all(stays) {
+    if next.contains(&LatchScope::All) || next.len() > SCOPES_MAX {
+        next = vec![LatchScope::All];
+    }
+    let disk_unchanged =
+        disk.len() == next.len() && disk.iter().all(|s| next.iter().any(|x| x.same(s)));
+    let pending_has_gone = pending.iter().any(|s| !stays(s));
+    if !had_unsaved && disk_unchanged && !pending_has_gone {
         return;
     }
-    let next: Vec<_> = now.into_iter().filter(stays).collect();
     if let Err(e) = write(home, &next) {
         eprintln!("hands stop: a single stop stays: {e}");
+        return;
+    }
+    let mut all = held();
+    if let Some(h) = all.get_mut(&k) {
+        h.epoch = next_gen();
+        // Only clear pending entries <= snap_gen; any stop arriving during `write` stays intact.
+        h.pending.retain(|(_, g)| *g > snap_gen);
+        if h.pending.is_empty() {
+            h.unsaved = None;
+        }
     }
 }
 

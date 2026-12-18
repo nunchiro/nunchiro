@@ -1601,7 +1601,7 @@ fn owner_window_ws_witness_pick_runs_off_loop_and_kill_switch_preempts_it() {
         let _ = b_helper.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1609,7 +1609,7 @@ fn owner_window_ws_witness_pick_runs_off_loop_and_kill_switch_preempts_it() {
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected witness_pick job");
@@ -1726,7 +1726,7 @@ fn owner_window_ws_live_stream_start_runs_off_loop_and_kill_switch_preempts_it()
         let _ = b_helper.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1734,7 +1734,7 @@ fn owner_window_ws_live_stream_start_runs_off_loop_and_kill_switch_preempts_it()
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected live_stream_start job");
@@ -1845,7 +1845,7 @@ fn owner_window_ws_live_stream_stop_is_inline_under_max_jobs_and_wakes_control_p
         let _ = b_worker.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1853,7 +1853,7 @@ fn owner_window_ws_live_stream_stop_is_inline_under_max_jobs_and_wakes_control_p
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(15),
             )
             .expect("expected blocking witness_pick job");

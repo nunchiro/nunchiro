@@ -263,7 +263,7 @@ extension AXEngine {
         if let why = stillRight(focused: false) ?? checkOwnerActivityYield(targetPid: proc.pid) { return why }
         let ready: Vault.Ready
         let place = VaultPlace(bundleId: proc.bundleId, teamId: proc.teamId, origin: args["origin"] as? String)
-        switch try Vault.shared.take(id, code: code, place: place, session: session, wait: { try self.waitOut($0, job) }) {
+        switch try Vault.shared.take(id, code: code, place: place, session: session, job: job, wait: { try self.waitOut($0, job) }) {
         case .later(let seconds): return VaultJobs.later(seconds)
         case .ready(let taken): ready = taken
         }

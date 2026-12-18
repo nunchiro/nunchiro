@@ -755,11 +755,15 @@ fn an_unreadable_lock_file_locks_every_app_until_the_owner_clears_it() {
 /// Another app is not locked, but a picture of it could show the locked one's window: only a newer helper takes it.
 #[test]
 fn while_any_app_is_locked_an_old_helper_takes_no_picture() {
-    let f = Fixture::speaking("signin-old-picture", 2);
-    assert_eq!(f.shoot()["ok"], json!(true));
-    let pid = lock(&f.screen).app.id() as i32;
-    taint::add(&f.home.0, lock_of(pid, "com.apple.Preview")).unwrap();
-    let data = f.shoot();
+    let old = Fixture::speaking(
+        "signin-old-picture",
+        crate::hands::gate::HANDS_ACT_PROTOCOL - 1,
+    );
+    let data = old.shoot();
+    assert_eq!(data["reason"], json!("pixel_witness_unavailable"), "{data}");
+    let pid = lock(&old.screen).app.id() as i32;
+    taint::add(&old.home.0, lock_of(pid, "com.apple.Preview")).unwrap();
+    let data = old.shoot();
     assert_eq!(data["reason"], json!("pixel_witness_unavailable"), "{data}");
 }
 

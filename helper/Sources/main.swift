@@ -706,6 +706,10 @@ if CommandLine.arguments.contains("--self-test") {
             }
         }
         try AXEngine.runSelfTest(fixturesDir: fixturesDir)
+        try MainActor.assumeIsolated {
+            try Vault.runClosedGateSelfTest()
+            try VaultSheet.runClosedGateSelfTest()
+        }
         print("nunchiro-hands self-test: ok")
         exit(0)
     } catch {

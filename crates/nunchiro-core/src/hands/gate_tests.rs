@@ -436,48 +436,415 @@ fn every_write_needs_the_helper_with_the_gate() {
 }
 
 /// The helper's half of the rule: a write that does not ask its gate right before it happens could start after the
-/// owner's stop. This reads the helper's sources, so a new write call cannot be added without the gate.
+/// owner's stop. This scans the helper's sources (ignoring comments and strings, tracking lexical brace scopes), so a
+/// new write call cannot be added without enclosing it in `ActGate.shared.write(` or `writeOnce(`.
 #[test]
 fn every_write_call_of_the_helper_asks_its_gate() {
-    // An AX write of a verb goes through `writeOnce`, which is at most three lines above the call.
-    const AX: [&str; 2] = ["AXUIElementPerformAction(", "AXUIElementSetAttributeValue("];
-    // Every other write names the gate on its own line.
-    const PLAIN: [&str; 3] = ["store.save(", "proc.run()", "store.delete("];
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../helper/Sources");
     let (mut seen, mut bare) = (0, Vec::new());
     for file in std::fs::read_dir(&sources).unwrap() {
         let path = file.unwrap().path();
-        let text = std::fs::read_to_string(&path).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        for (n, line) in lines.iter().enumerate() {
-            let near = |from: usize, to: usize, what: &str| {
-                let to = to.min(lines.len() - 1);
-                lines[from..=to].iter().any(|l| l.contains(what))
-            };
-            let asks = if PLAIN.iter().any(|call| line.contains(call)) {
-                line.contains("ActGate.shared.write(")
-            } else if AX.iter().any(|call| line.contains(call)) {
-                // The switch that turns an app's accessibility tree on and off changes nothing the owner keeps: it
-                // asks `isKilled` on its way in, and the stop itself turns it off.
-                near(n, n + 2, "\"AXManualAccessibility\"")
-                    || near(n.saturating_sub(3), n, "writeOnce(")
-            } else {
-                continue;
-            };
-            seen += 1;
-            if !asks {
-                let file = path.file_name().unwrap().to_string_lossy().into_owned();
-                bare.push(format!("{file}:{}: {}", n + 1, line.trim()));
-            }
+        if path.extension().and_then(|e| e.to_str()) != Some("swift") {
+            continue;
         }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        scan_swift_write_gates(&name, &text, &mut seen, &mut bare);
     }
     assert!(
-        seen >= 15,
+        seen >= 20,
         "the helper's sources were not read: {seen} write calls"
     );
     assert!(
         bare.is_empty(),
         "these writes ask no gate:\n{}",
         bare.join("\n")
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SwiftGate {
+    Other,
+    ActGate,
+    WriteOnce,
+}
+
+fn scan_swift_write_gates(file: &str, text: &str, seen: &mut usize, bare: &mut Vec<String>) {
+    const AX: [&str; 2] = ["AXUIElementPerformAction(", "AXUIElementSetAttributeValue("];
+    const PLAIN: [&str; 8] = [
+        "store.save(",
+        "store.delete(",
+        "store.write(",
+        "proc.run()",
+        "SecItemAdd(",
+        "SecKeychainItemModifyAttributesAndData(",
+        "SecKeychainItemDelete(",
+        ".writeObjects(",
+    ];
+    let bytes = text.as_bytes();
+    let (mut i, mut line) = (0usize, 1usize);
+    let mut stack: Vec<SwiftGate> = Vec::new();
+    let mut prefix = String::new();
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            line += 1;
+            i += 1;
+            continue;
+        }
+        // Skip line and block comments so comments can never spoof a gate.
+        if bytes[i..].starts_with(b"//") {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"/*") {
+            i += 2;
+            while i + 1 < bytes.len() && &bytes[i..i + 2] != b"*/" {
+                if bytes[i] == b'\n' {
+                    line += 1;
+                }
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        // Skip string literals so strings can never spoof a gate or call.
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'\n' {
+                    line += 1;
+                }
+                i += 1;
+            }
+            i = (i + 1).min(bytes.len());
+            continue;
+        }
+        let rest = &text[i..];
+        if let Some(call) = PLAIN.iter().find(|c| rest.starts_with(**c)) {
+            *seen += 1;
+            if !stack.contains(&SwiftGate::ActGate) {
+                bare.push(format!("{file}:{line}: {call}"));
+            }
+            i += call.len();
+            continue;
+        }
+        if let Some(call) = AX.iter().find(|c| rest.starts_with(**c)) {
+            *seen += 1;
+            let end = swift_call_end(rest);
+            let manual_ax = rest[..end].contains("\"AXManualAccessibility\"");
+            if !manual_ax && !stack.contains(&SwiftGate::WriteOnce) {
+                bare.push(format!("{file}:{line}: {call}"));
+            }
+            i += call.len();
+            continue;
+        }
+        match bytes[i] {
+            b'{' => {
+                let kind = if prefix.contains("ActGate.shared.write(") {
+                    SwiftGate::ActGate
+                } else if prefix.contains("writeOnce(") {
+                    SwiftGate::WriteOnce
+                } else {
+                    SwiftGate::Other
+                };
+                stack.push(kind);
+                prefix.clear();
+            }
+            b'}' => {
+                stack.pop();
+                prefix.clear();
+            }
+            b';' => prefix.clear(),
+            ch => prefix.push(ch as char),
+        }
+        i += 1;
+    }
+}
+
+fn swift_call_end(rest: &str) -> usize {
+    let mut depth = 0usize;
+    for (idx, b) in rest.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return idx + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    rest.len()
+}
+
+/// Queued `Authority::Asks` jobs (`app_identify` / `kill_switch_arm`) for a session or app stopped by
+/// per-scope stop must be refused by `Broker::verdict` at hand-over and at read-return, and must never
+/// clear `kill_switch_disarm_pending`.
+#[test]
+fn queued_asks_is_refused_after_per_session_or_per_app_stop() {
+    for scope in [
+        latch::LatchScope::Session("one".into()),
+        latch::LatchScope::App(APP.into()),
+    ] {
+        let desk = Desk::new("asks-handover");
+        let under = desk.under(Who::Asks);
+        for op in ["app_identify", "kill_switch_arm"] {
+            let res = std::thread::scope(|s| {
+                let sent = s.spawn(|| desk.b.run(op, json!({}), &under, Duration::from_secs(5)));
+                assert!(
+                    desk.b
+                        .wait_for_queued_job_for_test(1, Duration::from_secs(5))
+                );
+                latch::set(&desk.home, std::slice::from_ref(&scope)).unwrap();
+                assert!(
+                    !desk.arrives(NEWEST),
+                    "{op} under {scope:?} must not be handed to helper"
+                );
+                sent.join().unwrap()
+            });
+            assert!(
+                res.is_err(),
+                "{op} under {scope:?} must be refused: {res:?}"
+            );
+            latch::resume(&desk.home).unwrap();
+        }
+        // In-flight `app_identify` read whose session/app was stopped before reply returns must be dropped.
+        let reply = std::thread::scope(|s| {
+            let sent = s.spawn(|| {
+                desk.b
+                    .run("app_identify", json!({}), &under, Duration::from_secs(5))
+            });
+            assert!(
+                desk.b
+                    .wait_for_queued_job_for_test(1, Duration::from_secs(5))
+            );
+            let job = desk.poll(NEWEST, 1_000).expect("app_identify taken");
+            latch::set(&desk.home, std::slice::from_ref(&scope)).unwrap();
+            desk.b
+                .done(job.id, Ok(json!({ "bundle_id": APP })))
+                .unwrap();
+            sent.join().unwrap()
+        });
+        assert!(
+            reply.is_err(),
+            "post-read app_identify reply under {scope:?} must be dropped: {reply:?}"
+        );
+    }
+}
+
+/// Global stop (`KillSwitch`) and `absorb_helper_stop` must shut the gate in memory and revoke pre-stop
+/// leases before unlinking `hands-stop.marker` or letting any pre-stop lease/Yes pass `gate::refusal`.
+#[test]
+fn global_stop_and_absorb_marker_shut_gate_before_unlink_and_revocation() {
+    struct SpyOutbox {
+        home: PathBuf,
+        lease_id: String,
+        expect_marker: bool,
+        observed: std::sync::Mutex<Option<(bool, bool, bool, bool)>>,
+    }
+    impl crate::hands::OutboxBridge for SpyOutbox {
+        fn with_stage_tx<T>(
+            &self,
+            _: impl FnOnce(&mut dyn crate::hands::OutboxStageTx) -> Result<T, String>,
+        ) -> Result<T, String> {
+            Err("unused".into())
+        }
+        fn spend_card(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn ask_hands_card(&self, _: crate::queue::OwnerAsk) -> Result<String, String> {
+            Ok("c1".into())
+        }
+        fn ask_hands_step(
+            &self,
+            _: crate::queue::OwnerAsk,
+            _: crate::hands::step::NewStep,
+        ) -> Result<String, String> {
+            Ok("s1".into())
+        }
+        fn retire_all_hands_cards(&self, _: &str) -> u32 {
+            let marker = latch::marker_waits(&self.home);
+            let leases_empty = lease::for_home(&self.home)
+                .list(None, crate::queue::now_ms())
+                .is_empty();
+            let lease_refused = refusal(
+                &self.home,
+                &Authority::Lease {
+                    session_id: "one".into(),
+                    lease_id: self.lease_id.clone(),
+                },
+            )
+            .is_some();
+            let yes_refused = refusal(
+                &self.home,
+                &Authority::Yes {
+                    session_id: "one".into(),
+                    bundle_id: APP.into(),
+                },
+            )
+            .is_some();
+            *self.observed.lock().unwrap() = Some((
+                marker == self.expect_marker,
+                leases_empty,
+                lease_refused,
+                yes_refused,
+            ));
+            0
+        }
+    }
+
+    // 1. absorb_helper_stop must keep marker intact and Standing::Shut active until revocation completes.
+    let desk = Desk::new("absorb-order");
+    std::fs::write(desk.home.join(latch::MARKER_FILE), b"hotkey\n").unwrap();
+    let spy = SpyOutbox {
+        home: desk.home.clone(),
+        lease_id: desk.lease_id.clone(),
+        expect_marker: true,
+        observed: std::sync::Mutex::new(None),
+    };
+    crate::hands::absorb_helper_stop(&desk.home, &spy);
+    assert_eq!(
+        *spy.observed.lock().unwrap(),
+        Some((true, true, true, true)),
+        "absorb_helper_stop must keep marker + Standing::Shut + revoked leases during stop_all"
+    );
+    assert!(
+        !latch::marker_waits(&desk.home),
+        "marker must be unlinked once stop_all persisted the durable latch"
+    );
+
+    // 2. Direct KillSwitch (no marker) must hold Standing::Shut throughout stop_all.
+    let desk2 = Desk::new("stop-all-order");
+    let spy2 = SpyOutbox {
+        home: desk2.home.clone(),
+        lease_id: desk2.lease_id.clone(),
+        expect_marker: false,
+        observed: std::sync::Mutex::new(None),
+    };
+    let owner_caller = crate::hands::HandsCaller {
+        owner: true,
+        owner_window: true,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        door: crate::hands::HandsDoor::Closed,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: false,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    crate::hands::handle_request(
+        &desk2.home,
+        &owner_caller,
+        nunchiro_wire::HandsReq::KillSwitch { reason: None },
+        &spy2,
+    )
+    .unwrap();
+    assert_eq!(
+        *spy2.observed.lock().unwrap(),
+        Some((true, true, true, true)),
+        "stop_all must hold Standing::Shut and revoke leases before completing"
+    );
+}
+
+/// An outdated v6 helper (`protocol_version < HANDS_ACT_PROTOCOL`) must be refused window reads,
+/// sign-in/fill reads, vault/code_panel ops, and must NOT be able to keep `kill_switch_ready == true`.
+#[test]
+fn outdated_v6_helper_is_refused_window_reads_vault_ops_and_cannot_hold_kill_switch() {
+    let home = Path::new("/nonexistent");
+    let screenshot = json!({ "verb": HandVerb::Screenshot { window: "Draft".into() } });
+    assert!(
+        class(home, "hands_verb", &screenshot).unwrap().floor >= HANDS_ACT_PROTOCOL,
+        "Screenshot must require HANDS_ACT_PROTOCOL"
+    );
+    for op in [
+        "witness_pick",
+        "live_stream_start",
+        "sign_in_place",
+        "sign_in_drain",
+        "sign_in_form",
+        "fill_look",
+        "vault_list",
+        "vault_unlock",
+        "secret_sheet",
+        "secret_sheet_state",
+        "code_panel",
+    ] {
+        let floor = class(home, op, &json!({})).unwrap().floor;
+        assert!(
+            floor >= HANDS_ACT_PROTOCOL,
+            "{op} floor was {floor}, expected >= {HANDS_ACT_PROTOCOL}"
+        );
+    }
+
+    // Outdated v6 HelperNext reporting `kill_switch_ready: Some(true)` must disarm and revoke leases.
+    let desk = Desk::new("v6-poll");
+    let leases = lease::for_home(&desk.home);
+    assert!(leases.is_kill_switch_ready());
+    struct NoopOutbox;
+    impl crate::hands::OutboxBridge for NoopOutbox {
+        fn with_stage_tx<T>(
+            &self,
+            _: impl FnOnce(&mut dyn crate::hands::OutboxStageTx) -> Result<T, String>,
+        ) -> Result<T, String> {
+            Err("unused".into())
+        }
+        fn spend_card(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
+            Err("unused".into())
+        }
+        fn ask_hands_card(&self, _: crate::queue::OwnerAsk) -> Result<String, String> {
+            Ok("c".into())
+        }
+        fn ask_hands_step(
+            &self,
+            _: crate::queue::OwnerAsk,
+            _: crate::hands::step::NewStep,
+        ) -> Result<String, String> {
+            Ok("s".into())
+        }
+    }
+    let helper = crate::hands::HandsCaller {
+        owner: true,
+        owner_window: false,
+        under_holder: false,
+        core_under_holder: false,
+        session_id: None,
+        reach: None,
+        door: crate::hands::HandsDoor::Closed,
+        binding_epoch: 1,
+        outside_token: false,
+        peer_sig_ok: true,
+        peer_sig_err: None,
+        peer_pid: None,
+    };
+    crate::hands::handle_request(
+        &desk.home,
+        &helper,
+        nunchiro_wire::HandsReq::HelperNext {
+            helper_version: Some("0.1.0".into()),
+            granted_apps: vec![],
+            protocol_version: Some(HANDS_ACT_PROTOCOL - 1),
+            kill_switch_ready: Some(true),
+            control_only: true,
+        },
+        &NoopOutbox,
+    )
+    .unwrap();
+    assert!(
+        !leases.is_kill_switch_ready(),
+        "v6 helper poll must NOT keep kill_switch_ready == true"
+    );
+    assert!(
+        leases.list(None, crate::queue::now_ms()).is_empty(),
+        "v6 helper poll must revoke pre-existing leases"
     );
 }

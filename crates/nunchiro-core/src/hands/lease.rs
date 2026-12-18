@@ -897,16 +897,17 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
 /// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
 ///   if `arm_epoch` is unchanged when `kill_switch_arm` returns `armed == true`.
 pub fn ensure_kill_switch_armed(home: &Path, under: &Authority) -> Result<(), String> {
+    // The same question the broker asks before it starts the helper for a job: an unsaved stop,
+    // waiting marker, or covering stop refuses even when another live lease keeps the hotkey armed.
+    if let Some(why) = super::gate::no_start(home, under) {
+        return Err(why);
+    }
     refresh_kill_switch_inner(home, crate::queue::now_ms(), false);
     let leases = for_home(home);
     let broker = super::broker::for_home(home);
     broker.cancel_pending_disarm();
     if leases.is_kill_switch_ready() {
         return Ok(());
-    }
-    // The same question the broker asks before it starts the helper for a job.
-    if let Some(why) = super::gate::no_start(home, under) {
-        return Err(why);
     }
     super::stage::ensure_helper_running(home);
     if !broker.status().available {

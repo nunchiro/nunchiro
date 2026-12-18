@@ -172,3 +172,67 @@ fn a_stop_that_is_not_saved_shuts_everything_until_it_is_saved() {
     resume(&h.0).unwrap();
     assert!(matches!(standing(&h.0), Standing::Stops(s) if s.is_empty()));
 }
+
+/// A Stop arriving while `resume` holds the disk writer must NEVER be discarded when `resume` finishes.
+#[test]
+fn concurrent_resume_does_not_discard_newer_stop() {
+    let h = Home::new("resume-race");
+    set(&h.0, &[LatchScope::All]).unwrap();
+    let home = h.0.clone();
+    let (pub_tx, pub_rx) = std::sync::mpsc::channel();
+    let (go_tx, go_rx) = std::sync::mpsc::channel();
+    let stopper = std::thread::spawn(move || {
+        go_rx.recv().unwrap();
+        // Publish pending `All` while `resume` still holds `writer()`, then wait on `writer()` in `set`.
+        // Notify right before calling `set` and wait a beat so `pending` is published before `resume` continues.
+        let h2 = home.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let _ = pub_tx.send(());
+        });
+        set(&h2, &[LatchScope::All]).unwrap();
+    });
+    TEST_AFTER_RESUME_WRITE.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            go_tx.send(()).unwrap();
+            pub_rx.recv().unwrap();
+        }));
+    });
+    let res = resume(&h.0);
+    TEST_AFTER_RESUME_WRITE.with(|hook| *hook.borrow_mut() = None);
+    res.unwrap();
+    stopper.join().unwrap();
+    assert!(
+        all_stopped(&h.0),
+        "a newer Stop arriving during resume was silently lost"
+    );
+    assert_eq!(
+        read(&h.0),
+        Some(vec![LatchScope::All]),
+        "the newer Stop must be durably on disk"
+    );
+}
+
+/// A stop moving from memory (`pending`) to disk (`save`) must NEVER be missed by a concurrent `scopes()` read.
+#[test]
+fn scopes_snapshot_does_not_miss_stop_moving_from_memory_to_disk() {
+    let h = Home::new("torn-snapshot");
+    let home = h.0.clone();
+    let mut fired = false;
+    TEST_AFTER_SCOPES_READ.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            if !fired {
+                fired = true;
+                // Between `scopes()` reading the empty disk and checking `held()`, a stop is written to disk and
+                // cleared from `pending`.
+                set(&home, &[LatchScope::All]).unwrap();
+            }
+        }));
+    });
+    let got = scopes(&h.0);
+    TEST_AFTER_SCOPES_READ.with(|hook| *hook.borrow_mut() = None);
+    assert!(
+        got.contains(&LatchScope::All),
+        "scopes() saw a torn memory-to-disk snapshot and missed the Stop: {got:?}"
+    );
+}

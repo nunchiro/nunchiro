@@ -10,7 +10,11 @@ function fakeAgents(core: Core) {
   fs.copyFileSync(path.join(FIXTURES, 'claude-picker'), path.join(core.home, 'bin/claude'));
   fs.copyFileSync(path.join(FIXTURES, 'codex-picker'), path.join(core.home, 'bin/codex'));
 }
-const start = (core: Core, kind: string) => core.cli('session', 'start', '--kind', kind, '--project', core.project('demo'), '--label', kind).session as { id: string };
+function start(core: Core, kind: string) {
+  const s = core.cli('session', 'start', '--kind', kind, '--project', core.project('demo'), '--label', kind).session as { id: string };
+  core.turn(s.id);
+  return s;
+}
 const reads = (core: Core, id: string) =>
   (fs.existsSync(path.join(core.home, `stdin-${id}.log`)) ? fs.readFileSync(path.join(core.home, `stdin-${id}.log`), 'utf8') : '').split('\n').filter((l) => l.startsWith('READ '));
 const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; kind: string; conversation?: string }[];

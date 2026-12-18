@@ -30,7 +30,7 @@ import { composerDrop, useImages } from '../images/attach';
 import { ImageChips } from '../images/Chips';
 import { useSideChats } from './useSideChats';
 import { boxText, useComposerSend } from './useComposerSend';
-import { useRefs } from './contextRefs';
+import { putRefs, takeRefs, useRefs } from './contextRefs';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
@@ -777,7 +777,14 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             disabledReason={target && (target.side_chat || sideChats.includes(target.id)) ? t('chat.side.locked') : undefined}
             sessions={sessions} // v2-3b
             onManage={() => openAgents()}
-            onReplaced={(old, next) => follow(old, next.id, true)}
+            onReplaced={(old, next) => {
+              // Attached images and context chips go with the draft: they are kept by session id.
+              const attached = images.of(old);
+              for (const c of attached) images.remove(old, c.id);
+              if (attached.length) void images.add(next.id, attached.map((c) => c.blob as File));
+              putRefs(next.id, takeRefs(old));
+              follow(old, next.id, true);
+            }}
             running={context?.type === 'unknown' ? undefined : context?.model}
             typed={!!target && !!drafts[target.id]}
           />

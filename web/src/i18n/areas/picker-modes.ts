@@ -41,6 +41,7 @@ declare module '../index' {
     'pk.ownLevel': true;
     'pk.levelAfter': true;
     'pk.handNote': true;
+    'pk.notMoved': true;
     'pk.manage': true;
     'pk.keyPick': true;
     'pk.keyMove': true;
@@ -95,6 +96,7 @@ export const en = {
   'pk.ownLevel': 'This agent sets its own level.',
   'pk.levelAfter': 'Levels show after the model switches.',
   'pk.handNote': 'Picking {who} here hands this chat over. It starts when you press Enter.',
+  'pk.notMoved': 'Not switched: this chat already has a message.',
   'pk.manage': 'Add or manage agents…',
   'pk.keyPick': 'Pick',
   'pk.keyMove': 'Move',

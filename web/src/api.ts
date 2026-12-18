@@ -1049,6 +1049,10 @@ export class CoreClient {
   label(id: string, label: string) {
     return this.request({ op: 'label', id, label });
   }
+  /** The hand-off text of a session's transcript and how many user messages it holds. */
+  handoffPreview(id: string, cut: { through?: string; last_five?: true } = {}) {
+    return this.request({ op: 'handoff_preview', id, ...cut });
+  }
   resize(id: string, cols: number, rows: number) {
     return this.request({ op: 'resize', id, cols, rows });
   }

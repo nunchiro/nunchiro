@@ -179,6 +179,9 @@ test('358-custom-models-picker: the composer offers a custom id on Codex, which 
   const claude = session('claude');
   const codex = session('codex');
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; agent_session_id?: string }[]).find((s) => s.id === codex.id)?.agent_session_id).toBeTruthy();
+  // Both have had a turn: the Claude session stays beside the new one, and Codex resumes its conversation.
+  core.turn(claude.id);
+  core.turn(codex.id);
   await openWindow(app);
   await seed(app, { claude: [{ id: 'claude-x-preview', name: '내 모델' }], codex: [{ id: 'gpt-x-preview', name: '내 코덱스' }] });
   const chip = app.locator('[data-picker="model"]');

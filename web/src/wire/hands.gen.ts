@@ -10,6 +10,7 @@ export const HANDS_OPS = [
   'hands_capabilities',
   'hands_tcc_check',
   'hands_next',
+  'hands_guide_hidden',
   'hands_done',
   'hands_calendar_list',
   'hands_calendar_get',
@@ -23,6 +24,8 @@ export const HANDS_OPS = [
   'hands_shortcut_allow',
   'hands_shortcut_revoke',
   'hands_shortcut_allowlist',
+  'hands_batch',
+  'hands_step_preview',
   'hands_verb',
   'hands_app_allow',
   'hands_app_revoke',
@@ -63,12 +66,13 @@ export const HANDS_OPS = [
   'hands_live_frame_push',
 ] as const;
 
-export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_lease_done' | 'hands_step_allow' | 'hands_mac_apps' | 'hands_mac_app_change' | 'hands_mac_app_icon' | 'hands_running_apps' | 'hands_lease_allow' | 'hands_card_wait' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_resume' | 'hands_takeover' | 'hands_hand_back' | 'hands_handoff_request' | 'hands_sign_in_place' | 'hands_clear_sign_in_lock' | 'hands_fill_request' | 'hands_fill_allow' | 'hands_secret_sheet' | 'hands_secret_sheet_state' | 'hands_code_panel' | 'hands_vault_list' | 'hands_vault_remove' | 'hands_vault_wipe' | 'hands_owner_stop' | 'hands_witness_shot' | 'hands_witness_pick' | 'hands_live_stream_start' | 'hands_live_stream_stop' | 'hands_live_frame' | 'hands_live_frame_push';
+export type HandsOp = 'hands_ping' | 'hands_status' | 'hands_capabilities' | 'hands_tcc_check' | 'hands_next' | 'hands_guide_hidden' | 'hands_done' | 'hands_calendar_list' | 'hands_calendar_get' | 'hands_reminders_list' | 'hands_notes_search' | 'hands_notes_read' | 'hands_shortcut_list' | 'hands_bridge_stage' | 'hands_bridge_execute' | 'hands_bridge_reconcile' | 'hands_shortcut_allow' | 'hands_shortcut_revoke' | 'hands_shortcut_allowlist' | 'hands_batch' | 'hands_step_preview' | 'hands_verb' | 'hands_app_allow' | 'hands_app_revoke' | 'hands_app_allowlist' | 'hands_lease_request' | 'hands_lease_list' | 'hands_lease_revoke' | 'hands_lease_done' | 'hands_step_allow' | 'hands_mac_apps' | 'hands_mac_app_change' | 'hands_mac_app_icon' | 'hands_running_apps' | 'hands_lease_allow' | 'hands_card_wait' | 'hands_pane_state' | 'hands_kill_switch' | 'hands_resume' | 'hands_takeover' | 'hands_hand_back' | 'hands_handoff_request' | 'hands_sign_in_place' | 'hands_clear_sign_in_lock' | 'hands_fill_request' | 'hands_fill_allow' | 'hands_secret_sheet' | 'hands_secret_sheet_state' | 'hands_code_panel' | 'hands_vault_list' | 'hands_vault_remove' | 'hands_vault_wipe' | 'hands_owner_stop' | 'hands_witness_shot' | 'hands_witness_pick' | 'hands_live_stream_start' | 'hands_live_stream_stop' | 'hands_live_frame' | 'hands_live_frame_push';
 
 export type HandVerb =
   | { readonly verb: 'apps' }
   | { readonly verb: 'windows'; readonly app: string }
   | { readonly verb: 'snapshot'; readonly window: string; readonly tree?: boolean }
+  | { readonly verb: 'highlight'; readonly index: number; readonly cue: 'look' | 'click_here' | 'type_here' }
   | { readonly verb: 'press'; readonly index: number }
   | { readonly verb: 'set_value'; readonly index: number; readonly text: string }
   | { readonly verb: 'select'; readonly index: number; readonly option: string }
@@ -105,6 +109,7 @@ export type HandsReq =
       readonly kill_switch_ready?: boolean | null;
       readonly control_only?: boolean;
     }
+  | { readonly op: 'hands_guide_hidden'; readonly guide_id: number }
   | {
       readonly op: 'hands_done';
       readonly id: number;
@@ -159,6 +164,8 @@ export type HandsReq =
     }
   | { readonly op: 'hands_shortcut_revoke'; readonly name: string }
   | { readonly op: 'hands_shortcut_allowlist' }
+  | { readonly op: 'hands_step_preview'; readonly card_id: string; readonly show: boolean }
+  | { readonly op: 'hands_batch'; readonly bundle_id: string; readonly snapshot_id: string; readonly steps: readonly Extract<HandVerb, { verb: 'press' | 'set_value' | 'select' }>[]; readonly max_steps?: number; readonly session_id?: string }
   | {
       readonly op: 'hands_verb';
       readonly target?: string | null;
@@ -345,6 +352,7 @@ export type KnownHandsReplyType =
   | 'hands_bridge_result'
   | 'hands_bridge_staged'
   | 'hands_shortcut_allowlist'
+  | 'hands_batch'
   | 'hands_verb_result'
   | 'hands_app_allowlist'
   | 'hands_mac_apps'
@@ -405,6 +413,7 @@ export type KnownHandsReply =
       readonly type: 'hands_shortcut_allowlist';
       readonly entries: readonly unknown[];
     }
+  | { readonly type: 'hands_batch'; readonly steps: readonly ('executed' | 'stopped' | 'not_run' | 'may_have_run')[]; readonly stop_reason: string | null; readonly snapshot: unknown }
   | {
       readonly type: 'hands_verb_result';
       readonly verb: string;

@@ -233,7 +233,7 @@ async function wire(page: Page, cards: object[] | (() => object[]), shot: 'ok' |
     ws.onMessage((m) => {
       const f = typeof m === 'string' ? JSON.parse(m) : null;
       if (f?.request?.op === 'answer') return (st.answers.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: 'Ack' } })));
-      if (f?.request?.op === 'hands_step_allow') return (st.remembered.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'hands_ack' } } })));
+      if (['hands_step_allow', 'hands_step_preview'].includes(f?.request?.op)) return (st.remembered.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'hands_ack' } } })));
       if (f?.request?.op === 'step_shot' && shot === 'missing') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Err: 'no such picture' } })));
       if (f?.request?.op === 'step_shot') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'step_shot', png_b64: PNG } } })));
       server.send(m);
@@ -372,6 +372,11 @@ test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) =>
   await icon(app, 'right', 'Decisions').click();
 
   const step = app.locator('[data-step="sess-hands"]');
+  const preview = step.locator('[data-act="preview"]');
+  await preview.hover();
+  await expect.poll(() => st.remembered).toEqual([{ op: 'hands_step_preview', card_id: 'hs1', show: true }]);
+  await app.mouse.move(0, 0);
+  await expect.poll(() => st.remembered.at(-1)).toEqual({ op: 'hands_step_preview', card_id: 'hs1', show: false });
   await expect(step).toContainText('Step · press “Send” [2]');
   await expect(step.locator('.sc-seen')).toContainText('App: TextEdit (com.apple.TextEdit)');
   await expect(step.locator('.sc-fields')).toHaveAttribute('aria-label', 'Fields in this window');
@@ -404,7 +409,12 @@ test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) =>
   await expect(pay).toContainText('Pay by hand · Shop (com.example.Shop)');
   await expect(pay).toContainText('Handle payment yourself in the app.');
   await expect(pay).toContainText('after reading: web');
-  await expect(pay.getByRole('button')).toHaveText(['Close']);
+  await expect(pay.getByRole('button')).toHaveText(['Show on screen', 'Close']);
+  await pay.locator('[data-act="preview"]').focus();
+  await expect.poll(() => st.remembered.at(-1)).toEqual({ op: 'hands_step_preview', card_id: 'hp1', show: true });
+  await app.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect.poll(() => st.remembered.at(-1)).toEqual({ op: 'hands_step_preview', card_id: 'hp1', show: false });
+  expect(st.answers).toHaveLength(1);
 });
 
 test('hands_step_remember: the box is there only when the core offers it, starts empty, and goes with the held yes', async ({ app }) => {

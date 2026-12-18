@@ -380,7 +380,7 @@ final class AXEngine: @unchecked Sendable {
     private var enabledManualAX: Set<ProcessKey> = []
 
     static let witnessAttachVerbs: Set<String> = [
-        "press",
+        "press", "highlight",
         "set_value",
         "select",
         "menu",
@@ -503,6 +503,9 @@ final class AXEngine: @unchecked Sendable {
             }
         }
         let targetWindowID = result.removeValue(forKey: "_witness_window_id") as? UInt32
+        if result["inspect"] as? Bool == true, let targetWindowID {
+            result["guide_window"] = targetWindowID
+        }
         let targetWindowFrame = (result.removeValue(forKey: "_witness_window_frame") as? [Double])
             .flatMap { arr -> CGRect? in
                 guard arr.count == 4 else { return nil }
@@ -1020,7 +1023,7 @@ final class AXEngine: @unchecked Sendable {
         }
         defer {
             // A check is the first half of one action: the watch goes on until the second half is here.
-            EscapeWatch.shared.end(job, after: job.badge ? BotCursorOverlay.visibleSeconds : 1)
+            EscapeWatch.shared.end(job, after: job.canGuide ? 5 : (job.badge ? BotCursorOverlay.visibleSeconds : 1))
         }
 
         do {
@@ -1049,10 +1052,12 @@ final class AXEngine: @unchecked Sendable {
                     callerKey: callerKey,
                     windowQuery: windowName,
                     includeTree: includeTree,
-                    readText: readText
+                    readText: readText,
+                    batchSource: job.batchUntil == nil ? nil : args["snapshot_id"] as? String,
+                    batchIndex: (args["container_index"] as? NSNumber)?.uint32Value
                 )
 
-            case "press":
+            case "highlight", "press":
                 let spec = try parseTargetSpec(args: args)
                 let index = try requireUInt32(verbObj["index"], field: "index")
                 let snapshotId = args["snapshot_id"] as? String
@@ -1062,7 +1067,8 @@ final class AXEngine: @unchecked Sendable {
                     snapshotId: snapshotId,
                     index: index,
                     precheck: precheck,
-                    expectedWitnessHash: expectedWitnessHash
+                    expectedWitnessHash: expectedWitnessHash,
+                    guide: verbName == "highlight" ? (verbObj["cue"] as? String ?? "") : nil
                 )
 
             case "set_value":
@@ -1295,6 +1301,9 @@ final class AXEngine: @unchecked Sendable {
     /// What the core says beside the jobs: a caller was steered on, a card opened or closed. `false` for anything else.
     func control(op: String, args: [String: Any]) -> Bool {
         switch op {
+        case "guide_hide":
+            guard let id = args["guide_id"] as? NSNumber else { return true }
+            DispatchQueue.main.async { GuideOverlay.shared.hide(through: id.uint64Value) }
         case "hands_cancel":
             guard let caller = args["caller_key"] as? String, let epoch = args["epoch"] as? NSNumber else { return true }
             ActGate.shared.cancel(callerKey: caller, below: epoch.uint64Value)

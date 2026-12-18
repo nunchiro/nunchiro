@@ -258,6 +258,7 @@ test('errors_plain_step_cards: the Step, Lease and pay card refusals are plain l
     ["this card's No takes no words: press its No, then tell the bot in its chat", 'step.err.noText'],
     ["step_stale: the page changed since the owner's yes; nothing was pressed. Take a snapshot; pressing it again asks the owner again", 'step.err.stale'],
     ['hands_app_not_allowed: app team_id changed while Lease card was open; lease refused fail-closed', 'step.err.handsAppNotAllowed'],
+    ['guide_not_allowed: this control cannot be highlighted', 'step.err.guide'],
     ['hands_app_denied: hands kill-switch is not ready; leases and mutating verbs are refused fail-closed', 'step.err.handsAppDenied'],
   ];
   for (const lang of ALL_LANGS) {

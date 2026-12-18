@@ -9,6 +9,7 @@ const HAND_VERBS: &[&str] = &[
     "apps",
     "windows",
     "snapshot",
+    "highlight",
     "press",
     "set_value",
     "select",
@@ -17,6 +18,44 @@ const HAND_VERBS: &[&str] = &[
     "screenshot",
     "handoff",
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HighlightCue {
+    Look,
+    ClickHere,
+    TypeHere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BatchStatus {
+    Executed,
+    Stopped,
+    NotRun,
+    MayHaveRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BatchStep {
+    Press { index: u32 },
+    SetValue { index: u32, text: String },
+    Select { index: u32, option: String },
+}
+
+impl From<BatchStep> for HandVerb {
+    fn from(step: BatchStep) -> Self {
+        match step {
+            BatchStep::Press { index } => Self::Press { index },
+            BatchStep::SetValue { index, text } => Self::SetValue { index, text },
+            BatchStep::Select { index, option } => Self::Select { index, option },
+        }
+    }
+}
 
 /// Closed Layer 2 `AXUIElement` verb set (zero raw coordinates, zero keystroke synthesis,
 /// zero `CGVirtualDisplay`, zero foreground pointer hijack).
@@ -32,6 +71,10 @@ pub enum HandVerb {
         window: String,
         #[serde(default)]
         tree: bool,
+    },
+    Highlight {
+        index: u32,
+        cue: HighlightCue,
     },
     Press {
         index: u32,
@@ -87,6 +130,14 @@ impl<'de> Deserialize<'de> for HandVerb {
                         reject_extra(&fields, &["verb", "window", "tree"])?;
                         Ok(HandVerb::Snapshot { window, tree })
                     }
+                    "highlight" => {
+                        let index = take_typed(&mut fields, "index")?;
+                        let raw: String = take_typed(&mut fields, "cue")?;
+                        let cue = HighlightCue::deserialize(serde_json::Value::String(raw))
+                            .map_err(de::Error::custom)?;
+                        reject_extra(&fields, &["verb", "index", "cue"])?;
+                        Ok(HandVerb::Highlight { index, cue })
+                    }
                     "press" => {
                         let index = take_typed(&mut fields, "index")?;
                         reject_extra(&fields, &["verb", "index"])?;
@@ -140,6 +191,7 @@ impl HandVerb {
             Self::Apps => "apps",
             Self::Windows { .. } => "windows",
             Self::Snapshot { .. } => "snapshot",
+            Self::Highlight { .. } => "highlight",
             Self::Press { .. } => "press",
             Self::SetValue { .. } => "set_value",
             Self::Select { .. } => "select",

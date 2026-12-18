@@ -6273,6 +6273,29 @@
         {
           "additionalProperties": false,
           "properties": {
+            "cue": {
+              "$ref": "#/$defs/HighlightCue"
+            },
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verb": {
+              "const": "highlight",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "cue"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "index": {
               "format": "uint32",
               "minimum": 0,
@@ -6591,6 +6614,14 @@
         "waiting"
       ],
       "type": "object"
+    },
+    "HighlightCue": {
+      "enum": [
+        "look",
+        "click_here",
+        "type_here"
+      ],
+      "type": "string"
     },
     "Hit": {
       "properties": {

@@ -114,6 +114,33 @@ fn serialize_verb_and_app_req<S: Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     match req {
+        HandsReq::Batch {
+            bundle_id,
+            snapshot_id,
+            steps,
+            max_steps,
+            session_id,
+        } => {
+            let mut map = serializer.serialize_map(None)?;
+            map.serialize_entry("op", "hands_batch")?;
+            map.serialize_entry("bundle_id", bundle_id)?;
+            map.serialize_entry("snapshot_id", snapshot_id)?;
+            map.serialize_entry("steps", steps)?;
+            if let Some(max) = max_steps {
+                map.serialize_entry("max_steps", max)?;
+            }
+            if let Some(sid) = session_id {
+                map.serialize_entry("session_id", sid)?;
+            }
+            map.end()
+        }
+        HandsReq::StepPreview { card_id, show } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("op", "hands_step_preview")?;
+            map.serialize_entry("card_id", card_id)?;
+            map.serialize_entry("show", show)?;
+            map.end()
+        }
         HandsReq::Verb {
             target,
             snapshot_id,
@@ -331,6 +358,12 @@ impl Serialize for HandsReq {
             Self::Resume => serialize_unit_op("hands_resume", serializer),
             Self::MacApps => serialize_unit_op("hands_mac_apps", serializer),
             Self::RunningApps => serialize_unit_op("hands_running_apps", serializer),
+            Self::GuideHidden { guide_id } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("op", "hands_guide_hidden")?;
+                map.serialize_entry("guide_id", guide_id)?;
+                map.end()
+            }
             Self::Capabilities { target } => {
                 let len = 1 + usize::from(target.is_some());
                 let mut map = serializer.serialize_map(Some(len))?;
@@ -444,6 +477,16 @@ fn decode_bridge_write<E: de::Error>(
             let name = take_typed(fields, "name")?;
             reject_extra(fields, &["op", "name"])?;
             Ok(HandsReq::ShortcutRevoke { name })
+        }
+        "hands_batch" => decode_batch(fields),
+        "hands_step_preview" => {
+            let card_id: String = take_typed(fields, "card_id")?;
+            if card_id.trim().is_empty() {
+                return Err(de::Error::custom("empty card_id"));
+            }
+            let show = take_typed(fields, "show")?;
+            reject_extra(fields, &["op", "card_id", "show"])?;
+            Ok(HandsReq::StepPreview { card_id, show })
         }
         "hands_verb" => {
             let target = take_opt_string(fields, "target")?;
@@ -643,6 +686,11 @@ fn decode_bridge_req<E: de::Error>(
                 control_only,
             })
         }
+        "hands_guide_hidden" => {
+            let guide_id = take_typed(fields, "guide_id")?;
+            reject_extra(fields, &["op", "guide_id"])?;
+            Ok(HandsReq::GuideHidden { guide_id })
+        }
         "hands_done" => {
             let id = take_typed(fields, "id")?;
             let ok = take_typed(fields, "ok")?;
@@ -766,4 +814,32 @@ impl<'de> Deserialize<'de> for HandsReq {
 
         deserializer.deserialize_map(HandsReqVisitor)
     }
+}
+
+fn decode_batch<E: de::Error>(fields: &mut JsonMap<String, Value>) -> Result<HandsReq, E> {
+    let bundle_id = take_typed(fields, "bundle_id")?;
+    let snapshot_id = take_typed(fields, "snapshot_id")?;
+    let steps = take_typed(fields, "steps")?;
+    let max_steps = take_opt_typed(fields, "max_steps")?;
+    let session_id = take_opt_string(fields, "session_id")?;
+    reject_extra(
+        fields,
+        &[
+            "op",
+            "bundle_id",
+            "snapshot_id",
+            "steps",
+            "max_steps",
+            "session_id",
+        ],
+    )?;
+    let req = HandsReq::Batch {
+        bundle_id,
+        snapshot_id,
+        steps,
+        max_steps,
+        session_id,
+    };
+    req.validate_batch().map_err(de::Error::custom)?;
+    Ok(req)
 }

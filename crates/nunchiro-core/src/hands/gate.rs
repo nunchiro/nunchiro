@@ -1,5 +1,5 @@
 //! The one rule of Mac-app control: a job reaches the helper only while no stop of the owner covers it, what it was
-//! made under still stands, and the helper is new enough for it.
+//! made under still stands, the run it belongs to is not over, and the helper is new enough for it.
 //!
 //! Every job names its `Authority` when it is made. The broker asks `refusal` with it at three moments and nowhere
 //! else decides: before anything starts the helper for the job, at the moment the helper takes it, and, for a read,
@@ -47,11 +47,13 @@ pub enum Authority {
     },
 }
 
-/// The helper whose every write asks one gate right before the write, a gate that a stop closes first. The core gives
-/// no write, no hotkey and no look into an app's windows to an older one: a stop would not hold in it.
-pub const HANDS_ACT_PROTOCOL: u32 = 7;
+/// The helper whose every write asks one gate right before the write, a gate that a stop closes first (v7), and that
+/// ends at once at Pause and Esc (v8). The core gives no write, no hotkey and no look into an app's windows to an older
+/// one: a stop would not hold in it.
+pub const HANDS_ACT_PROTOCOL: u32 = 8;
 
 /// What a job is to the gate.
+#[derive(Debug, Clone, Copy)]
 pub(super) struct Class {
     /// It changes nothing: an answer that comes back after its authority ended is dropped.
     pub(super) reads: bool,
@@ -70,7 +72,9 @@ pub(super) fn class(home: &Path, op: &str, args: &Value) -> Option<Class> {
             Some(Ok(verb)) if verbs::verb_act(&verb).is_none() => (false, HANDS_ACT_PROTOCOL),
             _ => (args["precheck"] != Value::Bool(true), HANDS_ACT_PROTOCOL),
         },
-        "kill_switch_arm" | "app_identify" => (false, HANDS_ACT_PROTOCOL),
+        "kill_switch_arm" | "app_identify" | "app_icon" | "apps_running" => {
+            (false, HANDS_ACT_PROTOCOL)
+        }
         "witness_pick" | "live_stream_start" => (false, picture()),
         "sign_in_place" | "sign_in_drain" | "sign_in_form" => (false, signin::SIGN_IN_PROTOCOL),
         "fill_look" | "vault_list" | "vault_unlock" | "secret_sheet" | "secret_sheet_state"
@@ -101,6 +105,15 @@ pub(crate) fn refusal(home: &Path, under: &Authority) -> Option<String> {
     let leases = lease::for_home(home);
     let now_ms = crate::queue::now_ms();
     let ended = |what: &str| Some(HandsRefusalCode::AppDenied.format(what));
+    // A run nobody watches that is over takes every job of its chat with it, whatever lease the chat still has. The
+    // owner's Yes is not held back: it is the owner who goes on. (A held op asks the same in `op_stands`.)
+    if let Authority::Lease { session_id, .. }
+    | Authority::AnyLease { session_id }
+    | Authority::Asks { session_id, .. } = under
+        && let Err(over) = leases.check_run(session_id)
+    {
+        return Some(over);
+    }
     match under {
         Authority::Owner | Authority::Reach => all.then(latch::stopped),
         Authority::AppView { bundle_id } => {
@@ -133,6 +146,17 @@ pub(crate) fn refusal(home: &Path, under: &Authority) -> Option<String> {
             .map(|e| e.told()),
         Authority::Asks { .. } => all.then(latch::stopped),
         Authority::Yes { .. } => None,
+    }
+}
+
+/// The helper takes a job that writes. An action under a held op is marked as sent there, in the same step that looks
+/// whether the op is still held: what the Digest counts as "may have reached the app" is exactly what left here.
+pub(super) fn sent(home: &Path, under: &Authority) -> Result<(), String> {
+    match under {
+        Authority::Op { hold, .. } if !lease::for_home(home).sent(*hold) => {
+            Err(lease::StartRefused::Revoked.told())
+        }
+        _ => Ok(()),
     }
 }
 

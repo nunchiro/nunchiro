@@ -6,6 +6,7 @@
 //! `Unknown` decoding on client-read enums.
 mod codec;
 mod live_codec;
+mod mac_apps;
 mod refusal;
 mod reply;
 mod req;
@@ -24,6 +25,7 @@ mod hands_schema_tests;
 /// Protocol version spoken by the hands wire contract.
 pub const HANDS_PROTOCOL_VERSION: u32 = 2;
 
+pub use mac_apps::{BotStart, MacAppChange};
 pub use refusal::HandsRefusalCode;
 pub use reply::HandsReply;
 pub use req::{HANDS_ALL_OPS, HandsReq};

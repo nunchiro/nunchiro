@@ -32,7 +32,7 @@ const DIRS: [&str; 2] = ["team", "project-notes"];
 /// Portrait staging and chunked-upload cache folders under `team/` that stay home.
 const TEAM_SKIP: [&str; 2] = ["team/.face-stage", "team/.face-upload"];
 /// What stays home on purpose, and why; the rest of the home is runtime state, caches and logs.
-const KEPT: [(&str, &str); 11] = [
+const KEPT: [(&str, &str); 12] = [
     ("tokens.json", "agent and API tokens"),
     ("core.token", "the core's own token"),
     ("accounts.toml", "account sign-ins: sign in again"),
@@ -44,6 +44,10 @@ const KEPT: [(&str, &str); 11] = [
     ),
     ("extensions.key", "this home's signing key"),
     ("approvals.json", "approvals of this home's sessions"),
+    (
+        "hands-authority.json",
+        "which Mac apps bots may use: set them again on each Mac",
+    ),
     ("queue.json", "open cards of running sessions"),
     (
         "settings.json",

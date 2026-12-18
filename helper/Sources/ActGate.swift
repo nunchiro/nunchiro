@@ -25,7 +25,7 @@ final class ActGate: @unchecked Sendable {
     static let quietSeconds = 15.0
 
     private let lock = NSLock()
-    /// The owner stopped Hands. It never opens again: the process ends.
+    /// The owner stopped Hands: the kill-switch, Pause in the menu bar, or Esc. It never opens again: the process ends.
     private var closed = false
     private var nextSerial: UInt64 = 0
     private var stoppedThrough: UInt64 = 0
@@ -86,6 +86,20 @@ final class ActGate: @unchecked Sendable {
         lock.withLock { floors[callerKey] = max(floors[callerKey] ?? 0, epoch) }
     }
 
+    /// Pause in the menu bar, or Esc: the helper ends, as it does for the kill-switch. The gate closes here, at once and
+    /// in memory, so from now on no job of any caller writes and no cursor shows; the rest runs off this thread.
+    /// Nothing here waits for a write that is on its way, or for the disk: the main thread stays free for the
+    /// kill-switch, and the process ends under that write anyway. A write that passed its last look before this was in
+    /// the app already.
+    /// `marker` runs after the gate is closed and before `rest`, which gets what it said: the same order as `stop`.
+    func closeAndLeave<Placed: Sendable>(
+        marker: @escaping @Sendable () -> Placed,
+        rest: @escaping @Sendable (Placed) -> Void
+    ) {
+        close()
+        DispatchQueue.global(qos: .userInteractive).async { rest(marker()) }
+    }
+
     /// Esc: the job that runs now does not write, and nothing the caller asks in the same epoch does either.
     func stop(_ job: Job) {
         lock.withLock {
@@ -96,9 +110,10 @@ final class ActGate: @unchecked Sendable {
         }
     }
 
+    /// The gate is closed, or this one job was stopped or steered away. One look under one lock.
     func isStopped(_ job: Job) -> Bool {
         lock.withLock {
-            job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
+            closed || job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
         }
     }
 
@@ -114,9 +129,7 @@ final class ActGate: @unchecked Sendable {
         guard let job else {
             return .refused(["handoff": true, "reason": "no_job"])
         }
-        if isClosed || isStopped(job) {
-            return .refused(Self.stopped)
-        }
+        if isStopped(job) { return .refused(Self.stopped) }
         if let locked = Self.lockRefusal(screen()) {
             return .refused(locked)
         }
@@ -124,10 +137,7 @@ final class ActGate: @unchecked Sendable {
             return .refused(yield)
         }
         // The last look: the checks above take time, and a stop can come during them.
-        if isClosed || isStopped(job) {
-            return .refused(Self.stopped)
-        }
-        return .wrote(write())
+        return isStopped(job) ? .refused(Self.stopped) : .wrote(write())
     }
 
     enum WriteResult {
@@ -275,6 +285,63 @@ final class ActGate: @unchecked Sendable {
         try check(lateWrites == 0, "a stop of everything during the checks must stop the write")
         stop(gate: closing, marker: nil, rest: {})
         try check(closing.isClosed, "a stop without a marker closes the gate too")
+
+        // pause_closes_the_gate_then_writes_the_marker: Pause and Esc with a marker that is slow to reach the disk. They
+        // return at once, a write that asks meanwhile is refused, and the core is told only after the marker.
+        let pausing = ActGate()
+        let markerBegan = DispatchSemaphore(value: 0)
+        let markerMayEnd = DispatchSemaphore(value: 0)
+        let restRan = DispatchSemaphore(value: 0)
+        let pausedAt = ProcessInfo.processInfo.systemUptime
+        pausing.closeAndLeave(
+            marker: { markerBegan.signal(); markerMayEnd.wait(); return "made" },
+            rest: { placed in if placed == "made" { restRan.signal() } }
+        )
+        let pauseTook = ProcessInfo.processInfo.systemUptime - pausedAt
+        try check(pausing.isClosed, "Pause must close the gate before it returns")
+        try check(pauseTook < 0.05, "Pause must return at once, also while the marker is written: \(pauseTook)s")
+        try check(markerBegan.wait(timeout: .now() + 1) == .success, "the marker is written off the caller's thread")
+        var duringMarker = 0
+        if case .wrote = pausing.writeOnce(pausing.open(verb: "press", args: [:]), screen: free, owner: { nil }, write: { duringMarker += 1; return .success }) {
+            try check(false, "an AX write ran while Pause wrote its marker")
+        }
+        try check((try? pausing.write("calendar_create") { true }) == nil && duringMarker == 0, "a write ran while Pause wrote its marker")
+        try check(restRan.wait(timeout: .now() + 0.05) == .timedOut, "the core must be told only after the marker")
+        markerMayEnd.signal()
+        try check(restRan.wait(timeout: .now() + 1) == .success, "the rest runs after the marker, with what the marker said")
+
+        // pause_or_esc_ends_the_helper_at_once: a write in the app holds nothing up, and nothing writes after it.
+        let ending = ActGate()
+        let waiting = ending.open(verb: "press", args: ["caller_key": "i", "steering_epoch": NSNumber(value: 1)])
+        let inApp = DispatchSemaphore(value: 0)
+        let appDone = DispatchSemaphore(value: 0)
+        let writeBack = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            _ = ending.writeOnce(ending.open(verb: "press", args: ["caller_key": "h"]), screen: free, owner: { nil }, write: {
+                inApp.signal()
+                appDone.wait()
+                return .success
+            })
+            writeBack.signal()
+        }
+        inApp.wait()
+        let left = DispatchSemaphore(value: 0)
+        let endedAt = ProcessInfo.processInfo.systemUptime
+        ending.closeAndLeave(marker: {}, rest: { left.signal() })
+        let took = ProcessInfo.processInfo.systemUptime - endedAt
+        try check(took < 0.05, "Pause must return at once, also while a write is in the app: \(took)s")
+        try check(left.wait(timeout: .now() + 1) == .success, "Pause must end the helper without waiting for the write")
+        var after = 0
+        for late in [waiting, ending.open(verb: "press", args: ["caller_key": "h"]), ending.open(verb: "scroll", args: ["caller_key": "j"])] {
+            // The cursor of a job is shown only while it is not stopped (`AXEngine.writeOnce`).
+            try check(ending.isStopped(late), "no cursor for \(late.callerKey) after Pause")
+            if case .wrote = ending.writeOnce(late, screen: free, owner: { nil }, write: { after += 1; return .success }) {
+                try check(false, "\(late.callerKey) wrote after Pause")
+            }
+        }
+        try check(after == 0, "no write runs after Pause")
+        appDone.signal()
+        writeBack.wait()
 
         // badge: "run" only on the job that acts
         try check(held.badge, "the acting job shows the cursor")

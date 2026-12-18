@@ -47,7 +47,7 @@ pub(super) fn pass_on(sessions: &Sessions, from: &str, to: &str) {
 /// Whether a Hands Lease card of `session` may start with "Read window text" ticked: every session it comes from is one
 /// whose reads the core sees, and none read the web or mail. A lower mark does not count on a seat the core sees, since
 /// every Hands verb of the seat itself writes one.
-pub(super) fn hands_may_read(sessions: &Sessions, session: &str) -> bool {
+pub(crate) fn hands_may_read(sessions: &Sessions, session: &str) -> bool {
     super::start::hands_lineage(sessions, session).is_some_and(|lineage| {
         lineage.iter().all(|m| {
             let marked = seat_marked_outside(&sessions.home, m);

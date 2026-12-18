@@ -65,7 +65,7 @@ pub(crate) fn allow_fill(
             item: picked,
             at_ms,
         };
-        let done = claim_armed(registry, &target, |reg, now_ms| {
+        let done = claim_armed(registry, &target, false, |reg, now_ms| {
             cards::claim_fill(reg, card_id, click, now_ms)
         });
         crate::team::wake_goals(registry);

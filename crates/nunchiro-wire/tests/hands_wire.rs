@@ -61,6 +61,21 @@ export type HandVerb =
   | {{ readonly verb: 'screenshot'; readonly window: string }}
   | {{ readonly verb: 'handoff'; readonly reason: string }};
 
+export type HandsProfile = 'careful' | 'smooth' | 'trusted_app';
+
+export type MacAppChange =
+  | {{ readonly kind: 'profile'; readonly bundle_id: string; readonly profile: HandsProfile }}
+  | {{ readonly kind: 'read_text'; readonly bundle_id: string; readonly on: boolean }}
+  | {{
+      readonly kind: 'bot';
+      readonly bundle_id: string;
+      readonly bot: string;
+      readonly start: 'auto' | 'ask' | 'remove';
+    }}
+  | {{ readonly kind: 'forget'; readonly rule_id: string }}
+  | {{ readonly kind: 'add'; readonly bundle_id: string }}
+  | {{ readonly kind: 'confirm'; readonly seen?: string | null }};
+
 export type HandsReq =
   | {{ readonly op: 'hands_ping' }}
   | {{ readonly op: 'hands_status' }}
@@ -152,6 +167,8 @@ export type HandsReq =
   | {{
       readonly op: 'hands_lease_revoke';
       readonly lease_id?: string | null;
+      readonly session_id?: string | null;
+      readonly bundle_id?: string | null;
     }}
   | {{ readonly op: 'hands_lease_done'; readonly bundle_id: string }}
   | {{
@@ -159,6 +176,15 @@ export type HandsReq =
       readonly card_id: string;
       readonly read_text: boolean;
     }}
+  | {{
+      readonly op: 'hands_step_allow';
+      readonly card_id: string;
+      readonly remember: boolean;
+    }}
+  | {{ readonly op: 'hands_mac_apps' }}
+  | {{ readonly op: 'hands_mac_app_change'; readonly change: MacAppChange }}
+  | {{ readonly op: 'hands_mac_app_icon'; readonly bundle_id: string }}
+  | {{ readonly op: 'hands_running_apps' }}
   | {{
       readonly op: 'hands_card_wait';
       readonly card_id: string;
@@ -305,6 +331,7 @@ export type KnownHandsReplyType =
   | 'hands_shortcut_allowlist'
   | 'hands_verb_result'
   | 'hands_app_allowlist'
+  | 'hands_mac_apps'
   | 'hands_lease_requested'
   | 'hands_lease_list'
   | 'hands_pane_state'
@@ -370,6 +397,10 @@ export type KnownHandsReply =
   | {{
       readonly type: 'hands_app_allowlist';
       readonly entries: readonly unknown[];
+    }}
+  | {{
+      readonly type: 'hands_mac_apps';
+      readonly data: unknown;
     }}
   | {{
       readonly type: 'hands_lease_requested';
@@ -570,11 +601,29 @@ fn hands_req_and_reply_round_trip_every_variant() {
         HandsReq::LeaseList,
         HandsReq::LeaseRevoke {
             lease_id: Some("hlease-1".into()),
+            session_id: None,
+            bundle_id: None,
         },
-        HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseRevoke {
+            lease_id: None,
+            session_id: None,
+            bundle_id: None,
+        },
         HandsReq::LeaseDone {
             bundle_id: "com.apple.TextEdit".into(),
         },
+        HandsReq::StepAllow {
+            card_id: "card-1".into(),
+            remember: false,
+        },
+        HandsReq::MacApps,
+        HandsReq::MacAppChange {
+            change: nunchiro_wire::MacAppChange::Confirm { seen: None },
+        },
+        HandsReq::MacAppIcon {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::RunningApps,
         HandsReq::LeaseAllow {
             card_id: "card-1".into(),
             read_text: true,
@@ -790,6 +839,9 @@ fn hands_req_and_reply_round_trip_every_variant() {
         },
         HandsReply::AppAllowlist {
             entries: vec![json!({"bundle_id": "com.apple.TextEdit", "team_id": "APPLE"})],
+        },
+        HandsReply::MacApps {
+            data: json!({"standing": "sealed", "apps": []}),
         },
         HandsReply::LeaseRequested {
             card_id: "card-lease-1".into(),
@@ -1251,13 +1303,41 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
             },
         ),
         ("LeaseList", HandsReq::LeaseList),
-        ("LeaseRevoke", HandsReq::LeaseRevoke { lease_id: None }),
+        (
+            "LeaseRevoke",
+            HandsReq::LeaseRevoke {
+                lease_id: None,
+                session_id: None,
+                bundle_id: None,
+            },
+        ),
         (
             "LeaseDone",
             HandsReq::LeaseDone {
                 bundle_id: "com.apple.TextEdit".into(),
             },
         ),
+        (
+            "StepAllow",
+            HandsReq::StepAllow {
+                card_id: "card-1".into(),
+                remember: false,
+            },
+        ),
+        ("MacApps", HandsReq::MacApps),
+        (
+            "MacAppChange",
+            HandsReq::MacAppChange {
+                change: nunchiro_wire::MacAppChange::Confirm { seen: None },
+            },
+        ),
+        (
+            "MacAppIcon",
+            HandsReq::MacAppIcon {
+                bundle_id: "com.apple.TextEdit".into(),
+            },
+        ),
+        ("RunningApps", HandsReq::RunningApps),
         (
             "LeaseAllow",
             HandsReq::LeaseAllow {
@@ -1567,7 +1647,23 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             bundle_id: "com.apple.TextEdit".into(),
         },
         HandsReq::AppAllowlist,
-        HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseRevoke {
+            lease_id: None,
+            session_id: None,
+            bundle_id: None,
+        },
+        HandsReq::StepAllow {
+            card_id: "card-1".into(),
+            remember: false,
+        },
+        HandsReq::MacApps,
+        HandsReq::MacAppChange {
+            change: nunchiro_wire::MacAppChange::Confirm { seen: None },
+        },
+        HandsReq::MacAppIcon {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::RunningApps,
         HandsReq::LeaseAllow {
             card_id: "card-1".into(),
             read_text: false,
@@ -1640,6 +1736,18 @@ fn hands_req_access_is_exhaustive_and_local_only() {
             electron: false,
             allow_browser: false,
         },
+        HandsReq::StepAllow {
+            card_id: "card-1".into(),
+            remember: false,
+        },
+        HandsReq::MacApps,
+        HandsReq::MacAppChange {
+            change: nunchiro_wire::MacAppChange::Confirm { seen: None },
+        },
+        HandsReq::MacAppIcon {
+            bundle_id: "com.apple.TextEdit".into(),
+        },
+        HandsReq::RunningApps,
         HandsReq::LeaseAllow {
             card_id: "card-1".into(),
             read_text: false,

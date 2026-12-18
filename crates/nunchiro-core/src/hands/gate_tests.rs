@@ -95,6 +95,10 @@ fn rows() -> Vec<Row> {
         job("kill_switch_arm", Who::Lease),
         job("app_identify", Who::Asks),
         job("app_identify", Who::Yes),
+        // The owner adds an app in the window (`policy.rs`).
+        job("app_identify", Who::Owner),
+        job("app_icon", Who::Owner),
+        job("apps_running", Who::Owner),
         // The owner looks at an app that a chat has (`hands.rs`, `live.rs`).
         job("witness_pick", Who::View),
         job("live_stream_start", Who::View),

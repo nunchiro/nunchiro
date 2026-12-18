@@ -382,6 +382,35 @@ impl OutboxBridge for RegistryOutbox<'_> {
             .is_some_and(|m| m.schedule.is_some())
     }
 
+    fn own_bot(&self) -> Option<crate::hands::autonomy::OwnBot> {
+        let reg = self.sessions.lock().ok()?;
+        crate::sessions::hands::own_bot(&reg, &self.caller_key)
+    }
+
+    fn reads_clean(&self) -> bool {
+        self.sessions
+            .lock()
+            .is_ok_and(|reg| crate::sessions::hands::hands_may_read(&reg, &self.caller_key))
+    }
+
+    fn record_run(&self, _session_id: &str, log: crate::hands::lease::RunLog) {
+        if let Ok(mut reg) = self.sessions.lock() {
+            crate::sessions::hands::record_run(&mut reg, log);
+        }
+    }
+
+    fn show_in_menu_bar(&self) {
+        if let Ok(reg) = self.sessions.lock() {
+            crate::sessions::hands_steer::show_in_menu_bar(&reg, crate::queue::now_ms());
+        }
+    }
+
+    fn breaker_tripped(&self, session_id: &str, bundle_id: &str) {
+        if let Ok(mut reg) = self.sessions.lock() {
+            crate::sessions::hands::breaker_tripped(&mut reg, session_id, bundle_id);
+        }
+    }
+
     fn ask_hands_step(
         &self,
         ask: crate::queue::OwnerAsk,
@@ -532,7 +561,13 @@ pub(crate) fn answer_owner_off_lock(
     stopping: &std::sync::atomic::AtomicBool,
     request: crate::api::Request,
 ) -> crate::api::Response {
-    answer_with_origin(registry, stopping, AnswerOrigin::Other, false, request)
+    answer_with_origin(
+        registry,
+        stopping,
+        AnswerOrigin::Other,
+        Ticked::default(),
+        request,
+    )
 }
 
 /// An owner answer from a page connection: `local` is this Mac's own window, not a paired browser.
@@ -547,7 +582,14 @@ pub(crate) fn answer_page(
     } else {
         AnswerOrigin::Other
     };
-    answer_with_origin(registry, stopping, origin, false, request)
+    answer_with_origin(registry, stopping, origin, Ticked::default(), request)
+}
+
+/// What the owner ticked on a Hands card besides Yes.
+#[derive(Debug, Clone, Copy, Default)]
+struct Ticked {
+    read_text: bool,
+    remember: bool,
 }
 
 /// The owner's Yes on a Lease card in the window on this Mac, with the choice they made on it.
@@ -557,25 +599,58 @@ pub(crate) fn allow_lease(
     card_id: String,
     read_text: bool,
 ) -> WireResponse<HandsReply> {
-    let is_lease = registry
+    let ticked = Ticked {
+        read_text,
+        ..Ticked::default()
+    };
+    allow_ticked(registry, stopping, card_id, ticked, |ask| {
+        let lease = matches!(ask, crate::queue::OwnerAsk::Lease { hands: Some(_), .. });
+        lease
+            .then_some(())
+            .ok_or("this card is not a Mac app lease")
+    })
+}
+
+/// The owner's Yes on a Step card in the window on this Mac. `remember`: this button asks no more.
+pub(crate) fn allow_step(
+    registry: &Registry,
+    stopping: &std::sync::atomic::AtomicBool,
+    card_id: String,
+    remember: bool,
+) -> WireResponse<HandsReply> {
+    let ticked = Ticked {
+        remember,
+        ..Ticked::default()
+    };
+    allow_ticked(registry, stopping, card_id, ticked, |ask| match ask {
+        crate::queue::OwnerAsk::Step { hands: Some(w), .. } if w.can_remember || !remember => {
+            Ok(())
+        }
+        crate::queue::OwnerAsk::Step { hands: Some(_), .. } => Err("this button always asks"),
+        _ => Err("this card is not a Mac app step"),
+    })
+}
+
+/// A card that is gone is no mismatch: the answer itself says so.
+fn allow_ticked(
+    registry: &Registry,
+    stopping: &std::sync::atomic::AtomicBool,
+    card_id: String,
+    ticked: Ticked,
+    fits: impl FnOnce(&crate::queue::OwnerAsk) -> Result<(), &'static str>,
+) -> WireResponse<HandsReply> {
+    let ask = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?
         .queue
         .owner_decision(&card_id)
-        .and_then(|i| i.owner)
-        .is_none_or(|ask| matches!(ask, crate::queue::OwnerAsk::Lease { hands: Some(_), .. }));
-    if !is_lease {
-        return Err(HandsRefusalCode::UnsupportedOp.format("this card is not a Mac app lease"));
+        .and_then(|i| i.owner);
+    if let Some(ask) = ask {
+        fits(&ask).map_err(|why| HandsRefusalCode::UnsupportedOp.format(why))?;
     }
     let request = crate::sessions::hands::yes_request(card_id);
-    answer_with_origin(
-        registry,
-        stopping,
-        AnswerOrigin::LocalWindow,
-        read_text,
-        request,
-    )
-    .map(|_| HandsReply::Ack)
+    let origin = AnswerOrigin::LocalWindow;
+    answer_with_origin(registry, stopping, origin, ticked, request).map(|_| HandsReply::Ack)
 }
 
 /// Runs an owner `Request::Answer` off the session registry lock: briefly checks whether the card
@@ -587,7 +662,7 @@ fn answer_with_origin(
     registry: &Registry,
     stopping: &std::sync::atomic::AtomicBool,
     origin: AnswerOrigin,
-    read_text: bool,
+    ticked: Ticked,
     request: crate::api::Request,
 ) -> crate::api::Response {
     if stopping.load(std::sync::atomic::Ordering::SeqCst) {
@@ -616,7 +691,8 @@ fn answer_with_origin(
             }
             return Err(e);
         }
-        let done = claim_armed(registry, &target, |reg, now_ms| {
+        let done = claim_armed(registry, &target, ticked.remember, |reg, now_ms| {
+            let read_text = ticked.read_text;
             crate::sessions::hands::claim_hands_yes(reg, &target.item, origin, read_text, now_ms)
         });
         crate::team::wake_goals(registry);
@@ -633,6 +709,7 @@ fn answer_with_origin(
 fn claim_armed(
     registry: &Registry,
     target: &crate::sessions::hands::PendingYes,
+    mut remember: bool,
     claim: impl FnOnce(&mut Sessions, u64) -> Result<Claimed, String>,
 ) -> crate::api::Response {
     let claimed = {
@@ -644,11 +721,16 @@ fn claim_armed(
         if crate::hands::latch::marker_waits(&target.home) {
             return Err(crate::hands::latch::stopped());
         }
+        // The chat read the web or mail since the card was drawn: the Yes still counts, for this one time.
+        remember &= crate::sessions::hands::hands_may_read(&reg, &target.session_id);
         claim(&mut reg, crate::queue::now_ms())?
     };
     match claimed {
         Claimed::Done(reply) => Ok(*reply),
-        Claimed::Run(run) => start_approved(registry, *run),
+        Claimed::Run(mut run) => {
+            run.open.remember = remember;
+            start_approved(registry, *run)
+        }
     }
 }
 
@@ -786,3 +868,7 @@ mod door_tests;
 #[cfg(test)]
 #[path = "hands_spawn_tests.rs"]
 mod spawn_tests;
+
+#[cfg(test)]
+#[path = "hands_autonomy_tests.rs"]
+mod autonomy_tests;

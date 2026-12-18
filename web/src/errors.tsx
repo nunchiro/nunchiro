@@ -293,6 +293,9 @@ export const KNOWN: [RegExp, Key, Key?][] = [
     'settings.scope.errLocalOnly',
   ],
   [/^role note must be at most \d+ characters$/, 'machines.roleNoteTooLong'],
+  // hands/policy.rs: a change on the Mac apps list that the core did not take.
+  [/^(?:hands_effect_blocked: )?this (?:app is no longer on the list|bot is no longer in the team)$/, 'step.err.handsGone'],
+  [/^(?:hands_effect_blocked: )?this bot may not use Mac apps$/, 'step.err.handsBotMayNot'],
   // browser/step.rs: a refused answer on a Step, Lease or pay card, and the app's refusal of a yes the page outgrew.
   [/^a payment has no yes in Nunchiro: pay by hand on the page, then close this card$/, 'step.err.payNoYes'],
   [/^this card takes allow_once or deny$/, 'step.err.answer'],
@@ -302,6 +305,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^hands_app_not_allowed: /, 'step.err.handsAppNotAllowed'],
   // hands/latch.rs: a Yes, or anything else for the helper, while the owner's stop holds.
   [/^(?:hands_app_denied: )?hands_stopped: /, 'step.err.handsStopped'],
+  [/^hands_app_denied: lease_not_found: /, 'step.err.handsLeaseGone'],
+  [/^(?:hands_effect_blocked: )?the stop holds now, but it was not saved /, 'step.err.handsStopUnsaved'],
   [/^hands_app_denied: /, 'step.err.handsAppDenied'],
   // sessions/hands.rs, server/hands.rs: a Yes of this Mac's window that could not run its action.
   [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],

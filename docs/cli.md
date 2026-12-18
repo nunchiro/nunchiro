@@ -2019,11 +2019,13 @@ or not at all when nobody is there. The whole command ends within 65 seconds. Wi
 answer is lost, it names the card and a message brings the outcome.
 
 ### `nunchiro hands apps|leases`
-Lists the apps lent to this session that are open (`apps`), or each loan with its minutes and steps left (`leases`).
+Lists the apps lent to this session that are open (`apps`), or each loan with its time and steps left (`leases`).
 
 ### `nunchiro hands use <app> [--note <why>] [--wait <0..45>]`
-Asks the owner to lend an app that is open on this Mac, with one line that says why. A yes lends it for 15 minutes or 40
-steps. The owner chooses on the card whether the session may read the window's text. Without that the loan is labels
+Asks the owner to lend an app that is open on this Mac, with one line that says why. The app's profile in Settings sets
+how long a yes lends it: Careful 1 hour or 150 steps, Smooth 2 hours or 300 steps, Trusted App until the chat ends or 500
+steps. It also ends after 10, 15 or 30 minutes without use. A bot that the owner set to start in the app on its own gets
+it without a card, with one budget for each run. The owner chooses on the card whether the session may read the window's text. Without that the loan is labels
 only: a snapshot has the controls' labels, a window has its number and no title, and no picture is given.
 
 ### `nunchiro hands done <app>`

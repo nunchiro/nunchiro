@@ -67,7 +67,11 @@ export function PauseRow({ core, t, sessions }: { core: CoreClient; t: T; sessio
   return (
     <Row
       label={t('approvals.pause.label')}
-      desc={t('approvals.pause.desc')}
+      desc={
+        <>
+          {t('approvals.pause.desc')} {t('hands.pause.desc')}
+        </>
+      }
       extra={
         <>
           {short && (

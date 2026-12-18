@@ -1,42 +1,42 @@
+import type { Key, T } from '../i18n';
 import './TccWarningRow.css';
 
 export interface MainAppTccWarningProps {
   readonly warning: boolean;
   readonly held: readonly string[];
+  readonly t: T;
   readonly onOpenSettings?: () => void;
 }
 
-const GRANT_LABELS: Record<string, string> = {
-  accessibility: 'Accessibility',
-  automation_notes: 'Automation (Notes)',
-  automation_system_events: 'Automation (System Events)',
-  calendar: 'Calendar',
-  reminders: 'Reminders',
+const GRANT_KEYS: Record<string, Key> = {
+  accessibility: 'hands.tcc.grant.accessibility',
+  automation_notes: 'hands.tcc.grant.automationNotes',
+  automation_system_events: 'hands.tcc.grant.automationSystemEvents',
+  calendar: 'hands.tcc.grant.calendar',
+  reminders: 'hands.tcc.grant.reminders',
 };
 
-export function formatHeldGrants(held: readonly string[]): string {
-  return held.map((key) => GRANT_LABELS[key] ?? key).join(', ');
+export function formatHeldGrants(held: readonly string[], t: T): string {
+  return held.map((key) => (key in GRANT_KEYS ? t(GRANT_KEYS[key]!) : key)).join(', ');
 }
 
 /**
  * Red warning row shown in Settings > Permissions if Nunchiro.app or nunchiro-core
  * itself holds macOS TCC grants that belong strictly to Nunchiro Hands.app.
  */
-export function TccWarningRow({ warning, held, onOpenSettings }: MainAppTccWarningProps) {
+export function TccWarningRow({ warning, held, t, onOpenSettings }: MainAppTccWarningProps) {
   if (!warning || held.length === 0) {
     return null;
   }
-  const labels = formatHeldGrants(held);
+  const grants = formatHeldGrants(held, t);
   return (
     <div className="hands-tcc-warn" role="alert" data-testid="hands-tcc-warning-row">
       <div className="hands-tcc-warn-body">
         <div className="hands-tcc-warn-title">
-          Main app holds macOS permissions ({labels})
+          {t('hands.tcc.title', { grants })}
         </div>
         <p className="hands-tcc-warn-desc">
-          Agent shells started by Nunchiro can inherit permissions granted to Nunchiro.app.
-          Remove these grants from Nunchiro.app in System Settings so only Nunchiro Hands.app
-          holds them.
+          {t('hands.tcc.desc')}
         </p>
       </div>
       {onOpenSettings && (
@@ -45,7 +45,7 @@ export function TccWarningRow({ warning, held, onOpenSettings }: MainAppTccWarni
           className="hands-tcc-warn-btn"
           onClick={onOpenSettings}
         >
-          Open Privacy Settings
+          {t('hands.tcc.open')}
         </button>
       )}
     </div>

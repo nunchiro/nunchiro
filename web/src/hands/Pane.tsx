@@ -5,8 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
-import { rawError } from '../errors';
+import { ErrorLine } from '../errors';
+import { registeredPage, useRegistry } from '../features/registry';
 import type { T } from '../i18n';
+import { openSetting } from '../settings/agents/open';
 import type { HandsOp } from '../wire/hands.gen';
 import { sendHands } from './send';
 import { LiveView } from './LiveView';
@@ -87,19 +89,19 @@ export interface HandsPaneStateReply {
 }
 
 /** Apps in the owner's hands, and apps that stay hidden after a sign-in. Only this window ends either. */
-function SignIns({ core, state, refresh, onError, t }: { core: CoreClient; state: HandsPaneStateReply | null; refresh: () => Promise<void>; onError: (e: string) => void; t: T }) {
+function SignIns({ core, state, refresh, onError, t }: { core: CoreClient; state: HandsPaneStateReply | null; refresh: () => Promise<void>; onError: (e: unknown) => void; t: T }) {
   const [busy, setBusy] = useState(false);
   const held = state?.takeovers ?? [];
   const locks = (state?.sign_in_locks ?? []).filter((l) => !held.some((h) => h.bundle_id === l.bundle_id));
   if (held.length + locks.length === 0) return null;
   const run = async (op: HandsOp, target: Record<string, unknown>) => {
     setBusy(true);
-    onError('');
+    onError(null);
     try {
       await sendHands(core, op, target);
       await refresh();
     } catch (e) {
-      onError(rawError(e));
+      onError(e);
     } finally {
       setBusy(false);
     }
@@ -261,6 +263,7 @@ function WitnessView({
 }
 
 export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
+  useRegistry();
   const [state, setState] = useState<HandsPaneStateReply | null>(null);
   const [tab, setTab] = useState<'log' | 'outline'>('log');
   const [stopping, setStopping] = useState(false);
@@ -269,7 +272,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const [pickedBundles, setPickedBundles] = useState<Record<string, boolean>>({});
   const [liveBundle, setLiveBundle] = useState<string | null>(null);
   const [liveBusyBundle, setLiveBusyBundle] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>(null);
   const [nowMs, setNowMs] = useState(Date.now);
   const reqSeq = useRef(0);
   const liveOpSeqRef = useRef(0);
@@ -300,11 +303,11 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
       if (!mounted.current || seq !== reqSeq.current) return;
       if (reply && reply.type === 'hands_pane_state') {
         setState(reply);
-        setError('');
+        setError(null);
       }
     } catch (e) {
       if (!mounted.current || seq !== reqSeq.current) return;
-      setError(rawError(e));
+      setError(e);
     }
   }, [core]);
 
@@ -372,7 +375,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const onKillSwitch = async () => {
     liveOpSeqRef.current += 1;
     setStopping(true);
-    setError('');
+    setError(null);
     liveBundleRef.current = null;
     setLiveBundle(null);
     setLiveBusyBundle(null);
@@ -381,7 +384,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
       await sendHands(core, 'hands_kill_switch', { reason: 'pane_stop' });
       await refresh();
     } catch (e) {
-      setError(rawError(e));
+      setError(e);
     } finally {
       setStopping(false);
     }
@@ -389,12 +392,12 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
 
   const onResume = async () => {
     setResuming(true);
-    setError('');
+    setError(null);
     try {
       await sendHands(core, 'hands_resume');
       await refresh();
     } catch (e) {
-      setError(rawError(e));
+      setError(e);
     } finally {
       setResuming(false);
     }
@@ -402,7 +405,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
 
   const onWitnessPick = async (bundleId: string) => {
     setPickingBundle(bundleId);
-    setError('');
+    setError(null);
     try {
       await sendHands(core, 'hands_witness_pick', { bundle_id: bundleId });
       if (mounted.current) {
@@ -412,7 +415,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
     } catch (e) {
       await refresh();
       if (mounted.current) {
-        setError(rawError(e));
+        setError(e);
       }
     } finally {
       if (mounted.current) {
@@ -424,7 +427,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
   const onLiveToggle = async (bundleId: string) => {
     const seq = ++liveOpSeqRef.current;
     setLiveBusyBundle(bundleId);
-    setError('');
+    setError(null);
     try {
       if (liveBundle === bundleId) {
         liveBundleRef.current = null;
@@ -449,7 +452,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
       if (mounted.current && liveOpSeqRef.current === seq) {
         liveBundleRef.current = null;
         setLiveBundle(null);
-        setError(rawError(e));
+        setError(e);
       }
     } finally {
       if (mounted.current && liveOpSeqRef.current === seq) {
@@ -496,6 +499,16 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
             {state?.kill_switch_ready ? t('hands.pane.killSwitchReady') : t('hands.pane.killSwitchOff')}
           </span>
           <kbd className="hp-kbd">{hotkey}</kbd>
+          {(!state?.available || !state?.kill_switch_ready) && registeredPage('permissions') && (
+            <button
+              type="button"
+              className="hp-pick"
+              data-act="open-permissions"
+              onClick={() => openSetting('permissions', 'perm.accessibility')}
+            >
+              {t('hands.pane.permissions')}
+            </button>
+          )}
         </div>
         {state?.stopped && (
           <div className="hp-meta-row" data-hands-stopped>
@@ -513,11 +526,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
             </button>
           </div>
         )}
-        {error && (
-          <p className="hp-err" role="alert">
-            {error}
-          </p>
-        )}
+        <ErrorLine t={t} error={error} className="hp-err" />
       </header>
 
       <SignIns core={core} state={state} refresh={refresh} onError={setError} t={t} />

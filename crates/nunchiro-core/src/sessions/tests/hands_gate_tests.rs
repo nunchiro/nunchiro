@@ -74,7 +74,11 @@ impl Desk {
 
     fn revoke(&self, lease_id: &str) -> Result<HandsReply, String> {
         let lease_id = Some(lease_id.to_string());
-        self.f.owner(HandsReq::LeaseRevoke { lease_id })
+        self.f.owner(HandsReq::LeaseRevoke {
+            lease_id,
+            session_id: None,
+            bundle_id: None,
+        })
     }
 }
 
@@ -269,7 +273,11 @@ fn no_job_reaches_the_helper_once_its_lease_is_over_or_a_stop_holds() {
         if job == Job::Screenshot {
             // A picture shows the text of the window, so its lease is one that may read it.
             let leases = lease::for_home(&desk.f.home.0);
-            let lease = leases.replace("one", APP, "APPLE", true, queue::now_ms());
+            let terms = lease::Terms {
+                read_text: true,
+                ..lease::Terms::default()
+            };
+            let lease = leases.replace("one", APP, "APPLE", &terms, queue::now_ms());
             lease_id = lease.unwrap().0.lease_id;
         }
         let got = match is_before {

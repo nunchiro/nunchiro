@@ -354,3 +354,28 @@ fn only_marker_names_count_and_one_that_cannot_be_removed_stays_a_stop() {
     resume(&h.0).unwrap();
     assert!(!all_stopped(&h.0));
 }
+
+#[test]
+fn a_pause_is_on_disk_until_the_owner_speaks_or_says_yes() {
+    let h = Home::new("pause");
+    let paused = || LatchScope::Paused("s1".into());
+    type End = fn(&Path);
+    let ends: [End; 4] = [
+        |h| unpause(h, "s1"),
+        |h| allow_again(h, "s1", "com.apple.TextEdit"),
+        |h| forget_session(h, "s1"),
+        |h| resume(h).unwrap(),
+    ];
+    for end in ends {
+        set(&h.0, &[paused()]).unwrap();
+        assert!(covers(&h.0, "s1", "com.apple.TextEdit"));
+        assert!(!covers(&h.0, "s2", "com.apple.TextEdit"));
+        assert!(!all_stopped(&h.0));
+        end(&h.0);
+        assert!(scopes(&h.0).is_empty());
+    }
+    // Words alone never take back a Stop that asks for a Yes.
+    set(&h.0, &[paused(), LatchScope::Session("s1".into())]).unwrap();
+    unpause(&h.0, "s1");
+    assert_eq!(scopes(&h.0), [LatchScope::Session("s1".into())]);
+}

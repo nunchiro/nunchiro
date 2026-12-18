@@ -50,7 +50,8 @@ pub struct HandsJob {
 #[derive(Debug, Clone)]
 struct QueuedJob {
     job: HandsJob,
-    min_protocol: u32,
+    /// Whether it writes, and the oldest helper that may have it.
+    class: gate::Class,
     /// Of a read of an app or an act in it.
     ticket: Option<AppTicket>,
     /// Who it is for and what must still stand when the helper takes it.
@@ -231,6 +232,9 @@ struct State {
     closed: HashMap<String, u64>,
     /// Acting jobs the helper took and whose caller gave up, with their session.
     late: HashMap<u64, (Instant, String)>,
+    /// Who uses which app, for the helper's menu bar item: what it was told last, and whether that still waits.
+    menu: Value,
+    menu_waits: bool,
     helper_proc: Option<HelperProcIdentity>,
     helper_version: Option<String>,
     helper_protocol_version: u32,
@@ -289,14 +293,16 @@ enum Verdict {
 /// Returns the per-home hands broker (isolated per `NUNCHIRO_HOME`).
 pub fn for_home(home: &Path) -> Arc<Broker> {
     static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Broker>>>> = OnceLock::new();
+    // The same key as `lease::for_home`: one home, one broker, however it is spelled.
+    let key = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let mut all = ALL
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    all.entry(home.to_path_buf())
+    all.entry(key.clone())
         .or_insert_with(|| {
             Arc::new(Broker {
-                home: home.to_path_buf(),
+                home: key,
                 state: Mutex::default(),
                 wake: Condvar::default(),
             })
@@ -343,11 +349,51 @@ fn end_queued(
     gone.len() as u32
 }
 
+/// The next job that jumps the queue and that no caller waits for.
+fn control_job(broker: &Broker, s: &mut State) -> Option<HandsJob> {
+    let job = |op: &str, args: Value| HandsJob {
+        id: 0,
+        op: op.into(),
+        args,
+    };
+    if s.kill_switch_exit_pending.take().is_some() {
+        s.kill_switch_exit_target = None;
+        s.polled = None;
+        return Some(job("kill_switch_exit", serde_json::json!({})));
+    }
+    if let Some(disarm) = broker.owed_disarm(s) {
+        return Some(disarm);
+    }
+    if let Some(bundle_id) = s.witness_evict_bundles.pop_front() {
+        let args = serde_json::json!({ "bundle_id": bundle_id });
+        return Some(job("witness_evict", args));
+    }
+    if let Some(bundle_id) = s.live_stream_stop_bundles.pop_front() {
+        let args = if bundle_id == "*" {
+            serde_json::json!({})
+        } else {
+            serde_json::json!({ "bundle_id": bundle_id })
+        };
+        return Some(job("live_stream_stop", args));
+    }
+    if std::mem::take(&mut s.menu_waits) {
+        return Some(job("menu_status", serde_json::json!({ "rows": s.menu })));
+    }
+    let (op, args) = s.control.pop_front()?;
+    Some(job(op, args))
+}
+
 impl Broker {
     /// The one check of a job against the owner's stops, what it was made under, the sign-in lock of its app, the
     /// steering of its chat and the helper's protocol. Asked when the job comes in, when a helper takes it, and for a
     /// read again when its answer is back; nothing else lets a job through.
-    fn verdict(&self, s: &State, queued: &QueuedJob, helper_protocol: u32) -> Verdict {
+    fn verdict(
+        &self,
+        s: &State,
+        queued: &QueuedJob,
+        helper_protocol: u32,
+        dispatch: bool,
+    ) -> Verdict {
         if queued.ticket.as_ref().is_some_and(|t| !t.holds(s)) {
             return Verdict::End(super::steer::SIGNED_IN.told());
         }
@@ -358,10 +404,21 @@ impl Broker {
         {
             return Verdict::End(NOT_STARTED.into());
         }
+        // For an actual write under a hold, the check and accounting are one lease transaction.
+        if dispatch
+            && !queued.class.reads
+            && matches!(queued.under, Authority::Op { .. })
+            && queued.class.floor <= helper_protocol
+        {
+            return match gate::sent(&self.home, &queued.under) {
+                Ok(()) => Verdict::Go,
+                Err(why) => Verdict::End(why),
+            };
+        }
         if let Some(why) = gate::refusal(&self.home, &queued.under) {
             return Verdict::End(why);
         }
-        if queued.min_protocol > helper_protocol {
+        if queued.class.floor > helper_protocol {
             return Verdict::Wait;
         }
         Verdict::Go
@@ -372,7 +429,8 @@ impl Broker {
     fn hand_over(&self, s: &mut State, protocol: u32) -> Option<HandsJob> {
         let mut at = 0;
         while at < s.queue.len() {
-            match self.verdict(s, &s.queue[at], protocol) {
+            let verdict = self.verdict(s, &s.queue[at], protocol, true);
+            match verdict {
                 Verdict::Go => {
                     let queued = s.queue.remove(at)?;
                     s.taken
@@ -477,7 +535,21 @@ impl Broker {
             s.kill_switch_exit_pending = None;
             s.kill_switch_exit_target = None;
         }
+        if s.helper_proc != Some(incoming) {
+            // A new process knows nothing yet.
+            s.menu_waits = !s.menu.is_null();
+        }
         s.helper_proc = Some(incoming);
+    }
+
+    /// Tells the helper who uses which app now, when that changed.
+    pub(crate) fn show_in_menu(&self, rows: Value) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.menu != rows {
+            s.menu = rows;
+            s.menu_waits = true;
+            self.wake.notify_all();
+        }
     }
 
     /// Signals an attached helper to disarm its global hotkey cleanly (e.g. when the last lease ends). `owed_disarm`
@@ -777,43 +849,8 @@ impl Broker {
         loop {
             let check_now = Instant::now();
             reap_stale(&mut s, check_now);
-            if s.kill_switch_exit_pending.take().is_some() {
-                s.kill_switch_exit_target = None;
-                s.polled = None;
-                return Some(HandsJob {
-                    id: 0,
-                    op: "kill_switch_exit".into(),
-                    args: serde_json::json!({}),
-                });
-            }
-            if let Some(disarm) = self.owed_disarm(&mut s) {
-                return Some(disarm);
-            }
-            if let Some(bundle_id) = s.witness_evict_bundles.pop_front() {
-                return Some(HandsJob {
-                    id: 0,
-                    op: "witness_evict".into(),
-                    args: serde_json::json!({ "bundle_id": bundle_id }),
-                });
-            }
-            if let Some(bundle_id) = s.live_stream_stop_bundles.pop_front() {
-                let args = if bundle_id == "*" {
-                    serde_json::json!({})
-                } else {
-                    serde_json::json!({ "bundle_id": bundle_id })
-                };
-                return Some(HandsJob {
-                    id: 0,
-                    op: "live_stream_stop".into(),
-                    args,
-                });
-            }
-            if let Some((op, args)) = s.control.pop_front() {
-                return Some(HandsJob {
-                    id: 0,
-                    op: op.into(),
-                    args,
-                });
+            if let Some(job) = control_job(self, &mut s) {
+                return Some(job);
             }
             if !control_only && let Some(job) = self.hand_over(&mut s, poller_proto) {
                 return Some(job);
@@ -861,6 +898,13 @@ impl Broker {
             .wait_timeout_while(s, wait, |st| st.queue.len() < min_jobs)
             .unwrap_or_else(|e| e.into_inner());
         s.queue.len() >= min_jobs
+    }
+
+    /// The jobs that wait for the helper now.
+    #[cfg(test)]
+    pub fn queued_for_test(&self) -> Vec<HandsJob> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.queue.iter().map(|q| q.job.clone()).collect()
     }
 
     /// Helper completion report for job `id`. Returns the reply when its caller had already given up on it.
@@ -959,12 +1003,12 @@ impl Broker {
                 op: op.to_string(),
                 args,
             },
-            min_protocol: class.floor,
+            class,
             ticket: ticket.cloned(),
             under: under.clone(),
         };
         // Under the lock of the queue: a job that comes after the app was closed never gets behind its drain.
-        match self.verdict(&s, &queued, s.helper_protocol_version) {
+        match self.verdict(&s, &queued, s.helper_protocol_version, false) {
             Verdict::Go => {}
             Verdict::End(why) => return (false, Err(why)),
             Verdict::Wait => {
@@ -998,7 +1042,7 @@ impl Broker {
                 if done.started
                     && class.reads
                     && done.result.is_ok()
-                    && let Verdict::End(why) = self.verdict(&s, &queued, u32::MAX)
+                    && let Verdict::End(why) = self.verdict(&s, &queued, u32::MAX, false)
                 {
                     return (true, Err(why));
                 }

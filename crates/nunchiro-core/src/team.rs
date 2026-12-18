@@ -1162,7 +1162,7 @@ pub(crate) fn open_seat(
             }
             // A scheduled task to an open seat: marked first, as a new seat is (below).
             if let Opener::Schedule(schedule, _) = &opener {
-                sessions.scheduled_run(seat, schedule);
+                sessions.scheduled_run(seat, schedule, crate::queue::now_ms());
             }
             sessions.prompt_and_steer(seat, task_note(task), opener.steer())?;
         }
@@ -1333,17 +1333,17 @@ pub(crate) fn open_seat(
     // Before the task is sent (Codex look on wave 14): a scheduled run proposes and changes no schedule
     // (`schedule_proposer`), from its first moment.
     if let Opener::Schedule(schedule, _) = &opener {
-        sessions.scheduled_run(&session.id, schedule);
+        sessions.scheduled_run(&session.id, schedule, crate::queue::now_ms());
     }
     // As the window's start-then-prompt: the core holds the text until the agent takes input. A resumed seat was
     // briefed in its conversation already: it gets the task alone, as an open seat does.
     // The brief, or a resumed conversation's changed Home seat mode as one line, with the mode kept once handed over.
     let brief = start.resume.is_none().then_some(prompt);
     team.tell_mode(&mut sessions, &session.id, &mate.id, mode, brief)?;
-    match (&start.resume, task) {
-        (None, _) => {}
-        (Some(_), Some(task)) => sessions.prompt_as_user(&session.id, task_note(task))?,
-        (Some(_), None) => {}
+    if let Some(task) = task {
+        // A new conversation has its task in the brief.
+        let text = start.resume.is_some().then(|| task_note(task));
+        sessions.prompt_and_steer(&session.id, text, opener.steer())?;
     }
     drop(sessions);
     // A conversation that starts with the brief is a new one: a first chat that had written its SOUL file when that

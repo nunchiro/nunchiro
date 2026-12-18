@@ -176,7 +176,11 @@ fn verified_helper_authorizes_only_helper_next_and_done() {
             note: None,
         },
         HandsReq::LeaseList,
-        HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseRevoke {
+            lease_id: None,
+            session_id: None,
+            bundle_id: None,
+        },
         HandsReq::WitnessPick {
             bundle_id: "com.apple.TextEdit".into(),
             window_id: None,
@@ -418,7 +422,7 @@ fn owner_answer_lease_approval_arms_kill_switch_off_lock_without_deadlocking_ses
         &sessions,
         &stopping,
         AnswerOrigin::LocalWindow,
-        false,
+        Ticked::default(),
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_id,
             answer: crate::queue::Answer::AllowOnce,
@@ -707,7 +711,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
         &sessions,
         &stopping,
         AnswerOrigin::LocalWindow,
-        false,
+        Ticked::default(),
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: card_1,
             answer: crate::queue::Answer::AllowOnce,
@@ -835,7 +839,7 @@ fn answer_owner_off_lock_survives_real_unarmed_helper_next_and_post_expiry_rearm
         &sessions,
         &stopping,
         AnswerOrigin::LocalWindow,
-        false,
+        Ticked::default(),
         Request::Approval(crate::api::ApprovalReq::Answer {
             item: step_card,
             answer: crate::queue::Answer::AllowOnce,
@@ -1478,6 +1482,8 @@ fn kill_switch_then_bot_command_does_not_rearm() {
         &owner_socket,
         HandsReq::LeaseRevoke {
             lease_id: Some(lease.lease_id),
+            session_id: None,
+            bundle_id: None,
         },
         &outbox,
     )
@@ -1547,7 +1553,7 @@ fn a_window_yes_under_a_stop_grants_one_lease_and_leaves_the_stop() {
             &sessions,
             &std::sync::atomic::AtomicBool::new(false),
             origin,
-            false,
+            Ticked::default(),
             Request::Approval(crate::api::ApprovalReq::Answer {
                 item: lease.clone(),
                 answer: crate::queue::Answer::AllowOnce,

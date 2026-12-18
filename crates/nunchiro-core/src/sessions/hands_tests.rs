@@ -172,6 +172,14 @@ pub(crate) fn hex_hash(ch: char) -> String {
     std::iter::repeat_n(ch, 64).collect()
 }
 
+/// A lease whose card had "Read window text" ticked.
+fn reading() -> lease::Terms {
+    lease::Terms {
+        read_text: true,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn lease_bounds_scoping_exhaustion_expiry_revocation_and_kill_switch_fail_closed() {
     let home = TempHome::new("lease-bounds");
@@ -185,7 +193,7 @@ fn lease_bounds_scoping_exhaustion_expiry_revocation_and_kill_switch_fail_closed
         .grant_at("sess-a", "com.apple.TextEdit", "APPLE", t0_mono, t0_ms)
         .unwrap();
     assert_eq!(granted.ops_left, lease::LEASE_OPS);
-    assert_eq!(granted.expires_at_ms, t0_ms + lease::LEASE_MS);
+    assert_eq!(granted.expires_at_ms, Some(t0_ms + lease::LEASE_MS));
     assert_eq!(granted.generation, 1);
 
     // 2. Lease for App A cannot be used on App B, nor by Session B, nor with wrong team_id.
@@ -407,6 +415,8 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
                 &agent_a,
                 HandsReq::LeaseRevoke {
                     lease_id: Some(lease_id.clone()),
+                    session_id: None,
+                    bundle_id: None,
                 },
                 &bridge_a,
             )
@@ -421,6 +431,8 @@ fn lease_request_card_approval_list_revoke_and_non_owner_refusal() {
         &owner,
         HandsReq::LeaseRevoke {
             lease_id: Some(lease_id),
+            session_id: None,
+            bundle_id: None,
         },
         &bridge_a,
     )
@@ -2049,7 +2061,7 @@ fn missing_pixel_witness_becomes_handoff() {
             "sess-px",
             "com.apple.TextEdit",
             "APPLE",
-            true,
+            &reading(),
             crate::queue::now_ms(),
         )
         .unwrap();
@@ -2290,6 +2302,8 @@ fn lease_revoke_retires_matching_pending_hands_cards_for_single_and_all() {
         &owner,
         HandsReq::LeaseRevoke {
             lease_id: Some(l_text.lease_id),
+            session_id: None,
+            bundle_id: None,
         },
         &bridge,
     )
@@ -2315,7 +2329,11 @@ fn lease_revoke_retires_matching_pending_hands_cards_for_single_and_all() {
     hands::handle_request(
         &home.0,
         &owner,
-        HandsReq::LeaseRevoke { lease_id: None },
+        HandsReq::LeaseRevoke {
+            lease_id: None,
+            session_id: None,
+            bundle_id: None,
+        },
         &bridge,
     )
     .unwrap();
@@ -3344,7 +3362,13 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
     let now = crate::queue::now_ms();
     let leases = lease::for_home(&home.0);
     leases
-        .replace("sess-witness", "com.apple.TextEdit", "APPLE", true, now)
+        .replace(
+            "sess-witness",
+            "com.apple.TextEdit",
+            "APPLE",
+            &reading(),
+            now,
+        )
         .unwrap();
     snapped(&home.0, "sess-witness", "snap-1");
     let sha = valid_1px_png_sha();

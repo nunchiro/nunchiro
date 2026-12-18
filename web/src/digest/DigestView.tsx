@@ -24,7 +24,7 @@ const CARD_GROUPS = new Set<Group>(CONFIGURABLE_GROUPS);
 /** The no, where the card said more than Not now. */
 const NO: Record<string, Key> = { loop_overdue: 'digest.act.stillOpen', schedule: 'digest.act.keepOn' };
 /** Each group's small icon after the time. */
-const ICON: Record<string, IconName> = { merged: 'git-branch', reviews: 'check', schedules: 'clock', notes: 'pencil', stalls: 'info', suggestions: 'person' };
+const ICON: Record<string, IconName> = { merged: 'git-branch', reviews: 'check', schedules: 'clock', notes: 'pencil', stalls: 'info', suggestions: 'person', hands: 'apps' };
 
 export function DigestView({ core, t, home, openDecisions }: { core: CoreClient; t: T; home?: string; openDecisions?: () => void }) {
   const [since, setSince] = useState<'left' | 'today'>('left');

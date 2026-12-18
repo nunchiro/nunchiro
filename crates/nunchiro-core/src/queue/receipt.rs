@@ -131,10 +131,52 @@ pub enum Effect {
     Stall { task: String, place: PathBuf },
     /// Failed scheduled run row state (informational; offers Run again / Pause).
     ScheduleFailed { entry: String, place: PathBuf },
+    /// A bot or a schedule worked in Mac apps (informational). Names only who, which apps and how it went: nothing
+    /// that was on the screen.
+    HandsRun {
+        bot: String,
+        apps: Vec<String>,
+        started: u64,
+        ended: u64,
+        ops: u32,
+        end: HandsEnd,
+    },
     /// Unrecognized effect: never undoable (fail-closed).
     #[serde(other)]
     #[cfg_attr(test, schemars(skip))]
     Unknown,
+}
+
+/// How a run's Mac app work ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HandsEnd {
+    Done,
+    /// It met something only the owner decides, and nobody was there.
+    NeedsYou,
+    LimitReached,
+    /// The owner did not answer its card in time.
+    NoAnswer,
+    Stopped,
+    /// Too many steps missed, so it went on at `Careful`.
+    SetBack,
+    #[serde(other)]
+    Unknown,
+}
+
+impl HandsEnd {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Done => "Finished",
+            Self::NeedsYou => "Stopped at a step that needs you",
+            Self::LimitReached => "Stopped at its limit",
+            Self::NoAnswer => "Stopped because you did not answer",
+            Self::Stopped => "You stopped it",
+            Self::SetBack => "Too many steps missed, so it asks before every change now",
+            Self::Unknown => "Ended",
+        }
+    }
 }
 
 impl Effect {
@@ -148,6 +190,7 @@ impl Effect {
             | Effect::Tidy { .. }
             | Effect::Stall { .. }
             | Effect::ScheduleFailed { .. }
+            | Effect::HandsRun { .. }
             | Effect::Unknown => false,
         }
     }
@@ -165,6 +208,7 @@ impl Effect {
             | Effect::LoopOverdue { .. }
             | Effect::Stall { .. }
             | Effect::ScheduleFailed { .. }
+            | Effect::HandsRun { .. }
             | Effect::Unknown => false,
         }
     }
@@ -178,6 +222,7 @@ impl Effect {
             Effect::Tidy { .. } => "tidy",
             Effect::Stall { .. } => "stall",
             Effect::ScheduleFailed { .. } => "schedule_failed",
+            Effect::HandsRun { .. } => "hands_run",
             Effect::Unknown => "unknown",
         }
     }
@@ -186,6 +231,7 @@ impl Effect {
         match self {
             Effect::Stall { .. } => "stalls",
             Effect::ScheduleFailed { .. } => "schedules",
+            Effect::HandsRun { .. } => "hands",
             Effect::LoopAdd { .. }
             | Effect::LoopClose { .. }
             | Effect::LoopOverdue { .. }
@@ -230,6 +276,7 @@ impl Effect {
             | Effect::LoopAdd { .. }
             | Effect::LoopClose { .. }
             | Effect::Roadmap { .. }
+            | Effect::HandsRun { .. }
             | Effect::Unknown => None,
         }
     }
@@ -288,6 +335,51 @@ pub struct Receipt {
 }
 
 impl Receipt {
+    /// The Digest row of one run in Mac apps.
+    pub(crate) fn hands_run(id: String, at: u64, log: crate::hands::lease::RunLog) -> Self {
+        let apps = log.apps.join(", ");
+        let minutes = log.ended_ms.saturating_sub(log.started_ms) / 60_000;
+        let time = match minutes {
+            0 => "under a minute".to_string(),
+            1 => "1 minute".into(),
+            n => format!("{n} minutes"),
+        };
+        let steps = match log.ops {
+            1 => "1 step".to_string(),
+            n => format!("{n} steps"),
+        };
+        let (text, detail) = match log.end {
+            HandsEnd::SetBack => (
+                format!("{} is back at Careful in {apps}", log.who),
+                log.end.words().to_string(),
+            ),
+            HandsEnd::NoAnswer if log.ops == 0 => (
+                format!("{} waited for you in {apps}", log.who),
+                log.end.words().to_string(),
+            ),
+            end => (
+                format!("{} worked in {apps}", log.who),
+                format!("{} · {steps} · {time}", end.words()),
+            ),
+        };
+        Self::new(
+            id,
+            at,
+            text,
+            Some(detail),
+            None,
+            None,
+            Effect::HandsRun {
+                bot: log.who,
+                apps: log.apps,
+                started: log.started_ms,
+                ended: log.ended_ms,
+                ops: log.ops,
+                end: log.end,
+            },
+        )
+    }
+
     pub fn new(
         id: String,
         at: u64,
@@ -654,6 +746,7 @@ fn revert_effect(home: &Path, effect: &Effect) -> Result<(), String> {
         | Effect::LoopOverdue { .. }
         | Effect::Stall { .. }
         | Effect::ScheduleFailed { .. }
+        | Effect::HandsRun { .. }
         | Effect::Unknown => Err("this receipt cannot be undone".into()),
     }
 }

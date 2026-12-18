@@ -237,6 +237,53 @@ pub fn forget(keychain: &Path, home: &Path) {
     }
 }
 
+/// What another core-only item of this home (its own `service`) reads as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kept {
+    Absent,
+    /// There is an item, and this program may not read it: another program made it, or this program moved or changed.
+    Refused,
+    Data(Vec<u8>),
+}
+
+/// This home's item under `service`. Only for a `hardened` process, like every read here.
+pub(crate) fn kept(keychain: &Path, service: &str, home: &Path) -> Kept {
+    let Ok(account) = account(home) else {
+        return Kept::Absent;
+    };
+    if !mac::exists(keychain, service, &account) {
+        return Kept::Absent;
+    }
+    match hardened().then(|| mac::load(keychain, service, &account)) {
+        Some(Some(data)) => Kept::Data(data),
+        _ => Kept::Refused,
+    }
+}
+
+/// Writes this home's item under `service`. `anew` deletes what is there first: an item whose access list keeps this
+/// program out cannot be updated in place.
+pub(crate) fn keep(
+    keychain: &Path,
+    service: &str,
+    home: &Path,
+    data: &[u8],
+    anew: bool,
+) -> Result<(), String> {
+    if !hardened() {
+        return Err(NOT_HARDENED.into());
+    }
+    let account = account(home)?;
+    if anew {
+        mac::forget(keychain, service, &account);
+    }
+    mac::store(keychain, service, &account, data)?;
+    if mac::load(keychain, service, &account).as_deref() == Some(data) {
+        Ok(())
+    } else {
+        Err("keychain item not read back".into())
+    }
+}
+
 /// The item's account: the home's canonical path, so the core and a CLI naming the home another way agree.
 fn account(home: &Path) -> Result<String, String> {
     let path = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());

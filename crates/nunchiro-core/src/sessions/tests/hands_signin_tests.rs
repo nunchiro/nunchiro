@@ -205,8 +205,12 @@ impl Fixture {
     fn lend(&self) {
         let leases = lease::for_home(&self.home.0);
         leases.set_kill_switch_ready(true);
+        let reading = lease::Terms {
+            read_text: true,
+            ..Default::default()
+        };
         let (_, replaced) = leases
-            .replace("one", APP, "APPLE", true, queue::now_ms())
+            .replace("one", APP, "APPLE", &reading, queue::now_ms())
             .unwrap();
         assert!(!replaced);
     }

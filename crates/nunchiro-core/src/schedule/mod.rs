@@ -1154,7 +1154,7 @@ fn run_entry(
     let retry = !held && result.is_err() && who == crate::pressure::Who::Session && !retried;
     if let Ok(mut sessions) = lock(registry) {
         if let Some(session) = &last.session {
-            sessions.scheduled_run(session, &entry.id);
+            sessions.scheduled_run(session, &entry.id, now_ms);
             // The owner's own run and a retry fail to the owner at once (`retry_after`).
             if (who != crate::pressure::Who::Session || retried)
                 && let Ok(mut r) = NO_RETRY.lock()
@@ -1473,7 +1473,7 @@ pub(crate) fn start(
     let session = sessions.start(&launch)?;
     launch.committed = true;
     // Marked before its task is sent (Codex look on wave 14), in this same lock.
-    sessions.scheduled_run(&session.id, &entry.id);
+    sessions.scheduled_run(&session.id, &entry.id, crate::queue::now_ms());
     if let Some(text) = first {
         // As the window's start-then-prompt: the core holds the text until the agent takes input.
         sessions.prompt_as_user(&session.id, text)?;

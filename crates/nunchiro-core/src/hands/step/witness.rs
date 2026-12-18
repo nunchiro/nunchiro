@@ -4,6 +4,7 @@ use nunchiro_safety::{
     CommitKind, FieldPaymentKind, HandsClass, PaymentEvidence, ScopeRead, classify_field_hint,
     has_money_amount, is_wallet_button_text, record_field_hint, step::contains_luhn_card_number,
 };
+use nunchiro_vocab::HandsProfile;
 use nunchiro_wire::HandVerb;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,6 +34,13 @@ pub struct HandsLeaseTarget {
     /// How the card's "Read window text" box starts. The owner's click decides.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wants_read: bool,
+    /// The limits the card shows. A Yes never gives more, also when the owner raised the app's profile meanwhile.
+    #[serde(default, skip_serializing_if = "is_careful")]
+    pub profile: HandsProfile,
+}
+
+fn is_careful(profile: &HandsProfile) -> bool {
+    *profile == HandsProfile::Careful
 }
 
 impl HandsLeaseTarget {
@@ -68,6 +76,9 @@ pub struct HandsStepWitness {
     pub frame_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring_png_id: Option<String>,
+    /// The card may offer "Remember this button". What the owner ticks is judged again on the live control.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_remember: bool,
 }
 
 impl HandsStepWitness {
@@ -150,6 +161,8 @@ pub struct LiveElementWitness {
     pub container_values_complete: Option<bool>,
     pub rest_read: ScopeRead,
     pub rest_payment: PaymentEvidence,
+    /// A password field is in the window: what a button does there is not for a standing yes.
+    pub secure_field: bool,
     pub window_inputs: Vec<EditableFieldValue>,
     pub window_inputs_sha256: String,
     pub window_inputs_complete: Option<bool>,
@@ -216,6 +229,7 @@ impl Default for LiveElementWitness {
             container_values_complete: None,
             rest_read: ScopeRead::Unread,
             rest_payment: PaymentEvidence::default(),
+            secure_field: false,
             window_inputs: Vec::new(),
             window_inputs_sha256: String::new(),
             window_inputs_complete: None,
@@ -243,7 +257,8 @@ fn parse_scope_read(raw: Option<&str>) -> ScopeRead {
     }
 }
 
-fn parse_field_hints(arr: &[Value], out: &mut PaymentEvidence) {
+/// Returns `true` when a hint is a password field.
+fn parse_field_hints(arr: &[Value], out: &mut PaymentEvidence) -> bool {
     for row in arr {
         let lbl = row.get("label").and_then(Value::as_str).unwrap_or("");
         let id = row.get("id").and_then(Value::as_str).unwrap_or("");
@@ -251,6 +266,8 @@ fn parse_field_hints(arr: &[Value], out: &mut PaymentEvidence) {
         let luhn = row.get("luhn").and_then(Value::as_bool).unwrap_or(false);
         record_field_hint(out, lbl, id, ph, luhn);
     }
+    arr.iter()
+        .any(|row| row.get("secure").and_then(Value::as_bool) == Some(true))
 }
 
 fn parse_editable_values(arr: &[Value]) -> Vec<EditableFieldValue> {
@@ -326,7 +343,7 @@ fn parse_v3_container(
     }
     witness.container_read = parse_scope_read(container.get("read").and_then(Value::as_str));
     if let Some(hints) = container.get("field_hints").and_then(Value::as_array) {
-        parse_field_hints(hints, &mut witness.container_payment);
+        witness.secure_field |= parse_field_hints(hints, &mut witness.container_payment);
     } else {
         // Missing risk fact degrades container read to Unread (fail-closed).
         witness.container_read = ScopeRead::Unread;
@@ -413,7 +430,7 @@ fn parse_v3_scopes(data: &Value, witness: &mut LiveElementWitness) {
         if let Some(rest) = data.get("rest").and_then(Value::as_object) {
             witness.rest_read = parse_scope_read(rest.get("read").and_then(Value::as_str));
             if let Some(hints) = rest.get("field_hints").and_then(Value::as_array) {
-                parse_field_hints(hints, &mut witness.rest_payment);
+                witness.secure_field |= parse_field_hints(hints, &mut witness.rest_payment);
             } else {
                 witness.rest_read = ScopeRead::Unread;
             }

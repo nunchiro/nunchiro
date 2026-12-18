@@ -246,6 +246,10 @@ pub struct HandsScope<'a> {
     pub in_web_content: bool,
     pub has_outward_default: bool,
     pub has_destructive_default: bool,
+    /// A password field is in the container or elsewhere in the window.
+    pub secure_field: bool,
+    /// The container, or something it is in, has an identifier of its own.
+    pub container_identified: bool,
 }
 
 impl<'a> HandsScope<'a> {
@@ -279,13 +283,15 @@ impl<'a> HandsScope<'a> {
             in_web_content: false,
             has_outward_default: false,
             has_destructive_default: false,
+            secure_field: false,
+            container_identified: false,
         }
     }
 
     pub fn in_sheet_or_dialog(&self) -> bool {
         matches!(
             self.role,
-            "AXSheet" | "AXDialog" | "AXSystemDialog" | "AXApplicationDialog"
+            "AXSheet" | "AXPopover" | "AXDialog" | "AXSystemDialog" | "AXApplicationDialog"
         ) || matches!(
             self.subrole,
             "AXDialog" | "AXSystemDialog" | "AXApplicationDialog" | "AXApplicationAlertDialog"

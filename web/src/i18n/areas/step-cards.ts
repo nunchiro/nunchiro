@@ -47,6 +47,8 @@ declare module '../index' {
     'step.err.handsAppNotAllowed': true;
     'step.err.handsAppDenied': true;
     'step.err.handsStopped': true;
+    'step.err.handsLeaseGone': true;
+    'step.err.handsStopUnsaved': true;
     'step.err.handsBusy': true;
     'step.err.handsSuperseded': true;
     'step.err.handsNotStarted': true;
@@ -65,6 +67,13 @@ declare module '../index' {
     'step.err.fillByHand': true;
     'step.err.vaultList': true;
     'step.err.vaultWindow': true;
+    'step.err.handsConfirm': true;
+    'step.err.handsUnavailable': true;
+    'step.err.handsLimit': true;
+    'step.err.handsKeychain': true;
+    'step.err.handsSave': true;
+    'step.err.handsGone': true;
+    'step.err.handsBotMayNot': true;
   }
 }
 
@@ -114,6 +123,8 @@ export const en = {
   'step.err.handsAppNotAllowed': 'This Mac app is no longer allowed in Nunchiro Hands, so nothing was granted.',
   'step.err.handsAppDenied': 'Nunchiro Hands refused this action right now; check that the kill-switch and lease are active.',
   'step.err.handsStopped': 'You stopped Nunchiro Hands, so nothing ran. Press Resume Hands in the Hands panel on this Mac to use it again.',
+  'step.err.handsLeaseGone': 'This work had already ended, so nothing was stopped. Look at the list again.',
+  'step.err.handsStopUnsaved': 'Nunchiro Hands stopped on this Mac, but the stop could not be saved to disk. Every chat stays stopped for now. Check again after restarting Nunchiro.',
   'step.err.handsBusy': '{chat} is using {app} now. This card stays here. Answer it again when that chat is done.',
   'step.err.handsSuperseded': 'The agent has moved on since this card was made, so nothing was pressed.',
   'step.err.handsNotStarted': 'The action could not start, so nothing was pressed. The agent has to ask again.',
@@ -132,6 +143,13 @@ export const en = {
   'step.err.fillByHand': 'Nunchiro does not fill a password here. Sign in by hand in the app.',
   'step.err.vaultList': 'Nunchiro Hands could not read the saved sign-ins. Try again.',
   'step.err.vaultWindow': 'Saved sign-ins work only in the Nunchiro window on this Mac, and not in a Nunchiro that an agent started.',
+  'step.err.handsConfirm': 'Open Mac apps in Settings and review the current settings before confirming them.',
+  'step.err.handsUnavailable': 'This build cannot save Mac app settings securely. Every app stays at Careful.',
+  'step.err.handsLimit': 'Remove some Mac app settings before adding more.',
+  'step.err.handsKeychain': 'Mac app settings could not be saved. Unlock your login keychain or restart Nunchiro after an update and try again.',
+  'step.err.handsSave': 'Mac app settings could not be saved. Check that the disk is writable and reopen Mac apps in Settings.',
+  'step.err.handsGone': 'That app or bot is no longer there, so nothing changed.',
+  'step.err.handsBotMayNot': 'This bot may not use Mac apps, so nothing changed.',
 };
 
 export const ko = {

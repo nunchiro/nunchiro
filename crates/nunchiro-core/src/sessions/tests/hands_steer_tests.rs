@@ -217,13 +217,21 @@ impl Fixture {
         hands::handle_request(&self.home.0, &window, req, &self.bridge("owner"))
     }
 
-    /// Esc in the app, as the helper says it.
+    /// Esc in the app, as the helper says it. The helper then exits and a new one comes back armed; every lease ended
+    /// with the old one.
     fn esc(&self, sid: &str) {
         let stop = HandsReq::OwnerStop {
             caller_key: sid.into(),
         };
         let helper = verified_helper_caller();
         hands::handle_request(&self.home.0, &helper, stop, &self.bridge("owner")).unwrap();
+        assert!(
+            lease::for_home(&self.home.0)
+                .list(None, queue::now_ms())
+                .is_empty()
+        );
+        assert!(broker::for_home(&self.home.0).wait_until_attached(Duration::from_secs(5)));
+        lease::for_home(&self.home.0).set_kill_switch_ready(true);
     }
 
     fn take_over(&self, sid: &str) -> Result<HandsReply, String> {
@@ -325,6 +333,8 @@ fn revoke_by_expired_lease_id_kills_detached_hold() {
         },
         HandsReq::LeaseRevoke {
             lease_id: Some(lease_id),
+            session_id: None,
+            bundle_id: None,
         },
         &f.bridge("owner"),
     )
@@ -430,17 +440,11 @@ fn stopped_turn_cannot_act_with_fresh_snapshot() {
     let helper = FakeHelper::start(&f.home.0);
     f.lease("one");
     let card = f.card("one");
-    // Esc in the app: the verified helper says so.
-    hands::handle_request(
-        &f.home.0,
-        &verified_helper_caller(),
-        HandsReq::OwnerStop {
-            caller_key: "one".into(),
-        },
-        &f.bridge("owner"),
-    )
-    .unwrap();
+    // Esc in the app: the verified helper says so, and the chat's lease ends with it.
+    f.esc("one");
     assert!(!f.has_card(&card));
+    // A new lease after that is no new turn: the stop still holds for the chat.
+    f.lease("one");
     let act = |why: &str| {
         let seen = f.look("one");
         let id = seen["snapshot_id"].as_str().unwrap();
@@ -577,7 +581,7 @@ fn the_owners_words_stop_and_schedules_retire_an_open_step() {
 
     // `schedule_into_open_seat_retires_old_step_approval`
     let card = raise_send(&f.sessions, &id, APP).unwrap();
-    lock(&f.sessions).scheduled_run(&id, "nightly");
+    lock(&f.sessions).scheduled_run(&id, "nightly", crate::queue::now_ms());
     assert!(!f.has_card(&card));
     stopped(false);
     assert_eq!(f.ops(&id), lease::LEASE_OPS, "no closed card kept an op");
@@ -974,7 +978,12 @@ fn a_single_revoke_shows_in_the_pane_and_resume_or_a_yes_clears_it() {
     let f = Fixture::new("single-revoke");
     let revoke = || {
         let lease_id = Some(f.lease("one"));
-        f.owner(HandsReq::LeaseRevoke { lease_id }).unwrap();
+        f.owner(HandsReq::LeaseRevoke {
+            lease_id,
+            session_id: None,
+            bundle_id: None,
+        })
+        .unwrap();
         lease::for_home(&f.home.0).set_kill_switch_ready(true);
     };
     let covered = || latch::covers(&f.home.0, "one", APP);
@@ -1017,7 +1026,12 @@ fn a_new_lease_ends_the_card_of_the_lease_it_replaces() {
 
     let second = lease::for_home(&f.home.0).list(Some("one"), queue::now_ms());
     let lease_id = Some(second[0].lease_id.clone());
-    f.owner(HandsReq::LeaseRevoke { lease_id }).unwrap();
+    f.owner(HandsReq::LeaseRevoke {
+        lease_id,
+        session_id: None,
+        bundle_id: None,
+    })
+    .unwrap();
     lease::for_home(&f.home.0).set_kill_switch_ready(true);
     f.refused_yes(&card);
     assert_eq!(helper.acts(), 0);

@@ -60,12 +60,18 @@ fn a_snapshot_holds_only_in_its_own_epoch() {
 fn stop_esc_and_takeover_hold_the_session_until_it_is_spoken_to() {
     let home = Home::new("fence");
     let home = home.0.as_path();
-    for lifts in [Steer::OwnerPrompt, Steer::Schedule] {
+    for lifts in [Steer::OwnerPrompt, Steer::HandBack] {
         advance(home, "a", Steer::OwnerStop);
-        // Text typed without an Enter and another process are not the owner speaking.
-        advance(home, "a", Steer::Moved);
-        fresh(home, "a", "after-stop");
-        assert_eq!(check_act(home, "a", APP, "after-stop"), Err(STOPPED));
+        // Text typed without an Enter, another process and the owner's own schedule are not the owner speaking.
+        for silent in [Steer::Moved, Steer::Schedule] {
+            advance(home, "a", silent);
+            fresh(home, "a", "after-stop");
+            assert_eq!(
+                check_act(home, "a", APP, "after-stop"),
+                Err(STOPPED),
+                "{silent:?}"
+            );
+        }
         advance(home, "a", lifts);
         fresh(home, "a", "after-words");
         assert_eq!(check_act(home, "a", APP, "after-words"), Ok(()));

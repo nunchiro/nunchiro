@@ -1,0 +1,526 @@
+/* Settings > Permissions & Approvals > Mac apps, and the same chips on a bot's own page (hands/macapps/parts.tsx). */
+/* A chip's menu hangs over the card's edge. */
+.settings[role='region'] .ma .scard {
+  overflow: visible;
+}
+.settings[role='region'] .sbody section.ssec.ma > .sec-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.ma-list, .ma-rules, .ma-seal ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ma-row {
+  padding: 14px var(--row-px);
+  box-shadow: var(--row-rule);
+}
+.ma-l1 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  min-height: 32px;
+}
+.ma-who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+  white-space: nowrap;
+}
+.settings .ma-who h3 {
+  margin: 0;
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--text);
+}
+.ma-who span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.ma-read {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.ma-read input {
+  margin-left: 2px;
+}
+.btn.ma-more {
+  width: var(--ib);
+  padding: 0;
+  margin: 0 calc(-1 * var(--sp-6)) 0 calc(-1 * var(--sp-8));
+  color: var(--muted);
+}
+.btn.ma-more:is(:hover, [aria-expanded='true']) {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.ma-sum {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ma-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--ma-icon);
+  height: var(--ma-icon);
+  object-fit: contain;
+}
+.ma-icon.none {
+  border-radius: 22%;
+  background: var(--tint-2);
+  color: var(--muted);
+}
+
+/* Everything under the name lines up with it: the 32 px icon and its gap. */
+.ma-l2 {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-12);
+  margin: var(--sp-8) 0 0 44px;
+}
+.ma-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+.ma-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 10px 0 3px;
+  border: 0;
+  border-radius: var(--r-round);
+  background: none;
+  color: var(--text);
+  font: 500 var(--fs-sm) / 1 var(--font-ui);
+  white-space: nowrap;
+  transition: background var(--dur-fade);
+}
+/* An app's icon is square: its corner needs more room in the round end than a face does. */
+.ma-chip:has(> .ma-icon) {
+  padding-left: 6px;
+}
+.ma-chip i {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+}
+.ma-nm {
+  min-width: 0;
+  margin-left: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 18px;
+}
+/* Auto is filled and Ask is outlined, so the two read apart without colour. */
+.ma-chip.auto {
+  background: var(--tint-2);
+}
+.ma-chip.auto i:first-of-type {
+  color: var(--text);
+}
+.ma-chip.ask {
+  box-shadow: var(--ring-line);
+}
+.ma-chip.auto:is(:hover, [aria-expanded='true']) {
+  background: var(--tint-3);
+}
+.ma-chip:is(.ask, .add):is(:hover, [aria-expanded='true']) {
+  background: var(--tint-1);
+}
+.ma-chip.add {
+  padding: 0 var(--sp-8);
+  color: var(--muted);
+  font-weight: 400;
+}
+.ma-chip.add:is(:hover, [aria-expanded='true']) {
+  color: var(--text);
+}
+.ma-pop-at:first-child > .ma-chip.add {
+  margin-left: calc(-1 * var(--sp-8));
+}
+.ma-none {
+  align-self: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 26px;
+}
+.ma-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-right: -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--muted);
+  font: 400 var(--fs-sm) / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ma-fold:hover {
+  color: var(--text);
+}
+.ma-fold svg[data-icon='chevron-right'] {
+  transition: transform var(--dur-fade) var(--ease-out);
+}
+.ma-fold[aria-expanded='true'] svg[data-icon='chevron-right'] {
+  transform: rotate(90deg);
+}
+:is(.ma-chip, .ma-fold):focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* A lease that runs now: blue is "working". */
+.ma-live {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 10px 0 0 44px;
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--r-8);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.ma-live > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ma-live b {
+  font-weight: 500;
+}
+.ma-live em {
+  font-style: normal;
+  color: var(--muted);
+}
+.ma-dot {
+  flex: none;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: var(--accent);
+  animation: breathe var(--dur-breathe) ease-in-out infinite;
+}
+.btn.ma-stop {
+  background: var(--raised);
+  color: var(--bad-text);
+}
+
+/* The drawer. Closed, it is out of the Tab order and of what is read out. */
+.ma-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-left: 44px;
+  visibility: hidden;
+  transition: grid-template-rows var(--dur-fade) var(--ease-out), visibility 0s var(--dur-fade);
+}
+.ma-drawer[data-open] {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition: grid-template-rows var(--dur-fade) var(--ease-out), visibility 0s;
+}
+.ma-drawer > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.ma-well {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px var(--sp-16);
+  margin-top: 10px;
+  padding: 12px 12px 6px 14px;
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+.ma-well > b {
+  font-weight: 500;
+}
+.ma-well > b:has(+ .ma-rules) {
+  align-self: center;
+}
+.ma-well > b small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-kbd);
+  font-weight: 400;
+  line-height: 14px;
+}
+.ma-well > div {
+  color: var(--muted);
+}
+.ma-well p {
+  margin: 0;
+}
+.ma-well strong {
+  font-weight: 500;
+  color: var(--text);
+}
+.ma-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+.ma-rules li {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding-left: 9px;
+  border-radius: var(--r-6);
+  background: var(--raised);
+  box-shadow: var(--ring-line);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ma-rules button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--muted);
+}
+.ma-rules button:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.ma-rules button:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.ma-tech {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  margin-right: -4px;
+  padding-top: 6px;
+  box-shadow: var(--row-rule);
+}
+.ma-tech code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+  font: var(--fs-meta) / 16px var(--font-mono);
+}
+
+/* The settings do not count until the owner confirms them. */
+.ma-seal {
+  display: grid;
+  gap: var(--sp-6);
+  padding: 14px var(--row-px);
+  box-shadow: var(--row-rule);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+.ma-seal b {
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 20px;
+}
+.ma-seal p {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--muted);
+}
+.ma-seal li {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ma-seal li::before {
+  content: '· ';
+  color: var(--muted);
+}
+.ma-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin-top: var(--sp-4);
+}
+.settings .ma-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 10px var(--row-px);
+  box-shadow: var(--row-rule);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+
+/* The menu under a chip. */
+.ma-pop-at {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.ma-pop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + var(--float-offset));
+  left: 0;
+  transform: translateX(var(--ma-shift, 0));
+  box-sizing: border-box;
+  width: 268px;
+  max-width: calc(100vw - 16px);
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  padding: var(--menu-pad);
+  border-radius: var(--menu-r);
+  background: var(--raised);
+  box-shadow: var(--glass-shadow);
+  color: var(--text);
+  font-size: var(--fs-ui);
+  white-space: normal;
+  outline: 0;
+}
+.ma-pop[data-end] {
+  left: auto;
+  right: 0;
+}
+.ma-pop[data-up] {
+  top: auto;
+  bottom: calc(100% + var(--float-offset));
+}
+.ma-pop.narrow {
+  width: 188px;
+}
+.ma-pop p {
+  margin: 0;
+  padding: 6px var(--sp-8);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 17px;
+}
+.ma-pop hr {
+  height: 1px;
+  margin: 4px var(--sp-8);
+  border: 0;
+  background: var(--tint-2);
+}
+.ma-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  width: 100%;
+  min-height: 28px;
+  padding: 5px var(--sp-8);
+  border: 0;
+  border-radius: var(--menu-row-r);
+  background: none;
+  color: var(--text);
+  font: 400 var(--fs-ui) / 18px var(--font-ui);
+  text-align: left;
+}
+.ma-item:is(:hover, :focus-visible) {
+  background: var(--tint-1);
+}
+.ma-item:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.ma-item > span:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ma-item small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 16px;
+}
+.ma-item.bad {
+  color: var(--bad-text);
+}
+.ma-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 18px;
+  align-self: flex-start;
+}
+
+/* The one line on a bot's own page. */
+.bot-mac {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--hit);
+}
+.bot-mac > b {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bot-mac .ma-chips {
+  align-items: center;
+}
+
+@media (max-width: 700px) {
+  .ma-l1, .ma-l2 {
+    flex-wrap: wrap;
+  }
+  .ma-l1 .ma-who {
+    flex: 1 1 calc(100% - 100px);
+  }
+  .ma-l1 .ma-seg {
+    order: 2;
+    margin-left: 44px;
+  }
+  .ma-l1 .ma-read {
+    order: 3;
+  }
+  .ma-well {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+@media (max-width: 480px) {
+  .ma-l2, .ma-live, .ma-drawer, .ma-l1 .ma-seg {
+    margin-left: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ma-dot {
+    animation: none;
+  }
+  .ma-chip, .ma-drawer, .ma-drawer[data-open], .ma-fold svg {
+    transition: none;
+  }
+}

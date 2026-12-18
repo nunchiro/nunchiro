@@ -95,6 +95,10 @@ fn rows() -> Vec<Row> {
         job("kill_switch_arm", Who::Lease),
         job("app_identify", Who::Asks),
         job("app_identify", Who::Yes),
+        // The owner adds an app in the window (`policy.rs`).
+        job("app_identify", Who::Owner),
+        job("app_icon", Who::Owner),
+        job("apps_running", Who::Owner),
         // The owner looks at an app that a chat has (`hands.rs`, `live.rs`).
         job("witness_pick", Who::View),
         job("live_stream_start", Who::View),
@@ -1335,4 +1339,37 @@ try writeOnce(in: pid) { AXUIElementPerformAction(el, act) }
         bare.is_empty(),
         "real gated writes must pass scanner: {bare:?}"
     );
+}
+
+#[test]
+fn hands_handover_rechecks_readiness_after_verdict() {
+    let desk = Desk::new("disarmed");
+    let under = desk.under(Who::Op);
+    assert_eq!(refusal(&desk.home, &under), None);
+    lease::for_home(&desk.home).disarm_kill_switch();
+    assert!(sent(&desk.home, &under).is_err());
+}
+
+#[test]
+fn hands_handover_rechecks_latch_and_lease_after_verdict() {
+    for stop in [true, false] {
+        let desk = Desk::new("late");
+        let under = desk.under(Who::Op);
+        assert_eq!(refusal(&desk.home, &under), None);
+        if stop {
+            let _closing = latch::begin_stop(&desk.home, &[latch::LatchScope::All]);
+            assert!(sent(&desk.home, &under).is_err());
+        } else {
+            let leases = lease::for_home(&desk.home);
+            let later = Instant::now()
+                .checked_add(Duration::from_millis(lease::LEASE_MS + 1))
+                .unwrap();
+            assert!(
+                leases
+                    .list_at(None, later, crate::queue::now_ms())
+                    .is_empty()
+            );
+            assert!(sent(&desk.home, &under).is_err());
+        }
+    }
 }

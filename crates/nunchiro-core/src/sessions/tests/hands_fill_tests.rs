@@ -838,6 +838,8 @@ fn unsaved_stop_refuses_lease_step_and_fill_cards_without_spending_or_clearing_s
     std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o500)).unwrap();
     let revoke_res = v.f.owner(HandsReq::LeaseRevoke {
         lease_id: Some(two_lease.lease_id),
+        session_id: None,
+        bundle_id: None,
     });
     assert!(
         revoke_res.is_err(),

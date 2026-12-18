@@ -1,0 +1,1 @@
+- The context ring beside Send no longer stays missing for half a minute when the window is busy as it opens.

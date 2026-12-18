@@ -1,6 +1,6 @@
 // CHAT-USAGE: informational context fill, refreshed only for the visible active conversation.
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import type { CoreClient, SessionContext } from '../api';
+import { busyRetry, type CoreClient, type SessionContext } from '../api';
 import { status, type Session } from '../types';
 import type { T } from '../i18n';
 import { useOlderRemoteChat } from './remoteFallback';
@@ -34,7 +34,8 @@ function readContext(core: CoreClient, id: string, mode: 'view' | 'ended' | 'tic
     entry = { at: Date.now(), value: entry?.value ?? null, live: mode === 'tick' };
     cache.set(id, entry);
     const saved = entry;
-    saved.pending = core.sessionContext(id).catch(() => ({ type: 'unknown' as const })).then((value) => {
+    // The window's connect can fill the core's job places: a refusal is no reading, and kept it hid the ring for 30 s.
+    saved.pending = busyRetry(() => core.sessionContext(id)).catch(() => ({ type: 'unknown' as const })).then((value) => {
       saved.value = value;
       saved.pending = undefined;
       // Codex look w16: newest last, at most 500 sessions kept (a long day of opened chats must not grow it forever).

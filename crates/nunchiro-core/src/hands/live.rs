@@ -652,7 +652,9 @@ pub(crate) fn handle_live_stream_start(
         "live_stream_start",
         &ticket,
         payload,
-        super::signin::picture_protocol(home, super::HANDS_PROTOCOL_VERSION),
+        &super::gate::Authority::AppView {
+            bundle_id: verified_bundle.clone(),
+        },
         LIVE_START_WAIT,
     ) {
         Ok(d) => d,

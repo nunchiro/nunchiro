@@ -107,12 +107,24 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         reason: String,
         notifyCore: Bool
     ) {
-        AXEngine.shared.markKilled()
-        // `notifyCore` is the owner's own stop here (hotkey, menu bar). A stop the core sent is on its disk already,
-        // and a plain SIGTERM (logout, an update) is no Stop.
-        if notifyCore {
-            StopMarker.write(homePath: homePath, reason: reason)
+        // `notifyCore` is the owner's own stop here (hotkey, menu bar). The order is `ActGate.stop`'s: the gate closes
+        // first, so no write starts while the marker goes to disk.
+        let marker = notifyCore ? { _ = StopMarker.write(homePath: homePath, reason: reason) } : nil
+        ActGate.stop(marker: marker) {
+            Self.endAfterStop(homePath: homePath, socketPath: socketPath, tokenPath: tokenPath, reason: reason, notifyCore: notifyCore)
         }
+        Darwin._exit(0)
+    }
+
+    /// What a stop does after the gate is closed and the marker is written: it tells the core and cleans up, all under
+    /// one deadline.
+    private static func endAfterStop(
+        homePath: String,
+        socketPath: String,
+        tokenPath: String,
+        reason: String,
+        notifyCore: Bool
+    ) {
         let group = DispatchGroup()
         // Under the deadline below: a clipboard that does not answer must not hold up a stop.
         group.enter()
@@ -158,7 +170,6 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         _ = group.wait(timeout: .now() + 1.5)
-        Darwin._exit(0)
     }
 
     /// Tells the core that the owner pressed Esc. The job is stopped here already, so a core that cannot be reached

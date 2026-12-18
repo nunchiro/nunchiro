@@ -601,7 +601,7 @@ final class Vault: @unchecked Sendable {
         try lock.withLock {
             if once.removeValue(forKey: id) != nil { return }
             try requireUnlocked()
-            try store.delete(id)
+            try ActGate.shared.write("vault_remove") { try store.delete(id) }
         }
     }
 
@@ -611,7 +611,7 @@ final class Vault: @unchecked Sendable {
             once.removeAll()
             try requireUnlocked()
             for id in try store.ids() {
-                do { try store.delete(id) } catch VaultRefusal.missing {}
+                do { try ActGate.shared.write("vault_wipe") { try store.delete(id) } } catch VaultRefusal.missing {}
             }
             guard try store.ids().isEmpty else { throw VaultRefusal.stuck }
         }

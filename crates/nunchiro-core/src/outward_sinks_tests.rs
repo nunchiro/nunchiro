@@ -7,6 +7,9 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
 
+const REACH: &crate::hands::gate::Authority = &crate::hands::gate::Authority::Reach;
+const ACT: u32 = crate::hands::gate::HANDS_ACT_PROTOCOL;
+
 fn scratch_home(tag: &str) -> PathBuf {
     let id = crate::store::new_id().unwrap();
     let short = &id[..id.len().min(8)];
@@ -56,7 +59,7 @@ fn outward_sink_outbox_emit_consumes_approved_permit_and_refuses_mismatches() {
     })
     .unwrap();
     let (started, res) =
-        broker.run_outbox_with_permit(wrong_sink, args.clone(), Duration::from_secs(1));
+        broker.run_outbox_with_permit(wrong_sink, args.clone(), REACH, Duration::from_secs(1));
     assert!(!started);
     assert!(
         res.unwrap_err().contains("lacks owner approval"),
@@ -76,8 +79,12 @@ fn outward_sink_outbox_emit_consumes_approved_permit_and_refuses_mismatches() {
         owner_approved_fingerprint: Some(&args_hash),
     })
     .unwrap();
-    let (started, res) =
-        broker.run_outbox_with_permit(wrong_approved_sink, args.clone(), Duration::from_secs(1));
+    let (started, res) = broker.run_outbox_with_permit(
+        wrong_approved_sink,
+        args.clone(),
+        REACH,
+        Duration::from_secs(1),
+    );
     assert!(!started);
     assert!(
         res.unwrap_err().contains("requires an OutboxEmit permit"),
@@ -99,7 +106,7 @@ fn outward_sink_outbox_emit_consumes_approved_permit_and_refuses_mismatches() {
     .unwrap();
     let swapped = json!({"title": "Wire money"});
     let (started, res) =
-        broker.run_outbox_with_permit(valid_for_milk, swapped, Duration::from_secs(1));
+        broker.run_outbox_with_permit(valid_for_milk, swapped, REACH, Duration::from_secs(1));
     assert!(!started);
     assert!(
         res.unwrap_err()
@@ -111,7 +118,12 @@ fn outward_sink_outbox_emit_consumes_approved_permit_and_refuses_mismatches() {
     let helper_broker = broker.clone();
     let helper = std::thread::spawn(move || {
         let job = helper_broker
-            .next(Some("0.1.0".into()), vec![], Duration::from_secs(2))
+            .next_with_protocol(
+                Some("0.1.0".into()),
+                vec![],
+                Some(ACT),
+                Duration::from_secs(2),
+            )
             .expect("helper receives job");
         assert_eq!(job.op, "reminder_add");
         helper_broker
@@ -131,7 +143,7 @@ fn outward_sink_outbox_emit_consumes_approved_permit_and_refuses_mismatches() {
         owner_approved_fingerprint: Some(&args_hash),
     })
     .unwrap();
-    let (started, res) = broker.run_outbox_with_permit(valid, args, Duration::from_secs(2));
+    let (started, res) = broker.run_outbox_with_permit(valid, args, REACH, Duration::from_secs(2));
     assert!(started);
     assert_eq!(res.unwrap(), json!({"created": true}));
     helper.join().unwrap();
@@ -284,7 +296,7 @@ fn outward_sink_broker_run_refuses_all_layer1_write_ops_without_permit() {
     let broker = crate::hands::broker::for_home(&home);
     for op in crate::outbox::HELPER_OPS {
         let err = broker
-            .run(op, json!({}), Duration::from_millis(50))
+            .run(op, json!({}), REACH, Duration::from_millis(50))
             .expect_err("Broker::run must refuse every Layer 1 write op");
         assert!(
             err.contains("effect_blocked") && err.contains("run_outbox_with_permit"),

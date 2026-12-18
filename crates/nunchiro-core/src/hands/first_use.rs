@@ -1,8 +1,9 @@
 //! An app that is not on the owner's list yet: the helper reads who signed it, the owner answers one card, and that Yes
 //! puts the app on the list and gives the lease.
 use super::allowlist::{AllowlistStore, format_policy_refusal, no_browser};
+use super::gate::Authority;
 use super::step::HandsLeaseTarget;
-use super::{HandsCaller, broker, latch, stage, verbs};
+use super::{HandsCaller, broker, verbs};
 use nunchiro_safety::{
     APPLE_PLATFORM_TEAM_ID, AllowedAppEntry, AppIdentity, HandsPolicyRefusal, check_hard_denylist,
     is_personal_browser, validate_allowlist_entry,
@@ -38,13 +39,13 @@ pub(super) fn lease_target(
 ) -> Result<HandsLeaseTarget, String> {
     let known = AllowlistStore::with_lock(home, |store| Ok(store.known(bundle_id)?.cloned()))?;
     let Some(record) = known else {
-        // The helper has to run for this, and after a Stop only the owner's own Yes starts it.
-        let covered = latch::covers(home, session_id, bundle_id);
-        if latch::all_stopped(home) || (covered && !broker::for_home(home).status().available) {
-            return Err(latch::stopped());
-        }
         caller.door.check_app(bundle_id, false)?;
-        return identify(home, bundle_id);
+        // The helper has to run for this, and after a Stop only the owner's own Yes starts it (`gate::no_start`).
+        let asks = Authority::Asks {
+            session_id: session_id.to_string(),
+            bundle_id: bundle_id.to_string(),
+        };
+        return identify(home, bundle_id, &asks);
     };
     let (permit, _) = verbs::permit_for(home, caller, bundle_id)?;
     Ok(HandsLeaseTarget {
@@ -57,12 +58,11 @@ pub(super) fn lease_target(
 }
 
 /// Asks the helper who `bundle_id` is. Refuses what no card may offer, now with the app's real name and signer.
-fn identify(home: &Path, bundle_id: &str) -> Result<HandsLeaseTarget, String> {
-    stage::ensure_helper_running(home);
-    let raw = broker::for_home(home).run_with_min_protocol(
+fn identify(home: &Path, bundle_id: &str, under: &Authority) -> Result<HandsLeaseTarget, String> {
+    let raw = broker::for_home(home).run(
         "app_identify",
         serde_json::json!({ "bundle_id": bundle_id.trim() }),
-        verbs::HANDS_ACT_PROTOCOL,
+        under,
         IDENTIFY_WAIT,
     )?;
     let unsure = || {
@@ -110,8 +110,13 @@ fn entry(target: &HandsLeaseTarget) -> AllowedAppEntry {
 }
 
 /// The card waited up to 30 minutes: the app on this Mac must still be the one the owner read about.
-pub(crate) fn same_app(home: &Path, bundle_id: &str, team_id: &str) -> Result<(), String> {
-    let now = identify(home, bundle_id)?;
+pub(crate) fn same_app(
+    home: &Path,
+    bundle_id: &str,
+    team_id: &str,
+    under: &Authority,
+) -> Result<(), String> {
+    let now = identify(home, bundle_id, under)?;
     if now.team_id == team_id {
         return Ok(());
     }

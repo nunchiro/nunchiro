@@ -2,8 +2,10 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// The last word before a job writes into an app: was it stopped, did its session move on, is the screen locked, does
-/// the owner use the app. Every AX write of a verb goes through `writeOnce`.
+/// The last word before a job writes: did the owner stop Hands, was the job stopped, did its session move on, is the
+/// screen locked, does the owner use the app. Every write of the helper asks here right before it happens: an AX write
+/// of a verb through `writeOnce`, every other write (a calendar save, a shortcut run, a removed sign-in) through
+/// `write`. The owner's stop closes the gate first, in memory, before it touches the disk or the core (`stop`).
 final class ActGate: @unchecked Sendable {
     static let shared = ActGate()
 
@@ -23,6 +25,8 @@ final class ActGate: @unchecked Sendable {
     static let quietSeconds = 15.0
 
     private let lock = NSLock()
+    /// The owner stopped Hands. It never opens again: the process ends.
+    private var closed = false
     private var nextSerial: UInt64 = 0
     private var stoppedThrough: UInt64 = 0
     /// Jobs of a caller asked in an epoch below this do not write.
@@ -43,6 +47,39 @@ final class ActGate: @unchecked Sendable {
             )
         }
     }
+
+    /// No write starts after this returns.
+    func close() {
+        lock.withLock { closed = true }
+    }
+
+    var isClosed: Bool {
+        lock.withLock { closed }
+    }
+
+    /// The owner's stop, in its one order: the gate closes, then the marker goes to disk, then everything else (the
+    /// core is told, the clean-up runs). A write that asks the gate while the marker is being written is refused.
+    /// `marker` is nil for a stop that is not the owner's own: one the core sent is on its disk already, and a plain
+    /// SIGTERM (logout, an update) is no Stop.
+    static func stop(gate: ActGate = .shared, marker: (() -> Void)?, rest: () -> Void) {
+        gate.close()
+        marker?()
+        rest()
+    }
+
+    /// Runs a write that is no AX write of a verb, unless the owner stopped Hands. Ask it right before the write.
+    func write<T>(_ what: String, _ run: () throws -> T) throws -> T {
+        if isClosed {
+            throw HelperError.message("hands_handoff: kill-switch active: \(what) did not start; nothing ran")
+        }
+        return try run()
+    }
+
+    private static let stopped: [String: Any] = [
+        "handoff": true,
+        "reason": "step_superseded",
+        "detail": "The owner or a new message stopped this before it reached the app; nothing ran.",
+    ]
 
     /// The core steered the caller on: what it asked before `epoch` does not write any more.
     func cancel(callerKey: String, below epoch: UInt64) {
@@ -77,18 +114,18 @@ final class ActGate: @unchecked Sendable {
         guard let job else {
             return .refused(["handoff": true, "reason": "no_job"])
         }
-        if isStopped(job) {
-            return .refused([
-                "handoff": true,
-                "reason": "step_superseded",
-                "detail": "The owner or a new message stopped this before it reached the app; nothing ran.",
-            ])
+        if isClosed || isStopped(job) {
+            return .refused(Self.stopped)
         }
         if let locked = Self.lockRefusal(screen()) {
             return .refused(locked)
         }
         if let yield = owner() {
             return .refused(yield)
+        }
+        // The last look: the checks above take time, and a stop can come during them.
+        if isClosed || isStopped(job) {
+            return .refused(Self.stopped)
         }
         return .wrote(write())
     }
@@ -211,6 +248,33 @@ final class ActGate: @unchecked Sendable {
         let old = job("c", 0)
         gate.stop(old)
         try check(wrote(old, free) == "step_superseded" && wrote(job("c", 0), free) == "wrote", "a core without epochs: Esc stops that one job")
+
+        // A stop during the last checks: the owner's Esc, and the stop of everything.
+        let late = job("e", 1)
+        let stopsLate = { () -> [String: Any]? in gate.stop(late); return nil }
+        if case .wrote = gate.writeOnce(late, screen: free, owner: stopsLate, write: { writes += 1; return .success }) {
+            try check(false, "an Esc during the checks must stop the write")
+        }
+
+        // gate_closed_then_marker: the stop closes the gate before the marker is written and before anything else.
+        let other = ActGate()
+        var order: [String] = []
+        let asks = { (step: String) in
+            let ax = other.writeOnce(other.open(verb: "press", args: [:]), screen: free, owner: { nil }, write: { .success })
+            let plain = (try? other.write("probe") { true }) ?? false
+            if case .refused = ax, !plain { order.append("\(step): closed") } else { order.append("\(step): open") }
+        }
+        asks("before")
+        stop(gate: other, marker: { asks("marker") }, rest: { asks("rest") })
+        try check(order == ["before: open", "marker: closed", "rest: closed"], "the stop order was \(order)")
+        try check(wrote(job("a", 7), free) == "wrote", "another gate is not closed by it")
+        let closing = ActGate()
+        let closesLate = { () -> [String: Any]? in closing.close(); return nil }
+        var lateWrites = 0
+        _ = closing.writeOnce(closing.open(verb: "press", args: [:]), screen: free, owner: closesLate, write: { lateWrites += 1; return .success })
+        try check(lateWrites == 0, "a stop of everything during the checks must stop the write")
+        stop(gate: closing, marker: nil, rest: {})
+        try check(closing.isClosed, "a stop without a marker closes the gate too")
 
         // badge: "run" only on the job that acts
         try check(held.badge, "the acting job shows the cursor")

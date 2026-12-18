@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const APP: &str = "com.apple.TextEdit";
+// These tests are about the queue and the epoch, so the jobs are the owner's own and the helper is a current one.
+const OWNER: &crate::hands::gate::Authority = &crate::hands::gate::Authority::Owner;
+const ACT: u32 = crate::hands::gate::HANDS_ACT_PROTOCOL;
 
 struct Home(PathBuf);
 
@@ -147,7 +150,7 @@ fn app(b: &broker::Broker) -> broker::AppTicket {
 }
 
 fn attach(b: &broker::Broker) {
-    b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(1));
+    b.next_with_protocol(None, vec![], Some(ACT), Duration::from_millis(1));
 }
 
 /// The message comes while the session's press waits for the helper: it ends as "nothing ran", another session's press
@@ -162,9 +165,11 @@ fn a_message_ends_the_sessions_waiting_press_and_no_other() {
     let press = HandVerb::Press { index: 1 };
     let wait = Duration::from_secs(5);
     std::thread::scope(|s| {
-        let mine = s.spawn(|| b.run_verb(&app(&b), verb_args("a", old, &press, false), 3, wait));
+        let mine =
+            s.spawn(|| b.run_verb(&app(&b), verb_args("a", old, &press, false), OWNER, wait));
         assert!(b.wait_for_queued_job_for_test(1, wait));
-        let other = s.spawn(|| b.run_verb(&app(&b), verb_args("b", old, &press, false), 3, wait));
+        let other =
+            s.spawn(|| b.run_verb(&app(&b), verb_args("b", old, &press, false), OWNER, wait));
         assert!(b.wait_for_queued_job_for_test(2, wait));
 
         advance(home, "a", Steer::OwnerPrompt);
@@ -173,21 +178,21 @@ fn a_message_ends_the_sessions_waiting_press_and_no_other() {
             (false, Err(broker::NOT_STARTED.into()))
         );
         let cancel = b
-            .next_with_options(None, vec![], Some(4), true, wait)
+            .next_with_options(None, vec![], Some(ACT), true, wait)
             .unwrap();
         assert_eq!(cancel.op, "hands_cancel");
         assert_eq!(
             cancel.args,
             json!({ "caller_key": "a", "epoch": stamp(home, "a").epoch })
         );
-        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+        let job = b.next_with_protocol(None, vec![], Some(ACT), wait).unwrap();
         assert_eq!(job.args["caller_key"], json!("b"));
         b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
         assert_eq!(other.join().unwrap(), (true, Ok(json!({ "ok": true }))));
     });
     // A press that was decided before the message and comes late never enters the queue.
     assert_eq!(
-        b.run_verb(&app(&b), verb_args("a", old, &press, false), 3, wait),
+        b.run_verb(&app(&b), verb_args("a", old, &press, false), OWNER, wait),
         (false, Err(broker::NOT_STARTED.into()))
     );
 }
@@ -208,15 +213,15 @@ fn a_closed_app_ends_what_waits_and_what_comes_late() {
         assert!(!r.0 && r.1.unwrap_err().contains("would_show_secret"));
     };
     std::thread::scope(|s| {
-        let waits = s.spawn(|| b.run_verb(&mine, args(), 3, wait));
+        let waits = s.spawn(|| b.run_verb(&mine, args(), OWNER, wait));
         assert!(b.wait_for_queued_job_for_test(1, wait));
-        let goes_on = s.spawn(|| b.run_verb(&other, args(), 3, wait));
+        let goes_on = s.spawn(|| b.run_verb(&other, args(), OWNER, wait));
         assert!(b.wait_for_queued_job_for_test(2, wait));
         b.close_app("COM.example.app");
         held(waits.join().unwrap());
-        held(b.run_verb(&mine, args(), 3, Duration::ZERO));
+        held(b.run_verb(&mine, args(), OWNER, Duration::ZERO));
         assert!(b.if_open(&mine, || ()).is_none() && b.is_open(&other));
-        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+        let job = b.next_with_protocol(None, vec![], Some(ACT), wait).unwrap();
         b.done(job.id, Ok(json!({ "ok": true }))).unwrap();
         assert_eq!(goes_on.join().unwrap(), (true, Ok(json!({ "ok": true }))));
     });
@@ -233,15 +238,17 @@ fn kill_switch_cancels_queued_jobs_and_a_foreign_job_id_completes_nothing() {
     let press = HandVerb::Press { index: 1 };
     let wait = Duration::from_secs(5);
     std::thread::scope(|s| {
-        let queued = s.spawn(|| b.run_verb(&app(&b), verb_args("a", 1, &press, false), 3, wait));
+        let queued =
+            s.spawn(|| b.run_verb(&app(&b), verb_args("a", 1, &press, false), OWNER, wait));
         assert!(b.wait_for_queued_job_for_test(1, wait));
         assert_eq!(b.kill_switch_abort(true), (0, 1));
         let (started, res) = queued.join().unwrap();
         assert!(!started && res.unwrap_err().contains("stopped before job started"));
 
         attach(&b);
-        let running = s.spawn(|| b.run_verb(&app(&b), verb_args("a", 1, &press, false), 3, wait));
-        let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+        let running =
+            s.spawn(|| b.run_verb(&app(&b), verb_args("a", 1, &press, false), OWNER, wait));
+        let job = b.next_with_protocol(None, vec![], Some(ACT), wait).unwrap();
         let count = job.id & u64::from(u32::MAX);
         assert_ne!(job.id, count, "the id carries this core's own random part");
         let foreign = count | (((job.id >> 32) ^ 1) << 32);
@@ -264,12 +271,12 @@ fn a_lost_reply_names_its_result_and_comes_later() {
             b.run_verb(
                 &app(&b),
                 verb_args("a", 1, &press, false),
-                3,
+                OWNER,
                 Duration::from_millis(80),
             )
         });
         let job = b
-            .next_with_protocol(None, vec![], Some(4), Duration::from_secs(5))
+            .next_with_protocol(None, vec![], Some(ACT), Duration::from_secs(5))
             .unwrap();
         let (started, told) = gone.join().unwrap();
         let told = told.unwrap_err();
@@ -292,7 +299,7 @@ fn a_lost_reply_names_its_result_and_comes_later() {
 fn waiting_control_ops_stay_few() {
     let h = Home::new("control-cap");
     let b = broker::for_home(&h.0);
-    let poll = || b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(1));
+    let poll = || b.next_with_protocol(None, vec![], Some(ACT), Duration::from_millis(1));
     poll();
     let mut last = 0;
     for i in 0..200 {
@@ -370,11 +377,11 @@ fn a_verb_acts_for_the_dispatch_exactly_when_a_stop_ends_it() {
     let ended = |verb: &HandVerb, args: Value| {
         attach(&b);
         std::thread::scope(|s| {
-            let run = s.spawn(|| b.run_verb(&app(&b), args, 3, wait));
+            let run = s.spawn(|| b.run_verb(&app(&b), args, OWNER, wait));
             assert!(b.wait_for_queued_job_for_test(1, wait));
             let ended = b.abort_queued_mutating_jobs() == 1;
             if !ended {
-                let job = b.next_with_protocol(None, vec![], Some(4), wait).unwrap();
+                let job = b.next_with_protocol(None, vec![], Some(ACT), wait).unwrap();
                 b.done(job.id, Ok(json!({}))).unwrap();
             }
             let _ = run.join().unwrap();

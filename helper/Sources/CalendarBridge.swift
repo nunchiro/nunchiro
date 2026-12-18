@@ -108,7 +108,7 @@ enum CalendarBridge {
         } else {
             event.calendar = store.defaultCalendarForNewEvents
         }
-        try store.save(event, span: .thisEvent, commit: true)
+        try ActGate.shared.write("calendar_create") { try store.save(event, span: .thisEvent, commit: true) }
         return ["event": serializeEvent(event)]
     }
 
@@ -147,7 +147,7 @@ enum CalendarBridge {
         }
         event.startDate = start
         event.endDate = end
-        try store.save(event, span: .thisEvent, commit: true)
+        try ActGate.shared.write("calendar_move") { try store.save(event, span: .thisEvent, commit: true) }
         return ["event": serializeEvent(event)]
     }
 

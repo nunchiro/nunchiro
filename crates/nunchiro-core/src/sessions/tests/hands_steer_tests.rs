@@ -6,7 +6,7 @@ use super::super::hands::tests::{
 };
 use super::*;
 use crate::hands::steer::{self, Steer};
-use crate::hands::{self, broker, lease, signin, step};
+use crate::hands::{self, broker, lease, step};
 use nunchiro_wire::{HandVerb, HandsReply, HandsReq};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +30,7 @@ struct FakeHelper {
 
 impl FakeHelper {
     fn start(home: &Path) -> Self {
-        Self::speaking(home, signin::SIGN_IN_PROTOCOL)
+        Self::speaking(home, crate::hands::gate::HANDS_ACT_PROTOCOL)
     }
 
     /// A helper of protocol `version`.
@@ -782,7 +782,14 @@ fn losing_an_app_cancels_the_acts_on_their_way() {
     for (how, take) in takes {
         let f = Fixture::new(&format!("cancel-{}", how.len()));
         let b = broker::for_home(&f.home.0);
-        let poll = |ms| b.next_with_protocol(None, vec![], Some(4), Duration::from_millis(ms));
+        let poll = |ms| {
+            b.next_with_protocol(
+                None,
+                vec![],
+                Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
+                Duration::from_millis(ms),
+            )
+        };
         poll(1);
         f.lease("one");
         let epoch = steer::stamp(&f.home.0, "one").epoch;
@@ -824,8 +831,9 @@ fn losing_an_app_cancels_the_acts_on_their_way() {
 
 /// An older helper does not know how to stop before a write, so nothing is checked, done or armed through it.
 #[test]
-fn a_protocol_3_helper_acts_for_nobody() {
-    for (version, acts) in [(3, 0), (4, 2)] {
+fn an_older_helper_acts_for_nobody() {
+    use crate::hands::gate::HANDS_ACT_PROTOCOL;
+    for (version, acts) in [(HANDS_ACT_PROTOCOL - 1, 0), (HANDS_ACT_PROTOCOL, 2)] {
         let f = Fixture::new(&format!("protocol-{version}"));
         let helper = FakeHelper::speaking(&f.home.0, version);
         f.lease("one");
@@ -839,7 +847,7 @@ fn a_protocol_3_helper_acts_for_nobody() {
             },
         );
         let check = press_send(&f.bridge("one"), &f.home.0);
-        let works = version == 4;
+        let works = version == HANDS_ACT_PROTOCOL;
         for (what, reply) in [("act", scroll.map(drop)), ("check", check.map(drop))] {
             assert_eq!(reply.is_ok(), works, "{version} {what}: {reply:?}");
             if let Err(e) = reply {
@@ -853,7 +861,8 @@ fn a_protocol_3_helper_acts_for_nobody() {
         assert_eq!(helper.acts(), acts, "{version}");
 
         lease::for_home(&f.home.0).disarm_kill_switch();
-        let armed = lease::ensure_kill_switch_armed(&f.home.0);
+        let armed =
+            lease::ensure_kill_switch_armed(&f.home.0, &crate::hands::gate::Authority::Owner);
         assert_eq!(armed.is_ok(), works, "{version}: {armed:?}");
     }
 }
@@ -980,13 +989,13 @@ fn a_single_revoke_shows_in_the_pane_and_resume_or_a_yes_clears_it() {
     assert!(!covered(), "the owner's Yes ends the single stops");
     assert!(!f.pane_says_stopped());
 
-    latch::set(&f.home.0, &[latch::LatchScope::All]);
+    latch::set(&f.home.0, &[latch::LatchScope::All]).unwrap();
     yes().unwrap();
     assert!(latch::all_stopped(&f.home.0), "a stop of everything stays");
 
     // An app that is off the list has nothing left to stop.
     f.owner(HandsReq::Resume).unwrap();
-    latch::set(&f.home.0, &[latch::LatchScope::App(APP.into())]);
+    latch::set(&f.home.0, &[latch::LatchScope::App(APP.into())]).unwrap();
     let bundle_id = APP.to_uppercase();
     f.owner(HandsReq::AppRevoke { bundle_id }).unwrap();
     assert!(!f.pane_says_stopped());
@@ -1149,3 +1158,6 @@ fn every_message_to_a_session_starts_a_new_epoch_and_only_the_owner_lifts_a_stop
     }
     end(&f);
 }
+
+#[path = "hands_gate_tests.rs"]
+mod gate; // what the helper gets once a stop, a revoke or the end of a lease holds

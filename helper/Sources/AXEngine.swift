@@ -378,10 +378,6 @@ final class AXEngine: @unchecked Sendable {
     // `AXManualAccessibility = false` immediately even while an AX verb is stuck on `workerQueue`.
     private let manualAXLock = NSLock()
     private var enabledManualAX: Set<ProcessKey> = []
-    // Set immediately when KillSwitch fires (from hotkey, menu bar, control poller, or SIGTERM)
-    // and checked right before every AXUIElementPerformAction / AXUIElementSetAttributeValue.
-    private let killedLock = NSLock()
-    private var killed = false
 
     static let witnessAttachVerbs: Set<String> = [
         "press",
@@ -391,12 +387,13 @@ final class AXEngine: @unchecked Sendable {
         "scroll",
     ]
 
+    /// The owner stopped Hands (hotkey, menu bar, the core's stop, or SIGTERM). The one flag is the gate's.
     var isKilled: Bool {
-        killedLock.withLock { killed }
+        ActGate.shared.isClosed
     }
 
     func markKilled() {
-        killedLock.withLock { killed = true }
+        ActGate.shared.close()
     }
 
     func ensureNotKilled() throws {

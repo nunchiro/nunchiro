@@ -172,7 +172,7 @@ fn snapshot_without_lease_is_refused() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected snapshot job");
@@ -520,31 +520,34 @@ fn menu_and_scroll_require_outer_snapshot_id_without_changing_hand_verb_schema()
     );
 }
 
+/// The floor of a job comes from the job table, not from its caller: a helper below it never gets the job, and one at
+/// it does.
 #[test]
-fn broker_min_protocol_3_blocks_v2_helper_and_routes_to_v3_helper() {
+fn the_job_table_floor_blocks_an_older_helper_and_routes_to_a_current_one() {
+    use nunchiro_core::hands::gate::{Authority, HANDS_ACT_PROTOCOL};
     assert_eq!(
         HANDS_PROTOCOL_VERSION, 2,
         "HANDS_PROTOCOL_VERSION floor must remain 2"
     );
-    let home = TestHome::new("proto-v3");
+    let home = TestHome::new("proto-floor");
     let b = broker::for_home(&home.0);
+    let check = || json!({"verb": {"verb": "press", "index": 0}, "precheck": true});
 
-    // Attach a v2 helper first; a min_protocol=3 job must be refused cleanly.
-    let b_v2 = Arc::clone(&b);
-    let v2_poller = std::thread::spawn(move || {
-        b_v2.next_with_protocol(
+    let b_old = Arc::clone(&b);
+    let old_poller = std::thread::spawn(move || {
+        b_old.next_with_protocol(
             Some("0.2.0".into()),
             vec![],
-            Some(2),
+            Some(HANDS_ACT_PROTOCOL - 1),
             Duration::from_millis(200),
         )
     });
     assert!(b.wait_until_attached(Duration::from_secs(2)));
     let err = b
-        .run_with_min_protocol(
+        .run(
             "hands_verb",
-            json!({"precheck": true}),
-            3,
+            check(),
+            &Authority::Owner,
             Duration::from_secs(1),
         )
         .unwrap_err();
@@ -553,26 +556,25 @@ fn broker_min_protocol_3_blocks_v2_helper_and_routes_to_v3_helper() {
         Some(HandsRefusalCode::UnsupportedOp)
     );
     assert!(
-        v2_poller.join().unwrap().is_none(),
-        "v2 helper must never steal a min_protocol=3 job"
+        old_poller.join().unwrap().is_none(),
+        "an older helper must never get the job"
     );
 
-    // Attach a v3 helper; min_protocol=3 job succeeds.
     assert!(
         b.next_with_protocol(
             Some("0.3.0".into()),
             vec![],
-            Some(4),
+            Some(HANDS_ACT_PROTOCOL),
             Duration::from_millis(5)
         )
         .is_none()
     );
     let b_run = Arc::clone(&b);
     let caller = std::thread::spawn(move || {
-        b_run.run_with_min_protocol(
+        b_run.run(
             "hands_verb",
-            json!({"precheck": true}),
-            3,
+            check(),
+            &Authority::Owner,
             Duration::from_secs(3),
         )
     });
@@ -580,10 +582,10 @@ fn broker_min_protocol_3_blocks_v2_helper_and_routes_to_v3_helper() {
         .next_with_protocol(
             Some("0.3.0".into()),
             vec![],
-            Some(4),
+            Some(HANDS_ACT_PROTOCOL),
             Duration::from_secs(2),
         )
-        .expect("v3 helper must dequeue min_protocol=3 job");
+        .expect("a current helper must get the job");
     b.done(job.id, Ok(json!({"facts_version": 3}))).unwrap();
     assert_eq!(caller.join().unwrap().unwrap(), json!({"facts_version": 3}));
 }
@@ -648,7 +650,7 @@ fn fix1_apps_verb_is_lease_scoped_for_sessions_and_skips_helper_when_unleased() 
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(3),
             )
             .expect("expected apps job for leased session A");
@@ -885,7 +887,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(3),
             )
             .expect("expected windows job");
@@ -902,7 +904,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(3),
             )
             .expect("expected snapshot job");
@@ -920,7 +922,7 @@ fn fix1_windows_identifier_handoff_redaction_and_cvv_scrubbing() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(3),
             )
             .expect("expected precheck job");
@@ -1385,7 +1387,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(3),
             )
             .expect("expected precheck job");
@@ -1420,7 +1422,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(3),
             )
             .expect("expected press execute job");
@@ -1440,7 +1442,7 @@ fn fix2_execution_and_scroll_replies_redact_secrets_in_window_title() {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec![],
-                Some(4),
+                Some(nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(3),
             )
             .expect("expected scroll job");

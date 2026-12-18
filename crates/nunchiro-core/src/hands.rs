@@ -11,6 +11,7 @@ pub mod broker;
 mod door;
 pub mod fill;
 pub(crate) mod first_use;
+pub mod gate;
 pub mod latch;
 pub mod lease;
 pub mod live;
@@ -388,7 +389,10 @@ fn execute_staged_effect_inner(
         );
     }
     crate::outbox::check(op, args)?;
-    latch::refuse_all_stopped(home)?;
+    // Before the effect is claimed: under a stop it stays approved, and runs after Resume. The broker asks again.
+    if let Some(stopped) = gate::refusal(home, &gate::Authority::Reach) {
+        return Err(stopped);
+    }
     if op == "shortcut_run" {
         shortcut_preflight(home, args)?;
     }
@@ -431,9 +435,12 @@ fn execute_staged_effect_inner(
         })?;
 
     // Off-lock helper I/O (`Executing` is already durable on disk; lock released above).
-    stage::ensure_helper_running(home);
-    let (started, outcome) =
-        broker::for_home(home).run_outbox_with_permit(outward_permit, args.clone(), wait);
+    let (started, outcome) = broker::for_home(home).run_outbox_with_permit(
+        outward_permit,
+        args.clone(),
+        &gate::Authority::Reach,
+        wait,
+    );
     finish_effect_outcome(home, effect_id, op, args, started, outcome, explicit_now)
 }
 
@@ -530,9 +537,8 @@ fn sync_shortcut_list_hashes(home: &Path, data: &Value) {
 }
 
 fn run_bridge_read(home: &Path, op: &str, args: Value) -> Result<HandsReply, String> {
-    latch::refuse_all_stopped(home)?;
-    stage::ensure_helper_running(home);
-    let data = broker::for_home(home).run(op, args, broker::BRIDGE_WAIT)?;
+    let data =
+        broker::for_home(home).run(op, args, &gate::Authority::Reach, broker::BRIDGE_WAIT)?;
     if op == "shortcut_list" {
         sync_shortcut_list_hashes(home, &data);
     }
@@ -640,7 +646,9 @@ fn handle_bridge_write(
             }
             crate::outbox::check(&op, &args)?;
             // Before the card is spent: the owner's approval still counts after Resume.
-            latch::refuse_all_stopped(home)?;
+            if let Some(stopped) = gate::refusal(home, &gate::Authority::Reach) {
+                return Err(stopped);
+            }
             if op == "shortcut_run" {
                 shortcut_preflight(home, &args)?;
             }
@@ -723,7 +731,13 @@ fn handle_lease_request(
     // Fail-closed "No kill-switch, no lease" gate before raising any lease request. After an owner Stop the helper is
     // not started for a request: the owner's Yes on the card arms it.
     if !latch::covers(home, session_id, &bundle_id) {
-        lease::ensure_kill_switch_armed(home)?;
+        lease::ensure_kill_switch_armed(
+            home,
+            &gate::Authority::Asks {
+                session_id: session_id.to_string(),
+                bundle_id: bundle_id.clone(),
+            },
+        )?;
     }
     let target = first_use::lease_target(home, caller, session_id, &bundle_id)?;
     let verified_bundle = target.bundle_id.clone();
@@ -767,9 +781,11 @@ fn handle_lease_revoke(
             ]
         })
         .collect();
-    if !stops.is_empty() {
-        latch::set(home, &stops);
-    }
+    // The leases are gone either way. A stop that is not on disk is told as such, after everything else ended.
+    let saved = match stops.is_empty() {
+        true => Ok(()),
+        false => latch::set(home, &stops),
+    };
     if lease_id.is_none() {
         step::revoke_all(home);
         steer::stop_all(home);
@@ -804,7 +820,7 @@ fn handle_lease_revoke(
         }
     }
     lease::disarm_if_idle(home);
-    Ok(HandsReply::Ack)
+    saved.map(|()| HandsReply::Ack)
 }
 
 /// The session is done with an app: its own lease ends, with its open cards there. No stop, and no other app changes.
@@ -1129,9 +1145,6 @@ fn handle_witness_pick(
     let broker = broker::for_home(home);
     let ticket = broker.app_ticket(&verified_bundle);
     signin::refuse_picture(home, &verified_bundle)?;
-    if !broker.status().available {
-        stage::ensure_helper_running(home);
-    }
     let mut payload = json!({
         "expected_bundle_id": verified_bundle,
         "expected_team_id": verified_team,
@@ -1146,7 +1159,9 @@ fn handle_witness_pick(
         "witness_pick",
         &ticket,
         payload,
-        signin::picture_protocol(home, HANDS_PROTOCOL_VERSION),
+        &gate::Authority::AppView {
+            bundle_id: verified_bundle.clone(),
+        },
         broker::BRIDGE_WAIT,
     )?;
     store_picked_witness(home, &ticket, &data)
@@ -1338,7 +1353,7 @@ fn handle_kill_switch(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(if from_helper { "hotkey" } else { "pane_stop" });
-    let (leases_ended, jobs_aborted, cards_retired) = stop_all(home, from_helper, why, outbox);
+    let (leases_ended, jobs_aborted, cards_retired) = stop_all(home, from_helper, why, outbox)?;
     Ok(HandsReply::KillSwitch {
         leases_ended,
         jobs_aborted,
@@ -1347,19 +1362,19 @@ fn handle_kill_switch(
 }
 
 /// Ends every lease, approval, job and card, and sets the durable latch. Returns the counts of ended leases, aborted
-/// jobs and retired cards.
+/// jobs and retired cards. `Err`: all of that happened, and the stop is not on disk.
 fn stop_all(
     home: &Path,
     from_helper: bool,
     why: &str,
     outbox: &impl OutboxBridge,
-) -> (u32, u32, u32) {
-    // Revoke leases and disarm kill-switch, then preempt helper jobs + SIGTERM FIRST before
-    // acquiring the Sessions registry lock.
+) -> Result<(u32, u32, u32), String> {
+    // The stop counts first, in memory: from here on the gate lets nothing through that was made before it. Then the
+    // leases end, and helper jobs are preempted + SIGTERM, all before the Sessions registry lock.
+    let saved = latch::set(home, &[latch::LatchScope::All]);
     let leases = lease::for_home(home);
     leases.disarm_kill_switch();
     let leases_ended = leases.revoke(None).len() as u32;
-    latch::set(home, &[latch::LatchScope::All]);
     let (in_flight_aborted, queued_dropped) = broker::for_home(home).kill_switch_abort(from_helper);
     step::revoke_all(home);
     steer::stop_all(home);
@@ -1385,13 +1400,14 @@ fn stop_all(
         ring_png_id: None,
         ring: None,
     });
-    (leases_ended, jobs_aborted, cards_retired)
+    saved.map(|()| (leases_ended, jobs_aborted, cards_retired))
 }
 
 /// A helper that stopped and exited without reaching the core left a marker: the stop it stands for happens now.
 pub fn absorb_helper_stop(home: &Path, outbox: &impl OutboxBridge) {
-    if latch::take_marker(home) {
-        stop_all(home, true, "helper_stop", outbox);
+    if latch::take_marker(home).is_some() {
+        // Not saved: the marker stays and says the same, and the gate lets nothing through meanwhile.
+        let _ = stop_all(home, true, "helper_stop", outbox);
     }
 }
 

@@ -94,7 +94,6 @@ pub(crate) fn list_for_card(
             caller_key: "owner".into(),
         },
     );
-    latch::refuse_all_stopped(home)?;
     let card = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?

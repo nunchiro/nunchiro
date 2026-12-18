@@ -5,7 +5,7 @@ use super::super::hands::tests::{
     send_facts, snapped, valid_1px_png_sha, verified_helper_caller,
 };
 use super::*;
-use crate::hands::{self, broker, lease, live, signin, steer, taint, witness};
+use crate::hands::{self, broker, lease, live, steer, taint, witness};
 use crate::queue::OwnerAsk;
 use nunchiro_vocab::OriginState;
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
@@ -175,7 +175,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new(tag: &str) -> Self {
-        Self::speaking(tag, signin::SIGN_IN_PROTOCOL)
+        Self::speaking(tag, crate::hands::gate::HANDS_ACT_PROTOCOL)
     }
 
     pub(super) fn speaking(tag: &str, version: u32) -> Self {
@@ -216,7 +216,7 @@ impl Fixture {
         self.helper = Some(Helper::start(
             &self.home.0,
             &self.screen,
-            signin::SIGN_IN_PROTOCOL,
+            crate::hands::gate::HANDS_ACT_PROTOCOL,
         ));
     }
 

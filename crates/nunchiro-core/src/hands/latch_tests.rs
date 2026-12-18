@@ -29,7 +29,8 @@ fn a_stop_is_on_disk_and_scopes_cover_only_their_own() {
             LatchScope::Session("s1".into()),
             LatchScope::App("com.apple.TextEdit".into()),
         ],
-    );
+    )
+    .unwrap();
     // Nothing is cached: what a restarted core reads is what these calls read.
     assert!(covers(&h.0, "s1", "com.apple.Preview"));
     assert!(covers(&h.0, "s2", "COM.apple.textedit"));
@@ -37,7 +38,7 @@ fn a_stop_is_on_disk_and_scopes_cover_only_their_own() {
     assert!(!all_stopped(&h.0));
     forget_session(&h.0, "s1");
     assert!(!covers(&h.0, "s1", "com.apple.Preview"));
-    set(&h.0, &[LatchScope::All]);
+    set(&h.0, &[LatchScope::All]).unwrap();
     assert!(all_stopped(&h.0) && covers(&h.0, "s9", "any"));
     resume(&h.0).unwrap();
     assert!(!covers(&h.0, "s1", "com.apple.TextEdit"));
@@ -74,7 +75,7 @@ fn an_unreadable_latch_is_stopped_until_resume() {
     assert!(all_stopped(&h.0));
     // A stop added to an unreadable file keeps "everything", and a resume repairs the file.
     private(b"{");
-    set(&h.0, &[LatchScope::Session("s1".into())]);
+    set(&h.0, &[LatchScope::Session("s1".into())]).unwrap();
     assert!(all_stopped(&h.0));
     private(b"{");
     resume(&h.0).unwrap();
@@ -84,13 +85,13 @@ fn an_unreadable_latch_is_stopped_until_resume() {
 #[test]
 fn a_helper_marker_is_a_stop_before_and_after_it_is_taken() {
     let h = Home::new("marker");
-    assert!(!take_marker(&h.0));
+    assert_eq!(take_marker(&h.0), None);
     std::fs::write(h.0.join(MARKER_FILE), b"hotkey\n").unwrap();
     assert!(all_stopped(&h.0), "a waiting marker already counts");
-    assert!(take_marker(&h.0));
+    assert_eq!(take_marker(&h.0), Some(Ok(())));
     assert!(!h.0.join(MARKER_FILE).exists());
     assert!(all_stopped(&h.0), "the latch file holds it now");
-    assert!(!take_marker(&h.0));
+    assert_eq!(take_marker(&h.0), None);
     resume(&h.0).unwrap();
     assert!(!all_stopped(&h.0));
     // A resume also answers a marker nobody took yet.
@@ -103,7 +104,8 @@ fn a_helper_marker_is_a_stop_before_and_after_it_is_taken() {
 fn a_stop_that_cannot_be_saved_still_holds_and_resume_fails_closed() {
     let h = Home::new("readonly");
     std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o500)).unwrap();
-    set(&h.0, &[LatchScope::All]);
+    let told = set(&h.0, &[LatchScope::All]).unwrap_err();
+    assert!(told.contains("hands_stopped: not saved"), "{told}");
     assert!(all_stopped(&h.0));
     assert!(resume(&h.0).is_err());
     assert!(all_stopped(&h.0));
@@ -118,7 +120,7 @@ fn many_single_stops_become_everything() {
     let many: Vec<_> = (0..=SCOPES_MAX)
         .map(|n| LatchScope::Session(format!("s{n}")))
         .collect();
-    set(&h.0, &many);
+    set(&h.0, &many).unwrap();
     assert_eq!(scopes(&h.0), vec![LatchScope::All]);
 }
 
@@ -133,10 +135,40 @@ fn a_closed_chats_stop_goes_from_memory_too() {
             LatchScope::Session("s1".into()),
             LatchScope::Session("s2".into()),
         ],
-    );
+    )
+    .unwrap_err();
     std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(covers(&h.0, "s1", "any") && covers(&h.0, "s2", "any"));
     forget_session(&h.0, "s1");
     assert!(!covers(&h.0, "s1", "any"));
     assert!(covers(&h.0, "s2", "any"), "another chat's stop stays");
+}
+
+/// A stop of one chat that is not on disk shuts all of Hands, not only that chat: it would not outlive this core. A
+/// save that works later, or the owner's resume, opens the rest again.
+#[test]
+fn a_stop_that_is_not_saved_shuts_everything_until_it_is_saved() {
+    let h = Home::new("shut");
+    assert!(matches!(standing(&h.0), Standing::Stops(s) if s.is_empty()));
+    std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+    set(&h.0, &[LatchScope::Session("s1".into())]).unwrap_err();
+    let Standing::Shut(why) = standing(&h.0) else {
+        panic!("an unsaved stop must shut everything");
+    };
+    assert!(why.contains("hands_stopped: not saved"), "{why}");
+    assert!(!all_stopped(&h.0), "it is not a stop of everything");
+
+    // The disk works again: the next look after the wait saves it, and only the chat stays stopped.
+    std::fs::set_permissions(&h.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::thread::sleep(RETRY + std::time::Duration::from_millis(50));
+    assert!(
+        matches!(standing(&h.0), Standing::Stops(s) if s == [LatchScope::Session("s1".into())])
+    );
+    assert_eq!(read(&h.0), Some(vec![LatchScope::Session("s1".into())]));
+
+    // A marker of the helper that waits shuts everything too.
+    std::fs::write(h.0.join(MARKER_FILE), b"hotkey\n").unwrap();
+    assert!(matches!(standing(&h.0), Standing::Shut(_)));
+    resume(&h.0).unwrap();
+    assert!(matches!(standing(&h.0), Standing::Stops(s) if s.is_empty()));
 }

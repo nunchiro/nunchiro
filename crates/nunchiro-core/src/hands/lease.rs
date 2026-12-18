@@ -9,6 +9,7 @@
 //! One app belongs to one session at a time. Every acting verb runs under an `OpHold`: one op set aside first, then
 //! started, then settled. An owner card keeps its hold while it waits, so its Yes still runs once after the lease ran
 //! out, and a revoke of that lease still kills it.
+use super::gate::Authority;
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +47,16 @@ pub struct LeaseView {
     pub read_text: bool,
 }
 
+impl LeaseView {
+    /// What a job of this lease's chat goes to the helper under.
+    pub(super) fn under(&self) -> Authority {
+        Authority::Lease {
+            session_id: self.session_id.clone(),
+            lease_id: self.lease_id.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct LeaseRecord {
     lease_id: String,
@@ -63,6 +74,17 @@ struct LeaseRecord {
 #[derive(Debug)]
 pub struct OpHold {
     id: u64,
+}
+
+impl OpHold {
+    /// What a job that runs this op goes to the helper under. `owner_yes`: the owner said Yes to exactly this, so the
+    /// op counts also after its lease ran out.
+    pub(super) fn under(&self, owner_yes: bool) -> Authority {
+        Authority::Op {
+            hold: self.id,
+            needs_lease: !owner_yes,
+        }
+    }
 }
 
 /// How a held op ended.
@@ -112,6 +134,8 @@ pub enum StartRefused {
     /// The session that has the app now. For the owner only: an agent never learns another chat's name.
     Busy(String),
     Revoked,
+    /// The lease behind an action nobody said Yes to ran out before the helper took it.
+    Over,
     NotReady,
 }
 
@@ -122,6 +146,9 @@ impl StartRefused {
             Self::Busy(_) => busy(),
             Self::Revoked => HandsRefusalCode::AppDenied
                 .format("the lease behind this action was revoked; nothing ran"),
+            Self::Over => HandsRefusalCode::AppDenied.format(
+                "the lease behind this action ended before it reached the app; nothing ran",
+            ),
             Self::NotReady => HandsRefusalCode::AppDenied.format(
                 "hands kill-switch is not ready; leases and mutating verbs are refused fail-closed",
             ),
@@ -360,15 +387,30 @@ impl LeaseManager {
         team_id: &str,
         now_ms: u64,
     ) -> bool {
+        self.live_lease(session_id, bundle_id, team_id, now_ms)
+            .is_some()
+    }
+
+    /// The session's live lease for the app, whether or not the kill-switch is armed.
+    pub(super) fn live_lease(
+        &self,
+        session_id: &str,
+        bundle_id: &str,
+        team_id: &str,
+        now_ms: u64,
+    ) -> Option<LeaseView> {
         let now_mono = Instant::now();
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         purge_stale(&mut s, now_mono, now_ms);
-        s.leases.iter().any(|l| {
-            l.is_live(now_mono, now_ms)
-                && l.session_id == session_id
-                && l.bundle_id.eq_ignore_ascii_case(bundle_id)
-                && l.team_id == team_id
-        })
+        s.leases
+            .iter()
+            .find(|l| {
+                l.is_live(now_mono, now_ms)
+                    && l.session_id == session_id
+                    && l.bundle_id.eq_ignore_ascii_case(bundle_id)
+                    && l.team_id == team_id
+            })
+            .map(LeaseRecord::view)
     }
 
     /// Returns `true` if any active non-expired lease, or an op held for an open card, targets `bundle_id`.
@@ -604,6 +646,37 @@ impl LeaseManager {
         Ok(())
     }
 
+    /// Whether the lease a job was made under is still there: not revoked, not run out, not replaced by a newer one.
+    pub(super) fn lease_stands(&self, session_id: &str, lease_id: &str, now_ms: u64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, Instant::now(), now_ms);
+        s.leases
+            .iter()
+            .any(|l| l.lease_id == lease_id && l.session_id == session_id)
+    }
+
+    /// Whether a started op may still reach the helper: the kill-switch is armed, the op was not revoked, and, when
+    /// nobody said Yes to exactly it, its lease is still there.
+    pub(super) fn op_stands(
+        &self,
+        hold: u64,
+        needs_lease: bool,
+        now_ms: u64,
+    ) -> Result<(), StartRefused> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.kill_switch_ready {
+            return Err(StartRefused::NotReady);
+        }
+        purge_stale(&mut s, Instant::now(), now_ms);
+        let Some(held) = s.holds.iter().find(|h| h.id == hold && h.running) else {
+            return Err(StartRefused::Revoked);
+        };
+        if needs_lease && !s.leases.iter().any(|l| l.lease_id == held.lease_id) {
+            return Err(StartRefused::Over);
+        }
+        Ok(())
+    }
+
     /// Ends a hold. Only an op that never reached the app goes back to the lease. Returns `true` when that ended the
     /// lease, or when the lease was already gone.
     pub fn settle_op(&self, hold: OpHold, end: OpEnd) -> bool {
@@ -823,13 +896,17 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
 ///   arms nothing: it would not stop an act at the owner's word.
 /// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
 ///   if `arm_epoch` is unchanged when `kill_switch_arm` returns `armed == true`.
-pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
+pub fn ensure_kill_switch_armed(home: &Path, under: &Authority) -> Result<(), String> {
     refresh_kill_switch_inner(home, crate::queue::now_ms(), false);
     let leases = for_home(home);
     let broker = super::broker::for_home(home);
     broker.cancel_pending_disarm();
     if leases.is_kill_switch_ready() {
         return Ok(());
+    }
+    // The same question the broker asks before it starts the helper for a job.
+    if let Some(why) = super::gate::no_start(home, under) {
+        return Err(why);
     }
     super::stage::ensure_helper_running(home);
     if !broker.status().available {
@@ -839,10 +916,10 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
     }
     let epoch_before = leases.arm_epoch();
     let reply = broker
-        .run_with_min_protocol(
+        .run(
             "kill_switch_arm",
             serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY }),
-            super::verbs::HANDS_ACT_PROTOCOL,
+            under,
             KILL_SWITCH_ARM_WAIT,
         )
         .map_err(|e| {

@@ -5,7 +5,6 @@ use super::super::hands_steer;
 use super::hands_signin_tests::{APP, Fixture, SECRET, lock, process};
 use super::*;
 use crate::hands::steer::{self, Steer};
-use crate::hands::vault::VAULT_PROTOCOL;
 use crate::hands::wait::{How, Outcome, Place};
 use crate::hands::{broker, latch, lease, live, taint, witness};
 use crate::queue::OwnerAsk;
@@ -75,7 +74,7 @@ fn web(near: &str, out: &str) -> Value {
 
 impl Vault {
     fn new(tag: &str) -> Self {
-        let f = Fixture::speaking(tag, VAULT_PROTOCOL);
+        let f = Fixture::speaking(tag, crate::hands::gate::HANDS_ACT_PROTOCOL);
         let page = Arc::new(Mutex::new(Page {
             place: json!({}),
             plain: false,
@@ -701,7 +700,7 @@ fn the_helper_shows_a_window_only_for_an_open_card() {
         latch::LatchScope::Session("one".into()),
         latch::LatchScope::App(APP.into()),
     ] {
-        latch::set(&v.f.home.0, std::slice::from_ref(&stop));
+        latch::set(&v.f.home.0, std::slice::from_ref(&stop)).unwrap();
         no("a sheet under a stop", open_sheet(&v, "one", APP), now);
         no(
             "the names under a stop",

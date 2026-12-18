@@ -25,7 +25,8 @@ mod facts;
 mod run;
 
 use super::allowlist::{AllowlistStore, format_policy_refusal};
-use super::{HandsCaller, HandsDoor, OutboxBridge, broker, latch, lease, stage};
+use super::gate::Authority;
+use super::{HandsCaller, HandsDoor, OutboxBridge, broker, lease};
 use facts::{filter_apps_reply, record_verb_outcome};
 use nunchiro_safety::{
     APPLE_PLATFORM_TEAM_ID, AppIdentity, HandsAppPermit, HandsPolicyRefusal, HandsVerbKind,
@@ -33,8 +34,8 @@ use nunchiro_safety::{
 };
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
 pub(super) use run::ensure_kill_switch_for_session_action;
+pub(crate) use run::run_approved;
 use run::{Deadline, dispatch_for_caller, dispatch_targeted_verb, handle_screenshot};
-pub(crate) use run::{HANDS_ACT_PROTOCOL, run_approved};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -159,22 +160,28 @@ fn dispatch_apps_verb(
     deadline: Deadline,
 ) -> Result<HandsReply, String> {
     let mut active = AllowlistStore::with_lock(home, |s| Ok(s.active_safety_entries()))?;
-    if let Some(sid) = caller.session_id.as_deref() {
-        lease::refresh_kill_switch_from_broker(home);
+    // A chat hears of the apps it has a lease for at that moment, and of no other.
+    let leased = |active: &mut Vec<nunchiro_safety::AllowedAppEntry>, sid: &str| {
         let session_leases = lease::for_home(home).list(Some(sid), crate::queue::now_ms());
         active.retain(|entry| {
             session_leases.iter().any(|l| {
                 l.bundle_id.eq_ignore_ascii_case(&entry.bundle_id) && l.team_id == entry.team_id
             })
         });
+    };
+    let mut under = Authority::Owner;
+    if let Some(sid) = caller.session_id.as_deref() {
+        lease::refresh_kill_switch_from_broker(home);
+        leased(&mut active, sid);
         if active.is_empty() {
             return Ok(HandsReply::VerbResult {
                 verb: "apps".to_string(),
                 data: json!({ "apps": [] }),
             });
         }
-    } else {
-        latch::refuse_all_stopped(home)?;
+        under = Authority::AnyLease {
+            session_id: sid.to_string(),
+        };
     }
     let allowlist_json: Vec<Value> = active
         .iter()
@@ -191,8 +198,11 @@ fn dispatch_apps_verb(
         "verb": { "verb": "apps" },
         "allowlist": allowlist_json,
     });
-    stage::ensure_helper_running(home);
-    let raw = broker::for_home(home).run("hands_verb", payload, deadline.left())?;
+    let raw = broker::for_home(home).run("hands_verb", payload, &under, deadline.left())?;
+    // Read again now that the helper answered: a lease that ended meanwhile names its app no more.
+    if let Some(sid) = caller.session_id.as_deref() {
+        leased(&mut active, sid);
+    }
     let mut filtered = filter_apps_reply(raw, &active);
     facts::redact_json_reply(&mut filtered);
     Ok(HandsReply::VerbResult {

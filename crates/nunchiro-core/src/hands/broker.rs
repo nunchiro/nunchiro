@@ -2,6 +2,7 @@
 //!
 //! Mirrors `browser::Broker`: the verified helper long-polls `hands_next` and answers via
 //! `hands_done`. Bridge reads and approved writes wait off the session registry lock.
+use super::gate::{self, Authority};
 use super::lease::OpEnd;
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,8 @@ struct QueuedJob {
     min_protocol: u32,
     /// Of a read of an app or an act in it.
     ticket: Option<AppTicket>,
+    /// Who it is for and what must still stand when the helper takes it.
+    under: Authority,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,10 +251,20 @@ impl AppTicket {
     }
 }
 
-#[derive(Default)]
 pub struct Broker {
+    /// The home whose stops and leases every job is checked against.
+    home: PathBuf,
     state: Mutex<State>,
     wake: Condvar,
+}
+
+/// What the one check says of a job at this moment.
+enum Verdict {
+    Go,
+    /// The helper that asks is too old for it: it waits for a newer one.
+    Wait,
+    /// It never starts, and its caller hears why.
+    End(String),
 }
 
 /// Returns the per-home hands broker (isolated per `NUNCHIRO_HOME`).
@@ -261,7 +274,15 @@ pub fn for_home(home: &Path) -> Arc<Broker> {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    all.entry(home.to_path_buf()).or_default().clone()
+    all.entry(home.to_path_buf())
+        .or_insert_with(|| {
+            Arc::new(Broker {
+                home: home.to_path_buf(),
+                state: Mutex::default(),
+                wake: Condvar::default(),
+            })
+        })
+        .clone()
 }
 
 fn reap_stale(s: &mut State, now: Instant) {
@@ -304,6 +325,54 @@ fn end_queued(
 }
 
 impl Broker {
+    /// The one check of a job against the owner's stops, what it was made under, the sign-in lock of its app, the
+    /// steering of its chat and the helper's protocol. Asked when the job comes in, when a helper takes it, and for a
+    /// read again when its answer is back; nothing else lets a job through.
+    fn verdict(&self, s: &State, queued: &QueuedJob, helper_protocol: u32) -> Verdict {
+        if queued.ticket.as_ref().is_some_and(|t| !t.holds(s)) {
+            return Verdict::End(super::steer::SIGNED_IN.told());
+        }
+        if let Some((caller, epoch)) = steered_by(&queued.job.op, &queued.job.args)
+            && s.steer_floor
+                .get(&caller)
+                .is_some_and(|floor| epoch < *floor)
+        {
+            return Verdict::End(NOT_STARTED.into());
+        }
+        if let Some(why) = gate::refusal(&self.home, &queued.under) {
+            return Verdict::End(why);
+        }
+        if queued.min_protocol > helper_protocol {
+            return Verdict::Wait;
+        }
+        Verdict::Go
+    }
+
+    /// The first waiting job that may go to a helper of `protocol` now. A job that its stop, its lease or its chat's
+    /// steering ended is told as not started; one that needs a newer helper stays.
+    fn hand_over(&self, s: &mut State, protocol: u32) -> Option<HandsJob> {
+        let mut at = 0;
+        while at < s.queue.len() {
+            match self.verdict(s, &s.queue[at], protocol) {
+                Verdict::Go => {
+                    let queued = s.queue.remove(at)?;
+                    s.taken
+                        .insert(queued.job.id, Instant::now() + TAKEN_DEFAULT_TTL);
+                    return Some(queued.job);
+                }
+                Verdict::Wait => at += 1,
+                Verdict::End(why) => {
+                    let ended = s.queue.remove(at)?;
+                    if s.waiting.contains(&ended.job.id) {
+                        s.done.insert(ended.job.id, Done::new(false, Err(why)));
+                    }
+                    self.wake.notify_all();
+                }
+            }
+        }
+        None
+    }
+
     pub fn status(&self) -> HelperStatus {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         reap_stale(&mut s, Instant::now());
@@ -718,13 +787,8 @@ impl Broker {
                     args,
                 });
             }
-            if !control_only
-                && let Some(pos) = s.queue.iter().position(|q| q.min_protocol <= poller_proto)
-            {
-                let queued = s.queue.remove(pos)?;
-                s.taken
-                    .insert(queued.job.id, Instant::now() + TAKEN_DEFAULT_TTL);
-                return Some(queued.job);
+            if !control_only && let Some(job) = self.hand_over(&mut s, poller_proto) {
+                return Some(job);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -800,38 +864,61 @@ impl Broker {
         Ok(None)
     }
 
-    /// Queues a bridge job and waits up to `wait` for the helper's reply.
+    /// Queues a job and waits up to `wait` for the helper's reply. `under` says who it is for and what must still
+    /// stand when the helper takes it; the protocol it needs comes from `gate::class`, never from the caller.
     /// Returns `(started, Result)` so callers (Effect State Machine) can distinguish
     /// `NOT_STARTED` (clean refusal) from `MAY_HAVE_RUN` (`Unknown`, hold resource blocked).
     fn run_detailed(
         &self,
         op: &str,
         args: Value,
-        min_protocol: u32,
         ticket: Option<&AppTicket>,
+        under: &Authority,
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
+        let Some(class) = gate::class(&self.home, op, &args) else {
+            let why = format!("Nunchiro Hands has no job {op:?}");
+            return (false, Err(HandsRefusalCode::UnsupportedOp.format(&why)));
+        };
+        // Before anything starts the helper: a stop starts none.
+        if let Some(why) = gate::no_start(&self.home, under) {
+            return (false, Err(why));
+        }
+        super::stage::ensure_helper_running(&self.home);
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         reap_stale(&mut s, now);
-        // Under the lock of the queue: a job that comes after the app was closed never gets behind its drain.
-        if ticket.is_some_and(|t| !t.holds(&s)) {
-            return (false, Err(super::steer::SIGNED_IN.told()));
-        }
         if !s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
             return (
                 false,
                 Err(HandsRefusalCode::HelperOffline.format("Nunchiro Hands helper is not running")),
             );
         }
-        if min_protocol > 0 && s.helper_protocol_version < min_protocol {
-            return (
-                false,
-                Err(HandsRefusalCode::UnsupportedOp.format(&format!(
-                    "connected Nunchiro Hands helper speaks protocol v{} (< v{min_protocol}) and cannot run witnessed precheck; upgrade Nunchiro Hands",
-                    s.helper_protocol_version
-                ))),
-            );
+        s.next_id += 1;
+        let id = boot_nonce() | s.next_id;
+        let queued = QueuedJob {
+            job: HandsJob {
+                id,
+                op: op.to_string(),
+                args,
+            },
+            min_protocol: class.floor,
+            ticket: ticket.cloned(),
+            under: under.clone(),
+        };
+        // Under the lock of the queue: a job that comes after the app was closed never gets behind its drain.
+        match self.verdict(&s, &queued, s.helper_protocol_version) {
+            Verdict::Go => {}
+            Verdict::End(why) => return (false, Err(why)),
+            Verdict::Wait => {
+                return (
+                    false,
+                    Err(HandsRefusalCode::UnsupportedOp.format(&format!(
+                        "connected Nunchiro Hands helper speaks protocol v{} (< v{}) and cannot run {op}; upgrade Nunchiro Hands",
+                        s.helper_protocol_version, class.floor
+                    ))),
+                );
+            }
         }
         if s.queue.len() + s.taken.len() >= QUEUE_MAX {
             return (
@@ -843,31 +930,25 @@ impl Broker {
             // Atomically cancel any stale pending disarm so it can never preempt this incoming arm.
             s.kill_switch_disarm_pending = false;
         }
-        let steered = steered_by(op, &args);
+        let steered = steered_by(op, &queued.job.args);
         // A check reads only: its lost reply is no lost action.
-        let precheck = args.get("precheck").and_then(Value::as_bool) == Some(true);
-        if let Some((caller, epoch)) = &steered
-            && s.steer_floor.get(caller).is_some_and(|floor| epoch < floor)
-        {
-            return (false, Err(NOT_STARTED.into()));
-        }
-        s.next_id += 1;
-        let id = boot_nonce() | s.next_id;
+        let precheck = queued.job.args.get("precheck").and_then(Value::as_bool) == Some(true);
         s.waiting.insert(id);
-        s.queue.push_back(QueuedJob {
-            job: HandsJob {
-                id,
-                op: op.to_string(),
-                args,
-            },
-            min_protocol,
-            ticket: ticket.cloned(),
-        });
+        // A copy stays here: the same check is asked again when a read comes back.
+        s.queue.push_back(queued.clone());
         self.wake.notify_all();
         let deadline = now + wait;
         loop {
             if let Some(done) = s.done.remove(&id) {
                 s.waiting.remove(&id);
+                // What a read saw after its lease ended, or under a stop, goes to nobody.
+                if done.started
+                    && class.reads
+                    && done.result.is_ok()
+                    && let Verdict::End(why) = self.verdict(&s, &queued, u32::MAX)
+                {
+                    return (true, Err(why));
+                }
                 return (done.started, done.result);
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -901,16 +982,16 @@ impl Broker {
         }
     }
 
-    /// `run_with_min_protocol` for one `hands_verb`, with whether the helper ever took it: an acting verb that never
-    /// started costs its lease nothing.
+    /// `run` for one `hands_verb`, with whether the helper ever took it: an acting verb that never started costs its
+    /// lease nothing.
     pub fn run_verb(
         &self,
         ticket: &AppTicket,
         args: Value,
-        min_protocol: u32,
+        under: &Authority,
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
-        self.run_detailed("hands_verb", args, min_protocol, Some(ticket), wait)
+        self.run_detailed("hands_verb", args, Some(ticket), under, wait)
     }
 
     /// Runs a job that takes a picture of an app. An answer that comes after the app was closed is dropped.
@@ -919,32 +1000,28 @@ impl Broker {
         op: &str,
         ticket: &AppTicket,
         args: Value,
-        min_protocol: u32,
+        under: &Authority,
         wait: Duration,
     ) -> Result<Value, String> {
-        let (_, res) = self.run_detailed(op, args, min_protocol, Some(ticket), wait);
-        match self.is_open(ticket) {
-            true => res,
-            false => Err(super::steer::SIGNED_IN.told()),
-        }
+        self.run_detailed(op, args, Some(ticket), under, wait).1
     }
 
     /// `run_verb` for the one job that puts a secret into a field.
-    pub fn run_fill(&self, args: Value, wait: Duration) -> (bool, Result<Value, String>) {
-        use super::{fill::FILL_OP, vault::VAULT_PROTOCOL};
-        self.run_detailed(FILL_OP, args, VAULT_PROTOCOL, None, wait)
+    pub fn run_fill(
+        &self,
+        args: Value,
+        under: &Authority,
+        wait: Duration,
+    ) -> (bool, Result<Value, String>) {
+        self.run_detailed(super::fill::FILL_OP, args, None, under, wait)
     }
 
-    pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
-        self.run_with_min_protocol(op, args, 0, wait)
-    }
-
-    /// Runs a non-outbox helper job only when the attached helper speaks at least `min_protocol`.
-    pub fn run_with_min_protocol(
+    /// Runs one job that is no approved Calendar, Reminders or Shortcuts write.
+    pub fn run(
         &self,
         op: &str,
         args: Value,
-        min_protocol: u32,
+        under: &Authority,
         wait: Duration,
     ) -> Result<Value, String> {
         if crate::outbox::is_helper_op(op) {
@@ -952,7 +1029,7 @@ impl Broker {
                 "Layer 1 write op {op:?} requires an owner-approved OutwardPermit via run_outbox_with_permit"
             )));
         }
-        self.run_detailed(op, args, min_protocol, None, wait).1
+        self.run_detailed(op, args, None, under, wait).1
     }
 
     /// Consumes a target-bound, owner-approved `OutwardPermit` at the `OutboxEmit` sink,
@@ -961,6 +1038,7 @@ impl Broker {
         &self,
         permit: nunchiro_safety::OutwardPermit,
         args: Value,
+        under: &Authority,
         wait: Duration,
     ) -> (bool, Result<Value, String>) {
         if permit.approval() != nunchiro_safety::OutwardApproval::OwnerApproved {
@@ -986,6 +1064,6 @@ impl Broker {
                     .format("outbox emit payload does not match permit fingerprint")),
             );
         }
-        self.run_detailed(&target.target_id, args, 0, None, wait)
+        self.run_detailed(&target.target_id, args, None, under, wait)
     }
 }

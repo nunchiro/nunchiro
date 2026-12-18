@@ -8,6 +8,11 @@
 //!
 //! The helper leaves `<home>/hands-stop.marker` right before it exits on the hotkey or its menu bar Stop, for the case
 //! where the core never hears it. `take_marker` turns that file into the latch.
+//!
+//! A stop is in force in memory before it is written, so no job passes between the two. A stop that could not be
+//! written is told as not saved and shuts all of Hands (`Standing::Shut`) until a save works or the owner resumes: it
+//! would not outlive this core, so nothing may go on as if it were safe. `gate::refusal` is the one reader of
+//! `standing` for a job.
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -55,12 +60,28 @@ struct Disk {
     scopes: Vec<LatchScope>,
 }
 
-/// Stops that did not reach the disk (full, read-only), per home: they hold until this core ends.
-fn unsaved() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Vec<LatchScope>>> {
-    static ALL: OnceLock<Mutex<HashMap<PathBuf, Vec<LatchScope>>>> = OnceLock::new();
+/// What this core holds of a home's stops in memory.
+#[derive(Default)]
+struct Held {
+    /// Stops that are in force and not known to be on disk: one that is being saved, or one whose save failed.
+    pending: Vec<LatchScope>,
+    /// Why the last save failed. While it is set, nothing of Hands runs.
+    unsaved: Option<String>,
+    /// When a save of `pending` was last tried from a look at the stops.
+    tried: Option<std::time::Instant>,
+}
+
+fn held() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Held>> {
+    static ALL: OnceLock<Mutex<HashMap<PathBuf, Held>>> = OnceLock::new();
     ALL.get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
+}
+
+/// One writer of the file at a time. Taken before `held`, never under it.
+fn writer() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn key(home: &Path) -> PathBuf {
@@ -102,26 +123,50 @@ pub(crate) fn marker_waits(home: &Path) -> bool {
 
 /// The scopes in force now. An unreadable file or a waiting helper marker is `All`.
 pub fn scopes(home: &Path) -> Vec<LatchScope> {
-    let held = unsaved();
     if marker_waits(home) {
         return vec![LatchScope::All];
     }
     let mut now = read(home).unwrap_or_else(|| vec![LatchScope::All]);
-    now.extend(held.get(&key(home)).cloned().unwrap_or_default());
+    if let Some(held) = held().get(&key(home)) {
+        now.extend(held.pending.iter().cloned());
+    }
     now
+}
+
+/// What the stops say to a job that is about to reach the helper.
+pub(crate) enum Standing {
+    /// Nothing of Hands runs, whoever asks: a stop is not on disk, or the helper's marker waits to be taken in.
+    Shut(String),
+    /// The stops in force. A lease the owner gave after them still works.
+    Stops(Vec<LatchScope>),
+}
+
+/// How often a look at the stops tries to save one that is not on disk.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
+pub(crate) fn standing(home: &Path) -> Standing {
+    if marker_waits(home) {
+        return Standing::Shut(stopped());
+    }
+    let due = held().get_mut(&key(home)).is_some_and(|h| {
+        let due = h.unsaved.is_some() && h.tried.is_none_or(|at| at.elapsed() >= RETRY);
+        if due {
+            h.tried = Some(std::time::Instant::now());
+        }
+        due
+    });
+    if due {
+        let _ = save(home);
+    }
+    if let Some(e) = held().get(&key(home)).and_then(|h| h.unsaved.clone()) {
+        return Standing::Shut(not_saved(&e));
+    }
+    Standing::Stops(scopes(home))
 }
 
 /// The owner stopped everything and has not resumed.
 pub fn all_stopped(home: &Path) -> bool {
     scopes(home).contains(&LatchScope::All)
-}
-
-/// Refuses what would start the helper while everything is stopped. Asked before any launch.
-pub(crate) fn refuse_all_stopped(home: &Path) -> Result<(), String> {
-    if all_stopped(home) {
-        return Err(stopped());
-    }
-    Ok(())
 }
 
 pub(crate) fn stopped() -> String {
@@ -130,16 +175,42 @@ pub(crate) fn stopped() -> String {
     )
 }
 
+/// What the owner and a chat hear while a stop is in force that could not be written to disk.
+pub(crate) fn not_saved(e: &str) -> String {
+    HandsRefusalCode::AppDenied.format(&format!(
+        "hands_stopped: not saved: the stop holds only until this core ends ({e}), so nothing of Nunchiro Hands runs until it is saved or you press Resume Hands in the window on this Mac"
+    ))
+}
+
 /// A Stop covers this chat or this app: nothing may start the helper for it before the owner's Yes on a card.
 pub fn covers(home: &Path, session_id: &str, bundle_id: &str) -> bool {
     scopes(home).iter().any(|s| s.covers(session_id, bundle_id))
 }
 
-/// Adds stops and saves them. A save that fails keeps them in memory, so the Stop holds either way.
-pub fn set(home: &Path, add: &[LatchScope]) {
-    let mut held = unsaved();
+/// Adds stops. They are in force from the first line, in memory, and then saved. `Err`: they are in force and not on
+/// disk, so they would not outlive this core; until a save works or the owner resumes, nothing of Hands runs.
+pub fn set(home: &Path, add: &[LatchScope]) -> Result<(), String> {
+    {
+        let mut all = held();
+        let pending = &mut all.entry(key(home)).or_default().pending;
+        for scope in add {
+            if !pending.contains(scope) {
+                pending.push(scope.clone());
+            }
+        }
+    }
+    save(home)
+}
+
+/// Writes the stops on disk with everything that still waits in memory. What reached the disk leaves memory.
+fn save(home: &Path) -> Result<(), String> {
+    let _one = writer();
+    let waiting = held()
+        .get(&key(home))
+        .map(|h| h.pending.clone())
+        .unwrap_or_default();
     let mut next = read(home).unwrap_or_else(|| vec![LatchScope::All]);
-    for scope in add {
+    for scope in &waiting {
         if !next.contains(scope) {
             next.push(scope.clone());
         }
@@ -147,19 +218,29 @@ pub fn set(home: &Path, add: &[LatchScope]) {
     if next.contains(&LatchScope::All) || next.len() > SCOPES_MAX {
         next = vec![LatchScope::All];
     }
-    if let Err(e) = write(home, &next) {
-        eprintln!("hands stop: not saved, held in memory until this core ends: {e}");
-        held.entry(key(home)).or_default().extend_from_slice(add);
+    let saved = write(home, &next);
+    let mut all = held();
+    let held = all.entry(key(home)).or_default();
+    match &saved {
+        Ok(()) => {
+            held.pending.retain(|p| !waiting.contains(p));
+            held.unsaved = None;
+        }
+        Err(e) => {
+            eprintln!("hands stop: not saved, held in memory until this core ends: {e}");
+            held.unsaved = Some(e.clone());
+        }
     }
+    saved.map_err(|e| not_saved(&e))
 }
 
 /// The owner's "Resume Hands": clears every stop. On an error the Stop stays.
 pub fn resume(home: &Path) -> Result<(), String> {
-    let mut held = unsaved();
+    let _one = writer();
     let failed = |e: String| format!("Hands stays stopped: {e}");
     write(home, &[]).map_err(failed)?;
     remove_marker(home).map_err(failed)?;
-    held.remove(&key(home));
+    held().remove(&key(home));
     Ok(())
 }
 
@@ -171,19 +252,20 @@ fn remove_marker(home: &Path) -> Result<(), String> {
     }
 }
 
-/// Turns a waiting helper marker into the latch. `true` when there was one: the caller then ends every lease too.
-/// The marker goes only once the latch is on disk, so a crash between the two loses nothing.
-pub fn take_marker(home: &Path) -> bool {
+/// Turns a waiting helper marker into the latch. `Some` when there was one: the caller then ends every lease too.
+/// The marker goes only once the latch is on disk, so a crash between the two loses nothing. `Some(Err)`: the stop is
+/// in force and not saved, and the marker stays.
+pub fn take_marker(home: &Path) -> Option<Result<(), String>> {
     if !marker_waits(home) {
-        return false;
+        return None;
     }
-    set(home, &[LatchScope::All]);
-    if read(home).is_some_and(|s| s.contains(&LatchScope::All))
+    let saved = set(home, &[LatchScope::All]);
+    if saved.is_ok()
         && let Err(e) = remove_marker(home)
     {
         eprintln!("hands stop: the helper's marker stays: {e}");
     }
-    true
+    Some(saved)
 }
 
 /// A closed chat's own stop has nothing left to cover.
@@ -209,10 +291,13 @@ pub fn forget_app(home: &Path, bundle_id: &str) {
 
 /// Clears single stops, on disk and in memory. A stop of everything stays.
 fn clear(home: &Path, gone: &[LatchScope]) {
-    let mut held = unsaved();
+    let _one = writer();
     let stays = |s: &LatchScope| !gone.iter().any(|g| g.same(s));
-    if let Some(scopes) = held.get_mut(&key(home)) {
-        scopes.retain(stays);
+    if let Some(held) = held().get_mut(&key(home)) {
+        held.pending.retain(stays);
+        if held.pending.is_empty() {
+            held.unsaved = None;
+        }
     }
     let Some(now) = read(home) else { return };
     if now.iter().all(stays) {

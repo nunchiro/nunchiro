@@ -65,7 +65,7 @@ enum RemindersBridge {
         } else {
             reminder.calendar = store.defaultCalendarForNewReminders()
         }
-        try store.save(reminder, commit: true)
+        try ActGate.shared.write("reminder_add") { try store.save(reminder, commit: true) }
         return ["reminder": serializeReminder(reminder)]
     }
 
@@ -95,7 +95,7 @@ enum RemindersBridge {
         }
         reminder.isCompleted = true
         reminder.completionDate = Date()
-        try store.save(reminder, commit: true)
+        try ActGate.shared.write("reminder_complete") { try store.save(reminder, commit: true) }
         return ["reminder": serializeReminder(reminder)]
     }
 

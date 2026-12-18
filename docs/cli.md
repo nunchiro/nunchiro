@@ -331,7 +331,14 @@ from warning: a due schedule (its run reads "held", not failed, with the reason)
 again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
 core's log. A session's held start waits and goes by itself, but only the start is kept: the seat starts with no first
 prompt (a `task staff --prompt` included), and the session's line names the seat's id to send it one.
-Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). `--machine auto` and non-empty `--needs` reply `not available yet` until automatic placement ships. Same options and reply as `session start`, in any project, from inside a session
+Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). `--machine <m>` starts it on that linked machine and `--machine local` on this Mac, or refuses with the reason; neither
+moves it to another machine. `--machine auto` picks the machine: of This Mac and the linked machines that are online, have a folder for the project,
+meet the needs and have room, it takes the best ranked one, and refuses when none is ready. A project set to run on one machine
+(`projects runs-on`) keeps `auto` on that machine, and a seat that only runs on this Mac stays here. `--needs <x,y>` names up to 16
+capabilities the machine must have, for example `os:macos`, `arch:arm64`, or `label:gpu` for a label set with `machines set --label +gpu`; they are added to the project's own. A machine
+without one of them is never used. `--needs` alone does not turn the automatic choice on: a start that would stay on this Mac is refused
+when this Mac lacks one. Without `--machine`, `NUNCHIRO_MACHINE`
+is used when it is set. `nunchiro place explain` with the same flags shows the choice and starts nothing. Same options and reply as `session start`, in any project, from inside a session
 too. The reply carries a `receipt` (24 hex characters, made up when `--receipt` is not given). A receipt is 1-128
 printable ASCII characters without spaces; any other value (an empty one too) is refused with `start_receipt_invalid`.
 A caller that may retry should pass its own `--receipt`: a first call that times out never shows the made-up one. When called inside a session (`NUNCHIRO_TOKEN` set), the JSON reply also includes `"next"` telling the calling session what to do now: for a local worker with a parent, to end its turn because Nunchiro wakes it automatically (without waiting, sleeping, or polling); for a remote worker, that it does not wake the caller and to check it later with `agent get`. Outside a session `"next"` is absent. A start retried with

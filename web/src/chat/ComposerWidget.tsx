@@ -778,10 +778,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             sessions={sessions} // v2-3b
             onManage={() => openAgents()}
             onReplaced={(old, next) => {
-              // Attached images and context chips go with the draft: they are kept by session id.
-              const attached = images.of(old);
-              for (const c of attached) images.remove(old, c.id);
-              if (attached.length) void images.add(next.id, attached.map((c) => c.blob as File));
+              // Attached images and context chips go with the draft, in the same render: they are kept by session id.
+              images.move(old, next.id);
               putRefs(next.id, takeRefs(old));
               follow(old, next.id, true);
             }}

@@ -42,6 +42,9 @@ declare module '../index' {
     'pk.levelAfter': true;
     'pk.handNote': true;
     'pk.notMoved': true;
+    'pk.modeHandoff': true;
+    'pk.modeKept': true;
+    'pk.levelPickModel': true;
     'pk.manage': true;
     'pk.keyPick': true;
     'pk.keyMove': true;
@@ -97,6 +100,9 @@ export const en = {
   'pk.levelAfter': 'Levels show after the model switches.',
   'pk.handNote': 'Picking {who} here hands this chat over. It starts when you press Enter.',
   'pk.notMoved': 'Not switched: this chat already has a message.',
+  'pk.modeHandoff': "{who} can't start in this chat's permission mode or a stricter one, so the chat is handed over instead.",
+  'pk.modeKept': "{who} can't start in this chat's permission mode or a stricter one, so nothing changed.",
+  'pk.levelPickModel': 'Pick a model to see its levels.',
   'pk.manage': 'Add or manage agents…',
   'pk.keyPick': 'Pick',
   'pk.keyMove': 'Move',

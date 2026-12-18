@@ -7,7 +7,7 @@ import { rawError } from '../errors';
 import type { T } from '../i18n';
 import { askAddProject, startChoice, type QuickKind } from '../NewSession';
 import { efforts, idName, modelText, type Option, type Pick } from '../picker/catalog';
-import { startLevels, startModels } from '../picker/fresh';
+import { MODE_ARGS, startLevels, startModels } from '../picker/fresh';
 import { ModelPopover, shortName, useLevelName, type AgentTab } from '../picker/ModelPopover';
 import { acpRows } from '../picker/Picker';
 import type { AgentPermissions } from '../settings/accounts/sections';
@@ -295,13 +295,6 @@ export function AgentChip(props: AgentProps) {
   );
 }
 
-const MODE_ARGS: Record<Mode, string[]> = {
-  manual: ['--permission-mode', 'manual'],
-  'accept edits': ['--permission-mode', 'acceptEdits'],
-  plan: ['--permission-mode', 'plan'],
-  auto: ['--permission-mode', 'auto'],
-  'bypass permissions': ['--dangerously-skip-permissions'],
-};
 const STORED_MODE: Record<AgentChoice, Mode | undefined> = { own: undefined, ask: 'manual', 'accept-edits': 'accept edits', auto: 'auto', 'full-access': SKIP };
 
 /** Claude's mode for the next start: the pick, else what Settings gives it. Codex and ACP agents get none here: a Codex

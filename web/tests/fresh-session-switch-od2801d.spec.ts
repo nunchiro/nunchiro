@@ -16,9 +16,42 @@ function approved(core: Core) {
   fs.writeFileSync(agentsToml(core), tomlEntry('acme', fakeAcp(core, 'acme', 'acme 0.9.1')));
   ownerOk(core, { op: 'acp_agent_grant', name: 'acme', hash: ownerOk(core, { op: 'acp_agent_status', name: 'acme' }).view.hash });
 }
-type Row = { id: string; kind: string; state: string; model?: string; acp_agent?: string; cwd: string };
+type Row = { id: string; kind: string; state: string; model?: string; acp_agent?: string; cwd: string; permission_mode?: string };
 const running = (core: Core) => (core.cli('snapshot', '--json').sessions as Row[]).filter((s) => s.state === 'running');
-const start = (core: Core, kind: string) => core.cli('session', 'start', '--kind', kind, '--project', core.project('demo')).session as { id: string; agent_session_id: string; cwd: string };
+type Started = { id: string; agent_session_id: string; cwd: string };
+/** A session started the way the window starts one: the owner's start, so it runs in the agent's stored permission. */
+async function start(app: Page, core: Core, kind: string) {
+  const reply = await app.evaluate(
+    ([k, p]) =>
+      new Promise<{ Ok?: { session: Started }; Err?: string }>((ok) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${window.__NUNCHIRO__!.port}/ws`, ['nunchiro.v1', `nunchiro.token.${window.__NUNCHIRO__!.token}`]);
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, request: { op: 'start', session: { kind: k, project: p, model: null, effort: null, resume: null } } }));
+        ws.onmessage = (e) => {
+          const m = JSON.parse(e.data);
+          if (m.id === 1) (ws.close(), ok(m.response));
+        };
+      }),
+    [kind, core.project('demo')] as const,
+  );
+  if (!reply.Ok) throw new Error(`start ${kind}: ${reply.Err}`);
+  await expect(app.locator(`.tab[data-tab="${reply.Ok.session.id}"]`)).toBeVisible();
+  return reply.Ok.session;
+}
+/** A Claude session in `mode`, its footer drawn (`--fixture-footer`) so the core reads the mode as it reads Claude's. */
+const claudeIn = (core: Core, mode: string) =>
+  ownerOk(core, { op: 'start', session: { kind: 'claude', project: core.project('demo'), args: ['--permission-mode', mode, '--fixture-footer'], model: null, effort: null, resume: null } }).session as Started;
+/** The owner's own model ids, written as the window writes them. */
+function seed(app: Page, value: unknown) {
+  return app.evaluate(
+    (v) =>
+      new Promise<void>((ok) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${window.__NUNCHIRO__!.port}/ws`, ['nunchiro.v1', `nunchiro.token.${window.__NUNCHIRO__!.token}`]);
+        ws.onopen = () => ws.send(JSON.stringify({ id: 1, request: { op: 'quit_settings', patch: { features: { 'agents.custom_models': v } } } }));
+        ws.onmessage = (e) => JSON.parse(e.data).id === 1 && (ws.close(), ok());
+      }),
+    value,
+  );
+}
 
 /** Every request the window sends. */
 function watch(app: Page) {
@@ -42,9 +75,9 @@ async function openTab(app: Page, agent: string) {
 
 test('fresh session: another agent tab lists its models, and the pick replaces the session with that agent', async ({ app, core }) => {
   fakeAgents(core);
-  const s = start(core, 'claude');
   const ops = watch(app);
   await openWindow(app);
+  const s = await start(app, core, 'claude');
   await expect.poll(() => core.read(s.id)).toContain('❯');
   await app.locator('#composer').fill('half a thought');
   await app.locator('.composer input[type=file]').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: PNG });
@@ -79,8 +112,11 @@ test('fresh session: an approved ACP agent and back to Claude, each with the pic
   const before = ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['acme'], model: null, effort: null, resume: null } }).session.id as string;
   await expect.poll(() => (ownerOk(core, { op: 'acp_agents' }).acp as { name: string; models?: unknown[] }[]).find((r) => r.name === 'acme')?.models?.length ?? 0).toBeGreaterThan(0);
   core.cli('session', 'close', before);
-  const s = start(core, 'claude');
+  // An ACP agent left to its own permission starts in a mode not known here: set, Claude's start can keep it.
+  ownerOk(core, { op: 'agent_permission_set', agent: 'acp', acp_agent: 'acme', choice: 'ask' });
+  const ops = watch(app);
   await openWindow(app);
+  const s = await start(app, core, 'claude');
   await expect.poll(() => core.read(s.id)).toContain('❯');
 
   await openTab(app, 'acme');
@@ -92,13 +128,15 @@ test('fresh session: an approved ACP agent and back to Claude, each with the pic
   await popover(app).getByRole('menuitemradio', { name: /^Sonnet/ }).click();
   await app.keyboard.press('Escape');
   await expect.poll(() => running(core).map((x) => [x.kind, x.model])).toEqual([['claude', 'sonnet']]);
+  // Claude starts in the Ask the ACP session ran in, not in its own Full access.
+  expect((ops('start').at(-1)!.session as { args: string[] }).args).toEqual(['--permission-mode', 'manual']);
 });
 
 test('fresh Codex session: its own model changes by a new start, as it has no conversation to resume', async ({ app, core }) => {
   fakeAgents(core);
-  const s = start(core, 'codex');
   const ops = watch(app);
   await openWindow(app);
+  const s = await start(app, core, 'codex');
   await expect.poll(() => core.read(s.id)).toContain('READY');
 
   await chip(app).click();
@@ -112,9 +150,9 @@ test('fresh Codex session: its own model changes by a new start, as it has no co
 
 test('fresh session: Enter with a pick waiting switches the agent and sends nothing to the old one', async ({ app, core }) => {
   fakeAgents(core);
-  const s = start(core, 'claude');
   const ops = watch(app);
   await openWindow(app);
+  const s = await start(app, core, 'claude');
   await expect.poll(() => core.read(s.id)).toContain('❯');
   await app.locator('#composer').fill('for codex');
   await openTab(app, 'Codex');
@@ -126,15 +164,16 @@ test('fresh session: Enter with a pick waiting switches the agent and sends noth
   expect([...ops('send'), ...ops('agent_prompt')]).toHaveLength(0);
 });
 
-/** Holds the reply to the window's `start` until `release`, so a test can act while the new agent starts. */
+/** Holds the reply to the window's next `start` after `arm` until `release`, so a test can act while the new agent starts. */
 async function holdStart(app: Page) {
+  let armed = false;
   let id: number | undefined;
   let reply: (() => void) | undefined;
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
-      if (msg?.request?.op === 'start') id = msg.id;
+      if (armed && msg?.request?.op === 'start') id = msg.id;
       server.send(m);
     });
     server.onMessage((m) => {
@@ -142,15 +181,16 @@ async function holdStart(app: Page) {
       else ws.send(m);
     });
   });
-  return { held: () => !!reply, release: () => reply!() };
+  return { arm: () => void (armed = true), held: () => !!reply, release: () => reply!() };
 }
 
 test('fresh session: Enter while the other agent starts sends nothing, and the words move with the draft', async ({ app, core }) => {
   fakeAgents(core);
-  const s = start(core, 'claude');
   const ops = watch(app);
   const gate = await holdStart(app);
   await openWindow(app);
+  const s = await start(app, core, 'claude');
+  gate.arm();
   await expect.poll(() => core.read(s.id)).toContain('❯');
   await app.locator('#composer').fill('for codex');
   await openTab(app, 'Codex');
@@ -168,9 +208,10 @@ test('fresh session: Enter while the other agent starts sends nothing, and the w
 
 test('fresh session: a turn that starts another way while the new agent starts keeps the old session', async ({ app, core }) => {
   fakeAgents(core);
-  const s = start(core, 'claude');
   const gate = await holdStart(app);
   await openWindow(app);
+  const s = await start(app, core, 'claude');
+  gate.arm();
   await expect.poll(() => core.read(s.id)).toContain('❯');
   await openTab(app, 'Codex');
   await rows(app).nth(1).click();
@@ -185,12 +226,130 @@ test('fresh session: a turn that starts another way while the new agent starts k
 
 test('a session with a message keeps the hand-off in the other agent tab', async ({ app, core }) => {
   fakeAgents(core);
-  const s = start(core, 'claude');
-  core.said(s); // no finished-turn count: the transcript alone says a message was sent
   await openWindow(app);
+  const s = await start(app, core, 'claude');
+  core.said(s); // no finished-turn count: the transcript alone says a message was sent
   await expect.poll(() => core.read(s.id)).toContain('❯');
 
   await openTab(app, 'Codex');
   await expect(popover(app).locator('[data-item="handoff-codex"]')).toBeVisible();
   await expect(popover(app)).toContainText('hands this chat over');
+});
+
+// R1 review 1: a pick never starts the new session looser than this one, nor looser than the agent's own setting.
+test('fresh session: a Claude session in Plan stays in Plan on a model of its own', async ({ app, core }) => {
+  fakeAgents(core);
+  const s = claudeIn(core, 'plan');
+  const ops = watch(app);
+  await openWindow(app);
+  await seed(app, { claude: [{ id: 'claude-x-preview', name: 'Mine' }] });
+  await expect.poll(() => running(core)[0]?.permission_mode).toBe('plan');
+
+  await chip(app).click();
+  await popover(app).locator('[data-item="more"]').click();
+  await app.locator('[data-menu="more"]').getByRole('menuitemradio', { name: 'Mine' }).click();
+
+  await expect.poll(() => running(core).map((x) => [x.kind, x.model])).toEqual([['claude', 'claude-x-preview']]);
+  expect(running(core)[0].id).not.toBe(s.id);
+  expect((ops('start')[0].session as { args: string[] }).args).toEqual(['--permission-mode', 'plan']);
+});
+
+test('fresh session: Claude in Manual moves to Codex only when Codex starts in Ask, and hands over otherwise', async ({ app, core }) => {
+  fakeAgents(core);
+  const s = claudeIn(core, 'manual');
+  await openWindow(app);
+  await expect.poll(() => running(core)[0]?.permission_mode).toBe('manual');
+
+  // Codex starts in Full access (no stored choice): looser, so the pick hands the chat over instead.
+  await openTab(app, 'Codex');
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+  expect(running(core).map((x) => x.id)).toEqual([s.id]);
+  await app.getByRole('button', { name: 'Cancel handoff' }).click();
+
+  ownerOk(core, { op: 'agent_permission_set', agent: 'codex', choice: 'ask' });
+  await openTab(app, 'Codex');
+  await expect(popover(app).locator('[data-item="handoff-codex"]')).toHaveCount(0);
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+  await expect.poll(() => running(core).map((x) => [x.kind, x.permission_mode])).toEqual([['codex', 'ask']]);
+});
+
+test('fresh session: Plan, which Codex cannot start in from here, hands over instead', async ({ app, core }) => {
+  fakeAgents(core);
+  ownerOk(core, { op: 'agent_permission_set', agent: 'codex', choice: 'ask' });
+  const s = claudeIn(core, 'plan');
+  const ops = watch(app);
+  await openWindow(app);
+  await expect.poll(() => running(core)[0]?.permission_mode).toBe('plan');
+
+  await openTab(app, 'Codex');
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+  await expect(app.locator('.pk-msg')).toContainText("Codex can't start in this chat's permission mode");
+  expect(running(core).map((x) => x.id)).toEqual([s.id]);
+  expect(ops('start')).toHaveLength(0);
+});
+
+// R1 review 2: a message typed in the terminal while the popover is open leaves no send row; the transcript has it.
+test('fresh session: a message that reaches the transcript while the popover is open keeps the session and hands over', async ({ app, core }) => {
+  fakeAgents(core);
+  await openWindow(app);
+  const s = await start(app, core, 'claude');
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+
+  await openTab(app, 'Codex');
+  await expect(popover(app).locator('[data-item="handoff-codex"]')).toHaveCount(0); // read as empty on opening
+  core.said(s);
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+
+  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+  await expect(app.locator('.pk-msg')).toContainText('Not switched: this chat already has a message.');
+  await expect.poll(() => running(core).map((x) => x.id)).toEqual([s.id]);
+});
+
+// R1 review 3: the attached image is on the new session in the same commit that moves the composer to it.
+test('fresh session: the attached image is there the moment the composer moves to the new session', async ({ app, core }) => {
+  fakeAgents(core);
+  await openWindow(app);
+  const s = await start(app, core, 'claude');
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+  await app.locator('.composer input[type=file]').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer: PNG });
+  await expect(app.locator('.composer .ichip')).toHaveCount(1);
+  const chips = app.evaluate(
+    (old) =>
+      new Promise<number>((ok) => {
+        const moved = () => [...document.querySelectorAll('[data-chip-session]')].some((b) => b.getAttribute('data-chip-session') !== old);
+        new MutationObserver((_, ob) => moved() && (ob.disconnect(), ok(document.querySelectorAll('.composer .ichip').length))).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-chip-session'] });
+      }),
+    s.id,
+  );
+
+  await openTab(app, 'Codex');
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+  expect(await chips).toBe(1);
+  await expect.poll(() => running(core).map((x) => x.kind)).toEqual(['codex']);
+});
+
+// R1 review 4: the level column follows the agent tab being browsed, not the session's own agent.
+test('fresh session: browsing another agent shows no levels or switches of this one until a model is picked', async ({ app, core }) => {
+  fakeAgents(core);
+  await openWindow(app);
+  const s = await start(app, core, 'claude');
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+  await chip(app).click();
+  await expect(popover(app).locator('[data-toggle="ultracode"]')).toHaveCount(1);
+
+  await openTab(app, 'Codex');
+  await expect(popover(app).locator('[data-toggle]')).toHaveCount(0);
+  await expect(popover(app).locator('[data-menu="effort"]')).toHaveCount(0);
+  await expect(popover(app).locator('.pk-eff')).toContainText('Pick a model to see its levels.');
+
+  await rows(app).nth(1).click();
+  await expect(popover(app).locator('[data-menu="effort"]').getByRole('menuitemradio', { name: 'High', exact: true })).toBeVisible();
+  await expect(popover(app).locator('[data-toggle]')).toHaveCount(0);
 });

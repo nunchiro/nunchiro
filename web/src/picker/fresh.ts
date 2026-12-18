@@ -3,8 +3,10 @@
 import type { AcpRow, CoreClient } from '../api';
 import { heldIds } from '../chat/held';
 import { quickStart, type QuickKind } from '../NewSession';
-import { modelChoices, type useCustomModels } from '../settings/agents/newDefaults';
-import type { AgentKind, Session } from '../types';
+import type { Mode } from '../chat/perm-chip';
+import type { AgentPermissions } from '../settings/accounts/sections';
+import { modelChoices, newDefaults, readPermissions, type AgentChoice, type useCustomModels } from '../settings/agents/newDefaults';
+import type { AgentKind, CanonicalMode, Session } from '../types';
 import { CLAUDE_ORDER, efforts, type Option, type Pick } from './catalog';
 
 /** The models a new session of `kind` can start on, "Default" first and Claude's in the composer's order (Opus first). */
@@ -50,22 +52,72 @@ export function maybeFresh(session: Session): boolean {
  *  the box and move with the draft. A check after the start is too late, as a send waits on the socket behind it. */
 export const leaving = new Set<string>();
 
-/** Starts the picked agent and model in `s`'s folder. Returns the new session, for the caller to move the tab to and then
- *  close `s`; 'kept' when a message reached `s` another way while the start ran (typed in its terminal: the new one is
- *  closed again); nothing when the agent may not start (quickStart says why). A refused start throws and leaves `s`. */
-export async function startInstead(core: CoreClient, sessions: Session[], s: Session, pick: { agent: string; model: Pick; effort: Pick }, anyway = false): Promise<Session | 'kept' | undefined> {
+/** Claude's start arguments for each of its footer modes (also the start screen's, chat/LandingChips.tsx). */
+export const MODE_ARGS: Record<Mode, string[]> = {
+  manual: ['--permission-mode', 'manual'],
+  'accept edits': ['--permission-mode', 'acceptEdits'],
+  plan: ['--permission-mode', 'plan'],
+  auto: ['--permission-mode', 'auto'],
+  'bypass permissions': ['--dangerously-skip-permissions'],
+};
+const CLAUDE_MODE: Record<CanonicalMode, Mode> = { manual: 'manual', 'accept-edits': 'accept edits', plan: 'plan', auto: 'auto', 'full-access': 'bypass permissions' };
+/** Strictest first. Plan is ahead of Manual: it changes nothing at all. */
+const STRICT: CanonicalMode[] = ['plan', 'manual', 'accept-edits', 'auto', 'full-access'];
+const looser = (a: CanonicalMode, b: CanonicalMode) => STRICT.indexOf(a) > STRICT.indexOf(b);
+/** The mode a stored choice starts an agent in (core `caps::canonical::from_choice`); `own` is the agent's own, not known here. */
+const CHOICE: Record<AgentChoice, CanonicalMode | null> = { own: null, ask: 'manual', 'accept-edits': 'accept-edits', auto: 'auto', 'full-access': 'full-access' };
+/** A Claude project default from the older New session setting (`newDefaults`). */
+const LEGACY: Record<string, CanonicalMode> = { manual: 'manual', acceptEdits: 'accept-edits', plan: 'plan', auto: 'auto' };
+
+/** How a new `agent` session keeps `s`'s permission mode: Claude's start arguments for it (lowered to Claude's own
+ *  setting when that is stricter), or none for Codex and ACP agents, which start in their stored choice (a Codex start
+ *  takes no arguments here, an ACP start its agent's name only); null when that start could be looser than `s` or than
+ *  the agent's setting, or either is not known. Then the pick hands the chat over instead. */
+export function keepMode(s: Session, agent: string, perms: AgentPermissions | null): { args?: string[] } | null {
+  if (!perms) return null;
+  const now = s.canonical_mode;
+  if (agent === 'claude') {
+    if (!now) return null;
+    const legacy = LEGACY[newDefaults('claude', s.project).args?.[1] ?? ''];
+    let cap = legacy ?? CHOICE[perms.claude];
+    // A locked Full access starts in Auto, as the core does.
+    if (cap === 'full-access' && (perms.allow_full_access === false || perms.claude_bypass_disabled)) cap = 'auto';
+    return { args: MODE_ARGS[CLAUDE_MODE[cap && looser(now, cap) ? cap : now]] };
+  }
+  const acp = agent.startsWith('acp:') ? agent.slice(4) : undefined;
+  const stored = acp ? (perms.acp_agents?.[acp] ?? perms.acp ?? 'own') : perms[agent as 'codex'];
+  if (!stored) return null;
+  // Codex has no Accept edits: the core starts it in Ask.
+  const starts = !acp && stored === 'accept-edits' ? 'manual' : CHOICE[stored];
+  // The same Codex choice starts the same way, known or not (`own`).
+  const same = !acp && s.kind === 'codex' && s.permission_mode === (stored === 'accept-edits' ? 'ask' : stored);
+  return same || now === 'full-access' || (now && starts && !looser(starts, now)) ? {} : null;
+}
+
+/** Starts the picked agent and model in `s`'s folder, in `s`'s permission mode or a stricter one (`keepMode`). Returns
+ *  the new session, for the caller to move the tab to and then close `s`; 'mode' when the agent cannot start that strict
+ *  (nothing starts); 'kept' when a message reached `s` another way while the start ran (typed in its terminal, which
+ *  leaves no send row but is in the transcript: the new one is closed again); nothing when the agent may not start
+ *  (quickStart says why). A refused start throws and leaves `s`. */
+export async function startInstead(core: CoreClient, sessions: Session[], s: Session, pick: { agent: string; model: Pick; effort: Pick }, anyway = false): Promise<Session | 'kept' | 'mode' | undefined> {
   // `s` last: a new session of its own agent takes its account.
   const ordered = [...sessions.filter((x) => x.id !== s.id), s];
   leaving.add(s.id); // before the first await: the Enter that closed the popover reaches the composer next
   try {
-    const next = await quickStart(core, ordered, null, pick.agent as QuickKind, s.project, anyway, false, { model: pick.model, effort: pick.effort, ...(s.cwd !== s.project ? { folder: s.cwd } : {}) });
+    const read = async () => ((await core.request({ op: 'snapshot' })) as { sessions: Session[] }).sessions.find((x) => x.id === s.id);
+    // The mode as it is now, not as the popover drew it: a pick right after a stricter mode keeps that one.
+    const mode = keepMode((await read()) ?? s, pick.agent, await readPermissions<AgentPermissions>(core).catch(() => null));
+    if (!mode) return 'mode';
+    const next = await quickStart(core, ordered, null, pick.agent as QuickKind, s.project, anyway, false, { model: pick.model, effort: pick.effort, ...mode, ...(s.cwd !== s.project ? { folder: s.cwd } : {}) });
     if (!next) return;
-    const now = ((await core.request({ op: 'snapshot' })) as { sessions: Session[] }).sessions.find((x) => x.id === s.id);
-    if (!now || !maybeFresh(now)) {
+    if (s.label && !s.auto_label) await core.label(next.id, s.label);
+    // Checked last, right before the caller closes `s`.
+    const now = await read();
+    const said = !now || !maybeFresh(now) || (await core.handoffPreview(s.id).then((r) => (r as { prompts?: number }).prompts !== 0, () => true));
+    if (said) {
       await core.request({ op: 'close', id: next.id });
       return 'kept';
     }
-    if (s.label && !s.auto_label) await core.label(next.id, s.label);
     return next;
   } finally {
     leaving.delete(s.id); // the caller moves the tab in the same tick

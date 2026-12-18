@@ -8,13 +8,16 @@
 // `opens` says where the answer shows. Unset: in the chat (Claude writes a local command's text into its transcript,
 // and a prompt command is an ordinary turn). 'terminal': the CLI draws a panel or picker, or prints only in its own
 // screen, so the chat shows the terminal; the menu says so before the pick. 'usage' and 'settings': Nunchiro has its
-// own view, which the pick opens instead of sending the command.
+// own view, which the pick opens instead of sending the command. OD28-01g: `chip` names the composer chip that answers the
+// command in Nunchiro (model, effort); where the session has that chip the pick opens it, else `opens` holds.
+import { useEffect, useRef } from 'react';
 import type { Key } from '../i18n';
 import { openSettings, openUsagePopover } from '../settings/agents/open';
 
 export type NativeView = 'usage' | 'settings';
 export type Opens = 'terminal' | NativeView;
-export type SlashCommand = { name: string; hint: Key; opens?: Opens; aliases?: string[]; /** Only on a Claude seat that may load more tools. */ unlocked?: true };
+export type Chip = 'model' | 'effort';
+export type SlashCommand = { name: string; hint: Key; opens?: Opens; chip?: Chip; aliases?: string[]; /** Only on a Claude seat that may load more tools. */ unlocked?: true };
 
 type Row = [name: string, opens?: Opens | null, aliases?: string[]];
 const T = 'terminal';
@@ -186,20 +189,49 @@ const codex = rows('codex', [
   ['subagents', T],
 ]);
 
+// Not `/permissions`: in Claude Code it edits tool rules, not the mode the permission chip changes; Codex's chip is read-only.
+for (const c of [...claude, ...codex]) if (c.name === 'model' || c.name === 'effort') c.chip = c.name;
+
 export const SLASH_COMMANDS: Record<'claude' | 'codex', SlashCommand[]> = { claude, codex };
 
 /** The badge a row carries: where its answer shows when it is not the chat. */
-export const OPENS_KEY: Record<Opens, Key> = { terminal: 'composer.opens.terminal', usage: 'composer.opens.usage', settings: 'composer.opens.settings' };
+export const OPENS_KEY: Record<Opens | Chip, Key> = {
+  terminal: 'composer.opens.terminal',
+  usage: 'composer.opens.usage',
+  settings: 'composer.opens.settings',
+  model: 'composer.opens.model',
+  effort: 'composer.opens.effort',
+};
 
-/** A whole typed `/name` (or `/alias`) whose built-in Nunchiro has its own view for; null for anything else. */
-export function nativeCommand(kind: string, text: string): { name: string; view: NativeView } | null {
+/** A whole typed `/name` (or `/alias`) whose built-in Nunchiro has its own view or chip for; null for anything else. */
+export function nativeCommand(kind: string, text: string): { name: string; view?: NativeView; chip?: Chip } | null {
   const name = /^\/([\w:-]+)\s*$/.exec(text)?.[1];
   const c = name ? SLASH_COMMANDS[kind as 'claude' | 'codex']?.find((c) => c.name === name || c.aliases?.includes(name)) : undefined;
-  return name && c?.opens && c.opens !== 'terminal' ? { name, view: c.opens } : null;
+  const view = c?.opens !== 'terminal' ? c?.opens : undefined;
+  return name && (view || c?.chip) ? { name, view, chip: c?.chip } : null;
 }
 
 /** Opens Nunchiro's own view for a command instead of sending it. */
 export function openNative(view: NativeView): void {
   if (view === 'usage') openUsagePopover();
   else openSettings();
+}
+
+/** OD28-01g: each session's chips that can open now, by `session:chip`. A chip registers its opener (useChipOpener); the
+ *  `/` menu and a typed command read it synchronously, so the send decides from one look. */
+const CHIPS = new Map<string, { current: (() => void) | null }>();
+export const chipOffered = (session: string, chip: Chip) => !!CHIPS.get(`${session}:${chip}`)?.current;
+/** Opens the chip's popover as a click on the chip does. */
+export const openChip = (session: string, chip: Chip): void => CHIPS.get(`${session}:${chip}`)?.current?.();
+/** A chip's side: set the returned `current` to its opener below its early returns, only while a click would open it. */
+export function useChipOpener(session: string | undefined, chip: Chip) {
+  const run = useRef<(() => void) | null>(null);
+  run.current = null;
+  useEffect(() => {
+    if (!session) return;
+    const k = `${session}:${chip}`;
+    CHIPS.set(k, run);
+    return () => void (CHIPS.get(k) === run && CHIPS.delete(k));
+  }, [session, chip]);
+  return run;
 }

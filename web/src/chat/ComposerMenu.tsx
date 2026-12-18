@@ -87,12 +87,12 @@ async function userItems(core: CoreClient, kind: 'claude' | 'codex'): Promise<It
   return reply.rows.map((r) => ({ ...b(r.name, hint[r.source] ?? 'composer.hint.userCommand', r.source === 'skill' ? 'skills' : 'commands'), description: r.description, src: 'user' }));
 }
 
-/** OD28-01f: whether the project (Claude) or the user has its own `/name` command, which then wins over a built-in's
- *  Nunchiro view when the typed command is sent (useComposerSend). */
-export async function ownCommand(core: CoreClient, s: Session, name: string): Promise<boolean> {
-  const own = [...(s.kind === 'claude' ? await projectItems(core, s.id) : []), ...(await userItems(core, s.kind as 'claude' | 'codex'))];
-  return own.some((i) => i.sec === 'commands' && i.label === `/${name}`);
-}
+/** OD28-01f: each session's own command and skill names (project and user), as the menu last read them. */
+const OWN = new Map<string, Set<string>>();
+/** Whether `/name` may be the project's or the user's own command or skill, which then wins over a built-in's Nunchiro
+ *  view when the typed command is sent (useComposerSend). Read synchronously, so the send decides from one look at the
+ *  box; before the first read it says yes, and the command goes to the agent as typed. */
+export const ownCommand = (s: Session, name: string) => OWN.get(s.id)?.has(name) ?? true;
 
 const MAX = 8;
 
@@ -164,18 +164,18 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   const [openApps, setOpenApps] = useState<OpenApp[]>([]);
   const composing = useRef(false);
 
+  // Read when the composer meets a session (for the typed-command check) and again each time the menu opens.
   const opening = open?.kind === 'slash';
   useEffect(() => {
-    if (!opening || kind !== 'claude' || !session) return;
+    if ((kind !== 'claude' && kind !== 'codex') || !session || (!opening && OWN.has(session.id))) return;
     let stale = false;
-    void projectItems(core, session.id).then((items) => !stale && setProject({ id: session.id, items }));
-    return () => void (stale = true);
-  }, [opening, kind, session?.id, core]);
-
-  useEffect(() => {
-    if (!opening || (kind !== 'claude' && kind !== 'codex') || !session) return;
-    let stale = false;
-    void userItems(core, kind).then((items) => !stale && setUser({ id: session.id, items }));
+    const id = session.id;
+    void Promise.all([kind === 'claude' ? projectItems(core, id) : [], userItems(core, kind)]).then(([p, u]) => {
+      OWN.set(id, new Set([...p, ...u].map((i) => i.label.slice(1))));
+      if (stale) return;
+      setProject({ id, items: p });
+      setUser({ id, items: u });
+    });
     return () => void (stale = true);
   }, [opening, kind, session?.id, core]);
 

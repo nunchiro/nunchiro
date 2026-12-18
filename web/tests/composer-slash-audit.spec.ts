@@ -18,14 +18,19 @@ function setup(core: Core, kind: 'claude' | 'codex', quiet = false) {
   return core.cli('session', 'start', '--kind', kind, '--project', p, '--label', kind, ...(quiet ? ['--model', 'never'] : [])).session as { id: string };
 }
 
-/** Every request the window sends, in order. */
-async function spy(app: Page) {
-  const sent: { op: string }[] = [];
+/** Every request the window sends, in order. `lag.ms` delays the reads of the project's and the user's own commands
+ *  (Infinity: never answered). */
+type Req = { op: string; id?: string; text?: string };
+async function spy(app: Page, lag = { ms: 0 }) {
+  const sent: Req[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
-      if (typeof m === 'string' && JSON.parse(m).request) sent.push(JSON.parse(m).request);
-      server.send(m);
+      const req = typeof m === 'string' ? JSON.parse(m).request : undefined;
+      if (req) sent.push(req);
+      const ms = req && (req.op === 'files_list' || req.op === 'user_commands') ? lag.ms : 0;
+      if (!ms) server.send(m);
+      else if (ms < Infinity) setTimeout(() => server.send(m), ms);
     });
     server.onMessage((m) => ws.send(m));
   });
@@ -126,6 +131,18 @@ const put = (dir: string, rel: string, text: string) => {
 };
 const settings = (app: Page) => app.getByRole('dialog', { name: 'Settings' });
 const usage = (app: Page) => app.getByRole('dialog', { name: 'Usage' });
+/** The window has read the project's and the user's own commands: the menu shows the project's `row` (a typed command
+ *  is sent to the agent until then, never taken as Nunchiro's). */
+async function ownRead(app: Page, name = 'ready', hint = 'Project command') {
+  await ta(app).click();
+  await ta(app).fill('');
+  await ta(app).pressSequentially(`/${name}`);
+  await expect(opt(app, new RegExp(`^/${name} ${hint}`))).toBeVisible();
+  await ta(app).fill('');
+}
+/** A quiet session has shown its input box: a first message goes straight in, not held (held.ts). */
+const started = (core: Core) => expect.poll(() => (core.cli('session', 'list') as { sessions: { starting?: boolean }[] }).sessions.every((s) => !s.starting)).toBe(true);
+const sends = (sent: Req[]) => sent.filter(isSend);
 
 test('slash_alias_picks: /cost and /stats open Usage, /settings opens Settings, /new is written into the box', async ({ app, core }) => {
   record(core, 30);
@@ -239,8 +256,10 @@ test('slash_alias_collision_rows: a project command named like a built-in alias 
 test('slash_typed_native_send: a typed /config, /usage or alias sent with Enter opens the view and sends nothing', async ({ app, core }) => {
   record(core, 30);
   setup(core, 'claude');
+  put(core.project('slash-claude'), '.claude/commands/ready.md', '# ready\n');
   const sent = await spy(app);
   await openWindow(app);
+  await ownRead(app);
   const typed = async (text: string) => {
     await ta(app).click();
     await ta(app).fill(text);
@@ -269,10 +288,109 @@ test('slash_typed_native_own_command: a typed /config goes to the agent when the
   const sent = await spy(app);
   await openWindow(app);
   // A send while the agent is still starting is held (held.ts); this one is meant to go straight in.
-  await expect.poll(() => (core.cli('session', 'list') as { sessions: { starting?: boolean }[] }).sessions[0].starting ?? false).toBe(false);
-  await ta(app).click();
+  await started(core);
+  await ownRead(app, 'config');
   await ta(app).fill('/config ');
   await ta(app).press('Enter');
   await expect.poll(() => sent.some(isSend)).toBe(true);
   await expect(settings(app)).toHaveCount(0);
+});
+
+test('slash_typed_native_own_skill: a typed /config goes to the agent when the project has a skill named config', async ({ app, core }) => {
+  setup(core, 'claude', true);
+  put(core.project('slash-claude'), '.claude/skills/config/SKILL.md', '# config\n');
+  const sent = await spy(app);
+  await openWindow(app);
+  await started(core);
+  await ownRead(app, 'config', 'Project skill');
+  await ta(app).fill('/config ');
+  await ta(app).press('Enter');
+  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/config');
+  await expect(settings(app)).toHaveCount(0);
+});
+
+test('slash_typed_double_enter: a second Enter on a typed native or own command sends one message, never an empty one', async ({ app, core }) => {
+  record(core, 30);
+  setup(core, 'claude', true);
+  put(core.project('slash-claude'), '.claude/commands/stats.md', '# stats\n');
+  const lag = { ms: 0 };
+  const sent = await spy(app, lag);
+  await openWindow(app);
+  await started(core);
+  await ownRead(app, 'stats');
+  lag.ms = 600; // a read of the own commands on this Enter would leave the box full for both presses
+  await ta(app).fill('/usage ');
+  await ta(app).press('Enter');
+  await ta(app).press('Enter');
+  await expect(usage(app)).toBeVisible();
+  await expect(ta(app)).toHaveValue('');
+  await app.keyboard.press('Escape');
+  await expect(usage(app)).toHaveCount(0);
+  expect(sends(sent)).toEqual([]);
+  await ta(app).click();
+  await ta(app).fill('/stats ');
+  await ta(app).press('Enter');
+  await ta(app).press('Enter');
+  await expect.poll(() => sends(sent).filter((r) => r.op === 'send_keys').length).toBe(1);
+  await app.waitForTimeout(1500); // a second send would follow the first one's 120 ms Enter gap
+  expect(sends(sent).filter((r) => r.op === 'send_text').map((r) => r.text)).toEqual(['/stats']);
+  expect(sends(sent).filter((r) => r.op === 'send_keys')).toHaveLength(1);
+});
+
+test('slash_typed_then_tab_switch: Enter then a tab switch keeps the other tab draft in its box and sends none of it', async ({ app, core }) => {
+  const a = setup(core, 'claude', true);
+  put(core.project('slash-claude'), '.claude/commands/stats.md', '# stats\n');
+  const pb = core.project('slash-other');
+  execFileSync('git', ['init', '-q'], { cwd: pb });
+  const b = core.cli('session', 'start', '--kind', 'claude', '--project', pb, '--label', 'other', '--model', 'never').session as { id: string };
+  const lag = { ms: 0 };
+  const sent = await spy(app, lag);
+  await openWindow(app);
+  await started(core);
+  const tab = (id: string) => app.locator(`button.row.wt2[data-menu-session="${id}"]`).click();
+  await tab(b.id);
+  await ta(app).click();
+  await ta(app).fill('draft for B');
+  await tab(a.id);
+  await expect(ta(app)).toHaveValue('');
+  await ownRead(app, 'stats');
+  lag.ms = 500; // a read of the own commands on this Enter would end after the switch
+  await ta(app).fill('/stats ');
+  await ta(app).press('Enter');
+  await tab(b.id);
+  await expect(ta(app)).toHaveValue('draft for B');
+  await app.waitForTimeout(2500);
+  await expect(ta(app)).toHaveValue('draft for B');
+  const texts = sends(sent).filter((r) => r.op === 'send_text');
+  expect(texts.map((r) => [r.id, r.text])).toEqual([[a.id, '/stats']]);
+});
+
+test('slash_typed_cache_not_ready: before the own commands are read, a typed /config goes to the agent', async ({ app, core }) => {
+  setup(core, 'claude', true);
+  const lag = { ms: Infinity };
+  const sent = await spy(app, lag);
+  await openWindow(app);
+  await started(core);
+  await ta(app).click();
+  await ta(app).fill('/config ');
+  await ta(app).press('Enter');
+  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/config');
+  await expect(settings(app)).toHaveCount(0);
+});
+
+test('slash_typed_native_while_held: a typed /config opens Settings while a first message waits', async ({ app, core }) => {
+  setup(core, 'claude'); // the fake asks a first question, so the first message is held
+  put(core.project('slash-claude'), '.claude/commands/ready.md', '# ready\n');
+  const sent = await spy(app);
+  await openWindow(app);
+  await ownRead(app);
+  await ta(app).fill('hello');
+  await ta(app).press('Enter');
+  await expect(app.locator('.composer .queued.held')).toContainText('hello');
+  await ta(app).fill('/config ');
+  await ta(app).press('Enter');
+  await expect(settings(app)).toBeVisible();
+  await expect(ta(app)).toHaveValue('');
+  await expect(app.locator('.composer .queued.held')).toContainText('hello');
+  expect(sends(sent)).toEqual([]);
 });

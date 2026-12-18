@@ -49,12 +49,13 @@ test('tooltip-shows-binding: each icon button names its key, nothing when unboun
   await openWindow(app);
   const icons = app.locator('.ib .ai');
   const labels = await icons.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-  const unbound = [labels.indexOf('Decisions'), labels.indexOf('Browser'), labels.indexOf('Schedules'), labels.indexOf('History')];
-  await expect(icons).toHaveCount(13); // the Decisions (DECISIONW), Terminal (AGENTVIEW), Browser (v25 placement), Schedules (ticket 993) and History (ticket 1022) icons joined the right bar
+  const unbound = [labels.indexOf('Decisions'), labels.indexOf('Browser'), labels.indexOf('Schedules'), labels.indexOf('History'), labels.indexOf('Inspector')];
+  await expect(icons).toHaveCount(14); // the Decisions (DECISIONW), Terminal (AGENTVIEW), Browser (v25 placement), Schedules (ticket 993), History (ticket 1022) and Inspector (OD28-01e) icons joined the right bar
   // V1A-65: the binding text moved from `title` into the app tooltip unchanged; it is read from the shown tooltip.
   const tip = app.getByRole('tooltip');
   // DECISIONW: the Decisions icon has no key bound yet (follow-up: a `decisions.show` binding), so it names no key.
-  // v25 placement: the Browser icon has no command binding either; nor has Schedules (ticket 993), nor History (ticket 1022), which follows it.
+  // v25 placement: the Browser icon has no command binding either; nor has Schedules (ticket 993), nor History (ticket 1022), which follows it,
+  // nor the Inspector (OD28-01e; its palette command inspector.open has no default key).
   for (const b of (await icons.all()).filter((_, i) => !unbound.includes(i))) {
     await b.hover();
     await expect(tip).toHaveText(/\((⌘|⇧⌘|◆ )[^)]+\)$/); // needs 166: a ⌘ chord is the first key, ⇧⌘ for Files and Search

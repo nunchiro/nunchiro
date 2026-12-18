@@ -143,7 +143,7 @@ test('layout_a26_reset_default', async ({ app, core }) => {
   expect(await zones(app)).toContain('board');
   await editBar(app).getByRole('button', { name: 'Default', exact: true }).click();
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']); // ticket 1073: History is placed
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']); // ticket 1073: History is placed
   expect(await zones(app)).toEqual(['terminal', 'composer']);
   await toast(app).getByRole('button', { name: 'Undo' }).click();
   expect(await names(app, 'right')).toContain('Files');
@@ -205,16 +205,16 @@ test('layout_a29_keyboard_move', async ({ app }) => {
   expect(await names(app, 'left')).toEqual(['Tree', 'Search', 'Files', 'Settings']);
   await expect(toast(app).getByRole('button', { name: 'Undo' })).toBeVisible();
   await expect(icon(app, 'left', 'Files')).toBeFocused();
-  // Alt+Right: the same slot of the right bar; Terminal was there (v25 placement), so the two swap.
+  // Alt+Right: the same slot of the right bar; Decisions is there (OD28-01e: the Inspector on top), so the two swap.
   await app.keyboard.press('Alt+ArrowRight');
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Files', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
-  expect(await names(app, 'left')).toEqual(['Tree', 'Search', 'Terminal', 'Settings']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Files', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'left')).toEqual(['Tree', 'Search', 'Decisions', 'Settings']);
   await expect(icon(app, 'right', 'Files')).toBeFocused();
   await app.keyboard.press('Alt+ArrowUp');
-  expect(await names(app, 'right')).toEqual(['Board', 'Files', 'Decisions', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Files', 'Board', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
   await expect(icon(app, 'right', 'Files')).toBeFocused(); // the focus follows the icon to its new slot
   await app.keyboard.press('Delete');
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
   await icon(app, 'left', 'Tree').focus();
   await app.keyboard.press('Delete');
   expect(await names(app, 'left')).toContain('Tree');
@@ -222,7 +222,7 @@ test('layout_a29_keyboard_move', async ({ app }) => {
   // Enter on a library card adds it to the first free slot of the left bar.
   await card(app, 'files').focus();
   await app.keyboard.press('Enter');
-  expect(await names(app, 'left')).toEqual(['Tree', 'Search', 'Terminal', 'Files', 'Settings']);
+  expect(await names(app, 'left')).toEqual(['Tree', 'Search', 'Decisions', 'Files', 'Settings']);
 });
 
 test('layout_a30_title_bar_setting', async ({ app }) => {
@@ -339,7 +339,7 @@ test('layout_a34_persistence', async ({ app }) => {
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules', 'Layout']); // ticket 1073: History placed after Artifacts, Schedules after it; ticket 993: Schedules joins the right bar's next free slot (outside Layout edit)
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules', 'Layout']); // ticket 1073: History placed after Artifacts, Schedules after it; ticket 993: Schedules joins the right bar's next free slot (outside Layout edit)
   await expect(app.locator('header.title')).toBeVisible();
   expect(errors).toEqual([]);
 });

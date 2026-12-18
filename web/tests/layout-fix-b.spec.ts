@@ -194,21 +194,22 @@ test('placement_as_picked: a stored arrangement in the old default slots moves o
   await seed(app, oldBars(0, 9));
   await openWindow(app);
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
-  expect(await names(app, 'right')).toEqual(['Schedules', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']); // ticket 993: Schedules joins the right bar's first free slot (here the one the move left at the top); ticket 1022: History the next
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules', 'Layout']); // ticket 1022: History after Artifacts; OD28-01e: the Inspector takes the top slot the move left free; ticket 993: Schedules joins the next free slot
 });
 
 test('placement_as_picked: a user-placed icon stays, and an arrangement already placed is not moved again', async ({ app }) => {
   await seed(app, oldBars(0, 7));
   await openWindow(app);
   // Settings was moved by hand (slot 8, not its old default slot 10): it stays; Layout in its old slot moves to the foot.
-  expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search']);
+  expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Schedules']); // OD28-01e: the Inspector filled the right bar, so Schedules shows on the left
   expect((await names(app, 'right')).slice(-3)).toEqual(['Settings', 'History', 'Layout']); // ticket 1022: History joins the next free slot
 });
 
 test('placement_as_picked: an arrangement saved after the placement keeps Layout at the top', async ({ app }) => {
   await seed(app, { ...oldBars(0, 9, 2), right: ['layout', 'board', 'decisions', 'terminal', 'browser', 'diff', 'artifacts', null, null, 'settings'] });
   await openWindow(app);
-  expect((await names(app, 'right'))[0]).toBe('Layout');
+  // OD28-01e: the Inspector joins on top and the icons under it move down one slot; Layout is not sent to the foot.
+  expect((await names(app, 'right')).slice(0, 2)).toEqual(['Inspector', 'Layout']);
   expect((await names(app, 'right')).at(-1)).toBe('Settings');
 });
 

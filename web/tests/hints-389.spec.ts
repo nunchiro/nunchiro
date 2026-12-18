@@ -50,8 +50,8 @@ test('owner_screen_labels_match_the_table (shots)', async ({ app, core }) => {
   expect(by('Side chat')).toEqual(['e']);
   expect(by(/^Notifications for/)).toEqual(['r']);
   expect(by(/^Transcript view/)).toEqual([]); // ticket 473: an empty session has no view control
-  // The right bar's last one takes a digit, as every letter is taken: 'y' Schedules, '1' Layout.
-  expect(got.filter((g) => g.kind === 'right').map((g) => g.label)).toEqual(['j', 'k', 'l', 'h', 'u', 'i', 'o', 'y', '1']);
+  // The right bar's last two take digits, as every letter is taken (OD28-01e: the Inspector joined on top): '1' Schedules, '2' Layout.
+  expect(got.filter((g) => g.kind === 'right').map((g) => g.label)).toEqual(['j', 'k', 'l', 'h', 'u', 'i', 'o', 'y', '1', '2']);
   expect(by('Session actions')).toEqual(['t']); // the session's actions menu takes the next top letter
   expect(by(/^Permission mode/)).toEqual(['m']);
   expect(by(/^Model:/)).toEqual(['n']);
@@ -61,7 +61,7 @@ test('owner_screen_labels_match_the_table (shots)', async ({ app, core }) => {
   // One-key labels: letters before digits, and none repeats. The right bar's last icon is the target past the letters.
   const one = got.filter((g) => g.label.length === 1).map((g) => g.label);
   expect(new Set(one).size).toBe(one.length);
-  expect(one.filter((l) => !/[a-z]/.test(l))).toEqual(['1']);
+  expect(one.filter((l) => !/[a-z]/.test(l))).toEqual(['1', '2']);
   await app.screenshot({ path: path.join(SHOTS, `owner-screen-${test.info().project.name}.png`) });
   // Shift+O shows the quiet controls, lettered from a; p dims everything but p1 p2.
   await app.keyboard.press('Shift+KeyO');

@@ -426,6 +426,9 @@ export const test = base.extend<{ core: Core; app: Page; _cov: void; firstRun: b
         // Storage blocked: the default view.
       }
     });
+    // OD28-01e: the Inspector opens by itself on a window 1280 px wide or more, and these windows are 1440: the specs
+    // written before it keep the right side empty (the build's test seam, inspector/useAuto.ts); the Inspector specs clear it.
+    await page.addInitScript(() => localStorage.setItem('nunchiro.test.inspector-auto', 'off'));
     await use(page);
   },
 });

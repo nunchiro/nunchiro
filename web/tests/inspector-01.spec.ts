@@ -95,7 +95,7 @@ test('context_layout_migrates_to_inspector', () => {
   const old: Node = { id: 'side', widgets: ['context', 'context@review-03', 'terminal'] } as Node;
   expect((migrateNode(old) as { widgets: string[] }).widgets).toEqual(['inspector', 'inspector@review-03', 'terminal']);
   // A stored icon arrangement keeps the renamed icon's slot, its open sidebar and its width (it was reset whole before).
-  const right = [...DEFAULT_BARS.right];
+  const right = DEFAULT_BARS.right.map((x) => (x === 'inspector' ? null : x)); // a store from before the Inspector had a slot
   right[right.indexOf(null)] = 'context';
   const bars = cleanBars({ ...DEFAULT_BARS, right, active: { left: 'tree', right: 'context' }, widgetW: { context: 320 }, placed: 3 });
   expect(bars?.right).toContain('inspector');

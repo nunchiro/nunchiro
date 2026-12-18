@@ -1559,7 +1559,10 @@ fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
 fn acp_switch_mode_approval_consumes_on_first_report_and_blocks_same_pass_escalation() {
     for (name, sequence) in [
         ("acp-mf1-two-step", "leave-plan:accept-edits,auto"),
-        ("acp-mf1-redundant-plan", "leave-plan:plan,accept-edits,auto"),
+        (
+            "acp-mf1-redundant-plan",
+            "leave-plan:plan,accept-edits,auto",
+        ),
     ] {
         let (registry, home, id, log) = acp_handoff(
             name,
@@ -1611,7 +1614,10 @@ fn acp_switch_mode_approval_consumes_on_first_report_and_blocks_same_pass_escala
         let entry = core.entries.get_mut(&id).unwrap();
         let acp = entry.acp.as_mut().unwrap();
         assert_eq!(acp.reported_mode(), Some("auto"), "{name}");
-        assert!(acp.mode_unmet(), "{name}: auto must violate allowed=accept-edits");
+        assert!(
+            acp.mode_unmet(),
+            "{name}: auto must violate allowed=accept-edits"
+        );
         assert!(!acp.ready(), "{name}: seat must block subsequent prompts");
         assert!(
             acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
@@ -1784,7 +1790,13 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
     {
         let mut core = registry.lock().unwrap();
         core.queue
-            .observe(&codex, "Stop", &serde_json::json!({}), "hook", queue::now_ms())
+            .observe(
+                &codex,
+                "Stop",
+                &serde_json::json!({}),
+                "hook",
+                queue::now_ms(),
+            )
             .unwrap();
         let err = core
             .switch_model(&codex, Some("codex-model-b".into()), Some("high".into()))
@@ -1955,9 +1967,11 @@ fn acp_switch_mode_approval_does_not_survive_turn_end() {
     wait_for("turn ended without mode change", &mut || {
         home.join("agent.log.turn-ended").exists()
     });
-    passes(&registry, "turn end processed while still in Plan", |core| {
-        prompts() == 2 && mode_is(core, "plan")
-    });
+    passes(
+        &registry,
+        "turn end processed while still in Plan",
+        |core| prompts() == 2 && mode_is(core, "plan"),
+    );
     // Now the agent spontaneously reports `auto` after TurnEnd with no new prompt or approval.
     fs::write(home.join("agent.log.send-mode"), "").unwrap();
     wait_for("agent sent post-turn auto", &mut || {
@@ -1976,7 +1990,10 @@ fn acp_switch_mode_approval_does_not_survive_turn_end() {
     let entry = core.entries.get_mut(&id).unwrap();
     let acp = entry.acp.as_mut().unwrap();
     assert_eq!(acp.reported_mode(), Some("auto"));
-    assert!(acp.mode_unmet(), "auto must violate allowed=plan after TurnEnd");
+    assert!(
+        acp.mode_unmet(),
+        "auto must violate allowed=plan after TurnEnd"
+    );
     assert!(!acp.ready(), "seat must block subsequent prompts");
     assert!(
         acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),

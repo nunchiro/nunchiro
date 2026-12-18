@@ -8,7 +8,9 @@ pub(super) fn pick_matches(
     (pick_model, pick_effort): &(Option<String>, Option<String>),
     (actual_model, actual_effort): (Option<&str>, Option<&str>),
 ) -> bool {
-    pick_model.as_deref().is_none_or(|m| actual_model == Some(m))
+    pick_model
+        .as_deref()
+        .is_none_or(|m| actual_model == Some(m))
         && pick_effort
             .as_deref()
             .is_none_or(|e| actual_effort == Some(e))

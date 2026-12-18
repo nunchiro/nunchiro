@@ -732,9 +732,7 @@ pub(super) fn carry_over(sessions: &mut Sessions, old: &str, new: &str, carried:
         for (row_id, pick) in &carried.handoff_picks {
             if !super::handoff::pick_matches(pick, (actual.0.as_deref(), actual.1.as_deref())) {
                 sessions.send_meta.spent.insert(row_id.clone());
-                eprintln!(
-                    "session {new} hand-off {row_id}: stopped because model/effort changed"
-                );
+                eprintln!("session {new} hand-off {row_id}: stopped because model/effort changed");
             }
         }
         entry.meta.send_queue.extend(carried.rows);

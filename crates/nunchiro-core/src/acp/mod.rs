@@ -541,6 +541,8 @@ struct Ask {
     options: Option<Vec<Value>>,
     /// Ticket 1149: the `terminal/create` this asks about (an outward command), run only on the owner's allow.
     terminal: Option<Value>,
+    /// OD28-01i: the agent asks to change its own mode (a tool call of kind `switch_mode`, as to leave a plan).
+    switch_mode: bool,
 }
 /// What the agent reads when the owner did not allow its outward command.
 const NOT_ALLOWED: &str = "The user did not allow this command. Do not retry it.";
@@ -578,14 +580,16 @@ pub(crate) struct Acp {
     want: Option<(Option<String>, Option<String>)>,
     /// True when the active `want`/`setting` came from an owner `switch()` (vs a seat's start-time `want()`).
     owner_switch: bool,
-    /// OD28-01i: what must be in effect before a prompt goes in (`release`): the owner's permission mode, and whether it
-    /// was in effect since it was asked for (`mode_unmet`).
-    required_mode: Option<(crate::api::CanonicalMode, bool)>,
-    /// And the pick of each hand-off whose row waits here.
+    /// OD28-01i: the loosest permission mode the owner allows here (`mode_unmet`): their permission for this agent at
+    /// its start, then each mode they pick. `None`: the agent's own.
+    allowed: Option<crate::api::CanonicalMode>,
+    /// The owner allowed the agent's ask to change its mode; the mode it reports next is theirs (`judge`).
+    switch_allowed: bool,
+    /// What a prompt goes in on (`release`): the pick of each hand-off whose row waits here.
     handoffs: Vec<switch::Handoff>,
     /// The rows of hand-offs whose pick or mode did not apply, for the registry to stop (`take_stopped`).
     stopped: Vec<String>,
-    /// Why the required mode is not in effect, once the chat said so.
+    /// Why no mode the owner allows is in effect, once the chat said so.
     mode_blocked: Option<String>,
     /// Last error from an owner `switch()` (or its 15 s timeout), read once by `next_switch::advance`.
     switch_error: Option<String>,
@@ -710,7 +714,8 @@ impl Acp {
             setting: None,
             want: None,
             owner_switch: false,
-            required_mode: None,
+            allowed: None,
+            switch_allowed: false,
             handoffs: vec![],
             stopped: vec![],
             mode_blocked: None,
@@ -961,6 +966,11 @@ impl Acp {
         let now = crate::queue::now_ms() as i64 / 1000;
         crate::usage::record_turn(&self.home, tm, &mut self.usage_tracker, usage, now);
     }
+    /// The kind an earlier update gave the tool call `call`.
+    fn kind_of(&self, call: &Value) -> Option<&str> {
+        let kinds = &self.tool_kinds;
+        kinds.get(call["toolCallId"].as_str()?).map(String::as_str)
+    }
     #[allow(clippy::too_many_arguments)]
     fn handle_ask(
         &mut self,
@@ -979,10 +989,15 @@ impl Acp {
                 options: (method == "session/request_permission")
                     .then(|| params["options"].as_array().cloned().unwrap_or_default()),
                 terminal: (method == "terminal/create").then_some(params),
+                switch_mode: false,
             };
             let _ = self.refuse(&ask);
             return;
         }
+        // OD28-01i: the agent asks to change its own mode (the tool call's kind, given here or in an earlier update).
+        let call = &params["toolCall"];
+        let kind = call["kind"].as_str().or_else(|| self.kind_of(call));
+        let switch_mode = method == "session/request_permission" && kind == Some("switch_mode");
         // An elicitation is answered like a permission (allow once or reject once), under the same rule
         // for session callers (`grants::check_answer`).
         let terminal = (method == "terminal/create").then(|| params.clone());
@@ -1013,12 +1028,8 @@ impl Acp {
         let reads = match &terminal {
             Some(params) => terminal_reads(params, self.home_lock),
             None if method == "session/request_permission" => {
-                let call = &params["toolCall"];
-                let remembered = call["toolCallId"]
-                    .as_str()
-                    .and_then(|cid| self.tool_kinds.get(cid).map(String::as_str));
                 let cut = is_truncated(&params) || is_truncated(call);
-                call_reads(call, cut, self.home_lock, remembered).0
+                call_reads(call, cut, self.home_lock, self.kind_of(call)).0
             }
             None => None,
         };
@@ -1063,6 +1074,7 @@ impl Acp {
                         rpc,
                         options,
                         terminal,
+                        switch_mode,
                     },
                 );
             }
@@ -1073,6 +1085,7 @@ impl Acp {
                     rpc,
                     options,
                     terminal,
+                    switch_mode,
                 });
             }
         }
@@ -1168,14 +1181,12 @@ impl Acp {
             "config_option_update" if u["truncated"] != true => {
                 self.config(meta, &u["configOptions"], ceiling, allow_full);
                 self.config_reported();
-                self.mode_reported(meta, ceiling, allow_full);
             }
             "usage_update" if u["truncated"] != true => {
                 crate::session_context::observe_acp_usage(&meta.id, u);
             }
             _ => {
                 self.modes.apply_update(u, ceiling, allow_full);
-                self.mode_reported(meta, ceiling, allow_full);
             }
         }
     }
@@ -1228,6 +1239,7 @@ impl Acp {
         self.expire_mode_timeout();
         self.release()?;
         let session = self.session.clone().ok_or("agent is starting")?;
+        self.switch_allowed = false; // an allowed mode change the agent did not make is over with its turn
         self.flush();
         self.push(json!({"kind":"turn","turn_id":null,"state":"started"}));
         self.push(json!({"kind":"message","role":"user","text":text}));
@@ -1284,6 +1296,8 @@ impl Acp {
         };
         let ask = self.asks.remove(&item.id).expect("checked above");
         queue.remove(&item.id)?;
+        // OD28-01i: the owner let the agent change its own mode: the mode it reports next is theirs (`judge`).
+        self.switch_allowed |= ask.switch_mode && matches!(answer, queue::Answer::AllowOnce);
         // Ticket 1149: an outward `terminal/create` runs on the owner's allow only; a deny is an error to the agent.
         match &ask.terminal {
             Some(params) if !meta.read_only && matches!(answer, queue::Answer::AllowOnce) => self

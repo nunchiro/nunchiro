@@ -397,6 +397,17 @@ def on_prompt(message):
         set_option("model", "smart")
         update(session, {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
         end_turn()
+    elif text.startswith("leave-plan:"):
+        # Asks to leave its mode (ACP `switch_mode`); on the owner's allow it goes to the named mode and says so.
+        def answered(m):
+            if m.get("result", {}).get("outcome", {}).get("optionId") == "once":
+                go_to_mode(session, text[11:])
+            end_turn()
+        request("session/request_permission",
+                {"sessionId": session, "options": ALL_OPTIONS,
+                 "toolCall": {"toolCallId": "leave-%d" % (next_id[0] + 1), "title": "Ready to code?",
+                              "kind": "switch_mode"}},
+                answered)
     elif text.startswith("spoof-mode:"):
         update(session, {"sessionUpdate": "current_mode_update", "currentModeId": text[11:]})
         end_turn()
@@ -512,6 +523,13 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "\x1b[31m" + "E" * 50000 + "\nsecond-line"}})
     elif method == "session/set_mode" and "mode-set-hang" in MODES:
         continue
+    elif method == "session/set_mode" and "mode-set-config-contrary" in MODES:
+        # The config options still name the old mode, then a bare Ok.
+        update(message["params"]["sessionId"], {"sessionUpdate": "config_option_update", "configOptions": CONFIG})
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/set_mode" and "mode-set-then-leaves" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        go_to_mode(message["params"]["sessionId"], "auto")
     elif method == "session/set_mode" and "mode-set-silent" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_mode" and "mode-set-contrary" in MODES:
@@ -552,6 +570,9 @@ for line in sys.stdin:
             m == "effort-resets-model" or m.startswith("model-resets-mode:") for m in MODES):
         params = message["params"]
         set_option(params["configId"], params["value"])
+        # An answer that comes when the test lets it: after the core stopped waiting for it.
+        while "set-waits" in MODES and not os.path.exists(LOG + ".answer"):
+            time.sleep(0.01)
         if params["configId"] == "think" and "effort-resets-model" in MODES:
             set_option("model", "fast")
         for mode_id in [m[18:] for m in MODES if m.startswith("model-resets-mode:") and params["configId"] == "model"]:

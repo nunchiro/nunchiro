@@ -97,7 +97,7 @@ fn r2_b1_peer_mode_set_reply_never_widens_ran_mode_above_requested() {
         core.set_mode("user", &id, target).unwrap();
         wait_step(
             &mut core,
-            |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.ready()),
+            |c| (c.entries[&id].acp.as_ref()).is_some_and(|a| !a.mode_in_flight()),
             "widening reply settled",
         );
         let meta = core.entries[&id].meta.clone();
@@ -122,15 +122,11 @@ fn r2_b1_peer_mode_set_reply_never_widens_ran_mode_above_requested() {
         );
     }
 
-    // Verify a permission ask from the peer is NOT auto-answered after the refused widening reply.
-    core.send("user", &id, "later".into(), vec!["enter".into()], false)
-        .unwrap();
-    core.deliver().unwrap();
-    wait_step(
-        &mut core,
-        |c| !c.queue.items_of(&id).is_empty(),
-        "permission card queued (not auto-answered)",
-    );
+    // OD28-01i: the agent says it runs looser than the mode the owner picked, so it takes nothing more (and with
+    // `ran_mode` never Auto, the core answers none of its asks) until a mode the owner picks is in effect.
+    let acp = core.entries[&id].acp.as_ref().unwrap();
+    assert!(!acp.ready());
+    assert!(acp.read_tail(50, true).contains("takes no messages"));
 }
 
 /// Fable B2 + Carbon R2-MUST-3(a): Unify `acp_answers_permissions` and `effective_acp_mode`
@@ -479,7 +475,10 @@ fn r2_sc_sd_forced_rpc_after_dropped_over_ceiling_and_best_effort_revert() {
     wait_step(
         &mut core,
         |c| {
-            c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+            c.entries[&id]
+                .acp
+                .as_ref()
+                .is_some_and(|a| !a.mode_in_flight())
                 && logged_methods(&log, "session/set_mode").len() >= 2
         },
         "B1 refusal + best-effort revert RPC",

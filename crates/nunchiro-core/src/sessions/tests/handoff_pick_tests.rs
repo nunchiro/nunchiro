@@ -644,7 +644,7 @@ fn acp_handoff_startup_mode_refused_blocks_until_a_mode_change_succeeds() {
         (Some("smart"), None),
     );
     passes(&registry, "the mode notice", |core| {
-        chat_of(core, &id).contains("permission mode manual could not be set")
+        chat_of(core, &id).contains("permission mode manual is not in effect")
     });
     assert_text_kept(&registry, &id, &log);
     assert!(received(&log, "session/set_config_option").is_empty());
@@ -908,7 +908,7 @@ fn acp_model_switch_on_a_mode_blocked_seat_is_refused_until_the_mode_is_set() {
         (None, None),
     );
     passes(&registry, "the mode notice", |core| {
-        chat_of(core, &id).contains("permission mode manual could not be set")
+        chat_of(core, &id).contains("permission mode manual is not in effect")
     });
     let switch =
         |model: &str| (registry.lock().unwrap()).switch_model(&id, Some(model.into()), None);
@@ -1074,5 +1074,315 @@ fn acp_handoff_pick_is_refused_while_a_switch_waits_for_the_turn() {
         assert!(error.contains("still switching"), "{model}: {error}");
     }
     assert_eq!(target((None, None)), Ok(Some(id)), "no pick");
+    end_handoff(registry, home);
+}
+
+/// Delivery passes for a while: what does not go in now would have.
+fn settle(registry: &std::sync::Mutex<Sessions>) {
+    for _ in 0..20 {
+        registry.lock().unwrap().flush_delivery().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+}
+
+/// R3 item 1: the agent says auto in its config options, then answers the mode set with a bare Ok. The Ok proves the
+/// mode asked for only when nothing newer was reported, so the seat is in auto and takes nothing.
+#[test]
+fn acp_mode_ok_after_a_config_report_of_another_mode_is_not_that_mode() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-mode-config-contrary",
+        &[
+            "modes:auto,request-review",
+            "mode-config:auto,request-review",
+            "mode-set-config-contrary",
+        ],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual")
+    });
+    assert_text_kept(&registry, &id, &log);
+    end_handoff(registry, home);
+}
+
+/// R3 items 1 and 6, the other order: a bare Ok is the mode asked for, and a looser one the agent reports after it
+/// is the mode it is in.
+#[test]
+fn acp_mode_ok_then_a_looser_report_holds_the_text() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-mode-then-leaves",
+        &["modes:auto,request-review", "mode-set-then-leaves"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    wait_for("the mode set went in", &mut || {
+        registry.lock().unwrap().refresh().unwrap();
+        !received(&log, "session/set_mode").is_empty()
+    });
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual")
+    });
+    assert_text_kept(&registry, &id, &log);
+    end_handoff(registry, home);
+}
+
+/// R3 item 2: a model set's answer that the core reads after its 15 s ends no set, but the mode in it is the agent's
+/// now, whether it waited unread when the 15 s ended or came after them: the next text does not go in under it.
+#[test]
+fn acp_answer_after_its_15_s_still_tells_the_mode() {
+    for (name, comes_after) in [("acp-late-unread", false), ("acp-late-after", true)] {
+        let mut modes = vec!["mode-config:request-review,auto", "model-resets-mode:auto"];
+        modes.extend(comes_after.then_some("set-waits"));
+        let (registry, home, id, log) = acp_handoff(
+            name,
+            &modes,
+            Some(crate::api::PermissionChoice::Ask),
+            (None, None),
+        );
+        passes(&registry, "the first hand-off went in", |core| {
+            received(&log, "session/prompt").len() == 1
+                && core.entries[&id].acp.as_ref().unwrap().ready()
+        });
+        (registry.lock().unwrap())
+            .switch_model(&id, Some("smart".into()), None)
+            .unwrap();
+        wait_for("the model set is at the agent", &mut || {
+            !received(&log, "session/set_config_option").is_empty()
+        });
+        if comes_after {
+            sixteen_seconds_on(&registry, &id);
+            registry.lock().unwrap().refresh().unwrap();
+            fs::write(home.join("agent.log.answer"), "").unwrap();
+        } else {
+            // Not a wait the result depends on: it lets the answer reach the channel, so the pass that ends the 15 s
+            // finds it there. An answer slower than this takes the other path, with the same result.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            sixteen_seconds_on(&registry, &id);
+        }
+        passes(&registry, "the mode notice", |core| {
+            chat_of(core, &id).contains("permission mode manual")
+        });
+        let from = source_of(&registry, &id);
+        let reply = handoff_send(
+            &registry,
+            None,
+            &from,
+            AgentKind::Acp,
+            Some("fake"),
+            "second hand-off",
+            (None, None),
+        );
+        assert!(matches!(reply, Ok(Reply::Switched { .. })), "{reply:?}");
+        settle(&registry);
+        assert_eq!(received(&log, "session/prompt").len(), 1, "{name}");
+        let mut core = registry.lock().unwrap();
+        assert_eq!(core.entries[&id].meta.model.as_deref(), Some("smart"));
+        assert_eq!(acp_of(&mut core, &id).current_mode(), Some("auto"));
+        drop(core);
+        end_handoff(registry, home);
+    }
+}
+
+/// R3 item 3: a seat that started with no owner mode takes the owner's live Ask as its mode from then on: when the
+/// agent goes to auto by itself, the next text does not go in.
+#[test]
+fn acp_live_ask_on_a_seat_with_no_owner_mode_holds_after_a_drift() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-live-ask",
+        &["modes:auto,request-review"],
+        None,
+        (None, None),
+    );
+    let idle = |core: &Sessions| core.entries[&id].acp.as_ref().unwrap().ready();
+    passes(&registry, "the first hand-off went in", |core| {
+        received(&log, "session/prompt").len() == 1 && idle(core)
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "manual")
+        .unwrap();
+    passes(&registry, "Ask is in effect", |core| {
+        core.entries[&id].meta.ran_mode.as_deref() == Some("manual") && idle(core)
+    });
+    (registry.lock().unwrap())
+        .send("user", &id, "spoof-mode:auto".into(), vec![], true)
+        .unwrap();
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual")
+    });
+    let from = source_of(&registry, &id);
+    let reply = handoff_send(
+        &registry,
+        None,
+        &from,
+        AgentKind::Acp,
+        Some("fake"),
+        "second hand-off",
+        (None, None),
+    );
+    assert!(matches!(reply, Ok(Reply::Switched { .. })), "{reply:?}");
+    settle(&registry);
+    assert_eq!(received(&log, "session/prompt").len(), 2, "not the second");
+    end_handoff(registry, home);
+}
+
+/// R3 item 5: the owner puts the seat in Plan; the agent asks to leave it and the owner allows that, so the looser
+/// mode it reports next is the owner's choice and the seat goes on. A still looser one nobody allowed holds the text.
+#[test]
+fn acp_plan_exit_the_owner_allows_does_not_block() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-plan-exit",
+        &["modes:auto,request-review,plan,accept-edits"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    let mode_is = |core: &Sessions, mode: &str| {
+        let acp = core.entries[&id].acp.as_ref().unwrap();
+        acp.current_mode() == Some(mode) && acp.ready()
+    };
+    let send = |text: &str| {
+        (registry.lock().unwrap())
+            .send("user", &id, text.into(), vec![], true)
+            .unwrap()
+    };
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && mode_is(core, "request-review")
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "plan")
+        .unwrap();
+    passes(&registry, "Plan is in effect", |core| mode_is(core, "plan"));
+    send("leave-plan:accept-edits");
+    let mut item = None;
+    passes(&registry, "the agent asks to leave Plan", |core| {
+        item = core.queue.items_of(&id).first().map(|i| i.id.clone());
+        item.is_some()
+    });
+    (registry.lock().unwrap())
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
+            item: item.unwrap(),
+            answer: queue::Answer::AllowOnce,
+            confirmed: true,
+        }))
+        .unwrap();
+    passes(&registry, "the agent left Plan", |core| {
+        mode_is(core, "accept-edits")
+    });
+    send("after the plan");
+    passes(&registry, "the next message went in", |_| prompts() == 3);
+    assert!(!chat_of(&registry.lock().unwrap(), &id).contains("takes no messages"));
+    passes(&registry, "idle again", |core| {
+        mode_is(core, "accept-edits")
+    });
+    send("spoof-mode:auto");
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode")
+    });
+    send("after the drift");
+    settle(&registry);
+    assert_eq!(prompts(), 4, "the message waits");
+    end_handoff(registry, home);
+}
+
+/// R3 item 5, the other side: a looser mode the agent goes to from Plan with no ask the owner allowed holds the text.
+#[test]
+fn acp_plan_exit_nobody_allowed_holds_the_text() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-plan-drift",
+        &["modes:auto,request-review,plan,accept-edits"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    let idle = |core: &Sessions| core.entries[&id].acp.as_ref().unwrap().ready();
+    let send = |text: &str| {
+        (registry.lock().unwrap())
+            .send("user", &id, text.into(), vec![], true)
+            .unwrap()
+    };
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && idle(core)
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "plan")
+        .unwrap();
+    passes(&registry, "Plan is in effect", |core| {
+        acp_mode(core, &id) == Some("plan") && idle(core)
+    });
+    send("spoof-mode:accept-edits");
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode plan")
+    });
+    send("after the drift");
+    settle(&registry);
+    assert_eq!(prompts(), 2, "the message waits");
+    end_handoff(registry, home);
+}
+
+fn acp_mode<'a>(core: &'a Sessions, id: &str) -> Option<&'a str> {
+    core.entries[id].acp.as_ref().unwrap().current_mode()
+}
+
+/// R3 item 7: a seat blocked on its mode keeps an ordinary message too, and sends it once a mode change succeeds.
+#[test]
+fn acp_blocked_seat_keeps_an_ordinary_message_until_a_mode_is_set() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-blocked-ordinary",
+        &["modes:auto,request-review", "mode-set-fails-once"],
+        Some(crate::api::PermissionChoice::Ask),
+        (Some("smart"), None),
+    );
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual")
+    });
+    (registry.lock().unwrap())
+        .send("user", &id, "ordinary".into(), vec![], true)
+        .unwrap();
+    assert_text_kept(&registry, &id, &log);
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "manual")
+        .unwrap();
+    passes(&registry, "the ordinary message went in", |_| {
+        !received(&log, "session/prompt").is_empty()
+    });
+    let prompts = received(&log, "session/prompt");
+    end_handoff(registry, home);
+    assert_eq!(prompts.len(), 1, "the stopped hand-off stays stopped");
+    assert_eq!(prompts[0]["params"]["prompt"][0]["text"], "ordinary");
+}
+
+/// R3 item 3, the other way: a looser mode the owner picks counts once the agent took it. One the agent refuses allows
+/// nothing new, so a drift to it later still holds the text.
+#[test]
+fn acp_looser_pick_the_agent_refuses_allows_nothing_new() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-pick-refused",
+        &["modes:request-review,auto", "mode-set-fails"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && core.entries[&id].acp.as_ref().unwrap().ready()
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "auto")
+        .unwrap();
+    passes(&registry, "the pick is refused", |core| {
+        chat_of(core, &id).contains("Mode change failed")
+    });
+    let send = |text: &str| {
+        (registry.lock().unwrap())
+            .send("user", &id, text.into(), vec![], true)
+            .unwrap()
+    };
+    send("spoof-mode:auto");
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual")
+    });
+    send("after the drift");
+    settle(&registry);
+    assert_eq!(prompts(), 2, "the message waits");
     end_handoff(registry, home);
 }

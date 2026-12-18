@@ -125,22 +125,21 @@ impl Acp {
         ((part(false), part(true)), switching)
     }
 
-    /// OD28-01i: with nothing left to wait for, what the seat requires and the agent does not report in effect will not
-    /// come by itself: the chat says so, and the hand-offs waiting on it are stopped.
+    /// OD28-01i: after each pass, with nothing left to wait for, what the seat requires and the agent does not report
+    /// in effect will not come by itself: the chat says so, and the hand-offs waiting on it are stopped. The one place
+    /// a seat is blocked on its mode, and where it is let go again.
     pub(super) fn judge(&mut self) {
         if self.session.is_none() || self.modes.in_flight() || self.setting.is_some() {
             return;
         }
-        if self.mode_unmet() {
+        self.take_allowed_switch();
+        if let Some(allowed) = self.allowed.filter(|_| self.mode_unmet()) {
             if self.mode_blocked.is_none() || !self.handoffs.is_empty() {
-                self.block_mode(&self.modes.now_text());
+                self.block_mode(allowed);
             }
             return;
         }
         self.mode_blocked = None;
-        if let Some((_, met)) = self.required_mode.as_mut() {
-            *met = true;
-        }
         self.apply_want(); // one that waited for the mode
         // A turn that runs may still change it; the pick counts when its text can go in.
         if self.want.is_none() && self.setting.is_none() && !self.prompting {
@@ -174,6 +173,39 @@ impl Acp {
         true
     }
 
+    /// The seat takes no prompt (`release`) and no model until the agent is in a mode the owner allows.
+    fn block_mode(&mut self, allowed: crate::api::CanonicalMode) {
+        let why = format!(
+            "the permission mode {} is not in effect ({})",
+            allowed.as_str(),
+            self.modes.why_not(allowed)
+        );
+        if self.owner_switch {
+            self.end_owner_switch(why.clone());
+        }
+        // A plain start's model waits for the mode; a hand-off's goes with it.
+        if !self.handoffs.is_empty() {
+            self.want = None;
+        }
+        self.stopped
+            .extend(self.handoffs.drain(..).map(|handoff| handoff.row));
+        self.notice(format!("This chat takes no messages: {why}. Your message was not sent; pick a permission mode for this chat, or close it."));
+        self.mode_blocked = Some(why);
+    }
+
+    /// OD28-01i: the owner allowed the agent's own ask to change its mode (`answer`), so the mode it reports after
+    /// that, within the seat's ceiling, is the owner's choice: the seat allows it from now.
+    fn take_allowed_switch(&mut self) {
+        let (ceiling, allow_full) = self.last_ceiling;
+        if self.switch_allowed
+            && self.mode_unmet()
+            && let Some(now) = self.modes.now_within(ceiling, allow_full)
+        {
+            self.allowed = Some(now);
+            self.switch_allowed = false;
+        }
+    }
+
     pub(super) fn notice(&mut self, text: String) {
         self.flush();
         self.push(json!({"kind":"message","role":"assistant","notice":true,"text":text}));
@@ -197,6 +229,11 @@ impl Acp {
         allow_full: bool,
     ) {
         let Some(set) = self.setting.take() else {
+            // OD28-01i: the set ended at its 15 s with this answer still unread: what it says the agent runs on (its
+            // mode too) counts all the same.
+            if let Ok(result) = &answer {
+                self.config(meta, &result["configOptions"], ceiling, allow_full);
+            }
             return;
         };
         match answer {

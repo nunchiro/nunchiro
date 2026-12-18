@@ -17,38 +17,29 @@ fn start_pick(pick: Pick, acp: bool, ran: Option<&Session>) -> (Option<String>, 
     ran.filter(|_| !acp)
         .map_or((None, None), |m| (m.model.clone(), m.effort.clone()))
 }
-/// A target that runs keeps its model, as a just-started Claude refuses a later switch: a different pick is refused.
-fn running_pick(
-    to: AgentKind,
-    acp_agent: Option<&str>,
-    runs: Pick,
-    pick: Pick,
-) -> Result<(), String> {
-    if pick == (None, None) || runs == pick {
-        return Ok(());
-    }
-    Err(format!(
-        "{} already runs in this conversation on its own model; change it there, or hand off without picking one",
-        who(to, acp_agent)
-    ))
-}
-/// `running_pick` for an ACP agent, whose model can change while it runs: each picked part must be what it runs on, or
-/// (OD28-01i) what a start or a model switch that still runs sets it to. With a switch that waits for the turn's end,
-/// neither what it runs on nor what it will run on is sure, so no pick is taken.
-fn running_acp_pick(acp: &crate::acp::Acp, entry: &Entry, pick: Pick) -> Result<(), String> {
-    let (runs, switching) = acp.heading();
+/// A target that runs keeps its model, as a just-started Claude refuses a later switch: each picked part must be what
+/// it runs on, or (OD28-01i, an ACP agent) what a start or a model switch that still runs sets it to. With a switch
+/// that waits for the turn's end, or one that restarts a terminal seat and moves its rows to the new one, neither what
+/// it runs on nor what it will run on is sure, so no pick is taken.
+fn running_pick(entry: &Entry, pick: Pick) -> Result<(), String> {
+    let meta = &entry.meta;
+    let (runs, setting) = match &entry.acp {
+        Some(acp) => acp.heading(),
+        None => ((meta.model.as_deref(), meta.effort.as_deref()), false),
+    };
     let waits = (entry.delivery.next_switch.as_ref()).is_some_and(|n| n.is_active())
-        && !acp.switch_in_flight();
+        && !(entry.acp.as_ref()).is_some_and(|acp| acp.switch_in_flight());
     let fits = (pick.0.is_none() || pick.0 == runs.0) && (pick.1.is_none() || pick.1 == runs.1);
     if pick == (None, None) || fits && !waits {
         return Ok(());
     }
-    let name = entry.meta.acp_agent.as_deref();
-    if switching || waits {
-        let who = who(AgentKind::Acp, name);
+    let who = who(meta.kind, meta.acp_agent.as_deref());
+    if setting || waits {
         return Err(format!("{who} is still switching, try again in a moment"));
     }
-    running_pick(AgentKind::Acp, name, runs, pick)
+    Err(format!(
+        "{who} already runs in this conversation on its own model; change it there, or hand off without picking one"
+    ))
 }
 impl Sessions {
     /// v2-3a: what the handoff header and paths need from a session.
@@ -112,11 +103,7 @@ impl Sessions {
             .max_by_key(newest);
         if let Some(e) = earlier {
             if e.meta.state == SessionState::Running && (e.pty.is_some() || e.acp.is_some()) {
-                let runs = (e.meta.model.as_deref(), e.meta.effort.as_deref());
-                match &e.acp {
-                    Some(acp) => running_acp_pick(acp, e, pick)?,
-                    None => running_pick(to, acp_agent, runs, pick)?,
-                }
+                running_pick(e, pick)?;
                 return Ok((conversation, Ok(e.meta.id.clone())));
             }
             // A Claude conversation exists on disk only after its first finished turn (`--resume` fails before).

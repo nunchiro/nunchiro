@@ -64,7 +64,7 @@ test('no_decision_card_in_chat: opening Decisions puts no answer control in the 
 
 test('decisions_widget_in_library_and_default_frame: library card (search 결정), Right bar Board, Decisions, Diff, Artifacts, sidebar closed', async ({ app }) => {
   await openWindow(app);
-  expect((await names(app, 'right')).filter((n) => n !== 'Layout' && n !== 'Settings')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules']); // ticket 1073: History placed after Artifacts, Schedules after it; ticket 993: Schedules joins the next free slot
+  expect((await names(app, 'right')).filter((n) => n !== 'Layout' && n !== 'Settings')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules']); // ticket 1073: History placed after Artifacts, Schedules after it; ticket 993: Schedules joins the next free slot
   await expect(app.locator('aside.sbar[data-side="right"]')).toHaveCount(0);
   expect(await app.locator('nav[data-bar="right"] button.ai[aria-pressed="true"]').count()).toBe(0);
   // Ticket 1041: the icon has no label; its name is the tooltip.

@@ -153,7 +153,8 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
 
   const tabButton = (t: PaneTab, label: ReactNode, name?: string, go = () => select(session.id, t)) => (
     <button role="tab" id={`ptab-${session.id}-${tabKey(t)}`} aria-keyshortcuts={typeof t === 'string' ? undefined : 'Delete'} aria-selected={same(shown, t)} aria-controls={`pbody-${session.id}`} tabIndex={same(shown, t) ? 0 : -1} className="tt" onClick={go} title={name} data-moved={t === 'pty' && moved ? '' : undefined}>
-      {label}
+      {/* OD28-01e: the label cuts with an ellipsis inside its own box; cut by the button, it ended mid-letter. */}
+      <span className="tl">{label}</span>
     </button>
   );
   // SPLITKEYS: the terminal grid shows while its two terminals run and one of them is the shown tab.

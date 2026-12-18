@@ -18,7 +18,7 @@ test('history_placed_in_a_fresh_arrangement', async ({ app }) => {
   await expect(historyIcon(app)).toBeVisible();
   // Placed, not drawn into a free slot: Layout edit (which shows only placed icons) has it too, after Artifacts.
   await startEdit(app);
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
 });
 
 test('history_icon_dragged_over_the_main_area_is_refused (review 1073)', async ({ app, core }) => {
@@ -32,7 +32,7 @@ test('history_icon_dragged_over_the_main_area_is_refused (review 1073)', async (
   await expect(app.locator('.dropprev[data-error="true"]')).toContainText('History stays on a bar');
   await app.mouse.up();
   // The window is alive, History stays in its slot, and no zone took it.
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
   await expect(toast(app)).toContainText('History stays on a bar');
   await endEdit(app);
   await expect(historyIcon(app)).toBeVisible();
@@ -48,7 +48,7 @@ test('history_joins_a_saved_arrangement_once_and_stays_removed', async ({ app })
   await app.addInitScript((b) => sessionStorage.getItem('seeded') || (localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ bars: b })), sessionStorage.setItem('seeded', '1')), saved);
   await openWindow(app);
   await startEdit(app);
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
   await bar(app, 'right').getByRole('button', { name: 'Remove History from the right bar' }).click();
   await endEdit(app);
   await expect(historyIcon(app)).toHaveCount(0);

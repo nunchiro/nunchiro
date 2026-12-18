@@ -1,7 +1,8 @@
 // SPLITS: the session view with its splits around it (frame-ko-e `.tsplit` / `#tmp`): left splits, then a column of the
 // splits above, the view itself and the splits below, then right splits. A split's header has its icon, name, the
-// Temporary chip, 📌 (widgets only) and ✕, each icon-only with a label and tooltip (NODUP).
-import { useState, type ReactNode } from 'react';
+// Temporary chip, 📌 (widgets only) and ✕, each icon-only with a label and tooltip (NODUP). OD28-01e: the Inspector
+// follows the split pane in focus (reported here), and while no Inspector is drawn a split's header has ⓘ to show it.
+import { useEffect, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { SideChat } from '../chat/SideChat';
@@ -11,6 +12,8 @@ import { Icon } from '../layout/icons';
 import { resizing } from '../layout/resizing';
 import { kindOf } from '../layout/model';
 import { sessionName } from '../Sidebar';
+import { openInspector } from '../inspector/open';
+import { focusSplit, useInspectorShown } from '../inspector/useAuto';
 import type { Session } from '../types';
 import { Chooser, type Choice } from './Chooser';
 import { BROWSER, CHOOSER, PTY, SIDE_START, RATIO, closeCenterPreview, ratioOf, selectCenterPreview, sessionOf, setRatio, useCenterPreviews, useRatios, useSplits, type CenterPreview, type Split } from './store';
@@ -84,6 +87,19 @@ export function SplitHost(p: Props) {
   const previews = useCenterPreviews();
   useRatios();
   const [maxId, setMaxId] = useState<string | null>(null);
+  const inspShown = useInspectorShown();
+  // A press or focus in a split with a session of its own aims the Inspector at it; anywhere else in the view, back at
+  // the session in view. Outside the view (a sidebar, the Inspector itself) the aim stays.
+  useEffect(() => {
+    const at = (e: Event) => {
+      const el = e.target instanceof Element ? e.target : null;
+      if (el?.closest('[data-split-host]')) focusSplit(el.closest<HTMLElement>('[data-split-session]')?.dataset.splitSession ?? null);
+    };
+    document.addEventListener('focusin', at);
+    document.addEventListener('pointerdown', at, true);
+    return () => (document.removeEventListener('focusin', at), document.removeEventListener('pointerdown', at, true));
+  }, []);
+  useEffect(() => focusSplit(null), [p.session?.id]);
   const mine = p.session ? (all[p.session.id] ?? []) : [];
   const preview: CenterPreview | null = p.session ? (previews[p.session.id] ?? null) : null;
   // When a horizontal split is already open, attach the reusable file Preview as a tab beside it instead of adding a 4th column.
@@ -184,11 +200,13 @@ export function SplitHost(p: Props) {
     const pvActive = !!attached?.active;
     const pvFile = attached ? baseName(attached.path) : '';
     const canPin = !sid && s.what !== CHOOSER && s.what !== SIDE_START && !browser && !pty && !pvActive;
+    const inspFor = s.what === CHOOSER || s.what === SIDE_START ? null : (started ?? (sid ? null : p.session));
     return (
       <section
         key={s.id}
         className="split"
         data-split-id={s.id}
+        data-split-session={started?.id}
         data-side={s.side}
         data-maxed={maxed?.id === s.id ? '' : undefined}
         style={maxed ? undefined : { flex: `0 0 ${ratioOf(s.id)}%` }}
@@ -241,6 +259,11 @@ export function SplitHost(p: Props) {
             </>
           )}
           <span className="sp" />
+          {!inspShown && inspFor && (
+            <button type="button" className="lx" data-split-inspector="" aria-label={p.t('inspector.splitOpen', { name: sessionName(inspFor) })} data-tip={p.t('inspector.splitOpen', { name: sessionName(inspFor) })} onClick={() => (focusSplit(started?.id ?? null), openInspector())}>
+              ⓘ
+            </button>
+          )}
           {/* Pseudo splits (browser, agent PTY, terminal) and sessions are not layout widget kinds: nothing to pin. */}
           {canPin && (
             <button type="button" className="lx" aria-label={p.t('rest.st.keep')} data-tip={p.t('rest.st.keepTip')} onClick={() => p.onPin(s)}>

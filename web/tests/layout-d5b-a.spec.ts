@@ -50,7 +50,7 @@ test('layout_a01_default_bars', async ({ app }) => {
   await openWindow(app);
   // ICONBAR: slots; Settings and Layout are icons like the rest, at the feet of the two bars (v25 placement, owner 2026-10-31).
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules', 'Layout']); // ticket 1073: History placed after Artifacts, Schedules after it; owner pick 16:5x: no Preview on the bar; ticket 993: Schedules joins the next free slot
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules', 'Layout']); // ticket 1073: History placed after Artifacts, Schedules after it; owner pick 16:5x: no Preview on the bar; ticket 993: Schedules joins the next free slot
   await expect(bar(app, 'right').locator('[data-slot="9"] .lay')).toHaveCount(1);
   await expect(bar(app, 'left').locator('[data-slot="9"] .gear')).toHaveCount(1);
   await expect(sidebar(app, 'right')).toHaveCount(0); // the right sidebar starts closed
@@ -133,8 +133,9 @@ test('layout_1020_team_and_schedules_from_settings_stay_shown', async ({ app, co
   await openWindow(app, {}, core);
   if (await app.locator('.ovl .ovl-x, .ovl .sclose').first().isVisible()) await app.locator('.ovl .ovl-x, .ovl .sclose').first().click(); // a first run opens Settings
   const dialog = app.getByRole('dialog', { name: 'Settings' });
-  for (const [name, view] of [['Team', '.sbar[data-widget="team"] .teamv'], ['Schedules', '.sbar[data-widget="schedules"] .schedv']]) {
-    const ic = app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name, exact: true });
+  // OD28-01e: with the Inspector on the right bar, Team takes its last free slot and Schedules the left bar's first.
+  for (const [name, view, bar] of [['Team', '.sbar[data-widget="team"] .teamv', 'Right bar'], ['Schedules', '.sbar[data-widget="schedules"] .schedv', 'Left bar']]) {
+    const ic = app.getByRole('navigation', { name: bar }).getByRole('button', { name, exact: true });
     await ic.click();
     await expect(app.locator(view), name).toBeVisible();
     await icon(app, 'left', 'Settings').click();
@@ -236,7 +237,7 @@ test('layout_a09_no_drag_outside_edit', async ({ app }) => {
   await openWindow(app);
   await drag(app, icon(app, 'left', 'Files'), await centre(app, 'right'));
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules', 'Layout']); // ticket 1073: History placed after Artifacts, Schedules after it; ticket 993: Schedules joins the right bar's next free slot (outside Layout edit)
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules', 'Layout']); // ticket 1073: History placed after Artifacts, Schedules after it; ticket 993: Schedules joins the right bar's next free slot (outside Layout edit)
   await expect(toast(app)).toContainText('Turn on Layout to move icons');
 });
 
@@ -256,8 +257,8 @@ test('layout_a10_move_and_reorder', async ({ app }) => {
   await drag(app, icon(app, 'left', 'Search'), await barBefore(app, 'right', 0), { release: false });
   await expect(app.locator('.dragl .ins')).toHaveCount(1);
   await app.mouse.up();
-  expect(await names(app, 'right')).toEqual(['Search', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
-  expect(await names(app, 'left')).toEqual(['Tree', 'Board', 'Files', 'Settings']);
+  expect(await names(app, 'right')).toEqual(['Search', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'left')).toEqual(['Tree', 'Inspector', 'Files', 'Settings']);
   await expect(sidebar(app, 'right').locator('.sbh b')).toHaveText('Search');
   await expect(toast(app)).toContainText('Search moved to the right bar');
 });
@@ -269,12 +270,12 @@ test('layout_a11_remove_icon', async ({ app }) => {
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Settings']);
   await expect(toast(app).getByRole('button', { name: 'Undo' })).toBeVisible();
   await drag(app, icon(app, 'right', 'Diff'), app.locator('[data-remove-area]'));
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Artifacts', 'History', 'Layout']);
   // Settings and Layout move but cannot be removed: no ✕, and the remove area refuses them.
   await expect(app.locator('nav.ib').getByRole('button', { name: /^Remove (Settings|Layout|Browser)/ })).toHaveCount(0);
   await drag(app, icon(app, 'left', 'Settings'), app.locator('[data-remove-area]'));
   await expect(toast(app)).toContainText('Settings cannot be removed');
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Artifacts', 'History', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Artifacts', 'History', 'Layout']);
 });
 
 test('layout_a12_tree_required', async ({ app }) => {
@@ -289,7 +290,7 @@ test('layout_a12_tree_required', async ({ app }) => {
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
   await expect(toast(app)).toContainText('Tree is required and cannot be removed');
   await drag(app, icon(app, 'left', 'Tree'), await barEnd(app, 'right'));
-  expect(await names(app, 'right')).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Tree', 'Layout']);
+  expect(await names(app, 'right')).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Tree', 'Layout']);
   expect(await names(app, 'left')).toEqual(['Files', 'Search', 'Settings']);
   await drag(app, icon(app, 'right', 'Tree'), await barBefore(app, 'left', 0));
   expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
@@ -389,12 +390,13 @@ test('layout_a17_library_search', async ({ app }) => {
 test('layout_a18_card_to_bar', async ({ app }) => {
   await openWindow(app);
   await startEdit(app);
-  await drag(app, card(app, 'inspector'), await barBefore(app, 'right', 0));
-  // The card dropped on an occupied slot takes it; the displaced Board goes to the first free slot.
-  expect(await names(app, 'right')).toEqual(['Inspector', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Board', 'Layout']);
-  await expect(sidebar(app, 'right').locator('.sbh b')).toHaveText('Inspector');
-  await drag(app, card(app, 'files'), await barEnd(app, 'right'));
-  expect(await names(app, 'left')).toEqual(['Tree', 'Search', 'Settings']);
+  await drag(app, card(app, 'hands'), await barBefore(app, 'right', 0));
+  // The card dropped on an occupied slot takes it; the displaced Inspector (OD28-01e: on top) goes to the first free slot.
+  expect(await names(app, 'right')).toEqual(['Hands', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Inspector', 'Layout']);
+  await expect(sidebar(app, 'right').locator('.sbh b')).toHaveText('Hands');
+  // A card of a widget placed on the other bar moves it: onto the Inspector's slot (the right bar is full now), the two swap.
+  await drag(app, card(app, 'files'), await barBefore(app, 'right', 8));
+  expect(await names(app, 'left')).toEqual(['Tree', 'Inspector', 'Search', 'Settings']);
   expect(await names(app, 'right')).toContain('Files');
 });
 

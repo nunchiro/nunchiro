@@ -8,7 +8,7 @@ import { YOU_SPACE } from '../pane/browser/view/spaces';
 import { forgetView } from '../board/views';
 import type { Key, T } from '../i18n';
 import { measureDom, type DragSource, type Landing } from './DragLayer';
-import { BAR_W, compactOf, drop as dropOnBar, freeSlot, HISTORY, icons as barIcons, maxWidth, PSEUDO, refuses, SIDEBAR_MIN, SIDEBAR_STEP, SIDEBAR_W, slotOf, toggleBarsAuto, where, withTree, without, WIDGET_LABEL, type Bars, type Side } from './bars';
+import { BAR_W, compactOf, drop as dropOnBar, freeSlot, HISTORY, icons as barIcons, maxWidth, open as openOnBar, PSEUDO, refuses, SIDEBAR_MIN, SIDEBAR_STEP, SIDEBAR_W, slotOf, toggleBarsAuto, where, withTree, without, WIDGET_LABEL, type Bars, type Side } from './bars';
 import { IconBar, type IconInfo } from './IconBar';
 import { Sidebar } from './Sidebars';
 import { useArrange } from './useArrange';
@@ -34,6 +34,7 @@ import { SchedulesView } from '../schedule/SchedulesView';
 import { onOpenHistory, showHistTab, useHistAt } from '../history/history'; // ticket 1022
 import { HistoryView } from '../history/HistoryView';
 import { INSPECTOR_OPEN } from '../inspector/open';
+import { useAutoInspector } from '../inspector/useAuto';
 
 const TIP_KEY: Record<string, Key> = Object.fromEntries(['tree', 'diff', 'terminal', 'artifacts'].map((k) => [k, `shell.tip.${k}` as Key]));
 
@@ -180,9 +181,12 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     const keep = on.find((k) => !was[k]) ?? on.at(-1);
     for (const k of on) if (k !== keep) ({ team: putTeam, sched: putSched, hist: putHist })[k]({ open: false });
   }, [teamSide, schedSide, histSide]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rightSlots = (() => {
+  // OD28-01e: the Inspector took a right slot, so with a lead the right bar may hold only one of Team and Schedules; the
+  // other joins the left bar's first free slot (its view still covers the right sidebar). Never the foot slot.
+  const [rightSlots, leftSlots] = (() => {
     const add = [...(teamIcon ? ['team'] : []), ...(editing ? [] : ['schedules'])];
-    return bars.right.map((w, i) => (w === null && i < bars.right.length - 1 && add.length ? add.shift()! : w));
+    const fill = (l: typeof bars.right) => l.map((w, i) => (w === null && i < l.length - 1 && add.length ? add.shift()! : w));
+    return [fill(bars.right), fill(bars.left)];
   })();
   // needs 157 (2): the Tree is in one place, on a bar or in a zone. A tree zone wins over the bar icon (a move, never a
   // copy); a hand-edited layout.toml with more keeps the first and says so; with none anywhere it is back on the Left bar.
@@ -240,11 +244,12 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     if (sd === 'right' && overSide) closeOver();
     setSettings((st) => (st.bars.active[sd] ? { ...st, bars: { ...st.bars, active: { ...st.bars.active, [sd]: null } } } : st));
   };
-  // Automatic open is allowed only when the target side's slot is closed or already showing that same widget.
+  // Automatic open is allowed only when the target side's slot is closed or already showing that same widget, or shows
+  // an Inspector that opened by itself (OD28-01e: it gives the side back; inspector/auto.ts).
   canAutoOpenRef.current = (kind, id) => {
     const sd = kind === 'browser' ? browserSide : termSide;
     if (sd === 'right' && overSide) return false;
-    if (bars.active[sd]) return false;
+    if (bars.active[sd]) return bars.active[sd] === 'inspector' && inspAuto.canYield();
     if (paneSession && paneSession.id === id && paneOpen(paneState, id)) return kindForTab(paneTabOf(paneState, id)) === kind;
     if (paneSide === sd) return paneKind === kind;
     return true;
@@ -288,6 +293,25 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   /** The single occupant shown in side `sd`'s slot, or null. Guarantees at most one lit icon per side. */
   const shownOn = (sd: Side, b = bars): string | null =>
     sd === 'right' && teamSide ? 'team' : sd === 'right' && schedSide ? 'schedules' : sd === 'right' && histSide ? 'history' : paneOn(sd, b) ?? b.active[sd];
+  // OD28-01e: the Inspector opens by itself on a wide window (inspector/auto.ts holds the rule).
+  const inspSide = where(bars, 'inspector');
+  const inspAuto = useAutoInspector({
+    shown: inspSide ? shownOn(inspSide) : null,
+    ready: !!inspSide && !!current && !editing,
+    open: () => setSettings((st) => ({ ...st, bars: openOnBar(st.bars, 'inspector') })),
+    close: () => setSettings((st) => (inspSide && st.bars.active[inspSide] === 'inspector' ? { ...st, bars: { ...st.bars, active: { ...st.bars.active, [inspSide]: null } } } : st)),
+  });
+  // A pane that opened by itself on the side of an Inspector the rule opened takes the side (canAutoOpenRef said yes).
+  // One the user opened (`userOpen`) is another widget opened by hand: the Inspector stays closed after it.
+  const userSeen = useRef(paneState.userOpen?.n ?? 0);
+  useLayoutEffect(() => {
+    const byUser = (paneState.userOpen?.n ?? 0) !== userSeen.current;
+    userSeen.current = paneState.userOpen?.n ?? 0;
+    if (byUser || !paneSide || bars.active[paneSide] !== 'inspector' || !inspAuto.canYield()) return;
+    inspAuto.yieldNow();
+    setSettings((st) => (st.bars.active[paneSide] === 'inspector' ? { ...st, bars: { ...st.bars, active: { ...st.bars.active, [paneSide]: null } } } : st));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneSide, paneKind, paneSession?.id, paneState.userOpen?.n]);
   const pressed = (w: string) => {
     if (w === 'team') return teamSide;
     if (w === 'schedules') return schedSide;
@@ -625,7 +649,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   const iconBar = (sd: Side) => (
     <IconBar
       side={sd}
-      slots={sd === 'right' ? rightSlots : bars[sd]}
+      slots={sd === 'right' ? rightSlots : leftSlots}
       info={iconInfo}
       editing={editing}
       auto={bars.barsAuto === true && !editing /* ticket 1047: Layout edit needs the bars in place */}

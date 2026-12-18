@@ -85,12 +85,13 @@ const pad = (l: Slot[]): Slot[] => [...l, ...Array<Slot>(SLOTS - l.length).fill(
 /** The last slot is each bar's foot (rails.css pins it to the bottom). */
 const FOOT = SLOTS - 1;
 const withFoot = (l: Slot[], foot: string): Slot[] => [...pad(l).slice(0, FOOT), foot];
-/** The current placement version (the owner on docs/design/v25-placement, 2026-10-31); 3 adds History (ticket 1073). */
-export const PLACED = 3;
+/** The current placement version (the owner on docs/design/v25-placement, 2026-10-31); 3 adds History (ticket 1073);
+ *  4 adds the Inspector at the right bar's top (OD28-01e). */
+export const PLACED = 4;
 export const DEFAULT_BARS: Bars = {
   // Settings bottom-left, Layout bottom-right; Browser under Terminal (placement items 1 and 4).
   left: withFoot(['tree', 'files', 'search'], 'settings'),
-  right: withFoot(['board', 'decisions', 'terminal', 'browser', 'diff', 'artifacts', HISTORY], 'layout'),
+  right: withFoot(['inspector', 'board', 'decisions', 'terminal', 'browser', 'diff', 'artifacts', HISTORY], 'layout'),
   active: { left: 'tree', right: null },
   nest: {},
   open: {},
@@ -100,8 +101,10 @@ export const DEFAULT_BARS: Bars = {
  *  to the feet only while they still sit in their old default slots (Layout right slot 1, Settings right slot 10) and the
  *  foot is free; Browser joins under Terminal when there is room. Version 3 (ticket 1073): History joins the right bar's
  *  first free slot above the foot, else the left bar's; with both full it gets none (a bar never holds more than SLOTS:
- *  the palette's Open History and the tree's "View all in History" still open it). Once only: removed later, it stays
- *  away. A user-placed icon stays. Pure: returns a new value. */
+ *  the palette's Open History and the tree's "View all in History" still open it). Version 4 (OD28-01e): the Inspector
+ *  joins the right bar's first slot, the icons under it moving down one slot into the first free one; with no free slot
+ *  above the right foot, the left bar's first free slot; with both full, none (the composer's context ring and the
+ *  palette still open it). Once only: removed later, it stays away. A user-placed icon stays. Pure: returns a new value. */
 export function place(b: Bars): Bars {
   const was = b.placed ?? 0;
   if (was >= PLACED) return b;
@@ -119,12 +122,19 @@ export function place(b: Bars): Bars {
       else return b; // no room on the right bar: the old arrangement stays whole (Browser stays reachable from the side pane)
     }
   }
-  if (!slotOf(n, HISTORY)) {
+  // `was < 3`: History added once; a store at 3 whose History was removed must not get it back with version 4.
+  if (was < 3 && !slotOf(n, HISTORY)) {
     // After the right bar's last icon above the foot when there is room there, else its first free slot, else the left bar's.
     const after = n.right.indexOf(null, n.right.slice(0, FOOT).findLastIndex((x) => x !== null) + 1);
     const side = (['right', 'left'] as Side[]).find((s) => n[s].slice(0, FOOT).includes(null));
     if (after >= 0 && after < FOOT) n.right[after] = HISTORY;
     else if (side) n[side][n[side].indexOf(null)] = HISTORY;
+  }
+  if (was < 4 && !slotOf(n, 'inspector')) {
+    const free = n.right.slice(0, FOOT).indexOf(null);
+    const left = n.left.slice(0, FOOT).indexOf(null);
+    if (free >= 0) n.right.splice(0, free + 1, 'inspector', ...n.right.slice(0, free));
+    else if (left >= 0) n.left[left] = 'inspector';
   }
   return n;
 }

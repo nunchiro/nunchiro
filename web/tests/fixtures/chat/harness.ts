@@ -55,6 +55,8 @@ export const test = base.extend<{ chatCore: ChatCore }>({
     }, core.boot());
     // V2.5-69 (ticket 289): the Board opens as the watch view; specs written against the columns view keep it (board/views.ts).
     await page.addInitScript(() => localStorage.setItem('nunchiro.test.board-mode', 'columns'));
+    // OD28-01e: no Inspector opening by itself on these 1440 px windows (inspector/useAuto.ts); the Inspector specs clear it.
+    await page.addInitScript(() => localStorage.setItem('nunchiro.test.inspector-auto', 'off'));
     await use(core);
     await core.stop();
   },

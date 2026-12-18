@@ -129,6 +129,19 @@
 .spane .tt[aria-selected='true'] {
   background: var(--select-bg);
   color: var(--select-text);
+  /* OD28-01e: the shown tab has an edge of its own, so it reads apart from its neighbours in light and dark themes. */
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* OD28-01e: a hairline between tabs (shell tabs sit in a .pt with their ✕). */
+.spane .ptabs > * + * {
+  border-left: 1px solid var(--line);
+  padding-left: 2px;
+}
+.spane .tt .tl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .spane .tt i {
   font: 600 9.5px ui-monospace, Menlo, monospace;
@@ -208,12 +221,12 @@
 .spane .ptabs:first-of-type {
   flex: 0 1 auto;
 }
-.spane .ptabs:first-of-type > .tt:first-child {
+.spane .ptabs:first-of-type > .tt:first-child,
+.spane .pt > .tt {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 170px;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .spane .need {
   flex: 0 1 auto;

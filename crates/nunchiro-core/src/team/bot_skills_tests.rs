@@ -131,7 +131,6 @@ fn bot_skill_symlink_move_and_restore_preserves_target() {
         valid_skill_md("code-audit", "Audit diffs carefully."),
     )
     .unwrap();
-    fs::write(real_target.join("notes.txt"), "keep-me").unwrap();
 
     let claude_skills = h.user_home.join(".claude").join("skills");
     fs::create_dir_all(&claude_skills).unwrap();
@@ -141,6 +140,7 @@ fn bot_skill_symlink_move_and_restore_preserves_target() {
     let scanned = scan_local_skills(&h.nunchiro_home, &h.user_home, Some(&h.bot_id)).unwrap();
     assert_eq!(scanned.len(), 1);
     assert!(scanned[0].is_symlink);
+    assert_eq!(scanned[0].extra_files_count, 0);
     assert!(scanned[0].ineligible_reason.is_none());
 
     // Move to bot only: unlinks symlink after persisting backup metadata, never deletes target!
@@ -158,10 +158,6 @@ fn bot_skill_symlink_move_and_restore_preserves_target() {
     assert!(attached[0].can_restore_global);
     assert!(fs::symlink_metadata(&link_path).is_err());
     assert!(real_target.join("SKILL.md").is_file());
-    assert_eq!(
-        fs::read_to_string(real_target.join("notes.txt")).unwrap(),
-        "keep-me"
-    );
 
     // Restoring recreates the exact symlink and clears the moved_from badge.
     let (restored_path, updated) = restore_global_skill(
@@ -190,7 +186,6 @@ fn bot_skill_directory_move_and_remove_with_restore() {
         "release-notes",
         &valid_skill_md("release-notes", "Draft release notes."),
     );
-    fs::write(src_dir.join("extra.txt"), "preserved").unwrap();
 
     attach_local_skill(
         &h.nunchiro_home,
@@ -216,7 +211,7 @@ fn bot_skill_directory_move_and_remove_with_restore() {
     assert!(conflict.unwrap_err().contains("already exists"));
     fs::remove_dir_all(&src_dir).unwrap();
 
-    // Remove with restore_global=true removes bot skill and restores original dir + extra files.
+    // Remove with restore_global=true removes bot skill and restores original dir.
     let remaining = remove_bot_skill(
         &h.nunchiro_home,
         &h.user_home,
@@ -232,10 +227,6 @@ fn bot_skill_directory_move_and_remove_with_restore() {
         "release-notes"
     ));
     assert!(src_dir.join("SKILL.md").is_file());
-    assert_eq!(
-        fs::read_to_string(src_dir.join("extra.txt")).unwrap(),
-        "preserved"
-    );
 }
 
 #[test]
@@ -444,4 +435,393 @@ fn bot_skill_enforces_max_limit_of_twelve() {
     )
     .unwrap_err();
     assert!(err.contains("maximum"));
+}
+
+#[test]
+fn bot_skill_remove_without_restore_exposes_backup_in_disabled_globals_and_restores() {
+    let h = Harness::new("unstranded");
+    let src_dir = h.write_skill_dir(
+        LocalSkillSource::Claude,
+        "move-then-drop",
+        &valid_skill_md("move-then-drop", "Moved then removed without restore."),
+    );
+    attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Claude,
+        "move-then-drop",
+        SkillAttachMode::MoveGlobal,
+    )
+    .unwrap();
+    assert!(!src_dir.exists());
+
+    // Remove with restore_global=false via handle_request; backup must remain listed in disabled_globals.
+    let reply = handle_request(
+        &h.nunchiro_home,
+        &h.user_home,
+        BotSkillReq::BotSkillRemove {
+            bot_id: h.bot_id.clone(),
+            name: "move-then-drop".into(),
+            restore_global: false,
+        },
+    )
+    .unwrap();
+    match reply {
+        BotSkillReply::BotSkills {
+            skills,
+            disabled_globals,
+            ..
+        } => {
+            assert!(skills.is_empty());
+            assert_eq!(disabled_globals.len(), 1);
+            assert_eq!(disabled_globals[0].source_kind, LocalSkillSource::Claude);
+            assert_eq!(disabled_globals[0].name, "move-then-drop");
+            assert_eq!(
+                disabled_globals[0].display_path,
+                "~/.claude/skills/move-then-drop"
+            );
+            assert!(disabled_globals[0].attached_bots.is_empty());
+            assert!(disabled_globals[0].moved_at_ms > 0);
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    // Restoring clears disabled_globals and restores the global skill directory.
+    let restored = handle_request(
+        &h.nunchiro_home,
+        &h.user_home,
+        BotSkillReq::BotSkillRestoreGlobal {
+            source_kind: LocalSkillSource::Claude,
+            name: "move-then-drop".into(),
+            bot_id: Some(h.bot_id.clone()),
+        },
+    )
+    .unwrap();
+    match restored {
+        BotSkillReply::BotSkillRestored {
+            disabled_globals, ..
+        } => assert!(disabled_globals.is_empty()),
+        other => panic!("unexpected reply: {other:?}"),
+    }
+    assert!(src_dir.join("SKILL.md").is_file());
+}
+
+#[test]
+fn bot_skill_remove_bot_deletion_scrubs_backup_attached_bots() {
+    let h = Harness::new("botdel");
+    let src_dir = h.write_skill_dir(
+        LocalSkillSource::Agents,
+        "orphan-backup",
+        &valid_skill_md(
+            "orphan-backup",
+            "Single-file skill moved before bot deletion.",
+        ),
+    );
+    attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Agents,
+        "orphan-backup",
+        SkillAttachMode::MoveGlobal,
+    )
+    .unwrap();
+    assert!(!src_dir.exists());
+
+    // Delete the bot via Team::remove -> reach::remove_artifacts -> remove_in_team_dir.
+    Team::open(&h.nunchiro_home).remove(&h.bot_id).unwrap();
+
+    // Backup metadata must have bot_id scrubbed and appear in disabled_globals from any bot view.
+    let backup = read_backup_at(&h.nunchiro_home, LocalSkillSource::Agents, "orphan-backup")
+        .expect("backup must survive bot deletion");
+    assert!(
+        backup.attached_bots.is_empty(),
+        "deleted bot id must be scrubbed from backup.attached_bots, got {:?}",
+        backup.attached_bots
+    );
+
+    let list_reply = handle_request(
+        &h.nunchiro_home,
+        &h.user_home,
+        BotSkillReq::BotSkillsList {
+            bot_id: h.bot_b_id.clone(),
+        },
+    )
+    .unwrap();
+    match list_reply {
+        BotSkillReply::BotSkills {
+            disabled_globals, ..
+        } => {
+            assert_eq!(disabled_globals.len(), 1);
+            assert_eq!(disabled_globals[0].name, "orphan-backup");
+            assert!(disabled_globals[0].attached_bots.is_empty());
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+
+    restore_global_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        LocalSkillSource::Agents,
+        "orphan-backup",
+        Some(&h.bot_b_id),
+    )
+    .unwrap();
+    assert!(src_dir.join("SKILL.md").is_file());
+}
+
+#[test]
+fn bot_skill_multifile_refuses_move_global_but_allows_copy() {
+    let h = Harness::new("multifile");
+    // 1. Direct directory with references/api.md
+    let src_dir = h.write_skill_dir(
+        LocalSkillSource::Claude,
+        "api-guide",
+        &valid_skill_md("api-guide", "Skill with supporting reference docs."),
+    );
+    fs::create_dir_all(src_dir.join("references")).unwrap();
+    fs::write(src_dir.join("references").join("api.md"), "# API\n").unwrap();
+
+    // 2. Symlinked directory with scripts/run.sh + inner symlink loop
+    let real_target = h.root.join("synced-repo").join("scripted-skill");
+    fs::create_dir_all(real_target.join("scripts")).unwrap();
+    fs::write(
+        real_target.join("SKILL.md"),
+        valid_skill_md("scripted-skill", "Skill with helper script."),
+    )
+    .unwrap();
+    fs::write(real_target.join("scripts").join("run.sh"), "#!/bin/sh\n").unwrap();
+    std::os::unix::fs::symlink(&real_target, real_target.join("self-loop")).unwrap();
+    let agents_root = h.user_home.join(".agents").join("skills");
+    fs::create_dir_all(&agents_root).unwrap();
+    let sym_path = agents_root.join("scripted-skill");
+    std::os::unix::fs::symlink(&real_target, &sym_path).unwrap();
+
+    // scan_local_skills must report extra_files_count > 0 for both and never loop.
+    let scanned = scan_local_skills(&h.nunchiro_home, &h.user_home, Some(&h.bot_id)).unwrap();
+    let api_cand = scanned.iter().find(|c| c.name == "api-guide").unwrap();
+    assert_eq!(api_cand.extra_files_count, 1);
+    assert!(api_cand.ineligible_reason.is_none());
+    let sym_cand = scanned.iter().find(|c| c.name == "scripted-skill").unwrap();
+    assert_eq!(sym_cand.extra_files_count, 2);
+    assert!(sym_cand.is_symlink);
+    assert!(sym_cand.ineligible_reason.is_none());
+
+    // MoveGlobal must be refused for both direct and symlinked multi-file skills.
+    let err_dir = attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Claude,
+        "api-guide",
+        SkillAttachMode::MoveGlobal,
+    )
+    .expect_err("MoveGlobal must refuse direct multi-file skill");
+    assert!(
+        err_dir.contains("supporting") || err_dir.contains("multi-file"),
+        "unexpected error: {err_dir}"
+    );
+    assert!(
+        src_dir.join("SKILL.md").is_file() && src_dir.join("references").join("api.md").is_file(),
+        "refused MoveGlobal must leave global multi-file directory untouched"
+    );
+    assert!(!has_bot_skill(
+        &h.nunchiro_home.join("team"),
+        &h.bot_id,
+        "api-guide"
+    ));
+
+    let err_sym = attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Agents,
+        "scripted-skill",
+        SkillAttachMode::MoveGlobal,
+    )
+    .expect_err("MoveGlobal must refuse symlinked multi-file skill");
+    assert!(
+        err_sym.contains("supporting") || err_sym.contains("multi-file"),
+        "unexpected error: {err_sym}"
+    );
+    assert!(
+        fs::symlink_metadata(&sym_path).is_ok(),
+        "refused MoveGlobal must leave global symlink untouched"
+    );
+
+    // Copy must still succeed for multi-file skills, keeping globals intact.
+    attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Claude,
+        "api-guide",
+        SkillAttachMode::Copy,
+    )
+    .unwrap();
+    assert!(has_bot_skill(
+        &h.nunchiro_home.join("team"),
+        &h.bot_id,
+        "api-guide"
+    ));
+    assert!(src_dir.join("references").join("api.md").is_file());
+}
+
+#[test]
+fn bot_skill_remove_with_restore_conflict_preserves_bot_copy() {
+    let h = Harness::new("conflict");
+    let src_dir = h.write_skill_dir(
+        LocalSkillSource::Agents,
+        "foo",
+        &valid_skill_md("foo", "Skill moved to bot A."),
+    );
+    attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Agents,
+        "foo",
+        SkillAttachMode::MoveGlobal,
+    )
+    .unwrap();
+    assert!(!src_dir.exists());
+
+    // Recreate ~/.agents/skills/foo to create a restore destination conflict.
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        src_dir.join("SKILL.md"),
+        valid_skill_md("foo", "Recreated global skill."),
+    )
+    .unwrap();
+
+    let err = remove_bot_skill(&h.nunchiro_home, &h.user_home, &h.bot_id, "foo", true).expect_err(
+        "remove_bot_skill(restore_global=true) must fail closed on destination conflict",
+    );
+    assert!(err.contains("already exists"), "unexpected error: {err}");
+    assert!(
+        has_bot_skill(&h.nunchiro_home.join("team"), &h.bot_id, "foo"),
+        "bot A's skill copy must still exist after failed restore_global"
+    );
+}
+
+#[test]
+fn bot_skill_provenance_does_not_leak_across_bots_or_sources() {
+    let h = Harness::new("prov");
+    let agents_dir = h.write_skill_dir(
+        LocalSkillSource::Agents,
+        "foo",
+        &valid_skill_md("foo", "From agents."),
+    );
+    let claude_dir = h.write_skill_dir(
+        LocalSkillSource::Claude,
+        "foo",
+        &valid_skill_md("foo", "From claude."),
+    );
+
+    // Bot A moves agents/foo; Bot B copies claude/foo.
+    attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Agents,
+        "foo",
+        SkillAttachMode::MoveGlobal,
+    )
+    .unwrap();
+    attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_b_id,
+        LocalSkillSource::Claude,
+        "foo",
+        SkillAttachMode::Copy,
+    )
+    .unwrap();
+
+    let bot_a_skills = list_attached_skills(&h.nunchiro_home, &h.bot_id).unwrap();
+    assert_eq!(bot_a_skills[0].moved_from, Some(LocalSkillSource::Agents));
+    assert!(bot_a_skills[0].can_restore_global);
+
+    let bot_b_skills = list_attached_skills(&h.nunchiro_home, &h.bot_b_id).unwrap();
+    assert_eq!(
+        bot_b_skills[0].moved_from, None,
+        "Bot B copied claude/foo and must not inherit Bot A's agents/foo backup badge"
+    );
+    assert!(!bot_b_skills[0].can_restore_global);
+
+    // Removing Bot B's foo with restore_global=true must NOT restore Bot A's agents/foo.
+    remove_bot_skill(&h.nunchiro_home, &h.user_home, &h.bot_b_id, "foo", true).unwrap();
+    assert!(
+        !agents_dir.exists(),
+        "Bot B removal must not restore Bot A's agents/foo backup"
+    );
+    assert!(claude_dir.join("SKILL.md").is_file());
+}
+
+#[test]
+fn bot_skill_stale_crash_window_backup_does_not_brick_move() {
+    let h = Harness::new("stale");
+    let src_dir = h.write_skill_dir(
+        LocalSkillSource::Agents,
+        "crash-recover",
+        &valid_skill_md("crash-recover", "Survived crash before rename."),
+    );
+
+    // Simulate crash right after writing backup.json, before moving entry.
+    let backup_dir = backup_dir_path(&h.nunchiro_home, LocalSkillSource::Agents, "crash-recover");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let meta = DisabledGlobalBackup {
+        version: 1,
+        name: "crash-recover".into(),
+        source_kind: LocalSkillSource::Agents,
+        original_path: src_dir.clone(),
+        display_path: "~/.agents/skills/crash-recover".into(),
+        was_symlink: false,
+        symlink_target: None,
+        attached_bots: vec![h.bot_id.clone()],
+        disabled_at_ms: 1,
+    };
+    fs::write(
+        backup_dir.join(DISABLED_META_FILE),
+        serde_json::to_vec_pretty(&meta).unwrap(),
+    )
+    .unwrap();
+
+    // Stale backup without entry must not appear as an active disabled global backup.
+    assert!(
+        list_disabled_global_skills(&h.nunchiro_home, Some(&h.user_home))
+            .unwrap()
+            .is_empty(),
+        "stale crash-window backup must not appear in disabled_globals"
+    );
+
+    // Moving the live skill now must clean up the stale crash-window backup and succeed.
+    let attached = attach_local_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        &h.bot_id,
+        LocalSkillSource::Agents,
+        "crash-recover",
+        SkillAttachMode::MoveGlobal,
+    )
+    .expect("stale backup without entry must not brick future moves");
+    assert_eq!(attached.len(), 1);
+    assert!(!src_dir.exists());
+    assert!(backup_dir.join(DISABLED_ENTRY_NAME).is_dir());
+
+    // Simulate crash right after restore moved entry back, before backup.json was removed.
+    fs::rename(backup_dir.join(DISABLED_ENTRY_NAME), &src_dir).unwrap();
+    restore_global_skill(
+        &h.nunchiro_home,
+        &h.user_home,
+        LocalSkillSource::Agents,
+        "crash-recover",
+        Some(&h.bot_id),
+    )
+    .expect("restore_global_skill must clean up stale post-restore backup.json");
+    assert!(
+        !backup_dir.exists(),
+        "stale backup dir must be removed after recovery"
+    );
 }

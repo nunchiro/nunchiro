@@ -1247,7 +1247,7 @@ button.bot-sched:hover {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-12);
-  padding: var(--sp-8) var(--sp-10, 10px);
+  padding: var(--sp-8) var(--sp-12);
   border: 1px solid var(--line);
   border-radius: var(--r-8);
   background: var(--tint-1);
@@ -1260,7 +1260,7 @@ button.bot-sched:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2, 2px);
+  gap: var(--sp-2);
 }
 .bot-skill-top {
   display: flex;
@@ -1277,7 +1277,8 @@ button.bot-sched:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bot-skill-reason {
+.bot-skill-reason,
+.bot-skill-multifile {
   font-size: var(--fs-11);
   color: var(--muted);
 }
@@ -1296,13 +1297,30 @@ button.bot-sched:hover {
 .bot-skill-acts {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--sp-6);
+}
+.bot-skills-disabled {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin-top: var(--sp-8);
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+}
+.bot-skills-disabled-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-6);
+  font-size: var(--fs-12);
 }
 .bot-skills-picker {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-10, 10px);
+  gap: var(--sp-8);
   margin-top: var(--sp-4);
   padding: var(--sp-12);
   border: 1px solid var(--line);
@@ -1318,29 +1336,23 @@ button.bot-sched:hover {
 .bot-skills-picker-head .sp {
   flex: 1;
 }
-.bot-skills-modes {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--sp-8);
-}
-.bot-skills-mode {
+.bot-skill-cand-modes {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-8);
-  padding: var(--sp-8) var(--sp-10, 10px);
-  border: 1px solid var(--line);
-  border-radius: var(--r-8);
-  cursor: pointer;
+  margin-top: var(--sp-4);
+}
+.bot-skill-mode-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
   font-size: var(--fs-12);
+  cursor: pointer;
 }
-.bot-skills-mode[data-selected] {
-  border-color: var(--accent, var(--text));
-  background: var(--tint-1);
-}
-.bot-skills-mode > span {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2, 2px);
+.bot-skill-mode-opt[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .bot-skills-cap {
   font-size: var(--fs-12);

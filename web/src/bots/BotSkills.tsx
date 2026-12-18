@@ -13,6 +13,7 @@ import {
   scanLocalSkills,
   type AttachedBotSkill,
   type Bot,
+  type DisabledGlobalSkill,
   type LocalSkillCandidate,
   type LocalSkillSource,
   type SkillAttachMode,
@@ -41,11 +42,13 @@ function sourceLabel(t: T, source: LocalSkillSource): string {
 
 export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }) {
   const [skills, setSkills] = useState<AttachedBotSkill[] | null>(null);
+  const [disabledGlobals, setDisabledGlobals] = useState<DisabledGlobalSkill[]>([]);
   const [maxSkills, setMaxSkills] = useState(DEFAULT_MAX_SKILLS);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [candidates, setCandidates] = useState<LocalSkillCandidate[] | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [mode, setMode] = useState<SkillAttachMode>('move_global');
+  const [scanError, setScanError] = useState<unknown>('');
+  const [candModes, setCandModes] = useState<Record<string, SkillAttachMode>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>('');
   const [notice, setNotice] = useState('');
@@ -55,6 +58,7 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
       const reply = await listBotSkills(core, bot.id);
       setSkills(reply.skills);
       setMaxSkills(reply.max_skills);
+      setDisabledGlobals(reply.disabled_globals ?? []);
       setError('');
     } catch (err) {
       setError(err);
@@ -64,12 +68,14 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
 
   const loadScan = useCallback(async () => {
     setScanning(true);
+    setScanError('');
     try {
       const reply = await scanLocalSkills(core, bot.id);
       setCandidates(reply.skills);
-      setError('');
+      if (reply.disabled_globals) setDisabledGlobals(reply.disabled_globals);
+      setScanError('');
     } catch (err) {
-      setError(err);
+      setScanError(err);
     } finally {
       setScanning(false);
     }
@@ -77,9 +83,12 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
 
   useEffect(() => {
     setSkills(null);
+    setDisabledGlobals([]);
     setCandidates(null);
+    setCandModes({});
     setPickerOpen(false);
     setError('');
+    setScanError('');
     setNotice('');
     void loadAttached();
   }, [bot.id, loadAttached]);
@@ -91,15 +100,22 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
     if (next) void loadScan();
   };
 
+  const effectiveMode = (cand: LocalSkillCandidate): SkillAttachMode => {
+    if (cand.extra_files_count > 0) return 'copy';
+    return candModes[`${cand.source_kind}:${cand.name}`] ?? 'move_global';
+  };
+
   const handleAttach = async (cand: LocalSkillCandidate) => {
     if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const reply = await attachLocalSkill(core, bot.id, cand.source_kind, cand.name, mode);
+      const chosenMode = effectiveMode(cand);
+      const reply = await attachLocalSkill(core, bot.id, cand.source_kind, cand.name, chosenMode);
       setSkills(reply.skills);
       setMaxSkills(reply.max_skills);
+      setDisabledGlobals(reply.disabled_globals ?? []);
       await loadScan();
     } catch (err) {
       setError(err);
@@ -108,15 +124,16 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
     }
   };
 
-  const handleRemove = async (name: string) => {
+  const handleRemove = async (name: string, restoreGlobal: boolean) => {
     if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const reply = await removeBotSkill(core, bot.id, name, false);
+      const reply = await removeBotSkill(core, bot.id, name, restoreGlobal);
       setSkills(reply.skills);
       setMaxSkills(reply.max_skills);
+      setDisabledGlobals(reply.disabled_globals ?? []);
       if (pickerOpen) await loadScan();
     } catch (err) {
       setError(err);
@@ -125,16 +142,17 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
     }
   };
 
-  const handleRestore = async (skill: AttachedBotSkill) => {
-    if (busy || !skill.moved_from) return;
+  const handleRestore = async (sourceKind: LocalSkillSource, name: string) => {
+    if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const reply = await restoreGlobalSkill(core, skill.moved_from, skill.name, bot.id);
+      const reply = await restoreGlobalSkill(core, sourceKind, name, bot.id);
       if (reply.skills) setSkills(reply.skills);
       else await loadAttached();
-      setNotice(t('bots.skills.restored', { name: skill.name, path: reply.restored_path }));
+      if (reply.disabled_globals) setDisabledGlobals(reply.disabled_globals);
+      setNotice(t('bots.skills.restored', { name, path: reply.restored_path }));
       if (pickerOpen) await loadScan();
     } catch (err) {
       setError(err);
@@ -145,6 +163,15 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
 
   const attachedCount = skills?.length ?? 0;
   const atCap = attachedCount >= maxSkills;
+  const shownOnAttached = new Set(
+    (skills ?? [])
+      .filter((s) => s.can_restore_global && s.moved_from)
+      .map((s) => `${s.moved_from}:${s.name}`),
+  );
+  const remainingDisabledGlobals = disabledGlobals.filter(
+    (b) => !shownOnAttached.has(`${b.source_kind}:${b.name}`),
+  );
+  const displayError = error || scanError;
 
   return (
     <section className="bot-card bot-skills" data-bot-skills aria-label={t('bots.skills.title')}>
@@ -164,7 +191,7 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
         </button>
       </header>
 
-      <ErrorLine t={t} error={error ? rawError(error) : ''} />
+      <ErrorLine t={t} error={displayError ? rawError(displayError) : ''} />
       {notice && (
         <div className="bot-skills-notice" role="status" data-bot-skills-notice>
           {notice}
@@ -193,28 +220,81 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
               </div>
               <div className="bot-skill-acts">
                 {skill.can_restore_global && skill.moved_from && (
-                  <button
-                    type="button"
-                    className="btn"
-                    data-bot-skill-restore={skill.name}
-                    disabled={busy}
-                    onClick={() => void handleRestore(skill)}
-                  >
-                    {t('bots.skills.restore')}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      data-bot-skill-restore={skill.name}
+                      aria-label={t('bots.skills.restoreAria', { name: skill.name })}
+                      disabled={busy}
+                      onClick={() => void handleRestore(skill.moved_from!, skill.name)}
+                    >
+                      {t('bots.skills.restore')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      data-bot-skill-remove-restore={skill.name}
+                      aria-label={t('bots.skills.removeRestoreAria', { name: skill.name })}
+                      disabled={busy}
+                      onClick={() => void handleRemove(skill.name, true)}
+                    >
+                      {t('bots.skills.removeAndRestore')}
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
                   className="btn"
                   data-bot-skill-remove={skill.name}
+                  aria-label={t('bots.skills.removeAria', { name: skill.name })}
                   disabled={busy}
-                  onClick={() => void handleRemove(skill.name)}
+                  onClick={() => void handleRemove(skill.name, false)}
                 >
                   {t('bots.skills.remove')}
                 </button>
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {remainingDisabledGlobals.length > 0 && (
+        <div className="bot-skills-disabled" data-bot-skills-disabled-globals>
+          <div className="bot-skills-disabled-head">
+            <b>{t('bots.skills.disabledTitle')}</b>
+            <span className="dim">{t('bots.skills.disabledHint')}</span>
+          </div>
+          <div className="bot-skills-list">
+            {remainingDisabledGlobals.map((backup) => {
+              const key = `${backup.source_kind}:${backup.name}`;
+              return (
+                <div className="bot-skill-row" key={key} data-disabled-global={key}>
+                  <div className="bot-skill-info">
+                    <div className="bot-skill-top">
+                      <b className="bot-skill-name">{backup.name}</b>
+                      <span className="bot-skill-source" data-source={backup.source_kind}>
+                        {sourceLabel(t, backup.source_kind)}
+                      </span>
+                    </div>
+                    <span className="bot-skill-desc dim">{backup.display_path}</span>
+                  </div>
+                  <div className="bot-skill-acts">
+                    <button
+                      type="button"
+                      className="btn"
+                      data-disabled-global-restore={key}
+                      aria-label={t('bots.skills.restoreAria', { name: backup.name })}
+                      disabled={busy}
+                      onClick={() => void handleRestore(backup.source_kind, backup.name)}
+                    >
+                      {t('bots.skills.restore')}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -231,35 +311,6 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
             </button>
           </div>
 
-          <div className="bot-skills-modes" role="radiogroup" aria-label={t('bots.skills.modeLabel')}>
-            <label className="bot-skills-mode" data-mode="move_global" data-selected={mode === 'move_global' || undefined}>
-              <input
-                type="radio"
-                name={`bot-skill-mode-${bot.id}`}
-                value="move_global"
-                checked={mode === 'move_global'}
-                onChange={() => setMode('move_global')}
-              />
-              <span>
-                <b>{t('bots.skills.modeMove')}</b>
-                <small className="dim">{t('bots.skills.modeMoveHint')}</small>
-              </span>
-            </label>
-            <label className="bot-skills-mode" data-mode="copy" data-selected={mode === 'copy' || undefined}>
-              <input
-                type="radio"
-                name={`bot-skill-mode-${bot.id}`}
-                value="copy"
-                checked={mode === 'copy'}
-                onChange={() => setMode('copy')}
-              />
-              <span>
-                <b>{t('bots.skills.modeCopy')}</b>
-                <small className="dim">{t('bots.skills.modeCopyHint')}</small>
-              </span>
-            </label>
-          </div>
-
           {atCap && (
             <div className="bot-skills-cap dim" role="status">
               {t('bots.skills.capReached', { max: maxSkills })}
@@ -268,19 +319,22 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
 
           {scanning && candidates === null ? (
             <span className="bot-skills-empty dim">{t('bots.skills.scanning')}</span>
-          ) : !candidates || candidates.length === 0 ? (
+          ) : scanError ? null : !candidates || candidates.length === 0 ? (
             <span className="bot-skills-empty dim">{t('bots.skills.noneFound')}</span>
           ) : (
             <div className="bot-skills-candidates">
               {candidates.map((cand) => {
                 const key = `${cand.source_kind}:${cand.name}`;
                 const ineligible = Boolean(cand.ineligible_reason);
+                const isMultiFile = cand.extra_files_count > 0;
+                const chosenMode = effectiveMode(cand);
                 return (
                   <div
                     className="bot-skill-cand"
                     key={key}
                     data-local-skill={key}
                     data-ineligible={ineligible || undefined}
+                    data-multifile={isMultiFile || undefined}
                   >
                     <div className="bot-skill-info">
                       <div className="bot-skill-top">
@@ -297,6 +351,52 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
                           {cand.ineligible_reason}
                         </span>
                       )}
+                      {!ineligible && isMultiFile && (
+                        <span className="bot-skill-multifile dim" data-multifile-note>
+                          {cand.extra_files_count === 1
+                            ? t('bots.skills.multiFileOne')
+                            : t('bots.skills.multiFileMany', { n: cand.extra_files_count })}
+                        </span>
+                      )}
+                      {!ineligible && !cand.already_attached && (
+                        <div
+                          className="bot-skill-cand-modes"
+                          role="radiogroup"
+                          aria-label={t('bots.skills.modeForSkill', { name: cand.name })}
+                        >
+                          <label
+                            className="bot-skill-mode-opt"
+                            data-mode="move_global"
+                            data-selected={chosenMode === 'move_global' || undefined}
+                            data-disabled={isMultiFile || undefined}
+                          >
+                            <input
+                              type="radio"
+                              name={`bot-skill-mode-${bot.id}-${key}`}
+                              value="move_global"
+                              checked={chosenMode === 'move_global'}
+                              disabled={busy || isMultiFile}
+                              onChange={() => setCandModes((m) => ({ ...m, [key]: 'move_global' }))}
+                            />
+                            <span>{t('bots.skills.modeMove')}</span>
+                          </label>
+                          <label
+                            className="bot-skill-mode-opt"
+                            data-mode="copy"
+                            data-selected={chosenMode === 'copy' || undefined}
+                          >
+                            <input
+                              type="radio"
+                              name={`bot-skill-mode-${bot.id}-${key}`}
+                              value="copy"
+                              checked={chosenMode === 'copy'}
+                              disabled={busy}
+                              onChange={() => setCandModes((m) => ({ ...m, [key]: 'copy' }))}
+                            />
+                            <span>{t('bots.skills.modeCopy')}</span>
+                          </label>
+                        </div>
+                      )}
                     </div>
                     <div className="bot-skill-acts">
                       {ineligible ? null : cand.already_attached ? (
@@ -308,10 +408,15 @@ export function BotSkills({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
                           type="button"
                           className="btn p"
                           data-local-skill-attach={key}
+                          aria-label={
+                            chosenMode === 'move_global'
+                              ? t('bots.skills.confirmMoveAria', { name: cand.name })
+                              : t('bots.skills.confirmCopyAria', { name: cand.name })
+                          }
                           disabled={busy || atCap}
                           onClick={() => void handleAttach(cand)}
                         >
-                          {mode === 'move_global' ? t('bots.skills.confirmMove') : t('bots.skills.confirmCopy')}
+                          {chosenMode === 'move_global' ? t('bots.skills.confirmMove') : t('bots.skills.confirmCopy')}
                         </button>
                       )}
                     </div>

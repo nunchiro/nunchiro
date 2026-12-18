@@ -8,22 +8,33 @@ declare module '../index' {
     'bots.skills.loading': true;
     'bots.skills.movedBadge': true;
     'bots.skills.restore': true;
+    'bots.skills.removeAndRestore': true;
     'bots.skills.remove': true;
+    'bots.skills.restoreAria': true;
+    'bots.skills.removeRestoreAria': true;
+    'bots.skills.removeAria': true;
     'bots.skills.restored': true;
+    'bots.skills.disabledTitle': true;
+    'bots.skills.disabledHint': true;
     'bots.skills.pickerTitle': true;
     'bots.skills.refresh': true;
     'bots.skills.close': true;
     'bots.skills.modeLabel': true;
+    'bots.skills.modeForSkill': true;
     'bots.skills.modeMove': true;
     'bots.skills.modeMoveHint': true;
     'bots.skills.modeCopy': true;
     'bots.skills.modeCopyHint': true;
+    'bots.skills.multiFileOne': true;
+    'bots.skills.multiFileMany': true;
     'bots.skills.scanning': true;
     'bots.skills.noneFound': true;
     'bots.skills.attached': true;
     'bots.skills.symlink': true;
     'bots.skills.confirmMove': true;
     'bots.skills.confirmCopy': true;
+    'bots.skills.confirmMoveAria': true;
+    'bots.skills.confirmCopyAria': true;
     'bots.skills.capReached': true;
     'bots.skills.source.agents': true;
     'bots.skills.source.claude': true;
@@ -40,22 +51,33 @@ export const en = {
   'bots.skills.loading': 'Loading skills…',
   'bots.skills.movedBadge': 'Moved from global',
   'bots.skills.restore': 'Restore to global',
+  'bots.skills.removeAndRestore': 'Remove & restore',
   'bots.skills.remove': 'Remove',
+  'bots.skills.restoreAria': 'Restore {name} to global skills',
+  'bots.skills.removeRestoreAria': 'Remove {name} from this bot and restore to global skills',
+  'bots.skills.removeAria': 'Remove {name} from this bot',
   'bots.skills.restored': 'Restored {name} to {path}.',
+  'bots.skills.disabledTitle': 'Disabled in global (backups)',
+  'bots.skills.disabledHint': 'Moved out of global skills and still restorable with one click.',
   'bots.skills.pickerTitle': 'Local skills',
   'bots.skills.refresh': 'Refresh',
   'bots.skills.close': 'Done',
   'bots.skills.modeLabel': 'When attaching a local skill',
+  'bots.skills.modeForSkill': 'Attach mode for {name}',
   'bots.skills.modeMove': 'Move to this bot only',
   'bots.skills.modeMoveHint': 'Recommended — disables in global skills with reversible backup so other chats stay lean.',
   'bots.skills.modeCopy': 'Copy only',
   'bots.skills.modeCopyHint': 'Keeps skill active in global chats too.',
+  'bots.skills.multiFileOne': 'Has 1 extra file — Copy SKILL.md only; Move disabled to keep supporting files intact',
+  'bots.skills.multiFileMany': 'Has {n} extra files — Copy SKILL.md only; Move disabled to keep supporting files intact',
   'bots.skills.scanning': 'Scanning local skills…',
   'bots.skills.noneFound': 'No local skills found in ~/.claude/skills, ~/.agents/skills, ~/.codex/skills, or Nunchiro skills.',
   'bots.skills.attached': 'Attached',
   'bots.skills.symlink': 'symlink',
   'bots.skills.confirmMove': 'Move here',
   'bots.skills.confirmCopy': 'Copy here',
+  'bots.skills.confirmMoveAria': 'Move {name} to this bot only',
+  'bots.skills.confirmCopyAria': 'Copy {name} to this bot',
   'bots.skills.capReached': 'This bot already has the maximum of {max} skills.',
   'bots.skills.source.agents': 'Agents',
   'bots.skills.source.claude': 'Claude',

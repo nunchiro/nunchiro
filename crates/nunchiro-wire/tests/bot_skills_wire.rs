@@ -1,7 +1,7 @@
 use nunchiro_vocab::{AgentAccess, BrowserAccess, HandsAccess, PeerAccess, RouteKind, TokenAccess};
 use nunchiro_wire::{
-    AttachedBotSkill, BOT_SKILL_ALL_OPS, BotSkillReply, BotSkillReq, LocalSkillCandidate,
-    LocalSkillSource, SkillAttachMode,
+    AttachedBotSkill, BOT_SKILL_ALL_OPS, BotSkillReply, BotSkillReq, DisabledGlobalSkill,
+    LocalSkillCandidate, LocalSkillSource, SkillAttachMode,
 };
 
 #[test]
@@ -56,6 +56,13 @@ fn bot_skill_req_roundtrip_and_strict_owner_only_access() {
 
 #[test]
 fn bot_skill_reply_roundtrip() {
+    let sample_disabled = DisabledGlobalSkill {
+        source_kind: LocalSkillSource::Claude,
+        name: "daily-triage".into(),
+        display_path: "~/.claude/skills/daily-triage".into(),
+        attached_bots: vec!["bot-1".into()],
+        moved_at_ms: 1_700_000_000_000,
+    };
     let replies = vec![
         BotSkillReply::BotSkills {
             bot_id: "bot-1".into(),
@@ -68,6 +75,7 @@ fn bot_skill_reply_roundtrip() {
                 can_restore_global: true,
             }],
             max_skills: 12,
+            disabled_globals: vec![sample_disabled.clone()],
         },
         BotSkillReply::BotLocalSkills {
             skills: vec![LocalSkillCandidate {
@@ -78,14 +86,17 @@ fn bot_skill_reply_roundtrip() {
                 description: "Draft release notes.".into(),
                 is_symlink: true,
                 already_attached: false,
+                extra_files_count: 2,
                 ineligible_reason: None,
             }],
+            disabled_globals: vec![sample_disabled],
         },
         BotSkillReply::BotSkillRestored {
             source_kind: LocalSkillSource::Agents,
             name: "release-notes".into(),
             restored_path: "~/.agents/skills/release-notes".into(),
             skills: Some(vec![]),
+            disabled_globals: vec![],
         },
     ];
     for reply in replies {

@@ -67,6 +67,18 @@ pub struct AttachedBotSkill {
     pub can_restore_global: bool,
 }
 
+/// One disabled global skill currently held in reversible backup (`<home>/disabled-global-skills/`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DisabledGlobalSkill {
+    pub source_kind: LocalSkillSource,
+    pub name: String,
+    pub display_path: String,
+    #[serde(default)]
+    pub attached_bots: Vec<String>,
+    pub moved_at_ms: u64,
+}
+
 /// One local skill discovered under a whitelisted user skill root.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -78,6 +90,8 @@ pub struct LocalSkillCandidate {
     pub description: String,
     pub is_symlink: bool,
     pub already_attached: bool,
+    #[serde(default)]
+    pub extra_files_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ineligible_reason: Option<String>,
 }
@@ -119,9 +133,13 @@ pub enum BotSkillReply {
         bot_id: String,
         skills: Vec<AttachedBotSkill>,
         max_skills: usize,
+        #[serde(default)]
+        disabled_globals: Vec<DisabledGlobalSkill>,
     },
     BotLocalSkills {
         skills: Vec<LocalSkillCandidate>,
+        #[serde(default)]
+        disabled_globals: Vec<DisabledGlobalSkill>,
     },
     BotSkillRestored {
         source_kind: LocalSkillSource,
@@ -129,6 +147,8 @@ pub enum BotSkillReply {
         restored_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         skills: Option<Vec<AttachedBotSkill>>,
+        #[serde(default)]
+        disabled_globals: Vec<DisabledGlobalSkill>,
     },
 }
 

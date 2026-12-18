@@ -7,16 +7,17 @@ use crate::store;
 use crate::team::Team;
 use crate::team::face::validate_bot_id;
 use nunchiro_wire::{
-    AttachedBotSkill, BotSkillReply, BotSkillReq, LocalSkillCandidate, LocalSkillSource,
-    SkillAttachMode,
+    AttachedBotSkill, BotSkillReply, BotSkillReq, DisabledGlobalSkill, LocalSkillCandidate,
+    LocalSkillSource, SkillAttachMode,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -25,6 +26,8 @@ const SKILL_FILE: &str = "SKILL.md";
 pub const MAX_BOT_SKILLS: usize = 12;
 pub const MAX_SKILL_BYTES: usize = 32 * 1024;
 const MAX_SCAN_ENTRIES: usize = 200;
+const MAX_EXTRA_DEPTH: usize = 8;
+const MAX_EXTRA_VISIT: usize = 256;
 const MAX_DESCRIPTION_CHARS: usize = 140;
 const DISABLED_GLOBAL_DIR: &str = "disabled-global-skills";
 const DISABLED_META_FILE: &str = "backup.json";
@@ -298,39 +301,44 @@ pub(crate) fn quote_brief(team_dir: &Path, bot_id: &str) -> String {
     out
 }
 
-/// Removes `<team_dir>/<bot_id>/skills` without following symlinks.
+/// Removes `<team_dir>/<bot_id>/skills` without following symlinks and scrubs `bot_id` from
+/// `attached_bots` in any disabled global skill backup metadata so backups remain discoverable
+/// and restorable after bot deletion.
 pub(crate) fn remove_in_team_dir(team_dir: &Path, bot_id: &str) {
     if validate_bot_id(bot_id).is_err() {
         return;
     }
     let skills_root = team_dir.join(bot_id).join(SKILLS_DIR);
-    let Ok(meta) = fs::symlink_metadata(&skills_root) else {
-        return;
-    };
-    if !meta.file_type().is_dir() {
-        return;
-    }
-    if let Ok(entries) = fs::read_dir(&skills_root) {
-        for entry in entries.flatten() {
-            let dir = entry.path();
-            let Ok(m) = fs::symlink_metadata(&dir) else {
-                continue;
-            };
-            if m.file_type().is_dir() {
-                let file = dir.join(SKILL_FILE);
-                if fs::symlink_metadata(&file).is_ok()
-                    && let Err(e) = fs::remove_file(&file)
-                {
-                    eprintln!("bot {bot_id}: skill file not removed: {e}");
-                }
-                if let Err(e) = fs::remove_dir(&dir) {
-                    eprintln!("bot {bot_id}: skill dir not removed: {e}");
+    if let Ok(meta) = fs::symlink_metadata(&skills_root)
+        && meta.file_type().is_dir()
+    {
+        if let Ok(entries) = fs::read_dir(&skills_root) {
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                let Ok(m) = fs::symlink_metadata(&dir) else {
+                    continue;
+                };
+                if m.file_type().is_dir() {
+                    let file = dir.join(SKILL_FILE);
+                    if fs::symlink_metadata(&file).is_ok()
+                        && let Err(e) = fs::remove_file(&file)
+                    {
+                        eprintln!("bot {bot_id}: skill file not removed: {e}");
+                    }
+                    if let Err(e) = fs::remove_dir(&dir) {
+                        eprintln!("bot {bot_id}: skill dir not removed: {e}");
+                    }
                 }
             }
         }
+        if let Err(e) = fs::remove_dir(&skills_root) {
+            eprintln!("bot {bot_id}: skills dir not removed: {e}");
+        }
     }
-    if let Err(e) = fs::remove_dir(&skills_root) {
-        eprintln!("bot {bot_id}: skills dir not removed: {e}");
+    if let Some(nunchiro_home) = team_dir.parent()
+        && let Ok(_lock) = op_lock()
+    {
+        scrub_bot_from_backups_unlocked(nunchiro_home, bot_id);
     }
 }
 
@@ -590,6 +598,75 @@ fn read_local_skill(skill_file: &Path, name: &str) -> ReadLocalSkill {
     }
 }
 
+/// Counts extra supporting files or folders inside `skill_dir` beyond top-level `SKILL.md`.
+/// Resolves `skill_dir` once if symlinked, then traverses with `symlink_metadata` (never following
+/// inner symlinks), bounded depth, visited `(dev, ino)` deduplication, and bounded visit count.
+fn count_extra_files(skill_dir: &Path) -> Result<u32, String> {
+    let root = fs::canonicalize(skill_dir)
+        .map_err(|e| format!("could not resolve local skill directory: {e}"))?;
+    let root_meta =
+        fs::metadata(&root).map_err(|e| format!("could not inspect local skill directory: {e}"))?;
+    if !root_meta.is_dir() {
+        return Err("local skill is not a readable directory".into());
+    }
+
+    let mut visited_dirs: HashSet<(u64, u64)> = HashSet::new();
+    visited_dirs.insert((root_meta.dev(), root_meta.ino()));
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root, 0)];
+    let mut extra: u32 = 0;
+    let mut seen: usize = 0;
+
+    while let Some((dir, depth)) = stack.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => {
+                if depth == 0 {
+                    return Err("could not read local skill directory".into());
+                }
+                extra = extra.saturating_add(1);
+                continue;
+            }
+        };
+        let mut had_child = false;
+        for entry in entries {
+            seen += 1;
+            if seen > MAX_EXTRA_VISIT {
+                return Ok(extra.max(1));
+            }
+            let Ok(entry) = entry else {
+                extra = extra.saturating_add(1);
+                continue;
+            };
+            if depth == 0 && entry.file_name() == SKILL_FILE {
+                continue;
+            }
+            had_child = true;
+            let path = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                extra = extra.saturating_add(1);
+                continue;
+            };
+            if meta.file_type().is_dir() {
+                if depth >= MAX_EXTRA_DEPTH {
+                    extra = extra.saturating_add(1);
+                    continue;
+                }
+                if visited_dirs.insert((meta.dev(), meta.ino())) {
+                    stack.push((path, depth + 1));
+                } else {
+                    extra = extra.saturating_add(1);
+                }
+            } else {
+                extra = extra.saturating_add(1);
+            }
+        }
+        if depth > 0 && !had_child {
+            extra = extra.saturating_add(1);
+        }
+    }
+    Ok(extra)
+}
+
 /// Scans whitelisted local user skill roots (`~/.agents/skills`, `~/.claude/skills`,
 /// `~/.codex/skills`, and `<nunchiro_home>/skills`) and reports eligibility per skill.
 pub fn scan_local_skills(
@@ -636,6 +713,10 @@ pub fn scan_local_skills(
                 continue;
             }
             let read = read_local_skill(&skill_file, &name);
+            let (extra_files_count, ineligible_reason) = match count_extra_files(&entry_path) {
+                Ok(n) => (n, read.ineligible_reason),
+                Err(reason) => (0, read.ineligible_reason.or(Some(reason))),
+            };
             let already_attached =
                 bot_id.is_some_and(|id| valid_name(&name) && has_bot_skill(&team_dir, id, &name));
             out.push(LocalSkillCandidate {
@@ -646,7 +727,8 @@ pub fn scan_local_skills(
                 description: read.description,
                 is_symlink,
                 already_attached,
-                ineligible_reason: read.ineligible_reason,
+                extra_files_count,
+                ineligible_reason,
             });
         }
     }
@@ -683,7 +765,86 @@ fn read_backup_at(
     serde_json::from_slice(&buf).ok()
 }
 
-fn load_all_backups(nunchiro_home: &Path) -> Vec<DisabledGlobalBackup> {
+fn symlink_already_at_dest(
+    nunchiro_home: &Path,
+    user_home: &Path,
+    backup: &DisabledGlobalBackup,
+) -> bool {
+    let Some(ref target) = backup.symlink_target else {
+        return false;
+    };
+    let Ok(dest) = resolve_source_entry(nunchiro_home, user_home, backup.source_kind, &backup.name)
+    else {
+        return false;
+    };
+    fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink())
+        && fs::read_link(&dest).ok().as_deref() == Some(target.as_path())
+}
+
+fn backup_is_active(
+    nunchiro_home: &Path,
+    user_home: Option<&Path>,
+    backup: &DisabledGlobalBackup,
+) -> bool {
+    if !valid_name(&backup.name) || !is_single_normal_component(&backup.name) {
+        return false;
+    }
+    if backup.was_symlink {
+        if backup.symlink_target.is_none() {
+            return false;
+        }
+        if let Some(uh) = user_home
+            && symlink_already_at_dest(nunchiro_home, uh, backup)
+        {
+            return false;
+        }
+        true
+    } else {
+        let entry = backup_dir_path(nunchiro_home, backup.source_kind, &backup.name)
+            .join(DISABLED_ENTRY_NAME);
+        fs::symlink_metadata(&entry).is_ok()
+    }
+}
+
+fn remove_stale_backup_dir(nunchiro_home: &Path, source: LocalSkillSource, name: &str) {
+    let disabled_root = nunchiro_home.join(DISABLED_GLOBAL_DIR);
+    let source_dir = disabled_root.join(source.as_str());
+    let backup_dir = source_dir.join(name);
+    if check_real_dir_if_exists(&disabled_root).is_err()
+        || check_real_dir_if_exists(&source_dir).is_err()
+        || check_real_dir_if_exists(&backup_dir).is_err()
+    {
+        return;
+    }
+    let meta_path = backup_dir.join(DISABLED_META_FILE);
+    if fs::symlink_metadata(&meta_path).is_ok_and(|m| m.file_type().is_file()) {
+        let _ = fs::remove_file(&meta_path);
+    }
+    let _ = fs::remove_dir(&backup_dir);
+    let _ = fs::remove_dir(&source_dir);
+    let _ = fs::remove_dir(&disabled_root);
+}
+
+fn clear_stale_backup_slot_if_safe(
+    nunchiro_home: &Path,
+    user_home: &Path,
+    source: LocalSkillSource,
+    name: &str,
+) {
+    let backup_dir = backup_dir_path(nunchiro_home, source, name);
+    if fs::symlink_metadata(&backup_dir).is_err() {
+        return;
+    }
+    let stale = match read_backup_at(nunchiro_home, source, name) {
+        Some(backup) => !backup_is_active(nunchiro_home, Some(user_home), &backup),
+        None => fs::symlink_metadata(backup_dir.join(DISABLED_ENTRY_NAME)).is_err(),
+    };
+    if stale {
+        remove_stale_backup_dir(nunchiro_home, source, name);
+    }
+}
+
+fn load_all_backups(nunchiro_home: &Path, user_home: Option<&Path>) -> Vec<DisabledGlobalBackup> {
     let root = nunchiro_home.join(DISABLED_GLOBAL_DIR);
     let Ok(meta) = fs::symlink_metadata(&root) else {
         return vec![];
@@ -707,12 +868,56 @@ fn load_all_backups(nunchiro_home: &Path) -> Vec<DisabledGlobalBackup> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if let Some(backup) = read_backup_at(nunchiro_home, source, &name) {
+            if let Some(backup) = read_backup_at(nunchiro_home, source, &name)
+                && backup.source_kind == source
+                && backup.name == name
+                && backup_is_active(nunchiro_home, user_home, &backup)
+            {
                 out.push(backup);
             }
         }
     }
+    out.sort_by(|a, b| a.source_kind.cmp(&b.source_kind).then(a.name.cmp(&b.name)));
     out
+}
+
+fn disabled_globals_from_backups(backups: &[DisabledGlobalBackup]) -> Vec<DisabledGlobalSkill> {
+    backups
+        .iter()
+        .map(|b| DisabledGlobalSkill {
+            source_kind: b.source_kind,
+            name: b.name.clone(),
+            display_path: b.display_path.clone(),
+            attached_bots: b.attached_bots.clone(),
+            moved_at_ms: b.disabled_at_ms,
+        })
+        .collect()
+}
+
+fn scrub_bot_from_backups_unlocked(nunchiro_home: &Path, bot_id: &str) {
+    let disabled_root = nunchiro_home.join(DISABLED_GLOBAL_DIR);
+    if check_real_dir_if_exists(&disabled_root).is_err() {
+        return;
+    }
+    for mut backup in load_all_backups(nunchiro_home, None) {
+        if !backup.attached_bots.iter().any(|id| id == bot_id) {
+            continue;
+        }
+        let source_dir = disabled_root.join(backup.source_kind.as_str());
+        let backup_dir = source_dir.join(&backup.name);
+        if check_real_dir_if_exists(&source_dir).is_err()
+            || check_real_dir_if_exists(&backup_dir).is_err()
+        {
+            continue;
+        }
+        backup.attached_bots.retain(|id| id != bot_id);
+        let meta_path = backup_dir.join(DISABLED_META_FILE);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&backup)
+            && let Err(e) = store::atomic_write(&meta_path, &bytes)
+        {
+            eprintln!("bot {bot_id}: backup metadata not updated: {e}");
+        }
+    }
 }
 
 fn find_backup_for_skill(
@@ -723,18 +928,19 @@ fn find_backup_for_skill(
     backups
         .iter()
         .find(|b| b.name == name && b.attached_bots.iter().any(|id| id == bot_id))
-        .or_else(|| backups.iter().find(|b| b.name == name))
         .cloned()
 }
 
 fn list_attached_skills_unlocked(
     nunchiro_home: &Path,
+    user_home: Option<&Path>,
     bot_id: &str,
-) -> Result<Vec<AttachedBotSkill>, String> {
+) -> Result<(Vec<AttachedBotSkill>, Vec<DisabledGlobalSkill>), String> {
     ensure_bot_exists(nunchiro_home, bot_id)?;
     let skills = load_bot_skills(&nunchiro_home.join("team"), bot_id);
-    let backups = load_all_backups(nunchiro_home);
-    Ok(skills
+    let backups = load_all_backups(nunchiro_home, user_home);
+    let disabled_globals = disabled_globals_from_backups(&backups);
+    let attached = skills
         .into_iter()
         .map(|(name, text)| {
             let backup = find_backup_for_skill(&backups, bot_id, &name);
@@ -747,7 +953,8 @@ fn list_attached_skills_unlocked(
                 name,
             }
         })
-        .collect())
+        .collect();
+    Ok((attached, disabled_globals))
 }
 
 /// Lists all verified skills attached to `bot_id`, annotated with reversible global-move metadata.
@@ -756,7 +963,19 @@ pub fn list_attached_skills(
     bot_id: &str,
 ) -> Result<Vec<AttachedBotSkill>, String> {
     let _lock = op_lock()?;
-    list_attached_skills_unlocked(nunchiro_home, bot_id)
+    list_attached_skills_unlocked(nunchiro_home, None, bot_id).map(|(skills, _)| skills)
+}
+
+/// Lists every active disabled global skill backup under `<nunchiro_home>/disabled-global-skills/`.
+pub fn list_disabled_global_skills(
+    nunchiro_home: &Path,
+    user_home: Option<&Path>,
+) -> Result<Vec<DisabledGlobalSkill>, String> {
+    let _lock = op_lock()?;
+    Ok(disabled_globals_from_backups(&load_all_backups(
+        nunchiro_home,
+        user_home,
+    )))
 }
 
 fn disable_global_entry(
@@ -773,6 +992,7 @@ fn disable_global_entry(
     let source_dir = disabled_root.join(source.as_str());
     check_real_dir_if_exists(&source_dir)?;
     let backup_dir = source_dir.join(name);
+    clear_stale_backup_slot_if_safe(nunchiro_home, user_home, source, name);
     if fs::symlink_metadata(&backup_dir).is_ok() {
         return Err("global backup already exists for this skill".into());
     }
@@ -833,6 +1053,18 @@ pub fn attach_local_skill(
     mode: SkillAttachMode,
 ) -> Result<Vec<AttachedBotSkill>, String> {
     let _lock = op_lock()?;
+    attach_local_skill_unlocked(nunchiro_home, user_home, bot_id, source, name, mode)
+        .map(|(skills, _)| skills)
+}
+
+fn attach_local_skill_unlocked(
+    nunchiro_home: &Path,
+    user_home: &Path,
+    bot_id: &str,
+    source: LocalSkillSource,
+    name: &str,
+    mode: SkillAttachMode,
+) -> Result<(Vec<AttachedBotSkill>, Vec<DisabledGlobalSkill>), String> {
     ensure_bot_exists(nunchiro_home, bot_id)?;
     let src_entry = resolve_source_entry(nunchiro_home, user_home, source, name)?;
     let team_dir = nunchiro_home.join("team");
@@ -857,10 +1089,22 @@ pub fn attach_local_skill(
                 .unwrap_or_else(|| "skill is not eligible".into()));
         }
     };
-    if mode == SkillAttachMode::MoveGlobal
-        && fs::symlink_metadata(backup_dir_path(nunchiro_home, source, name)).is_ok()
-    {
-        return Err("global backup already exists for this skill".into());
+    if mode == SkillAttachMode::MoveGlobal {
+        let extra_files = count_extra_files(&src_entry)?;
+        if extra_files > 0 {
+            let noun = if extra_files == 1 {
+                "file or folder"
+            } else {
+                "files or folders"
+            };
+            return Err(format!(
+                "cannot move multi-file skill ({extra_files} supporting {noun} beyond SKILL.md); moving multi-file skills is not supported yet so supporting files are never stranded — use Copy only instead"
+            ));
+        }
+        clear_stale_backup_slot_if_safe(nunchiro_home, user_home, source, name);
+        if fs::symlink_metadata(backup_dir_path(nunchiro_home, source, name)).is_ok() {
+            return Err("global backup already exists for this skill".into());
+        }
     }
     let written = write_skill(nunchiro_home, bot_id, name, &text)?;
     if mode == SkillAttachMode::MoveGlobal
@@ -877,7 +1121,31 @@ pub fn attach_local_skill(
         rollback_write(written);
         return Err(e);
     }
-    list_attached_skills_unlocked(nunchiro_home, bot_id)
+    list_attached_skills_unlocked(nunchiro_home, Some(user_home), bot_id)
+}
+
+fn verify_removable_skill_nofollow(
+    nunchiro_home: &Path,
+    bot_id: &str,
+    name: &str,
+) -> Result<(), String> {
+    check_target(nunchiro_home, bot_id, name)?;
+    let team_dir = nunchiro_home.join("team");
+    let skills_fd = open_skills_root_fd(&team_dir, bot_id)
+        .ok_or_else(|| format!("skill is not attached to this bot: {name}"))?;
+    let dir_fd = open_dir_nofollow(Some(&skills_fd), Path::new(name))
+        .map_err(|_| format!("skill is not attached to this bot: {name}"))?;
+    let file = open_file_nofollow(&dir_fd, SKILL_FILE)
+        .map_err(|_| format!("skill file not found: {name}"))?;
+    if !file
+        .metadata()
+        .map_err(|e| format!("skill file unreadable: {e}"))?
+        .file_type()
+        .is_file()
+    {
+        return Err("skill file is not a regular file".into());
+    }
+    Ok(())
 }
 
 fn remove_single_skill_nofollow(
@@ -945,6 +1213,21 @@ fn restore_global_unlocked(
         return Err("disabled global backup metadata mismatch".into());
     }
     let dest = resolve_source_entry(nunchiro_home, user_home, source, name)?;
+    if backup.was_symlink {
+        if symlink_already_at_dest(nunchiro_home, user_home, &backup) {
+            remove_stale_backup_dir(nunchiro_home, source, name);
+            return Ok(backup.display_path);
+        }
+    } else {
+        let entry = backup_dir.join(DISABLED_ENTRY_NAME);
+        if fs::symlink_metadata(&entry).is_err() {
+            if fs::symlink_metadata(&dest).is_ok() {
+                remove_stale_backup_dir(nunchiro_home, source, name);
+                return Ok(backup.display_path);
+            }
+            return Err("disabled global skill backup directory is missing".into());
+        }
+    }
     if fs::symlink_metadata(&dest).is_ok() {
         return Err("global skill already exists at destination; refusing to overwrite".into());
     }
@@ -963,9 +1246,6 @@ fn restore_global_unlocked(
             .map_err(|e| format!("could not restore global skill symlink: {e}"))?;
     } else {
         let entry = backup_dir.join(DISABLED_ENTRY_NAME);
-        if fs::symlink_metadata(&entry).is_err() {
-            return Err("disabled global skill backup directory is missing".into());
-        }
         fs::rename(&entry, &dest)
             .map_err(|e| format!("could not restore global skill directory: {e}"))?;
     }
@@ -986,23 +1266,46 @@ pub fn remove_bot_skill(
     restore_global: bool,
 ) -> Result<Vec<AttachedBotSkill>, String> {
     let _lock = op_lock()?;
+    remove_bot_skill_unlocked(nunchiro_home, user_home, bot_id, name, restore_global)
+        .map(|(skills, _)| skills)
+}
+
+fn remove_bot_skill_unlocked(
+    nunchiro_home: &Path,
+    user_home: &Path,
+    bot_id: &str,
+    name: &str,
+    restore_global: bool,
+) -> Result<(Vec<AttachedBotSkill>, Vec<DisabledGlobalSkill>), String> {
     ensure_bot_exists(nunchiro_home, bot_id)?;
     check_valid_skill_name(name)?;
+    verify_removable_skill_nofollow(nunchiro_home, bot_id, name)?;
+
+    let backups = load_all_backups(nunchiro_home, Some(user_home));
+    let matching_backup = find_backup_for_skill(&backups, bot_id, name);
+    let should_restore = restore_global
+        && matching_backup.is_some()
+        && !any_other_bot_has_skill(nunchiro_home, bot_id, name);
+
+    if should_restore && let Some(ref backup) = matching_backup {
+        // Fail closed BEFORE deleting the bot's copy if global restore conflicts or fails.
+        restore_global_unlocked(nunchiro_home, user_home, backup.source_kind, name)?;
+    }
+
     remove_single_skill_nofollow(nunchiro_home, bot_id, name)?;
-    let backups = load_all_backups(nunchiro_home);
-    if let Some(mut backup) = find_backup_for_skill(&backups, bot_id, name) {
-        if restore_global && !any_other_bot_has_skill(nunchiro_home, bot_id, name) {
-            restore_global_unlocked(nunchiro_home, user_home, backup.source_kind, name)?;
-        } else if backup.attached_bots.iter().any(|id| id == bot_id) {
-            backup.attached_bots.retain(|id| id != bot_id);
-            let meta_path =
-                backup_dir_path(nunchiro_home, backup.source_kind, name).join(DISABLED_META_FILE);
-            if let Ok(bytes) = serde_json::to_vec_pretty(&backup) {
-                let _ = store::atomic_write(&meta_path, &bytes);
-            }
+
+    if !should_restore
+        && let Some(mut backup) = matching_backup
+        && backup.attached_bots.iter().any(|id| id == bot_id)
+    {
+        backup.attached_bots.retain(|id| id != bot_id);
+        let meta_path =
+            backup_dir_path(nunchiro_home, backup.source_kind, name).join(DISABLED_META_FILE);
+        if let Ok(bytes) = serde_json::to_vec_pretty(&backup) {
+            let _ = store::atomic_write(&meta_path, &bytes);
         }
     }
-    list_attached_skills_unlocked(nunchiro_home, bot_id)
+    list_attached_skills_unlocked(nunchiro_home, Some(user_home), bot_id)
 }
 
 /// Explicitly restores a disabled global skill backup back to its original global slot.
@@ -1014,15 +1317,40 @@ pub fn restore_global_skill(
     bot_id: Option<&str>,
 ) -> Result<(String, Option<Vec<AttachedBotSkill>>), String> {
     let _lock = op_lock()?;
+    restore_global_skill_unlocked(nunchiro_home, user_home, source, name, bot_id)
+        .map(|(path, skills, _)| (path, skills))
+}
+
+fn restore_global_skill_unlocked(
+    nunchiro_home: &Path,
+    user_home: &Path,
+    source: LocalSkillSource,
+    name: &str,
+    bot_id: Option<&str>,
+) -> Result<
+    (
+        String,
+        Option<Vec<AttachedBotSkill>>,
+        Vec<DisabledGlobalSkill>,
+    ),
+    String,
+> {
     if let Some(id) = bot_id {
         ensure_bot_exists(nunchiro_home, id)?;
     }
     let restored_path = restore_global_unlocked(nunchiro_home, user_home, source, name)?;
-    let skills = match bot_id {
-        Some(id) => Some(list_attached_skills_unlocked(nunchiro_home, id)?),
-        None => None,
-    };
-    Ok((restored_path, skills))
+    match bot_id {
+        Some(id) => {
+            let (skills, disabled_globals) =
+                list_attached_skills_unlocked(nunchiro_home, Some(user_home), id)?;
+            Ok((restored_path, Some(skills), disabled_globals))
+        }
+        None => {
+            let disabled_globals =
+                disabled_globals_from_backups(&load_all_backups(nunchiro_home, Some(user_home)));
+            Ok((restored_path, None, disabled_globals))
+        }
+    }
 }
 
 /// Dispatches an owner-authorized `BotSkillReq` with an explicit `user_home` (used by tests).
@@ -1033,16 +1361,23 @@ pub fn handle_request(
 ) -> Result<BotSkillReply, String> {
     match req {
         BotSkillReq::BotSkillsList { bot_id } => {
-            let skills = list_attached_skills(nunchiro_home, &bot_id)?;
+            let _lock = op_lock()?;
+            let (skills, disabled_globals) =
+                list_attached_skills_unlocked(nunchiro_home, Some(user_home), &bot_id)?;
             Ok(BotSkillReply::BotSkills {
                 bot_id,
                 skills,
                 max_skills: MAX_BOT_SKILLS,
+                disabled_globals,
             })
         }
         BotSkillReq::BotLocalSkillsScan { bot_id } => {
             let skills = scan_local_skills(nunchiro_home, user_home, bot_id.as_deref())?;
-            Ok(BotSkillReply::BotLocalSkills { skills })
+            let disabled_globals = list_disabled_global_skills(nunchiro_home, Some(user_home))?;
+            Ok(BotSkillReply::BotLocalSkills {
+                skills,
+                disabled_globals,
+            })
         }
         BotSkillReq::BotSkillAttach {
             bot_id,
@@ -1050,12 +1385,20 @@ pub fn handle_request(
             name,
             mode,
         } => {
-            let skills =
-                attach_local_skill(nunchiro_home, user_home, &bot_id, source_kind, &name, mode)?;
+            let _lock = op_lock()?;
+            let (skills, disabled_globals) = attach_local_skill_unlocked(
+                nunchiro_home,
+                user_home,
+                &bot_id,
+                source_kind,
+                &name,
+                mode,
+            )?;
             Ok(BotSkillReply::BotSkills {
                 bot_id,
                 skills,
                 max_skills: MAX_BOT_SKILLS,
+                disabled_globals,
             })
         }
         BotSkillReq::BotSkillRemove {
@@ -1063,12 +1406,19 @@ pub fn handle_request(
             name,
             restore_global,
         } => {
-            let skills =
-                remove_bot_skill(nunchiro_home, user_home, &bot_id, &name, restore_global)?;
+            let _lock = op_lock()?;
+            let (skills, disabled_globals) = remove_bot_skill_unlocked(
+                nunchiro_home,
+                user_home,
+                &bot_id,
+                &name,
+                restore_global,
+            )?;
             Ok(BotSkillReply::BotSkills {
                 bot_id,
                 skills,
                 max_skills: MAX_BOT_SKILLS,
+                disabled_globals,
             })
         }
         BotSkillReq::BotSkillRestoreGlobal {
@@ -1076,7 +1426,8 @@ pub fn handle_request(
             name,
             bot_id,
         } => {
-            let (restored_path, skills) = restore_global_skill(
+            let _lock = op_lock()?;
+            let (restored_path, skills, disabled_globals) = restore_global_skill_unlocked(
                 nunchiro_home,
                 user_home,
                 source_kind,
@@ -1088,6 +1439,7 @@ pub fn handle_request(
                 name,
                 restored_path,
                 skills,
+                disabled_globals,
             })
         }
     }

@@ -19,7 +19,7 @@ async function openBots(app: Page) {
   await expect(app.locator('[data-bots]')).toBeVisible();
 }
 
-test('bot_local_skills: scan, copy attach, reversible symlink move, restore, and remove', async ({ app, core }) => {
+test('bot_local_skills: scan, copy attach, multi-file guard, reversible symlink move, disabled backups restore, and remove', async ({ app, core }) => {
   tokenClaude(core);
   const project = repo(core, 'nunchiro');
   mates(core, [
@@ -32,10 +32,16 @@ test('bot_local_skills: scan, copy attach, reversible symlink move, restore, and
   fs.mkdirSync(claudeDir, { recursive: true });
   fs.writeFileSync(path.join(claudeDir, 'SKILL.md'), skillMd('daily-triage', 'Summarize open PRs.'));
 
+  // Multi-file skill with supporting references/api.md: Move must be disabled, Copy allowed.
+  const multiDir = path.join(sentinelHome, '.claude', 'skills', 'api-guide');
+  fs.mkdirSync(path.join(multiDir, 'references'), { recursive: true });
+  fs.writeFileSync(path.join(multiDir, 'SKILL.md'), skillMd('api-guide', 'Reference API guide.'));
+  fs.writeFileSync(path.join(multiDir, 'references', 'api.md'), '# API Reference\n');
+
+  // Single-file symlinked skill: Move-global unlinks symlink with reversible backup, keeping target intact.
   const syncedTarget = path.join(core.home, 'synced-skills', 'release-notes');
   fs.mkdirSync(syncedTarget, { recursive: true });
   fs.writeFileSync(path.join(syncedTarget, 'SKILL.md'), skillMd('release-notes', 'Draft weekly release notes.'));
-  fs.writeFileSync(path.join(syncedTarget, 'helper.txt'), 'keep-intact');
   const agentsSkillsRoot = path.join(sentinelHome, '.agents', 'skills');
   fs.mkdirSync(agentsSkillsRoot, { recursive: true });
   const agentsLink = path.join(agentsSkillsRoot, 'release-notes');
@@ -57,7 +63,7 @@ test('bot_local_skills: scan, copy attach, reversible symlink move, restore, and
   await expect(skillsCard).toBeVisible();
   await expect(skillsCard).toContainText('0 of 12');
 
-  // Open local skill picker and verify scan results + ineligible filtering.
+  // Open local skill picker and verify scan results + ineligible filtering + multi-file guard.
   await skillsCard.locator('[data-bot-skills-add]').click();
   const picker = skillsCard.locator('[data-bot-skills-picker]');
   await expect(picker).toBeVisible();
@@ -67,10 +73,18 @@ test('bot_local_skills: scan, copy attach, reversible symlink move, restore, and
   await expect(claudeCand).toContainText('Claude');
   await expect(claudeCand).toContainText('Summarize open PRs.');
 
+  const multiCand = picker.locator('[data-local-skill="claude:api-guide"]');
+  await expect(multiCand).toBeVisible();
+  await expect(multiCand.locator('[data-multifile-note]')).toContainText('Has 1 extra file');
+  await expect(multiCand.locator('[data-mode="move_global"] input[type="radio"]')).toBeDisabled();
+  await expect(multiCand.locator('[data-mode="copy"] input[type="radio"]')).toBeChecked();
+
   const agentsCand = picker.locator('[data-local-skill="agents:release-notes"]');
   await expect(agentsCand).toBeVisible();
   await expect(agentsCand).toContainText('Agents');
   await expect(agentsCand).toContainText('symlink');
+  await expect(agentsCand.locator('[data-mode="move_global"] input[type="radio"]')).toBeEnabled();
+  await expect(agentsCand.locator('[data-mode="move_global"] input[type="radio"]')).toBeChecked();
 
   const hugeCand = picker.locator('[data-local-skill="codex:huge-skill"]');
   await expect(hugeCand).toBeVisible();
@@ -78,45 +92,60 @@ test('bot_local_skills: scan, copy attach, reversible symlink move, restore, and
   await expect(hugeCand.locator('[data-ineligible-reason]')).toContainText('too large');
   await expect(hugeCand.locator('[data-local-skill-attach]')).toHaveCount(0);
 
-  // 1. Copy attach keeps global skill active and shows no moved badge.
-  await picker.locator('[data-mode="copy"] input[type="radio"]').check();
-  await picker.locator('[data-local-skill-attach="claude:daily-triage"]').click();
-
-  const copiedRow = skillsCard.locator('[data-bot-skill="daily-triage"]');
-  await expect(copiedRow).toBeVisible();
-  await expect(copiedRow.locator('[data-moved-from]')).toHaveCount(0);
-  await expect(skillsCard).toContainText('1 of 12');
-  expect(fs.existsSync(path.join(claudeDir, 'SKILL.md'))).toBe(true);
-  expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'skills', 'daily-triage', 'SKILL.md'))).toBe(true);
+  // 1. Multi-file candidate attaches in Copy mode only, keeping supporting files intact.
+  await picker.locator('[data-local-skill-attach="claude:api-guide"]').click();
+  const multiRow = skillsCard.locator('[data-bot-skill="api-guide"]');
+  await expect(multiRow).toBeVisible();
+  await expect(multiRow.locator('[data-moved-from]')).toHaveCount(0);
+  expect(fs.existsSync(path.join(multiDir, 'references', 'api.md'))).toBe(true);
+  expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'skills', 'api-guide', 'SKILL.md'))).toBe(true);
 
   // 2. Move-global on symlinked skill disables global symlink with reversible backup, keeping target intact.
-  await picker.locator('[data-mode="move_global"] input[type="radio"]').check();
   await picker.locator('[data-local-skill-attach="agents:release-notes"]').click();
 
   const movedRow = skillsCard.locator('[data-bot-skill="release-notes"]');
   await expect(movedRow).toBeVisible();
   await expect(movedRow.locator('[data-moved-from="agents"]')).toContainText('Moved from global');
-  await expect(movedRow.locator('[data-bot-skill-restore="release-notes"]')).toBeVisible();
+  await expect(movedRow.locator('[data-bot-skill-restore="release-notes"]')).toHaveAttribute(
+    'aria-label',
+    'Restore release-notes to global skills',
+  );
+  await expect(movedRow.locator('[data-bot-skill-remove="release-notes"]')).toHaveAttribute(
+    'aria-label',
+    'Remove release-notes from this bot',
+  );
   await expect(skillsCard).toContainText('2 of 12');
 
   expect(fs.existsSync(agentsLink)).toBe(false);
-  expect(fs.readFileSync(path.join(syncedTarget, 'helper.txt'), 'utf8')).toBe('keep-intact');
+  expect(fs.existsSync(path.join(syncedTarget, 'SKILL.md'))).toBe(true);
   expect(fs.existsSync(path.join(core.home, 'disabled-global-skills', 'agents', 'release-notes', 'backup.json'))).toBe(true);
 
-  // 3. Restore to global recreates exact symlink and clears the moved badge.
-  await movedRow.locator('[data-bot-skill-restore="release-notes"]').click();
+  // 3. Removing a moved skill without restoring leaves its backup visible and 1-click restorable in the UI.
+  await movedRow.locator('[data-bot-skill-remove="release-notes"]').click();
+  await expect(movedRow).toHaveCount(0);
+  const disabledSection = skillsCard.locator('[data-bot-skills-disabled-globals]');
+  await expect(disabledSection).toBeVisible();
+  const backupRow = disabledSection.locator('[data-disabled-global="agents:release-notes"]');
+  await expect(backupRow).toBeVisible();
+  await backupRow.locator('[data-disabled-global-restore="agents:release-notes"]').click();
   await expect(skillsCard.locator('[data-bot-skills-notice]')).toContainText('Restored release-notes');
-  await expect(movedRow.locator('[data-moved-from]')).toHaveCount(0);
-  await expect(movedRow.locator('[data-bot-skill-restore="release-notes"]')).toHaveCount(0);
+  await expect(disabledSection).toHaveCount(0);
   expect(fs.lstatSync(agentsLink).isSymbolicLink()).toBe(true);
   expect(fs.readlinkSync(agentsLink)).toBe(syncedTarget);
 
-  // 4. Remove both attached skills and verify cleanup.
-  await copiedRow.locator('[data-bot-skill-remove="daily-triage"]').click();
-  await expect(copiedRow).toHaveCount(0);
-  await movedRow.locator('[data-bot-skill-remove="release-notes"]').click();
-  await expect(movedRow).toHaveCount(0);
+  // 4. Move daily-triage and use "Remove & restore" to remove bot copy and restore global in one click.
+  await picker.locator('[data-local-skill-attach="claude:daily-triage"]').click();
+  const dailyRow = skillsCard.locator('[data-bot-skill="daily-triage"]');
+  await expect(dailyRow).toBeVisible();
+  expect(fs.existsSync(claudeDir)).toBe(false);
+  await dailyRow.locator('[data-bot-skill-remove-restore="daily-triage"]').click();
+  await expect(dailyRow).toHaveCount(0);
+  await expect(disabledSection).toHaveCount(0);
+  expect(fs.existsSync(path.join(claudeDir, 'SKILL.md'))).toBe(true);
+
+  // 5. Remove remaining attached skill and verify cleanup.
+  await multiRow.locator('[data-bot-skill-remove="api-guide"]').click();
+  await expect(multiRow).toHaveCount(0);
   await expect(skillsCard).toContainText('0 of 12');
-  expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'skills', 'daily-triage', 'SKILL.md'))).toBe(false);
-  expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'skills', 'release-notes', 'SKILL.md'))).toBe(false);
+  expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'skills', 'api-guide', 'SKILL.md'))).toBe(false);
 });

@@ -31,8 +31,8 @@ pub use board::{
     Receipt as BoardReceipt, Source as BoardSource, State as BoardState,
 };
 pub use bot_skills::{
-    AttachedBotSkill, BOT_SKILL_ALL_OPS, BotSkillReply, BotSkillReq, LocalSkillCandidate,
-    LocalSkillSource, SkillAttachMode,
+    AttachedBotSkill, BOT_SKILL_ALL_OPS, BotSkillReply, BotSkillReq, DisabledGlobalSkill,
+    LocalSkillCandidate, LocalSkillSource, SkillAttachMode,
 };
 pub use browser::{BROWSER_ALL_OPS, BrowserReq, Verb};
 pub use chat::{CHAT_ALL_OPS, ChatReq, DiffScope};

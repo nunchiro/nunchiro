@@ -111,6 +111,14 @@ export type AttachedBotSkill = {
   can_restore_global: boolean;
 };
 
+export type DisabledGlobalSkill = {
+  source_kind: LocalSkillSource;
+  name: string;
+  display_path: string;
+  attached_bots: string[];
+  moved_at_ms: number;
+};
+
 export type LocalSkillCandidate = {
   name: string;
   source_kind: LocalSkillSource;
@@ -119,6 +127,7 @@ export type LocalSkillCandidate = {
   description: string;
   is_symlink: boolean;
   already_attached: boolean;
+  extra_files_count: number;
   ineligible_reason?: string;
 };
 
@@ -126,10 +135,12 @@ export type BotSkillsListReply = {
   bot_id: string;
   skills: AttachedBotSkill[];
   max_skills: number;
+  disabled_globals?: DisabledGlobalSkill[];
 };
 
 export type BotLocalSkillsScanReply = {
   skills: LocalSkillCandidate[];
+  disabled_globals?: DisabledGlobalSkill[];
 };
 
 export type BotSkillRestoredReply = {
@@ -137,6 +148,7 @@ export type BotSkillRestoredReply = {
   name: string;
   restored_path: string;
   skills?: AttachedBotSkill[];
+  disabled_globals?: DisabledGlobalSkill[];
 };
 
 const BOT_SKILL_OP = {

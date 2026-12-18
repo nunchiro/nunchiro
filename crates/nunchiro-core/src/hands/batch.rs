@@ -66,7 +66,9 @@ pub(in crate::hands) fn handle(
     let bundle = permit.bundle_id().to_owned();
     let team = permit.team_id().to_owned();
     let lease = lease::for_home(home).check_active(sid, &bundle, &team, crate::queue::now_ms())?;
-    if lease.profile.min(autonomy::profile_now(home, &bundle)) == HandsProfile::Careful {
+    if lease::for_home(home).tripped(sid)
+        || lease.profile.min(autonomy::profile_now(home, &bundle)) == HandsProfile::Careful
+    {
         return Err(HandsRefusalCode::AppDenied.format("Careful does not allow batches"));
     }
     let mut series = Series {

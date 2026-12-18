@@ -108,7 +108,8 @@ final class GuideOverlay {
               let window = (args["window"] as? NSNumber)?.uint32Value,
               let ring = args["ring"] as? [String: Double],
               let bundle = args["bundle_id"] as? String,
-              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundle,
+              let running = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+              HandsPolicy.asciiEqualIgnoreCase(running, bundle),
               let stamp = HandsPolicy.processStartStamp(pid: pid),
               args["pid_start_stamp"] as? String == "\(stamp.sec).\(stamp.usec)",
               let id = (args["guide_id"] as? NSNumber)?.uint64Value else { return false }
@@ -138,7 +139,10 @@ final class GuideOverlay {
         self.panel = panel
         active = id
         panel.orderFrontRegardless()
-        let own = UInt32(panel.windowNumber)
+        guard let own = UInt32(exactly: panel.windowNumber), own != 0 else {
+            hide()
+            return false
+        }
         EscapeWatch.shared.begin(job, bundleId: bundle)
         EscapeWatch.shared.end(job, after: 5)
         let until = ProcessInfo.processInfo.systemUptime + 5

@@ -556,7 +556,7 @@ impl Act<'_> {
         witness: Option<&step::LiveElementWitness>,
         approved: bool,
         guide_id: Option<u64>,
-    ) -> (OpEnd, Result<Value, String>) {
+    ) -> (OpEnd, Result<Value, String>, lease::Settlement) {
         let leases = lease::for_home(self.home);
         let under = hold.under(approved);
         let (started, mut res) = match self.ready(&hold, witness) {
@@ -595,7 +595,7 @@ impl Act<'_> {
             Err(e) => (false, Err(e)),
         };
         let end = op_end(started, &res);
-        let ended = leases.settle_op(hold, end);
+        let settlement = leases.settle(hold, end);
         if let Ok(data) = &mut res {
             // Do NOT attach the stale pre-action `witness.element_ring` onto a post-action PNG.
             let now_ms = crate::queue::now_ms();
@@ -604,7 +604,7 @@ impl Act<'_> {
                 signin::hide(data);
             }
         }
-        if ended
+        if settlement != lease::Settlement::Active
             && lease::end_if_unused(self.home, &self.bundle)
             && let Ok(Value::Object(obj)) = &mut res
         {
@@ -613,7 +613,7 @@ impl Act<'_> {
         if let Ok(data) = &mut res {
             redact_json_reply(data);
         }
-        (end, res)
+        (end, res, settlement)
     }
 
     /// Runs the verb without a card, on one op of the lease.
@@ -625,7 +625,7 @@ impl Act<'_> {
     ) -> Result<HandsReply, String> {
         let mut hold = self.reserve()?;
         hold.revision = revision;
-        let (_, res) = self.run(hold, witness, false, None);
+        let (_, res, _) = self.run(hold, witness, false, None);
         autonomy::end_if_over(self.home, self.session_id, outbox);
         Ok(self.reply(res?))
     }
@@ -953,7 +953,7 @@ impl Act<'_> {
         };
         match decision {
             StepDecision::Press(_) => {
-                let (end, res) = self.run(hold, Some(&witness), true, None);
+                let (end, res, _) = self.run(hold, Some(&witness), true, None);
                 if remember && end == OpEnd::Ran {
                     self.remember(&witness, outbox);
                 }

@@ -43,8 +43,12 @@ use std::path::Path;
 /// queued jobs all ask it, and it names every verb: a new one does not build until it is decided here.
 pub(crate) fn verb_act(verb: &HandVerb) -> Option<HandsVerbKind> {
     match verb {
+        HandVerb::Highlight {
+            cue: nunchiro_wire::HighlightCue::TypeHere,
+            ..
+        }
+        | HandVerb::SetValue { .. } => Some(HandsVerbKind::SetValue),
         HandVerb::Highlight { .. } | HandVerb::Press { .. } => Some(HandsVerbKind::Press),
-        HandVerb::SetValue { .. } => Some(HandsVerbKind::SetValue),
         HandVerb::Select { .. } => Some(HandsVerbKind::Select),
         HandVerb::Menu { .. } => Some(HandsVerbKind::Menu),
         HandVerb::Scroll { .. } => Some(HandsVerbKind::Scroll),

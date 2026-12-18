@@ -13,6 +13,8 @@ final class EscapeWatch: @unchecked Sendable {
     /// Called off the main thread when Esc stopped a job. The job does not write any more when this runs.
     var onStop: ((ActGate.Job) -> Void)?
 
+    var onDismissPreview: ((UInt64) -> Void)?
+
     private struct Watched {
         let job: ActGate.Job
         let bundleId: String
@@ -70,10 +72,23 @@ final class EscapeWatch: @unchecked Sendable {
         if let until = guide?.until, now >= until { guide = nil }
         guard watched != nil || guide != nil else { return rest() }
         guard newPress else { return }
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        guard let match = [watched, guide].compactMap({ $0 }).first(where: {
+        escape(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    }
+
+    private func escape(front: String?) {
+        // A completed precheck lingers for a second. Only a running job or a visible cursor
+        // takes precedence over the owner's ring in the same app.
+        let previewFirst = guide?.job.verb == "preview" && watched?.until != nil && watched?.job.badge == false
+        let candidates = previewFirst ? [guide, watched] : [watched, guide]
+        guard let match = candidates.compactMap({ $0 }).first(where: {
             Self.stops(target: $0.bundleId, front: front)
         }) else { return }
+        if match.job.verb == "preview" {
+            guide = nil
+            if let id = match.job.guideID { onDismissPreview?(id) }
+            if watched == nil { rest() }
+            return
+        }
         ActGate.shared.stop(match.job)
         rest()
         onStop?(match.job)
@@ -92,10 +107,50 @@ final class EscapeWatch: @unchecked Sendable {
         return HandsPolicy.asciiEqualIgnoreCase(front, target)
     }
 
+    private static func escapeDuringPreviewAndHighlight() throws {
+        let watch = EscapeWatch()
+        let bundle = "com.apple.TextEdit"
+        var dismissed = [UInt64]()
+        var stopped = [String]()
+        watch.onDismissPreview = { dismissed.append($0) }
+        watch.onStop = { stopped.append($0.verb) }
+        func show(_ verb: String) -> ActGate.Job {
+            let job = ActGate.shared.open(verb: verb, args: ["guide_id": 7])
+            watch.guide = Watched(job: job, bundleId: bundle)
+            return job
+        }
+        let preview = show("preview")
+        watch.escape(front: bundle)
+        guard dismissed == [7], stopped.isEmpty, !ActGate.shared.isStopped(preview) else {
+            throw HelperError.message("Esc must dismiss only the owner's preview")
+        }
+        let check = ActGate.shared.open(verb: "press", args: ["precheck": true])
+        watch.watched = Watched(job: check, bundleId: bundle, until: ProcessInfo.processInfo.systemUptime + 1)
+        _ = show("preview")
+        watch.escape(front: bundle)
+        guard dismissed == [7, 7], stopped.isEmpty else {
+            throw HelperError.message("A completed precheck must not turn preview dismissal into a stop")
+        }
+        watch.watched = nil
+        let highlight = show("highlight")
+        watch.escape(front: bundle)
+        guard dismissed == [7, 7], stopped == ["highlight"], ActGate.shared.isStopped(highlight) else {
+            throw HelperError.message("Esc must stop an agent highlight")
+        }
+        _ = show("preview")
+        let press = ActGate.shared.open(verb: "press", args: [:])
+        watch.watched = Watched(job: press, bundleId: bundle)
+        watch.escape(front: bundle)
+        guard stopped.last == "press", ActGate.shared.isStopped(press) else {
+            throw HelperError.message("A preview must not mask an acting verb")
+        }
+    }
+
     static func runSelfTest() throws {
         func check(_ ok: Bool, _ what: String) throws {
             guard ok else { throw HelperError.message("EscapeWatch self-test failed: \(what)") }
         }
+        try escapeDuringPreviewAndHighlight()
         // esc_in_unrelated_app_is_ignored
         try check(stops(target: "com.apple.TextEdit", front: "com.apple.textedit"), "Esc in the target app stops")
         for other in ["com.apple.Safari", "dev.nunchiro.app", nil] {

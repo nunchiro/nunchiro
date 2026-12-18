@@ -134,24 +134,31 @@ const HANDS_FIELD_LABELS: Record<string, Key> = {
 };
 
 function Preview({ core, card, t }: { core: CoreClient; card: string; t: T }) {
-  const showing = useRef(false);
+  const seq = useRef(0);
+  const showingUntil = useRef(0);
   const [err, setErr] = useState('');
+  const dismiss = () => void sendHands(core, 'hands_step_preview', { card_id: card, show: false }).catch(() => {});
   const hide = () => {
-    if (!showing.current) return;
-    showing.current = false;
-    void sendHands(core, 'hands_step_preview', { card_id: card, show: false }).catch(() => {});
+    if (!showingUntil.current) return;
+    seq.current++;
+    showingUntil.current = 0;
+    dismiss();
   };
   const show = () => {
-    if (showing.current) return;
-    showing.current = true;
+    if (performance.now() < showingUntil.current) return;
+    const request = ++seq.current;
+    showingUntil.current = Infinity;
     setErr('');
     void sendHands(core, 'hands_step_preview', { card_id: card, show: true }).then(
       () => {
-        if (!showing.current) void sendHands(core, 'hands_step_preview', { card_id: card, show: false }).catch(() => {});
+        if (seq.current === request) showingUntil.current = performance.now() + 5000;
+        // Leave may have reached the core before it finished arming. Never hide a later hover.
+        else if (seq.current === request + 1 && !showingUntil.current) dismiss();
       },
       (e) => {
-        if (showing.current) setErr(rawError(e));
-        showing.current = false;
+        if (seq.current !== request) return;
+        showingUntil.current = 0;
+        setErr(rawError(e));
       },
     );
   };

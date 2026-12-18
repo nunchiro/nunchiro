@@ -120,9 +120,10 @@ pub(super) fn preview(
     if !valid() {
         return Err(refused());
     }
+    // A reconnect clears guides from the previous helper. Start this guide only after arming.
+    lease::ensure_kill_switch_armed(home, &Authority::Owner)?;
     let token = begin(home, Some(card), super::authority::revision(home));
     let run = || {
-        lease::ensure_kill_switch_armed(home, &Authority::Owner)?;
         let current = || valid() && lease::for_home(home).guide_for(card) == Some(token);
         if !current() {
             return Err(refused());
@@ -143,7 +144,10 @@ pub(super) fn preview(
     };
     let result = run();
     if result.is_err() {
-        finish(home, token);
+        // The token may already be gone. Another active guide still protects its own arm.
+        lease::for_home(home).end_guide(token);
+        broker.hide_guide(token);
+        lease::disarm_if_idle(home);
     }
     result
 }

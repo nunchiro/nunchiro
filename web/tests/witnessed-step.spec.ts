@@ -226,13 +226,18 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 const owner = (id: string, ask: object, text = '', after_reading?: string) => ({
   id, session_id: 's-bot', scope: 'owner', kind: 'owner', text, choices: [], sources: [], observed_at: Date.now(), actionable: true, owner: ask, after_reading,
 });
-async function wire(page: Page, cards: object[] | (() => object[]), shot: 'ok' | 'missing' = 'ok') {
-  const st = { answers: [] as Record<string, unknown>[], shots: [] as string[], remembered: [] as Record<string, unknown>[] };
+async function wire(page: Page, cards: object[] | (() => object[]), shot: 'ok' | 'missing' | 'delay-preview' = 'ok') {
+  const st = { rejectFirst: () => {}, answers: [] as Record<string, unknown>[], shots: [] as string[], remembered: [] as Record<string, unknown>[] };
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const f = typeof m === 'string' ? JSON.parse(m) : null;
       if (f?.request?.op === 'answer') return (st.answers.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: 'Ack' } })));
+      if (shot === 'delay-preview' && f?.request?.op === 'hands_step_preview' && !st.remembered.length) {
+        st.remembered.push(f.request);
+        st.rejectFirst = () => ws.send(JSON.stringify({ id: f.id, response: { Err: 'guide_not_allowed' } }));
+        return;
+      }
       if (['hands_step_allow', 'hands_step_preview'].includes(f?.request?.op)) return (st.remembered.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'hands_ack' } } })));
       if (f?.request?.op === 'step_shot' && shot === 'missing') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Err: 'no such picture' } })));
       if (f?.request?.op === 'step_shot') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'step_shot', png_b64: PNG } } })));
@@ -415,6 +420,37 @@ test('hands_step_lease_and_pay_cards_render_mac_app_context', async ({ app }) =>
   await app.evaluate(() => window.dispatchEvent(new Event('blur')));
   await expect.poll(() => st.remembered.at(-1)).toEqual({ op: 'hands_step_preview', card_id: 'hp1', show: false });
   expect(st.answers).toHaveLength(1);
+});
+
+test('a late preview refusal cannot cancel a second hover', async ({ app }) => {
+  const pay = owner('pay-preview', {
+    type: 'handoff', space: 'sess-hands', reason: 'pay', label: 'Pay', host: 'Shop',
+    hands: { bundle_id: 'com.example.Shop', team_id: 'TEAM123456', app_name: 'Shop' },
+  });
+  const st = await wire(app, [pay], 'delay-preview');
+  await openWindow(app);
+  await icon(app, 'right', 'Decisions').click();
+  const card = app.locator('[data-handoff="pay"]');
+  const preview = card.locator('[data-act="preview"]');
+  const requests = () => st.remembered.map((r) => r.show);
+  await preview.hover();
+  await expect.poll(requests).toEqual([true]);
+  await app.mouse.move(0, 0);
+  await preview.hover();
+  await expect.poll(requests).toEqual([true, false, true]);
+  st.rejectFirst();
+  await app.mouse.move(0, 0);
+  await expect.poll(requests).toEqual([true, false, true, false]);
+  await expect(card.locator('.err')).toHaveCount(0);
+  await app.clock.install();
+  await preview.click();
+  await expect.poll(requests).toEqual([true, false, true, false, true]);
+  await app.clock.fastForward(5100);
+  await preview.click();
+  await expect.poll(requests).toEqual([true, false, true, false, true, true]);
+  await preview.focus();
+  await preview.blur();
+  await expect.poll(requests).toEqual([true, false, true, false, true, true, false]);
 });
 
 test('hands_step_remember: the box is there only when the core offers it, starts empty, and goes with the held yes', async ({ app }) => {

@@ -138,6 +138,14 @@ impl OpHold {
     }
 }
 
+/// Distinguish spending the last op from losing the lease during the call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settlement {
+    Active,
+    Spent,
+    Gone,
+}
+
 /// How a held op ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpEnd {
@@ -870,14 +878,18 @@ impl LeaseManager {
     /// Ends a hold. Only an op that never reached the app goes back to the lease. Returns `true` when that ended the
     /// lease, or when the lease was already gone.
     pub fn settle_op(&self, hold: OpHold, end: OpEnd) -> bool {
+        self.settle(hold, end) != Settlement::Active
+    }
+
+    pub(super) fn settle(&self, hold: OpHold, end: OpEnd) -> Settlement {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(idx) = s.holds.iter().position(|h| h.id == hold.id) else {
-            return true; // revoked meanwhile: whoever revoked it also cleaned up after the lease
+            return Settlement::Gone;
         };
         let hold = s.holds.remove(idx);
         let lease_id = hold.lease_id;
         let Some(idx) = s.leases.iter().position(|l| l.lease_id == lease_id) else {
-            return true;
+            return Settlement::Gone;
         };
         if end == OpEnd::NotStarted {
             let lease = &mut s.leases[idx];
@@ -888,8 +900,10 @@ impl LeaseManager {
         if ended {
             s.leases.remove(idx);
             s.note_spent(&hold.session_id);
+            Settlement::Spent
+        } else {
+            Settlement::Active
         }
-        ended
     }
 
     /// The session other than `session_id` that has this app now, for the owner's eyes only.

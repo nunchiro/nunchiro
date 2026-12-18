@@ -81,6 +81,11 @@ impl OutboxBridge for LiveQueueBridge {
         let now_ms = crate::queue::now_ms();
         crate::hands::step::raise(&mut reg.queue, &self.caller_key, ask, step, now_ms)
     }
+    fn preview_open(&self, card_id: &str, session: &str, bundle: &str) -> bool {
+        self.sessions.lock().unwrap().queue.owner_decision(card_id).is_some_and(|item| {
+            item.session_id == session && matches!(item.owner, Some(OwnerAsk::Handoff { hands: Some(h), .. }) if h.bundle_id == bundle)
+        })
+    }
     fn sign_in_card_is_open(&self, session_id: &str, bundle_id: &str) -> bool {
         sign_in_card_is_open(&self.sessions.lock().unwrap(), session_id, bundle_id)
     }

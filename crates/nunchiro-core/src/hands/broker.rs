@@ -962,8 +962,7 @@ impl Broker {
         &self,
         s: &mut State,
         id: u64,
-        steered: Option<(String, u64)>,
-        precheck: bool,
+        late_caller: Option<String>,
     ) -> (bool, Result<Value, String>) {
         s.waiting.remove(&id);
         let still_queued = s.queue.iter().any(|q| q.job.id == id);
@@ -974,7 +973,7 @@ impl Broker {
         if still_queued {
             return (false, Err(NOT_STARTED.into()));
         }
-        let Some((caller, _)) = steered.filter(|_| !precheck) else {
+        let Some(caller) = late_caller else {
             return (true, Err(MAY_HAVE_RUN.into()));
         };
         s.late.insert(id, (Instant::now(), caller));
@@ -1051,9 +1050,14 @@ impl Broker {
                 Err(HandsRefusalCode::EffectBlocked.format("Nunchiro Hands queue is busy")),
             );
         }
-        let steered = steered_by(op, &queued.job.args);
-        // A check reads only: its lost reply is no lost action.
-        let precheck = queued.job.args.get("precheck").and_then(Value::as_bool) == Some(true);
+        // An owner preview follows the session's steering epoch but is never its action.
+        let late_caller = steered_by(op, &queued.job.args)
+            .filter(|_| {
+                op != "guide_preview"
+                    && !matches!(under, Authority::Owner)
+                    && queued.job.args["precheck"] != true
+            })
+            .map(|(caller, _)| caller);
         s.waiting.insert(id);
         // A copy stays here: the same check is asked again when a read comes back.
         s.queue.push_back(queued.clone());
@@ -1074,7 +1078,7 @@ impl Broker {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return self.finish_timed_out(&mut s, id, steered, precheck);
+                return self.finish_timed_out(&mut s, id, late_caller);
             }
             s = self
                 .wake

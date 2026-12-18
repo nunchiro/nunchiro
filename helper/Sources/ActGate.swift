@@ -2,8 +2,10 @@ import AppKit
 import ApplicationServices
 import Foundation
 
-/// The last word before a job writes into an app: was it stopped, did its session move on, is the screen locked, does
-/// the owner use the app. Every AX write of a verb goes through `writeOnce`.
+/// The last word before a job writes: did the owner stop Hands, was the job stopped, did its session move on, is the
+/// screen locked, does the owner use the app. Every write of the helper asks here right before it happens: an AX write
+/// of a verb through `writeOnce`, every other write (a calendar save, a shortcut run, a removed sign-in) through
+/// `write`. The owner's stop closes the gate first, in memory, before it touches the disk or the core (`stop`).
 final class ActGate: @unchecked Sendable {
     static let shared = ActGate()
 
@@ -21,8 +23,18 @@ final class ActGate: @unchecked Sendable {
 
     /// How long the owner must leave an app alone before a job acts in it.
     static let quietSeconds = 15.0
+    /// One deadline for a whole stop, from its first line to the end of the process.
+    static let stopSeconds = 1.5
 
+    /// Held across a write that must not mix with a stop (`writeLocked`), so whoever takes it may wait for that write.
+    /// The one order of the locks: `Vault`'s or `CopiedCode`'s own lock first, then this one, then `closedLock`.
+    /// Nothing that runs under this lock asks for one of the first two.
     private let lock = NSLock()
+    /// Protects only `closed` and `leftAt`. Never hold across I/O or take `lock` inside it: the main thread
+    /// records an app departure and shuts the gate even when a hung write holds `lock`.
+    private let closedLock = NSLock()
+    /// The owner stopped Hands. It never opens again: the process ends.
+    private var closed = false
     private var nextSerial: UInt64 = 0
     private var stoppedThrough: UInt64 = 0
     /// Jobs of a caller asked in an epoch below this do not write.
@@ -44,6 +56,95 @@ final class ActGate: @unchecked Sendable {
         }
     }
 
+    /// No write asks the gate with success after this returns. It waits for nothing: a write that holds the gate at
+    /// this moment (`writeLocked`) may still end.
+    func shut() {
+        closedLock.withLock { closed = true }
+    }
+
+    /// No write starts after this returns, and none that held the gate is still on its way. It waits for such a write,
+    /// so only `stop` calls it, under its deadline.
+    func close() {
+        shut()
+        lock.withLock {}
+    }
+
+    var isClosed: Bool {
+        closedLock.withLock { closed }
+    }
+
+    /// A stop, in its one order and under its one deadline. `exit` ends the process: when all of this is done, and
+    /// after `seconds` whatever still runs then. The deadline starts first, on a thread of its own and before any lock
+    /// is asked for, so a write that hangs while it holds the gate (a clipboard or a keychain that does not answer)
+    /// cannot hold up the exit. Then the gate shuts, the marker goes to disk, and everything else runs until
+    /// `deadline` (the core is told, the clean-up). Last, the stop waits for a write that still holds the gate; nothing
+    /// before that waits for it, so the marker is on disk and the core is told also when that write never ends. A
+    /// write that asks the gate while the marker is being written is refused.
+    /// `marker` is nil for a stop that is not the owner's own: one the core sent is on its disk already, and a plain
+    /// SIGTERM (logout, an update) is no Stop.
+    static func stop(
+        gate: ActGate = .shared,
+        within seconds: Double = stopSeconds,
+        exit: @escaping @Sendable () -> Void,
+        marker: (() -> Void)?,
+        rest: (_ deadline: DispatchTime) -> Void
+    ) {
+        let deadline = DispatchTime.now() + seconds
+        let watchdog = Thread {
+            Thread.sleep(forTimeInterval: seconds)
+            exit()
+        }
+        watchdog.qualityOfService = .userInteractive
+        watchdog.start()
+        gate.shut()
+        marker?()
+        rest(deadline)
+        // A hotkey or menu stop must leave the main thread free while a writer drains.
+        let finish: @Sendable () -> Void = {
+            gate.close()
+            exit()
+        }
+        if Thread.isMainThread {
+            DispatchQueue.global(qos: .userInteractive).async(execute: finish)
+        } else {
+            finish()
+        }
+    }
+
+    /// Runs a write that is no AX write of a verb, unless the owner stopped Hands (or cancelled `job`). Ask it right before the write.
+    func write<T>(_ what: String, job: Job? = nil, _ run: () throws -> T) throws -> T {
+        try lock.withLock {
+            if isClosed {
+                throw HelperError.message("hands_handoff: kill-switch active: \(what) did not start; nothing ran")
+            }
+            if let job, isStoppedLocked(job) {
+                throw HelperError.message("hands_handoff: step_superseded: the owner stopped it")
+            }
+        }
+        return try run()
+    }
+
+    /// Holds the gate lock across a fast, non-blocking write so `close()` and Esc (`stop(_:)`) strictly
+    /// serialize with it: no such write starts after either returns, and none is still on its way then.
+    /// A write that hangs here holds up neither the flag (`shut`) nor the exit (`stop`'s deadline).
+    func writeLocked<T>(_ what: String, job: Job? = nil, _ run: () throws -> T) throws -> T {
+        try lock.withLock {
+            if isClosed {
+                throw HelperError.message("hands_handoff: kill-switch active: \(what) did not start; nothing ran")
+            }
+            if let job, isStoppedLocked(job) {
+                throw HelperError.message("hands_handoff: step_superseded: the owner stopped it")
+            }
+            return try run()
+        }
+    }
+
+    private static let stopped: [String: Any] = [
+        "handoff": true,
+        "reason": "step_superseded",
+        "detail": "The owner or a new message stopped this before it reached the app; nothing ran.",
+    ]
+
     /// The core steered the caller on: what it asked before `epoch` does not write any more.
     func cancel(callerKey: String, below epoch: UInt64) {
         lock.withLock { floors[callerKey] = max(floors[callerKey] ?? 0, epoch) }
@@ -60,9 +161,11 @@ final class ActGate: @unchecked Sendable {
     }
 
     func isStopped(_ job: Job) -> Bool {
-        lock.withLock {
-            job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
-        }
+        lock.withLock { isStoppedLocked(job) }
+    }
+
+    private func isStoppedLocked(_ job: Job) -> Bool {
+        job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
     }
 
     /// Runs `write` only when nothing speaks against it at this moment. `screen` and `owner` (`ownerActive` for the
@@ -77,18 +180,18 @@ final class ActGate: @unchecked Sendable {
         guard let job else {
             return .refused(["handoff": true, "reason": "no_job"])
         }
-        if isStopped(job) {
-            return .refused([
-                "handoff": true,
-                "reason": "step_superseded",
-                "detail": "The owner or a new message stopped this before it reached the app; nothing ran.",
-            ])
+        if isClosed || isStopped(job) {
+            return .refused(Self.stopped)
         }
         if let locked = Self.lockRefusal(screen()) {
             return .refused(locked)
         }
         if let yield = owner() {
             return .refused(yield)
+        }
+        // The last look: the checks above take time, and a stop can come during them.
+        if isClosed || isStopped(job) {
+            return .refused(Self.stopped)
         }
         return .wrote(write())
     }
@@ -136,7 +239,7 @@ final class ActGate: @unchecked Sendable {
     ) -> [String: Any]? {
         let left = approved
             ? nil
-            : lock.withLock { leftAt[pid] }.map { ProcessInfo.processInfo.systemUptime - $0 }
+            : closedLock.withLock { leftAt[pid] }.map { ProcessInfo.processInfo.systemUptime - $0 }
         guard let ms = Self.retryAfterMs(appIsFront: isFront(pid), idle: idle(), sinceLeft: left) else {
             return nil
         }
@@ -162,7 +265,7 @@ final class ActGate: @unchecked Sendable {
 
     private func ownerLeft(_ pid: pid_t, idle: Double) {
         let now = ProcessInfo.processInfo.systemUptime
-        lock.withLock {
+        closedLock.withLock {
             leftAt = leftAt.filter { now - $0.value < Self.quietSeconds }
             if idle < Self.quietSeconds { leftAt[pid] = now }
         }
@@ -211,6 +314,115 @@ final class ActGate: @unchecked Sendable {
         let old = job("c", 0)
         gate.stop(old)
         try check(wrote(old, free) == "step_superseded" && wrote(job("c", 0), free) == "wrote", "a core without epochs: Esc stops that one job")
+
+        // A stop during the last checks: the owner's Esc, and the stop of everything.
+        let late = job("e", 1)
+        let stopsLate = { () -> [String: Any]? in gate.stop(late); return nil }
+        if case .wrote = gate.writeOnce(late, screen: free, owner: stopsLate, write: { writes += 1; return .success }) {
+            try check(false, "an Esc during the checks must stop the write")
+        }
+
+        // gate_closed_then_marker: the stop closes the gate before the marker is written and before anything else.
+        let other = ActGate()
+        var order: [String] = []
+        let asks = { (step: String) in
+            let ax = other.writeOnce(other.open(verb: "press", args: [:]), screen: free, owner: { nil }, write: { .success })
+            let plain = (try? other.write("probe") { true }) ?? false
+            if case .refused = ax, !plain { order.append("\(step): closed") } else { order.append("\(step): open") }
+        }
+        asks("before")
+        stop(gate: other, exit: {}, marker: { asks("marker") }, rest: { _ in asks("rest") })
+        try check(order == ["before: open", "marker: closed", "rest: closed"], "the stop order was \(order)")
+        try check(wrote(job("a", 7), free) == "wrote", "another gate is not closed by it")
+        let closing = ActGate()
+        let closesLate = { () -> [String: Any]? in closing.close(); return nil }
+        var lateWrites = 0
+        _ = closing.writeOnce(closing.open(verb: "press", args: [:]), screen: free, owner: closesLate, write: { lateWrites += 1; return .success })
+        try check(lateWrites == 0, "a stop of everything during the checks must stop the write")
+        stop(gate: closing, exit: {}, marker: nil, rest: { _ in })
+        try check(closing.isClosed, "a stop without a marker closes the gate too")
+
+        // writeLocked strictly serializes with close(): close() waits for an in-flight writeLocked
+        // to complete and refuses any subsequent writeLocked.
+        let serialGate = ActGate()
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let closeDone = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var closedBeforeWriteFinished = false
+        let writeThread = DispatchGroup()
+        writeThread.enter()
+        DispatchQueue.global(qos: .userInteractive).async {
+            defer { writeThread.leave() }
+            _ = try? serialGate.writeLocked("serial_probe") {
+                entered.signal()
+                _ = release.wait(timeout: .now() + 2.0)
+                closedBeforeWriteFinished = closeDone.wait(timeout: .now()) == .success
+            }
+        }
+        try check(entered.wait(timeout: .now() + 2.0) == .success, "writeLocked entered")
+        // The main thread must be free to receive the hotkey even while a write holds the gate.
+        let leftBegan = ProcessInfo.processInfo.systemUptime
+        serialGate.ownerLeft(77, idle: 1)
+        try check(ProcessInfo.processInfo.systemUptime - leftBegan < 0.5, "ownerLeft waited for writeLocked")
+        let quiet = serialGate.ownerActive(in: 77, approved: false, isFront: { _ in false }, idle: { 60 })
+        try check(quiet != nil && writeThread.wait(timeout: .now()) == .timedOut, "departure must be visible during the write")
+        DispatchQueue.global(qos: .userInteractive).async {
+            serialGate.close()
+            closeDone.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.02)
+        release.signal()
+        try check(writeThread.wait(timeout: .now() + 2.0) == .success, "writeLocked finished")
+        try check(closeDone.wait(timeout: .now() + 2.0) == .success, "close finished after writeLocked")
+        try check(!closedBeforeWriteFinished, "close() must not complete while writeLocked holds the gate lock")
+        let afterClose = (try? serialGate.writeLocked("after_close") { true }) ?? false
+        try check(!afterClose, "writeLocked must refuse after close()")
+
+        // stop_is_bounded_while_a_write_holds_the_gate: the deadline runs from the first line of a stop, and the
+        // marker is on disk and everything else has run before the stop waits for a write that holds the gate.
+        let stuck = ActGate()
+        let inWrite = DispatchSemaphore(value: 0)
+        let letGo = DispatchSemaphore(value: 0)
+        let exited = DispatchSemaphore(value: 0)
+        let marked = DispatchSemaphore(value: 0)
+        let rested = DispatchSemaphore(value: 0)
+        let stopBack = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInteractive).async {
+            _ = try? stuck.writeLocked("stuck_probe") {
+                inWrite.signal()
+                letGo.wait()
+            }
+        }
+        try check(inWrite.wait(timeout: .now() + 2.0) == .success, "the stuck write entered")
+        let stopBegan = ProcessInfo.processInfo.systemUptime
+        DispatchQueue.global(qos: .userInteractive).async {
+            stop(
+                gate: stuck, within: 0.2, exit: { exited.signal() },
+                marker: { marked.signal() }, rest: { _ in rested.signal() }
+            )
+            stopBack.signal()
+        }
+        let exitedInTime = exited.wait(timeout: .now() + 1.0) == .success
+        let exitTook = ProcessInfo.processInfo.systemUptime - stopBegan
+        let markedInTime = marked.wait(timeout: .now()) == .success
+        let restedInTime = rested.wait(timeout: .now()) == .success
+        // On a thread of its own: a look at the flag that waited for the write would wait here for ever.
+        let seenClosed = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInteractive).async {
+            if stuck.isClosed { seenClosed.signal() }
+        }
+        let closedInTime = seenClosed.wait(timeout: .now() + 0.5) == .success
+        let waitsForWrite = stopBack.wait(timeout: .now()) == .timedOut
+        letGo.signal()
+        try check(stopBack.wait(timeout: .now() + 2.0) == .success, "the stop comes back once the write is done")
+        try check(exitedInTime, "a write that holds the gate held up the exit past the stop's deadline")
+        try check(exitTook >= 0.2 && exitTook < 1.0, "the deadline fired after \(exitTook) s, not 0.2 s")
+        try check(markedInTime, "the marker must be written before the stop waits for a write")
+        try check(restedInTime, "the core must be told and the clean-up must run before the stop waits for a write")
+        try check(closedInTime, "the gate must be shut, and tell so, before the stop waits for a write")
+        try check(waitsForWrite, "the stop must still wait for the write that holds the gate")
+        let afterStuck = (try? stuck.writeLocked("after_stuck") { true }) ?? false
+        try check(!afterStuck, "no write starts after the stop")
 
         // badge: "run" only on the job that acts
         try check(held.badge, "the acting job shows the cursor")

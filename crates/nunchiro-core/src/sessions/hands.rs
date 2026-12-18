@@ -153,20 +153,21 @@ pub(crate) fn arm_hands_approval_off_lock(yes: &PendingYes) -> Result<(), String
         true => crate::hands::step::is_open(home, &yes.item),
         false => crate::hands::steer::lease_card_holds(home, &yes.session_id, &yes.item),
     };
-    let arm = || {
-        if crate::hands::latch::marker_waits(home) {
-            return Err(crate::hands::latch::stopped());
-        }
-        match holds() {
-            true => crate::hands::lease::ensure_kill_switch_armed(home),
-            false => Ok(()),
-        }
+    // The owner's Yes: it arms also after a stop of everything, and never while a stop is not saved or the helper's
+    // own stop waits to be taken in (`gate::refusal`).
+    let yes_for = crate::hands::gate::Authority::Yes {
+        session_id: yes.session_id.clone(),
+        bundle_id: yes.bundle_id.clone(),
+    };
+    let arm = || match holds() {
+        true => crate::hands::lease::ensure_kill_switch_armed(home, &yes_for),
+        false => Ok(()),
     };
     if !holds() {
         return Ok(());
     }
     if yes.first_use && !crate::hands::first_use::listed(home, bundle_id) {
-        crate::hands::first_use::same_app(home, bundle_id, &yes.team_id)?;
+        crate::hands::first_use::same_app(home, bundle_id, &yes.team_id, &yes_for)?;
         return arm();
     }
     // If the app was revoked or team_id changed while the card was open, let locked
@@ -179,7 +180,6 @@ pub(crate) fn arm_hands_approval_off_lock(yes: &PendingYes) -> Result<(), String
     if !team_matches {
         return Ok(());
     }
-    crate::hands::stage::ensure_helper_running(home);
     arm()
 }
 

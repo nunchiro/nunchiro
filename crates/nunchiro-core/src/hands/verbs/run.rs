@@ -5,11 +5,11 @@ use super::facts::{
 };
 use super::{mint_target_permit, permit_for, verb_act};
 use crate::hands::broker::AppTicket;
-use crate::hands::lease::{OpEnd, OpHold};
+use crate::hands::gate::Authority;
+use crate::hands::lease::{LeaseView, OpEnd, OpHold};
 use crate::hands::wait::{How, Outcome};
 use crate::hands::{
-    HandsCaller, OutboxBridge, broker, fill, latch, lease, signin, stage, steer, step, taint,
-    witness,
+    HandsCaller, OutboxBridge, broker, fill, lease, signin, steer, step, taint, witness,
 };
 use nunchiro_safety::{
     HandsAppPermit, HandsVerbKind, StepDecision, classify_hands_action, decide_hands_step,
@@ -18,12 +18,6 @@ use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-/// Protocol version required unconditionally for arming the kill-switch and for all Layer 2 AX verbs (`Snapshot`,
-/// `Windows`, `precheck`, `Press`, `SetValue`, `Select`, `Menu`, `Scroll`). An older helper does not know
-/// `hands_cancel`, the owner's Esc and the epoch check before a write, so a stop would not stop its act. Floor
-/// `HANDS_PROTOCOL_VERSION = 2` remains for KillSwitch, pixel witnesses and Layer 1 bridges only.
-pub const HANDS_ACT_PROTOCOL: u32 = 4;
 
 /// The time one request has in the core, launches and checks included: the CLI gives up after 70 s, and an answer the
 /// core still has must reach it first.
@@ -54,10 +48,11 @@ struct HelperVerbOpts<'a> {
     /// Set on the one job that acts: it shows the badge, names its epoch and carries the hash of what was decided on.
     run: Option<RunOpts<'a>>,
     steering_epoch: u64,
-    min_protocol: u32,
     allow_picker: Option<bool>,
     read_text: Option<bool>,
     deadline: Deadline,
+    /// What the job goes to the helper under.
+    under: &'a Authority,
 }
 
 struct RunOpts<'a> {
@@ -66,17 +61,17 @@ struct RunOpts<'a> {
     approved: bool,
 }
 
-impl HelperVerbOpts<'_> {
-    fn new(deadline: Deadline) -> Self {
+impl<'a> HelperVerbOpts<'a> {
+    fn new(deadline: Deadline, under: &'a Authority) -> Self {
         Self {
             snapshot_id: None,
             precheck: false,
             run: None,
             steering_epoch: 0,
-            min_protocol: HANDS_ACT_PROTOCOL,
             allow_picker: None,
             read_text: None,
             deadline,
+            under,
         }
     }
 }
@@ -120,39 +115,29 @@ fn run_helper_verb(
     if let Some(rt) = opts.read_text {
         payload["read_text"] = json!(rt);
     }
-    if let Err(e) = may_launch(home, caller, permit.bundle_id(), opts.steering_epoch) {
-        return (false, Err(e));
+    // A verb the session moved on from starts no helper. Epoch 0 is a read, which belongs to none.
+    if let Some(sid) = caller.session_id.as_deref()
+        && opts.steering_epoch != 0
+        && opts.steering_epoch != steer::stamp(home, sid).epoch
+    {
+        return (false, Err(step::superseded()));
     }
     drop(permit);
-    stage::ensure_helper_running(home);
-    broker::for_home(home).run_verb(ticket, payload, opts.min_protocol, opts.deadline.left())
+    broker::for_home(home).run_verb(ticket, payload, opts.under, opts.deadline.left())
 }
 
-/// Whether a verb may still start the helper: not after the session moved on from `epoch` (0: a read, which belongs to
-/// none), and not after the owner stopped everything. Under such a stop only the app of a lease the owner gave since
-/// then works.
-fn may_launch(
-    home: &Path,
-    caller: &HandsCaller,
-    bundle_id: &str,
-    epoch: u64,
-) -> Result<(), String> {
-    let Some(sid) = caller.session_id.as_deref() else {
-        return latch::refuse_all_stopped(home);
-    };
-    if epoch != 0 && epoch != steer::stamp(home, sid).epoch {
-        return Err(step::superseded());
+/// Arms the kill-switch again for a session that still has its lease for the app (the helper started anew), and gives
+/// that lease. `None`: it has none.
+fn rearm(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<Option<LeaseView>, String> {
+    lease::refresh_kill_switch_from_broker(home);
+    let leases = lease::for_home(home);
+    let lease = leases.live_lease(sid, bundle, team, crate::queue::now_ms());
+    if let Some(lease) = &lease
+        && !leases.is_kill_switch_ready()
+    {
+        lease::ensure_kill_switch_armed(home, &lease.under())?;
     }
-    let has_app = || {
-        lease::for_home(home)
-            .holders(bundle_id, crate::queue::now_ms())
-            .iter()
-            .any(|holder| holder == sid)
-    };
-    if latch::marker_waits(home) || (latch::all_stopped(home) && !has_app()) {
-        return Err(latch::stopped());
-    }
-    Ok(())
+    Ok(lease)
 }
 
 /// A verb that does not run now, in the shape of the helper's own hand-offs.
@@ -201,20 +186,11 @@ pub(super) fn dispatch_targeted_verb(
     }
     // The owner's own list names the windows; a session's list does so only with "Read window text".
     let mut read_text = matches!(verb, HandVerb::Windows { .. }).then_some(true);
-    if matches!(verb, HandVerb::Snapshot { .. } | HandVerb::Windows { .. })
-        && let Some(sid) = caller.session_id.as_deref()
-    {
-        lease::refresh_kill_switch_from_broker(home);
-        let now_ms = crate::queue::now_ms();
-        let leases = lease::for_home(home);
-        if !leases.is_kill_switch_ready()
-            && leases.has_live_lease(sid, &verified_bundle, &verified_team, now_ms)
-        {
-            stage::ensure_helper_running(home);
-            lease::ensure_kill_switch_armed(home)?;
-        }
-        // Read lease gate: session Snapshot and Windows require a live lease (0 op cost).
-        let lease = leases.check_active(
+    let mut under = Authority::Owner;
+    if let Some(sid) = caller.session_id.as_deref() {
+        rearm(home, sid, &verified_bundle, &verified_team)?;
+        // Read lease gate: a session's Snapshot and Windows require a live lease (0 op cost).
+        let lease = lease::for_home(home).check_active(
             sid,
             &verified_bundle,
             &verified_team,
@@ -222,8 +198,9 @@ pub(super) fn dispatch_targeted_verb(
         )?;
         // The owner's choice on this lease's own card: another chat's lease for the same app says nothing here.
         read_text = Some(lease.read_text);
+        under = lease.under();
     }
-    let hidden = signin::hides(home, &verified_bundle, deadline.left());
+    let hidden = signin::hides(home, &verified_bundle, &under, deadline.left());
     if hidden {
         read_text = Some(false);
     }
@@ -236,7 +213,7 @@ pub(super) fn dispatch_targeted_verb(
         HelperVerbOpts {
             snapshot_id: snapshot_id.as_deref(),
             read_text,
-            ..HelperVerbOpts::new(deadline)
+            ..HelperVerbOpts::new(deadline, &under)
         },
     );
     if !broker.is_open(&ticket) {
@@ -288,23 +265,16 @@ fn screenshot_handoff(window: &str, detail: &str) -> HandsReply {
 }
 
 /// A session takes a picture only under its own live lease that lets it read the window, with the kill-switch armed: a
-/// picture shows all of the window's text.
-fn picture_allowed(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<(), String> {
-    lease::refresh_kill_switch_from_broker(home);
-    let leases = lease::for_home(home);
-    if !leases.is_kill_switch_ready()
-        && leases.has_live_lease(sid, bundle, team, crate::queue::now_ms())
-    {
-        stage::ensure_helper_running(home);
-        lease::ensure_kill_switch_armed(home)?;
-    }
-    let lease = leases.check_active(sid, bundle, team, crate::queue::now_ms())?;
+/// picture shows all of the window's text. Gives that lease.
+fn picture_allowed(home: &Path, sid: &str, bundle: &str, team: &str) -> Result<LeaseView, String> {
+    rearm(home, sid, bundle, team)?;
+    let lease = lease::for_home(home).check_active(sid, bundle, team, crate::queue::now_ms())?;
     if !lease.read_text {
         return Err(HandsRefusalCode::AppDenied.format(
             "this lease is labels only: the owner did not tick \"Read window text\", so it gives no picture of the window",
         ));
     }
-    Ok(())
+    Ok(lease)
 }
 
 pub(super) fn handle_screenshot(
@@ -328,13 +298,14 @@ pub(super) fn handle_screenshot(
     let verb = HandVerb::Screenshot {
         window: window.to_string(),
     };
+    let mut under = Authority::Owner;
     if let Some(sid) = caller.session_id.as_deref() {
         if let Err(held) = steer::check_read(home, &verified_bundle) {
             return Ok(held_reply(&verb, held));
         }
-        picture_allowed(home, sid, &verified_bundle, &verified_team)?;
+        under = picture_allowed(home, sid, &verified_bundle, &verified_team)?.under();
     }
-    if signin::hides(home, &verified_bundle, deadline.left()) {
+    if signin::hides(home, &verified_bundle, &under, deadline.left()) {
         return Ok(held_reply(&verb, steer::SIGNED_IN));
     }
     if !broker.status().available {
@@ -352,9 +323,8 @@ pub(super) fn handle_screenshot(
         &ticket,
         &verb,
         HelperVerbOpts {
-            min_protocol: signin::picture_protocol(home, nunchiro_wire::HANDS_PROTOCOL_VERSION),
             allow_picker: Some(false),
-            ..HelperVerbOpts::new(deadline)
+            ..HelperVerbOpts::new(deadline, &under)
         },
     );
     // A picture of the app from a Takeover is dropped before it is stored or sent.
@@ -450,11 +420,11 @@ impl Act<'_> {
         broker::for_home(self.home).is_open(&self.ticket)
     }
 
-    fn opts(&self) -> HelperVerbOpts<'_> {
+    fn opts<'a>(&'a self, under: &'a Authority) -> HelperVerbOpts<'a> {
         HelperVerbOpts {
             snapshot_id: Some(self.snapshot_id),
             steering_epoch: self.stamp.epoch,
-            ..HelperVerbOpts::new(self.deadline)
+            ..HelperVerbOpts::new(self.deadline, under)
         }
     }
 
@@ -468,9 +438,9 @@ impl Act<'_> {
         Ok((permit, allow_browser))
     }
 
-    /// Read-only helper check BEFORE a verb runs (never execute first), requiring `HANDS_ACT_PROTOCOL` so an older
-    /// helper cannot bypass scoped facts or a stop. `approved`: the state the owner said Yes to.
-    fn check(&self, approved: Option<&str>) -> Result<Checked, String> {
+    /// Read-only helper check BEFORE a verb runs (never execute first). `approved`: the state the owner said Yes to.
+    /// `under`: the chat's lease, or the op the owner said Yes to.
+    fn check(&self, approved: Option<&str>, under: &Authority) -> Result<Checked, String> {
         let permit = self.permit()?;
         let (_, inspect) = run_helper_verb(
             self.home,
@@ -480,7 +450,7 @@ impl Act<'_> {
             self.verb,
             HelperVerbOpts {
                 precheck: true,
-                ..self.opts()
+                ..self.opts(under)
             },
         );
         // What the helper read while the owner began to sign in goes on no card.
@@ -524,6 +494,7 @@ impl Act<'_> {
         approved: bool,
     ) -> (OpEnd, Result<Value, String>) {
         let leases = lease::for_home(self.home);
+        let under = hold.under(approved);
         let (started, mut res) = match self.ready(&hold, witness) {
             Ok(permit) => {
                 if let Some(w) = witness
@@ -551,7 +522,7 @@ impl Act<'_> {
                                 .and_then(|w| w.helper_witness_hash.as_deref()),
                             approved,
                         }),
-                        ..self.opts()
+                        ..self.opts(&under)
                     },
                 )
             }
@@ -703,16 +674,8 @@ pub(in crate::hands) fn ensure_kill_switch_for_session_action(
     verified_bundle: &str,
     verified_team: &str,
 ) -> Result<(), String> {
-    lease::refresh_kill_switch_from_broker(home);
-    let now_ms = crate::queue::now_ms();
-    let leases = lease::for_home(home);
-    if !leases.is_kill_switch_ready()
-        && leases.has_live_lease(session_id, verified_bundle, verified_team, now_ms)
-    {
-        stage::ensure_helper_running(home);
-        lease::ensure_kill_switch_armed(home)?;
-    }
-    leases.check_kill_switch_ready()
+    rearm(home, session_id, verified_bundle, verified_team)?;
+    lease::for_home(home).check_kill_switch_ready()
 }
 
 fn dispatch_agent_mutating_verb(
@@ -725,12 +688,14 @@ fn dispatch_agent_mutating_verb(
         return Ok(held_reply(act.verb, held));
     }
     ensure_kill_switch_for_session_action(act.home, act.session_id, &act.bundle, &act.team)?;
-    lease::for_home(act.home).check_active(
-        act.session_id,
-        &act.bundle,
-        &act.team,
-        crate::queue::now_ms(),
-    )?;
+    let under = lease::for_home(act.home)
+        .check_active(
+            act.session_id,
+            &act.bundle,
+            &act.team,
+            crate::queue::now_ms(),
+        )?
+        .under();
     if let Some(held) = held {
         return Ok(held_reply(act.verb, held));
     }
@@ -738,10 +703,10 @@ fn dispatch_agent_mutating_verb(
         let (_, res) = act.run(act.reserve()?, None, false);
         return Ok(act.reply(res?));
     }
-    if signin::hides(act.home, &act.bundle, act.deadline.left()) {
+    if signin::hides(act.home, &act.bundle, &under, act.deadline.left()) {
         return Ok(held_reply(act.verb, steer::SIGNED_IN));
     }
-    let (witness, decision) = match act.check(None)? {
+    let (witness, decision) = match act.check(None, &under)? {
         Checked::Off(data) => return Ok(act.reply(data)),
         Checked::Decided(decided) => *decided,
     };
@@ -851,10 +816,12 @@ impl Act<'_> {
         if let Err(held) = steer::check_read(self.home, &self.bundle) {
             return nothing(hold, Ok(held_data(held)));
         }
-        if signin::hides(self.home, &self.bundle, self.deadline.left()) {
+        // The owner said Yes to this op: what is asked for it goes under it.
+        let under = hold.under(true);
+        if signin::hides(self.home, &self.bundle, &under, self.deadline.left()) {
             return nothing(hold, Ok(held_data(steer::SIGNED_IN)));
         }
-        let (witness, decision) = match self.check(Some(approved_state)) {
+        let (witness, decision) = match self.check(Some(approved_state), &under) {
             Ok(Checked::Decided(decided)) => *decided,
             Ok(Checked::Off(data)) => return nothing(hold, Ok(data)),
             Err(e) => return nothing(hold, Err(e)),

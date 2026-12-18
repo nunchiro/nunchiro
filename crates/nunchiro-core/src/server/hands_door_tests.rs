@@ -46,7 +46,12 @@ impl Helper {
             std::thread::spawn(move || {
                 while !end.load(Ordering::SeqCst) {
                     let wait = Duration::from_millis(20);
-                    let Some(job) = b.next_with_protocol(None, vec![], Some(4), wait) else {
+                    let Some(job) = b.next_with_protocol(
+                        None,
+                        vec![],
+                        Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
+                        wait,
+                    ) else {
                         continue;
                     };
                     if job.id == 0 {

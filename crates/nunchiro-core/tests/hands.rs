@@ -22,6 +22,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+// The helper of these tests is a current one.
+const ACT: u32 = nunchiro_core::hands::gate::HANDS_ACT_PROTOCOL;
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -628,9 +631,10 @@ fn on_demand_staging_launches_once_when_offline_and_never_swaps_attached_helper(
         launches_a.fetch_add(1, Ordering::SeqCst);
         let b = hands::broker::for_home(&home_a);
         std::thread::spawn(move || {
-            let _ = b.next(
+            let _ = b.next_with_protocol(
                 Some("0.1.0".into()),
                 vec!["com.apple.iCal".into()],
+                Some(ACT),
                 Duration::from_millis(300),
             );
         });
@@ -712,7 +716,12 @@ fn bridge_broker_executes_reads_and_effect_state_machine_writes_end_to_end() {
     let broker = hands::broker::for_home(&home);
 
     // Helper offline -> HelperOffline refusal.
-    let offline = broker.run("calendar_list", json!({}), Duration::from_millis(50));
+    let offline = broker.run(
+        "calendar_list",
+        json!({}),
+        &nunchiro_core::hands::gate::Authority::Reach,
+        Duration::from_millis(50),
+    );
     assert_eq!(
         HandsRefusalCode::parse(&offline.unwrap_err()),
         Some(HandsRefusalCode::HelperOffline)
@@ -723,9 +732,10 @@ fn bridge_broker_executes_reads_and_effect_state_machine_writes_end_to_end() {
     let helper_thread = std::thread::spawn(move || {
         let b = hands::broker::for_home(&helper_home);
         for _ in 0..2 {
-            if let Some(job) = b.next(
+            if let Some(job) = b.next_with_protocol(
                 Some("0.1.0".into()),
                 vec!["com.apple.iCal".into()],
+                Some(ACT),
                 Duration::from_secs(2),
             ) {
                 if job.op == "calendar_list" {
@@ -750,7 +760,12 @@ fn bridge_broker_executes_reads_and_effect_state_machine_writes_end_to_end() {
     assert!(broker.status().available);
 
     let res = broker
-        .run("calendar_list", json!({}), Duration::from_secs(2))
+        .run(
+            "calendar_list",
+            json!({}),
+            &nunchiro_core::hands::gate::Authority::Reach,
+            Duration::from_secs(2),
+        )
         .unwrap();
     assert_eq!(res["events"][0]["title"], "Standup");
 
@@ -815,13 +830,23 @@ fn broker_reaps_timed_out_taken_jobs_and_prunes_late_done() {
         // Take 8 jobs (QUEUE_MAX) and intentionally stall without replying.
         let mut stale_ids = Vec::new();
         for _ in 0..8 {
-            if let Some(job) = b.next(Some("0.1.0".into()), vec![], Duration::from_secs(2)) {
+            if let Some(job) = b.next_with_protocol(
+                Some("0.1.0".into()),
+                vec![],
+                Some(ACT),
+                Duration::from_secs(2),
+            ) {
                 stale_ids.push(job.id);
                 took_h.fetch_add(1, Ordering::SeqCst);
             }
         }
         // Take 9th job and answer it normally.
-        if let Some(job) = b.next(Some("0.1.0".into()), vec![], Duration::from_secs(2)) {
+        if let Some(job) = b.next_with_protocol(
+            Some("0.1.0".into()),
+            vec![],
+            Some(ACT),
+            Duration::from_secs(2),
+        ) {
             let _ = b.done(job.id, Ok(json!({"recovered": true})));
         }
         // Late done for an already timed-out job must be rejected (not leaked into done map).
@@ -840,14 +865,24 @@ fn broker_reaps_timed_out_taken_jobs_and_prunes_late_done() {
         std::thread::sleep(Duration::from_millis(10));
     }
     for _ in 0..8 {
-        let res = broker.run("calendar_list", json!({}), Duration::from_millis(40));
+        let res = broker.run(
+            "calendar_list",
+            json!({}),
+            &nunchiro_core::hands::gate::Authority::Reach,
+            Duration::from_millis(40),
+        );
         assert_eq!(res.unwrap_err(), hands::broker::MAY_HAVE_RUN);
     }
     assert_eq!(took.load(Ordering::SeqCst), 8);
 
     // 9th job must NOT wedge with "queue is busy"!
     let res = broker
-        .run("calendar_list", json!({}), Duration::from_secs(2))
+        .run(
+            "calendar_list",
+            json!({}),
+            &nunchiro_core::hands::gate::Authority::Reach,
+            Duration::from_secs(2),
+        )
         .unwrap();
     assert_eq!(res["recovered"], true);
     let _ = helper.join();
@@ -1025,9 +1060,10 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
     let helper_thread = std::thread::spawn(move || {
         let b = hands::broker::for_home(&helper_home);
         while !stop_helper_h.load(Ordering::Relaxed) {
-            if let Some(job) = b.next(
+            if let Some(job) = b.next_with_protocol(
                 Some("0.1.0".into()),
                 vec!["com.apple.iCal".into()],
+                Some(ACT),
                 Duration::from_millis(200),
             ) {
                 if job.op == "calendar_create" {
@@ -1697,9 +1733,10 @@ fn outbox_restart_clock_step_and_cross_session_stage_recovery() {
     let helper_home = home.path().to_path_buf();
     let helper = std::thread::spawn(move || {
         let b = hands::broker::for_home(&helper_home);
-        if let Some(job) = b.next(
+        if let Some(job) = b.next_with_protocol(
             Some("0.1.0".into()),
             vec!["com.apple.iCal".into()],
+            Some(ACT),
             Duration::from_secs(3),
         ) {
             let _ = b.done(job.id, Ok(json!({"event": {"id": "ev-recovered"}})));
@@ -1979,9 +2016,10 @@ fn shortcut_post_start_failure_transitions_effect_to_unknown_and_blocks_resource
             Err("shortcut_run_ambiguous: failed after start (exit 1): partial".to_string()),
             Err("hands_shortcut_hash_unavailable: sealed behind FDA".to_string()),
         ] {
-            if let Some(job) = b.next(
+            if let Some(job) = b.next_with_protocol(
                 Some("0.1.0".into()),
                 vec!["com.apple.shortcuts".into()],
+                Some(ACT),
                 Duration::from_secs(3),
             ) {
                 let _ = b.done(job.id, reply);

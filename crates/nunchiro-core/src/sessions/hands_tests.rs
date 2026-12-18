@@ -6,7 +6,7 @@ use crate::api::{Reply, Request};
 use crate::caps::{Reach, WebReach};
 use crate::hands::{
     self, HandsCaller, HandsDoor, OutboxBridge, OutboxStageTx, allowlist::AllowlistStore, broker,
-    lease, steer, step,
+    gate, lease, steer, step,
 };
 use crate::queue::view::{Action, Device as ViewDevice, Tier, view};
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
@@ -1225,7 +1225,7 @@ fn precheck_enforces_inspect_flag_64_hex_witness_and_helper_protocol_v2() {
             b_v2.next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(4),
+                Some(gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected v3 job")
@@ -1335,7 +1335,7 @@ fn hands_ax_verbs_mark_source_tool_and_cli_outside_scan_marks_hands() {
                 .next_with_protocol(
                     Some("0.3.0".into()),
                     vec!["accessibility".into()],
-                    Some(4),
+                    Some(gate::HANDS_ACT_PROTOCOL),
                     Duration::from_secs(5),
                 )
                 .expect("expected job");
@@ -1658,7 +1658,7 @@ pub(crate) fn poll_v2_job(b: &Arc<broker::Broker>) -> broker::HandsJob {
             .next_with_protocol(
                 Some("0.3.0".into()),
                 vec!["accessibility".into()],
-                Some(4),
+                Some(gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected hands broker job");
@@ -1788,7 +1788,7 @@ fn lease_refused_when_hotkey_registration_fails() {
         let _ = b_helper.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(4),
+            Some(gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -1869,7 +1869,7 @@ fn stuck_verb_does_not_block_kill_switch() {
         let _ = b_helper.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(4),
+            Some(gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -2187,7 +2187,7 @@ fn broker_per_job_min_protocol_prevents_v1_helper_stealing_v2_job() {
         b_v1.next_with_protocol(
             Some("0.1.0".into()),
             vec![],
-            Some(1),
+            Some(gate::HANDS_ACT_PROTOCOL - 1),
             Duration::from_millis(180),
         )
     });
@@ -2198,7 +2198,7 @@ fn broker_per_job_min_protocol_prevents_v1_helper_stealing_v2_job() {
         b.next_with_protocol(
             Some("0.2.0".into()),
             vec![],
-            Some(2),
+            Some(gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5)
         )
         .is_none()
@@ -2206,10 +2206,10 @@ fn broker_per_job_min_protocol_prevents_v1_helper_stealing_v2_job() {
 
     let b_run = b.clone();
     let caller = std::thread::spawn(move || {
-        b_run.run_with_min_protocol(
+        b_run.run(
             "hands_verb",
-            json!({"precheck": true}),
-            2,
+            json!({"verb": {"verb": "press", "index": 0}, "precheck": true}),
+            &gate::Authority::Owner,
             Duration::from_secs(3),
         )
     });
@@ -2226,7 +2226,7 @@ fn broker_per_job_min_protocol_prevents_v1_helper_stealing_v2_job() {
         .next_with_protocol(
             Some("0.2.0".into()),
             vec![],
-            Some(2),
+            Some(gate::HANDS_ACT_PROTOCOL),
             Duration::from_secs(2),
         )
         .expect("v2 helper must receive min_protocol=2 job");
@@ -2429,7 +2429,12 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
             sessions: h_sess,
             caller_key: "owner".into(),
         };
-        let _ = b_t.run("calendar_list", json!({}), Duration::from_secs(2));
+        let _ = b_t.run(
+            "calendar_list",
+            json!({}),
+            &crate::hands::gate::Authority::Reach,
+            Duration::from_secs(2),
+        );
         let _ = br;
         let _ = h_home;
     });
@@ -2437,7 +2442,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
     b.next_with_protocol(
         Some("0.2.0".into()),
         vec![],
-        Some(4),
+        Some(gate::HANDS_ACT_PROTOCOL),
         Duration::from_millis(5),
     );
     let _ = t.join();
@@ -2455,7 +2460,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec![],
-            protocol_version: Some(4),
+            protocol_version: Some(gate::HANDS_ACT_PROTOCOL),
             kill_switch_ready: Some(true),
             control_only: false,
         },
@@ -2481,7 +2486,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         leases_arm.disarm_kill_switch();
         b_arm.done(job.id, Ok(json!({ "armed": true }))).unwrap();
     });
-    let arm_err = lease::ensure_kill_switch_armed(&home.0).unwrap_err();
+    let arm_err = lease::ensure_kill_switch_armed(&home.0, &gate::Authority::Owner).unwrap_err();
     assert!(
         arm_err.contains("kill_switch_unavailable"),
         "got: {arm_err}"
@@ -2489,7 +2494,13 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
     assert!(!lease::for_home(&home.0).is_kill_switch_ready());
     arm_helper.join().unwrap();
     // Drain the disarm control job queued by stale-epoch defense.
-    let _ = b.next_with_options(None, vec![], Some(4), true, Duration::from_millis(50));
+    let _ = b.next_with_options(
+        None,
+        vec![],
+        Some(gate::HANDS_ACT_PROTOCOL),
+        true,
+        Duration::from_millis(50),
+    );
 
     // 3. Unarmed HelperNext (kill_switch_ready=false) disarms, revokes active leases & StepBook!
     lease::for_home(&home.0).set_kill_switch_ready(true);
@@ -2499,7 +2510,13 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         .unwrap();
     let send = raise_send(&sessions, "sess-ep", "com.apple.TextEdit").unwrap();
     // The card's snapshot pin goes to the helper first.
-    let pin = b.next_with_options(None, vec![], Some(4), true, Duration::from_millis(50));
+    let pin = b.next_with_options(
+        None,
+        vec![],
+        Some(gate::HANDS_ACT_PROTOCOL),
+        true,
+        Duration::from_millis(50),
+    );
     assert_eq!(pin.unwrap().op, "snapshot_pin");
     let polled = hands::handle_request(
         &home.0,
@@ -2507,7 +2524,7 @@ fn kill_switch_arm_epoch_defends_stale_rearm_and_unarmed_poll_revokes_and_scroll
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec![],
-            protocol_version: Some(4),
+            protocol_version: Some(gate::HANDS_ACT_PROTOCOL),
             kill_switch_ready: Some(false),
             control_only: false,
         },
@@ -2620,7 +2637,12 @@ fn control_only_poller_delivers_kill_switch_exit_and_from_helper_logs_accurately
     // Queue a normal job while a control_only poller runs: control_only MUST NOT steal it!
     let b_caller = b.clone();
     let normal_caller = std::thread::spawn(move || {
-        b_caller.run("calendar_list", json!({}), Duration::from_secs(3))
+        b_caller.run(
+            "calendar_list",
+            json!({}),
+            &crate::hands::gate::Authority::Reach,
+            Duration::from_secs(3),
+        )
     });
     assert!(b.wait_for_queued_job_for_test(1, Duration::from_secs(2)));
     assert!(
@@ -3037,7 +3059,7 @@ fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutat
     let _ = b.next_with_protocol(
         Some("0.2.0".into()),
         vec!["com.apple.reminders".into()],
-        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Some(gate::HANDS_ACT_PROTOCOL),
         Duration::from_millis(5),
     );
 
@@ -3060,17 +3082,22 @@ fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutat
     let b_outbox = b.clone();
     let args_clone = reminder_args.clone();
     let outbox_thread = std::thread::spawn(move || {
-        b_outbox.run_outbox_with_permit(permit, args_clone, Duration::from_secs(3))
+        b_outbox.run_outbox_with_permit(
+            permit,
+            args_clone,
+            &crate::hands::gate::Authority::Reach,
+            Duration::from_secs(3),
+        )
     });
     assert!(b.wait_for_queued_job_for_test(1, Duration::from_secs(2)));
 
     // Queue 2: Layer 2 Hands mutating verb (`hands_verb` / `press`).
     let b_hands = b.clone();
     let hands_thread = std::thread::spawn(move || {
-        b_hands.run_with_min_protocol(
+        b_hands.run(
             "hands_verb",
             json!({"verb": {"verb": "press", "index": 0}}),
-            nunchiro_wire::HANDS_PROTOCOL_VERSION,
+            &gate::Authority::Owner,
             Duration::from_secs(3),
         )
     });
@@ -3083,7 +3110,7 @@ fn unarmed_helper_next_preserves_layer1_outbox_writes_while_aborting_hands_mutat
         HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec!["com.apple.reminders".into()],
-            protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            protocol_version: Some(gate::HANDS_ACT_PROTOCOL),
             kill_switch_ready: Some(false),
             control_only: false,
         },
@@ -3402,7 +3429,7 @@ fn screenshot_handoff_clears_latest_witness_and_op20_exhaustion_omits_dangling_r
         let _ = b_h.next_with_protocol(
             Some("0.3.0".into()),
             vec!["accessibility".into()],
-            Some(4),
+            Some(gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();

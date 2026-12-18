@@ -147,8 +147,14 @@ protocol VaultStore {
     /// What lies beside every sealed record. Opens none of them.
     func headers() throws -> [(id: String, header: Data?)]
     func read(_ id: String) throws -> (header: Data?, sealed: SecretBytes)
-    func write(_ id: String, header: Data, sealed: SecretBytes) throws
+    func write(_ id: String, header: Data, sealed: SecretBytes, job: ActGate.Job?) throws
     func delete(_ id: String) throws
+}
+
+extension VaultStore {
+    func write(_ id: String, header: Data, sealed: SecretBytes) throws {
+        try write(id, header: header, sealed: sealed, job: nil)
+    }
 }
 
 // MARK: - The login keychain
@@ -260,10 +266,10 @@ struct KeychainVaultStore: VaultStore {
         return (one.header, SecretBytes(UnsafeRawBufferPointer(start: data, count: Int(length))))
     }
 
-    func write(_ id: String, header: Data, sealed: SecretBytes) throws {
+    func write(_ id: String, header: Data, sealed: SecretBytes, job: ActGate.Job?) throws {
         try requireSigned()
         // Never over an item that is not ours or does not open: its access list would stay as it is.
-        do { return try Self.change(try own(id).item, header: header, sealed: sealed) } catch VaultRefusal.missing {}
+        do { return try Self.change(try own(id).item, header: header, sealed: sealed, job: job) } catch VaultRefusal.missing {}
         let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecUseKeychain as String: try keychain(),
@@ -275,22 +281,25 @@ struct KeychainVaultStore: VaultStore {
             kSecAttrAccess as String: try Self.onlyThisApp(service),
             kSecValueData as String: sealed.withBytes { Data($0) },
         ]
-        let status = SecItemAdd(item as CFDictionary, nil)
+        // Under the gate's lock, as every write of a record: Esc (`ActGate.stop(job)`) waits for it or comes first.
+        let status = try ActGate.shared.writeLocked("vault_save", job: job) { SecItemAdd(item as CFDictionary, nil) }
         guard status == errSecSuccess else { throw Self.refusal(status) }
     }
 
     /// `kSecGenericItemAttr`, which Swift does not import.
     private static let genericAttribute = SecKeychainAttrType(0x6765_6E61)
 
-    private static func change(_ item: SecKeychainItem, header: Data, sealed: SecretBytes) throws {
+    private static func change(_ item: SecKeychainItem, header: Data, sealed: SecretBytes, job: ActGate.Job?) throws {
         var header = header
-        let status = header.withUnsafeMutableBytes { head in
+        let status: OSStatus = try header.withUnsafeMutableBytes { head in
             var attribute = SecKeychainAttribute(
                 tag: genericAttribute, length: UInt32(head.count), data: head.baseAddress)
-            return withUnsafeMutablePointer(to: &attribute) { one in
+            return try withUnsafeMutablePointer(to: &attribute) { one in
                 var list = SecKeychainAttributeList(count: 1, attr: one)
-                return sealed.withBytes {
-                    SecKeychainItemModifyAttributesAndData(item, &list, UInt32($0.count), $0.baseAddress)
+                return try sealed.withBytes { raw in
+                    try ActGate.shared.writeLocked("vault_save", job: job) {
+                        SecKeychainItemModifyAttributesAndData(item, &list, UInt32(raw.count), raw.baseAddress)
+                    }
                 }
             }
         }
@@ -301,7 +310,10 @@ struct KeychainVaultStore: VaultStore {
         let found = try items(id)
         if found.isEmpty { throw VaultRefusal.missing }
         // `errSecInvalidOwnerEdit`: a copy of the app from another folder made it.
-        for one in found where SecKeychainItemDelete(one.item) != errSecSuccess { throw VaultRefusal.stuck }
+        for one in found {
+            let status = try ActGate.shared.write("vault_delete") { SecKeychainItemDelete(one.item) }
+            if status != errSecSuccess { throw VaultRefusal.stuck }
+        }
     }
 
     /// An access list that names this program alone.
@@ -468,8 +480,13 @@ final class Vault: @unchecked Sendable {
         return record
     }
 
-    private func store(_ record: VaultRecord) throws {
-        try store.write(record.header.id, header: try JSONEncoder().encode(record.header), sealed: try record.sealed())
+    private func store(_ record: VaultRecord, job: ActGate.Job? = nil) throws {
+        let header = try JSONEncoder().encode(record.header)
+        let sealed = try record.sealed()
+        // A first no, before the store looks anything up. The store asks again, under the gate's lock, at its write.
+        try ActGate.shared.write("vault_save", job: job) {
+            try store.write(record.header.id, header: header, sealed: sealed, job: job)
+        }
     }
 
     /// The sign-ins for one place, without Touch ID: a card shows their names only.
@@ -529,12 +546,20 @@ final class Vault: @unchecked Sendable {
         try lock.withLock { try saved().contains { $0.place == place && $0.label == label } }
     }
 
-    /// Gets a password or the next code ready. A code counts as used from here on, whatever happens to it. `wait` gets
-    /// the seconds until the next code and says whether it waited them out.
+    /// Gets a password or the next code ready. A code counts as used only once the gate allows its
+    /// write. `wait` gets the seconds until the next code and says whether it waited them out.
     func take(
-        _ id: String, code wantsCode: Bool, place: VaultPlace, session: String, wait: (Double) throws -> Void
+        _ id: String, code wantsCode: Bool, place: VaultPlace, session: String,
+        job: ActGate.Job? = nil, wait: (Double) throws -> Void
     ) throws -> Take {
+        func requireOpen() throws {
+            if ActGate.shared.isClosed || job.map({ ActGate.shared.isStopped($0) }) == true {
+                throw HelperError.message("hands_handoff: step_superseded: the owner stopped it")
+            }
+        }
+        try requireOpen()
         let (seconds, step) = try lock.withLock { () -> (Double, UInt64?) in
+            try requireOpen()
             let record = try record(id, place: place, session: session)
             guard wantsCode else { return (0, nil) }
             guard let key = Self.codes(record) else { throw VaultRefusal.missing }
@@ -545,19 +570,27 @@ final class Vault: @unchecked Sendable {
         if seconds > OneTimeCode.longestWait { return .later(seconds: seconds) }
         if seconds > 0 { try wait(seconds) }
         return try lock.withLock {
+            try requireOpen()
             var record = try record(id, place: place, session: session)
             let isOnce = once[id] != nil
             var value = record.password
             if let step {
                 guard steps[id].map({ $0 < step }) ?? true, let key = Self.codes(record) else { throw VaultRefusal.missing }
-                steps[id] = step
                 record.header.lastStep = step
                 value = key.code(step: step)
             }
             guard let value else { throw VaultRefusal.missing }
             if !isOnce {
                 record.header.usedAtMs = VaultHeader.ms(clock())
-                try store(record)
+                try requireOpen()
+                try store(record, job: job)
+            } else {
+                try requireOpen()
+            }
+            // The step counts as used only after the gate check and the keychain write, and under the gate's lock:
+            // a job that Esc stopped uses up no step once that stop is back.
+            if let step {
+                try ActGate.shared.writeLocked("code_step", job: job) { steps[id] = step }
             }
             return .ready(Ready(value: value, once: isOnce ? (id, wantsCode) : nil))
         }
@@ -601,7 +634,7 @@ final class Vault: @unchecked Sendable {
         try lock.withLock {
             if once.removeValue(forKey: id) != nil { return }
             try requireUnlocked()
-            try store.delete(id)
+            try ActGate.shared.write("vault_remove") { try store.delete(id) }
         }
     }
 
@@ -611,7 +644,7 @@ final class Vault: @unchecked Sendable {
             once.removeAll()
             try requireUnlocked()
             for id in try store.ids() {
-                do { try store.delete(id) } catch VaultRefusal.missing {}
+                do { try ActGate.shared.write("vault_wipe") { try store.delete(id) } } catch VaultRefusal.missing {}
             }
             guard try store.ids().isEmpty else { throw VaultRefusal.stuck }
         }
@@ -632,6 +665,12 @@ private final class MemoryVaultStore: VaultStore {
     var refusal: VaultRefusal?
     /// How often a secret was opened.
     var opened = 0
+    /// How often a record was written.
+    var writes = 0
+    /// Hook fired right before persisting a record (simulates Esc / cancellation during sealing or Keychain lookup).
+    var onBeforePersist: (() -> Void)?
+    /// Hook fired while a record is being written, after the gate let the write through.
+    var onPersisting: (() -> Void)?
 
     func ids() throws -> [String] { try open(items.keys.sorted()) }
     func headers() throws -> [(id: String, header: Data?)] { try open(items.map { ($0.key, $0.value.header) }) }
@@ -640,7 +679,14 @@ private final class MemoryVaultStore: VaultStore {
         opened += 1
         return data
     }
-    func write(_ id: String, header: Data, sealed: SecretBytes) throws { items[id] = try open((header, sealed)) }
+    func write(_ id: String, header: Data, sealed: SecretBytes, job: ActGate.Job?) throws {
+        onBeforePersist?()
+        try ActGate.shared.writeLocked("vault_save", job: job) {
+            onPersisting?()
+            items[id] = try open((header, sealed))
+            writes += 1
+        }
+    }
     func delete(_ id: String) throws {
         guard items.removeValue(forKey: id) != nil else { throw VaultRefusal.missing }
     }
@@ -860,5 +906,134 @@ extension Vault {
         let secret = SecretBytes([1])
         try check(refusal { _ = try real.read("x") } == .unsigned, "an unsigned build reads nothing")
         try check(refusal { try real.write("x", header: Data(), sealed: secret) } == .unsigned, "and writes nothing")
+    }
+
+    /// Proves that a job cancelled after `take`'s initial `requireOpen()` (e.g. during record
+    /// sealing or Keychain lookup) cannot persist `lastStep` or consume the TOTP step.
+    static func runCancelledJobSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("Vault cancelled-job self-test failed: \(what)") }
+        }
+        let store = MemoryVaultStore()
+        var now = 86_400.0
+        let vault = Vault(store: store, askOwner: { _ in true }, clock: { now })
+        try wait { try await vault.unlock(item: nil, reason: "") }
+        let here = VaultPlace(bundleId: "com.example.App", teamId: "TEAM", origin: "https://a.com")
+        let code = try OneTimeCode(parsing: "GEZDGNBVGY3TQOJQ")
+        let saved = try vault.add(
+            place: here, label: "CancelTest", password: SecretBytes("pw".utf8), code: code, onlyFor: nil
+        )["id"] as? String ?? ""
+        let writesBefore = store.writes
+        let job = ActGate.shared.open(
+            verb: "fill",
+            args: ["caller_key": "vault-cancel-self-test", "steering_epoch": NSNumber(value: 1)]
+        )
+        store.onBeforePersist = {
+            ActGate.shared.stop(job)
+        }
+        var takeFailed = false
+        do {
+            _ = try vault.take(saved, code: true, place: here, session: "s", job: job) { now += $0 }
+        } catch {
+            takeFailed = true
+        }
+        store.onBeforePersist = nil
+        try check(takeFailed, "cancelled job must be refused at the write gate")
+        try check(store.writes == writesBefore, "cancelled job must not persist lastStep to store")
+        let headerAfter = VaultHeader(store.items[saved]?.header, of: saved)
+        try check(headerAfter?.lastStep == nil, "cancelled job must leave persisted lastStep nil")
+
+        // A fresh non-cancelled job at the same timestamp must still get this TOTP step.
+        let freshJob = ActGate.shared.open(
+            verb: "fill",
+            args: ["caller_key": "vault-cancel-self-test", "steering_epoch": NSNumber(value: 2)]
+        )
+        let taken = try vault.take(saved, code: true, place: here, session: "s", job: freshJob) { now += $0 }
+        guard case .ready = taken else {
+            throw HelperError.message("Vault cancelled-job self-test failed: cancelled job consumed in-memory TOTP step")
+        }
+    }
+
+    /// Proves that Esc and the write of a record come one after the other, never mixed: while the record of a job is
+    /// being written, `ActGate.stop(job)` does not come back. So once a stop is back, its job writes no step any more.
+    static func runStopSerializesSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("Vault stop-serializes self-test failed: \(what)") }
+        }
+        let store = MemoryVaultStore()
+        var now = 86_400.0
+        let vault = Vault(store: store, askOwner: { _ in true }, clock: { now })
+        try wait { try await vault.unlock(item: nil, reason: "") }
+        let here = VaultPlace(bundleId: "com.example.App", teamId: "TEAM", origin: "https://a.com")
+        let code = try OneTimeCode(parsing: "GEZDGNBVGY3TQOJQ")
+        let saved = try vault.add(
+            place: here, label: "SerialTest", password: SecretBytes("pw".utf8), code: code, onlyFor: nil
+        )["id"] as? String ?? ""
+        let job = ActGate.shared.open(
+            verb: "fill",
+            args: ["caller_key": "vault-serial-self-test", "steering_epoch": NSNumber(value: 1)]
+        )
+        let stopBack = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var backDuringWrite = false
+        store.onPersisting = {
+            DispatchQueue.global(qos: .userInteractive).async {
+                ActGate.shared.stop(job)
+                stopBack.signal()
+            }
+            backDuringWrite = stopBack.wait(timeout: .now() + 0.2) == .success
+        }
+        let writesBefore = store.writes
+        _ = try? vault.take(saved, code: true, place: here, session: "s", job: job) { now += $0 }
+        store.onPersisting = nil
+        try check(
+            backDuringWrite || stopBack.wait(timeout: .now() + 2.0) == .success,
+            "the stop must come back once the write is done"
+        )
+        try check(!backDuringWrite, "ActGate.stop(job) came back while the record of its job was being written")
+        try check(store.writes == writesBefore + 1, "the write that was in flight ends before the stop is back")
+        try check(ActGate.shared.isStopped(job), "the job is stopped after it")
+    }
+
+    /// Runs last in `--self-test` because closing `ActGate.shared` is permanent for the process.
+    /// Proves that after `ActGate.shared.close()`, `Vault.take`, `Vault.add`, and `CopiedCode.put`
+    /// write neither the keychain nor the pasteboard and do not burn the TOTP step.
+    static func runClosedGateSelfTest(closeGate: () throws -> Void = { ActGate.shared.close() }) throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("Vault closed-gate self-test failed: \(what)") }
+        }
+        let store = MemoryVaultStore()
+        var now = 86_400.0
+        let vault = Vault(store: store, askOwner: { _ in true }, clock: { now })
+        try wait { try await vault.unlock(item: nil, reason: "") }
+        let here = VaultPlace(bundleId: "com.example.App", teamId: "TEAM", origin: "https://a.com")
+        let code = try OneTimeCode(parsing: "GEZDGNBVGY3TQOJQ")
+        let saved = try vault.add(
+            place: here, label: "StopTest", password: SecretBytes("pw".utf8), code: code, onlyFor: nil
+        )["id"] as? String ?? ""
+        let writesBefore = store.writes
+
+        try closeGate()
+        try check(ActGate.shared.isClosed, "closeGate must close ActGate.shared")
+
+        var takeFailed = false
+        do {
+            _ = try vault.take(saved, code: true, place: here, session: "s") { now += $0 }
+        } catch {
+            takeFailed = true
+        }
+        try check(takeFailed, "Vault.take must refuse once ActGate.shared is closed")
+        try check(store.writes == writesBefore, "Vault.take must not write keychain after close")
+        let headerAfter = VaultHeader(store.items[saved]?.header, of: saved)
+        try check(headerAfter?.lastStep == nil, "Vault.take must not burn TOTP step after close")
+
+        var addFailed = false
+        do {
+            _ = try vault.add(
+                place: here, label: "AfterStop", password: SecretBytes("pw2".utf8), code: nil, onlyFor: nil
+            )
+        } catch {
+            addFailed = true
+        }
+        try check(addFailed && store.writes == writesBefore, "Vault.add must not write keychain after close")
     }
 }

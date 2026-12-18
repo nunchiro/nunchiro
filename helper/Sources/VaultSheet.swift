@@ -260,17 +260,26 @@ final class CopiedCode: @unchecked Sendable {
 
     /// Copies for this Mac only, marked so that clipboard history tools leave it out. Returns the state to clear.
     @discardableResult
-    func put(_ code: SecretBytes, on board: NSPasteboard) -> Int {
-        lock.withLock {
-            board.prepareForNewContents(with: .currentHostOnly)
+    func put(_ code: SecretBytes, on board: NSPasteboard, beforeWrite: () -> Void = {}) throws -> Int {
+        // Construct the item before taking CopiedCode.lock / ActGate.lock so ActGate.lock is held
+        // only across the fast non-blocking pasteboard write + changeCount recording.
+        let item: NSPasteboardItem = try ActGate.shared.write("code_copy") {
             let item = NSPasteboardItem()
             item.setString(code.withBytes { String(decoding: $0, as: UTF8.self) }, forType: .string)
             for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
                 item.setString("", forType: NSPasteboard.PasteboardType(mark))
             }
-            board.writeObjects([item])
-            mine = (board, board.changeCount)
-            return board.changeCount
+            return item
+        }
+        beforeWrite()
+        return try lock.withLock {
+            try ActGate.shared.writeLocked("code_copy") {
+                board.prepareForNewContents(with: .currentHostOnly)
+                board.writeObjects([item])
+                let change = board.changeCount
+                mine = (board, change)
+                return change
+            }
         }
     }
 
@@ -296,6 +305,7 @@ final class CodePanel: NSObject, NSWindowDelegate {
     private var end: Task<Void, Never>?
 
     func show(_ code: SecretBytes, at: SheetPlace) {
+        guard !ActGate.shared.isClosed else { return }
         close()
         self.code = code
         let digits = NSTextField(labelWithString: code.withBytes { String(decoding: $0, as: UTF8.self) })
@@ -332,8 +342,7 @@ final class CodePanel: NSObject, NSWindowDelegate {
     @objc private func done() { close() }
 
     @objc private func copyIt() {
-        guard let code else { return }
-        let mine = CopiedCode.shared.put(code, on: .general)
+        guard let code, let mine = try? CopiedCode.shared.put(code, on: .general) else { return }
         Task {
             try? await Task.sleep(nanoseconds: UInt64(Self.clearSeconds * 1_000_000_000))
             CopiedCode.shared.clear(only: mine)
@@ -382,6 +391,7 @@ enum VaultJobs {
         case "secret_sheet_state":
             return await VaultSheet.shared.status(try text("sheet"))
         case "code_panel":
+            try ActGate.shared.write("code_panel") {}
             // Never asks for Touch ID: the core asked for it first, and then looked again whether the owner still has the app.
             let (item, session) = (try text("item"), try text("session"))
             let at = try SheetPlace(try await AXEngine.shared.executeSignIn(op: "sign_in_place", args: args))
@@ -390,11 +400,29 @@ enum VaultJobs {
                 if case .later(let seconds) = taken { return later(seconds) }
                 throw VaultRefusal.missing
             }
-            Vault.shared.spend(ready)
-            await CodePanel.shared.show(ready.value, at: at)
+            try ActGate.shared.write("code_panel") { Vault.shared.spend(ready) }
+            try await MainActor.run {
+                try ActGate.shared.write("code_panel") { CodePanel.shared.show(ready.value, at: at) }
+            }
             return ["shown": true]
         default:
             throw HelperError.message("hands_unsupported_op: unsupported bridge op `\(op)`")
+        }
+    }
+
+    /// Stop-aware wait for the next TOTP step: wakes promptly if `ActGate.shared` closes.
+    static func waitStopAware(_ seconds: Double) throws {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if ActGate.shared.isClosed {
+                throw HelperError.message("hands_handoff: kill-switch active: code_panel stopped; nothing ran")
+            }
+            let left = end.timeIntervalSinceNow
+            if left <= 0 { break }
+            Thread.sleep(forTimeInterval: min(0.05, left))
+        }
+        if ActGate.shared.isClosed {
+            throw HelperError.message("hands_handoff: kill-switch active: code_panel stopped; nothing ran")
         }
     }
 
@@ -403,7 +431,7 @@ enum VaultJobs {
         try await withCheckedThrowingContinuation { cont in
             AXEngine.shared.workerQueue.async {
                 cont.resume(with: Result {
-                    try Vault.shared.take(item, code: true, place: place, session: session) { Thread.sleep(forTimeInterval: $0) }
+                    try Vault.shared.take(item, code: true, place: place, session: session) { try waitStopAware($0) }
                 })
             }
         }
@@ -495,21 +523,73 @@ extension VaultSheet {
         defer { board.releaseGlobally() }
         let copied = CopiedCode.shared
         let code = SecretBytes("123456".utf8)
-        let mine = copied.put(code, on: board)
+        let mine = try copied.put(code, on: board)
         let types = (board.types ?? []).map(\.rawValue)
         try check(board.string(forType: .string) == "123456" && types.contains("org.nspasteboard.ConcealedType"), "a marked copy")
         copied.clear(only: mine)
         try check(board.string(forType: .string) == nil, "it is cleared")
-        let first = copied.put(code, on: board)
-        copied.put(code, on: board)
+        let first = try copied.put(code, on: board)
+        try copied.put(code, on: board)
         copied.clear(only: first)
         try check(board.string(forType: .string) == "123456", "the time of an earlier copy does not end a later one")
         HandsAppDelegate.leaveNothing()
         try check(board.string(forType: .string) == nil, "an app that ends before the 30 seconds clears it too")
-        copied.put(code, on: board)
+        try copied.put(code, on: board)
         board.clearContents()
-        board.setString("mine", forType: .string)
+        _ = try ActGate.shared.write("self_test") { board.setString("mine", forType: .string) }
         HandsAppDelegate.leaveNothing()
         try check(board.string(forType: .string) == "mine", "what the owner copied since stays")
+    }
+
+    /// Proves that closing `ActGate.shared` during pasteboard item preparation prevents
+    /// `CopiedCode.put` from publishing to the pasteboard and serializes cleanly with
+    /// `CopiedCode.clear()` without deadlock.
+    static func runPasteboardStopRaceSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("VaultSheet pasteboard-stop-race self-test failed: \(what)") }
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clearGroup = DispatchGroup()
+        var putFailed = false
+        do {
+            _ = try CopiedCode.shared.put(SecretBytes("654321".utf8), on: board) {
+                ActGate.shared.close()
+                clearGroup.enter()
+                DispatchQueue.global(qos: .userInteractive).async {
+                    defer { clearGroup.leave() }
+                    CopiedCode.shared.clear()
+                }
+            }
+        } catch {
+            putFailed = true
+        }
+        try check(clearGroup.wait(timeout: .now() + 2.0) == .success, "CopiedCode.clear must not deadlock with ActGate.close + put")
+        try check(putFailed, "CopiedCode.put must refuse once ActGate.shared closes before writeObjects")
+        try check(board.string(forType: .string) == nil, "pasteboard must remain empty after mid-put ActGate.close")
+    }
+
+    static func runClosedGateSelfTest() throws {
+        func check(_ ok: Bool, _ what: String) throws {
+            guard ok else { throw HelperError.message("VaultSheet closed-gate self-test failed: \(what)") }
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var putFailed = false
+        do {
+            _ = try CopiedCode.shared.put(SecretBytes("654321".utf8), on: board)
+        } catch {
+            putFailed = true
+        }
+        try check(putFailed && board.string(forType: .string) == nil, "CopiedCode.put must not write pasteboard after close")
+
+        let began = Date()
+        var waitFailed = false
+        do {
+            try VaultJobs.waitStopAware(2.0)
+        } catch {
+            waitFailed = true
+        }
+        try check(waitFailed && Date().timeIntervalSince(began) < 0.5, "code_panel waitStopAware must abort immediately after close")
     }
 }

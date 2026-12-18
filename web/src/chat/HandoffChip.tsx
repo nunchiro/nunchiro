@@ -7,10 +7,11 @@ import { useState } from 'react';
 import type { T } from '../i18n';
 import type { AgentKind } from '../types';
 import { agentName } from './conversation';
+import { idName } from '../picker/catalog';
 import './handoff.css';
 
 export type Preview = { text: string; prompts: number; files: number; bytes: number };
-export type Pending = { from: string; fromKind: AgentKind; to: AgentKind; /** V2-4b: the ACP entry a hand-off to `acp` names. */ acp?: string; preview: Preview | null; text: string; error: string | null; /** Ticket 476: the raw reason, under Details. */ details?: string };
+export type Pending = { from: string; fromKind: AgentKind; to: AgentKind; /** V2-4b: the ACP entry a hand-off to `acp` names. */ acp?: string; /** OD28-01i: the model and level the target starts on. */ model?: string; effort?: string; preview: Preview | null; text: string; error: string | null; /** Ticket 476: the raw reason, under Details. */ details?: string };
 
 export function HandoffChip({ pending, onEdit, onCancel, onSend, t, sideChat = false }: { sideChat?: boolean; t: T; pending: Pending; onEdit: (text: string) => void; onCancel: () => void; onSend: (from: HTMLElement) => void }) {
   const [open, setOpen] = useState(false);
@@ -19,7 +20,7 @@ export function HandoffChip({ pending, onEdit, onCancel, onSend, t, sideChat = f
   return (
     <div className={sideChat ? "hoff hoff-side" : "hoff"}>
       {!sideChat && <div className="hoff-div" role="separator">
-        {t('chat.handoff.divider', { agent: agentName(pending.to, pending.acp) })}
+        {t('chat.handoff.divider', { agent: [agentName(pending.to, pending.acp), pending.model && idName(pending.model), pending.effort].filter(Boolean).join(' · ') })}
       </div>}
       <div className="hoff-row" role="group" aria-label={t('chat.handoff.group')}>
         <span className={sideChat ? "chip side-chat-chip" : "chip hoff-chip"} data-handoff-chip>

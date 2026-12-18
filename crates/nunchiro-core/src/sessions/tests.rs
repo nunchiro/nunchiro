@@ -3566,6 +3566,7 @@ fn picker_switch_to_codex_2_1_318() {
         AgentKind::Codex,
         None,
         "over to you",
+        (None, None),
     );
     let target = match reply {
         Ok(Reply::Switched { session, .. }) => session.id,
@@ -11107,6 +11108,7 @@ fn registry_lock_released_before_prepare() {
         AgentKind::Codex,
         None,
         "over to you",
+        (None, None),
     );
     assert_eq!(
         saw.try_recv(),
@@ -11131,7 +11133,15 @@ fn switch_concurrent_enters_start_one_target() {
                     BEFORE_DECIDE.set(Some(Box::new(move |_| {
                         barrier.wait();
                     })));
-                    handoff_send(registry, None, from, AgentKind::Codex, None, text)
+                    handoff_send(
+                        registry,
+                        None,
+                        from,
+                        AgentKind::Codex,
+                        None,
+                        text,
+                        (None, None),
+                    )
                 })
             })
             .map(|h| h.join().unwrap())
@@ -11201,7 +11211,15 @@ fn prepared_launch_redecided_when_model_effort_or_account_changed() {
                 store::new_id().unwrap(),
             );
         })));
-        let reply = handoff_send(&registry, None, &from, AgentKind::Codex, None, "go on");
+        let reply = handoff_send(
+            &registry,
+            None,
+            &from,
+            AgentKind::Codex,
+            None,
+            "go on",
+            (None, None),
+        );
         assert_eq!(
             reply.err().as_deref(),
             Some("handoff target changed; try again"),
@@ -11554,6 +11572,8 @@ mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Ente
 mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
+mod handoff_pick_tests; // OD28-01i: a hand-off's model and effort, checked and applied at the target's start
+use handoff_pick_tests::handoff_send;
 mod hands_fill_tests; // a saved sign-in goes into a field: the owner's click and the lock first, and no secret in the core
 mod hands_lifecycle_tests;
 mod hands_signin_tests; // the owner signs in by hand: the fence first, then the lock that outlives helper and core
@@ -11612,6 +11632,7 @@ fn handoff_refused_while_stopping_on_reuse_and_start() {
             AgentKind::Codex,
             None,
             "go on",
+            (None, None),
         );
         assert_eq!(
             reply.err().as_deref(),

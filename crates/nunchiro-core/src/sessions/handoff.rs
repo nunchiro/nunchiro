@@ -1,5 +1,37 @@
 //! Where a handoff between agents goes and how it finishes (`handoff_send` is in handoff_acp.rs).
 use super::*;
+/// OD28-01i: the model and effort a hand-off asks its target to start on; neither: the target's last-run ones.
+pub(crate) type Pick<'a> = (Option<&'a str>, Option<&'a str>);
+/// A hand-off target's name in its errors.
+fn who(to: AgentKind, acp_agent: Option<&str>) -> String {
+    acp_agent.map_or_else(
+        || crate::pressure::kind_name(to).into(),
+        crate::acp::label_of,
+    )
+}
+/// The model and effort a new or resumed target starts on: the pick, else the ones `ran` had (an ACP agent's own).
+fn start_pick(pick: Pick, acp: bool, ran: Option<&Session>) -> (Option<String>, Option<String>) {
+    if pick != (None, None) {
+        return (pick.0.map(String::from), pick.1.map(String::from));
+    }
+    ran.filter(|_| !acp)
+        .map_or((None, None), |m| (m.model.clone(), m.effort.clone()))
+}
+/// A target that runs keeps its model, as a just-started Claude refuses a later switch: a different pick is refused.
+fn running_pick(
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    ran: &Session,
+    pick: Pick,
+) -> Result<(), String> {
+    if pick == (None, None) || (ran.model.as_deref(), ran.effort.as_deref()) == pick {
+        return Ok(());
+    }
+    Err(format!(
+        "{} already runs in this conversation on its own model; change it there, or hand off without picking one",
+        who(to, acp_agent)
+    ))
+}
 impl Sessions {
     /// v2-3a: what the handoff header and paths need from a session.
     pub(crate) fn handoff_meta(&mut self, id: &str) -> Result<(AgentKind, PathBuf), String> {
@@ -9,11 +41,14 @@ impl Sessions {
     /// v2-3b: where a handoff from `from` to `to` goes: the conversation's newest session of `to` when it runs (reused,
     /// same id) or can resume (resumed, not duplicated), else a new one in `from`'s folder with the model, effort and
     /// account `to` last ran with. Changes nothing; `handoff_finish` records the conversation once the target exists.
+    /// OD28-01i: a `pick` (checked by `check_pick`) replaces the model and effort of a new or resumed target; a running
+    /// one keeps its own, so a different pick is refused.
     pub(crate) fn handoff_target(
         &mut self,
         from: &str,
         to: AgentKind,
         acp_agent: Option<&str>,
+        pick: Pick,
     ) -> Result<(String, Result<String, Box<Launch>>), String> {
         let meta = self.entry(from)?.meta.clone();
         // Ticket 1002 lane 1 (Fable review R4): the target would be an unlocked Codex or ACP agent fed the locked seat's
@@ -34,7 +69,8 @@ impl Sessions {
         if same || to == AgentKind::Shell || meta.kind == AgentKind::Shell {
             return Err("hand off to another agent: Claude, Codex or an ACP agent".into());
         }
-        // An ACP session takes its agent's name only: no model, effort or account.
+        self.check_pick(to, acp_agent, pick)?;
+        // An ACP session takes its agent's name only: no account, and a model and effort only when picked.
         let (args, acp) = match acp_agent {
             Some(name) => (vec![name.to_string()], true),
             None => (vec![], false),
@@ -58,20 +94,22 @@ impl Sessions {
             .max_by_key(newest);
         if let Some(e) = earlier {
             if e.meta.state == SessionState::Running && (e.pty.is_some() || e.acp.is_some()) {
+                running_pick(to, acp_agent, &e.meta, pick)?;
                 return Ok((conversation, Ok(e.meta.id.clone())));
             }
             // A Claude conversation exists on disk only after its first finished turn (`--resume` fails before).
             if let Some(resume) = e.meta.agent_session_id.clone().filter(|_| {
                 to != AgentKind::Claude || self.queue.attention(&e.meta.id).completion_seq > 0
             }) {
+                let (model, effort) = start_pick(pick, acp, Some(&e.meta));
                 let start = StartSession {
                     kind: to,
                     project: e.meta.project.clone(),
                     worktree: false,
                     label: e.meta.label.clone(),
                     args: args.clone(),
-                    model: e.meta.model.clone().filter(|_| !acp),
-                    effort: e.meta.effort.clone().filter(|_| !acp),
+                    model,
+                    effort,
                     resume: Some(resume),
                     account: None, // a resume keeps the account it ran on
                 };
@@ -91,17 +129,15 @@ impl Sessions {
             .filter(|e| e.meta.kind == to)
             .max_by_key(newest)
             .map(|e| e.meta.clone());
+        let (model, effort) = start_pick(pick, acp, last.as_ref());
         let start = StartSession {
             kind: to,
             project: meta.project.clone(),
             worktree: false,
             label: meta.label.clone(),
             args,
-            model: last.as_ref().and_then(|m| m.model.clone()).filter(|_| !acp),
-            effort: last
-                .as_ref()
-                .and_then(|m| m.effort.clone())
-                .filter(|_| !acp),
+            model,
+            effort,
             resume: None,
             account: last.and_then(|m| m.account).filter(|_| !acp),
         };
@@ -114,6 +150,27 @@ impl Sessions {
         // The same folder or worktree as the session handed off from.
         launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
         Ok((conversation, Err(Box::new(launch))))
+    }
+    /// OD28-01i: a hand-off's pick is one `to` offers: Claude's and Codex's models and levels with the owner's own ids
+    /// (`check_stored_model`, the model chip's list), an ACP agent's as it last reported them (the shared listing).
+    /// Anything else refuses the hand-off, so no unlisted text reaches an agent's command line or its config.
+    fn check_pick(&self, to: AgentKind, acp_agent: Option<&str>, pick: Pick) -> Result<(), String> {
+        let who = who(to, acp_agent);
+        let Some(name) = acp_agent.filter(|_| to == AgentKind::Acp) else {
+            return self
+                .check_stored_model(to, pick.0, pick.1)
+                .map_err(|e| format!("hand off to {who}: {e}"));
+        };
+        let (models, efforts) = crate::acp::reported(self.home(), name);
+        for (value, listed, what) in [
+            (pick.0, models, "model"),
+            (pick.1, efforts, "thinking level"),
+        ] {
+            if value.is_some_and(|v| !listed.iter().any(|m| m.value == v)) {
+                return Err(format!("hand off to {who}: it does not offer that {what}"));
+            }
+        }
+        Ok(())
     }
     /// v2-3b: both sessions join the conversation, then `text` goes to `target` as one user message through the
     /// delivery path (queued until the agent is at its prompt).

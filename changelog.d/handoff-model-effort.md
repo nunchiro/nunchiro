@@ -1,0 +1,1 @@
+- After messages, another agent's tab in the model picker lists that agent's own models and thinking levels; picking one hands the chat over to that agent on that model. Nunchiro refuses a model or level the agent does not offer instead of quietly starting on its default.

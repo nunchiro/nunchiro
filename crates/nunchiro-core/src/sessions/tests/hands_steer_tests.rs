@@ -669,6 +669,7 @@ fn handoff_releases_the_old_seats_app() {
         AgentKind::Codex,
         None,
         "over to you",
+        (None, None),
     );
     assert!(matches!(reply, Ok(Reply::Switched { .. })), "{reply:?}");
     assert!(leases.list(None, queue::now_ms()).is_empty());
@@ -1086,7 +1087,15 @@ fn every_message_to_a_session_starts_a_new_epoch_and_only_the_owner_lifts_a_stop
 
     // A hand-off back to a session that still runs.
     let (registry, home, from) = handoff_core("steer-handoff");
-    let reply = handoff_send(&registry, None, &from, AgentKind::Codex, None, "take it");
+    let reply = handoff_send(
+        &registry,
+        None,
+        &from,
+        AgentKind::Codex,
+        None,
+        "take it",
+        (None, None),
+    );
     let Ok(Reply::Switched { session, .. }) = reply else {
         panic!("{reply:?}");
     };
@@ -1098,6 +1107,7 @@ fn every_message_to_a_session_starts_a_new_epoch_and_only_the_owner_lifts_a_stop
             AgentKind::Claude,
             None,
             "back",
+            (None, None),
         );
         let Ok(Reply::Switched { session, .. }) = back else {
             panic!("{back:?}");

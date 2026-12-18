@@ -93,24 +93,22 @@ fn zero(bytes: &mut [u8]) {
         unsafe { std::ptr::write_volatile(b, 0) };
     }
 }
-/// The parsed Keychain item: every string in it (the access token, the refresh token and the rest) is zeroed when it
-/// is dropped, on success and on every error.
-struct SecretJson(Value);
-impl Drop for SecretJson {
-    fn drop(&mut self) {
-        wipe(&mut self.0);
-    }
+/// The Keychain item, read in place: the token stays a slice of the item's own bytes (a `Secret`), never a copy the
+/// parser makes and frees unzeroed, also when the item turns out bad. Other fields (the refresh token too) are skipped
+/// unread. A field twice is refused.
+#[derive(Deserialize)]
+struct Item<'a> {
+    #[serde(rename = "claudeAiOauth", borrow)]
+    oauth: Option<Oauth<'a>>,
 }
-fn wipe(v: &mut Value) {
-    match v {
-        Value::String(s) => {
-            let mut b = std::mem::take(s).into_bytes();
-            zero(&mut b);
-        }
-        Value::Array(a) => a.iter_mut().for_each(wipe),
-        Value::Object(o) => o.values_mut().for_each(wipe),
-        _ => {}
-    }
+#[derive(Deserialize)]
+struct Oauth<'a> {
+    /// Raw JSON, quotes and escapes as written: an escape is not unescaped into a buffer of the parser's, and the
+    /// character check below refuses it.
+    #[serde(rename = "accessToken", borrow)]
+    access_token: Option<&'a serde_json::value::RawValue>,
+    #[serde(rename = "expiresAt")]
+    expires_at: Option<Value>,
 }
 
 /// A window op, sent as `{"id":n,"request":{"op":"claude_usage_read","account":"own"}}`. It is not an `api::Request`
@@ -241,6 +239,9 @@ fn read_token(service: &str, core: impl Fn(&str) -> Option<OsString>) -> Result<
     token_of(&raw.0, now_secs())
 }
 
+/// The largest buffer the user database lookup gets; an entry that needs more is not read (fail closed).
+const PW_BUF_MAX: usize = 1 << 20;
+
 /// The login name of the uid this process runs as, from the user database: `USER` is the environment's word and can be
 /// missing, empty or another name. None when the lookup fails or the name is empty.
 fn login_name() -> Option<OsString> {
@@ -248,8 +249,38 @@ fn login_name() -> Option<OsString> {
     if LOGIN_FAILS.with(|c| c.get()) {
         return None;
     }
+    // SAFETY: sysconf only reads a limit; -1 (no limit known) and 0 fall back to 4096.
+    let hint = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
+    let first = usize::try_from(hint)
+        .ok()
+        .filter(|&n| n > 0)
+        .unwrap_or(4096);
+    growing_buffer(first, &mut uid_name)
+}
+
+/// A user database lookup's answer: the name (None for no entry or an empty name), or its error code.
+type PwAnswer = Result<Option<OsString>, libc::c_int>;
+
+/// `lookup` with a buffer of `first` bytes, twice as large after each ERANGE up to `PW_BUF_MAX`. ERANGE at the cap, or
+/// any other error code, ends the lookup with None.
+fn growing_buffer(
+    first: usize,
+    lookup: &mut dyn FnMut(&mut [libc::c_char]) -> PwAnswer,
+) -> Option<OsString> {
+    let mut size = first.clamp(1, PW_BUF_MAX);
+    loop {
+        let mut buf = vec![0 as libc::c_char; size];
+        match lookup(&mut buf) {
+            Ok(name) => return name,
+            Err(libc::ERANGE) if size < PW_BUF_MAX => size = (size * 2).min(PW_BUF_MAX),
+            Err(_) => return None,
+        }
+    }
+}
+
+/// This uid's entry through `getpwuid_r` with `buf`: its error code, or the name (None for no entry or an empty name).
+fn uid_name(buf: &mut [libc::c_char]) -> PwAnswer {
     use std::os::unix::ffi::OsStrExt;
-    let mut buf = vec![0 as libc::c_char; 4096];
     // SAFETY: an all-zero passwd is valid (null pointers, zero ids); getpwuid_r fills it with pointers into `buf`, which
     // outlives every read of them; `found` is the null pointer or `&pw`.
     unsafe {
@@ -262,11 +293,14 @@ fn login_name() -> Option<OsString> {
             buf.len(),
             &mut found,
         );
-        if rc != 0 || found.is_null() || pw.pw_name.is_null() {
-            return None;
+        if rc != 0 {
+            return Err(rc);
+        }
+        if found.is_null() || pw.pw_name.is_null() {
+            return Ok(None);
         }
         let name = std::ffi::CStr::from_ptr(pw.pw_name).to_bytes();
-        (!name.is_empty()).then(|| std::ffi::OsStr::from_bytes(name).to_owned())
+        Ok((!name.is_empty()).then(|| std::ffi::OsStr::from_bytes(name).to_owned()))
     }
 }
 
@@ -290,9 +324,13 @@ fn token_of(raw: &[u8], now: i64) -> Result<Secret, String> {
     } else {
         text
     };
-    let v = SecretJson(serde_json::from_slice(json).map_err(|_| UNREADABLE.to_string())?);
-    let oauth = &v.0["claudeAiOauth"];
-    let token = oauth["accessToken"].as_str().ok_or(NOT_SIGNED_IN)?;
+    let item: Item = serde_json::from_slice(json).map_err(|_| UNREADABLE.to_string())?;
+    let oauth = item.oauth.ok_or(NOT_SIGNED_IN)?;
+    let token = oauth
+        .access_token
+        .map(|raw| raw.get())
+        .and_then(|raw| raw.strip_prefix('"')?.strip_suffix('"'))
+        .ok_or(NOT_SIGNED_IN)?;
     if token.is_empty()
         || token.len() > 4096
         || !token
@@ -303,8 +341,8 @@ fn token_of(raw: &[u8], now: i64) -> Result<Secret, String> {
     }
     // Milliseconds since the epoch as a JSON integer only: a string, a fraction or no value at all is not a time this
     // reader can trust, so the token is not sent.
-    match &oauth["expiresAt"] {
-        Value::Number(n) if n.is_i64() || n.is_u64() => {
+    match &oauth.expires_at {
+        Some(Value::Number(n)) if n.is_i64() || n.is_u64() => {
             if n.as_i64().is_some_and(|ms| ms / 1000 <= now) {
                 return Err(EXPIRED.into());
             }

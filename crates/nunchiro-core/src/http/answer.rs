@@ -180,7 +180,7 @@ pub(super) fn answer(
                 crate::session_context::reply(home, registry, &id, refresh)
             }
             Request::Machine(req) => answer_machine(registry, home, req),
-            Request::AccountUsage { limits, refresh } => crate::usage::reply(home, limits, refresh),
+            usage @ Request::AccountUsage { .. } => crate::usage::reply_to(home, &usage),
             Request::UsageDetail {
                 days,
                 account,

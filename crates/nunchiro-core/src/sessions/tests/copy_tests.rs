@@ -5,47 +5,8 @@
 //! makes with much kept against little kept.
 use super::*;
 use crate::delivery::{SEND_LOG_LIMIT, Send};
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-};
+use crate::test_alloc::allocations;
 
-/// The system allocator, counting the allocations of a thread while it asks (`allocations`). This test binary's only
-/// allocator: every other thread and test passes straight through.
-struct Counting;
-thread_local! {
-    static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
-}
-fn count() {
-    let _ = COUNT.try_with(|c| c.set(c.get().map(|n| n + 1)));
-}
-// SAFETY: every call is the system allocator's own, with the caller's arguments.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count();
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count();
-        unsafe { System.alloc_zeroed(layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        count();
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-#[global_allocator]
-static COUNTING: Counting = Counting;
-
-/// How many allocations `work` made on this thread, and what it returned.
-fn allocations<T>(work: impl FnOnce() -> T) -> (usize, T) {
-    COUNT.with(|c| c.set(Some(0)));
-    let out = work();
-    (COUNT.with(|c| c.replace(None)).unwrap(), out)
-}
 /// The most allocations a step may make with a full history over what it makes with an empty one: fewer than one per
 /// four rows, where a copy made several per row.
 const SLACK: usize = SEND_LOG_LIMIT / 4;

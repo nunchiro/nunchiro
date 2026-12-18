@@ -97,6 +97,7 @@ impl Core {
             let Ok(Reply::AccountUsage { rows, .. }) = self.request(Request::AccountUsage {
                 limits: true,
                 refresh: false,
+                cached: false,
             }) else {
                 panic!("no usage reply");
             };

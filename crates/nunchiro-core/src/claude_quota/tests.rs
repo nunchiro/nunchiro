@@ -580,21 +580,49 @@ fn model_lines_are_capped_without_base_windows() {
     assert_eq!(with_base.as_object().unwrap().len(), 1 + MODELS_MAX);
 }
 
-/// Fix1 (Astra NIT): the parsed item is wiped as a whole, so the refresh token and every other string go too.
+/// Fix2 (Astra R2 #2): the item is read in place: no copy of the token is made while it is parsed, so none is freed
+/// unzeroed, also on a duplicate field, a cut-off item, trailing bytes or an escaped token (which is refused). The
+/// probe looks in every block this thread frees (the test binary's allocator, test_alloc.rs).
 #[test]
-fn the_parsed_item_keeps_no_string_after_a_wipe() {
-    let mut v = json!({"claudeAiOauth": {"accessToken": SENTINEL, "refreshToken": "rt-SECRET", "scopes": ["user:inference"],
-        "expiresAt": FUTURE_MS}, "other": {"nested": [{"k": "v"}]}});
-    wipe(&mut v);
-    let text = v.to_string();
-    assert!(
-        !text.contains(SENTINEL)
-            && !text.contains("rt-SECRET")
-            && !text.contains("user:inference")
-            && !text.contains("\"v\""),
-        "{text}"
-    );
-    // Every path through token_of ends with its copies dropped; errors carry no token text.
+fn reading_the_item_frees_no_copy_of_the_token() {
+    use crate::test_alloc::freed_holding;
+    let ok = json!({"claudeAiOauth": {"accessToken": SENTINEL, "refreshToken": "rt", "expiresAt": FUTURE_MS}, "other": [1]})
+        .to_string();
+    let hex: String = ok.bytes().map(|b| format!("{b:02x}")).collect();
+    let refused = [
+        format!(
+            r#"{{"claudeAiOauth":{{"accessToken":"{SENTINEL}","accessToken":"other-token","expiresAt":{FUTURE_MS}}}}}"#
+        ),
+        format!(
+            r#"{{"claudeAiOauth":{{"accessToken":"{SENTINEL}","expiresAt":{FUTURE_MS}}},"claudeAiOauth":{{}}}}"#
+        ),
+        format!(r#"{{"claudeAiOauth":{{"accessToken":"{SENTINEL}","expiresAt":"#),
+        format!(r#"{{"claudeAiOauth":{{"accessToken":"{SENTINEL}","expiresAt":{FUTURE_MS}}}}} x"#),
+        // The last letter escaped: a parser that unescapes it writes the whole token into a buffer of its own.
+        format!(
+            r#"{{"claudeAiOauth":{{"accessToken":"{}\u{:04x}","expiresAt":{FUTURE_MS}}}}}"#,
+            &SENTINEL[..SENTINEL.len() - 1],
+            SENTINEL.as_bytes()[SENTINEL.len() - 1]
+        ),
+    ];
+    for item in &refused {
+        let mut err = None;
+        let leaked = freed_holding(SENTINEL.as_bytes(), || {
+            err = token_of(item.as_bytes(), 100).err();
+        });
+        assert!(!leaked, "a copy of the token was freed unzeroed: {item}");
+        assert_eq!(err.as_deref(), Some(UNREADABLE), "{item}");
+    }
+    for item in [&ok, &hex] {
+        let leaked = freed_holding(SENTINEL.as_bytes(), || {
+            assert_eq!(
+                token_of(item.as_bytes(), 100).unwrap().0,
+                SENTINEL.as_bytes()
+            );
+        });
+        assert!(!leaked, "a copy of the token was freed unzeroed: {item}");
+    }
+    // Errors carry no token text.
     for item in [
         json!({"claudeAiOauth": {"accessToken": SENTINEL, "expiresAt": 1}}),
         json!({"claudeAiOauth": {"accessToken": format!("{SENTINEL}\n"), "expiresAt": FUTURE_MS}}),
@@ -602,4 +630,48 @@ fn the_parsed_item_keeps_no_string_after_a_wipe() {
         let err = token_of(item.to_string().as_bytes(), 100).err().unwrap();
         assert!(!err.contains(SENTINEL));
     }
+}
+
+/// Fix2 (Astra R2 #3): an entry larger than the first buffer is read again with one twice as large, up to 1 MiB; still
+/// too small there, or any other error, is no name (no Keychain read).
+#[test]
+fn the_login_lookup_grows_its_buffer_on_erange_up_to_a_cap() {
+    let real = growing_buffer(4096, &mut uid_name).expect("this uid has a login name");
+    assert_eq!(growing_buffer(1, &mut uid_name).as_ref(), Some(&real));
+
+    let mut sizes = vec![];
+    let got = growing_buffer(16, &mut |b| {
+        sizes.push(b.len());
+        if b.len() < 4096 {
+            Err(libc::ERANGE)
+        } else {
+            Ok(Some("someone".into()))
+        }
+    });
+    assert_eq!(got, Some("someone".into()));
+    assert_eq!(sizes, [16, 32, 64, 128, 256, 512, 1024, 2048, 4096]);
+
+    sizes.clear();
+    let got = growing_buffer(4096, &mut |b| {
+        sizes.push(b.len());
+        Err(libc::ERANGE)
+    });
+    assert_eq!(got, None);
+    assert_eq!(sizes.first(), Some(&4096));
+    assert_eq!(sizes.last(), Some(&PW_BUF_MAX));
+    assert_eq!(sizes.len(), 9);
+
+    sizes.clear();
+    let got = growing_buffer(4096, &mut |b| {
+        sizes.push(b.len());
+        Err(libc::EIO)
+    });
+    assert_eq!((got, sizes.len()), (None, 1));
+    // A first size over the cap starts at the cap.
+    sizes.clear();
+    let _ = growing_buffer(PW_BUF_MAX * 4, &mut |b| {
+        sizes.push(b.len());
+        Err(libc::ERANGE)
+    });
+    assert_eq!(sizes, [PW_BUF_MAX]);
 }

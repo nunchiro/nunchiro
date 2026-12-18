@@ -16,7 +16,7 @@
 //! DEALINGS IN THE SOFTWARE.
 use crate::{
     accounts::{Agent, agent_of, real_folder, registered, variable},
-    api::{AgentKind, Reply, Response},
+    api::{AgentKind, Reply, Request, Response},
 };
 mod acp_ledger;
 pub mod agy_limits;
@@ -347,11 +347,28 @@ fn now_secs() -> Result<i64, String> {
         .map_err(|e| e.to_string())?
         .as_secs() as i64)
 }
-pub fn reply(home: &Path, limits: bool, refresh: bool) -> Response {
-    let bin = agy_limits::default_bin();
-    reply_with_agy(home, limits, refresh, bin.as_deref())
+/// An `account_usage` request's reply, the same from every transport.
+pub fn reply_to(home: &Path, request: &Request) -> Response {
+    match *request {
+        Request::AccountUsage {
+            limits,
+            refresh,
+            cached,
+        } => reply(home, limits, refresh, cached),
+        _ => Err("not an account_usage request".into()),
+    }
 }
-fn reply_with_agy(home: &Path, limits: bool, refresh: bool, agy_bin: Option<&Path>) -> Response {
+pub fn reply(home: &Path, limits: bool, refresh: bool, cached: bool) -> Response {
+    let bin = agy_limits::default_bin();
+    reply_with_agy(home, limits, refresh, cached, bin.as_deref())
+}
+fn reply_with_agy(
+    home: &Path,
+    limits: bool,
+    refresh: bool,
+    cached: bool,
+    agy_bin: Option<&Path>,
+) -> Response {
     let now = now_secs()?;
     let own = own_folder;
     // Canonical, as the accounts requests do, so `real_folder` opens the same path.
@@ -359,13 +376,24 @@ fn reply_with_agy(home: &Path, limits: bool, refresh: bool, agy_bin: Option<&Pat
     let mut budget = Budget::request();
     budget.limits_only = limits;
     let rows = rows(&home, &own, now, &local_offset, &mut budget)?;
-    // A `limits` read is the status bar's timer: it gets the kept snapshot, and only the owner's Refresh starts `agy`.
-    let agy_limits = if limits && !refresh {
-        agy_limits::cached(&home)
-    } else {
-        agy_limits::read_with_bin(agy_bin, &home, now, refresh)
-    };
+    let agy_limits = agy_for(&home, now, limits, refresh, cached, agy_bin);
     Ok(Reply::AccountUsage { rows, agy_limits })
+}
+/// A `limits` read is the status bar's timer: it gets the kept snapshot, and only the owner's Refresh starts `agy`.
+/// A `cached` read never starts it, also with `refresh` (OD28-01h).
+fn agy_for(
+    home: &Path,
+    now: i64,
+    limits: bool,
+    refresh: bool,
+    cached: bool,
+    agy_bin: Option<&Path>,
+) -> Option<AgyLimits> {
+    if cached || (limits && !refresh) {
+        agy_limits::cached(home)
+    } else {
+        agy_limits::read_with_bin(agy_bin, home, now, refresh)
+    }
 }
 
 /// `own` names an agent's own config folder; an account's is reached through `accounts::real_folder`. A registry

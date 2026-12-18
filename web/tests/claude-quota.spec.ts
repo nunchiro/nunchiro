@@ -107,11 +107,13 @@ test('claude_quota_reload_after_a_read_runs_even_while_a_usage_read_is_in_flight
   let held: () => void = () => {};
   const arrived = new Promise<void>((r) => (held = r));
   const asked: string[] = [];
+  const reads: Record<string, unknown>[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     const holding = new Set<number>();
     ws.onMessage((m) => {
       const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (f?.request?.op === 'account_usage' && !f.request.limits) reads.push(f.request);
       if (hold && f?.request?.op === 'account_usage' && !f.request.limits) {
         hold = false;
         holding.add(f.id);
@@ -145,4 +147,55 @@ test('claude_quota_reload_after_a_read_runs_even_while_a_usage_read_is_in_flight
   await expect(card).toContainText('Weekly · Fable');
   await expect(card).toContainText('55%');
   expect(asked).toEqual(['own']);
+  // Fix2 (Astra R2 #1): that read after the held one reads only what the core keeps: it starts no `agy` probe and is
+  // never a refresh.
+  expect(reads.at(-1)).toEqual({ op: 'account_usage', cached: true });
+});
+
+// Fix2 (Astra R2 #1): a slow page read and the page's 60 s timer. A tick (or a window focus) that lands while a read is
+// out is dropped, so no read queues behind it: before, every such tick sent one more read right after the slow one.
+test('usage_page_ticks_during_a_slow_read_queue_no_read_behind_it', async ({ app, core }) => {
+  await app.clock.install();
+  told(core, { weekly: used(40, 2 * DAY) });
+  const reads: Record<string, unknown>[] = [];
+  let holding = false;
+  let release = () => {};
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    const held = new Set<number>();
+    const parked: (string | Buffer)[] = [];
+    release = () => parked.splice(0).forEach((m) => ws.send(m));
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (f?.request?.op === 'account_usage' && !f.request.limits) {
+        reads.push(f.request);
+        if (holding) held.add(f.id);
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (f && held.delete(f.id)) return void parked.push(m);
+      ws.send(m);
+    });
+  });
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  const usage = await usageLimits(app);
+  await expect(usage.locator('[data-limit="claude:own"]')).toContainText('40%');
+  await app.waitForTimeout(300);
+  const before = reads.length;
+  holding = true;
+  await app.clock.fastForward('01:01');
+  await expect.poll(() => reads.length).toBe(before + 1);
+  // Three more ticks and a focus while that read is held.
+  for (let i = 0; i < 3; i++) await app.clock.fastForward('01:01');
+  await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await app.waitForTimeout(300);
+  expect(reads.length).toBe(before + 1);
+  holding = false;
+  release();
+  await app.waitForTimeout(1000);
+  expect(reads.length).toBe(before + 1);
+  expect(reads.every((r) => !r.refresh)).toBe(true);
 });

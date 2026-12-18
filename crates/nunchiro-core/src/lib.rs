@@ -130,4 +130,6 @@ mod gate_memory_tests; // memory is context, not permission
 pub mod pressure; // a new seat waits while the Mac is low on memory
 pub mod problems;
 #[cfg(test)]
-mod worktree_base_tests; // ticket 374
+mod test_alloc;
+#[cfg(test)]
+mod worktree_base_tests; // ticket 374 // the test binary's allocator: allocation counts and freed-secret probe

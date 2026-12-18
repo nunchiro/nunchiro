@@ -143,7 +143,7 @@ pub enum NotNow {
 /// Takes the Step of a card for its one run. Checks under the book's lock that the session was not steered since, and
 /// takes the app for this op. On `Busy` and `NotReady` the Step stays open.
 pub fn claim(home: &Path, card_id: &str, now_ms: u64) -> Result<OpenStep, NotNow> {
-    with_book(home, |b| {
+    let claimed = with_book(home, |b| {
         let open = b.get(card_id).ok_or(NotNow::Superseded)?;
         if !steer::current(home, &open.step.session_id, &open.step.stamp) {
             return Err(NotNow::Superseded);
@@ -158,7 +158,9 @@ pub fn claim(home: &Path, card_id: &str, now_ms: u64) -> Result<OpenStep, NotNow
                 StartRefused::NotReady => NotNow::NotReady,
             })?;
         b.remove(card_id).ok_or(NotNow::Superseded)
-    })
+    });
+    super::guide::hide(home, card_id);
+    claimed
 }
 
 /// Whether the card still has a Step that a Yes could run.
@@ -186,6 +188,7 @@ pub(crate) fn dead_cards(queue: &Queue) -> Vec<String> {
 
 /// The card is gone without a run: its op goes back to the lease and its snapshot is no longer kept.
 pub fn close(home: &Path, card_id: &str) {
+    super::guide::hide(home, card_id);
     if let Some(open) = with_book(home, |b| b.remove(card_id)) {
         give_back(home, card_id, open);
     }

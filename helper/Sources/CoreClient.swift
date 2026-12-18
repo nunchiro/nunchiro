@@ -29,7 +29,7 @@ struct CoreClient {
     /// (AX writes, calendar and reminder saves, a shortcut run, a removed sign-in), and the owner's stop closes that gate
     /// before it writes its marker. v8 = Pause in the menu bar and Esc close the same gate and end the helper at once.
     /// The core gives writes and the hotkey to v8 and later only.
-    static let handsProtocolVersion: Int = 8
+    static let handsProtocolVersion: Int = 9
 
     private static let solLocal: Int32 = 0
     private static let localPeerToken: Int32 = 0x006

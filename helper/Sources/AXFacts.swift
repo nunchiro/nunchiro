@@ -1755,6 +1755,8 @@ extension AXEngine {
             "team_id": proc.teamId,
             "app_name": proc.localizedName,
             "window_title": Self.cleanAndRedactText(liveWindowTitle, maxLen: 200),
+            "guide_pid": proc.pid,
+            "dialog": scopedCtx.containerRole == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(scopedCtx.containerSubrole),
             "snapshot_id": stored.snapshotId,
             "index": Int(item.index),
             "role": liveWitness.role,

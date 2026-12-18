@@ -32,11 +32,14 @@ final class EscapeWatch: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.nunchiro.hands.escape-watch", qos: .userInteractive)
     // Both only on `queue`.
     private var watched: Watched?
+    // A later precheck must not displace the guide's Escape watch in a different app.
+    private var guide: Watched?
     private var timer: DispatchSourceTimer?
 
     func begin(_ job: ActGate.Job, bundleId: String) {
         queue.async {
-            self.watched = Watched(job: job, bundleId: bundleId, until: nil)
+            let entry = Watched(job: job, bundleId: bundleId, until: nil)
+            if job.canGuide { self.guide = entry } else { self.watched = entry }
             guard self.timer == nil else { return }
             var press = Press()
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
@@ -53,25 +56,32 @@ final class EscapeWatch: @unchecked Sendable {
     /// The verb is over. The watch goes on for `seconds`.
     func end(_ job: ActGate.Job, after seconds: Double) {
         queue.async {
-            guard self.watched?.job.serial == job.serial else { return }
-            self.watched?.until = ProcessInfo.processInfo.systemUptime + seconds
+            let until = ProcessInfo.processInfo.systemUptime + seconds
+            if self.watched?.job.serial == job.serial { self.watched?.until = until }
+            if self.guide?.job.serial == job.serial {
+                if seconds <= 0 { self.guide = nil } else { self.guide?.until = until }
+            }
         }
     }
 
     private func tick(newPress: Bool) {
-        guard let watched, watched.until.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
-            return rest()
-        }
-        guard newPress,
-              Self.stops(target: watched.bundleId, front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-        else { return }
-        ActGate.shared.stop(watched.job)
+        let now = ProcessInfo.processInfo.systemUptime
+        if let until = watched?.until, now >= until { watched = nil }
+        if let until = guide?.until, now >= until { guide = nil }
+        guard watched != nil || guide != nil else { return rest() }
+        guard newPress else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        guard let match = [watched, guide].compactMap({ $0 }).first(where: {
+            Self.stops(target: $0.bundleId, front: front)
+        }) else { return }
+        ActGate.shared.stop(match.job)
         rest()
-        onStop?(watched.job)
+        onStop?(match.job)
     }
 
     private func rest() {
         watched = nil
+        guide = nil
         timer?.cancel()
         timer = nil
     }

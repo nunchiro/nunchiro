@@ -20,6 +20,7 @@ const HANDS_REPLY_TYPES: &[&str] = &[
     "hands_bridge_result",
     "hands_bridge_staged",
     "hands_shortcut_allowlist",
+    "hands_batch",
     "hands_verb_result",
     "hands_app_allowlist",
     "hands_mac_apps",
@@ -74,6 +75,11 @@ pub enum HandsReply {
     },
     ShortcutAllowlist {
         entries: Vec<Value>,
+    },
+    Batch {
+        steps: Vec<super::BatchStatus>,
+        stop_reason: Option<String>,
+        snapshot: Option<Value>,
     },
     VerbResult {
         verb: String,
@@ -421,6 +427,18 @@ impl Serialize for HandsReply {
                 map.serialize_entry("granted_apps", granted_apps)?;
                 map.end()
             }
+            HandsReply::Batch {
+                steps,
+                stop_reason,
+                snapshot,
+            } => {
+                let mut map = serializer.serialize_map(Some(4))?;
+                map.serialize_entry("type", "hands_batch")?;
+                map.serialize_entry("steps", steps)?;
+                map.serialize_entry("stop_reason", stop_reason)?;
+                map.serialize_entry("snapshot", snapshot)?;
+                map.end()
+            }
             Self::Capabilities {
                 protocol_version,
                 ops,
@@ -556,6 +574,11 @@ impl<'de> Deserialize<'de> for HandsReply {
                     }),
                     "hands_shortcut_allowlist" => Ok(HandsReply::ShortcutAllowlist {
                         entries: take_typed(&mut fields, "entries")?,
+                    }),
+                    "hands_batch" => Ok(HandsReply::Batch {
+                        steps: take_typed(&mut fields, "steps")?,
+                        stop_reason: take_opt_string(&mut fields, "stop_reason")?,
+                        snapshot: take_opt_typed(&mut fields, "snapshot")?,
                     }),
                     "hands_verb_result" => Ok(HandsReply::VerbResult {
                         verb: take_typed(&mut fields, "verb")?,

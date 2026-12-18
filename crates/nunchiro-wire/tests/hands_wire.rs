@@ -53,6 +53,7 @@ export type HandVerb =
   | {{ readonly verb: 'apps' }}
   | {{ readonly verb: 'windows'; readonly app: string }}
   | {{ readonly verb: 'snapshot'; readonly window: string; readonly tree?: boolean }}
+  | {{ readonly verb: 'highlight'; readonly index: number; readonly cue: 'look' | 'click_here' | 'type_here' }}
   | {{ readonly verb: 'press'; readonly index: number }}
   | {{ readonly verb: 'set_value'; readonly index: number; readonly text: string }}
   | {{ readonly verb: 'select'; readonly index: number; readonly option: string }}
@@ -89,6 +90,7 @@ export type HandsReq =
       readonly kill_switch_ready?: boolean | null;
       readonly control_only?: boolean;
     }}
+  | {{ readonly op: 'hands_guide_hidden'; readonly guide_id: number }}
   | {{
       readonly op: 'hands_done';
       readonly id: number;
@@ -143,6 +145,8 @@ export type HandsReq =
     }}
   | {{ readonly op: 'hands_shortcut_revoke'; readonly name: string }}
   | {{ readonly op: 'hands_shortcut_allowlist' }}
+  | {{ readonly op: 'hands_step_preview'; readonly card_id: string; readonly show: boolean }}
+  | {{ readonly op: 'hands_batch'; readonly bundle_id: string; readonly snapshot_id: string; readonly steps: readonly Extract<HandVerb, {{ verb: 'press' | 'set_value' | 'select' }}>[]; readonly max_steps?: number; readonly session_id?: string }}
   | {{
       readonly op: 'hands_verb';
       readonly target?: string | null;
@@ -329,6 +333,7 @@ export type KnownHandsReplyType =
   | 'hands_bridge_result'
   | 'hands_bridge_staged'
   | 'hands_shortcut_allowlist'
+  | 'hands_batch'
   | 'hands_verb_result'
   | 'hands_app_allowlist'
   | 'hands_mac_apps'
@@ -389,6 +394,7 @@ export type KnownHandsReply =
       readonly type: 'hands_shortcut_allowlist';
       readonly entries: readonly unknown[];
     }}
+  | {{ readonly type: 'hands_batch'; readonly steps: readonly ('executed' | 'stopped' | 'not_run' | 'may_have_run')[]; readonly stop_reason: string | null; readonly snapshot: unknown }}
   | {{
       readonly type: 'hands_verb_result';
       readonly verb: string;
@@ -1128,6 +1134,7 @@ fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
         "hands_bridge_result",
         "hands_bridge_staged",
         "hands_shortcut_allowlist",
+        "hands_batch",
         "hands_verb_result",
         "hands_app_allowlist",
         "hands_pane_state",
@@ -1191,6 +1198,7 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
                 control_only: false,
             },
         ),
+        ("GuideHidden", HandsReq::GuideHidden { guide_id: 1 }),
         (
             "HelperDone",
             HandsReq::HelperDone {
@@ -1271,6 +1279,23 @@ fn all_hands_variants() -> Vec<(&'static str, HandsReq)> {
             HandsReq::ShortcutRevoke { name: "s".into() },
         ),
         ("ShortcutAllowlist", HandsReq::ShortcutAllowlist),
+        (
+            "Batch",
+            HandsReq::Batch {
+                bundle_id: "app".into(),
+                snapshot_id: "s".into(),
+                steps: vec![nunchiro_wire::BatchStep::Press { index: 1 }],
+                max_steps: None,
+                session_id: None,
+            },
+        ),
+        (
+            "StepPreview",
+            HandsReq::StepPreview {
+                card_id: "c".into(),
+                show: true,
+            },
+        ),
         (
             "Verb",
             HandsReq::Verb {
@@ -1599,6 +1624,7 @@ fn hands_req_access_is_exhaustive_and_local_only() {
         assert_eq!(row.response_filter, HUMAN_ONLY.response_filter, "{label}");
         let expected_hands = match req {
             HandsReq::HelperNext { .. }
+            | HandsReq::GuideHidden { .. }
             | HandsReq::HelperDone { .. }
             | HandsReq::LiveFramePush { .. }
             | HandsReq::OwnerStop { .. }
@@ -1903,4 +1929,40 @@ fn hands_revoke_rejects_explicit_null_or_blank_selectors() {
         }
     }
     assert!(serde_json::from_value::<HandsReq>(json!({"op":"hands_lease_revoke"})).is_ok());
+}
+
+#[test]
+fn fast_guide_closed_inputs() {
+    let read = |v| serde_json::from_value::<HandsReq>(v);
+    for cue in ["look", "click_here", "type_here"] {
+        let mut v = json!({"op":"hands_verb","verb":{"verb":"highlight","index":1,"cue":cue}});
+        assert!(read(v.clone()).is_ok());
+        v["verb"]["text"] = json!("Send");
+        assert!(read(v).is_err());
+    }
+    assert!(
+        read(json!({"op":"hands_verb","verb":{"verb":"highlight","index":1,"cue":"other"}}))
+            .is_err()
+    );
+    assert!(
+        read(json!({"op":"hands_verb","verb":{"verb":"highlight","index":1,"cue":{"look":null}}}))
+            .is_err()
+    );
+    let hidden = read(json!({"op":"hands_guide_hidden","guide_id":1})).unwrap();
+    assert_eq!(hidden.access().hands, HandsAccess::Allow);
+    let step = json!({"verb":"press","index":1});
+    for n in 0..=6 {
+        let mut v = json!({"op":"hands_batch","bundle_id":"app","snapshot_id":"s","steps":vec![step.clone();n]});
+        assert_eq!(read(v.clone()).is_ok(), (1..=3).contains(&n));
+        v["max_steps"] = json!(5);
+        assert_eq!(read(v).is_ok(), (1..=5).contains(&n));
+    }
+    for verb in ["apps", "scroll", "highlight", "handoff", "unexpected"] {
+        assert!(read(json!({"op":"hands_batch","bundle_id":"app","snapshot_id":"s","steps":[{"verb":verb}]})).is_err());
+    }
+    let preview = read(json!({"op":"hands_step_preview","card_id":"open","show":true})).unwrap();
+    assert_eq!(
+        preview.access().owner,
+        nunchiro_vocab::OwnerAccess::WindowOnly
+    );
 }

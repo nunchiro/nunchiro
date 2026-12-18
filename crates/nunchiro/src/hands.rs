@@ -16,6 +16,8 @@ nunchiro hands handoff <app> sign-in|code|captcha|other [--note <why>] [--wait <
 nunchiro hands fill|code <app> <snapshot> <index> [--note <why>] [--wait <0..45>] (ask the owner to let Nunchiro put a saved password or a one-time code there)\n\
 nunchiro hands windows <app>\n\
 nunchiro hands snapshot <app> [--window <title|number>] [--tree]\n\
+nunchiro hands batch <app> <snapshot> --file <steps.json>|--stdin [--max-steps <1..5>]\n\
+nunchiro hands highlight <app> <snapshot> <index> --cue <look|click_here|type_here>\n\
 nunchiro hands press <app> <snapshot> <index> [--wait <0..45>]\n\
 nunchiro hands set <app> <snapshot> <index> --text <text>|--stdin [--wait <0..45>]\n\
 nunchiro hands select <app> <snapshot> <index> <option> [--wait <0..45>]\n\
@@ -56,6 +58,9 @@ struct Flags {
     wait: Option<String>,
     window: Option<String>,
     text: Option<String>,
+    file: Option<String>,
+    cue: Option<String>,
+    max_steps: Option<String>,
     tree: bool,
     stdin: bool,
 }
@@ -86,11 +91,17 @@ fn split(args: &[String], allowed: &[&str]) -> Result<(Vec<String>, Flags), Stri
                 flags.stdin = true;
                 continue;
             }
+            "--file" => &mut flags.file,
+            "--cue" => &mut flags.cue,
+            "--max-steps" => &mut flags.max_steps,
             "--note" => &mut flags.note,
             "--wait" => &mut flags.wait,
             "--window" => &mut flags.window,
             _ => &mut flags.text,
         };
+        if slot.is_some() && matches!(name, "--file" | "--cue" | "--max-steps") {
+            return Err(USAGE.into());
+        }
         *slot = Some(match inline {
             Some(value) => value,
             None => it.next().ok_or(USAGE)?.clone(),
@@ -130,13 +141,7 @@ fn verb(app: &str, snapshot: Option<&str>, verb: HandVerb) -> HandsReq {
 
 pub fn parse(args: &[String]) -> Result<Cmd, String> {
     let name = args.first().map(String::as_str).unwrap_or_default();
-    let allowed: &[&str] = match name {
-        "use" | "handoff" | "fill" | "code" => &["--note", "--wait"],
-        "snapshot" => &["--window", "--tree"],
-        "set" => &["--text", "--stdin", "--wait"],
-        "press" | "select" | "menu" => &["--wait"],
-        _ => &[],
-    };
+    let allowed = allowed_flags(name);
     let (words, flags) = split(args.get(1..).unwrap_or_default(), allowed)?;
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let req = match (name, words.as_slice()) {
@@ -179,6 +184,16 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
                 tree: flags.tree,
             },
         ),
+        ("batch", [app, snap]) if flags.stdin != flags.file.is_some() => batch(app, snap, &flags)?,
+        ("highlight", [app, snap, i]) => verb(
+            app,
+            Some(snap),
+            HandVerb::Highlight {
+                index: index(i)?,
+                cue: serde_json::from_value(Value::String(flags.cue.ok_or(USAGE)?))
+                    .map_err(|_| USAGE)?,
+            },
+        ),
         ("press", [app, snap, i]) => verb(app, Some(snap), HandVerb::Press { index: index(i)? }),
         ("set", [app, snap, i]) if flags.stdin != flags.text.is_some() => verb(
             app,
@@ -219,6 +234,44 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
     })
 }
 
+fn batch(app: &str, snap: &str, flags: &Flags) -> Result<HandsReq, String> {
+    let max_steps = flags
+        .max_steps
+        .as_ref()
+        .map(|v| v.parse::<u8>().map_err(|_| USAGE))
+        .transpose()?;
+    let mut req = HandsReq::Batch {
+        bundle_id: app.into(),
+        snapshot_id: snap.into(),
+        steps: Vec::new(),
+        max_steps,
+        session_id: None,
+    };
+    if let Some(file) = &flags.file {
+        read_steps(
+            &mut req,
+            std::fs::File::open(file).map_err(|e| e.to_string())?,
+        )?;
+    }
+    Ok(req)
+}
+
+fn read_steps(req: &mut HandsReq, reader: impl Read) -> Result<(), String> {
+    let mut data = Vec::new();
+    reader
+        .take(STDIN_MAX + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() as u64 > STDIN_MAX {
+        return Err("Hands batch file too large".into());
+    }
+    if let HandsReq::Batch { steps, .. } = req {
+        *steps = serde_json::from_slice(&data)
+            .map_err(|e| format!("Invalid batch at line {}, column {}", e.line(), e.column()))?;
+    }
+    req.validate_batch().map_err(String::from)
+}
+
 /// What the command prints and how it exits.
 #[derive(Debug, PartialEq)]
 pub struct Told {
@@ -245,6 +298,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             .read_to_string(text)
             .map_err(|e| e.to_string())?;
     }
+    if cmd.stdin && matches!(cmd.req, HandsReq::Batch { .. }) {
+        read_steps(&mut cmd.req, std::io::stdin().lock())?;
+    }
     crate::ensure_core(home)?;
     let told = act(home, cmd, until)?;
     if told.code == ERROR || told.code == REFUSED {
@@ -265,6 +321,7 @@ fn act(home: &Path, mut cmd: Cmd, until: Instant) -> Result<Told, String> {
         HandsReq::Verb {
             target: Some(app), ..
         }
+        | HandsReq::Batch { bundle_id: app, .. }
         | HandsReq::LeaseRequest { bundle_id: app, .. }
         | HandsReq::HandoffRequest { bundle_id: app, .. }
         | HandsReq::FillRequest { bundle_id: app, .. }
@@ -297,7 +354,8 @@ fn act(home: &Path, mut cmd: Cmd, until: Instant) -> Result<Told, String> {
         HandsReq::LeaseRequest { .. }
         | HandsReq::HandoffRequest { .. }
         | HandsReq::FillRequest { .. } => told(OWNER_ASKED, LOST_ASK),
-        HandsReq::Verb {
+        HandsReq::Batch { .. }
+        | HandsReq::Verb {
             snapshot_id: Some(_),
             ..
         } => told(ERROR, LOST_ACT),
@@ -423,6 +481,18 @@ fn held(data: &Value) -> Told {
 
 fn render(reply: &HandsReply) -> Told {
     match reply {
+        HandsReply::Batch { stop_reason, .. } => {
+            let body = serde_json::to_string(reply).expect("wire reply");
+            let warning = if stop_reason.as_deref() == Some("may_have_run") {
+                "Do not repeat this step. Take a fresh snapshot first.\n"
+            } else {
+                ""
+            };
+            told(
+                if stop_reason.is_some() { REFUSED } else { DONE },
+                format!("{warning}{FENCE}\n{body}\n{FENCE_END}"),
+            )
+        }
         HandsReply::Ack => told(DONE, "Given back."),
         HandsReply::LeaseList { leases } => told(DONE, leases_text(leases)),
         HandsReply::VerbResult { data, .. } if data["handoff"] == true => held(data),
@@ -434,6 +504,7 @@ fn render(reply: &HandsReply) -> Told {
                 "apps" => apps_text(data),
                 "windows" => windows_text(data),
                 "snapshot" => snapshot_text(data),
+                "highlight" => "Highlighted.".into(),
                 // The owner lets this bot start here on its own, so there was no card.
                 "use" => clean(data["line"].as_str().unwrap_or_default()),
                 _ => "Done. Take a fresh snapshot to see the result.".into(),
@@ -585,3 +656,15 @@ fn snapshot_text(data: &Value) -> String {
 #[cfg(test)]
 #[path = "hands_tests.rs"]
 mod tests;
+
+fn allowed_flags(name: &str) -> &'static [&'static str] {
+    match name {
+        "use" | "handoff" | "fill" | "code" => &["--note", "--wait"],
+        "snapshot" => &["--window", "--tree"],
+        "batch" => &["--file", "--stdin", "--max-steps"],
+        "highlight" => &["--cue"],
+        "set" => &["--text", "--stdin", "--wait"],
+        "press" | "select" | "menu" => &["--wait"],
+        _ => &[],
+    }
+}

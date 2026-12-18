@@ -32,6 +32,8 @@ pub(super) enum HandsReqMirror {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         control_only: bool,
     },
+    #[serde(rename = "hands_guide_hidden")]
+    GuideHidden { guide_id: u64 },
     #[serde(rename = "hands_done")]
     HelperDone {
         id: u64,
@@ -96,6 +98,18 @@ pub(super) enum HandsReqMirror {
     ShortcutRevoke { name: String },
     #[serde(rename = "hands_shortcut_allowlist")]
     ShortcutAllowlist,
+    #[serde(rename = "hands_batch")]
+    Batch {
+        bundle_id: String,
+        snapshot_id: String,
+        #[schemars(length(min = 1, max = 5))]
+        steps: Vec<super::BatchStep>,
+        #[schemars(range(min = 1, max = 5))]
+        max_steps: Option<u8>,
+        session_id: Option<String>,
+    },
+    #[serde(rename = "hands_step_preview")]
+    StepPreview { card_id: String, show: bool },
     #[serde(rename = "hands_verb")]
     Verb {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -305,6 +319,12 @@ pub(super) enum HandsReplyMirror {
     },
     #[serde(rename = "hands_shortcut_allowlist")]
     ShortcutAllowlist { entries: Vec<Value> },
+    #[serde(rename = "hands_batch")]
+    Batch {
+        steps: Vec<super::BatchStatus>,
+        stop_reason: Option<String>,
+        snapshot: Option<Value>,
+    },
     #[serde(rename = "hands_verb_result")]
     VerbResult { verb: String, data: Value },
     #[serde(rename = "hands_app_allowlist")]

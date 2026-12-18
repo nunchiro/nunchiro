@@ -17,6 +17,9 @@ final class ActGate: @unchecked Sendable {
         let approved: Bool
         /// Set on the one job that acts, never on a check: only this one shows the cursor.
         let badge: Bool
+        let canGuide: Bool
+        let guideID: UInt64?
+        let batchUntil: Double?
         let verb: String
         let serial: UInt64
     }
@@ -49,7 +52,10 @@ final class ActGate: @unchecked Sendable {
                 callerKey: args["caller_key"] as? String ?? "",
                 epoch: (args["steering_epoch"] as? NSNumber)?.uint64Value ?? 0,
                 approved: args["approved"] as? Bool ?? false,
-                badge: args["badge"] as? String == "run" && args["precheck"] as? Bool != true,
+                badge: verb != "highlight" && verb != "preview" && args["badge"] as? String == "run" && args["precheck"] == nil,
+                canGuide: (verb == "highlight" || verb == "preview") && args["precheck"] == nil,
+                guideID: (args["guide_id"] as? NSNumber)?.uint64Value,
+                batchUntil: (args["batch_until_ms"] as? NSNumber)?.doubleValue,
                 verb: verb,
                 serial: nextSerial
             )
@@ -178,8 +184,16 @@ final class ActGate: @unchecked Sendable {
         isClosed || lock.withLock { isStoppedLocked(job) }
     }
 
+    /// A blocked writer must never stall the main thread that removes a ring.
+    func guideAllowed(_ job: Job) -> Bool {
+        guard job.canGuide, !isClosed, lock.try() else { return false }
+        defer { lock.unlock() }
+        return !isStoppedLocked(job) && !isClosed
+    }
+
     private func isStoppedLocked(_ job: Job) -> Bool {
-        job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
+        (job.batchUntil.map { Date().timeIntervalSince1970 * 1000 >= $0 } ?? false)
+            || job.serial <= stoppedThrough || (job.epoch > 0 && job.epoch < (floors[job.callerKey] ?? 0))
     }
 
     /// Runs `write` only when nothing speaks against it at this moment. `screen` and `owner` (`ownerActive` for the
@@ -304,6 +318,8 @@ final class ActGate: @unchecked Sendable {
             gate.open(verb: "press", args: ["caller_key": caller, "steering_epoch": NSNumber(value: epoch), "badge": "run"])
         }
 
+        let expiredJob = gate.open(verb: "press", args: ["batch_until_ms": 1])
+        try check(wrote(expiredJob, free) == "step_superseded" && writes == 0, "expired batch never writes")
         // locked_between_precheck_and_write_does_not_write
         let held = job("a", 5)
         try check(lockRefusal(free()) == nil, "an unlocked screen must pass the check")
@@ -496,6 +512,19 @@ final class ActGate: @unchecked Sendable {
         try check(!afterStuck, "no write starts after the stop")
 
         // badge: "run" only on the job that acts
+        let guide = gate.open(verb: "highlight", args: ["precheck": true, "badge": "run"])
+        try check(!guide.badge && !guide.canGuide && !gate.guideAllowed(guide), "a check never shows a cursor or a guide")
+        let gates = ActGate()
+        let preview = gates.open(verb: "preview", args: ["caller_key": "p", "steering_epoch": 2])
+        try check(gates.guideAllowed(preview) && !preview.badge, "preview is separate from cursor")
+        gates.cancel(callerKey: "p", below: 3)
+        try check(!gates.guideAllowed(preview), "takeover drops the ring")
+        let cue = gates.open(verb: "highlight", args: ["badge": "run"])
+        try check(gates.guideAllowed(cue) && !cue.badge, "highlight cannot show the cursor")
+        gates.stop(cue)
+        try check(!gates.guideAllowed(cue), "escape drops the ring")
+        gates.shut()
+        try check(!gates.guideAllowed(gates.open(verb: "preview", args: [:])), "stop drops the ring")
         try check(held.badge, "the acting job shows the cursor")
         let check1 = gate.open(verb: "press", args: ["precheck": true])
         let check2 = gate.open(verb: "press", args: ["precheck": true, "badge": "run"])

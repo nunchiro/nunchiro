@@ -2080,3 +2080,15 @@ Picks a menu bar item by its path, one word or quoted phrase for each level.
 ### `nunchiro hands scroll <app> <snapshot> up|down`
 Scrolls the window one page.
 
+### `nunchiro hands batch <app> <snapshot> --file <steps.json>|--stdin [--max-steps <1..5>]`
+
+Runs up to three safe steps by default under Smooth or Trusted app. Each step uses a control in the same snapshot.
+Supply a JSON array such as `[{"verb":"set_value","index":2,"text":"Draft"},{"verb":"press","index":3}]`.
+A selection uses `{"verb":"select","index":4,"option":"List"}`. A batch stops at the first refusal, window change,
+uncertain result or 20-second deadline. The reply lists `executed`, `stopped`, `may_have_run` or `not_run` in input order,
+with a stop reason and a compact snapshot when available. Never retry an uncertain step. Check a fresh snapshot first.
+
+### `nunchiro hands highlight <app> <snapshot> <index> --cue <look|click_here|type_here>`
+
+Briefly points to a visible safe control without acting. The owner can also preview a Step or payment card in the
+Mac window. The payment ring is grey and has no text or action.

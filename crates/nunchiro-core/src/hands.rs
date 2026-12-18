@@ -9,11 +9,13 @@
 pub mod allowlist;
 pub mod authority;
 pub(crate) mod autonomy;
+mod batch;
 pub mod broker;
 mod door;
 pub mod fill;
 pub(crate) mod first_use;
 pub mod gate;
+mod guide;
 pub mod latch;
 pub mod lease;
 pub mod live;
@@ -148,6 +150,9 @@ pub trait OutboxBridge {
         ask: crate::queue::OwnerAsk,
         step: step::NewStep,
     ) -> Result<String, String>;
+    fn preview_open(&self, _card_id: &str, _session: &str, _bundle: &str) -> bool {
+        false
+    }
     /// Whether `card_id` is an open Hands card of the caller.
     fn card_is_open(&self, _card_id: &str) -> bool {
         false
@@ -1050,6 +1055,10 @@ fn handle_verb_or_allowlist(
     outbox: &impl OutboxBridge,
 ) -> Result<HandsReply, String> {
     match req {
+        req @ HandsReq::Batch { .. } => batch::handle(home, caller, req, outbox),
+        HandsReq::StepPreview { card_id, show } => {
+            guide::preview(home, caller, &card_id, show, outbox)
+        }
         HandsReq::Verb {
             target,
             snapshot_id,
@@ -1763,6 +1772,11 @@ pub fn handle_request(
             control_only,
             outbox,
         ),
+        HandsReq::GuideHidden { guide_id } => {
+            check_verified_helper(caller)?;
+            guide::finish(home, guide_id);
+            Ok(HandsReply::Ack)
+        }
         HandsReq::HelperDone {
             id,
             ok,
@@ -1789,3 +1803,6 @@ pub fn handle_request(
 #[cfg(test)]
 #[path = "hands_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod fast_tests;

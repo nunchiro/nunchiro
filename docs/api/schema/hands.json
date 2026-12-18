@@ -1,5 +1,83 @@
 {
   "$defs": {
+    "BatchStatus": {
+      "enum": [
+        "executed",
+        "stopped",
+        "not_run",
+        "may_have_run"
+      ],
+      "type": "string"
+    },
+    "BatchStep": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verb": {
+              "const": "press",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "set_value",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "option": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "select",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "option"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BotStart": {
       "description": "How a bot starts in an app.",
       "oneOf": [
@@ -87,6 +165,29 @@
           "required": [
             "verb",
             "window"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cue": {
+              "$ref": "#/$defs/HighlightCue"
+            },
+            "index": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "verb": {
+              "const": "highlight",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "index",
+            "cue"
           ],
           "type": "object"
         },
@@ -448,6 +549,32 @@
           "required": [
             "type",
             "entries"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "snapshot": true,
+            "steps": {
+              "items": {
+                "$ref": "#/$defs/BatchStatus"
+              },
+              "type": "array"
+            },
+            "stop_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "hands_batch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "steps"
           ],
           "type": "object"
         },
@@ -973,6 +1100,25 @@
         {
           "additionalProperties": false,
           "properties": {
+            "guide_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "hands_guide_hidden",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "guide_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "error": {
               "type": [
                 "string",
@@ -1249,6 +1395,72 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": {
+              "type": "string"
+            },
+            "max_steps": {
+              "format": "uint8",
+              "maximum": 5,
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "hands_batch",
+              "type": "string"
+            },
+            "session_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "steps": {
+              "items": {
+                "$ref": "#/$defs/BatchStep"
+              },
+              "maxItems": 5,
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "bundle_id",
+            "snapshot_id",
+            "steps"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "card_id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "hands_step_preview",
+              "type": "string"
+            },
+            "show": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "card_id",
+            "show"
           ],
           "type": "object"
         },
@@ -2056,6 +2268,14 @@
           "type": "object"
         }
       ]
+    },
+    "HighlightCue": {
+      "enum": [
+        "look",
+        "click_here",
+        "type_here"
+      ],
+      "type": "string"
     },
     "MacAppChange": {
       "description": "One change of the sealed Mac app settings.",

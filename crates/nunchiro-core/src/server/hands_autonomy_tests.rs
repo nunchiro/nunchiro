@@ -1374,3 +1374,63 @@ mod jobs;
 
 #[path = "hands_rules_tests.rs"]
 mod rules;
+
+#[test]
+fn fast_guide_window_only_preview_for_open_step_and_pay() {
+    for label in ["Send", "Buy Now $49.99"] {
+        let core = trusted();
+        core.button(label);
+        {
+            let mut seen = core.helper.seen.lock().unwrap();
+            seen["pid_start_stamp"] = json!("1.2");
+            seen["guide_window"] = json!(27);
+            seen["guide_pid"] = json!(31);
+            seen["element_ring"] =
+                json!({"x":10,"y":5,"w":50,"h":20,"window_w":360,"window_h":300});
+        }
+        let answer = core.press("plain", CALC);
+        let card = answer["card"].as_str().unwrap();
+        let request = |show: bool| json!({"op":"hands_step_preview","card_id":card,"show":show});
+        assert!(core.ask("plain", request(true)).is_err());
+        assert!(core.line("", request(true)).is_err());
+        assert!(core.window(request(true)).is_ok());
+        let preview = core.helper.verbs.lock().unwrap().last().unwrap().clone();
+        assert_eq!(preview["window"], 27);
+        assert_eq!(preview["pid_start_stamp"], "1.2");
+        assert_eq!(preview["ring"]["x"].as_f64(), Some(10.0));
+        for absent in ["verb", "text", "cue", "badge"] {
+            assert!(preview.get(absent).is_none());
+        }
+        assert!(core.window(request(false)).is_ok());
+        core.steer("plain", Steer::OwnerPrompt);
+        assert!(core.window(request(true)).is_err());
+    }
+}
+
+#[test]
+fn fast_batch_agent_entry_budget_and_no_trusted_commit() {
+    for label in ["Show more", "Save"] {
+        let core = trusted();
+        core.button(label);
+        let seen = core.snapshot("plain", CALC).unwrap();
+        core.spend_to("plain", 1);
+        {
+            let mut facts = core.helper.seen.lock().unwrap();
+            facts["dialog"] = json!(false);
+            facts["ok"] = json!(true);
+        }
+        let step = json!({"verb":"press","index":1});
+        let mut req = json!({"op":"hands_batch","bundle_id":CALC,"snapshot_id":seen["data"]["snapshot_id"],
+            "steps":[step,step,step],"session_id":"someone-else"});
+        assert!(core.ask("plain", req.clone()).is_err());
+        req["session_id"] = json!(core.id("plain"));
+        let reply = core.ask("plain", req).unwrap();
+        let expected = if label == "Save" {
+            json!(["stopped", "not_run", "not_run"])
+        } else {
+            json!(["executed", "stopped", "not_run"])
+        };
+        assert_eq!(reply["steps"], expected, "{reply}");
+        assert!(core.cards().is_empty());
+    }
+}

@@ -55,6 +55,7 @@ pub enum Authority {
 /// ends at once at Pause and Esc (v8). The core gives no write, no hotkey and no look into an app's windows to an older
 /// one: a stop would not hold in it.
 pub const HANDS_ACT_PROTOCOL: u32 = 8;
+pub(super) const GUIDE_PROTOCOL: u32 = 9;
 
 /// What a job is to the gate.
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +72,15 @@ pub(super) fn class(home: &Path, op: &str, args: &Value) -> Option<Class> {
     let (writes, floor) = match op {
         // `verbs::verb_act` says which verb acts, the same match that dispatches it. A verb this build cannot read
         // acts. The check ahead of an action reads only.
+        "guide_preview" => (true, GUIDE_PROTOCOL),
+        "hands_verb"
+            if args.get("batch_until_ms").is_some() || args["verb"]["verb"] == "highlight" =>
+        {
+            (
+                args["precheck"] != true && args["verb"]["verb"] != "snapshot",
+                GUIDE_PROTOCOL,
+            )
+        }
         "hands_verb" => match args.get("verb").map(HandVerb::deserialize) {
             Some(Ok(HandVerb::Screenshot { .. })) => (false, picture()),
             Some(Ok(verb)) if verbs::verb_act(&verb).is_none() => (false, HANDS_ACT_PROTOCOL),

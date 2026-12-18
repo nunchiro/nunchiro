@@ -132,6 +132,8 @@ test('card_kinds_pay_handoff_has_no_yes_anywhere', () => {
   expect(cardPlan(item, { state: 'running' } as never, t).accept).toBeUndefined();
   const card = fs.readFileSync(path.join(REPO, 'web/src/decisions/StepCard.tsx'), 'utf8');
   const handoff = card.slice(card.indexOf('export function HandoffCard'));
+  expect(handoff).toContain('<Preview');
+  expect(card).toContain("'hands_step_preview'");
   expect(handoff).not.toContain("'allow_once'");
   const step = card.slice(card.indexOf('export function StepCard'), card.indexOf('export function LeaseCard'));
   expect(step).toContain('<HoldButton');

@@ -1,0 +1,13 @@
+[bot]
+key = "design-director"
+group = "specialist"
+name = "Design Director"
+job = "Reviews UI hierarchy, design tokens, mockups, contrast, and WCAG AA accessibility to raise visual craft."
+description = "On-demand visual and UI design specialist for tokens, layout hierarchy, contrast, and craft reviews."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[grants]
+native_mcp = "off"

@@ -119,6 +119,266 @@ const SHIPPED: &[ShippedEntry] = &[
             ),
         ],
     },
+    ShippedEntry {
+        key: "workspace-cleanup",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/workspace-cleanup/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/workspace-cleanup/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "service-watcher",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/service-watcher/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/service-watcher/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "evening-chief",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/evening-chief/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/evening-chief/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "open-loops",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/open-loops/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/open-loops/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "change-watcher",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/change-watcher/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/change-watcher/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "pr-closer",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/pr-closer/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/pr-closer/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "docs-sync",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/docs-sync/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/docs-sync/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "triage",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/triage/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/triage/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "bug-investigation",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/bug-investigation/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/bug-investigation/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "dependency-updates",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/dependency-updates/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/dependency-updates/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "design-director",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/design-director/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/design-director/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "security-redteam",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/security-redteam/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/security-redteam/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "system-architect",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/system-architect/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/system-architect/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "qa-breaker",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/qa-breaker/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/qa-breaker/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "perf-sre",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/perf-sre/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/perf-sre/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "product-strategist",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/product-strategist/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/product-strategist/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "deep-researcher",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/deep-researcher/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/deep-researcher/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "media-writer",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/media-writer/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/media-writer/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "agent-smith",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/agent-smith/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/agent-smith/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "release-guardian",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/release-guardian/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/release-guardian/soul.md"),
+            ),
+        ],
+    },
 ];
 
 /// Keys of all shipped catalog templates, in display order.

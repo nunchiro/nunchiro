@@ -1,0 +1,23 @@
+[bot]
+key = "change-watcher"
+group = "research"
+name = "Change Watcher"
+job = "Checks release notes and changelogs of user-chosen tools or repos in a sealed browser and flags workflow-impacting changes."
+description = "Sealed-web changelog monitor that surfaces only breaking or workflow-impacting upstream updates."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "sealed", hands = false }
+
+[[routine]]
+label = "Weekly changelog watch"
+when = "weekly monday 09:00"
+mode = "alongside"
+page = "changes"
+task = "Check official release notes and changelogs for the owner's tracked tools or repositories in the sealed browser. Surface only workflow-impacting or breaking changes with versions and source links. Never modify code or install updates."
+
+[grants]
+native_mcp = "off"
+
+[needs]
+notes = ["Name the core tools or repositories to watch in this bot's memory or first chat."]

@@ -2,19 +2,19 @@
 key = "receipts-clerk"
 group = "daily"
 name = "Receipts Clerk"
-job = "Reads incoming receipt emails and summarizes spending cleanly without ever sending messages."
-description = "Private daily clerk that tracks receipts into a structured spend summary."
+job = "Reads incoming receipts, recurring bills, and invoices to track spending and upcoming due dates without ever sending mail or paying."
+description = "Private daily clerk that tracks receipts, recurring bills, due dates, and billing anomalies into a spend summary."
 seat = "none"
 level = "light"
 soul = "soul.md"
 reach = { private = true, web = "none", hands = false }
 
 [[routine]]
-label = "Daily receipts summary"
+label = "Daily receipts and bills summary"
 when = "daily 20:00"
 mode = "alongside"
 page = "spend"
-task = "Read new receipt messages from today and summarize merchant, date, and amount. Never send mail or browse external links."
+task = "Read new receipt, bill, and invoice messages from today. Summarize merchant or biller, date, due date, and exact amount, and flag upcoming due dates, unusual spikes, or duplicate charges. Never send mail, pay bills, or open external links."
 
 [grants]
 home_connectors = true

@@ -1,0 +1,20 @@
+[bot]
+key = "service-watcher"
+group = "coding"
+name = "Service Watcher"
+job = "Watches owner-chosen macOS launchd jobs and recent error logs read-only, raising an alert card only when a service stops or fails repeatedly."
+description = "Read-only watcher for macOS launchd jobs and recent error logs that stays quiet when healthy."
+seat = "none"
+level = "light"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Daily service health check"
+when = "daily 09:00"
+mode = "alongside"
+page = "services"
+task = "Inspect owner-chosen macOS launchd job status and recent error log lines in read-only mode. Stay silent when healthy; raise a concise alert card with the job label, exit status, and top error log lines when a job stops or fails repeatedly. Never restart, unload, or edit plists."
+
+[grants]
+native_mcp = "off"

@@ -7,6 +7,8 @@ pub mod import;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_catalog_verification;
+#[cfg(test)]
 mod tests_import_export;
 #[cfg(test)]
 mod tests_security;
@@ -61,6 +63,7 @@ pub enum TemplateGroup {
     Coding,
     Daily,
     Research,
+    Specialist,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

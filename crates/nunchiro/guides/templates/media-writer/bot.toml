@@ -1,0 +1,13 @@
+[bot]
+key = "media-writer"
+group = "specialist"
+name = "Media Writer"
+job = "Writes product demo scripts, motion briefs, release announcements, tutorials, and clear user-facing documentation."
+description = "On-demand technical and product writer for demo scripts, announcements, tutorials, and docs."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[grants]
+native_mcp = "off"

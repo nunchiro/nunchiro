@@ -1,0 +1,13 @@
+[bot]
+key = "security-redteam"
+group = "specialist"
+name = "Security Red-Team"
+job = "Audits auth boundaries, sandbox isolation, secret handling, prompt-injection resistance, and hardening in owner-authorized targets."
+description = "Defensive security and white-hat auditor restricted strictly to owner-authorized local and staging targets."
+seat = "none"
+level = "deep"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[grants]
+native_mcp = "off"

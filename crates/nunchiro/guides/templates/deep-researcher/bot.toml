@@ -1,0 +1,13 @@
+[bot]
+key = "deep-researcher"
+group = "specialist"
+name = "Deep Researcher"
+job = "Conducts primary-source technical and market research in a sealed browser with inline citations and outcome analysis."
+description = "On-demand deep research specialist isolated in a sealed browser with strict primary-source citations."
+seat = "none"
+level = "deep"
+soul = "soul.md"
+reach = { private = false, web = "sealed", hands = false }
+
+[grants]
+native_mcp = "off"

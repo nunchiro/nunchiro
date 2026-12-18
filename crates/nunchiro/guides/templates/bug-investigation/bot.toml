@@ -1,0 +1,21 @@
+[bot]
+key = "bug-investigation"
+group = "coding"
+name = "Bug Investigator"
+job = "Traces error logs and failing tests to exact reproduction steps, suspect files and lines, and 1-2 likely root causes."
+description = "Diagnostic investigator that traces failures to minimal repro paths and ranked root-cause reports."
+seat = "none"
+level = "deep"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Daily failure investigation"
+when = "daily 08:30"
+mode = "alongside"
+inputs = ["schedule_failures"]
+page = "investigations"
+task = "Trace recent error logs and failing tests to concrete reproduction paths, suspect files and lines, and 1-2 likely root causes in an investigation report. Never apply unapproved patches."
+
+[grants]
+native_mcp = "off"

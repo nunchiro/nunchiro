@@ -36,7 +36,7 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   repo(core, 'nunchiro');
   await openWindow(app, {}, core);
 
-  // CLI lists the 8 shipped templates cleanly as JSON.
+  // CLI lists all 28 shipped templates cleanly as JSON.
   const cliList = JSON.parse(nunchiro(core.env, ['bot', 'templates', '--json'])) as { key: string; group: string }[];
   expect(cliList.map((t) => t.key)).toEqual([
     'bot-designer',
@@ -47,6 +47,26 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
     'receipts-clerk',
     'errand-runner',
     'researcher',
+    'workspace-cleanup',
+    'service-watcher',
+    'evening-chief',
+    'open-loops',
+    'change-watcher',
+    'pr-closer',
+    'docs-sync',
+    'triage',
+    'bug-investigation',
+    'dependency-updates',
+    'design-director',
+    'security-redteam',
+    'system-architect',
+    'qa-breaker',
+    'perf-sre',
+    'product-strategist',
+    'deep-researcher',
+    'media-writer',
+    'agent-smith',
+    'release-guardian',
   ]);
 
   // Open Bots -> Templates gallery.
@@ -54,13 +74,56 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   await app.locator('[data-bots] [data-bots-templates]').click();
   const gallery = app.locator('[data-templates-gallery]');
   await expect(gallery).toBeVisible();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
 
-  // Category filter narrows the gallery cleanly.
+  // Category filters narrow the gallery cleanly across all groups including Specialists.
   await gallery.locator('[data-template-group="daily"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(3);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(5);
+  await gallery.locator('[data-template-group="coding"]').click();
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(10);
+  await gallery.locator('[data-template-group="research"]').click();
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(2);
+  await gallery.locator('[data-template-group="meta"]').click();
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(1);
+
+  const specialistTab = gallery.locator('[data-template-group="specialist"]');
+  await expect(specialistTab).toHaveText('Specialists');
+  await specialistTab.click();
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(10);
+  const specialistKeys = [
+    'design-director',
+    'security-redteam',
+    'system-architect',
+    'qa-breaker',
+    'perf-sre',
+    'product-strategist',
+    'deep-researcher',
+    'media-writer',
+    'agent-smith',
+    'release-guardian',
+  ];
+  for (const key of specialistKeys) {
+    const card = gallery.locator(`[data-template-card="${key}"]`);
+    await expect(card).toBeVisible();
+    await expect(card.locator('.tpl-badge')).toHaveText('Specialists');
+    await expect
+      .poll(() =>
+        card.locator('img.tpl-card-avatar').evaluate((el) => {
+          const i = el as HTMLImageElement;
+          return { complete: i.complete, width: i.naturalWidth };
+        }),
+      )
+      .toEqual({ complete: true, width: 256 });
+  }
+  await gallery.locator('[data-template-pick="security-redteam"]').click();
+  const redteamSheet = gallery.locator('[data-template-sheet="security-redteam"]');
+  await expect(redteamSheet).toBeVisible();
+  await expect(redteamSheet.locator('.tpl-badge').first()).toHaveText('Specialists');
+  await expect(redteamSheet.locator('[data-part-kind="routine"]')).toHaveCount(0);
+  await redteamSheet.locator('[data-template-back]').click();
+
   await gallery.locator('[data-template-group="all"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
 
   // Pick morning-chief -> InstallSheet shows origin, seat, consent details, bot + skill checked, routine unchecked.
   await gallery.locator('[data-template-pick="morning-chief"]').click();
@@ -223,21 +286,21 @@ test('modal_focus_template_gallery: Escape closes at once, Tab stays inside, foc
   const gallery = app.locator('[data-templates-gallery]');
   await opener.focus();
   await app.keyboard.press('Enter');
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
   await expect(gallery).toBeFocused();
   await app.keyboard.press('Escape');
   await expect(gallery).toHaveCount(0);
   await expect(opener).toBeFocused();
 
   await app.keyboard.press('Enter');
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
   await tabStaysIn(app, gallery);
   // The sheet replaces the focused card: Escape still reaches the dialog and goes back to the list.
   await gallery.locator('[data-template-pick="morning-chief"]').focus();
   await app.keyboard.press('Enter');
   await expect(gallery.locator('[data-template-sheet="morning-chief"]')).toBeVisible();
   await app.keyboard.press('Escape');
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
 
   for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme });

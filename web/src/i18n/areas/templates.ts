@@ -13,6 +13,7 @@ declare module '../index' {
     'templates.group.coding': true;
     'templates.group.daily': true;
     'templates.group.research': true;
+    'templates.group.specialist': true;
     'templates.preview': true;
     'templates.back': true;
     'templates.place': true;
@@ -82,6 +83,7 @@ export const en = {
   'templates.group.coding': 'Coding',
   'templates.group.daily': 'Daily',
   'templates.group.research': 'Research',
+  'templates.group.specialist': 'Specialists',
   'templates.preview': 'Preview',
   'templates.back': 'Back to gallery',
   'templates.place': 'Install in',

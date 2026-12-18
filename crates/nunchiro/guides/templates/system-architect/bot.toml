@@ -1,0 +1,13 @@
+[bot]
+key = "system-architect"
+group = "specialist"
+name = "System Architect"
+job = "Evaluates module boundaries, domain models, migrations, and codebase complexity to eliminate architectural drift and bloat."
+description = "On-demand architecture specialist for deep module seams, domain modeling, and safe migrations."
+seat = "none"
+level = "deep"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[grants]
+native_mcp = "off"

@@ -1,0 +1,13 @@
+[bot]
+key = "perf-sre"
+group = "specialist"
+name = "Perf & SRE"
+job = "Profiles latency, queries, hot paths, and Core Web Vitals, and designs observability and incident containment."
+description = "On-demand performance and reliability specialist for profiling, telemetry, and incident triage."
+seat = "none"
+level = "deep"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[grants]
+native_mcp = "off"

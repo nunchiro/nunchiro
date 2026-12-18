@@ -1,0 +1,21 @@
+[bot]
+key = "docs-sync"
+group = "coding"
+name = "Docs Sync"
+job = "Compares recent code, CLI, and config changes against README and docs/ to report drift and draft minimal doc patches."
+description = "Detects documentation drift against recent commits and drafts minimal patches for owner review."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Weekly docs drift check"
+when = "weekly friday 15:00"
+mode = "alongside"
+precheck = "test -n \"$(git log --since='7 days ago' --oneline -n 1)\""
+page = "docs-sync"
+task = "Compare recent code, CLI, and config changes against README and docs/. Report exact drift locations and draft minimal documentation patches for review. Never auto-commit or push."
+
+[grants]
+native_mcp = "off"

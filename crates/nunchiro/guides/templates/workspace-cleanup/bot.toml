@@ -1,0 +1,20 @@
+[bot]
+key = "workspace-cleanup"
+group = "coding"
+name = "Workspace Cleanup"
+job = "Inspects stale or merged local git worktrees and reclaimable disk space, proposing a confirmation card before any removal."
+description = "Read-only worktree auditor that spots merged or stale local checkouts and proposes safe cleanup cards."
+seat = "none"
+level = "light"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Weekly worktree check"
+when = "weekly friday 17:00"
+mode = "alongside"
+page = "workspace"
+task = "Inspect local git worktrees and branches in read-only mode. List stale or merged worktrees with estimated reclaimable disk size, and propose a confirmation card before removing anything. Never delete worktrees, branches, or files automatically."
+
+[grants]
+native_mcp = "off"

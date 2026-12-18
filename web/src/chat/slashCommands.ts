@@ -9,14 +9,14 @@
 // and a prompt command is an ordinary turn). 'terminal': the CLI draws a panel or picker, or prints only in its own
 // screen, so the chat shows the terminal; the menu says so before the pick. 'usage' and 'settings': Nunchiro has its
 // own view, which the pick opens instead of sending the command. OD28-01g: `chip` names the composer chip that answers the
-// command in Nunchiro (model, effort, permission mode); where the session has that chip the pick opens it, else `opens` holds.
+// command in Nunchiro (model, effort); where the session has that chip the pick opens it, else `opens` holds.
 import { useEffect, useRef } from 'react';
 import type { Key } from '../i18n';
 import { openSettings, openUsagePopover } from '../settings/agents/open';
 
 export type NativeView = 'usage' | 'settings';
 export type Opens = 'terminal' | NativeView;
-export type Chip = 'model' | 'effort' | 'mode';
+export type Chip = 'model' | 'effort';
 export type SlashCommand = { name: string; hint: Key; opens?: Opens; chip?: Chip; aliases?: string[]; /** Only on a Claude seat that may load more tools. */ unlocked?: true };
 
 type Row = [name: string, opens?: Opens | null, aliases?: string[]];
@@ -189,8 +189,8 @@ const codex = rows('codex', [
   ['subagents', T],
 ]);
 
-const CHIP: Record<string, Chip> = { model: 'model', effort: 'effort', permissions: 'mode' };
-for (const c of [...claude, ...codex]) if (CHIP[c.name]) c.chip = CHIP[c.name];
+// Not `/permissions`: in Claude Code it edits tool rules, not the mode the permission chip changes; Codex's chip is read-only.
+for (const c of [...claude, ...codex]) if (c.name === 'model' || c.name === 'effort') c.chip = c.name;
 
 export const SLASH_COMMANDS: Record<'claude' | 'codex', SlashCommand[]> = { claude, codex };
 
@@ -201,7 +201,6 @@ export const OPENS_KEY: Record<Opens | Chip, Key> = {
   settings: 'composer.opens.settings',
   model: 'composer.opens.model',
   effort: 'composer.opens.effort',
-  mode: 'composer.opens.mode',
 };
 
 /** A whole typed `/name` (or `/alias`) whose built-in Nunchiro has its own view or chip for; null for anything else. */

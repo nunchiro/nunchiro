@@ -7,7 +7,6 @@ declare module '../index' {
     "composer.opens.settings": true;
     "composer.opens.model": true;
     "composer.opens.effort": true;
-    "composer.opens.mode": true;
     "composer.cmd.claude.access": true;
     "composer.cmd.claude.advisor": true;
     "composer.cmd.claude.artifacts": true;
@@ -142,7 +141,6 @@ export const en = {
   "composer.opens.settings": "Opens Settings",
   "composer.opens.model": "Opens model picker",
   "composer.opens.effort": "Opens effort picker",
-  "composer.opens.mode": "Opens permission modes",
   "composer.cmd.claude.access": "Verification programs",
   "composer.cmd.claude.advisor": "Advisor model",
   "composer.cmd.claude.artifacts": "Attach an artifact",

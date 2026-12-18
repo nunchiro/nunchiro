@@ -1,7 +1,8 @@
-// OD28-01g: `/model`, `/effort` and `/permissions` (from the `/` menu or typed and sent) open the session's own composer
+// OD28-01g: `/model` and `/effort` (from the `/` menu or typed and sent) open the session's own composer
 // chip, as a click on it does, instead of the agent's terminal picker. A project or user command or skill of that name
 // still goes to the agent, and so does every typed command before the window has read them; a session without the chip
-// keeps the terminal badge and sends the command.
+// keeps the terminal badge and sends the command. `/permissions` has no chip route (it edits tool rules in Claude Code,
+// not the mode the permission chip changes).
 import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -44,11 +45,10 @@ const put = (dir: string, rel: string, text: string) => {
 };
 const modelPop = (app: Page) => app.locator('.pk-pop');
 const modes = (app: Page) => app.getByRole('menu', { name: 'Permission modes' });
-/** The popover or list each command opens, and the badge its row wears. */
+/** The popover each command opens, and the badge its row wears. */
 const CHIPS = [
   { cmd: 'model', badge: 'Opens model picker', open: modelPop },
   { cmd: 'effort', badge: 'Opens effort picker', open: modelPop },
-  { cmd: 'permissions', badge: 'Opens permission modes', open: modes },
 ] as const;
 /** The window has read the project's and the user's own commands: the menu shows the project's `name` row. */
 async function ownRead(app: Page, name = 'ready', hint = 'Project command') {
@@ -65,7 +65,7 @@ async function shut(app: Page, open: (app: Page) => ReturnType<Page['locator']>)
   await expect(open(app)).toHaveCount(0);
 }
 
-test('slash_chip_menu_pick: picking /model, /effort or /permissions opens that chip and sends nothing', async ({ app, core }) => {
+test('slash_chip_menu_pick: picking /model or /effort opens that chip and sends nothing', async ({ app, core }) => {
   setup(core, 'claude', true);
   const sent = await spy(app);
   await openWindow(app);
@@ -81,30 +81,47 @@ test('slash_chip_menu_pick: picking /model, /effort or /permissions opens that c
     await expect(ta(app)).toHaveValue('');
     // Focus moves in as a keyboard click on the chip moves it; `/effort` lands on the levels.
     if (c.cmd === 'effort') await expect(app.locator('.pk-pop [data-menu="effort"] [role="menuitemradio"]:focus')).toHaveCount(1);
-    else if (c.cmd === 'model') await expect(app.locator('.pk-pop [data-menu="model"] :focus')).toHaveCount(1);
-    else await expect(modes(app).locator('[role="menuitemradio"]:focus')).toHaveCount(1);
+    else await expect(app.locator('.pk-pop [data-menu="model"] :focus')).toHaveCount(1);
     await shut(app, c.open);
   }
   expect(sends(sent)).toEqual([]);
 });
 
-test('slash_chip_typed: a typed /model, /effort, /permissions or alias sent with Enter opens the chip and clears the box', async ({ app, core }) => {
+test('slash_chip_typed: a typed /model or /effort sent with Enter opens the chip and clears the box', async ({ app, core }) => {
   setup(core, 'claude', true);
   put(core.project('chips-claude'), '.claude/commands/ready.md', '# ready\n');
   const sent = await spy(app);
   await openWindow(app);
   await started(core);
   await ownRead(app);
-  for (const [text, open] of [['/model ', modelPop], ['/effort', modelPop], ['/permissions ', modes], ['/allowed-tools', modes]] as const) {
+  for (const text of ['/model ', '/effort']) {
     await ta(app).click();
     await ta(app).fill(text);
     if (!text.endsWith(' ')) await ta(app).press('Escape'); // the menu closes; the text stays
     await ta(app).press('Enter');
-    await expect(open(app)).toBeVisible();
+    await expect(modelPop(app)).toBeVisible();
     await expect(ta(app)).toHaveValue('');
-    await shut(app, open);
+    await shut(app, modelPop);
   }
   expect(sends(sent)).toEqual([]);
+});
+
+test('slash_chip_permissions_to_agent: Claude /permissions and /allowed-tools keep the terminal badge and go to the agent', async ({ app, core }) => {
+  setup(core, 'claude', true);
+  put(core.project('chips-claude'), '.claude/commands/ready.md', '# ready\n');
+  const sent = await spy(app);
+  await openWindow(app);
+  await started(core);
+  await ownRead(app);
+  for (const text of ['/permissions', '/allowed-tools']) {
+    await ta(app).click();
+    await ta(app).pressSequentially(text);
+    await expect(opt(app, new RegExp(`^${text} `))).toContainText('Opens terminal'); // the alias has its own label
+    await ta(app).press('Escape'); // the menu closes; the text stays
+    await ta(app).press('Enter');
+    await expect.poll(() => sends(sent).filter((r) => r.op === 'send_text').at(-1)?.text).toBe(text);
+    await expect(modes(app)).toHaveCount(0);
+  }
 });
 
 test('slash_chip_codex_model: a Codex session /model opens its model chip', async ({ app, core }) => {
@@ -133,17 +150,17 @@ test('slash_chip_own_command: a typed /model goes to the agent when the project 
   await expect(modelPop(app)).toHaveCount(0);
 });
 
-test('slash_chip_own_skill: a typed /permissions goes to the agent when the project has a skill named permissions', async ({ app, core }) => {
+test('slash_chip_own_skill: a typed /effort goes to the agent when the project has a skill named effort', async ({ app, core }) => {
   setup(core, 'claude', true);
-  put(core.project('chips-claude'), '.claude/skills/permissions/SKILL.md', '# permissions\n');
+  put(core.project('chips-claude'), '.claude/skills/effort/SKILL.md', '# effort\n');
   const sent = await spy(app);
   await openWindow(app);
   await started(core);
-  await ownRead(app, 'permissions', 'Project skill');
-  await ta(app).fill('/permissions ');
+  await ownRead(app, 'effort', 'Project skill');
+  await ta(app).fill('/effort ');
   await ta(app).press('Enter');
-  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/permissions');
-  await expect(modes(app)).toHaveCount(0);
+  await expect.poll(() => sends(sent).find((r) => r.op === 'send_text')?.text).toBe('/effort');
+  await expect(modelPop(app)).toHaveCount(0);
 });
 
 test('slash_chip_cache_not_ready: before the own commands are read, a typed /effort goes to the agent', async ({ app, core }) => {
@@ -158,7 +175,7 @@ test('slash_chip_cache_not_ready: before the own commands are read, a typed /eff
   await expect(modelPop(app)).toHaveCount(0);
 });
 
-test('slash_chip_absent_keeps_terminal: Codex has no permission list chip, so /permissions keeps its badge and goes to the agent', async ({ app, core }) => {
+test('slash_chip_absent_keeps_terminal: Codex /permissions has no chip route, so it keeps its badge and goes to the agent', async ({ app, core }) => {
   setup(core, 'codex');
   put(path.join(core.home, 'sentinel-home'), '.codex/prompts/ready.md', '---\ndescription: Ready\n---\nbody\n'); // the core's $HOME
   const sent = await spy(app);

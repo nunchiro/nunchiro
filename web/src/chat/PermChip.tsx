@@ -10,7 +10,6 @@ import type { T } from '../i18n';
 import { plainError, rawError } from '../errors';
 import type { Session } from '../types';
 import { AcpPermChip } from './AcpPermChip';
-import { useChipOpener } from './slashCommands';
 import { acpChipShown, CANONICAL_KEYS, chipDisabled, chipShown, CODEX_MODES, codexMode, isSkip, modeRows, type Mode } from './perm-chip';
 import './perm-chip.css';
 
@@ -23,7 +22,6 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
   const [at, setAt] = useState(0);
   const [wait, setWait] = useState<Mode | null>(null); // the pick being walked to, until the footer shows it or the core gives up
   const [error, setError] = useState<unknown>('');
-  const opener = useChipOpener(session?.id, 'mode'); // OD28-01g: a `/permissions` from the composer, as a click
   // B15 (ticket 991): the footer that names the mode is hidden while Claude works or shows a dialog; the chip keeps the last
   // mode it read for this session instead of flipping to an unlabelled "Mode".
   // N16 (look 1117 v4f): kept per session for the window, not per chip, so a chip drawn again (a tab switch, a resumed
@@ -105,8 +103,6 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
   const skipOn = isSkip(mode);
   const walkError = walk?.error;
   const reason = rows.find((r) => r.disabled)?.disabled;
-  const show = () => walking || (setAt(Math.max(0, rows.findIndex((r) => r.current))), setOpen(true));
-  if (!chipDisabled(session, connected, false)) opener.current = show;
   return (
     <span
       ref={root}
@@ -132,7 +128,7 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
         data-mode={mode}
         aria-busy={walking || undefined}
         disabled={chipDisabled(session, connected, false)} // a walk keeps the chip enabled so focus stays on it; a click then waits
-        onClick={() => walking || (open ? close(false) : show())}
+        onClick={() => walking || (open ? close(false) : (setAt(Math.max(0, rows.findIndex((r) => r.current))), setOpen(true)))}
       >
         <span className="pm-text">{walking && wait ? t('mode.walking', { mode: name(wait) }) : name(mode)}</span> <span className="c" aria-hidden="true">▼</span>
       </button>

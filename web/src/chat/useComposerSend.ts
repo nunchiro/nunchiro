@@ -343,7 +343,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     if (!target || (!(target.kind === 'shell' ? el.value : el.value.trim()) && !chips.length && !ho && !retry && (row || released || !refsOf(target.id).length || boxText(el).startsWith('!'))) || chips.some((c) => c.saving)) return;
     // OD28-01f: a typed `/config` or `/usage` (or an alias) sent with Enter opens Nunchiro's own view, as its menu row does,
     // and nothing reaches the agent, also while a first message waits; a project or user command or skill of that name
-    // goes to the agent as typed. OD28-01g: `/model`, `/effort` and `/permissions` open the session's chip for it; a
+    // goes to the agent as typed. OD28-01g: `/model` and `/effort` open the session's chip for it; a
     // session without that chip sends them as before.
     const native = !ho && !row && !released && !retry && !chips.length && !refsOf(target.id).length ? nativeCommand(target.kind, boxText(el)) : null;
     const chip = native?.chip && chipOffered(target.id, native.chip) ? native.chip : null;

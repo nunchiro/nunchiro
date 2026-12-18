@@ -1386,3 +1386,169 @@ fn acp_looser_pick_the_agent_refuses_allows_nothing_new() {
     assert_eq!(prompts(), 2, "the message waits");
     end_handoff(registry, home);
 }
+
+/// A `switch_mode` permission ask is always card-gated for the owner, even when project `permission_answers`
+/// is enabled and the seat was switched to Plan.
+#[test]
+fn acp_switch_mode_ask_is_never_auto_allowed_when_permission_answers_enabled() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-switch-mode-card",
+        &["modes:auto,request-review,plan,accept-edits"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    {
+        let mut core = registry.lock().unwrap();
+        let project = core.entries[&id].meta.project.clone();
+        core.permission_answers(&project, true).unwrap();
+        assert!(
+            crate::sessions::refresh::acp_answers_permissions(
+                &core.settings,
+                &core.home,
+                &core.entries[&id].meta,
+                None,
+            ),
+            "project permission_answers must be active"
+        );
+    }
+    let prompts = || received(&log, "session/prompt").len();
+    let mode_is = |core: &Sessions, mode: &str| {
+        let acp = core.entries[&id].acp.as_ref().unwrap();
+        acp.current_mode() == Some(mode) && acp.ready()
+    };
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && mode_is(core, "request-review")
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "plan")
+        .unwrap();
+    passes(&registry, "Plan is in effect", |core| mode_is(core, "plan"));
+    (registry.lock().unwrap())
+        .send("user", &id, "leave-plan:accept-edits".into(), vec![], true)
+        .unwrap();
+    passes(&registry, "the switch_mode prompt went in", |_| {
+        prompts() == 2
+    });
+    settle(&registry);
+    let core = registry.lock().unwrap();
+    let items = core.queue.items_of(&id);
+    assert!(
+        !items.is_empty(),
+        "switch_mode ask must enqueue an owner decision card, not auto-allow"
+    );
+    assert_eq!(
+        acp_mode(&core, &id),
+        Some("plan"),
+        "agent must stay in Plan until owner approves the card"
+    );
+    drop(core);
+    end_handoff(registry, home);
+}
+
+/// Approving a `switch_mode` ask while staying in Auto leaves no stale allowance that could later override an
+/// explicit owner switch to Plan when the agent refuses `session/set_mode("plan")`.
+#[test]
+fn acp_explicit_mode_switch_clears_stale_switch_allowed() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-stale-switch-allowed",
+        &["modes:auto,request-review,plan", "mode-set-fails"],
+        Some(crate::api::PermissionChoice::Auto),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    let idle = |core: &Sessions| core.entries[&id].acp.as_ref().unwrap().ready();
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && acp_mode(core, &id) == Some("auto") && idle(core)
+    });
+    (registry.lock().unwrap())
+        .send("user", &id, "leave-plan:auto".into(), vec![], true)
+        .unwrap();
+    let mut item = None;
+    passes(&registry, "the switch_mode ask queued", |core| {
+        item = core.queue.items_of(&id).first().map(|i| i.id.clone());
+        item.is_some()
+    });
+    (registry.lock().unwrap())
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
+            item: item.unwrap(),
+            answer: queue::Answer::AllowOnce,
+            confirmed: true,
+        }))
+        .unwrap();
+    passes(&registry, "the turn ended in auto", |core| {
+        prompts() == 2 && acp_mode(core, &id) == Some("auto") && idle(core)
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "plan")
+        .unwrap();
+    passes(
+        &registry,
+        "the refused Plan switch blocks the seat",
+        |core| chat_of(core, &id).contains("permission mode plan is not in effect"),
+    );
+    let mut guard = registry.lock().unwrap();
+    let core = &mut *guard;
+    let entry = core.entries.get_mut(&id).unwrap();
+    let acp = entry.acp.as_mut().unwrap();
+    assert!(!acp.ready(), "seat must block after refused Plan switch");
+    assert!(
+        acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
+        "prompt must be refused while agent stays in Auto"
+    );
+    drop(guard);
+    end_handoff(registry, home);
+}
+
+/// A late `session/set_mode` reply carrying `currentModeId` (with no `configOptions` and no `session/update`)
+/// arriving after the 15 s timeout still updates the reported mode and blocks the seat when it is looser than allowed.
+#[test]
+fn acp_late_set_mode_reply_with_current_mode_id_blocks_seat() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-late-set-mode-reply",
+        &["modes:request-review,auto", "mode-set-late-reply"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    let idle = |core: &Sessions| core.entries[&id].acp.as_ref().unwrap().ready();
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && acp_mode(core, &id) == Some("request-review") && idle(core)
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "auto")
+        .unwrap();
+    passes(&registry, "set_mode went in", |_| {
+        !received(&log, "session/set_mode").is_empty()
+    });
+    sixteen_seconds_on(&registry, &id);
+    passes(&registry, "the timeout expired", |core| {
+        chat_of(core, &id).contains("timed out")
+    });
+    // Now release the late reply carrying only `{"currentModeId": "auto"}` (no `session/update`).
+    fs::write(home.join("agent.log.answer"), "").unwrap();
+    settle(&registry);
+    let mut guard = registry.lock().unwrap();
+    let core = &mut *guard;
+    assert!(
+        chat_of(core, &id).contains("permission mode manual"),
+        "seat must report blocked manual mode"
+    );
+    let entry = core.entries.get_mut(&id).unwrap();
+    let acp = entry.acp.as_mut().unwrap();
+    assert_eq!(
+        acp.reported_mode(),
+        Some("auto"),
+        "reported mode must update from late set_mode reply"
+    );
+    assert!(
+        acp.mode_unmet(),
+        "mode_unmet must be true for auto > manual"
+    );
+    assert!(!acp.ready(), "seat must block when late reply reports auto");
+    assert!(
+        acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
+        "subsequent prompt must be blocked"
+    );
+    drop(guard);
+    end_handoff(registry, home);
+}

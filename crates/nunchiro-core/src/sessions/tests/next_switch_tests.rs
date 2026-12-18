@@ -1584,3 +1584,61 @@ fn codex_handoff_pick_is_refused_while_a_switch_is_applied() {
     assert_eq!(queued(), 1);
     end_handoff(registry, home);
 }
+
+/// While an idle Claude seat runs an immediate `/model` picker walk (`entry.switch.is_some()`, `next_switch.is_none()`),
+/// a hand-off with a model pick is refused, while a hand-off with no pick still queues cleanly.
+#[test]
+fn claude_handoff_pick_is_refused_while_immediate_model_switch_runs() {
+    let home = scratch("claude-pick-immediate-switch");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_pty(&home, AgentKind::Claude, &home.join("claude.stdin"));
+    setup_fake_pty(&home, AgentKind::Codex, &home.join("codex.stdin"));
+    let mut core = Sessions::open(&home).unwrap();
+    let from = start_pty(&mut core, &project, AgentKind::Codex, Some("gpt-6-astra"));
+    let id = start_pty(&mut core, &project, AgentKind::Claude, Some("sonnet"));
+    let conversation = store::new_id().unwrap();
+    for key in [&id, &from] {
+        core.entries.get_mut(key).unwrap().meta.conversation = Some(conversation.clone());
+    }
+    let registry = std::sync::Mutex::new(core);
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("opus"), None)).unwrap();
+    {
+        let core = registry.lock().unwrap();
+        let entry = &core.entries[&id];
+        assert!(
+            entry.switch.is_some(),
+            "immediate picker walk must be active"
+        );
+        assert!(
+            entry.delivery.next_switch.is_none(),
+            "idle Claude uses entry.switch, not next_switch"
+        );
+    }
+    let hand_off = |pick| {
+        handoff_send(
+            &registry,
+            None,
+            &from,
+            AgentKind::Claude,
+            None,
+            "go on",
+            pick,
+        )
+        .map(|_| ())
+    };
+    let queued = || registry.lock().unwrap().entries[&id].meta.send_queue.len();
+    let before = queued();
+    for model in ["sonnet", "opus"] {
+        let refused = hand_off((Some(model), None)).err().unwrap_or_default();
+        assert!(
+            refused.contains("is still switching, try again in a moment"),
+            "{model}: {refused}"
+        );
+    }
+    assert_eq!(queued(), before, "no handoff row queued while switching");
+    assert_eq!(hand_off((None, None)), Ok(()));
+    assert_eq!(queued(), before + 1);
+    end_handoff(registry, home);
+}

@@ -343,9 +343,19 @@ impl ModeTracker {
         allow_full: bool,
     ) {
         self.said(&mode_id);
-        if within_ceiling(&mode_id, ceiling, allow_full).is_none() {
+        let Some(canon) = within_ceiling(&mode_id, ceiling, allow_full) else {
             self.dropped_over_ceiling = true;
             return;
+        };
+        if self.dropped_over_ceiling {
+            let cur_rank = self
+                .current
+                .as_deref()
+                .and_then(|c| crate::caps::canonical::from_native(AgentKind::Acp, c))
+                .map_or(0, mode_rank);
+            if mode_rank(canon) > cur_rank {
+                return;
+            }
         }
         self.dropped_over_ceiling = false;
         self.set_current(mode_id);
@@ -612,6 +622,17 @@ pub(crate) fn extract_set_mode_reply(result: &Value) -> Option<String> {
         .or_else(|| parse_config_mode_option(&result["configOptions"]).and_then(|(_, cur, _)| cur))
 }
 
+/// Extracts a mode id from a late reply when `configOptions` did not already report the same mode.
+pub(crate) fn unforwarded_mode_reply(result: &Value, cfg_forwarded: bool) -> Option<String> {
+    let mode = extract_set_mode_reply(result)?;
+    let covered = cfg_forwarded
+        && parse_config_mode_option(&result["configOptions"])
+            .and_then(|(_, cur, _)| cur)
+            .as_deref()
+            == Some(mode.as_str());
+    (!covered).then_some(mode)
+}
+
 fn valid_mode_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -783,10 +804,14 @@ impl super::Acp {
     }
     /// OD28-01i: the agent's mode, as it last said, is looser than the owner allows, or it said none the core knows.
     /// The one question a prompt, a model set and a waiting row ask about the mode (`release`).
-    pub(super) fn mode_unmet(&self) -> bool {
+    pub(crate) fn mode_unmet(&self) -> bool {
         self.allowed.is_some_and(|allowed| {
             (self.modes.now()).is_none_or(|now| mode_rank(now) > mode_rank(allowed))
         })
+    }
+    #[cfg(test)]
+    pub(crate) fn reported_mode(&self) -> Option<&str> {
+        self.modes.reported.as_deref()
     }
     pub(super) fn expire_mode_timeout(&mut self) {
         let (ceiling, allow_full) = self.last_ceiling;
@@ -894,6 +919,7 @@ impl super::Acp {
             return Err("switch when the agent is idle".into());
         }
         let sent = self.send_mode_switch(canonical, ceiling)?;
+        self.switch_allowed = false;
         // OD28-01i: the owner's pick is what the seat allows from now, whether or not the agent takes it; a looser one
         // than before only once it is in effect (`handle_mode_set`), so a pick that fails allows nothing new.
         if !sent || (self.allowed).is_none_or(|a| mode_rank(canonical) <= mode_rank(a)) {

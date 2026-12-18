@@ -1037,9 +1037,9 @@ impl Acp {
             self.mark(id, source);
         }
         let allowed = options.as_deref().and_then(|opts| {
-            if auto_allow && crate::team::outside(&self.home, runs).is_none() {
+            if !switch_mode && auto_allow && crate::team::outside(&self.home, runs).is_none() {
                 auto_allow_option_with(&method, &params, opts, self.home_lock)
-            } else if self.home_lock {
+            } else if !switch_mode && self.home_lock {
                 home_hands::allow_option(
                     &self.home,
                     id,
@@ -1296,8 +1296,6 @@ impl Acp {
         };
         let ask = self.asks.remove(&item.id).expect("checked above");
         queue.remove(&item.id)?;
-        // OD28-01i: the owner let the agent change its own mode: the mode it reports next is theirs (`judge`).
-        self.switch_allowed |= ask.switch_mode && matches!(answer, queue::Answer::AllowOnce);
         // Ticket 1149: an outward `terminal/create` runs on the owner's allow only; a deny is an error to the agent.
         match &ask.terminal {
             Some(params) if !meta.read_only && matches!(answer, queue::Answer::AllowOnce) => self
@@ -1306,6 +1304,8 @@ impl Acp {
             Some(_) => self.refuse(&ask)?,
             None => self.client.respond(&ask.rpc, result)?,
         }
+        // The owner let the agent change its own mode: the mode it reports next is theirs (`judge`).
+        self.switch_allowed |= ask.switch_mode && matches!(answer, queue::Answer::AllowOnce);
         if self.ended && self.asks.is_empty() {
             self.ended = false;
             queue.acp_turn(&meta.id, false)?;
@@ -1544,7 +1544,10 @@ fn auto_allow_option_with<'a>(
     options: &'a [Value],
     home_lock: bool,
 ) -> Option<&'a str> {
-    if method != "session/request_permission" || is_outward_permission_with(params, home_lock) {
+    if method != "session/request_permission"
+        || params["toolCall"]["kind"] == "switch_mode"
+        || is_outward_permission_with(params, home_lock)
+    {
         return None;
     }
     options

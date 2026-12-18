@@ -85,6 +85,8 @@ fn auto_allow_blocks_structured_raw_input_shapes_and_invisible_titles() {
         json!({"kind": "reject_once", "optionId": "opt-deny"}),
     ];
     for bad in [
+        // switch_mode asks are never auto-allowed
+        json!({"toolCall": {"title": "Ready to code?", "kind": "switch_mode"}}),
         // Array-valued command / argv
         json!({"toolCall": {"title": "Run shell", "rawInput": {"command": ["bash", "-lc", "npm publish"]}}}),
         json!({"toolCall": {"title": "Run shell", "rawInput": {"argv": ["cargo", "publish"]}}}),

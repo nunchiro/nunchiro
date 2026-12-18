@@ -526,13 +526,26 @@ impl Reader {
                 let _ = self.tell.send(Event::TurnEnd { prompt: id, end });
                 true
             }
-            // OD28-01i: a set's answer after its 15 s, or a revert's, ends nothing, but the config in it is the agent's
-            // now: taken as the update the agent may send at any time.
-            Some(id) if id >= FIRST_PROMPT && m["result"]["configOptions"].is_array() => {
-                let mut update = json!({"sessionUpdate":"config_option_update",
-                    "configOptions":m["result"]["configOptions"]});
-                if fit(&mut update) {
-                    let _ = self.tell.send(Event::Update(update));
+            // A set's answer after its 15 s, or a revert's, ends nothing, but any config or mode in it is the
+            // agent's now: taken as the update the agent may send at any time.
+            Some(id) if id >= FIRST_PROMPT && error.is_none() => {
+                let res = &m["result"];
+                let mut sent_cfg = false;
+                if res["configOptions"].is_array() {
+                    let mut u = json!({"sessionUpdate":"config_option_update","configOptions":res["configOptions"]});
+                    if fit(&mut u) {
+                        sent_cfg = u["truncated"] != true;
+                        let _ = self.tell.send(Event::Update(u));
+                    }
+                }
+                if let Some(mode_id) = super::modes::unforwarded_mode_reply(res, sent_cfg) {
+                    let mut u =
+                        json!({"sessionUpdate":"current_mode_update","currentModeId":mode_id});
+                    if fit(&mut u) {
+                        let _ = self.tell.send(Event::Update(u));
+                    }
+                } else if !res["configOptions"].is_array() {
+                    eprintln!("acp: ignored a response to no request in flight");
                 }
                 true
             }

@@ -75,7 +75,7 @@ pub enum ChatReq {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         acp_agent: Option<String>,
-        /// OD28-01i: the model and effort a new or resumed target starts on, one the target offers; neither: as before
+        /// The model and effort a new or resumed target starts on, one the target offers; neither: as before
         /// (the target's last-run ones).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,

@@ -523,6 +523,15 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "\x1b[31m" + "E" * 50000 + "\nsecond-line"}})
     elif method == "session/set_mode" and "mode-set-hang" in MODES:
         continue
+    elif method == "session/set_mode" and "mode-set-late-reply" in MODES:
+        if not os.path.exists(LOG + ".mode-sent"):
+            open(LOG + ".mode-sent", "w").close()
+            mode_id = message["params"]["modeId"]
+            def reply_late(req_id=rid, target=mode_id):
+                while not os.path.exists(LOG + ".answer"):
+                    time.sleep(0.01)
+                send({"jsonrpc": "2.0", "id": req_id, "result": {"currentModeId": target}})
+            threading.Thread(target=reply_late, daemon=True).start()
     elif method == "session/set_mode" and "mode-set-config-contrary" in MODES:
         # The config options still name the old mode, then a bare Ok.
         update(message["params"]["sessionId"], {"sessionUpdate": "config_option_update", "configOptions": CONFIG})

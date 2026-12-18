@@ -27,8 +27,9 @@ fn running_pick(entry: &Entry, pick: Pick) -> Result<(), String> {
         Some(acp) => acp.heading(),
         None => ((meta.model.as_deref(), meta.effort.as_deref()), false),
     };
-    let waits = (entry.delivery.next_switch.as_ref()).is_some_and(|n| n.is_active())
-        && !(entry.acp.as_ref()).is_some_and(|acp| acp.switch_in_flight());
+    let waits = entry.switch.is_some()
+        || (entry.delivery.next_switch.as_ref()).is_some_and(|n| n.is_active())
+            && !(entry.acp.as_ref()).is_some_and(|acp| acp.switch_in_flight());
     let fits = (pick.0.is_none() || pick.0 == runs.0) && (pick.1.is_none() || pick.1 == runs.1);
     if pick == (None, None) || fits && !waits {
         return Ok(());

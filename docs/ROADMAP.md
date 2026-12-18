@@ -24,6 +24,7 @@ Build a fast, local-first macOS workspace for running coding agents in parallel 
 - [x] Signed, notarized release automation, CycloneDX SBOMs, and DMG packaging (`scripts/build-release.sh`)
 - [x] In-app signed update feed check (daily automatic check and manual check) and one-click restart install
 - [x] Sealed agent browser by default: agent browser spaces no longer start with your own logins (a one-time choice on existing installs, with a switch back)
+- [ ] First-time-user pass on a clean Mac: install, first launch, every button and menu, and uninstall, with the problems found fixed before release
 - [ ] Final pre-release polish, release sign-off, and optional keybinding export/import
 - [ ] English-first v1 release, with community and post-v1 localization coverage beyond existing partial translations
 

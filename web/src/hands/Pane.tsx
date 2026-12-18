@@ -504,7 +504,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
               type="button"
               className="hp-pick"
               data-act="open-permissions"
-              onClick={() => openSetting('permissions', 'perm.accessibility')}
+              onClick={() => openSetting('permissions', 'perm.accessibility', '[data-row="perm.accessibility"] button')}
             >
               {t('hands.pane.permissions')}
             </button>

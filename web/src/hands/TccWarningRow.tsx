@@ -17,7 +17,7 @@ const GRANT_KEYS: Record<string, Key> = {
 };
 
 export function formatHeldGrants(held: readonly string[], t: T): string {
-  return held.map((key) => (key in GRANT_KEYS ? t(GRANT_KEYS[key]!) : key)).join(', ');
+  return held.map((key) => (Object.hasOwn(GRANT_KEYS, key) ? t(GRANT_KEYS[key]!) : key)).join(', ');
 }
 
 /**

@@ -306,7 +306,7 @@ export const zhHans = {
 
 export const zhHant = {
   'hands.tcc.title': '主應用程式持有 macOS 權限（{grants}）',
-  'hands.tcc.desc': '由 Nunchiro 啟動的代理 Shell 可能會繼承授予 Nunchiro.app 的權限。請在系統設定中移除 Nunchiro.app 的這些權限，僅保留給 Nunchiro Hands.app。',
+  'hands.tcc.desc': '由 Nunchiro 啟動的代理 shell 可能會繼承授予 Nunchiro.app 的權限。請在系統設定中移除 Nunchiro.app 的這些權限，僅保留給 Nunchiro Hands.app。',
   'hands.tcc.open': '開啟隱私權設定',
   'hands.tcc.grant.accessibility': '輔助使用',
   'hands.tcc.grant.automationNotes': '自動化（備忘錄）',
@@ -346,12 +346,12 @@ export const fr = {
 export const pt = {
   'hands.tcc.title': 'O app principal possui permissões do macOS ({grants})',
   'hands.tcc.desc': 'Shells de agentes iniciados pelo Nunchiro podem herdar permissões concedidas ao Nunchiro.app. Remova essas permissões do Nunchiro.app nos Ajustes do Sistema para que apenas o Nunchiro Hands.app as possua.',
-  'hands.tcc.open': 'Abrir ajustes de privacidade',
+  'hands.tcc.open': 'Abrir Ajustes do Sistema',
   'hands.tcc.grant.accessibility': 'Acessibilidade',
   'hands.tcc.grant.automationNotes': 'Automação (Notas)',
   'hands.tcc.grant.automationSystemEvents': 'Automação (System Events)',
   'hands.tcc.grant.calendar': 'Calendário',
   'hands.tcc.grant.reminders': 'Lembretes',
-  'hands.pane.permissions': 'Ajustes > Permissões do macOS',
+  'hands.pane.permissions': 'Configurações > Permissões do macOS',
   'hands.apps.openHands': 'Abrir Hands',
 };

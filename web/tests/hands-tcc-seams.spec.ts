@@ -150,6 +150,7 @@ test('hands_pane_formats_errors_with_error_line_and_links_to_permissions_when_of
 
   await expect(app.locator('.settings .phd h1')).toHaveText('macOS permissions');
   await expect(app.locator('[data-row="perm.accessibility"]')).toBeVisible();
+  await expect(app.locator('[data-row="perm.accessibility"] button')).toBeFocused();
 });
 
 test('hands_pane_hides_permissions_link_in_plain_browser_without_tauri', async ({ app, core }) => {

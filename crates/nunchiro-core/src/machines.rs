@@ -77,6 +77,11 @@ pub(crate) struct Config {
     )]
     pub access: MachineAccess,
 }
+
+/// Whether `value` deserializes as a valid machine `Config` entry in `settings.json`.
+pub fn valid_config(value: &serde_json::Value) -> bool {
+    serde_json::from_value::<Config>(value.clone()).is_ok()
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

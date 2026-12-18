@@ -164,6 +164,8 @@ export const AREA: Record<string, Area> = {
   'chat.find': SESSIONS, // Find in this chat, Copy the whole chat: palette commands with no key and, until now, no area
   'chat.copyThread': SESSIONS,
   'about.copy': WINDOW, // ticket 262: Copy build info
+  'diagnostics.copy': WINDOW,
+  'diagnostics.bundle': WINDOW,
   'settings.open': WINDOW,
   'settings.search': WINDOW,
   'hints.show': WINDOW,

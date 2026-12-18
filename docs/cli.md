@@ -199,7 +199,7 @@ Resizes the terminal.
 ### `nunchiro snapshot --json`
 Every session with its state, `completion_seq` and pending items.
 
-### `nunchiro diagnose`
+### `nunchiro diagnose [--summary]`
 Writes a local bundle to `$NUNCHIRO_HOME/diagnose/<UTC timestamp>/` (folder 0700, files 0600) and prints its path.
 Nothing is uploaded; it reads files only and works with the core stopped. The bundle holds `versions.json` (Nunchiro,
 Claude, Codex, OS), `settings.json` (known keys only; unknown keys and token-like values are dropped, named in
@@ -208,6 +208,11 @@ their value, or `unknown` with a `warning:` line when the stored value is not on
 (id, kind, state, project, cwd, label and pending count per session; no transcript, scrollback or tokens) and
 `status.json` (state files, including a set-aside one, and whether each holder process is alive). Redaction matches
 known secret shapes and registered tokens, so read the bundle before sharing it.
+
+With `--summary`, prints a compact closed-schema plain-text summary to stdout without writing anything to disk,
+opening any socket, or starting the core: UTC timestamp, sanitized tool/OS versions, passive socket/log presence,
+allow-listed state counts (sessions, holders, state files, configured machines), and closed-enum `core.log`
+line/error-category counts (zero free-form log lines, session titles, prompts, file paths, or tokens).
 
 ### `nunchiro export <file>`
 Writes your own data to one new JSON file (0600; an existing file is never written over): the sessions and their names,

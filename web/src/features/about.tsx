@@ -12,7 +12,7 @@ import { registerSettingsPage } from './registry';
 import { Row, Sec, Switch, tilde, Why } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { ErrorDetails, plainError, rawError } from '../errors';
-import { copyText } from '../terminal/clipboard';
+import { copyLater, copyText } from '../terminal/clipboard';
 import { inApp } from '../settings/lifetime/tauri';
 import { reveal } from '../files/open';
 import { openExternal } from '../sandbox/link';
@@ -32,7 +32,7 @@ function safeReleaseUrl(raw: string | null | undefined): string | null {
 }
 
 /** The app shell's About commands; none outside the app. */
-async function call<R>(cmd: 'about_info' | 'cli_status' | 'cli_install'): Promise<R | null> {
+async function call<R>(cmd: 'about_info' | 'cli_status' | 'cli_install' | 'diagnose_summary' | 'diagnose_bundle'): Promise<R | null> {
   if (!inApp()) return null;
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<R>(cmd);
@@ -54,6 +54,31 @@ const loaded: Promise<Info | null> = call<Info>('about_info').then(
 
 /** Copies the support line (the page's Copy and the palette's "Copy build info"); false when the clipboard refused. */
 export const copyBuildInfo = (): Promise<boolean> => copyText(supportLine(known));
+
+export type DiagnosticsCopyResult = { ok: true } | { ok: false; error?: string };
+
+/** Copies the redacted diagnostics summary (in-app via ClipboardItem promise so WKWebView keeps the user gesture;
+ *  outside the app falls back to the build support line). Never throws. */
+export function copyDiagnosticsSummary(): Promise<DiagnosticsCopyResult> {
+  if (!inApp()) {
+    return copyText(supportLine(known)).then((ok) => (ok ? { ok: true } : { ok: false }));
+  }
+  const text = call<string>('diagnose_summary').then((s) => {
+    if (!s) throw new Error('empty diagnostics summary');
+    return s;
+  });
+  return Promise.all([text, copyLater(text)]).then(
+    ([, ok]) => (ok ? { ok: true } : { ok: false }),
+    (e) => ({ ok: false, error: rawError(e) }),
+  );
+}
+
+/** Writes a local redacted diagnostics bundle under `$NUNCHIRO_HOME/diagnose/` and returns its path. */
+export async function saveDiagnosticsBundle(): Promise<string> {
+  const dir = await call<string>('diagnose_bundle');
+  if (!dir) throw new Error('diagnostics bundle requires the Nunchiro app');
+  return dir;
+}
 
 /** The app menu's "About Nunchiro" (main.rs ABOUT_SCRIPT) sends this; useAppSettings opens the page. */
 export const ABOUT_EVENT = 'nunchiro:about';
@@ -340,39 +365,120 @@ function CliInstall({ t }: { t: T }) {
   );
 }
 
-const DIAG_CMD = 'nunchiro diagnose';
-
-/** O-308: local-only diagnostic command copy row; never uploads or sends anything. */
+/** Local-only redacted diagnostics summary copy and bundle export; never uploads or sends anything. */
 function Diagnostics({ t }: { t: T }) {
-  const [note, setNote] = useState<'' | 'copied' | 'failed'>('');
+  const app = inApp();
+  const [copying, setCopying] = useState(false);
+  const [copyNote, setCopyNote] = useState<'' | 'copied' | 'failed'>('');
+  const [copyError, setCopyError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [bundlePath, setBundlePath] = useState('');
+  const [bundleError, setBundleError] = useState('');
+  const [revealError, setRevealError] = useState('');
   useEffect(() => {
-    if (!note) return;
-    const id = setTimeout(() => setNote(''), 3000);
+    if (copyNote !== 'copied') return;
+    const id = setTimeout(() => setCopyNote(''), 3000);
     return () => clearTimeout(id);
-  }, [note]);
-  const [before, after] = t('about.diag.desc', { cmd: '\0' }).split('\0');
+  }, [copyNote]);
+  const copy = () => {
+    setCopying(true);
+    setCopyNote('');
+    setCopyError('');
+    void copyDiagnosticsSummary()
+      .then((res) => {
+        if (res.ok) {
+          setCopyNote('copied');
+        } else if (res.error) {
+          setCopyError(res.error);
+        } else {
+          setCopyNote('failed');
+        }
+      })
+      .finally(() => setCopying(false));
+  };
+  const save = () => {
+    setSaving(true);
+    setBundleError('');
+    setRevealError('');
+    void saveDiagnosticsBundle()
+      .then(
+        (dir) => setBundlePath(dir),
+        (e) => (setBundlePath(''), setBundleError(rawError(e))),
+      )
+      .finally(() => setSaving(false));
+  };
+  const openBundle = () => {
+    if (!bundlePath) return;
+    setRevealError('');
+    void reveal(bundlePath).catch((e) => {
+      setBundlePath('');
+      setRevealError(rawError(e));
+    });
+  };
+  const hasExtra = !!(copyError || bundlePath || bundleError || revealError);
   return (
     <Row
       setting="diagnostics"
+      top={hasExtra}
       label={t('about.diag.row')}
-      desc={
-        <>
-          {before}
-          <code>{DIAG_CMD}</code>
-          {after}
-        </>
+      desc={t('about.diag.desc')}
+      extra={
+        hasExtra && (
+          <div style={{ display: 'grid', gap: 'var(--sp-8)' }}>
+            {copyError && (
+              <div role="alert">
+                {t('about.diag.copyError', { error: plainError(t, copyError) })}
+                <ErrorDetails t={t} details={copyError} />
+              </div>
+            )}
+            {bundleError && (
+              <div role="alert">
+                {t('about.diag.bundleFailed', { error: plainError(t, bundleError) })}
+                <ErrorDetails t={t} details={bundleError} />
+              </div>
+            )}
+            {revealError && (
+              <div role="alert">
+                {t('about.diag.revealFailed', { error: plainError(t, revealError) })}
+                <ErrorDetails t={t} details={revealError} />
+              </div>
+            )}
+            {bundlePath && (
+              <div className="sds" role="status" style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-8)', flexWrap: 'wrap' }}>
+                <span>{t('about.diag.saved', { path: tilde(bundlePath) })}</span>
+                <button type="button" className="btn" onClick={openBundle}>
+                  {t('about.licences.reveal')}
+                </button>
+              </div>
+            )}
+          </div>
+        )
       }
       control={
         <>
-          {note && <span role="status">{t(note === 'copied' ? 'about.copied' : 'about.copyFailed')}</span>}
+          {copyNote === 'copied' && <span role="status">{t('about.copied')}</span>}
+          {copyNote === 'failed' && <span role="alert">{t('about.copyFailed')}</span>}
           <button
             type="button"
             className="btn"
+            disabled={copying}
+            aria-busy={copying || undefined}
             aria-label={t('about.diag.copyLabel')}
-            onClick={() => void copyText(DIAG_CMD).then((ok) => setNote(ok ? 'copied' : 'failed'))}
+            onClick={copy}
           >
             {t('about.diag.copy')}
           </button>
+          {app && (
+            <button
+              type="button"
+              className="btn"
+              disabled={saving}
+              aria-busy={saving || undefined}
+              onClick={save}
+            >
+              {t(saving ? 'about.diag.saving' : 'about.diag.bundle')}
+            </button>
+          )}
         </>
       }
     />

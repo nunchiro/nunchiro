@@ -25,6 +25,8 @@ mod artifacts;
 mod browser; // v25-19
 mod cli_install; // ticket 262
 #[cfg(test)]
+mod cli_install_diagnose_tests;
+#[cfg(test)]
 mod cli_install_sync_tests;
 mod core_restart;
 mod crash; // a panic or a window crash leaves a report in logs/
@@ -1678,12 +1680,7 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
     }
 }
 
-fn main() {
-    let login = std::env::args().any(|a| a == "--login");
-    #[allow(unused_mut)]
-    let mut context = tauri::generate_context!();
-    // V2.5-34: before anything reads `home()`. An RC whose home would be the owner's stops here, before a window or core.
-    let _ = IDENTIFIER.set(context.config().identifier.clone());
+fn preflight_home() {
     if let Some(e) = start_refusal(
         identifier(),
         std::env::var_os("NUNCHIRO_HOME").as_deref(),
@@ -1709,6 +1706,15 @@ fn main() {
         }
         _ => {}
     }
+}
+
+fn main() {
+    let login = std::env::args().any(|a| a == "--login");
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    // V2.5-34: before anything reads `home()`. An RC whose home would be the owner's stops here, before a window or core.
+    let _ = IDENTIFIER.set(context.config().identifier.clone());
+    preflight_home();
     // Ticket 172: dev web-load exists only in a debug build; a bad value stops before any window or core starts.
     #[cfg(all(debug_assertions, dev))]
     match dev_load::apply(&mut context) {
@@ -1819,6 +1825,8 @@ fn main() {
             cli_install::about_info,        // ticket 262
             cli_install::cli_status,
             cli_install::cli_install,
+            cli_install::diagnose_summary,
+            cli_install::diagnose_bundle,
             rc_update::rc_update_check, // G2: refused unless this build updates itself
             rc_update::rc_update_details,
             rc_update::rc_update_install,

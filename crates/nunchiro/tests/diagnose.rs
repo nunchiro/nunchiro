@@ -57,9 +57,10 @@ impl Home {
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    fn run(&self) -> Output {
+    fn run_args(&self, args: &[&str]) -> Output {
         git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
             .arg("diagnose")
+            .args(args)
             .env_clear()
             .env("NUNCHIRO_TEST_OPENER", "record") // ticket 840: env_clear drops what `scrubbed` set
             .env("NUNCHIRO_HOME", &self.home)
@@ -68,6 +69,9 @@ impl Home {
             .env("SENTINEL_ENV", PLAIN[1])
             .output()
             .unwrap()
+    }
+    fn run(&self) -> Output {
+        self.run_args(&[])
     }
     fn bundle(&self) -> PathBuf {
         let out = self.run();
@@ -1034,4 +1038,320 @@ fn diagnose_judges_a_null_flag_as_the_save_does() {
         json!(["browser.agent_default has an unknown value"]),
         "{settings}"
     );
+}
+
+#[test]
+fn diagnose_summary_is_read_only_and_scrubs_secrets_and_personal_paths() {
+    let h = Home::new();
+    let user_home = h.home.join("user-home");
+    let data_home = user_home.join(".nunchiro");
+    fs::create_dir_all(&data_home).unwrap();
+    let write_data = |rel: &str, text: &str| {
+        let p = data_home.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    write_data(
+        "settings.json",
+        &json!({
+            "machines": {
+                "workstation-secret-alias": {
+                    "host": "workstation.local",
+                    "user": "alice",
+                    "port": 2222,
+                    "projects": {"/Users/alice/private-repo": "/srv/repo"}
+                },
+                "malformed-port": {"port": "invalid"},
+                "malformed-unknown": {"unknown_field": true},
+                "invalid alias with spaces": {"projects": {}},
+                "not-an-object": "ignored"
+            }
+        })
+        .to_string(),
+    );
+    let live = json!({
+        "s1": {
+            "token_sha256": "a".repeat(64),
+            "holder": {"socket": "/tmp/h.sock", "protocol": 1, "pid": std::process::id(), "started": 1}
+        }
+    });
+    let mut running = session_row("s1", "PRIVATE-SESSION-TITLE");
+    running["state"] = json!("running");
+    running["project"] = json!("/Users/alice/private-project");
+    running["cwd"] = json!("/Users/alice/private-project");
+    write_data(
+        "sessions.json",
+        &store(vec![running, session_row("s2", "SECOND-TITLE")], live),
+    );
+    let hex64 = "0123456789abcdef".repeat(4);
+    let hex32 = "fedcba9876543210".repeat(2);
+    let lines = [
+        "info startup complete".to_string(),
+        format!("error EPIPE writing to /srv/private-client/repo {ANT}"),
+        "error permission denied reading /users/Alice/repo".to_string(),
+        format!("error failed on \\/Users\\/Alice\\/repo {GITHUB} NUNCHIRO_TOKEN={SESSION_TOKEN}"),
+        format!("error timeout with {hex64} {hex32} SECRET_PROMPT_TEXT \x1b[31mRED\x1b[0m"),
+        format!(
+            "warn connection reset at {} {} /home/user/work",
+            data_home.display(),
+            user_home.display()
+        ),
+    ];
+    write_data("logs/core.log", &(lines.join("\n") + "\n"));
+    write_data("logs/panic.log", "panic SECRET_PANIC_LINE\n");
+    let upper_hex32 = "ABCDEF0123456789ABCDEF0123456789";
+    h.cli(
+        "claude",
+        &format!(
+            "printf 'claude 1.2.3 PRIVATE_PROMPT {upper_hex32} /srv/private-client/bin {hex32} \\033[31mred\\033[0m\\n'"
+        ),
+    );
+    h.cli("codex", "echo 'not-a-version SECRET_TOKEN'");
+
+    let before = h.tree();
+    let out = git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["diagnose", "--summary"])
+        .env_clear()
+        .env("NUNCHIRO_TEST_OPENER", "record")
+        .env("NUNCHIRO_HOME", &data_home)
+        .env("HOME", &user_home)
+        .env("PATH", format!("{}/bin:/usr/bin:/bin", h.home.display()))
+        .env("SENTINEL_ENV", PLAIN[1])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(h.tree(), before, "--summary must write nothing to disk");
+    assert!(!data_home.join("diagnose").exists());
+    assert!(!data_home.join("core.sock").exists());
+
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("Nunchiro diagnostics summary ("), "{text}");
+    assert!(text.contains("Z)"), "UTC timestamp expected: {text}");
+    assert!(text.contains("nunchiro:"), "{text}");
+    // MF-2: strict closed version grammar extracts only SemVer and drops arbitrary words/hex.
+    assert!(text.contains("  claude: 1.2.3\n"), "{text}");
+    assert!(text.contains("  codex: unavailable\n"), "{text}");
+    assert!(
+        text.contains("os: Darwin ") || text.contains("os: Linux "),
+        "{text}"
+    );
+    assert!(text.contains("core_socket: absent"), "{text}");
+    assert!(
+        text.contains("sessions: 2 (running: 1, pending: 4)"),
+        "{text}"
+    );
+    assert!(text.contains("holders: 1 (alive: 1)"), "{text}");
+    // MF-4: realistic multi-field machine config counts as 1 configured machine; malformed/invalid entries ignored.
+    assert!(text.contains("configured_machines: 1"), "{text}");
+    // MF-2: closed-schema log counts only; no free-form log lines or control characters.
+    assert!(text.contains("core_log_lines: 6"), "{text}");
+    assert!(text.contains("core_log_error_lines: 5"), "{text}");
+    assert!(text.contains("panic_log: present"), "{text}");
+    assert!(text.contains("epipe=1"), "{text}");
+    assert!(text.contains("permission_denied=1"), "{text}");
+    assert!(text.contains("connection_reset=1"), "{text}");
+    assert!(text.contains("timeout=1"), "{text}");
+    assert!(text.contains("other=1"), "{text}");
+    assert!(
+        text.bytes()
+            .all(|b| b == b'\n' || (0x20..=0x7e).contains(&b)),
+        "control or non-ASCII-printable bytes leaked into summary:\n{text:?}"
+    );
+    // Zero sensitive data, raw log text, or arbitrary paths leak.
+    for forbidden in [
+        ANT,
+        GITHUB,
+        SESSION_TOKEN,
+        hex64.as_str(),
+        hex32.as_str(),
+        upper_hex32,
+        PLAIN[1],
+        PLAIN[3],
+        PLAIN[4],
+        "PRIVATE-SESSION-TITLE",
+        "SECOND-TITLE",
+        "PRIVATE_PROMPT",
+        "SECRET_TOKEN",
+        "workstation-secret-alias",
+        "SECRET_PROMPT_TEXT",
+        "SECRET_PANIC_LINE",
+        "/srv/private-client",
+        "/Users/alice",
+        "/users/Alice",
+        "\\/Users\\/Alice",
+        "/home/user",
+        "\x1b",
+        &data_home.display().to_string(),
+        &user_home.display().to_string(),
+    ] {
+        assert!(
+            !text.contains(forbidden),
+            "{forbidden:?} leaked into:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn diagnose_summary_ignores_malformed_only_machines() {
+    let h = Home::new();
+    h.write(
+        "settings.json",
+        json!({"machines": {"work": {"port": "invalid"}}}).to_string(),
+    );
+    let out = h.run_args(&["--summary"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("configured_machines: 0"), "{text}");
+}
+
+#[test]
+fn diagnose_summary_rejects_truncated_version_suffix_and_keeps_pure_numeric() {
+    // Truncation-boundary attack: 178 x's + space + "1.2.3+" + 32 uppercase hex gets cut at VERSION_MAX (200),
+    // leaving 15 hex chars in the '+' suffix. Must emit zero hex characters.
+    let h = Home::new();
+    let pad = "x".repeat(178);
+    let hex = "ABCDEF0123456789ABCDEF0123456789";
+    h.cli("claude", &format!("printf '{pad} 1.2.3+{hex}\\n'"));
+    h.cli("codex", "echo 'codex 1.2.3-rc.1+deadbeef'");
+    let out = h.run_args(&["--summary"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("  claude: unavailable\n"), "{text}");
+    assert!(text.contains("  codex: unavailable\n"), "{text}");
+    for leaked in ["ABCDEF", "deadbeef", "rc.1", "1.2.3+"] {
+        assert!(!text.contains(leaked), "{leaked} leaked into:\n{text}");
+    }
+
+    // Real tool formats with pure numeric SemVer keep working cleanly.
+    h.cli("claude", "echo '2.1.76 (Claude Code)'");
+    h.cli("codex", "echo 'codex-cli 0.177.3'");
+    let out = h.run_args(&["--summary"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("  claude: 2.1.76\n"), "{text}");
+    assert!(text.contains("  codex: 0.177.3\n"), "{text}");
+}
+
+#[test]
+fn diagnose_rejects_intermediate_symlink_and_creates_fresh_home() {
+    let h = Home::new();
+    // (a) Intermediate symlink `/safe/link/data`: must be rejected, nothing written to target.
+    let target = h.home.join("real-target");
+    fs::create_dir_all(target.join("data")).unwrap();
+    let safe = h.home.join("safe");
+    fs::create_dir_all(&safe).unwrap();
+    symlink(&target, safe.join("link")).unwrap();
+    let linked_home = safe.join("link/data");
+    let out = git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .arg("diagnose")
+        .env_clear()
+        .env("NUNCHIRO_TEST_OPENER", "record")
+        .env("NUNCHIRO_HOME", &linked_home)
+        .env("HOME", &h.home)
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "intermediate symlink home must be rejected: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!target.join("data/diagnose").exists());
+
+    // (b) Fresh non-existent nested NUNCHIRO_HOME: succeeds and writes 0700 diagnose/<stamp> bundle.
+    let fresh = h.home.join("brand-new-home/.nunchiro");
+    assert!(!fresh.exists());
+    let out = git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .arg("diagnose")
+        .env_clear()
+        .env("NUNCHIRO_TEST_OPENER", "record")
+        .env("NUNCHIRO_HOME", &fresh)
+        .env("HOME", &h.home)
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "fresh home failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bundle = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    assert!(bundle.starts_with(fresh.join("diagnose")), "{bundle:?}");
+    let mode = |p: &Path| fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&fresh.join("diagnose")), 0o700);
+    assert_eq!(mode(&bundle), 0o700);
+}
+
+#[test]
+fn diagnose_summary_opens_no_socket() {
+    use std::os::unix::net::UnixListener;
+    // Short path under /tmp for macOS sun_path length limit (104 bytes).
+    let dir = std::env::temp_dir().join(format!(
+        "nch-dg-sock-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let sock_path = dir.join("core.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+
+    let out = git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["diagnose", "--summary"])
+        .env_clear()
+        .env("NUNCHIRO_TEST_OPENER", "record")
+        .env("NUNCHIRO_HOME", &dir)
+        .env("HOME", &dir)
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    let accepted = listener.accept().is_ok();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !accepted,
+        "diagnose --summary must never connect to core.sock"
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("core_socket: present"), "{text}");
+}
+
+#[test]
+fn diagnose_rejects_unknown_flags() {
+    let h = Home::new();
+    let before = h.tree();
+    for args in [
+        &["--bogus"][..],
+        &["extra"][..],
+        &["--summary", "extra"][..],
+    ] {
+        let out = h.run_args(args);
+        assert!(!out.status.success(), "{args:?} unexpectedly succeeded");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("usage: nunchiro diagnose [--summary]"),
+            "{args:?}: {err}"
+        );
+    }
+    assert_eq!(h.tree(), before);
 }

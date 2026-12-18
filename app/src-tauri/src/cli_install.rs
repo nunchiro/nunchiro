@@ -271,6 +271,516 @@ pub fn cli_install<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<Stat
     )
 }
 
+const DIAG_SUMMARY_TIMEOUT: Duration = Duration::from_secs(5);
+const DIAG_BUNDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const DIAG_STDOUT_CAP: usize = 64 * 1024;
+
+/// Builds a minimally-privileged `nunchiro` CLI invocation with a cleared environment carrying
+/// only `PATH`, `HOME` (when set), and `NUNCHIRO_HOME` (when provided).
+fn diagnose_cli_cmd(data_home: Option<&Path>) -> Command {
+    let path = std::env::var_os("PATH")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "/usr/bin:/bin".into());
+    let mut cmd = Command::new(crate::cli());
+    cmd.env_clear().env("PATH", path);
+    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        cmd.env("HOME", home);
+    }
+    if let Some(home) = data_home {
+        cmd.env("NUNCHIRO_HOME", home);
+    }
+    cmd
+}
+
+fn set_nonblocking(fd: libc::c_int) -> Result<(), String> {
+    // SAFETY: `fd` is an open stdout pipe owned by this function.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 {
+        return Err(format!(
+            "cannot inspect CLI stdout flags: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `fd` is valid; setting O_NONBLOCK has no memory safety hazards.
+    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(format!(
+            "cannot set CLI stdout non-blocking: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn drain_nonblocking<R: Read>(
+    stdout: &mut R,
+    kept: &mut Vec<u8>,
+    cap: usize,
+    deadline: std::time::Instant,
+) -> Result<bool, String> {
+    let mut chunk = [0u8; 4096];
+    loop {
+        if std::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        match stdout.read(&mut chunk) {
+            Ok(0) => return Ok(true),
+            Ok(n) => {
+                let space = cap.saturating_sub(kept.len());
+                if space > 0 {
+                    kept.extend_from_slice(&chunk[..n.min(space)]);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("reading nunchiro diagnose stdout failed: {e}")),
+        }
+    }
+}
+
+fn kill_process_group(child: &mut std::process::Child, pid: u32, reaped: bool) {
+    if let Ok(pgid) = libc::pid_t::try_from(pid)
+        && pgid > 0
+    {
+        // SAFETY: `child` was placed in process group `pid` via `process_group(0)`.
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
+    if !reaped {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Runs `cmd` in its own process group with null stdin/stderr, bounded stdout (`cap` bytes), and
+/// bounded wall-clock timeout using non-blocking `libc::poll` (no background reader thread, so
+/// even a `setsid()` grandchild holding stdout open cannot defeat the timeout deadline).
+pub(crate) fn run_bounded(
+    mut cmd: Command,
+    timeout: Duration,
+    cap: usize,
+) -> Result<String, String> {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    cmd.process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot run nunchiro CLI: {e}"))?;
+    let pid = child.id();
+    let Some(mut stdout) = child.stdout.take() else {
+        kill_process_group(&mut child, pid, false);
+        return Err("nunchiro CLI stdout unavailable".into());
+    };
+    if let Err(e) = set_nonblocking(stdout.as_raw_fd()) {
+        kill_process_group(&mut child, pid, false);
+        return Err(e);
+    }
+
+    let deadline = std::time::Instant::now() + timeout;
+    let mut kept = Vec::new();
+    let mut eof = false;
+    let mut exit_status: Option<std::process::ExitStatus> = None;
+
+    loop {
+        if exit_status.is_none() {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    if !st.success() {
+                        kill_process_group(&mut child, pid, true);
+                        return Err(format!("nunchiro diagnose exited with {st}"));
+                    }
+                    exit_status = Some(st);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    kill_process_group(&mut child, pid, false);
+                    return Err(format!("waiting for nunchiro diagnose failed: {e}"));
+                }
+            }
+        }
+        if eof && exit_status.is_some() {
+            return Ok(String::from_utf8_lossy(&kept).into_owned());
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            kill_process_group(&mut child, pid, exit_status.is_some());
+            return Err("nunchiro diagnose timed out".into());
+        }
+        if !eof {
+            let slice_ms = remaining
+                .min(Duration::from_millis(20))
+                .as_millis()
+                .clamp(1, i32::MAX as u128) as libc::c_int;
+            let mut pfd = libc::pollfd {
+                fd: stdout.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: `pfd` points to one valid `pollfd` struct with an open descriptor.
+            let rc = unsafe { libc::poll(&mut pfd, 1, slice_ms) };
+            if rc > 0 {
+                match drain_nonblocking(&mut stdout, &mut kept, cap, deadline) {
+                    Ok(done) => eof = done,
+                    Err(e) => {
+                        kill_process_group(&mut child, pid, exit_status.is_some());
+                        return Err(e);
+                    }
+                }
+            } else if rc < 0
+                && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+            {
+                kill_process_group(&mut child, pid, exit_status.is_some());
+                return Err(format!(
+                    "polling nunchiro diagnose stdout failed: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+        } else {
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+    }
+}
+
+fn is_path_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '/' | '"' | '\'' | ':' | ',' | ';' | ')' | ']' | '}' | '>' | '\\'
+        )
+}
+
+fn replace_path_prefix(text: &str, prefix: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find(prefix) {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + prefix.len()..];
+        let at_boundary = after.chars().next().is_none_or(is_path_delimiter);
+        if at_boundary {
+            out.push_str(replacement);
+        } else {
+            out.push_str(prefix);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Case-insensitive scrubber for `/users/<seg>`, `/home/<seg>`, `\/users\/<seg>`, and `\/home\/<seg>`.
+fn scrub_home_segment_ci(text: &str, marker_lower: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.to_ascii_lowercase().find(marker_lower) {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + marker_lower.len()..];
+        if let Some(tail) = after.strip_prefix("<redacted>") {
+            out.push_str(replacement);
+            rest = tail;
+            continue;
+        }
+        let seg_len = after.find(is_path_delimiter).unwrap_or(after.len());
+        if seg_len > 0 {
+            out.push_str(replacement);
+            rest = &after[seg_len..];
+        } else {
+            out.push_str(&rest[idx..idx + marker_lower.len()]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Replaces `$NUNCHIRO_HOME`, `$HOME`, and any `/Users/<segment>`, `/home/<segment>` (including
+/// case variants and JSON-escaped `\/Users\/` / `\/home\/`) so personal paths never leak.
+pub(crate) fn scrub_home_paths(
+    text: &str,
+    nunchiro_home: Option<&Path>,
+    user_home: Option<&Path>,
+) -> String {
+    let mut out = text.to_string();
+    let mut prefixes: Vec<(String, &'static str)> = Vec::new();
+    let mut push_path = |p: &Path, replacement: &'static str| {
+        for cand in [Some(p.to_path_buf()), p.canonicalize().ok()]
+            .into_iter()
+            .flatten()
+        {
+            let s = cand.to_string_lossy();
+            let trimmed = s.trim_end_matches('/');
+            if trimmed.len() > 1 && !prefixes.iter().any(|(existing, _)| existing == trimmed) {
+                prefixes.push((trimmed.to_string(), replacement));
+            }
+        }
+    };
+    if let Some(h) = nunchiro_home {
+        push_path(h, "$NUNCHIRO_HOME");
+    }
+    if let Some(h) = user_home {
+        push_path(h, "~");
+    }
+    prefixes.sort_by_key(|b| std::cmp::Reverse(b.0.len()));
+    for (prefix, replacement) in prefixes {
+        out = replace_path_prefix(&out, &prefix, replacement);
+    }
+    for (marker_lower, replacement) in [
+        ("\\/users\\/", "\\/Users\\/<redacted>"),
+        ("\\/home\\/", "\\/home\\/<redacted>"),
+        ("/users/", "/Users/<redacted>"),
+        ("/home/", "/home/<redacted>"),
+    ] {
+        out = scrub_home_segment_ci(&out, marker_lower, replacement);
+    }
+    out
+}
+
+fn normalize_system_prefix(path: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        for (alias, real) in [
+            ("/var", "/private/var"),
+            ("/tmp", "/private/tmp"),
+            ("/etc", "/private/etc"),
+        ] {
+            if let Ok(rest) = path.strip_prefix(alias) {
+                return Path::new(real).join(rest);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+pub(crate) fn check_owned_dir_stat(
+    st_mode: libc::mode_t,
+    st_uid: libc::uid_t,
+    expected_uid: libc::uid_t,
+    label: &str,
+) -> Result<(), String> {
+    if (st_mode & libc::S_IFMT) != libc::S_IFDIR {
+        return Err(format!("{label} must be a regular directory"));
+    }
+    if st_uid != expected_uid {
+        return Err(format!("{label} is not owned by the current user"));
+    }
+    Ok(())
+}
+
+fn fstat_owned_dir(fd: &std::os::fd::OwnedFd, label: &str) -> Result<libc::stat, String> {
+    use std::os::fd::AsRawFd;
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is a valid open descriptor and `st` is valid writable memory.
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(format!(
+            "cannot inspect {label}: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: `geteuid` has no preconditions.
+    check_owned_dir_stat(st.st_mode, st.st_uid, unsafe { libc::geteuid() }, label)?;
+    Ok(st)
+}
+
+fn open_dir_nofollow_walk(dir: &Path) -> Result<std::os::fd::OwnedFd, String> {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    };
+    if !dir.is_absolute()
+        || dir
+            .to_string_lossy()
+            .split('/')
+            .any(|s| s == "." || s == "..")
+    {
+        return Err("diagnostics home must be a normalized absolute path".into());
+    }
+    let normalized = normalize_system_prefix(dir);
+    // SAFETY: static NUL-terminated `"/"`; fd checked >= 0 before wrapping in OwnedFd.
+    let root_raw = unsafe {
+        libc::open(
+            c"/".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if root_raw < 0 {
+        return Err("cannot open root directory".into());
+    }
+    // SAFETY: `root_raw` is a newly opened valid file descriptor.
+    let mut cur = unsafe { OwnedFd::from_raw_fd(root_raw) };
+    for comp in normalized.components() {
+        let std::path::Component::Normal(part) = comp else {
+            continue;
+        };
+        let c_part = std::ffi::CString::new(part.as_bytes())
+            .map_err(|_| "invalid diagnostics home path".to_string())?;
+        // SAFETY: `cur` and `c_part` are valid; O_NOFOLLOW rejects every intermediate or leaf symlink.
+        let next = unsafe {
+            libc::openat(
+                cur.as_raw_fd(),
+                c_part.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next < 0 {
+            return Err("diagnostics home must be a regular directory with no symlinks".into());
+        }
+        // SAFETY: `next` is a newly opened valid file descriptor.
+        cur = unsafe { OwnedFd::from_raw_fd(next) };
+    }
+    Ok(cur)
+}
+
+fn extract_bundle_child<'a>(home: &Path, raw: &'a str) -> Result<&'a str, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains(['\n', '\r', '\0'])
+        || trimmed.split('/').any(|s| s == "." || s == "..")
+    {
+        return Err("invalid diagnostics bundle path".into());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err("invalid diagnostics bundle path".into());
+    }
+    let norm_home = normalize_system_prefix(home);
+    let rel = path
+        .strip_prefix(home.join("diagnose"))
+        .or_else(|_| path.strip_prefix(norm_home.join("diagnose")))
+        .map_err(|_| "diagnostics bundle path is outside $NUNCHIRO_HOME/diagnose".to_string())?;
+    let mut comps = rel.components();
+    let Some(std::path::Component::Normal(child)) = comps.next() else {
+        return Err("invalid diagnostics bundle path".into());
+    };
+    if comps.next().is_some() {
+        return Err(
+            "diagnostics bundle path must be directly under $NUNCHIRO_HOME/diagnose".into(),
+        );
+    }
+    let child = child
+        .to_str()
+        .filter(|s| {
+            !s.is_empty()
+                && !s.starts_with('.')
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .ok_or_else(|| "invalid diagnostics bundle name".to_string())?;
+    Ok(child)
+}
+
+/// Validates via component-by-component POSIX `O_NOFOLLOW` descriptor walks (`open` → `openat` →
+/// `fstat`) that the path printed by `nunchiro diagnose` is an owned non-symlink directory directly
+/// inside an owned non-symlink `$NUNCHIRO_HOME/diagnose/` directory.
+pub(crate) fn validate_bundle_path(home: &Path, raw: &str) -> Result<PathBuf, String> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let child = extract_bundle_child(home, raw)?;
+    let home_fd = open_dir_nofollow_walk(home)?;
+    let _ = fstat_owned_dir(&home_fd, "diagnostics home")?;
+
+    // SAFETY: `home_fd` is valid; O_NOFOLLOW atomically refuses a symlink at `diagnose`.
+    let diag_raw = unsafe {
+        libc::openat(
+            home_fd.as_raw_fd(),
+            c"diagnose".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if diag_raw < 0 {
+        return Err("diagnostics folder must be an existing non-symlink directory".into());
+    }
+    // SAFETY: `diag_raw` is a newly opened valid file descriptor.
+    let diag_fd = unsafe { OwnedFd::from_raw_fd(diag_raw) };
+    let diag_st = fstat_owned_dir(&diag_fd, "diagnostics folder")?;
+
+    let child_c = std::ffi::CString::new(child).map_err(|_| "invalid bundle name".to_string())?;
+    // SAFETY: `diag_fd` and `child_c` are valid; `child` has no slashes or dot components.
+    let child_raw = unsafe {
+        libc::openat(
+            diag_fd.as_raw_fd(),
+            child_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if child_raw < 0 {
+        return Err("diagnostics bundle must be an existing non-symlink directory".into());
+    }
+    // SAFETY: `child_raw` is a newly opened valid file descriptor.
+    let child_fd = unsafe { OwnedFd::from_raw_fd(child_raw) };
+    let child_st = fstat_owned_dir(&child_fd, "diagnostics bundle")?;
+    if (child_st.st_dev, child_st.st_ino) == (diag_st.st_dev, diag_st.st_ino) {
+        return Err("diagnostics bundle must not be the diagnostics root".into());
+    }
+    Ok(home.join("diagnose").join(child))
+}
+
+fn media_word(m: crate::permissions::Media) -> &'static str {
+    use crate::permissions::Media;
+    match m {
+        Media::Granted => "granted",
+        Media::NotGranted => "not_granted",
+        Media::NotAsked => "not_asked",
+        Media::Unknown => "unknown",
+    }
+}
+
+/// Strictly passive macOS permission snapshot: uses only non-prompting authorization queries and
+/// reports `full_disk=unknown` rather than probing user directories.
+pub(crate) fn passive_permissions_line() -> String {
+    let notifications = crate::permission();
+    let media = crate::permissions::media_snapshot();
+    format!(
+        "Permissions (passive): full_disk=unknown, notifications={notifications}, camera={}, microphone={}",
+        media_word(media.camera),
+        media_word(media.microphone),
+    )
+}
+
+fn strip_summary_controls(text: &str) -> String {
+    text.bytes()
+        .filter(|&b| b == b'\n' || (0x20..=0x7e).contains(&b))
+        .map(char::from)
+        .collect()
+}
+
+/// Read-only redacted diagnostics summary for the main window (never starts the core, never prompts TCC).
+#[tauri::command(async)]
+pub fn diagnose_summary<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+) -> Result<String, String> {
+    main_only(&webview)?;
+    let data_home = crate::home().ok();
+    let mut cmd = diagnose_cli_cmd(data_home.as_deref());
+    cmd.args(["diagnose", "--summary"]);
+    let cli_out = run_bounded(cmd, DIAG_SUMMARY_TIMEOUT, DIAG_STDOUT_CAP)?;
+
+    let app_ver = app.package_info().version.to_string();
+    let macos = macos_version().unwrap_or_else(|| "unknown".into());
+    let combined = format!(
+        "App: {app_ver} (macOS {macos})\n{}\n{}",
+        passive_permissions_line(),
+        cli_out.trim_end_matches('\n')
+    );
+    let env_home = user_home().ok();
+    let pw_home = crate::passwd::passwd_home();
+    let scrubbed = scrub_home_paths(&combined, data_home.as_deref(), env_home.as_deref());
+    let scrubbed = scrub_home_paths(&scrubbed, data_home.as_deref(), pw_home.as_deref());
+    Ok(strip_summary_controls(&scrubbed))
+}
+
+/// Writes a local redacted diagnostics bundle under `$NUNCHIRO_HOME/diagnose/` and returns its verified path.
+#[tauri::command(async)]
+pub fn diagnose_bundle<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<String, String> {
+    main_only(&webview)?;
+    let data_home = crate::home()?;
+    let mut cmd = diagnose_cli_cmd(Some(&data_home));
+    cmd.arg("diagnose");
+    let raw = run_bounded(cmd, DIAG_BUNDLE_TIMEOUT, DIAG_STDOUT_CAP)?;
+    let validated = validate_bundle_path(&data_home, &raw)?;
+    Ok(validated.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -153,6 +153,14 @@ fn av_status(_video: bool) -> Option<isize> {
     None
 }
 
+/// Read-only camera and microphone authorization status without triggering any macOS TCC prompt.
+pub(crate) fn media_snapshot() -> MediaStatus {
+    MediaStatus {
+        camera: media(av_status(true)),
+        microphone: media(av_status(false)),
+    }
+}
+
 /// Ticket 351: Settings > In-app browser's read of the camera and microphone status (main window only). Read only:
 /// the prompt is macOS's, shown when a page asks and the site's row lets WebKit ask.
 #[tauri::command]
@@ -160,10 +168,7 @@ pub fn media_status<R: tauri::Runtime>(webview: tauri::Webview<R>) -> Result<Med
     if webview.label() != "main" {
         return Err("media_status is for the main window".into());
     }
-    Ok(MediaStatus {
-        camera: media(av_status(true)),
-        microphone: media(av_status(false)),
-    })
+    Ok(media_snapshot())
 }
 
 #[cfg(test)]

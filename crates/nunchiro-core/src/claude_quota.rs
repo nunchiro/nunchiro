@@ -18,7 +18,7 @@ use crate::{
     themes_online::Client,
 };
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value, json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
@@ -93,22 +93,41 @@ fn zero(bytes: &mut [u8]) {
         unsafe { std::ptr::write_volatile(b, 0) };
     }
 }
-/// The Keychain item, read in place: the token stays a slice of the item's own bytes (a `Secret`), never a copy the
+/// The fields `names` of one JSON object, the Keychain item or its `claudeAiOauth`, each as its raw JSON read in place:
+/// quotes and escapes as written, so the token stays a slice of the item's own bytes (a `Secret`), never a copy the
 /// parser makes and frees unzeroed, also when the item turns out bad. Other fields (the refresh token too) are skipped
-/// unread. A field twice is refused.
-#[derive(Deserialize)]
-struct Item<'a> {
-    #[serde(rename = "claudeAiOauth", borrow)]
-    oauth: Option<Oauth<'a>>,
+/// unread. Anything but an object (an array has no field names), a field twice or an escaped field name is refused.
+struct Fields<const N: usize>([&'static str; N]);
+impl<'de, const N: usize> serde::de::Visitor<'de> for Fields<N> {
+    type Value = [Option<&'de RawValue>; N];
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an object")
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut out = [None; N];
+        while let Some(key) = map.next_key::<&'de str>()? {
+            match self.0.iter().position(|n| *n == key) {
+                Some(i) if out[i].is_some() => {
+                    return Err(serde::de::Error::duplicate_field(self.0[i]));
+                }
+                Some(i) => out[i] = Some(map.next_value()?),
+                None => {
+                    map.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(out)
+    }
 }
-#[derive(Deserialize)]
-struct Oauth<'a> {
-    /// Raw JSON, quotes and escapes as written: an escape is not unescaped into a buffer of the parser's, and the
-    /// character check below refuses it.
-    #[serde(rename = "accessToken", borrow)]
-    access_token: Option<&'a serde_json::value::RawValue>,
-    #[serde(rename = "expiresAt")]
-    expires_at: Option<Value>,
+fn fields<'a, const N: usize>(
+    json: &'a [u8],
+    names: [&'static str; N],
+) -> Option<[Option<&'a RawValue>; N]> {
+    use serde::Deserializer as _;
+    let mut d = serde_json::Deserializer::from_slice(json);
+    let out = d.deserialize_map(Fields(names)).ok()?;
+    d.end().ok()?;
+    Some(out)
 }
 
 /// A window op, sent as `{"id":n,"request":{"op":"claude_usage_read","account":"own"}}`. It is not an `api::Request`
@@ -324,12 +343,12 @@ fn token_of(raw: &[u8], now: i64) -> Result<Secret, String> {
     } else {
         text
     };
-    let item: Item = serde_json::from_slice(json).map_err(|_| UNREADABLE.to_string())?;
-    let oauth = item.oauth.ok_or(NOT_SIGNED_IN)?;
-    let token = oauth
-        .access_token
-        .map(|raw| raw.get())
-        .and_then(|raw| raw.strip_prefix('"')?.strip_suffix('"'))
+    let [oauth] = fields(json, ["claudeAiOauth"]).ok_or(UNREADABLE)?;
+    let oauth = oauth.ok_or(NOT_SIGNED_IN)?;
+    let [token, expires_at] =
+        fields(oauth.get().as_bytes(), ["accessToken", "expiresAt"]).ok_or(UNREADABLE)?;
+    let token = token
+        .and_then(|raw| raw.get().strip_prefix('"')?.strip_suffix('"'))
         .ok_or(NOT_SIGNED_IN)?;
     if token.is_empty()
         || token.len() > 4096
@@ -339,14 +358,10 @@ fn token_of(raw: &[u8], now: i64) -> Result<Secret, String> {
     {
         return Err(UNREADABLE.into());
     }
-    // Milliseconds since the epoch as a JSON integer only: a string, a fraction or no value at all is not a time this
-    // reader can trust, so the token is not sent.
-    match &oauth.expires_at {
-        Some(Value::Number(n)) if n.is_i64() || n.is_u64() => {
-            if n.as_i64().is_some_and(|ms| ms / 1000 <= now) {
-                return Err(EXPIRED.into());
-            }
-        }
+    // Milliseconds since the epoch as a JSON integer only (its raw text, read in place): a string, a fraction or no
+    // value at all is not a time this reader can trust, so the token is not sent.
+    match expires_at.and_then(|raw| raw.get().parse::<i64>().ok()) {
+        Some(ms) if ms / 1000 > now => {}
         _ => return Err(EXPIRED.into()),
     }
     Ok(Secret(token.as_bytes().to_vec()))

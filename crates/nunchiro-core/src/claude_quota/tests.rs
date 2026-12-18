@@ -675,3 +675,42 @@ fn the_login_lookup_grows_its_buffer_on_erange_up_to_a_cap() {
     });
     assert_eq!(sizes, [PW_BUF_MAX]);
 }
+
+/// Fix3 (final review #1): only a JSON object is an item, and only a JSON object is its `claudeAiOauth`: an array (no
+/// field names) is unreadable, never read by position and never "not signed in".
+#[test]
+fn an_item_or_its_oauth_that_is_not_an_object_is_unreadable() {
+    let wrong = [
+        format!(r#"[["{SENTINEL}", {FUTURE_MS}]]"#),
+        format!(r#"[{{"accessToken": "{SENTINEL}", "expiresAt": {FUTURE_MS}}}]"#),
+        format!(r#"{{"claudeAiOauth": ["{SENTINEL}", {FUTURE_MS}]}}"#),
+        "[]".into(),
+        r#"{"claudeAiOauth": []}"#.into(),
+    ]
+    .iter()
+    .filter_map(|item| {
+        let got = token_of(item.as_bytes(), 100).map(|t| t.0.len());
+        (got.as_ref().err().map(String::as_str) != Some(UNREADABLE))
+            .then(|| format!("{item} -> {got:?}"))
+    })
+    .collect::<Vec<_>>();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // A well-formed item without Claude's sign-in is still "not signed in".
+    assert_eq!(
+        token_of(br#"{"other": 1}"#, 100).err().as_deref(),
+        Some(NOT_SIGNED_IN)
+    );
+}
+
+/// Fix3 (final review #2): `expiresAt` is read in place too, so a string there is not copied and freed unzeroed.
+#[test]
+fn a_string_expires_at_frees_no_copy() {
+    use crate::test_alloc::freed_holding;
+    let item = format!(r#"{{"claudeAiOauth":{{"accessToken":"abc","expiresAt":"{SENTINEL}"}}}}"#);
+    let mut err = None;
+    let leaked = freed_holding(SENTINEL.as_bytes(), || {
+        err = token_of(item.as_bytes(), 100).err();
+    });
+    assert!(!leaked, "a copy of expiresAt was freed unzeroed");
+    assert_eq!(err.as_deref(), Some(EXPIRED));
+}

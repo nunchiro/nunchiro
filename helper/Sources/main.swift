@@ -193,7 +193,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         let nonce = UUID().uuidString.lowercased()
         // The marker is on disk before anything is told or waited for: if the core never hears the stop, or this process
         // dies on the way, the marker stops everything. A marker that cannot be written holds up nothing either.
-        let marker = { StopMarker.write(homePath: homePath, reason: "menu_bar", nonce: nonce) }
+        let marker: @Sendable () -> Bool = { StopMarker.write(homePath: homePath, reason: "menu_bar", nonce: nonce) }
         ActGate.shared.closeAndLeave(marker: marker) { placed, deadline in
             let group = DispatchGroup()
             let told = NSLock()

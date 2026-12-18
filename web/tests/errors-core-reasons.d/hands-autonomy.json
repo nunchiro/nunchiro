@@ -6,6 +6,6 @@
  "this card is not a Mac app step": "guard: the window sends this request only from a Mac app step card, so it does not trip",
  "this card is not a Mac app lease": "guard: the window sends this request only from a Mac app lease card, so it does not trip",
  "the helper did not name the running apps": "internal: Nunchiro Hands answers with its own fixed shape; another shape is a broken build",
- "no keychain": "internal: the list is locked in a copy that keeps no key, so no change reaches this write",
- "seal not encoded": "internal: the seal is plain numbers and text, which always encode"
+ "no keychain": "internal: save_seal wraps this cause in the mapped Keychain save refusal before it reaches the window",
+ "seal not encoded": "internal: a seal encoding failure is wrapped in the mapped Keychain save refusal"
 }

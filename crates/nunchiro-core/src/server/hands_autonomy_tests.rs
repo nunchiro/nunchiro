@@ -105,6 +105,7 @@ impl Core {
                 .reserve_op(&id, CALC, "APPLE", crate::queue::now_ms())
                 .unwrap();
             leases.start_op(&hold, crate::queue::now_ms()).unwrap();
+            assert!(hold.sent(&leases));
             leases.settle_op(hold, lease::OpEnd::Ran);
         }
     }
@@ -870,7 +871,7 @@ fn a_schedule_does_not_take_down_the_owners_esc_and_a_restart_does_not_either() 
 fn every_stop_of_everything_says_that_the_owner_stopped_it() {
     for stop in [
         json!({ "op": "hands_kill_switch", "reason": "owner" }),
-        json!({ "op": "hands_lease_revoke", "lease_id": null }),
+        json!({ "op": "hands_lease_revoke" }),
         json!({ "op": "hands_app_revoke", "bundle_id": CALC }),
     ] {
         let (core, _) = seated("smooth");
@@ -1162,7 +1163,7 @@ fn a_request_on_its_way_gets_no_lease_once_the_owner_said_stop() {
             let frame = match stop {
                 "esc" => return core.esc("seat"),
                 "chat" => return core.steer("seat", Steer::OwnerStop),
-                "everything" => json!({ "op": "hands_lease_revoke", "lease_id": null }),
+                "everything" => json!({ "op": "hands_lease_revoke" }),
                 "row" => {
                     let lease = core.leases("seat")[0]["lease_id"].clone();
                     json!({ "op": "hands_lease_revoke", "lease_id": lease })

@@ -126,7 +126,7 @@ fn remember(home: &Path, bundle: &str, label: &str) {
     let of = app(home, bundle);
     change(home, |d, _| {
         d.rules.push(SafeControlRule {
-            id: label.into(),
+            id: crate::store::new_id()?,
             app: AppKey::of(&of),
             control: control(label),
             added_at_ms: 1,
@@ -449,4 +449,26 @@ fn a_control_is_known_by_its_window_and_its_parent_too() {
     assert_eq!(known, of("Colors", "AXGroup"));
     assert_ne!(known, of("Erase Disk", "AXGroup"));
     assert_ne!(known, of("Colors", "AXToolbar"));
+}
+
+#[test]
+fn hands_interrupted_downgrade_never_accepts_old_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home("interrupted");
+    set(&home, NOTES, HandsProfile::TrustedApp);
+    let old = std::fs::read(file(&home)).unwrap();
+    let notes = app(&home, NOTES);
+    // Stop publication at the file write. After a restart only the committed seal and the old file remain.
+    let mode = |m| std::fs::set_permissions(&home, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let result = change(&home, |d, _| {
+        d.setting_mut(&notes).profile = HandsProfile::Careful;
+        Ok(())
+    });
+    mode(0o700);
+    assert!(result.is_err());
+    std::fs::write(file(&home), old).unwrap();
+    restart(&home);
+    assert_eq!(profile(&home, NOTES), HandsProfile::Careful);
+    needs_confirm(&home);
 }

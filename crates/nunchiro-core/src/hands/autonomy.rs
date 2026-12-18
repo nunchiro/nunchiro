@@ -84,6 +84,7 @@ pub(crate) fn offers_text(home: &Path, bundle_id: &str) -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Ruling {
     pub unasked: bool,
+    pub revision: Option<u64>,
     pub can_remember: bool,
 }
 
@@ -94,6 +95,8 @@ pub(super) fn rule(
     (verb, live, facts): (&HandVerb, &LiveElementWitness, &HandsControlFacts<'_>),
     outbox: &impl OutboxBridge,
 ) -> Ruling {
+    // Capture before reading either file so a concurrent change can only cancel the action.
+    let revision = authority::revision(home);
     let Some(app) = record_of(home, bundle_id) else {
         return Ruling::default();
     };
@@ -123,6 +126,7 @@ pub(super) fn rule(
     };
     Ruling {
         unasked: ask.runs_unasked(facts, remembered),
+        revision: Some(revision),
         can_remember: control.is_some() && !ask.outside_web && now.standing == Standing::Sealed,
     }
 }

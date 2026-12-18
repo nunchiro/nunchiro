@@ -1890,3 +1890,17 @@ fn hands_schema_is_current() {
         "docs/api/schema/hands.json is stale; run NUNCHIRO_UPDATE_WIRE_SCHEMA=1 cargo test -p nunchiro-wire --features schema hands_schema_is_current"
     );
 }
+
+#[test]
+fn hands_revoke_rejects_explicit_null_or_blank_selectors() {
+    for key in ["session_id", "bundle_id", "lease_id"] {
+        for value in [Value::Null, json!(" "), json!("")] {
+            let req = json!({"op":"hands_lease_revoke",key:value});
+            assert!(
+                serde_json::from_value::<HandsReq>(req.clone()).is_err(),
+                "{req}"
+            );
+        }
+    }
+    assert!(serde_json::from_value::<HandsReq>(json!({"op":"hands_lease_revoke"})).is_ok());
+}

@@ -762,7 +762,26 @@ fn begin(desk: &Desk, rule: Rule, needs: u32) {
         }
         Rule::RunOver => {
             let leases = lease::for_home(&core.home);
-            let last = desk.last.lock().unwrap().take().unwrap();
+            let last = desk.last.lock().unwrap().take().unwrap_or_else(|| {
+                core.fire("seat");
+                let terms = lease::Terms {
+                    profile: nunchiro_vocab::HandsProfile::Careful,
+                    auto: true,
+                    who: Some("Mira".into()),
+                    app_name: "Notes".into(),
+                    ..Default::default()
+                };
+                let given = leases.grant_auto(
+                    &core.id("seat"),
+                    NOTES,
+                    "APPLE",
+                    &terms,
+                    crate::queue::now_ms(),
+                    || true,
+                );
+                assert!(matches!(given, Ok(lease::Auto::Given(_))), "{given:?}");
+                last_action_in_notes(core)
+            });
             leases.settle_op(last, lease::OpEnd::Ran);
             let over = leases.check_run(&core.id("seat"));
             assert_eq!(over, Err(lease::run_over()), "the run is over");
@@ -773,8 +792,19 @@ fn begin(desk: &Desk, rule: Rule, needs: u32) {
 
 /// Whether the helper received the job although the rule held.
 fn delivered(row: &Row, rule: Rule, asked: Asked) -> Result<bool, String> {
-    let desk = Desk::new(row.kind == Kind::Approved);
-    if rule == Rule::RunOver {
+    // Requests for credentials can only queue in an attended chat. For the run boundary, start
+    // the schedule after the request queues, then exhaust its budget as for every other row.
+    let credentials = matches!(
+        row.job,
+        "fill_look"
+            | "fill_secret"
+            | "vault_unlock"
+            | "sign_in_place"
+            | "secret_sheet"
+            | "code_panel"
+    );
+    let desk = Desk::new(row.kind == Kind::Approved || credentials);
+    if rule == Rule::RunOver && !credentials {
         desk.use_up_notes();
     }
     let given = (row.given)(&desk);

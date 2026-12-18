@@ -7,13 +7,13 @@ import type { CoreClient } from '../api';
 import { interruptTurn } from '../chat/interrupt';
 import { STOP_RETURN_EVENT } from '../chat/stopped';
 import { getDraft, setDraft } from '../composer-drafts';
-import { errorNote, notePlain, type Note } from '../errors';
+import { errorNote, notePlain, rawError, UNSAVED_HANDS_STOP, type Note } from '../errors';
 import { sendHands } from '../hands/send';
 import type { T } from '../i18n';
 import { listSchedules, pauseSchedule, scheduleList, triggerOp } from '../schedule/schedules';
 import type { Session } from '../types';
 
-/** `hands`: why Mac app control did not stop; absent when it did. */
+/** `hands`: why Mac app control could not stop or save the stop; absent when it did. */
 export type Paused = { agents: number; schedules: number; triggers: number; failed: unknown[]; hands?: unknown };
 
 /** No answer for this long counts as not stopped, and the other stops go on. */
@@ -77,7 +77,11 @@ async function run(core: CoreClient, sessions: Session[]): Promise<Paused> {
  *  refusal for the place it shows in: the default is a status note, which copies on a click. */
 export function pausedNote(t: T, r: Paused, say: (t: T, e: unknown) => string = notePlain): Note {
   const words = [
-    r.hands === undefined ? t('hands.pause.done') : t('hands.pause.failed', { error: say(t, r.hands) }),
+    r.hands === undefined
+      ? t('hands.pause.done')
+      : UNSAVED_HANDS_STOP.test(rawError(r.hands))
+        ? t('step.err.handsStopUnsaved')
+        : t('hands.pause.failed', { error: say(t, r.hands) }),
     t('approvals.pause.done', { agents: r.agents, schedules: r.schedules, triggers: r.triggers }),
     r.failed.length > 0 && t('approvals.pause.failed', { error: say(t, r.failed[0]) }),
   ].filter(Boolean).join(' · ');

@@ -799,6 +799,25 @@ fn request_lease(
     })
 }
 
+fn revoke_pair(
+    lease_id: Option<&str>,
+    session_id: Option<String>,
+    bundle_id: Option<String>,
+) -> Result<Option<(String, String)>, String> {
+    // Half a pair names nothing, and must not read as "revoke everything".
+    if session_id.is_some() != bundle_id.is_some()
+        || [session_id.as_deref(), bundle_id.as_deref(), lease_id]
+            .into_iter()
+            .flatten()
+            .any(|id| id.trim().is_empty())
+    {
+        return Err(HandsRefusalCode::AppDenied.format(
+            "lease_not_found: a revoke names a chat and its app together, or neither; nothing was revoked",
+        ));
+    }
+    Ok(session_id.zip(bundle_id))
+}
+
 fn handle_lease_revoke(
     home: &Path,
     caller: &HandsCaller,
@@ -1080,13 +1099,7 @@ fn handle_verb_or_allowlist(
             session_id,
             bundle_id,
         } => {
-            // Half a pair names nothing, and must not read as "revoke everything".
-            if session_id.is_some() != bundle_id.is_some() {
-                return Err(HandsRefusalCode::AppDenied.format(
-                    "lease_not_found: a revoke names a chat and its app together, or neither; nothing was revoked",
-                ));
-            }
-            let pair = session_id.zip(bundle_id);
+            let pair = revoke_pair(lease_id.as_deref(), session_id, bundle_id)?;
             handle_lease_revoke(home, caller, lease_id, pair, outbox)
         }
         HandsReq::LeaseDone { bundle_id } => handle_lease_done(home, caller, &bundle_id, outbox),

@@ -90,13 +90,11 @@ fn a_queued_action_never_runs_after_the_run_is_over() {
     let core = Core::new();
     let bot = core.mate("Mira");
     core.chat("seat", json!({ "teammate": bot }));
-    // A schedule began the run in Calculator almost an hour ago, and its hour there ends in a few seconds. First of all,
-    // because a clock that goes back ends every run.
+    // A schedule began in Calculator half an hour ago. Set this up first because clock rollback ends every run.
     let (id, leases) = (core.id("seat"), lease::for_home(&core.home));
     let hour = nunchiro_safety::hands_budget(HandsProfile::Careful)
         .lease_ms
         .unwrap();
-    let over_at = crate::queue::now_ms() + 5_000;
     let terms = lease::Terms {
         profile: HandsProfile::Careful,
         read_text: false,
@@ -105,7 +103,7 @@ fn a_queued_action_never_runs_after_the_run_is_over() {
         who: Some("Mira".into()),
         app_name: "Calculator".into(),
     };
-    let began = over_at - hour;
+    let began = crate::queue::now_ms() - hour / 2;
     leases.begin_run(&id, Some(began), began);
     leases.set_kill_switch_ready(true);
     let calc = leases.grant_auto(&id, CALC, "APPLE", &terms, began, || true);
@@ -128,10 +126,12 @@ fn a_queued_action_never_runs_after_the_run_is_over() {
             "the press never got that far: {:?}",
             press.join()
         );
-        wait_for("the end of the hour", || crate::queue::now_ms() > over_at);
+        // End only Calculator’s budget once the write is queued. Keep the lease clock running normally.
         let now = crate::queue::now_ms();
+        leases.expire_budget_at(&id, CALC, now);
         crate::sessions::hands::expire_cards(&mut desk.core.reg.lock().unwrap(), now);
         assert_eq!(leases.check_run(&id), Err(lease::run_over()));
+        assert!(leases.has_live_lease(&id, NOTES, "APPLE", now));
         desk.release();
     });
     assert!(
@@ -310,4 +310,184 @@ fn the_digest_counts_an_action_that_a_revoke_found_with_the_helper() {
         1,
         "the helper had the action when its lease ended"
     );
+}
+
+#[test]
+fn hands_case_cannot_hide_settings_or_duplicate_grants() {
+    let core = trusted();
+    let bot = core.mate("Mira");
+    core.change(json!({"kind":"bot", "bundle_id":CALC, "bot":bot, "start":"auto"}));
+    core.change(json!({"kind":"read_text","bundle_id":CALC,"on":true}));
+    core.button("Zorble");
+    let card = core.press("plain", CALC)["card"].clone();
+    core.window(json!({"op":"hands_step_allow","card_id":card,"remember":true}))
+        .unwrap();
+    wait_for("remembered control", || {
+        core.page()["apps"][0]["rules"][0]["id"].is_string()
+    });
+    let path = core.home.join(crate::hands::authority::AUTHORITY_FILE);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace(CALC, &CALC.to_ascii_uppercase())).unwrap();
+    let claim = core.page()["claim"].clone();
+    for key in ["read_text", "profiles", "bots", "rules"] {
+        assert_eq!(claim[key].as_array().unwrap().len(), 1, "{key}: {claim}");
+    }
+    core.change(json!({"kind":"confirm","seen":claim["digest"]}));
+    let app = core.page()["apps"][0].clone();
+    assert_eq!(app["profile"], "trusted_app");
+    assert_eq!(app["read_text"], true);
+    assert_eq!(app["bots"][0]["auto"], true);
+    assert_eq!(app["rules"][0]["name"], "Zorble");
+    let mut disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let grants = disk["body"]["grants"].as_array_mut().unwrap();
+    let mut duplicate = grants[0].clone();
+    duplicate["app"]["bundle_id"] = json!(CALC.to_ascii_uppercase());
+    grants.push(duplicate);
+    std::fs::write(&path, disk.to_string()).unwrap();
+    let claim = core.page()["claim"].clone();
+    core.change(json!({"kind":"confirm","seen":claim["digest"]}));
+    assert_eq!(core.page()["apps"][0]["bots"], json!([]));
+}
+
+#[test]
+fn hands_queued_save_loses_trusted_authority() {
+    let core = trusted();
+    core.button("Save");
+    let desk = Desk::with(core);
+    desk.hold("press");
+    std::thread::scope(|s| {
+        let press = s.spawn(|| desk.core.try_press("plain", CALC));
+        wait_for("queued save", || desk.waits() || press.is_finished());
+        assert!(desk.waits());
+        desk.core
+            .change(json!({"kind":"profile","bundle_id":CALC,"profile":"careful"}));
+        desk.release();
+        assert!(!desk.got("press"));
+        assert!(press.join().unwrap().is_err());
+    });
+}
+
+#[test]
+fn hands_sent_action_survives_clock_rollback() {
+    let desk = Desk::new(false);
+    desk.keep("press");
+    std::thread::scope(|s| {
+        let press = s.spawn(|| desk.core.try_press("seat", CALC));
+        wait_for("sent press", || desk.got("press") || press.is_finished());
+        assert!(desk.got("press"));
+        lease::for_home(&desk.core.home).list(None, 1);
+        desk.release();
+        let _ = press.join().unwrap();
+    });
+    desk.core.turn_over();
+    assert_eq!(told_actions(&desk.core), 1);
+}
+
+#[test]
+fn hands_scheduled_credentials_end_without_a_card() {
+    for fill in [false, true] {
+        let desk = Desk::new(false);
+        let core = &desk.core;
+        let seen = core.snapshot("seat", CALC).unwrap();
+        let ask = if fill {
+            json!({"op":"hands_fill_request","bundle_id":CALC,"snapshot_id":seen["data"]["snapshot_id"],"index":3,"kind":"password"})
+        } else {
+            json!({"op":"hands_handoff_request","bundle_id":CALC,"reason":"sign_in"})
+        };
+        let result = core.ask("seat", ask);
+        assert!(core.cards().is_empty(), "{result:?}");
+        assert!(core.leases("seat").is_empty());
+        assert_eq!(core.ends(), [HandsEnd::NeedsYou]);
+        assert!(
+            lease::for_home(&core.home)
+                .check_run(&core.id("seat"))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn hands_yes_reopens_exhausted_schedule_without_refunding_it() {
+    let (core, _) = seated("smooth");
+    core.fire("seat");
+    started(core.use_app("seat", CALC));
+    core.spend_to("seat", 0);
+    let leases = lease::for_home(&core.home);
+    let id = core.id("seat");
+    assert!(leases.check_run(&id).is_err());
+    leases.owner_yes(&id);
+    assert_eq!(leases.check_run(&id), Ok(()));
+    assert_eq!(leases.run_unattended(&id), Some(false));
+    asks(core.use_app("seat", CALC));
+}
+
+#[test]
+fn hands_invalid_revoke_never_ends_another_chat() {
+    let core = Core::new();
+    lend(&core, "a", CALC);
+    for invalid in [
+        json!({"session_id":null}),
+        json!({"session_id":" ","bundle_id":CALC}),
+        json!({"bundle_id":null}),
+    ] {
+        let mut ask = invalid;
+        ask["op"] = json!("hands_lease_revoke");
+        let frame = json!({"id":1,"request":ask}).to_string();
+        let result =
+            crate::http::wire_domains::try_handle_window_frame(&frame, &core.reg, &core.home);
+        assert_eq!(core.leases("a").len(), 1);
+        assert!(result.is_none_or(|r| r["response"].get("Err").is_some()));
+    }
+}
+
+#[test]
+fn hands_flush_before_reply_charges_only_the_original_run() {
+    let (core, _) = seated("smooth");
+    started(core.use_app("seat", CALC));
+    let id = core.id("seat");
+    let leases = lease::for_home(&core.home);
+    let now = crate::queue::now_ms();
+    let hold = leases.reserve_op(&id, CALC, "APPLE", now).unwrap();
+    leases.start_op(&hold, now).unwrap();
+    assert!(hold.sent(&leases));
+    assert!(!hold.sent(&leases), "one dispatch per hold");
+    core.fire("seat");
+    assert_eq!(told_actions(&core), 1);
+    started(core.use_app("seat", CALC));
+    leases.settle_op(hold, lease::OpEnd::Ran);
+    core.turn_over();
+    let ops: Vec<_> = core
+        .digest()
+        .into_iter()
+        .map(|row| match row.effect {
+            Effect::HandsRun { ops, .. } => ops,
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(ops, [1, 0]);
+}
+
+#[test]
+fn hands_queued_button_cannot_use_a_forgotten_rule() {
+    let core = trusted();
+    core.button("Zorble");
+    let card = core.press("plain", CALC)["card"].clone();
+    core.window(json!({ "op": "hands_step_allow", "card_id": card, "remember": true }))
+        .unwrap();
+    wait_for("remembered control", || core.rules()[0]["id"].is_string());
+    let rule = core.rules()[0]["id"].clone();
+    let desk = Desk::with(core);
+    desk.hold("press");
+    std::thread::scope(|s| {
+        let press = s.spawn(|| desk.core.try_press("plain", CALC));
+        wait_for("queued remembered button", || {
+            desk.waits() || press.is_finished()
+        });
+        assert!(desk.waits());
+        desk.core
+            .change(json!({ "kind": "forget", "rule_id": rule }));
+        desk.release();
+        assert!(!desk.got("press"));
+        assert!(press.join().unwrap().is_err());
+    });
 }

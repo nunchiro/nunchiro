@@ -29,6 +29,8 @@ export const startSessionOp = (session: Record<string, unknown>, anyway = false,
 
 // [pattern, what happened, what to do]. The web gets only the core's message string (no code), so patterns are the
 // core's own wording. Order matters: the first match wins. A named group (`(?<name>...)`) fills that placeholder.
+export const UNSAVED_HANDS_STOP = /^(?:hands_app_denied: )?hands_stopped: not saved: /;
+
 export const KNOWN: [RegExp, Key, Key?][] = [
   // git_write.rs: the Diff panel's Push. First, as git's own lines under the sentence may hold "fatal: " (the git row).
   [/^nothing was sent: the branch changed after this was shown \(new head (?<head>\S+)\)/, 'gitActions.err.changed'],
@@ -303,6 +305,12 @@ export const KNOWN: [RegExp, Key, Key?][] = [
     'settings.scope.errLocalOnly',
   ],
   [/^role note must be at most \d+ characters$/, 'machines.roleNoteTooLong'],
+  // hands/authority.rs: every refusal the Mac apps page can receive while saving.
+  [/^(?:hands_effect_blocked: )?(?:confirm the Mac app settings first: |the Mac app settings changed since they were shown)/, 'step.err.handsConfirm'],
+  [/^(?:hands_effect_blocked: )?this build cannot keep Mac app settings safely/, 'step.err.handsUnavailable'],
+  [/^(?:hands_effect_blocked: )?there are too many Mac app settings/, 'step.err.handsLimit'],
+  [/^(?:hands_effect_blocked: )?the Mac app settings were not saved: the Keychain /, 'step.err.handsKeychain'],
+  [/^(?:hands_effect_blocked: )?the Mac app settings were not saved: /, 'step.err.handsSave'],
   // hands/policy.rs: a change on the Mac apps list that the core did not take.
   [/^(?:hands_effect_blocked: )?this (?:app is no longer on the list|bot is no longer in the team)$/, 'step.err.handsGone'],
   [/^(?:hands_effect_blocked: )?this bot may not use Mac apps$/, 'step.err.handsBotMayNot'],
@@ -314,9 +322,9 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^step_stale: /, 'step.err.stale'],
   [/^hands_app_not_allowed: /, 'step.err.handsAppNotAllowed'],
   // hands/latch.rs: a Yes, or anything else for the helper, while the owner's stop holds.
+  [UNSAVED_HANDS_STOP, 'step.err.handsStopUnsaved'],
   [/^(?:hands_app_denied: )?hands_stopped: /, 'step.err.handsStopped'],
   [/^hands_app_denied: lease_not_found: /, 'step.err.handsLeaseGone'],
-  [/^(?:hands_effect_blocked: )?the stop holds now, but it was not saved /, 'step.err.handsStopUnsaved'],
   [/^hands_app_denied: /, 'step.err.handsAppDenied'],
   // sessions/hands.rs, server/hands.rs: a Yes of this Mac's window that could not run its action.
   [/^app_busy_by_other_chat: (?<chat>.+) uses (?<app>.+) now\. This card stays/, 'step.err.handsBusy'],

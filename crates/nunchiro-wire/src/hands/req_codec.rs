@@ -493,9 +493,9 @@ fn decode_lease_req<E: de::Error>(
             Ok(HandsReq::LeaseRequest { bundle_id, note })
         }
         "hands_lease_revoke" => {
-            let lease_id = take_opt_string(fields, "lease_id")?;
-            let session_id = take_opt_string(fields, "session_id")?;
-            let bundle_id = take_opt_string(fields, "bundle_id")?;
+            let lease_id = super::codec::revoke_selector(fields, "lease_id")?;
+            let session_id = super::codec::revoke_selector(fields, "session_id")?;
+            let bundle_id = super::codec::revoke_selector(fields, "bundle_id")?;
             reject_extra(fields, &["op", "lease_id", "session_id", "bundle_id"])?;
             Ok(HandsReq::LeaseRevoke {
                 lease_id,

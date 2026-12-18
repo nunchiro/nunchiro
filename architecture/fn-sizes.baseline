@@ -13,7 +13,7 @@
 278 crates/nunchiro/src/mcp.rs::tools
 241 crates/nunchiro-core/src/http/answer.rs::answer
 212 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
-257 crates/nunchiro-core/src/team.rs::open_seat
+256 crates/nunchiro-core/src/team.rs::open_seat
 248 crates/nunchiro-core/src/server/listen.rs::serve_locked
 248 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 230 crates/nunchiro-core/src/queue/mod.rs::Queue::apply

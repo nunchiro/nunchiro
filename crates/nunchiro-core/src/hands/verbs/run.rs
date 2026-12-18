@@ -581,9 +581,12 @@ impl Act<'_> {
     fn run_unasked(
         &self,
         witness: Option<&step::LiveElementWitness>,
+        revision: Option<u64>,
         outbox: &impl OutboxBridge,
     ) -> Result<HandsReply, String> {
-        let (_, res) = self.run(self.reserve()?, witness, false);
+        let mut hold = self.reserve()?;
+        hold.revision = revision;
+        let (_, res) = self.run(hold, witness, false);
         autonomy::end_if_over(self.home, self.session_id, outbox);
         Ok(self.reply(res?))
     }
@@ -742,7 +745,7 @@ fn dispatch_agent_mutating_verb(
         return Ok(held_reply(act.verb, held));
     }
     if matches!(act.kind, HandsVerbKind::Scroll) {
-        return act.run_unasked(None, outbox);
+        return act.run_unasked(None, None, outbox);
     }
     if signin::hides(act.home, &act.bundle, &under, act.deadline.left()) {
         return Ok(held_reply(act.verb, steer::SIGNED_IN));
@@ -779,7 +782,9 @@ fn dispatch_agent_mutating_verb(
             act.ask_step(&witness, state, ruling.can_remember, outbox)
         }
         StepDecision::Refuse(detail) => Ok(act.reply(ref_stale(&detail))),
-        StepDecision::Press(_) | StepDecision::Step(_) => act.run_unasked(Some(&witness), outbox),
+        StepDecision::Press(_) | StepDecision::Step(_) => {
+            act.run_unasked(Some(&witness), ruling.revision, outbox)
+        }
     }
 }
 

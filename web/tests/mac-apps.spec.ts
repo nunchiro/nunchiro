@@ -276,3 +276,13 @@ test('digest_hands_run: a run in Mac apps is one line with no Undo', async ({ ap
   await expect(line.locator('svg[data-icon="apps"]')).toHaveCount(1);
   await expect(line.getByRole('button')).toHaveCount(0);
 });
+
+test('pause_everything_unsaved: a failed disk write still stops Hands in memory', async ({ app, core }) => {
+  const refusal = 'hands_app_denied: hands_stopped: not saved: the stop holds only until this core ends (disk full)';
+  await open(app, core, macApps(), { reply: (r) => (r.op === 'hands_kill_switch' ? { Err: refusal } : undefined) });
+  await app.locator('.settings [data-setting="pauseEverything"]').press('Enter');
+  const result = app.locator('.settings [data-pause-result]');
+  await expect(result).toHaveAttribute('role', 'alert');
+  await expect(result).toContainText('Nunchiro Hands stopped on this Mac, but the stop could not be saved to disk.');
+  await expect(result).not.toContainText('NOT stopped');
+});

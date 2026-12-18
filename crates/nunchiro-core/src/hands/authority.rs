@@ -28,7 +28,7 @@ const ENTRIES_MAX: usize = 500;
 
 /// The allowlist record an entry was made for. An app that was removed and allowed again, or that another team signs
 /// now, is another record, so nothing old comes back with it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppKey {
     pub bundle_id: String,
@@ -36,10 +36,18 @@ pub struct AppKey {
     pub allowed_at_ms: u64,
 }
 
+impl PartialEq for AppKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.bundle_id.eq_ignore_ascii_case(&other.bundle_id)
+            && self.team_id == other.team_id
+            && self.allowed_at_ms == other.allowed_at_ms
+    }
+}
+
 impl AppKey {
     pub fn of(app: &AllowedAppRecord) -> Self {
         Self {
-            bundle_id: app.bundle_id.clone(),
+            bundle_id: app.bundle_id.to_ascii_lowercase(),
             team_id: app.team_id.clone(),
             allowed_at_ms: app.added_at_ms,
         }
@@ -185,6 +193,38 @@ impl Decisions {
             self.apps.len() - 1
         });
         &mut self.apps[at]
+    }
+
+    /// Authenticate the original spelling first. A claim with ambiguous settings offers no grants.
+    fn canonical(mut self) -> Option<Self> {
+        if self.len() > ENTRIES_MAX {
+            return None;
+        }
+        for key in self
+            .apps
+            .iter_mut()
+            .map(|s| &mut s.app)
+            .chain(self.grants.iter_mut().map(|g| &mut g.app))
+            .chain(self.rules.iter_mut().map(|r| &mut r.app))
+        {
+            key.bundle_id.make_ascii_lowercase();
+        }
+        let apps = self
+            .apps
+            .iter()
+            .enumerate()
+            .any(|(i, a)| self.apps[..i].iter().any(|b| b.app == a.app));
+        let grants = self.grants.iter().enumerate().any(|(i, a)| {
+            self.grants[..i]
+                .iter()
+                .any(|b| b.app == a.app && b.bot == a.bot)
+        });
+        let rules = self.rules.iter().enumerate().any(|(i, a)| {
+            self.rules[..i]
+                .iter()
+                .any(|b| b.id == a.id || (b.app == a.app && b.control == a.control))
+        });
+        (!apps && !grants && !rules).then_some(self)
     }
 
     /// Drops what belongs to no app on the owner's list now.
@@ -379,13 +419,14 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-/// The body, when the file is what this core last wrote, or a newer one it wrote whose revision did not reach the
-/// Keychain (the file goes first).
+/// Only the exact revision committed to the Keychain can verify.
 fn verified(home: &Path, seal: &Seal, bytes: &[u8]) -> Option<Decisions> {
     let disk: Disk = serde_json::from_slice(bytes).ok()?;
     let mac = mac_of(home, seal, &disk.body).ok()?;
-    let current = disk.body.version == VERSION && disk.body.revision >= seal.revision;
-    (current && same(&mac, &disk.mac)).then_some(disk.body)
+    let current = disk.body.version == VERSION && disk.body.revision == seal.revision;
+    (current && same(&mac, &disk.mac))
+        .then_some(disk.body)?
+        .canonical()
 }
 
 fn judge(home: &Path, held: &Held) -> Authority {
@@ -394,7 +435,7 @@ fn judge(home: &Path, held: &Held) -> Authority {
         let bytes = file.as_deref().unwrap_or_default();
         let disk = serde_json::from_slice::<Disk>(bytes).ok();
         Authority::none(Standing::Confirm(Claim {
-            decisions: disk.map(|d| d.body).unwrap_or_default(),
+            decisions: disk.and_then(|d| d.body.canonical()).unwrap_or_default(),
             digest: hex(&sha2::Sha256::digest(bytes)),
         }))
     };
@@ -423,6 +464,14 @@ pub fn read(home: &Path) -> Authority {
     with_held(home, |held| judge(home, held))
 }
 
+/// Keep the settings writer out until the broker has committed the dispatch. The lease lock is
+/// acquired inside this guard, never the other way around. Also verify the file for out-of-band edits.
+pub(super) fn with_sealed<T>(home: &Path, send: impl FnOnce() -> T) -> Option<T> {
+    with_held(home, |held| {
+        (judge(home, held).standing == Standing::Sealed).then(send)
+    })
+}
+
 /// Reads the key while this core is still the program on disk.
 pub fn warm(home: &Path) {
     read(home);
@@ -437,7 +486,7 @@ const CONFIRM_FIRST: &str =
 const NOT_KEPT: &str =
     "this build cannot keep Mac app settings safely, so every app stays at Careful";
 
-/// File first, then the seal: a crash between the two leaves a newer file that still verifies.
+/// Commit the seal first. Even if file publication fails, the previous grants can never verify again.
 fn write(
     home: &Path,
     held: &mut Held,
@@ -451,7 +500,7 @@ fn write(
         ));
     }
     let path = home.join(AUTHORITY_FILE);
-    let before = read_file(home);
+    let body = body.canonical().ok_or_else(|| blocked(CONFIRM_FIRST))?;
     let seal = Seal {
         revision: body.revision,
         ..seal
@@ -461,20 +510,15 @@ fn write(
         body,
     };
     let bytes = serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?;
-    crate::store::write_capped(&path, &bytes, crate::store::READ_MAX)
-        .map_err(|e| blocked(&format!("the Mac app settings were not saved: {e}")))?;
     if let Err(e) = save_seal(home, &seal, anew) {
-        // What the owner is told did not happen must not happen.
-        let _ = match before {
-            Some(bytes) => crate::store::write_capped(&path, &bytes, crate::store::READ_MAX),
-            None => std::fs::remove_file(&path).map_err(|e| e.to_string()),
-        };
         return Err(blocked(&format!(
             "the Mac app settings were not saved: the Keychain did not take them ({e}). Unlock it, or restart Nunchiro after an update, and try again"
         )));
     }
     *held = Held::Seal(seal);
     revised(home);
+    crate::store::write_capped(&path, &bytes, crate::store::READ_MAX)
+        .map_err(|e| blocked(&format!("the Mac app settings were not saved: {e}")))?;
     Ok(())
 }
 

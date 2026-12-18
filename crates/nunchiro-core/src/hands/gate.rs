@@ -32,7 +32,11 @@ pub enum Authority {
     AnyLease { session_id: String },
     /// A chat's action, under the op that was set aside for it. `needs_lease`: nobody said Yes to exactly this, so
     /// the lease behind it must be live too. After the owner's Yes the held op alone counts (ADR 0007, decision 3).
-    Op { hold: u64, needs_lease: bool },
+    Op {
+        hold: u64,
+        needs_lease: bool,
+        revision: Option<u64>,
+    },
     /// A chat that asks for an app it has no lease for yet: who made the app, and the hotkey ahead of the card. A stop
     /// of that chat or that app starts no helper for it.
     Asks {
@@ -144,7 +148,9 @@ pub(crate) fn refusal(home: &Path, under: &Authority) -> Option<String> {
                 false => None,
             }
         }
-        Authority::Op { hold, needs_lease } => leases
+        Authority::Op {
+            hold, needs_lease, ..
+        } => leases
             .op_stands(*hold, *needs_lease, now_ms)
             .err()
             .map(|e| e.told()),
@@ -162,11 +168,30 @@ pub(crate) fn refusal(home: &Path, under: &Authority) -> Option<String> {
 /// The helper takes a job that writes. An action under a held op is marked as sent there, in the same step that looks
 /// whether the op is still held: what the Digest counts as "may have reached the app" is exactly what left here.
 pub(super) fn sent(home: &Path, under: &Authority) -> Result<(), String> {
-    match under {
-        Authority::Op { hold, .. } if !lease::for_home(home).sent(*hold) => {
-            Err(lease::StartRefused::Revoked.told())
-        }
-        _ => Ok(()),
+    let Authority::Op {
+        hold,
+        needs_lease,
+        revision,
+    } = under
+    else {
+        return Ok(());
+    };
+    let send = || {
+        lease::for_home(home).send_op(*hold, *needs_lease, || {
+            if let latch::Standing::Shut(why) = latch::standing(home) {
+                return Err(why);
+            }
+            if revision.is_some_and(|expected| super::authority::revision(home) != expected) {
+                return Err(lease::StartRefused::Revoked.told());
+            }
+            Ok(())
+        })
+    };
+    if revision.is_some() {
+        super::authority::with_sealed(home, send)
+            .ok_or_else(|| lease::StartRefused::Revoked.told())?
+    } else {
+        send()
     }
 }
 

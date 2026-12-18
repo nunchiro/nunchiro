@@ -27,7 +27,7 @@ struct Spent {
 #[derive(Debug, Clone)]
 struct Run {
     unattended: bool,
-    began_ms: u64,
+    scheduled_since: Option<u64>,
     /// Set when the run may not use Hands any more.
     over: bool,
     spent: Vec<Spent>,
@@ -56,6 +56,7 @@ pub(super) struct Seat {
     run: Option<Run>,
     /// Outlives a run: a lease the owner gave by card can go on over several turns.
     log: Option<RunLog>,
+    log_id: u64,
     stale: Vec<u64>,
     handoffs: Vec<u64>,
     tripped: bool,
@@ -81,6 +82,9 @@ pub(crate) fn run_over() -> String {
 impl Seat {
     fn note(&mut self, who: Option<String>, app: &str, end: HandsEnd, now_ms: u64) {
         let Some(who) = who else { return };
+        if self.log.is_none() {
+            self.log_id += 1;
+        }
         let log = self.log.get_or_insert_with(|| RunLog {
             who,
             apps: Vec::new(),
@@ -193,6 +197,12 @@ impl LeaseState {
         over
     }
 
+    /// A queued action cannot be charged to the next run after its original receipt was taken.
+    pub(super) fn log_id(&self, session_id: &str) -> Option<u64> {
+        let seat = self.seats.get(session_id)?;
+        seat.log.as_ref().map(|_| seat.log_id)
+    }
+
     pub(super) fn note_ran(&mut self, session_id: &str, now_ms: u64) {
         if let Some(log) = &mut self.seat(session_id).log {
             log.ops = log.ops.saturating_add(1);
@@ -233,7 +243,9 @@ impl LeaseManager {
         now_ms: u64,
     ) -> Option<RunLog> {
         let mut s = self.locked();
-        let same_fire = |run: &Run| run.unattended && fire_ms.is_some_and(|at| run.began_ms >= at);
+        let same_fire = |run: &Run| {
+            fire_ms.is_some_and(|at| run.scheduled_since.is_some_and(|previous| previous >= at))
+        };
         if s.seat(session_id).run.as_ref().is_some_and(same_fire) {
             return None;
         }
@@ -242,7 +254,7 @@ impl LeaseManager {
         let seat = s.seat(session_id);
         seat.run = Some(Run {
             unattended: fire_ms.is_some(),
-            began_ms: now_ms,
+            scheduled_since: fire_ms.map(|_| now_ms),
             over: false,
             spent: Vec::new(),
         });
@@ -275,7 +287,7 @@ impl LeaseManager {
             // After a restart in the middle of a run none is known. It is over all the same, until the next one begins.
             let run = seat.run.get_or_insert(Run {
                 unattended: true,
-                began_ms: 0,
+                scheduled_since: None,
                 over: true,
                 spent: Vec::new(),
             });
@@ -464,6 +476,7 @@ impl LeaseManager {
         let seat = s.seat(session_id);
         if let Some(run) = &mut seat.run {
             run.over = false;
+            run.unattended = false;
         }
         seat.tripped = false;
         seat.stale.clear();
@@ -541,6 +554,13 @@ impl LeaseManager {
 
     pub(crate) fn forget_seat(&self, session_id: &str) {
         self.locked().seats.remove(session_id);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire_budget_at(&self, session_id: &str, bundle: &str, now_ms: u64) {
+        let mut s = self.locked();
+        let run = s.seat(session_id).run.as_mut().unwrap();
+        run.spent_in(bundle).unwrap().until_ms = now_ms;
     }
 }
 

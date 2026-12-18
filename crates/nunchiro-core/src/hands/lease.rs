@@ -115,6 +115,8 @@ struct LeaseRecord {
 /// One op set aside for one verb. Not `Clone`: it is spent or given back once, by `LeaseManager::settle_op`.
 #[derive(Debug)]
 pub struct OpHold {
+    /// Set only for an action that would ask without the sealed settings.
+    pub(super) revision: Option<u64>,
     id: u64,
 }
 
@@ -125,13 +127,14 @@ impl OpHold {
         Authority::Op {
             hold: self.id,
             needs_lease: !owner_yes,
+            revision: self.revision,
         }
     }
 
     /// The helper took this action, as the broker notes it at the hand-over.
     #[cfg(test)]
     pub(crate) fn sent(&self, leases: &LeaseManager) -> bool {
-        leases.sent(self.id)
+        leases.send_op(self.id, true, || Ok(())).is_ok()
     }
 }
 
@@ -217,6 +220,7 @@ struct HoldRecord {
     running: bool,
     /// The helper took its action: from then on it may have reached the app, whatever is heard of it later.
     sent: bool,
+    log_id: Option<u64>,
 }
 
 pub(super) fn busy() -> String {
@@ -728,9 +732,10 @@ impl LeaseManager {
             until_ms: now_ms.saturating_add(HOLD_MS),
             running: false,
             sent: false,
+            log_id: s.log_id(session_id),
         };
         s.holds.push(hold);
-        Ok(OpHold { id })
+        Ok(OpHold { id, revision: None })
     }
 
     /// The last check before a held op reaches the helper: the hold was not revoked and no other chat has the app.
@@ -759,12 +764,26 @@ impl LeaseManager {
         Ok(())
     }
 
-    /// The helper takes the action of this held op. `false`: the op ended meanwhile, so nothing goes out. Asked by the
-    /// broker at the hand-over and nowhere else, so "may have reached the app" means exactly "the helper got it".
-    pub(super) fn sent(&self, hold: u64) -> bool {
+    /// Commit a dispatch once, while the same lock excludes expiry, disarm, replacement and log flush.
+    /// A later reply can refund budget, but cannot change what the helper received.
+    pub(super) fn send_op(
+        &self,
+        hold: u64,
+        needs_lease: bool,
+        check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let held = s.holds.iter_mut().find(|h| h.id == hold);
-        held.map(|h| h.sent = true).is_some()
+        check()?;
+        let now_ms = crate::queue::now_ms();
+        let idx = Self::validate_op(&mut s, hold, needs_lease, now_ms).map_err(|e| e.told())?;
+        let h = &s.holds[idx];
+        let session = h.session_id.clone();
+        if h.sent || h.log_id != s.log_id(&session) {
+            return Err(StartRefused::Revoked.told());
+        }
+        s.holds[idx].sent = true;
+        s.note_ran(&session, now_ms);
+        Ok(())
     }
 
     /// Whether the lease a job was made under is still there: not revoked, not run out, not replaced by a newer one.
@@ -785,13 +804,23 @@ impl LeaseManager {
         now_ms: u64,
     ) -> Result<(), StartRefused> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Self::validate_op(&mut s, hold, needs_lease, now_ms).map(drop)
+    }
+
+    fn validate_op(
+        s: &mut LeaseState,
+        hold: u64,
+        needs_lease: bool,
+        now_ms: u64,
+    ) -> Result<usize, StartRefused> {
         if !s.kill_switch_ready {
             return Err(StartRefused::NotReady);
         }
-        purge_stale(&mut s, Instant::now(), now_ms);
-        let Some(held) = s.holds.iter().find(|h| h.id == hold && h.running) else {
+        purge_stale(s, Instant::now(), now_ms);
+        let Some(idx) = s.holds.iter().position(|h| h.id == hold && h.running) else {
             return Err(StartRefused::Revoked);
         };
+        let held = &s.holds[idx];
         let (session, lease_id) = (held.session_id.clone(), held.lease_id.clone());
         if needs_lease && !s.leases.iter().any(|l| l.lease_id == lease_id) {
             return Err(StartRefused::Over);
@@ -799,7 +828,7 @@ impl LeaseManager {
         if s.run_is_over(&session, now_ms) {
             return Err(StartRefused::RunOver);
         }
-        Ok(())
+        Ok(idx)
     }
 
     /// Ends a hold. Only an op that never reached the app goes back to the lease. Returns `true` when that ended the
@@ -810,9 +839,6 @@ impl LeaseManager {
             return true; // revoked meanwhile: whoever revoked it also cleaned up after the lease
         };
         let hold = s.holds.remove(idx);
-        if end != OpEnd::NotStarted {
-            s.note_ran(&hold.session_id, crate::queue::now_ms());
-        }
         let lease_id = hold.lease_id;
         let Some(idx) = s.leases.iter().position(|l| l.lease_id == lease_id) else {
             return true;
@@ -952,21 +978,15 @@ impl LeaseManager {
 
 impl LeaseState {
     /// Ends the leases and held ops `hit` picks (`(lease_id, session_id, bundle_id)`) and returns the pairs that lost
-    /// something. An op whose action the helper took may have run: it is counted before its hold goes, so `settle_op`
-    /// finds nothing to count when it comes back. One that only waited for the helper is not: the broker gives it to
-    /// nobody once its hold is gone. The lease whose last op runs is spent either way.
+    /// something. Sent actions already belong to the log. The last op spends the lease even on revocation.
     fn drop_where(&mut self, hit: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, String)> {
-        let now_ms = crate::queue::now_ms();
-        let running: Vec<(String, String, bool)> = self
+        let running: Vec<_> = self
             .holds
             .iter()
             .filter(|h| h.running && hit(&h.lease_id, &h.session_id, &h.bundle_id))
-            .map(|h| (h.session_id.clone(), h.lease_id.clone(), h.sent))
+            .map(|h| (h.session_id.clone(), h.lease_id.clone()))
             .collect();
-        for (session_id, lease_id, sent) in running {
-            if sent {
-                self.note_ran(&session_id, now_ms);
-            }
+        for (session_id, lease_id) in running {
             if self
                 .leases
                 .iter()

@@ -177,3 +177,22 @@ test('errors_plain_known_all_languages: each KNOWN line has its own words and it
     expect(busy.todo, lang).not.toBe('');
   }
 });
+
+test('Mac app settings refusals give the owner a specific next step', async () => {
+  const { explainError } = await import('../src/errors');
+  const { CoreRefusal } = await import('../src/api');
+  const stepCards = await import('../src/i18n/areas/step-cards');
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { stepCards });
+  const t = makeT('en', 'en', tables as never);
+  for (const [reason, key] of [
+    ['confirm the Mac app settings first: Nunchiro could not check that they are yours', 'step.err.handsConfirm'],
+    ['the Mac app settings changed since they were shown; read them again', 'step.err.handsConfirm'],
+    ['this build cannot keep Mac app settings safely, so every app stays at Careful', 'step.err.handsUnavailable'],
+    ['there are too many Mac app settings; remove some first', 'step.err.handsLimit'],
+    ['the Mac app settings were not saved: the Keychain did not take them (locked)', 'step.err.handsKeychain'],
+    ['the Mac app settings were not saved: disk full', 'step.err.handsSave'],
+  ] as const) {
+    const refusal = new CoreRefusal(`hands_effect_blocked: ${reason}`);
+    expect(explainError(t, refusal)).toMatchObject({ known: true, what: t(key) });
+  }
+});

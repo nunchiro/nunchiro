@@ -387,7 +387,13 @@ impl Broker {
     /// The one check of a job against the owner's stops, what it was made under, the sign-in lock of its app, the
     /// steering of its chat and the helper's protocol. Asked when the job comes in, when a helper takes it, and for a
     /// read again when its answer is back; nothing else lets a job through.
-    fn verdict(&self, s: &State, queued: &QueuedJob, helper_protocol: u32) -> Verdict {
+    fn verdict(
+        &self,
+        s: &State,
+        queued: &QueuedJob,
+        helper_protocol: u32,
+        dispatch: bool,
+    ) -> Verdict {
         if queued.ticket.as_ref().is_some_and(|t| !t.holds(s)) {
             return Verdict::End(super::steer::SIGNED_IN.told());
         }
@@ -397,6 +403,17 @@ impl Broker {
                 .is_some_and(|floor| epoch < *floor)
         {
             return Verdict::End(NOT_STARTED.into());
+        }
+        // For an actual write under a hold, the check and accounting are one lease transaction.
+        if dispatch
+            && !queued.class.reads
+            && matches!(queued.under, Authority::Op { .. })
+            && queued.class.floor <= helper_protocol
+        {
+            return match gate::sent(&self.home, &queued.under) {
+                Ok(()) => Verdict::Go,
+                Err(why) => Verdict::End(why),
+            };
         }
         if let Some(why) = gate::refusal(&self.home, &queued.under) {
             return Verdict::End(why);
@@ -412,15 +429,7 @@ impl Broker {
     fn hand_over(&self, s: &mut State, protocol: u32) -> Option<HandsJob> {
         let mut at = 0;
         while at < s.queue.len() {
-            let mut verdict = self.verdict(s, &s.queue[at], protocol);
-            // An action that leaves here may reach the app. Its held op is marked so under the lease lock, and an op
-            // that ended since the look above sends nothing.
-            if matches!(verdict, Verdict::Go)
-                && !s.queue[at].class.reads
-                && let Err(why) = gate::sent(&self.home, &s.queue[at].under)
-            {
-                verdict = Verdict::End(why);
-            }
+            let verdict = self.verdict(s, &s.queue[at], protocol, true);
             match verdict {
                 Verdict::Go => {
                     let queued = s.queue.remove(at)?;
@@ -999,7 +1008,7 @@ impl Broker {
             under: under.clone(),
         };
         // Under the lock of the queue: a job that comes after the app was closed never gets behind its drain.
-        match self.verdict(&s, &queued, s.helper_protocol_version) {
+        match self.verdict(&s, &queued, s.helper_protocol_version, false) {
             Verdict::Go => {}
             Verdict::End(why) => return (false, Err(why)),
             Verdict::Wait => {
@@ -1033,7 +1042,7 @@ impl Broker {
                 if done.started
                     && class.reads
                     && done.result.is_ok()
-                    && let Verdict::End(why) = self.verdict(&s, &queued, u32::MAX)
+                    && let Verdict::End(why) = self.verdict(&s, &queued, u32::MAX, false)
                 {
                     return (true, Err(why));
                 }

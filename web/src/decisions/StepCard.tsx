@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
+import { sendHands } from '../hands/send';
 import type { Key } from '../i18n';
 import type { Answer } from '../queue/answer';
 import { age } from '../tree';
@@ -138,6 +139,15 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
   const hasShot = d.owner?.type === 'step' && d.owner.shot.length > 0;
   // No yes before the owner sees what it allows (browser Steps wait for the PNG; Hands AX Steps render evidence inline).
   const [shown, setShown] = useState(Boolean(hands) && !hasShot);
+  // The owner's choice for next time goes through the window's own call, with the yes it belongs to.
+  const [remember, setRemember] = useState(false);
+  const [allowing, setAllowing] = useState(false);
+  const [refused, setRefused] = useState('');
+  const canRemember = hands?.can_remember === true && d.after_reading !== 'web' && d.after_reading !== 'mail';
+  // What the chat reads while its card waits takes the box away, also one the owner ticked before that.
+  useEffect(() => {
+    if (!canRemember) setRemember(false);
+  }, [canRemember]);
   if (d.owner?.type !== 'step') return null;
   const { verb, label, fields = [], url, shot, note } = d.owner;
   const action = hands
@@ -151,6 +161,13 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
   const appDisplay = hands
     ? plain(hands.app_name && hands.app_name.toLowerCase() !== hands.bundle_id.toLowerCase() ? `${hands.app_name} (${hands.bundle_id})` : hands.bundle_id)
     : '';
+  const off = busy || allowing;
+  const yes = () => {
+    if (!remember || !canRemember) return void send({ type: 'allow_once' }, true);
+    setRefused('');
+    setAllowing(true);
+    sendHands(core, 'hands_step_allow', { card_id: d.id, remember: true }).catch((e) => (setRefused(rawError(e)), setAllowing(false)));
+  };
   return (
     <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-step={d.owner.space} data-hands={hands ? hands.bundle_id : undefined}>
       <div className="mc-head">
@@ -177,10 +194,19 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
       </section>
       {note && <p className="sc-bot">{t('step.botSays', { note: plain(note) })}</p>}
       <p className="mc-quiet">{hands ? t('step.handsHoldHint') : t('step.holdHint')}</p>
-      <ErrorLine t={t} error={err} className="dc-hint err" />
+      {hands && canRemember && (
+        <label className="sc-remember">
+          <input type="checkbox" checked={remember} disabled={off} onChange={(e) => setRemember(e.target.checked)} />
+          <span>
+            {t('hands.step.remember', { app: plain(hands.app_name || hands.bundle_id) })}
+            <small>{t('hands.step.rememberWhat')}</small>
+          </span>
+        </label>
+      )}
+      <ErrorLine t={t} error={refused || err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
-        <HoldButton label={t('step.hold')} holding={t('step.holding')} disabled={busy || !shown} onDone={() => void send({ type: 'allow_once' }, true)} />
-        <button type="button" className="b" data-act="no" disabled={busy} onClick={() => void send({ type: 'deny' }, false)}>
+        <HoldButton label={t('step.hold')} holding={t('step.holding')} disabled={off || !shown} onDone={yes} />
+        <button type="button" className="b" data-act="no" disabled={off} onClick={() => void send({ type: 'deny' }, false)}>
           {t('step.no')}
         </button>
         <Expiry d={d} t={t} />

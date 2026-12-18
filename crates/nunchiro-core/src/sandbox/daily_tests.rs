@@ -918,3 +918,30 @@ fn seat_home_refresh_moves_planted_files_aside_and_deletes_nothing() {
     assert!(left[0].join("hooks.json").is_file() && left[0].to_string_lossy().contains("seat-10."));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The rules name the operations themselves, so that they hold whatever a macOS version counts as a read or a write.
+#[test]
+fn secret_and_trusted_files_are_denied_links_and_clones_by_name() {
+    let root = scratch("linkops");
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    let policy = daily_lock_policy(&spec).unwrap();
+    let denied = |file: &str, what: &str| {
+        let rule = format!("(deny {what} file-link file-clone ");
+        let name = format!("(literal \"{}\")", home.join(file).display());
+        policy
+            .lines()
+            .any(|l| l.starts_with(&rule) && l.contains(&name))
+    };
+    for file in SECRET_HOME_FILES {
+        assert!(denied(file, "file-read*"), "{file}:\n{policy}");
+    }
+    for file in PROTECTED_HOME_FILES
+        .iter()
+        .chain(&["hands-apps.json", "hands-stop.json"])
+    {
+        assert!(denied(file, "file-write*"), "{file}:\n{policy}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}

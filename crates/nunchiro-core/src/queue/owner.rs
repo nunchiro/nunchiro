@@ -1,5 +1,6 @@
 //! v1a-23: owner items: what a session asks the owner to do, and the queue's owner and Outbox calls.
 use super::*;
+use crate::hands::lease::lease_sentence as mac_lease_sentence;
 use crate::hands::signin::card_text;
 
 /// v1a-23: what an owner item asks the owner to do, with what the core saw when the session asked.
@@ -624,7 +625,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             ),
         },
         OwnerAsk::Lease { host, hands, .. } => match hands {
-            Some(h) => format!("let the bot {}", crate::hands::lease::lease_sentence(h)),
+            Some(h) => format!("let the bot {}", mac_lease_sentence(h, h.profile)),
             None => format!("let the bot {}", crate::browser::step::lease_sentence(host)),
         },
         OwnerAsk::Handoff { host, hands, .. } => match hands {

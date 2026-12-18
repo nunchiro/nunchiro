@@ -52,13 +52,18 @@ pub(super) fn lease_target(
         bundle_id: permit.bundle_id().to_string(),
         team_id: permit.team_id().to_string(),
         app_name: record.app_name,
+        profile: super::autonomy::profile_now(home, &record.bundle_id),
         maker: record.maker,
         ..HandsLeaseTarget::default()
     })
 }
 
 /// Asks the helper who `bundle_id` is. Refuses what no card may offer, now with the app's real name and signer.
-fn identify(home: &Path, bundle_id: &str, under: &Authority) -> Result<HandsLeaseTarget, String> {
+pub(super) fn identify(
+    home: &Path,
+    bundle_id: &str,
+    under: &Authority,
+) -> Result<HandsLeaseTarget, String> {
     let raw = broker::for_home(home).run(
         "app_identify",
         serde_json::json!({ "bundle_id": bundle_id.trim() }),
@@ -128,14 +133,20 @@ pub(crate) fn listed(home: &Path, bundle_id: &str) -> bool {
     AllowlistStore::with_lock(home, |store| Ok(store.known(bundle_id)?.is_some())).unwrap_or(false)
 }
 
-/// Puts the app of a first-use card on the owner's list. `false`: it is there already.
-pub(crate) fn allow(home: &Path, target: &HandsLeaseTarget, now_ms: u64) -> Result<bool, String> {
+/// Puts the app of a first-use card on the owner's list, or one added without a card (`text_off`). `false`: it is there
+/// already.
+pub(crate) fn allow(
+    home: &Path,
+    target: &HandsLeaseTarget,
+    text_off: bool,
+    now_ms: u64,
+) -> Result<bool, String> {
     AllowlistStore::with_lock(home, |store| {
         if store.known(&target.bundle_id)?.is_some() {
             return Ok(false);
         }
         let (name, maker) = (target.app_name.clone(), target.maker.clone());
-        store.allow_named(entry(target), name, maker, now_ms)?;
+        store.allow_named(entry(target), name, maker, text_off, now_ms)?;
         Ok(true)
     })
 }

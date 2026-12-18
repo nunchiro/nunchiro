@@ -195,12 +195,23 @@ fn serialize_lease_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S
             }
             map.end()
         }
-        HandsReq::LeaseRevoke { lease_id } => {
-            let len = 1 + usize::from(lease_id.is_some());
+        HandsReq::LeaseRevoke {
+            lease_id,
+            session_id,
+            bundle_id,
+        } => {
+            let fields = [
+                ("lease_id", lease_id),
+                ("session_id", session_id),
+                ("bundle_id", bundle_id),
+            ];
+            let len = 1 + fields.iter().filter(|(_, v)| v.is_some()).count();
             let mut map = serializer.serialize_map(Some(len))?;
             map.serialize_entry("op", "hands_lease_revoke")?;
-            if let Some(id) = lease_id {
-                map.serialize_entry("lease_id", id)?;
+            for (name, value) in fields {
+                if let Some(v) = value {
+                    map.serialize_entry(name, v)?;
+                }
             }
             map.end()
         }
@@ -215,6 +226,25 @@ fn serialize_lease_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S
             map.serialize_entry("op", "hands_lease_allow")?;
             map.serialize_entry("card_id", card_id)?;
             map.serialize_entry("read_text", read_text)?;
+            map.end()
+        }
+        HandsReq::StepAllow { card_id, remember } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("op", "hands_step_allow")?;
+            map.serialize_entry("card_id", card_id)?;
+            map.serialize_entry("remember", remember)?;
+            map.end()
+        }
+        HandsReq::MacAppChange { change } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("op", "hands_mac_app_change")?;
+            map.serialize_entry("change", change)?;
+            map.end()
+        }
+        HandsReq::MacAppIcon { bundle_id } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("op", "hands_mac_app_icon")?;
+            map.serialize_entry("bundle_id", bundle_id)?;
             map.end()
         }
         HandsReq::CardWait {
@@ -299,6 +329,8 @@ impl Serialize for HandsReq {
             Self::LeaseList => serialize_unit_op("hands_lease_list", serializer),
             Self::PaneState => serialize_unit_op("hands_pane_state", serializer),
             Self::Resume => serialize_unit_op("hands_resume", serializer),
+            Self::MacApps => serialize_unit_op("hands_mac_apps", serializer),
+            Self::RunningApps => serialize_unit_op("hands_running_apps", serializer),
             Self::Capabilities { target } => {
                 let len = 1 + usize::from(target.is_some());
                 let mut map = serializer.serialize_map(Some(len))?;
@@ -462,8 +494,14 @@ fn decode_lease_req<E: de::Error>(
         }
         "hands_lease_revoke" => {
             let lease_id = take_opt_string(fields, "lease_id")?;
-            reject_extra(fields, &["op", "lease_id"])?;
-            Ok(HandsReq::LeaseRevoke { lease_id })
+            let session_id = take_opt_string(fields, "session_id")?;
+            let bundle_id = take_opt_string(fields, "bundle_id")?;
+            reject_extra(fields, &["op", "lease_id", "session_id", "bundle_id"])?;
+            Ok(HandsReq::LeaseRevoke {
+                lease_id,
+                session_id,
+                bundle_id,
+            })
         }
         "hands_lease_done" => {
             let bundle_id = take_typed(fields, "bundle_id")?;
@@ -475,6 +513,22 @@ fn decode_lease_req<E: de::Error>(
             let read_text = take_typed(fields, "read_text")?;
             reject_extra(fields, &["op", "card_id", "read_text"])?;
             Ok(HandsReq::LeaseAllow { card_id, read_text })
+        }
+        "hands_step_allow" => {
+            let card_id = take_typed(fields, "card_id")?;
+            let remember = take_typed(fields, "remember")?;
+            reject_extra(fields, &["op", "card_id", "remember"])?;
+            Ok(HandsReq::StepAllow { card_id, remember })
+        }
+        "hands_mac_app_change" => {
+            let change = take_typed(fields, "change")?;
+            reject_extra(fields, &["op", "change"])?;
+            Ok(HandsReq::MacAppChange { change })
+        }
+        "hands_mac_app_icon" => {
+            let bundle_id = take_typed(fields, "bundle_id")?;
+            reject_extra(fields, &["op", "bundle_id"])?;
+            Ok(HandsReq::MacAppIcon { bundle_id })
         }
         "hands_card_wait" => {
             let card_id = take_typed(fields, "card_id")?;
@@ -691,6 +745,14 @@ impl<'de> Deserialize<'de> for HandsReq {
                     "hands_resume" => {
                         reject_extra(&fields, &["op"])?;
                         Ok(HandsReq::Resume)
+                    }
+                    "hands_mac_apps" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::MacApps)
+                    }
+                    "hands_running_apps" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::RunningApps)
                     }
                     "hands_capabilities" => {
                         let target = take_opt_string(&mut fields, "target")?;

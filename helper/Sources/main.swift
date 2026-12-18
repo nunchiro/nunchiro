@@ -53,10 +53,17 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        MainActor.assumeIsolated {
+            KillSwitch.shared.onPause = { callers in
+                BotCursorOverlay.shared.hide()
+                Self.ownerStopExit(callers, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
+            }
+        }
+
         ActGate.shared.watchOwnerLeavingApps()
         EscapeWatch.shared.onStop = { job in
             DispatchQueue.main.async { BotCursorOverlay.shared.hide() }
-            Self.reportOwnerStop(job.callerKey, homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
+            Self.ownerStopExit([job.callerKey], homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)
         }
 
         Task.detached {
@@ -176,20 +183,64 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         _ = group.wait(timeout: deadline)
     }
 
-    /// Tells the core that the owner pressed Esc. The job is stopped here already, so a core that cannot be reached
-    /// changes nothing for it.
-    private static func reportOwnerStop(_ callerKey: String, homePath: String, socketPath: String, tokenPath: String) {
-        DispatchQueue.global(qos: .userInteractive).async {
-            for _ in 0..<3 {
-                do {
-                    try verifySecureHomeDirectory(homePath)
-                    let client = CoreClient(socketPath: socketPath, token: try readSecureToken(at: tokenPath))
-                    _ = try client.send(request: ["op": "hands_owner_stop", "caller_key": callerKey], timeoutSeconds: 2)
-                    return
-                } catch {
-                    logError("hands_owner_stop: \(error.localizedDescription)")
+    /// Esc, or Pause in the menu bar: the helper ends at once, as for the kill-switch, so nothing that waits or runs here
+    /// writes or moves the cursor afterwards. Returns at once; the rest runs off the main thread. The core hears which
+    /// chats stopped and keeps them stopped (`hands_owner_stop`), also when it starts the helper again for the others.
+    /// When it cannot be told within the deadline, the stop marker stops everything instead: a stop never goes unheard.
+    /// The order is the gate's (`ActGate.closeAndLeave`): the gate closes here, in memory, before this returns; then
+    /// the marker goes to disk; then the core is told.
+    private static func ownerStopExit(_ callers: [String], homePath: String, socketPath: String, tokenPath: String) {
+        let nonce = UUID().uuidString.lowercased()
+        // The marker is on disk before anything is told or waited for: if the core never hears the stop, or this process
+        // dies on the way, the marker stops everything. A marker that cannot be written holds up nothing either.
+        let marker = { StopMarker.write(homePath: homePath, reason: "menu_bar", nonce: nonce) }
+        ActGate.shared.closeAndLeave(marker: marker) { placed, deadline in
+            let group = DispatchGroup()
+            let told = NSLock()
+            var heard = 0
+            for caller in callers {
+                group.enter()
+                DispatchQueue.global(qos: .userInteractive).async {
+                    defer { group.leave() }
+                    if Self.reportOwnerStop(caller, homePath: homePath, socketPath: socketPath, tokenPath: tokenPath) {
+                        told.withLock { heard += 1 }
+                    }
                 }
             }
+            group.enter()
+            DispatchQueue.global(qos: .userInteractive).async {
+                defer { group.leave() }
+                Self.leaveNothing()
+            }
+            AXEngine.shared.dispatchEmergencyRestoreManualAX(into: group)
+            group.enter()
+            DispatchQueue.main.async {
+                defer { group.leave() }
+                LiveStream.shared.emergencyStopSync()
+                BotCursorOverlay.shared.hide()
+                KillSwitch.shared.disarm()
+                WitnessCapture.shared.clearFilters()
+            }
+            _ = group.wait(timeout: deadline)
+            // Counted at the deadline: a report that comes later is not waited for.
+            if placed && !callers.isEmpty && told.withLock({ heard }) == callers.count {
+                let path = (homePath as NSString).appendingPathComponent(StopMarker.fileName(nonce))
+                _ = unlink(path)
+            }
+        }
+    }
+
+    /// Tells the core that the owner pressed Esc, or Pause in the menu bar, for one chat. `false`: the core did not
+    /// answer.
+    private static func reportOwnerStop(_ callerKey: String, homePath: String, socketPath: String, tokenPath: String) -> Bool {
+        do {
+            try verifySecureHomeDirectory(homePath)
+            let client = CoreClient(socketPath: socketPath, token: try readSecureToken(at: tokenPath))
+            _ = try client.send(request: ["op": "hands_owner_stop", "caller_key": callerKey], timeoutSeconds: 1)
+            return true
+        } catch {
+            logError("hands_owner_stop: \(error.localizedDescription)")
+            return false
         }
     }
 
@@ -384,6 +435,11 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         tokenPath: String
     ) async {
         while !Task.isCancelled {
+            // On the way out after Pause or Esc: no more jobs, and no poll that could take the core's look at the marker.
+            if ActGate.shared.isClosed {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                continue
+            }
             let token: String
             do {
                 try Self.verifySecureHomeDirectory(homePath)
@@ -459,6 +515,10 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     ) async {
         var consecutivePollFailures = 0
         while true {
+            if ActGate.shared.isClosed {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                continue
+            }
             let (killSwitchReady, streamActive) = await MainActor.run {
                 (KillSwitch.shared.isArmed, LiveStream.shared.isActive)
             }
@@ -588,6 +648,10 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
                 result = try ShortcutsBridge.run(args: args)
             case "app_identify":
                 result = try AppIdentify.run(args: args)
+            case "app_icon":
+                result = try await AppCatalog.icon(args: args)
+            case "apps_running":
+                result = await ["apps": AppCatalog.running()]
             case "hands_verb":
                 result = try await AXEngine.shared.execute(args: args)
             case "sign_in_place", "sign_in_drain", "sign_in_form":
@@ -695,6 +759,8 @@ if CommandLine.arguments.contains("--self-test") {
             try Vault.runStopSerializesSelfTest()
             try VaultSheet.runSelfTest()
             try AXEngine.runFillSelfTest(fixturesDir: fixturesDir)
+            try AppCatalog.runSelfTest()
+            try MenuRow.runSelfTest()
             try LiveStream.runSelfTest()
             try BotCursorOverlay.runSelfTest()
             let ring = WitnessCapture.computeElementRing(

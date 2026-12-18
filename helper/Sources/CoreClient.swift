@@ -27,8 +27,9 @@ struct CoreClient {
     /// before the owner types, and the proof that the form is gone. v6 = saved sign-ins: the `vault_*` jobs, the panels
     /// for a password and a code, and the fill of one field. v7 = every write asks one gate right before it happens
     /// (AX writes, calendar and reminder saves, a shortcut run, a removed sign-in), and the owner's stop closes that gate
-    /// before it writes its marker. The core gives writes and the hotkey to v7 and later only.
-    static let handsProtocolVersion: Int = 7
+    /// before it writes its marker. v8 = Pause in the menu bar and Esc close the same gate and end the helper at once.
+    /// The core gives writes and the hotkey to v8 and later only.
+    static let handsProtocolVersion: Int = 8
 
     private static let solLocal: Int32 = 0
     private static let localPeerToken: Int32 = 0x006

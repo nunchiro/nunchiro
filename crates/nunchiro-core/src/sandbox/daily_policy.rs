@@ -294,7 +294,12 @@ fn render_secret_read_denies(
             denies.push(format!("(subpath {})", sbpl_literal(&default_nunchiro)?));
         }
     }
-    let mut out = format!("(deny file-read* {})\n", denies.join(" "));
+    // A second name or a clone would carry the file to a path no rule covers, so both are named, whatever a macOS version
+    // counts as a read.
+    let mut out = format!(
+        "(deny file-read* file-link file-clone {})\n",
+        denies.join(" ")
+    );
     if !acct_variants.is_empty() {
         // Permit stat() only (never directory listing) on literal ancestors under accounts/providers
         // so path resolution and `mkdir -p` inside the seat's own account folder work without
@@ -371,7 +376,7 @@ fn render_tail_denies(
     }
     if !explicit_denies.is_empty() {
         out.push_str(&format!(
-            "(deny file-write* {})\n",
+            "(deny file-write* file-link file-clone {})\n",
             explicit_denies.join(" ")
         ));
     }

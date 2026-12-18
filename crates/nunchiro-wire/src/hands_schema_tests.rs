@@ -2,6 +2,12 @@ use super::schema_impl::{HandsRefusalCodeMirror, HandsReplyMirror, HandsReqMirro
 use super::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
 use serde_json::{json, to_string};
 
+fn forget_rule() -> super::MacAppChange {
+    super::MacAppChange::Forget {
+        rule_id: "rule-1".into(),
+    }
+}
+
 #[test]
 fn real_types_and_schema_mirrors_serialize_byte_equally() {
     let req_pairs = [
@@ -222,14 +228,26 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
         (
             HandsReq::LeaseRevoke {
                 lease_id: Some("hlease-1".into()),
+                session_id: None,
+                bundle_id: None,
             },
             HandsReqMirror::LeaseRevoke {
                 lease_id: Some("hlease-1".into()),
+                session_id: None,
+                bundle_id: None,
             },
         ),
         (
-            HandsReq::LeaseRevoke { lease_id: None },
-            HandsReqMirror::LeaseRevoke { lease_id: None },
+            HandsReq::LeaseRevoke {
+                lease_id: None,
+                session_id: None,
+                bundle_id: None,
+            },
+            HandsReqMirror::LeaseRevoke {
+                lease_id: None,
+                session_id: None,
+                bundle_id: None,
+            },
         ),
         (
             HandsReq::LeaseDone {
@@ -249,6 +267,34 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
                 read_text: true,
             },
         ),
+        (
+            HandsReq::StepAllow {
+                card_id: "card-1".into(),
+                remember: true,
+            },
+            HandsReqMirror::StepAllow {
+                card_id: "card-1".into(),
+                remember: true,
+            },
+        ),
+        (HandsReq::MacApps, HandsReqMirror::MacApps),
+        (
+            HandsReq::MacAppChange {
+                change: forget_rule(),
+            },
+            HandsReqMirror::MacAppChange {
+                change: forget_rule(),
+            },
+        ),
+        (
+            HandsReq::MacAppIcon {
+                bundle_id: "com.apple.Notes".into(),
+            },
+            HandsReqMirror::MacAppIcon {
+                bundle_id: "com.apple.Notes".into(),
+            },
+        ),
+        (HandsReq::RunningApps, HandsReqMirror::RunningApps),
         (
             HandsReq::CardWait {
                 card_id: "card-1".into(),
@@ -639,6 +685,14 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
             },
             HandsReplyMirror::AppAllowlist {
                 entries: vec![json!({"bundle_id": "com.apple.TextEdit", "team_id": "APPLE"})],
+            },
+        ),
+        (
+            HandsReply::MacApps {
+                data: json!({"apps": []}),
+            },
+            HandsReplyMirror::MacApps {
+                data: json!({"apps": []}),
             },
         ),
         (

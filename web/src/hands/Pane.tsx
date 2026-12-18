@@ -19,7 +19,8 @@ export interface HandsLeaseView {
   team_id: string;
   generation: number;
   ops_left: number;
-  expires_at_ms: number;
+  /** Absent: it has no time limit, only a step limit and the chat's end. */
+  expires_at_ms?: number;
 }
 
 export interface ElementRing {
@@ -544,7 +545,7 @@ export function HandsPane({ core, t }: { core: CoreClient; t: T }) {
                   </span>
                   <span className="hp-lease-stats">
                     <span className="hp-clock" data-lease-clock>
-                      {formatCountdown(lease.expires_at_ms, nowMs)}
+                      {lease.expires_at_ms === undefined ? t('hands.pane.noTimeLimit') : formatCountdown(lease.expires_at_ms, nowMs)}
                     </span>
                     <span data-lease-ops>{t('hands.pane.opsLeft', { n: lease.ops_left })}</span>
                     <button

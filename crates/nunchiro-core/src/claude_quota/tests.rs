@@ -446,3 +446,160 @@ fn failures_keep_nothing_and_say_why() {
     assert!(owner_read(&rig.home, "nope").is_err());
     assert!(!rig.ran("security"));
 }
+
+/// Fix1 (Astra R1 #2): the item's account is the login name of the process uid, never `USER`.
+#[test]
+fn the_keychain_account_is_the_uid_login_name_never_user() {
+    let rig = Rig::new(true);
+    let me = std::process::Command::new("/usr/bin/id")
+        .arg("-un")
+        .output()
+        .unwrap();
+    let me = String::from_utf8(me.stdout).unwrap().trim().to_string();
+    assert!(!me.is_empty());
+    for user in [None, Some(""), Some("someone-else")] {
+        let core = |k: &str| match k {
+            "USER" => user.map(OsString::from),
+            _ => None,
+        };
+        let _ = read_token("Claude Code-credentials", core);
+        let sargs = rig.rec("security.args").unwrap();
+        let lines: Vec<&str> = sargs.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "find-generic-password",
+                "-a",
+                me.as_str(),
+                "-s",
+                "Claude Code-credentials",
+                "-w"
+            ],
+            "USER={user:?}"
+        );
+    }
+}
+
+#[test]
+fn no_login_name_means_no_keychain_read_and_no_request() {
+    let rig = Rig::new(true);
+    LOGIN_FAILS.with(|c| c.set(true));
+    let got = owner_read(&rig.home, accounts::OWN);
+    LOGIN_FAILS.with(|c| c.set(false));
+    assert_eq!(got.err().as_deref(), Some(NO_LOGIN));
+    assert!(!rig.ran("security") && !rig.ran("curl"));
+}
+
+/// Fix1 (Astra R1 #3): `expiresAt` is a JSON integer of milliseconds in the future, or nothing is sent.
+#[test]
+fn expires_at_must_be_a_future_integer() {
+    let with = |exp: Value| {
+        let mut o = json!({"claudeAiOauth": {"accessToken": SENTINEL}});
+        if !exp.is_null() {
+            o["claudeAiOauth"]["expiresAt"] = exp;
+        }
+        o.to_string()
+    };
+    for exp in [
+        json!(FUTURE_MS.to_string()),
+        json!("1000"),
+        json!(FUTURE_MS as f64),
+        json!(1000.0),
+        Value::Null,
+        json!(-1),
+        json!(1000),
+        json!(true),
+    ] {
+        let err = token_of(with(exp.clone()).as_bytes(), 100).err();
+        let err = err.unwrap_or_else(|| panic!("expiresAt {exp} was accepted"));
+        assert!(!err.contains(SENTINEL));
+        assert!(err == EXPIRED || err == UNREADABLE, "{exp}: {err}");
+    }
+    let rig = Rig::new(true);
+    for exp in [
+        json!("4102444800000"),
+        json!(4_102_444_800_000.0),
+        Value::Null,
+    ] {
+        rig.security(0, &with(exp.clone()));
+        assert!(owner_read(&rig.home, accounts::OWN).is_err(), "{exp}");
+        assert!(!rig.ran("curl"), "sent with expiresAt {exp}");
+    }
+}
+
+/// Fix1 (Astra R1 #4): a window whose reset does not parse is dropped; none left is an error and nothing is kept.
+#[test]
+fn bad_reset_dates_are_dropped_and_none_left_is_an_error() {
+    let v = parse(
+        br#"{"five_hour":{"utilization":5,"resets_at":"soon"},"seven_day":{"utilization":10,"resets_at":"2099-12-22T03:00:00Z"},
+        "limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Fable"}},"percent":50,"resets_at":"not a date"}]}"#,
+    )
+    .unwrap();
+    let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["seven_day"]);
+
+    let rig = Rig::new(true);
+    rig.curl(
+        200,
+        0,
+        r#"{"five_hour":{"utilization":5,"resets_at":"soon"},"seven_day":{"utilization":10,"resets_at":"2099-13-45T99:00:00Z"},
+        "limits":[{"kind":"weekly_scoped","scope":{"model":{"display_name":"Fable"}},"percent":50,"resets_at":"x"}]}"#,
+    );
+    assert_eq!(
+        owner_read(&rig.home, accounts::OWN).err().as_deref(),
+        Some(BAD_ANSWER)
+    );
+    assert!(!rig.home.join("claude-limits.json").exists());
+}
+
+#[test]
+fn a_store_failure_is_an_error_not_an_ack() {
+    let rig = Rig::new(true);
+    // A folder where the record goes: the write cannot replace it.
+    fs::create_dir(rig.home.join("claude-limits.json")).unwrap();
+    assert_eq!(
+        owner_read(&rig.home, accounts::OWN).err().as_deref(),
+        Some(NOT_KEPT)
+    );
+}
+
+/// Fix1 (Astra NIT): at most `MODELS_MAX` model lines, with or without the 5 h and week windows.
+#[test]
+fn model_lines_are_capped_without_base_windows() {
+    let limits: Vec<Value> = (0..8)
+        .map(|i| json!({"kind": "weekly_scoped", "scope": {"model": {"display_name": format!("M{i}")}}, "percent": i, "resets_at": RESET}))
+        .collect();
+    let only = parse(json!({ "limits": limits }).to_string().as_bytes()).unwrap();
+    assert_eq!(only.as_object().unwrap().len(), MODELS_MAX);
+    let with_base = parse(
+        json!({"five_hour": {"utilization": 1, "resets_at": RESET}, "limits": limits})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(with_base.as_object().unwrap().len(), 1 + MODELS_MAX);
+}
+
+/// Fix1 (Astra NIT): the parsed item is wiped as a whole, so the refresh token and every other string go too.
+#[test]
+fn the_parsed_item_keeps_no_string_after_a_wipe() {
+    let mut v = json!({"claudeAiOauth": {"accessToken": SENTINEL, "refreshToken": "rt-SECRET", "scopes": ["user:inference"],
+        "expiresAt": FUTURE_MS}, "other": {"nested": [{"k": "v"}]}});
+    wipe(&mut v);
+    let text = v.to_string();
+    assert!(
+        !text.contains(SENTINEL)
+            && !text.contains("rt-SECRET")
+            && !text.contains("user:inference")
+            && !text.contains("\"v\""),
+        "{text}"
+    );
+    // Every path through token_of ends with its copies dropped; errors carry no token text.
+    for item in [
+        json!({"claudeAiOauth": {"accessToken": SENTINEL, "expiresAt": 1}}),
+        json!({"claudeAiOauth": {"accessToken": format!("{SENTINEL}\n"), "expiresAt": FUTURE_MS}}),
+    ] {
+        let err = token_of(item.to_string().as_bytes(), 100).err().unwrap();
+        assert!(!err.contains(SENTINEL));
+    }
+}

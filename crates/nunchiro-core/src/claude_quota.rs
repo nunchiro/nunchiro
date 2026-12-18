@@ -53,11 +53,16 @@ const EXPIRED: &str = "Claude's sign-in has expired; use Claude in this account 
 const REFUSED: &str =
     "Anthropic refused Claude's sign-in; use Claude in this account once, then refresh";
 const BAD_ANSWER: &str = "Anthropic's answer could not be read";
+const NO_LOGIN: &str =
+    "this Mac's login name could not be read, so Claude's sign-in was not looked up";
+const NOT_KEPT: &str = "Claude usage could not be saved on this Mac";
 
 #[cfg(test)]
 thread_local! {
     /// A test's stand-ins for `security` and curl, for the thread that runs the request only.
     static FAKE: std::cell::RefCell<Option<(PathBuf, PathBuf)>> = const { std::cell::RefCell::new(None) };
+    /// A test's failed login-name lookup.
+    static LOGIN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn security_program() -> PathBuf {
     #[cfg(test)]
@@ -79,10 +84,32 @@ fn client() -> Client {
 struct Secret(Vec<u8>);
 impl Drop for Secret {
     fn drop(&mut self) {
-        for b in self.0.iter_mut() {
-            // Volatile, so the compiler keeps the writes to memory about to be freed.
-            unsafe { std::ptr::write_volatile(b, 0) };
+        zero(&mut self.0);
+    }
+}
+fn zero(bytes: &mut [u8]) {
+    for b in bytes.iter_mut() {
+        // Volatile, so the compiler keeps the writes to memory about to be freed.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+}
+/// The parsed Keychain item: every string in it (the access token, the refresh token and the rest) is zeroed when it
+/// is dropped, on success and on every error.
+struct SecretJson(Value);
+impl Drop for SecretJson {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
+}
+fn wipe(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            let mut b = std::mem::take(s).into_bytes();
+            zero(&mut b);
         }
+        Value::Array(a) => a.iter_mut().for_each(wipe),
+        Value::Object(o) => o.values_mut().for_each(wipe),
+        _ => {}
     }
 }
 
@@ -131,7 +158,7 @@ pub(crate) fn owner_read(home: &Path, id: &str) -> Response {
     let body = fetch(&token)?;
     drop(token);
     let limits = parse(&body).ok_or(BAD_ANSWER)?;
-    crate::usage::observe_status(home, folder.as_deref(), &limits, now_secs());
+    crate::usage::keep_status(home, folder.as_deref(), &limits, now_secs()).ok_or(NOT_KEPT)?;
     Ok(Reply::Ack)
 }
 
@@ -156,13 +183,15 @@ fn service(folder: Option<&Path>, core: impl Fn(&str) -> Option<OsString>) -> St
 }
 
 /// The access token from the Keychain item `service`, read by `security` (cleared environment but HOME, where it
-/// finds the keychain list), bounded in time and size.
+/// finds the keychain list), bounded in time and size. The item's account is the login name of this process's uid:
+/// without one nothing is asked, as a search without `-a` could match another account's item.
 fn read_token(service: &str, core: impl Fn(&str) -> Option<OsString>) -> Result<Secret, String> {
+    let account = login_name().ok_or(NO_LOGIN)?;
     let mut cmd = crate::process::command(security_program());
-    cmd.env_clear().arg("find-generic-password");
-    if let Some(user) = core("USER").filter(|u| !u.is_empty()) {
-        cmd.arg("-a").arg(user);
-    }
+    cmd.env_clear()
+        .arg("find-generic-password")
+        .arg("-a")
+        .arg(account);
     if let Some(h) = core("HOME") {
         cmd.env("HOME", h);
     }
@@ -212,6 +241,35 @@ fn read_token(service: &str, core: impl Fn(&str) -> Option<OsString>) -> Result<
     token_of(&raw.0, now_secs())
 }
 
+/// The login name of the uid this process runs as, from the user database: `USER` is the environment's word and can be
+/// missing, empty or another name. None when the lookup fails or the name is empty.
+fn login_name() -> Option<OsString> {
+    #[cfg(test)]
+    if LOGIN_FAILS.with(|c| c.get()) {
+        return None;
+    }
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0 as libc::c_char; 4096];
+    // SAFETY: an all-zero passwd is valid (null pointers, zero ids); getpwuid_r fills it with pointers into `buf`, which
+    // outlives every read of them; `found` is the null pointer or `&pw`.
+    unsafe {
+        let mut pw: libc::passwd = std::mem::zeroed();
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        let rc = libc::getpwuid_r(
+            libc::getuid(),
+            &mut pw,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        );
+        if rc != 0 || found.is_null() || pw.pw_name.is_null() {
+            return None;
+        }
+        let name = std::ffi::CStr::from_ptr(pw.pw_name).to_bytes();
+        (!name.is_empty()).then(|| std::ffi::OsStr::from_bytes(name).to_owned())
+    }
+}
+
 /// `{"claudeAiOauth":{"accessToken":"…","expiresAt":<ms>}}`, as text or as the hex `security -w` prints for data it
 /// does not see as text. A token that could break out of its header line is refused.
 fn token_of(raw: &[u8], now: i64) -> Result<Secret, String> {
@@ -232,8 +290,8 @@ fn token_of(raw: &[u8], now: i64) -> Result<Secret, String> {
     } else {
         text
     };
-    let v: Value = serde_json::from_slice(json).map_err(|_| UNREADABLE.to_string())?;
-    let oauth = &v["claudeAiOauth"];
+    let v = SecretJson(serde_json::from_slice(json).map_err(|_| UNREADABLE.to_string())?);
+    let oauth = &v.0["claudeAiOauth"];
     let token = oauth["accessToken"].as_str().ok_or(NOT_SIGNED_IN)?;
     if token.is_empty()
         || token.len() > 4096
@@ -243,22 +301,17 @@ fn token_of(raw: &[u8], now: i64) -> Result<Secret, String> {
     {
         return Err(UNREADABLE.into());
     }
-    if oauth["expiresAt"]
-        .as_i64()
-        .is_some_and(|ms| ms / 1000 <= now)
-    {
-        return Err(EXPIRED.into());
-    }
-    let out = Secret(token.as_bytes().to_vec());
-    // `v` holds a copy of the token in its own string: overwrite it too before it is freed.
-    let mut v = v;
-    if let Some(Value::String(s)) = v.pointer_mut("/claudeAiOauth/accessToken") {
-        let mut b = std::mem::take(s).into_bytes();
-        for x in b.iter_mut() {
-            unsafe { std::ptr::write_volatile(x, 0) };
+    // Milliseconds since the epoch as a JSON integer only: a string, a fraction or no value at all is not a time this
+    // reader can trust, so the token is not sent.
+    match &oauth["expiresAt"] {
+        Value::Number(n) if n.is_i64() || n.is_u64() => {
+            if n.as_i64().is_some_and(|ms| ms / 1000 <= now) {
+                return Err(EXPIRED.into());
+            }
         }
+        _ => return Err(EXPIRED.into()),
     }
-    Ok(out)
+    Ok(Secret(token.as_bytes().to_vec()))
 }
 
 /// The one GET; its headers go to curl's stdin.
@@ -293,22 +346,21 @@ fn fetch(token: &Secret) -> Result<Vec<u8>, String> {
 fn parse(body: &[u8]) -> Option<Value> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let mut out = Map::new();
+    // A window whose reset the store cannot read (`usage::told_window`) is left out here, so what is kept is exactly
+    // what is answered.
     let window = |used: &Value, resets: &Value| -> Option<Value> {
         let used = used.as_f64().filter(|u| u.is_finite())?;
-        match resets {
-            Value::String(_) | Value::Number(_) => {
-                Some(json!({"used_percentage": used, "resets_at": resets}))
-            }
-            _ => None,
-        }
+        let w = json!({"used_percentage": used, "resets_at": resets});
+        crate::usage::told_window(&w).map(|_| w)
     };
     for key in ["five_hour", "seven_day"] {
         if let Some(w) = window(&v[key]["utilization"], &v[key]["resets_at"]) {
             out.insert(key.into(), w);
         }
     }
+    let mut models = 0;
     for item in v["limits"].as_array().into_iter().flatten() {
-        if out.len() >= 2 + MODELS_MAX || item["kind"] != "weekly_scoped" {
+        if models >= MODELS_MAX || item["kind"] != "weekly_scoped" {
             continue;
         }
         let (Some(name), Some(w)) = (
@@ -319,7 +371,9 @@ fn parse(body: &[u8]) -> Option<Value> {
         ) else {
             continue;
         };
-        out.insert(format!("seven_day_{name}"), w);
+        if out.insert(format!("seven_day_{name}"), w).is_none() {
+            models += 1;
+        }
     }
     (!out.is_empty()).then_some(Value::Object(out))
 }

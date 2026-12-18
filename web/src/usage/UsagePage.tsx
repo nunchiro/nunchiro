@@ -277,7 +277,12 @@ export function UsagePage({
   }, [spot]);
 
   const load = useCallback(async (forceRefresh = false) => {
-    if (busy.current) return;
+    // A read already out may carry numbers from before this call's cause (OD28-01h: a finished Claude read): read
+    // once more after it instead of dropping this one.
+    if (busy.current) {
+      again.current = true;
+      return;
+    }
     busy.current = true;
     try {
       const reply = await core.accountUsage(false, forceRefresh);

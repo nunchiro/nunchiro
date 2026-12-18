@@ -1764,12 +1764,21 @@ pub(crate) fn observe_status(
     limits: &Value,
     now: i64,
 ) -> bool {
+    keep_status(home, config_dir, limits, now).unwrap_or(false)
+}
+
+/// `observe_status`, saying whether the record is kept: None when nothing could be kept (no usable window, no account
+/// id, the file not written), `Some(changed)` once the file holds these numbers (also when the same numbers were kept
+/// under a minute ago). OD28-01h answers a Refresh with an error unless the numbers are kept.
+pub(crate) fn keep_status(
+    home: &Path,
+    config_dir: Option<&Path>,
+    limits: &Value,
+    now: i64,
+) -> Option<bool> {
     let id = match config_dir {
         None => crate::accounts::OWN.to_string(),
-        Some(folder) => match folder.file_name().and_then(|n| n.to_str()) {
-            Some(id) => id.to_string(),
-            None => return false,
-        },
+        Some(folder) => folder.file_name().and_then(|n| n.to_str())?.to_string(),
     };
     let (session, weekly, mut extra) = (
         told_window(&limits["five_hour"]),
@@ -1777,11 +1786,9 @@ pub(crate) fn observe_status(
         parse_extra_windows(limits),
     );
     if session.is_none() && weekly.is_none() && extra.is_empty() {
-        return false;
+        return None;
     }
-    let Ok(_one) = TOLD.lock() else {
-        return false;
-    };
+    let _one = TOLD.lock().ok()?;
     let mut all = claude_limits(home);
     // A push may carry one window only; the other one stays while its reset is still ahead.
     let kept = |new: Option<Limit>, old: Option<Limit>| new.or(old.filter(|l| l.resets_at > now));
@@ -1809,19 +1816,19 @@ pub(crate) fn observe_status(
             && t.extra == told.extra
             && now - t.at < TOLD_QUIET
     }) {
-        return false;
+        return Some(false);
     }
     let changed = before.as_ref().and_then(|t| t.weekly) != told.weekly;
     all.insert(id, told);
     let path = home.join(CLAUDE_LIMITS);
-    if crate::store::atomic_write(&path, &serde_json::to_vec(&all).unwrap_or_default()).is_ok() {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
-    changed
+    let bytes = serde_json::to_vec(&all).ok()?;
+    crate::store::atomic_write(&path, &bytes).ok()?;
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    Some(changed)
 }
 /// `{"used_percentage": 37.5, "resets_at": 1763740800}` (epoch seconds; an ISO time is read too) as a `Limit`.
-fn told_window(w: &Value) -> Option<Limit> {
+pub(crate) fn told_window(w: &Value) -> Option<Limit> {
     let used = w["used_percentage"].as_f64().filter(|u| u.is_finite())?;
     let resets_at = match &w["resets_at"] {
         Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),

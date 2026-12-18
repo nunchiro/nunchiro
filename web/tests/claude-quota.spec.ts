@@ -98,3 +98,51 @@ test('claude_quota_failure_hides_model_lines_and_says_why', async ({ app, core }
   await app.waitForTimeout(500);
   expect(asked).toEqual(['own']);
 });
+
+// Fix1 (Astra R1 #5): the reload after a successful read must run even while the page's own read is still out. The
+// page's read is held here (its reply, with the old 40%, arrives late), and the read's Ack is sent while it is held.
+test('claude_quota_reload_after_a_read_runs_even_while_a_usage_read_is_in_flight', async ({ app, core }) => {
+  told(core, { weekly: used(40, 2 * DAY) });
+  let hold = false;
+  let held: () => void = () => {};
+  const arrived = new Promise<void>((r) => (held = r));
+  const asked: string[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    const holding = new Set<number>();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (hold && f?.request?.op === 'account_usage' && !f.request.limits) {
+        hold = false;
+        holding.add(f.id);
+      }
+      if (f?.request?.op !== 'claude_usage_read') return void server.send(m);
+      asked.push(f.request.account);
+      void arrived.then(() => {
+        told(core, { weekly: used(55, 2 * DAY), extra: { seven_day_fable: used(100, 2 * DAY) } });
+        ws.send(JSON.stringify({ id: f.id, response: { Ok: 'ack' } }));
+      });
+    });
+    server.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (f && holding.delete(f.id)) {
+        held();
+        setTimeout(() => ws.send(m), 1500);
+        return;
+      }
+      ws.send(m);
+    });
+  });
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  const usage = await usageLimits(app);
+  const card = usage.locator('[data-limit="claude:own"]');
+  await expect(card).toContainText('40%');
+  await card.getByRole('switch', { name: LABEL }).click();
+  await expect.poll(() => features(core)['usage.claude_quota']).toBe(true);
+  hold = true;
+  await usage.getByRole('button', { name: 'Refresh usage' }).click();
+  await expect(card).toContainText('Weekly · Fable');
+  await expect(card).toContainText('55%');
+  expect(asked).toEqual(['own']);
+});

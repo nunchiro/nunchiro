@@ -144,7 +144,8 @@ enum ShortcutsBridge {
             stdinPipe = nil
         }
 
-        try proc.run()
+        // The list reads only, but nothing of Hands starts a process after the owner's stop.
+        try ActGate.shared.write("shortcuts") { try proc.run() }
 
         // Write stdin asynchronously and close immediately so large input never deadlocks.
         if let data = stdinData, let p = stdinPipe {

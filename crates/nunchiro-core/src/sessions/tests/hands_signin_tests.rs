@@ -5,7 +5,7 @@ use super::super::hands::tests::{
     send_facts, snapped, valid_1px_png_sha, verified_helper_caller,
 };
 use super::*;
-use crate::hands::{self, broker, lease, live, signin, steer, taint, witness};
+use crate::hands::{self, broker, lease, live, steer, taint, witness};
 use crate::queue::OwnerAsk;
 use nunchiro_vocab::OriginState;
 use nunchiro_wire::{HandVerb, HandsRefusalCode, HandsReply, HandsReq};
@@ -175,7 +175,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new(tag: &str) -> Self {
-        Self::speaking(tag, signin::SIGN_IN_PROTOCOL)
+        Self::speaking(tag, crate::hands::gate::HANDS_ACT_PROTOCOL)
     }
 
     pub(super) fn speaking(tag: &str, version: u32) -> Self {
@@ -216,7 +216,7 @@ impl Fixture {
         self.helper = Some(Helper::start(
             &self.home.0,
             &self.screen,
-            signin::SIGN_IN_PROTOCOL,
+            crate::hands::gate::HANDS_ACT_PROTOCOL,
         ));
     }
 
@@ -755,11 +755,15 @@ fn an_unreadable_lock_file_locks_every_app_until_the_owner_clears_it() {
 /// Another app is not locked, but a picture of it could show the locked one's window: only a newer helper takes it.
 #[test]
 fn while_any_app_is_locked_an_old_helper_takes_no_picture() {
-    let f = Fixture::speaking("signin-old-picture", 2);
-    assert_eq!(f.shoot()["ok"], json!(true));
-    let pid = lock(&f.screen).app.id() as i32;
-    taint::add(&f.home.0, lock_of(pid, "com.apple.Preview")).unwrap();
-    let data = f.shoot();
+    let old = Fixture::speaking(
+        "signin-old-picture",
+        crate::hands::gate::HANDS_ACT_PROTOCOL - 1,
+    );
+    let data = old.shoot();
+    assert_eq!(data["reason"], json!("pixel_witness_unavailable"), "{data}");
+    let pid = lock(&old.screen).app.id() as i32;
+    taint::add(&old.home.0, lock_of(pid, "com.apple.Preview")).unwrap();
+    let data = old.shoot();
     assert_eq!(data["reason"], json!("pixel_witness_unavailable"), "{data}");
 }
 

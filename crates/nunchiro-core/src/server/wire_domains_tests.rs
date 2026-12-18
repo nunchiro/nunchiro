@@ -324,7 +324,12 @@ fn hands_helper_peer_refused_with_hands_denied_across_all_socket_domains_while_h
         let run_broker = broker.clone();
         let caller_thread = std::thread::spawn(move || {
             assert!(run_broker.wait_until_attached(Duration::from_secs(3)));
-            run_broker.run("calendar_list", json!({}), Duration::from_secs(3))
+            run_broker.run(
+                "calendar_list",
+                json!({}),
+                &crate::hands::gate::Authority::Reach,
+                Duration::from_secs(3),
+            )
         });
 
         // First HelperNext attaches and picks up the queued read job.

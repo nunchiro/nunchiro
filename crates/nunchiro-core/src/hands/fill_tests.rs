@@ -64,6 +64,7 @@ fn an_attempt_ends_after_two_minutes() {
             snapshot_id: "snap",
             stamp: &stamp,
             click: Some(&click),
+            under: &crate::hands::gate::Authority::Owner,
         };
         let told = fill.still_steered().unwrap_err();
         assert_eq!(told.contains("click_expired"), over, "{told}");

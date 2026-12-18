@@ -25,8 +25,10 @@ struct CoreClient {
     /// v3; v4 = `hands_cancel`, the owner's Esc, the stop marker, and the last checks before a write). The core gives
     /// acting jobs to v4 and later only. v5 = the `sign_in_*` jobs: the address of a sign-in, the end of every picture
     /// before the owner types, and the proof that the form is gone. v6 = saved sign-ins: the `vault_*` jobs, the panels
-    /// for a password and a code, and the fill of one field.
-    static let handsProtocolVersion: Int = 6
+    /// for a password and a code, and the fill of one field. v7 = every write asks one gate right before it happens
+    /// (AX writes, calendar and reminder saves, a shortcut run, a removed sign-in), and the owner's stop closes that gate
+    /// before it writes its marker. The core gives writes and the hotkey to v7 and later only.
+    static let handsProtocolVersion: Int = 7
 
     private static let solLocal: Int32 = 0
     private static let localPeerToken: Int32 = 0x006

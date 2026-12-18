@@ -5,13 +5,11 @@
 //! runs, the process gets its durable lock (`taint`), the live picture ends and what the core holds of the app is
 //! dropped, as when the owner types by hand (`signin`). `nunchiro_safety::decide_fill` judges the place, the field and
 //! the item each time. The helper writes the secret; the core never has it.
+use super::gate::Authority;
 use super::lease::{self, OpEnd, OpHold};
 use super::step::{NewStep, StepAct};
-use super::vault::VAULT_PROTOCOL;
 use super::wait::{How, Outcome};
-use super::{
-    HandsCaller, OutboxBridge, broker, latch, log, signin, stage, steer, step, taint, verbs,
-};
+use super::{HandsCaller, OutboxBridge, broker, latch, log, signin, steer, step, taint, verbs};
 use nunchiro_safety::secret::{
     Confirm, FieldFacts, FillFacts, FillPermit, FillRefusal, decide_fill,
 };
@@ -236,6 +234,8 @@ struct Fill<'a> {
     stamp: &'a steer::Stamp,
     /// The click it runs under; none while the owner is still to be asked.
     click: Option<&'a Click>,
+    /// What its jobs go to the helper under: the chat's lease while it asks, the held op once it runs.
+    under: &'a Authority,
 }
 
 impl Fill<'_> {
@@ -247,13 +247,7 @@ impl Fill<'_> {
         });
         let args = signin::spec(self.home, self.bundle, extra)?;
         let allow_browser = args["allow_browser"] != json!(false);
-        stage::ensure_helper_running(self.home);
-        let mut raw = broker::for_home(self.home).run_with_min_protocol(
-            "fill_look",
-            args,
-            VAULT_PROTOCOL,
-            LOOK_WAIT,
-        )?;
+        let mut raw = broker::for_home(self.home).run("fill_look", args, self.under, LOOK_WAIT)?;
         if raw["handoff"] == json!(true) {
             return Err(not_now(&raw));
         }
@@ -336,7 +330,7 @@ impl Fill<'_> {
             }
         };
         let (started, res) = match self.fence(&look, &lock, target, item, confirm) {
-            Ok(args) => broker::for_home(self.home).run_fill(args, FILL_WAIT),
+            Ok(args) => broker::for_home(self.home).run_fill(args, self.under, FILL_WAIT),
             Err(e) => (false, Err(e)),
         };
         // The vault refuses before the write. After any other error the secret can be in the field.
@@ -389,7 +383,7 @@ impl Fill<'_> {
         item: &VaultItem,
         confirm: Confirm,
     ) -> Result<Value, String> {
-        signin::drain(self.home, lock)?;
+        signin::drain(self.home, lock, self.under)?;
         signin::forget_views(self.home, &lock.bundle_id);
         let permit = look
             .decide(&target.place, target.kind, Some(item), confirm, true)
@@ -497,10 +491,11 @@ pub(super) fn request(
     let (bundle, team) = (permit.bundle_id().to_string(), permit.team_id().to_string());
     drop(permit);
     let now_ms = crate::queue::now_ms();
-    if !lease::for_home(home).has_live_lease(session_id, &bundle, &team, now_ms) {
+    let Some(lease) = lease::for_home(home).live_lease(session_id, &bundle, &team, now_ms) else {
         return Err(HandsRefusalCode::AppDenied
             .format("this chat has no Hands lease for that app; request one first"));
-    }
+    };
+    let under = lease.under();
     let fill = Fill {
         home,
         session_id,
@@ -508,6 +503,7 @@ pub(super) fn request(
         snapshot_id: asked.snapshot_id,
         stamp: &stamp,
         click: None,
+        under: &under,
     };
     // Before anything that could arm the helper.
     fill.still_steered()?;
@@ -591,8 +587,11 @@ impl Fill<'_> {
             leases.settle_op(hold, OpEnd::NotStarted);
             return Err(e.told());
         }
+        // Nobody said Yes to this one fill: it runs under the lease it was set aside from.
+        let under = hold.under(false);
         let fill = Fill {
             click: Some(&attempt.click),
+            under: &under,
             ..*self
         };
         let item = &attempt.click.item;
@@ -616,6 +615,7 @@ impl Fill<'_> {
 
 /// The owner picked a sign-in on the card: the fill runs once, off the registry lock, with every check done again.
 pub(super) fn run_approved(home: &Path, s: &NewStep, target: &Target, hold: OpHold) -> Outcome {
+    let under = hold.under(true);
     let fill = Fill {
         home,
         session_id: &s.session_id,
@@ -623,6 +623,7 @@ pub(super) fn run_approved(home: &Path, s: &NewStep, target: &Target, hold: OpHo
         snapshot_id: &s.snapshot_id,
         stamp: &s.stamp,
         click: target.click.as_ref(),
+        under: &under,
     };
     // Each click ends what the one before it allowed.
     attempts().remove(&attempt_key(home, &s.session_id));

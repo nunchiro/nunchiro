@@ -2,7 +2,8 @@
 //!
 //! The helper keeps them in the Keychain. Every request here comes from the window on this Mac, and no reply of it goes
 //! to a session. The core writes none of it to a file or a log.
-use super::{OutboxBridge, broker, latch, signin, stage, steer};
+use super::gate::Authority;
+use super::{OutboxBridge, broker, latch, signin, steer};
 use nunchiro_vocab::{VaultItem, VerifiedPlace};
 use nunchiro_wire::{HandsRefusalCode, HandsReply, HandsReq};
 use serde::Deserialize;
@@ -25,10 +26,9 @@ fn job(
     wait: Duration,
     lost: fn() -> String,
 ) -> Result<Value, String> {
-    latch::refuse_all_stopped(home)?;
-    stage::ensure_helper_running(home);
+    // Every request here is the owner's own, from the window on this Mac.
     broker::for_home(home)
-        .run_with_min_protocol(op, args, VAULT_PROTOCOL, wait)
+        .run(op, args, &Authority::Owner, wait)
         .map_err(|e| match e == broker::MAY_HAVE_RUN {
             true => lost(),
             false => e,

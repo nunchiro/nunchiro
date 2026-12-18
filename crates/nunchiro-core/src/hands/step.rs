@@ -142,7 +142,7 @@ pub fn claim(home: &Path, card_id: &str, now_ms: u64) -> Result<OpenStep, NotNow
             .start_op(&open.hold, now_ms)
             .map_err(|e| match e {
                 StartRefused::Busy(other) => NotNow::Busy(other),
-                StartRefused::Revoked => NotNow::Superseded,
+                StartRefused::Revoked | StartRefused::Over => NotNow::Superseded,
                 StartRefused::NotReady => NotNow::NotReady,
             })?;
         b.remove(card_id).ok_or(NotNow::Superseded)

@@ -6,8 +6,9 @@
 //! dropped. Only then does the owner hear that they may type. Any step that fails refuses.
 //!
 //! The lock stays after the hand-back. While it holds, `hides` is true for every reader: no text, no picture, no act.
+use super::gate::Authority;
 use super::steer::{self, Taken};
-use super::{HandsCaller, OutboxBridge, broker, latch, lease, stage, taint, verbs};
+use super::{HandsCaller, OutboxBridge, broker, latch, lease, taint, verbs};
 use nunchiro_vocab::{VerifiedPlace, WebPlace};
 use nunchiro_wire::{HandsRefusalCode, HandsReply};
 use serde::Deserialize;
@@ -102,9 +103,8 @@ pub(super) fn one_at_a_time() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The arguments of a helper job for an app on the owner's list. While everything is stopped there is none.
+/// The arguments of a helper job for an app on the owner's list.
 pub(super) fn spec(home: &Path, bundle_id: &str, extra: Value) -> Result<Value, String> {
-    latch::refuse_all_stopped(home)?;
     let (permit, allow_browser) = verbs::mint_target_permit(home, bundle_id)?;
     let mut args = json!({
         "expected_bundle_id": permit.bundle_id(),
@@ -134,22 +134,29 @@ pub(super) fn verified(home: &Path, bundle_id: &str, raw: Value) -> Result<Seen,
         })
 }
 
-/// Asks the helper about an app on the owner's list.
+/// Asks the helper about an app on the owner's list, for whoever `under` names.
 fn ask(
     home: &Path,
     bundle_id: &str,
     op: &str,
     extra: Value,
+    under: &Authority,
     wait: Duration,
 ) -> Result<Seen, String> {
     let args = spec(home, bundle_id, extra)?;
-    stage::ensure_helper_running(home);
-    let raw = broker::for_home(home).run_with_min_protocol(op, args, SIGN_IN_PROTOCOL, wait)?;
+    let raw = broker::for_home(home).run(op, args, under, wait)?;
     verified(home, bundle_id, raw)
 }
 
-fn look(home: &Path, bundle_id: &str) -> Result<Seen, String> {
-    ask(home, bundle_id, "sign_in_place", json!({}), PLACE_WAIT)
+fn look(home: &Path, bundle_id: &str, under: &Authority) -> Result<Seen, String> {
+    ask(
+        home,
+        bundle_id,
+        "sign_in_place",
+        json!({}),
+        under,
+        PLACE_WAIT,
+    )
 }
 
 /// Drops every picture, outline and live frame the core and the helper hold of the app.
@@ -264,14 +271,15 @@ pub(super) fn request(
     if latch::covers(home, session_id, &bundle) {
         return Err(latch::stopped());
     }
-    if !lease::for_home(home).has_live_lease(session_id, &bundle, &team, crate::queue::now_ms()) {
+    let now_ms = crate::queue::now_ms();
+    let Some(lease) = lease::for_home(home).live_lease(session_id, &bundle, &team, now_ms) else {
         return Err(HandsRefusalCode::AppDenied
             .format("this chat has no Hands lease for that app; request one first"));
-    }
+    };
     steer::check_read(home, &bundle).map_err(|held| {
         HandsRefusalCode::Handoff.format(&format!("{}: {}", held.reason, held.detail))
     })?;
-    let place = look(home, &bundle)?.place();
+    let place = look(home, &bundle, &lease.under())?.place();
     if !steer::current(home, session_id, &stamp) {
         return Err(super::step::superseded());
     }
@@ -315,7 +323,7 @@ pub(super) fn take_over(
         let why = format!("The owner works in {bundle_id} now");
         super::close_others(outbox, &sid, &cards, &why);
     }
-    let seen = look(home, bundle_id)?;
+    let seen = look(home, bundle_id, &Authority::Owner)?;
     let now_ms = crate::queue::now_ms();
     let lock = seen.lock(now_ms);
     // Asked again while the owner has the app, from another card or for more time: a lock is not this start's to end.
@@ -332,7 +340,7 @@ pub(super) fn take_over(
             "the sign-in lock was not written, so do not type yet: {e}"
         ))
     })?;
-    if let Err(e) = drain(home, &lock) {
+    if let Err(e) = drain(home, &lock, &Authority::Owner) {
         if new && let Err(e) = taint::remove(home, &lock) {
             eprintln!("hands: a sign-in lock without a sign-in stays: {e}");
         }
@@ -352,13 +360,14 @@ pub(super) fn take_over(
 
 /// Every picture that an earlier job asked for is out, and the live picture is off. Only the helper can say so: without
 /// its word, for the same process, nobody types.
-pub(super) fn drain(home: &Path, lock: &taint::Lock) -> Result<(), String> {
+pub(super) fn drain(home: &Path, lock: &taint::Lock, under: &Authority) -> Result<(), String> {
     broker::for_home(home).close_app(&lock.bundle_id);
     let done = ask(
         home,
         &lock.bundle_id,
         "sign_in_drain",
         json!({}),
+        under,
         DRAIN_WAIT,
     )?;
     if done.drained && done.lock(0).same_process(lock) {
@@ -370,7 +379,7 @@ pub(super) fn drain(home: &Path, lock: &taint::Lock) -> Result<(), String> {
 
 /// Where the owner is, or is about to be: read again for an open card or banner.
 pub(super) fn place(home: &Path, session_id: &str, bundle_id: &str) -> Result<HandsReply, String> {
-    let seen = look(home, bundle_id)?;
+    let seen = look(home, bundle_id, &Authority::Owner)?;
     let taken = steer::taken_by(home, session_id, bundle_id);
     if taken.is_some() {
         // The app can have started again since, and its form can have come up only now.
@@ -423,8 +432,8 @@ pub(super) fn clear(home: &Path, bundle_id: &str) -> Result<(), String> {
 }
 
 /// Whether agents get no text, no picture and no act in this app now. When the helper can prove that the sign-in form is
-/// gone, the lock ends here first. `left`: the time the caller still has.
-pub(super) fn hides(home: &Path, bundle_id: &str, left: Duration) -> bool {
+/// gone, the lock ends here first. `under`: for whom the helper is asked. `left`: the time the caller still has.
+pub(super) fn hides(home: &Path, bundle_id: &str, under: &Authority, left: Duration) -> bool {
     if !taint::locked(home, bundle_id) {
         return false;
     }
@@ -438,24 +447,36 @@ pub(super) fn hides(home: &Path, bundle_id: &str, left: Duration) -> bool {
         .iter()
         .filter(|l| of_app(l))
     {
-        if let Err(e) = settle(home, lock, left.min(PROOF_WAIT)) {
+        if let Err(e) = settle(home, lock, under, left.min(PROOF_WAIT)) {
             eprintln!("hands: the sign-in lock of {bundle_id} stays: {e}");
         }
     }
     taint::locked(home, bundle_id)
 }
 
-fn settle(home: &Path, lock: &taint::Lock, wait: Duration) -> Result<(), String> {
+fn settle(
+    home: &Path,
+    lock: &taint::Lock,
+    under: &Authority,
+    wait: Duration,
+) -> Result<(), String> {
     if lock.pid == 0 {
         // It waited for the next process of this app.
-        let seen = ask(home, &lock.bundle_id, "sign_in_place", json!({}), wait)?;
+        let seen = ask(
+            home,
+            &lock.bundle_id,
+            "sign_in_place",
+            json!({}),
+            under,
+            wait,
+        )?;
         return taint::add(home, seen.lock(lock.created_at_ms)).map(|_| ());
     }
     let Some(form) = &lock.form else {
         return Ok(());
     };
     let asked = json!({ "form": form.fingerprint_hash, "form_window": form.window });
-    let proof = ask(home, &lock.bundle_id, "sign_in_form", asked, wait)?;
+    let proof = ask(home, &lock.bundle_id, "sign_in_form", asked, under, wait)?;
     if proof.gone && proof.lock(0).same_process(lock) {
         return taint::remove(home, lock);
     }

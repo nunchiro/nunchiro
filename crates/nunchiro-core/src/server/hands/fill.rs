@@ -46,14 +46,17 @@ pub(crate) fn allow_fill(
         },
     );
     if step::is_open(&target.home, card_id) {
+        if let latch::Standing::Shut(why) = latch::standing(&target.home) {
+            return Err(why);
+        }
         let saved = vault::for_place(&target.home, &place, &target.session_id)?;
         let Some(picked) = saved.into_iter().find(|i| i.id == item) else {
             return Err(HandsRefusalCode::VaultLocked
                 .format("no_such_item: this sign-in is gone or is for another app or address"));
         };
         vault::unlock(&target.home, item)?;
-        if latch::marker_waits(&target.home) {
-            return Err(latch::stopped());
+        if let latch::Standing::Shut(why) = latch::standing(&target.home) {
+            return Err(why);
         }
         if let Err(e) = cards::arm_hands_approval_off_lock(&target) {
             if let Ok(mut reg) = registry.lock() {
@@ -94,7 +97,6 @@ pub(crate) fn list_for_card(
             caller_key: "owner".into(),
         },
     );
-    latch::refuse_all_stopped(home)?;
     let card = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?

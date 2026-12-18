@@ -5,7 +5,6 @@ use super::super::hands_steer;
 use super::hands_signin_tests::{APP, Fixture, SECRET, lock, process};
 use super::*;
 use crate::hands::steer::{self, Steer};
-use crate::hands::vault::VAULT_PROTOCOL;
 use crate::hands::wait::{How, Outcome, Place};
 use crate::hands::{broker, latch, lease, live, taint, witness};
 use crate::queue::OwnerAsk;
@@ -75,7 +74,7 @@ fn web(near: &str, out: &str) -> Value {
 
 impl Vault {
     fn new(tag: &str) -> Self {
-        let f = Fixture::speaking(tag, VAULT_PROTOCOL);
+        let f = Fixture::speaking(tag, crate::hands::gate::HANDS_ACT_PROTOCOL);
         let page = Arc::new(Mutex::new(Page {
             place: json!({}),
             plain: false,
@@ -701,7 +700,7 @@ fn the_helper_shows_a_window_only_for_an_open_card() {
         latch::LatchScope::Session("one".into()),
         latch::LatchScope::App(APP.into()),
     ] {
-        latch::set(&v.f.home.0, std::slice::from_ref(&stop));
+        latch::set(&v.f.home.0, std::slice::from_ref(&stop)).unwrap();
         no("a sheet under a stop", open_sheet(&v, "one", APP), now);
         no(
             "the names under a stop",
@@ -768,4 +767,147 @@ fn a_code_is_shown_only_while_the_owner_has_the_app() {
         "{opened:?}"
     );
     assert_eq!(v.f.jobs("secret_sheet")[0]["session"], "one");
+}
+
+/// While another live lease keeps `kill_switch_ready == true` and an unsaved stop activates `Standing::Shut`,
+/// approving a `Lease`, `Step`, or `HandsFill` card must be refused WITHOUT spending the card and WITHOUT
+/// clearing `Standing::Shut` via `allow_again`.
+#[test]
+fn unsaved_stop_refuses_lease_step_and_fill_cards_without_spending_or_clearing_shut() {
+    use crate::server::hands::{allow_lease, answer_page};
+    use std::os::unix::fs::PermissionsExt;
+
+    let v = Vault::new("fill-unsaved-shut");
+    let home = v.f.home.0.clone();
+    // Create an open HandsFill card and an open Step card for chat "one", plus a Lease card for chat "four".
+    let fill_card = v.card(PASSWORD, FillKind::Password);
+    let step_card = {
+        let mut s = lock(&v.f.sessions);
+        let witness = crate::hands::step::LiveElementWitness {
+            app_name: Some("TextEdit".into()),
+            window_title: "Draft".into(),
+            role: "AXButton".into(),
+            title: "Send".into(),
+            label: "Send".into(),
+            ..Default::default()
+        };
+        let verb = HandVerb::Press { index: 1 };
+        let ask = crate::hands::step::build_step_card(
+            "one",
+            APP,
+            "APPLE",
+            Some("snap-1".into()),
+            &verb,
+            &witness,
+            "a".repeat(64),
+            None,
+        );
+        let new_step = crate::hands::step::NewStep {
+            session_id: "one".into(),
+            bundle_id: APP.into(),
+            team_id: "APPLE".into(),
+            snapshot_id: "snap-1".into(),
+            act: crate::hands::step::StepAct::Verb(verb),
+            state_hash: "a".repeat(64),
+            stamp: steer::stamp(&home, "one"),
+        };
+        crate::hands::step::raise(&mut s.queue, "one", ask, new_step, queue::now_ms()).unwrap()
+    };
+    crate::hands::allowlist::AllowlistStore::with_lock(&home, |s| {
+        s.allow("com.apple.Notes", "APPLE", false, false, 1_000)
+    })
+    .unwrap();
+    let lease_card = {
+        let mut s = lock(&v.f.sessions);
+        let ask =
+            crate::hands::step::build_lease_card("four", "com.apple.Notes", "APPLE", None, None);
+        s.queue.ask_owner("four", ask).unwrap()
+    };
+    // Grant a live lease to chat "three" (keeps kill_switch_ready == true) and chat "two" (which we revoke).
+    let leases = lease::for_home(&home);
+    let now = queue::now_ms();
+    leases.set_kill_switch_ready(true);
+    leases
+        .grant("three", "com.apple.Preview", "APPLE", now)
+        .unwrap();
+    let two_lease = leases
+        .grant("two", "com.apple.Notes", "APPLE", now)
+        .unwrap();
+
+    // Make home read-only and revoke chat "two" -> Standing::Shut (unsaved), while kill_switch_ready stays true.
+    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let revoke_res = v.f.owner(HandsReq::LeaseRevoke {
+        lease_id: Some(two_lease.lease_id),
+    });
+    assert!(
+        revoke_res.is_err(),
+        "revoke on read-only home must fail to save"
+    );
+    assert!(
+        leases.is_kill_switch_ready(),
+        "chat three keeps kill_switch_ready == true"
+    );
+    assert!(matches!(latch::standing(&home), latch::Standing::Shut(_)));
+
+    let stopping = AtomicBool::new(false);
+    // 1. Approving Lease card must fail without spending the card or granting a lease.
+    let lease_err = allow_lease(&v.f.sessions, &stopping, lease_card.clone(), false).unwrap_err();
+    assert!(
+        lease_err.contains("not saved"),
+        "Lease approval must fail with unsaved stop: {lease_err}"
+    );
+    assert!(
+        lock(&v.f.sessions)
+            .queue
+            .owner_decision(&lease_card)
+            .is_some(),
+        "Lease card must stay unspent"
+    );
+    assert!(
+        leases.list(Some("four"), queue::now_ms()).is_empty(),
+        "chat four must get no lease"
+    );
+
+    // 2. Approving Step card must fail without spending the card.
+    let step_err = answer_page(
+        &v.f.sessions,
+        &stopping,
+        true,
+        crate::sessions::hands::yes_request(step_card.clone()),
+    )
+    .unwrap_err();
+    assert!(
+        step_err.contains("not saved"),
+        "Step approval must fail with unsaved stop: {step_err}"
+    );
+    assert!(
+        lock(&v.f.sessions)
+            .queue
+            .owner_decision(&step_card)
+            .is_some(),
+        "Step card must stay unspent"
+    );
+
+    // 3. Approving HandsFill card must fail without spending the card.
+    let fill_err = v.allow(&fill_card, "v1").unwrap_err();
+    assert!(
+        fill_err.contains("not saved"),
+        "HandsFill approval must fail with unsaved stop: {fill_err}"
+    );
+    assert!(
+        lock(&v.f.sessions)
+            .queue
+            .owner_decision(&fill_card)
+            .is_some(),
+        "HandsFill card must stay unspent"
+    );
+
+    // 4. Direct `allow_again` while home is unwritable must NOT clear Standing::Shut.
+    latch::allow_again(&home, "two", "com.apple.Notes");
+    assert!(
+        matches!(latch::standing(&home), latch::Standing::Shut(_)),
+        "allow_again on unwritable home must NOT clear Standing::Shut"
+    );
+
+    let _ = std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700));
 }

@@ -9,6 +9,7 @@
 //! One app belongs to one session at a time. Every acting verb runs under an `OpHold`: one op set aside first, then
 //! started, then settled. An owner card keeps its hold while it waits, so its Yes still runs once after the lease ran
 //! out, and a revoke of that lease still kills it.
+use super::gate::Authority;
 use nunchiro_wire::HandsRefusalCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +47,16 @@ pub struct LeaseView {
     pub read_text: bool,
 }
 
+impl LeaseView {
+    /// What a job of this lease's chat goes to the helper under.
+    pub(super) fn under(&self) -> Authority {
+        Authority::Lease {
+            session_id: self.session_id.clone(),
+            lease_id: self.lease_id.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct LeaseRecord {
     lease_id: String,
@@ -63,6 +74,17 @@ struct LeaseRecord {
 #[derive(Debug)]
 pub struct OpHold {
     id: u64,
+}
+
+impl OpHold {
+    /// What a job that runs this op goes to the helper under. `owner_yes`: the owner said Yes to exactly this, so the
+    /// op counts also after its lease ran out.
+    pub(super) fn under(&self, owner_yes: bool) -> Authority {
+        Authority::Op {
+            hold: self.id,
+            needs_lease: !owner_yes,
+        }
+    }
 }
 
 /// How a held op ended.
@@ -112,6 +134,8 @@ pub enum StartRefused {
     /// The session that has the app now. For the owner only: an agent never learns another chat's name.
     Busy(String),
     Revoked,
+    /// The lease behind an action nobody said Yes to ran out before the helper took it.
+    Over,
     NotReady,
 }
 
@@ -122,6 +146,9 @@ impl StartRefused {
             Self::Busy(_) => busy(),
             Self::Revoked => HandsRefusalCode::AppDenied
                 .format("the lease behind this action was revoked; nothing ran"),
+            Self::Over => HandsRefusalCode::AppDenied.format(
+                "the lease behind this action ended before it reached the app; nothing ran",
+            ),
             Self::NotReady => HandsRefusalCode::AppDenied.format(
                 "hands kill-switch is not ready; leases and mutating verbs are refused fail-closed",
             ),
@@ -304,10 +331,15 @@ impl LeaseManager {
 
     /// Disarms the kill-switch fail-closed and bumps `arm_epoch`.
     pub fn disarm_kill_switch(&self) -> u64 {
+        self.disarm_and_take_readiness().0
+    }
+
+    /// Read and clear readiness under the same lock so a concurrent arm cannot slip between them.
+    fn disarm_and_take_readiness(&self) -> (u64, bool) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.kill_switch_ready = false;
+        let was_ready = std::mem::take(&mut s.kill_switch_ready);
         s.arm_epoch = s.arm_epoch.saturating_add(1);
-        s.arm_epoch
+        (s.arm_epoch, was_ready)
     }
 
     /// Handles a passive unarmed helper poll (`HelperNext { kill_switch_ready: Some(false) }`).
@@ -360,15 +392,30 @@ impl LeaseManager {
         team_id: &str,
         now_ms: u64,
     ) -> bool {
+        self.live_lease(session_id, bundle_id, team_id, now_ms)
+            .is_some()
+    }
+
+    /// The session's live lease for the app, whether or not the kill-switch is armed.
+    pub(super) fn live_lease(
+        &self,
+        session_id: &str,
+        bundle_id: &str,
+        team_id: &str,
+        now_ms: u64,
+    ) -> Option<LeaseView> {
         let now_mono = Instant::now();
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         purge_stale(&mut s, now_mono, now_ms);
-        s.leases.iter().any(|l| {
-            l.is_live(now_mono, now_ms)
-                && l.session_id == session_id
-                && l.bundle_id.eq_ignore_ascii_case(bundle_id)
-                && l.team_id == team_id
-        })
+        s.leases
+            .iter()
+            .find(|l| {
+                l.is_live(now_mono, now_ms)
+                    && l.session_id == session_id
+                    && l.bundle_id.eq_ignore_ascii_case(bundle_id)
+                    && l.team_id == team_id
+            })
+            .map(LeaseRecord::view)
     }
 
     /// Returns `true` if any active non-expired lease, or an op held for an open card, targets `bundle_id`.
@@ -604,6 +651,37 @@ impl LeaseManager {
         Ok(())
     }
 
+    /// Whether the lease a job was made under is still there: not revoked, not run out, not replaced by a newer one.
+    pub(super) fn lease_stands(&self, session_id: &str, lease_id: &str, now_ms: u64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        purge_stale(&mut s, Instant::now(), now_ms);
+        s.leases
+            .iter()
+            .any(|l| l.lease_id == lease_id && l.session_id == session_id)
+    }
+
+    /// Whether a started op may still reach the helper: the kill-switch is armed, the op was not revoked, and, when
+    /// nobody said Yes to exactly it, its lease is still there.
+    pub(super) fn op_stands(
+        &self,
+        hold: u64,
+        needs_lease: bool,
+        now_ms: u64,
+    ) -> Result<(), StartRefused> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.kill_switch_ready {
+            return Err(StartRefused::NotReady);
+        }
+        purge_stale(&mut s, Instant::now(), now_ms);
+        let Some(held) = s.holds.iter().find(|h| h.id == hold && h.running) else {
+            return Err(StartRefused::Revoked);
+        };
+        if needs_lease && !s.leases.iter().any(|l| l.lease_id == held.lease_id) {
+            return Err(StartRefused::Over);
+        }
+        Ok(())
+    }
+
     /// Ends a hold. Only an op that never reached the app goes back to the lease. Returns `true` when that ended the
     /// lease, or when the lease was already gone.
     pub fn settle_op(&self, hold: OpHold, end: OpEnd) -> bool {
@@ -816,18 +894,37 @@ fn refresh_kill_switch_inner(home: &Path, now_ms: u64, disarm_helper_if_idle: bo
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static TEST_AFTER_ARM_PRECHECK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Enforces *"No kill-switch, no lease"* before granting or requesting a lease (ALWAYS off-lock):
 /// - Syncs disconnect/expiry state WITHOUT queuing `kill_switch_disarm` (never sabotages arming).
-/// - Cancels any stale pending `kill_switch_disarm` in the broker before queueing `kill_switch_arm`.
+/// - A `kill_switch_disarm` the helper is still owed waits in the broker while the arm is on its way
+///   (`Broker::arm_kill_switch`). It goes out afterwards unless the core is armed by then, so no arm
+///   that fails takes it along. An arm the helper took and that still left the core unarmed asks for
+///   one itself when nothing else needs the hotkey (`arm_failed`).
 /// - Launches the staged helper if offline or too old (`stage::ensure_helper_running`). A helper that is still too old
 ///   arms nothing: it would not stop an act at the owner's word.
 /// - Captures `arm_epoch` before sending `kill_switch_arm` and ONLY sets `kill_switch_ready = true`
 ///   if `arm_epoch` is unchanged when `kill_switch_arm` returns `armed == true`.
-pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
+pub fn ensure_kill_switch_armed(home: &Path, under: &Authority) -> Result<(), String> {
+    // The same question the broker asks before it starts the helper for a job: an unsaved stop,
+    // waiting marker, or covering stop refuses even when another live lease keeps the hotkey armed.
+    if let Some(why) = super::gate::no_start(home, under) {
+        return Err(why);
+    }
+    #[cfg(test)]
+    TEST_AFTER_ARM_PRECHECK.with(|hook| {
+        if let Some(f) = hook.borrow_mut().as_mut() {
+            f();
+        }
+    });
     refresh_kill_switch_inner(home, crate::queue::now_ms(), false);
     let leases = for_home(home);
     let broker = super::broker::for_home(home);
-    broker.cancel_pending_disarm();
     if leases.is_kill_switch_ready() {
         return Ok(());
     }
@@ -838,19 +935,27 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
         ));
     }
     let epoch_before = leases.arm_epoch();
-    let reply = broker
-        .run_with_min_protocol(
-            "kill_switch_arm",
-            serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY }),
-            super::verbs::HANDS_ACT_PROTOCOL,
-            KILL_SWITCH_ARM_WAIT,
-        )
-        .map_err(|e| {
-            leases.disarm_kill_switch();
-            HandsRefusalCode::AppDenied.format(&format!(
-                "kill_switch_unavailable: failed to arm global hotkey ({e})"
-            ))
-        })?;
+    let hotkey = serde_json::json!({ "hotkey": KILL_SWITCH_HOTKEY });
+    broker.arm_kill_switch(hotkey, under, KILL_SWITCH_ARM_WAIT, |started, reply| {
+        settle_arm(home, epoch_before, started, reply)
+    })
+}
+
+/// What the core makes of the helper's answer to `kill_switch_arm`. It sets `kill_switch_ready = true` only when
+/// the helper armed and `arm_epoch` is still `epoch_before`.
+fn settle_arm(
+    home: &Path,
+    epoch_before: u64,
+    started: bool,
+    reply: Result<Value, String>,
+) -> Result<(), String> {
+    let leases = for_home(home);
+    let reply = reply.map_err(|e| {
+        arm_failed(home, started);
+        HandsRefusalCode::AppDenied.format(&format!(
+            "kill_switch_unavailable: failed to arm global hotkey ({e})"
+        ))
+    })?;
     let armed = reply
         .get("armed")
         .and_then(serde_json::Value::as_bool)
@@ -859,7 +964,7 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
         if leases.try_arm_kill_switch_at_epoch(epoch_before) {
             Ok(())
         } else {
-            broker.request_disarm();
+            super::broker::for_home(home).request_disarm();
             Err(HandsRefusalCode::AppDenied.format(
                 "kill_switch_unavailable: kill-switch state changed while arming; lease refused fail-closed",
             ))
@@ -873,6 +978,19 @@ pub fn ensure_kill_switch_armed(home: &Path) -> Result<(), String> {
         Err(HandsRefusalCode::AppDenied.format(&format!(
             "kill_switch_unavailable: Carbon hotkey {KILL_SWITCH_HOTKEY} registration failed ({detail}); lease refused fail-closed"
         )))
+    }
+}
+
+/// The helper may have registered the hotkey for this arm, or for another arm that succeeded while this one
+/// was still queued. Tell it to disarm unless a lease or a running op still needs the hotkey.
+fn arm_failed(home: &Path, started: bool) {
+    let leases = for_home(home);
+    let (_, was_ready) = leases.disarm_and_take_readiness();
+    if (was_ready || started)
+        && !leases.op_running()
+        && leases.list(None, crate::queue::now_ms()).is_empty()
+    {
+        super::broker::for_home(home).request_disarm();
     }
 }
 

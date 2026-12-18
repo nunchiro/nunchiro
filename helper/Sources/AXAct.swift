@@ -34,7 +34,6 @@ extension AXEngine {
 
     /// The one door of a verb's AX write: the job's last checks, then the cursor over its target, then the write.
     func writeOnce(in pid: pid_t, _ write: () -> AXError) throws -> ActGate.WriteResult {
-        try ensureNotKilled()
         return ActGate.shared.writeOnce(currentJob, owner: { checkOwnerActivityYield(targetPid: pid) }) {
             if let cursor, let job = currentJob {
                 DispatchQueue.main.async {

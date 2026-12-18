@@ -99,7 +99,8 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
     /// fires: sets the atomic kill flag immediately, dispatches core notification (when triggered
     /// locally) and `AXManualAccessibility` restoration onto a detached background queue bounded
     /// by ONE hard 1.5s deadline so `@MainActor` never stalls against a hung Electron app, then
-    /// exits via `Darwin._exit(0)`.
+    /// exits via `Darwin._exit(0)`. The deadline runs from the first line (`ActGate.stop`), so a write
+    /// that hangs while it holds the gate cannot hold up the exit either.
     private static func performEmergencyKillSwitchExit(
         homePath: String,
         socketPath: String,
@@ -107,12 +108,27 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         reason: String,
         notifyCore: Bool
     ) {
-        AXEngine.shared.markKilled()
-        // `notifyCore` is the owner's own stop here (hotkey, menu bar). A stop the core sent is on its disk already,
-        // and a plain SIGTERM (logout, an update) is no Stop.
-        if notifyCore {
-            StopMarker.write(homePath: homePath, reason: reason)
+        // `notifyCore` is the owner's own stop here (hotkey, menu bar). The order is `ActGate.stop`'s: the gate shuts
+        // first, so no write starts while the marker goes to disk.
+        let marker = notifyCore ? { _ = StopMarker.write(homePath: homePath, reason: reason) } : nil
+        ActGate.stop(exit: { Darwin._exit(0) }, marker: marker) { deadline in
+            Self.endAfterStop(
+                homePath: homePath, socketPath: socketPath, tokenPath: tokenPath, reason: reason,
+                notifyCore: notifyCore, deadline: deadline
+            )
         }
+    }
+
+    /// What a stop does after the gate is shut and the marker is written: it tells the core and cleans up, all until
+    /// the stop's one `deadline`.
+    private static func endAfterStop(
+        homePath: String,
+        socketPath: String,
+        tokenPath: String,
+        reason: String,
+        notifyCore: Bool,
+        deadline: DispatchTime
+    ) {
         let group = DispatchGroup()
         // Under the deadline below: a clipboard that does not answer must not hold up a stop.
         group.enter()
@@ -157,8 +173,7 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        _ = group.wait(timeout: .now() + 1.5)
-        Darwin._exit(0)
+        _ = group.wait(timeout: deadline)
     }
 
     /// Tells the core that the owner pressed Esc. The job is stopped here already, so a core that cannot be reached
@@ -676,6 +691,8 @@ if CommandLine.arguments.contains("--self-test") {
             try AXEngine.runSignInSelfTest(fixturesDir: fixturesDir)
             try OneTimeCode.runSelfTest()
             try Vault.runSelfTest()
+            try Vault.runCancelledJobSelfTest()
+            try Vault.runStopSerializesSelfTest()
             try VaultSheet.runSelfTest()
             try AXEngine.runFillSelfTest(fixturesDir: fixturesDir)
             try LiveStream.runSelfTest()
@@ -695,6 +712,12 @@ if CommandLine.arguments.contains("--self-test") {
             }
         }
         try AXEngine.runSelfTest(fixturesDir: fixturesDir)
+        try MainActor.assumeIsolated {
+            try Vault.runClosedGateSelfTest {
+                try VaultSheet.runPasteboardStopRaceSelfTest()
+            }
+            try VaultSheet.runClosedGateSelfTest()
+        }
         print("nunchiro-hands self-test: ok")
         exit(0)
     } catch {

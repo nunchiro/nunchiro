@@ -425,7 +425,7 @@ fn live_stream_start_registers_before_helper_done_so_early_frame_one_succeeds() 
         let _ = b_h.next_with_protocol(
             Some("0.2.0".into()),
             vec!["accessibility".into()],
-            Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
             Duration::from_millis(5),
         );
         ready_tx.send(()).unwrap();
@@ -433,7 +433,7 @@ fn live_stream_start_registers_before_helper_done_so_early_frame_one_succeeds() 
             .next_with_protocol(
                 Some("0.2.0".into()),
                 vec!["accessibility".into()],
-                Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+                Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
                 Duration::from_secs(5),
             )
             .expect("expected live_stream_start job");
@@ -565,7 +565,7 @@ fn idle_watchdog_reaps_unpolled_stream_on_helper_next_without_frame_pushes() {
     let _ = broker.next_with_protocol(
         Some("0.2.0".into()),
         vec!["accessibility".into()],
-        Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+        Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
         Duration::from_millis(1),
     );
     // Start a stream already past LIVE_POLL_WATCHDOG_MS with ZERO frame pushes.
@@ -578,7 +578,7 @@ fn idle_watchdog_reaps_unpolled_stream_on_helper_next_without_frame_pushes() {
         crate::hands::HandsReq::HelperNext {
             helper_version: Some("0.2.0".into()),
             granted_apps: vec!["accessibility".into()],
-            protocol_version: Some(nunchiro_wire::HANDS_PROTOCOL_VERSION),
+            protocol_version: Some(crate::hands::gate::HANDS_ACT_PROTOCOL),
             kill_switch_ready: Some(true),
             control_only: true,
         },

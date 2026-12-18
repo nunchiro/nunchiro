@@ -1,5 +1,4 @@
 import type { Key, T } from '../i18n';
-import './TccWarningRow.css';
 
 export interface MainAppTccWarningProps {
   readonly warning: boolean;

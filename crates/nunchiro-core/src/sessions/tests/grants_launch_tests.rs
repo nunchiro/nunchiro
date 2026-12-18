@@ -1354,7 +1354,7 @@ fn bot_child_retains_grants_bot_and_attenuation_when_parent_removed_and_across_f
     .unwrap();
 
     let (_, target) = core
-        .handoff_target(&ho_child.id, AgentKind::Codex, None)
+        .handoff_target(&ho_child.id, AgentKind::Codex, None, (None, None))
         .unwrap();
     let Err(mut ho_launch) = target else {
         panic!("expected new launch from handoff_target");

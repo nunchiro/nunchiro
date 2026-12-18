@@ -293,7 +293,7 @@ fn handoff_and_restart_preserve_teammate_home_lock_and_no_mcp() {
     core.insert_test_entry(from);
 
     let (_, target) = core
-        .handoff_target("seat-from", AgentKind::Codex, None)
+        .handoff_target("seat-from", AgentKind::Codex, None, (None, None))
         .unwrap();
     let launch = match target {
         Err(l) => l,

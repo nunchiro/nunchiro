@@ -11,7 +11,7 @@ import { getDraft, setDraft } from '../composer-drafts';
 import { clearReviewStashFor } from './reviewStash';
 import { agentState, status, type Session } from '../types';
 import type { Pending as Handoff, Preview } from './HandoffChip';
-import { agentName, HANDOFF_EVENT, REWIND_EVENT, sideContext } from './conversation';
+import { agentName, HANDOFF_EVENT, REWIND_EVENT, sideContext, type HandoffPick } from './conversation';
 import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
@@ -141,12 +141,12 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       }
     };
     const on = async (e: Event) => {
-      const { from, to, acp, through } = (e as CustomEvent<{ from: string; to?: Handoff['to']; acp?: string; through?: string }>).detail;
+      const { from, to, acp, through, pick } = (e as CustomEvent<{ from: string; to?: Handoff['to']; acp?: string; through?: string; pick?: HandoffPick }>).detail;
       const s = sessions.find((x) => x.id === from);
       if (!s || forking.current) return;
       if (through !== undefined) return void (await fork(s, through));
       if (!to || s.side_chat || sideChats.includes(from)) return;
-      setHandoff({ from, fromKind: s.kind, to, acp, preview: null, text: '', error: null });
+      setHandoff({ from, fromKind: s.kind, to, acp, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.effort ? { effort: pick.effort } : {}), preview: null, text: '', error: null });
       core.handoffPreview(from).then(
         (r) => setHandoff((h) => (h?.from === from && h.to === to && h.acp === acp ? { ...h, preview: r as Preview, text: (r as Preview).text } : h)),
         (err) => setHandoff((h) => (h?.from === from && h.to === to && h.acp === acp ? { ...h, error: t('err.note.handoffRead', { error: plainError(t, err) }), details: rawError(err) } : h)),
@@ -401,7 +401,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       clearRefs();
       setHandoff(null); // a second Enter meanwhile finds no handoff (the core also starts one target only)
       try {
-        const reply = (await core.request({ op: 'handoff_send', from: ho.from, to: ho.to, ...(ho.acp ? { acp_agent: ho.acp } : {}), text: [ho.text, text].filter(Boolean).join('\n\n') })) as { session: Session };
+        const reply = (await core.request({ op: 'handoff_send', from: ho.from, to: ho.to, ...(ho.acp ? { acp_agent: ho.acp } : {}), ...(ho.model ? { model: ho.model } : {}), ...(ho.effort ? { effort: ho.effort } : {}), text: [ho.text, text].filter(Boolean).join('\n\n') })) as { session: Session };
         saved.done();
         follow(ho.from, reply.session.id);
       } catch (e) {

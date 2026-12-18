@@ -2,7 +2,7 @@
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
 767 crates/nunchiro-core/src/http/mod.rs::serve
-791 crates/nunchiro-core/src/server.rs::connection
+778 crates/nunchiro-core/src/server.rs::connection
 800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 386 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 576 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
@@ -11,14 +11,14 @@
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 266 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
-251 crates/nunchiro-core/src/http/answer.rs::answer
-219 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
+241 crates/nunchiro-core/src/http/answer.rs::answer
+212 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 257 crates/nunchiro-core/src/team.rs::open_seat
 248 crates/nunchiro-core/src/server/listen.rs::serve_locked
 248 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 230 crates/nunchiro-core/src/queue/mod.rs::Queue::apply
 200 app/src-tauri/src/main.rs::main
-196 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
+194 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
 172 crates/nunchiro/src/agent.rs::verb
 211 crates/nunchiro-core/src/queue/mod.rs::Queue::upsert
 205 crates/nunchiro-core/src/board/mod.rs::run

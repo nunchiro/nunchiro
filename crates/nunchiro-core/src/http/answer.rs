@@ -106,19 +106,9 @@ pub(super) fn answer(
                 last_five,
             }) => read_handoff(registry, &id, through.as_deref(), last_five),
             // v2-3b
-            Request::Chat(ChatReq::HandoffSend {
-                from,
-                to,
-                text,
-                acp_agent,
-            }) => crate::sessions::handoff_send(
-                registry,
-                Some(stopping),
-                &from,
-                to,
-                acp_agent.as_deref(),
-                &text,
-            ),
+            Request::Chat(send @ ChatReq::HandoffSend { .. }) => {
+                crate::sessions::handoff_send(registry, Some(stopping), &send)
+            }
             // V2-4b: the setup requests (the list and the check also run off the frame loop, above).
             request @ (Request::AcpAgents
             | Request::AcpAgentCheck { .. }

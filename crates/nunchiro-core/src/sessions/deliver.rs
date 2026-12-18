@@ -727,7 +727,27 @@ impl Sessions {
         for entry in self.entries.values_mut() {
             entry.delivery.clear_dropped_copy();
             entry.delivery.wake_keys.clear();
+            entry.delivery.handoff_picks.clear();
         }
+    }
+    /// Defense-in-depth: never deliver a queued non-ACP hand-off row whose recorded model/effort
+    /// pick no longer matches the seat's running model/effort; stop it so the user can cancel it.
+    fn stop_mismatched_handoff(&mut self, id: &str, send_id: &str) -> bool {
+        let Some(entry) = self.entries.get(id) else {
+            return false;
+        };
+        let Some(pick) = entry.delivery.handoff_picks.get(send_id) else {
+            return false;
+        };
+        let actual = (entry.meta.model.as_deref(), entry.meta.effort.as_deref());
+        if handoff::pick_matches(pick, actual) {
+            return false;
+        }
+        if self.send_meta.spent.insert(send_id.into()) {
+            eprintln!("session {id} hand-off {send_id}: stopped because model/effort changed");
+            self.changed();
+        }
+        true
     }
     /// The delivery step of `flush_delivery`, on state already read; true when it wrote, held an Enter or canceled.
     /// A cancel is left `unsaved` for the caller's save (ticket 999).
@@ -822,6 +842,12 @@ impl Sessions {
                     canceled = true;
                     continue; // no `at += 1`: the row left the queue and the next one moved into its slot
                 }
+                let send_id = send.id.clone();
+                if self.stop_mismatched_handoff(&id, &send_id) {
+                    at += 1;
+                    continue;
+                }
+                let send = &self.entries[&id].meta.send_queue[at];
                 // Gap rule: attached, Later, text in the box, or the owner typing.
                 let why = self.gap_hold(&id, &send.id, &send.sender, send.submit, &send.content);
                 let gap = why.is_some();
@@ -980,8 +1006,19 @@ impl Sessions {
                 break;
             }
         }
-        // Home.rs: a row that waits only for his text in the box, on a session that would take it now, brings the text
-        // home first (and Type in terminal just turned off does too).
+        let homed = self.home_ready_pass(wants_home, &delivered)?;
+        if canceled {
+            self.unsaved
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(canceled || homed || !delivered.is_empty())
+    }
+    /// Home.rs: brings terminal box text home on ready sessions whose row waits only on that text.
+    fn home_ready_pass(
+        &mut self,
+        wants_home: Vec<String>,
+        delivered: &std::collections::BTreeSet<String>,
+    ) -> Result<bool, String> {
         let mut ready_home = Vec::new();
         for id in wants_home {
             if delivered.contains(&id) || next_switch::input_held(self, &id) {
@@ -995,12 +1032,7 @@ impl Sessions {
                 ready_home.push(id);
             }
         }
-        let homed = self.home_pass(&ready_home)?;
-        if canceled {
-            self.unsaved
-                .store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        Ok(canceled || homed || !delivered.is_empty())
+        self.home_pass(&ready_home)
     }
     /// Appends queued messages attached by the owner onto the owner's prompt row.
     fn join_attached_rows(

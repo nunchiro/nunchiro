@@ -58,10 +58,12 @@ pub enum Event {
     },
     /// One `session/update` body.
     Update(Value),
-    /// Ticket 358: the answer to `session/set_config_option`: the agent's config options (`Null` when it sent none), or its error.
+    /// Late answer to a timed-out/revert request, delivered atomically across `EVENTS_PER_PASS`.
+    LateReply { config: Option<Value>, mode_id: Option<String> },
+    /// Ticket 358: the answer to `session/set_config_option`: its result (with the agent's config options, when it sent them), or its error.
     ConfigSet(Result<Value, String>),
-    /// Answer to `session/set_mode` (or mode `session/set_config_option`): optional reported mode id, or error.
-    ModeSet(Result<Option<String>, String>),
+    /// Answer to `session/set_mode` (or mode `session/set_config_option`): its result, or its error.
+    ModeSet(Result<Value, String>),
     /// A prompt's response: prompt id plus `(stop_reason, optional_usage)` or the error.
     TurnEnd {
         prompt: u64,
@@ -502,15 +504,12 @@ impl Reader {
             }
             Some(OPEN) if self.initialized && !self.opened => self.handle_open(m, error),
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.mode_setting, id) => {
-                let res = error.map_or_else(
-                    || Ok(super::modes::extract_set_mode_reply(&m["result"])),
-                    Err,
-                );
+                let res = error.map_or_else(|| Ok(m["result"].clone()), Err);
                 let _ = self.tell.send(Event::ModeSet(res));
                 true
             }
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.setting, id) => {
-                let res = error.map_or_else(|| Ok(m["result"]["configOptions"].clone()), Err);
+                let res = error.map_or_else(|| Ok(m["result"].clone()), Err);
                 let _ = self.tell.send(Event::ConfigSet(res));
                 true
             }
@@ -527,6 +526,29 @@ impl Reader {
                     Err,
                 );
                 let _ = self.tell.send(Event::TurnEnd { prompt: id, end });
+                true
+            }
+            // A set's answer after its 15 s, or a revert's, ends nothing, but any config or mode in it is the
+            // agent's now: taken as the update the agent may send at any time.
+            Some(id) if id >= FIRST_PROMPT && error.is_none() => {
+                let res = &m["result"];
+                let config = res["configOptions"]
+                    .is_array()
+                    .then(|| {
+                        let mut u = json!({"configOptions": res["configOptions"]});
+                        (fit(&mut u) && u["truncated"] != true).then(|| u["configOptions"].take())
+                    })
+                    .flatten();
+                let mode_id =
+                    super::modes::unforwarded_mode_reply(res, config.is_some()).filter(|m| {
+                        let mut u = json!({"currentModeId": m});
+                        fit(&mut u) && u["truncated"] != true
+                    });
+                if config.is_some() || mode_id.is_some() {
+                    let _ = self.tell.send(Event::LateReply { config, mode_id });
+                } else if !res["configOptions"].is_array() {
+                    eprintln!("acp: ignored a response to no request in flight");
+                }
                 true
             }
             _ => {

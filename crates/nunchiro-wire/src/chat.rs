@@ -75,6 +75,12 @@ pub enum ChatReq {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         acp_agent: Option<String>,
+        /// The model and effort a new or resumed target starts on, one the target offers; neither: as before
+        /// (the target's last-run ones).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     Subagents {
         id: String,
@@ -415,6 +421,8 @@ fn de_chat_reads<E: de::Error>(
             to: take_typed(fields, "to")?,
             text: take_typed(fields, "text")?,
             acp_agent: take_opt(fields, "acp_agent")?,
+            model: take_opt(fields, "model")?,
+            effort: take_opt(fields, "effort")?,
         },
         "subagents" => ChatReq::Subagents {
             id: take_typed(fields, "id")?,

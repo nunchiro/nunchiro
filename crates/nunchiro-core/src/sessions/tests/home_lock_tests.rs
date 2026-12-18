@@ -472,7 +472,7 @@ fn a_home_seats_child_inherits_the_lock() {
         assert!(acp.daily_sandbox.is_some());
     }
     // Fable review R4: no hand-off from a locked seat.
-    let handoff = core.handoff_target(&id, AgentKind::Codex, None);
+    let handoff = core.handoff_target(&id, AgentKind::Codex, None, (None, None));
     assert!(handoff.err().unwrap().contains("not handed off"));
     // A session no locked one started stays as it was.
     let free = core

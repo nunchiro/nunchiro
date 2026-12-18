@@ -697,10 +697,12 @@ fn acp_spoofed_current_mode_update_neither_masks_auto_nor_escalates_to_full_acce
         &mut core,
         |c| {
             logged_methods(&log, "session/prompt").len() >= 2
-                && c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+                && c.entries[&id].acp.as_ref().is_some_and(|a| !a.prompting())
         },
         "spoof turbo turn",
     );
+    // OD28-01i: the agent says it runs looser than the owner's Auto: it takes nothing more until a mode is set.
+    assert!(!core.entries[&id].acp.as_ref().unwrap().ready());
     let snap = core.snapshot_session(&core.entries[&id].meta.clone());
     assert_ne!(snap.canonical_mode, Some(CanonicalMode::FullAccess));
     assert_eq!(snap.mode_state.unwrap().skip, SkipPermissions::Locked);

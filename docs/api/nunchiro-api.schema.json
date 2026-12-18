@@ -17576,8 +17576,21 @@
                 "null"
               ]
             },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "from": {
               "type": "string"
+            },
+            "model": {
+              "description": "The model and effort a new or resumed target starts on, one the target offers; neither: as before\n(the target's last-run ones).",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "op": {
               "const": "handoff_send",

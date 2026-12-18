@@ -35,13 +35,20 @@ struct InFlightMode {
     native_id: String,
     prior: Option<CanonicalMode>,
     started: Instant,
+    /// A bare Ok is the mode in effect: ACP's `session/set_mode` answer has no field for it. Not for a config option
+    /// (its answer carries the options), nor once the agent reported a mode during the switch (`said`).
+    ok_is_set: bool,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModeTracker {
     advertised: Vec<AdvertisedMode>,
     from_session_modes: bool,
+    /// The last reported mode within the seat's ceiling: what the window shows.
     current: Option<String>,
+    /// The mode the agent last said it is in, whatever it is, never one only asked for: what a prompt runs
+    /// in. Written by `said` alone, from every update and answer.
+    reported: Option<String>,
     in_flight: Option<InFlightMode>,
     error: Option<(CanonicalMode, String)>,
     pending_restart: Option<CanonicalMode>,
@@ -97,6 +104,7 @@ impl ModeTracker {
             advertised: Vec::new(),
             from_session_modes: false,
             current: None,
+            reported: None,
             in_flight: None,
             error: None,
             pending_restart: None,
@@ -108,6 +116,39 @@ impl ModeTracker {
 
     pub(crate) fn current(&self) -> Option<&str> {
         self.current.as_deref()
+    }
+
+    /// The mode the agent last reported; `None` when it reported none or one the core does not know.
+    pub(super) fn now(&self) -> Option<CanonicalMode> {
+        let id = self.reported.as_deref()?;
+        crate::caps::canonical::from_native(AgentKind::Acp, id)
+    }
+
+    /// `now`, when it is within the seat's ceiling.
+    pub(super) fn now_within(
+        &self,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) -> Option<CanonicalMode> {
+        within_ceiling(self.reported.as_deref()?, ceiling, allow_full)
+    }
+
+    /// Why `allowed` is not in effect, for a notice: the error of the switch to it, else what the agent reports.
+    pub(super) fn why_not(&self, allowed: CanonicalMode) -> String {
+        match (&self.error, &self.reported) {
+            (Some((target, error)), _) if *target == allowed => error.clone(),
+            (_, Some(id)) => format!("the agent reports {}", sanitize_error(id)),
+            (_, None) => "the agent reports none".into(),
+        }
+    }
+
+    /// The agent said which mode it is in, in an update or an answer, asked for or not, in time or late. A
+    /// switch in flight no longer takes a bare Ok for the mode it asked for.
+    fn said(&mut self, mode_id: &str) {
+        self.reported = Some(mode_id.into());
+        if let Some(flight) = self.in_flight.as_mut() {
+            flight.ok_is_set = false;
+        }
     }
 
     pub(crate) fn dropped_over_ceiling(&self) -> bool {
@@ -193,18 +234,23 @@ impl ModeTracker {
 
     /// Parses `category == "mode"` from ACP `configOptions` (handshake or `config_option_update`).
     /// Never overwrites `current` or advertised modes once `session/modes` (`availableModes`) is authoritative.
+    /// Returns `true` when `configOptions` reported a current mode id.
     pub(crate) fn apply_config(
         &mut self,
         config: &Value,
         ceiling: PermissionChoice,
         allow_full: bool,
-    ) {
-        if self.from_session_modes {
-            return;
-        }
+    ) -> bool {
         let Some((config_id, current, values)) = parse_config_mode_option(config) else {
-            return;
+            return false;
         };
+        let reported = current.is_some();
+        if self.from_session_modes {
+            if let Some(cur) = current {
+                self.said(&cur);
+            }
+            return reported;
+        }
         if let Some(cur) = current {
             self.set_current_checked(cur, ceiling, allow_full);
         }
@@ -220,6 +266,7 @@ impl ModeTracker {
             self.advertised = next;
             self.dirty = true;
         }
+        reported
     }
 
     /// Handles ACP `session/update` mode notifications (`current_mode_update`, `available_modes_update`,
@@ -298,9 +345,20 @@ impl ModeTracker {
         ceiling: PermissionChoice,
         allow_full: bool,
     ) {
-        if within_ceiling(&mode_id, ceiling, allow_full).is_none() {
+        self.said(&mode_id);
+        let Some(canon) = within_ceiling(&mode_id, ceiling, allow_full) else {
             self.dropped_over_ceiling = true;
             return;
+        };
+        if self.dropped_over_ceiling {
+            let cur_rank = self
+                .current
+                .as_deref()
+                .and_then(|c| crate::caps::canonical::from_native(AgentKind::Acp, c))
+                .map_or(0, mode_rank);
+            if mode_rank(canon) > cur_rank {
+                return;
+            }
         }
         self.dropped_over_ceiling = false;
         self.set_current(mode_id);
@@ -342,6 +400,7 @@ impl ModeTracker {
             native_id,
             prior,
             started: Instant::now(),
+            ok_is_set: self.from_session_modes,
         });
         self.dirty = true;
     }
@@ -356,16 +415,27 @@ impl ModeTracker {
         Result<CanonicalMode, String>,
         Option<CanonicalMode>,
     )> {
-        let InFlightMode {
-            canonical,
-            native_id: requested,
-            prior,
-            ..
-        } = self.in_flight.take()?;
+        let Some(flight) = self.in_flight.take() else {
+            // The switch ended at its 15 s: a mode its answer names is still where the agent is.
+            if let Ok(Some(named)) = answer {
+                self.set_current_checked(named, ceiling, allow_full);
+            }
+            return None;
+        };
+        let (canonical, prior) = (flight.canonical, flight.prior);
         self.dirty = true;
         match answer {
-            Ok(reported) => {
-                let effective_id = reported.unwrap_or(requested);
+            Ok(named) => {
+                // An Ok that names no mode is the one asked for only where it cannot name one and the agent
+                // reported nothing since; else the agent is where it last said.
+                if let Some(id) = named.or_else(|| flight.ok_is_set.then_some(flight.native_id)) {
+                    self.said(&id);
+                }
+                let Some(effective_id) = self.reported.clone() else {
+                    let msg = "the agent did not say which mode it is in".to_string();
+                    self.error = Some((canonical, msg.clone()));
+                    return Some((canonical, Err(msg), None));
+                };
                 let Some(effective) =
                     crate::caps::canonical::from_native(AgentKind::Acp, &effective_id)
                 else {
@@ -555,6 +625,17 @@ pub(crate) fn extract_set_mode_reply(result: &Value) -> Option<String> {
         .or_else(|| parse_config_mode_option(&result["configOptions"]).and_then(|(_, cur, _)| cur))
 }
 
+/// Extracts a mode id from a late reply when `configOptions` did not already report the same mode.
+pub(crate) fn unforwarded_mode_reply(result: &Value, cfg_forwarded: bool) -> Option<String> {
+    let mode = extract_set_mode_reply(result)?;
+    let covered = cfg_forwarded
+        && parse_config_mode_option(&result["configOptions"])
+            .and_then(|(_, cur, _)| cur)
+            .as_deref()
+            == Some(mode.as_str());
+    (!covered).then_some(mode)
+}
+
 fn valid_mode_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -724,57 +805,43 @@ impl super::Acp {
             ),
         };
     }
-    pub(super) fn expire_startup_mode_timeout(&mut self) {
-        if self
-            .setting
-            .as_ref()
-            .is_some_and(|(_, _, since)| since.elapsed() >= MODE_SWITCH_TIMEOUT)
-        {
-            self.setting = None;
-            self.client.clear_setting();
-            self.want = None;
-            if self.owner_switch {
-                self.owner_switch = false;
-                self.switch_error = Some("no answer in 15 s".into());
-                self.switch_dirty = true;
-            }
-        }
-        if self
-            .pending_startup_mode
-            .is_some_and(|(_, since)| since.elapsed() >= MODE_SWITCH_TIMEOUT)
-        {
-            self.pending_startup_mode = None;
-        }
+    /// The agent's mode, as it last said, is looser than the owner allows, or it said none the core knows.
+    /// The one question a prompt, a model set and a waiting row ask about the mode (`release`).
+    pub(crate) fn mode_unmet(&self) -> bool {
+        self.allowed.is_some_and(|allowed| {
+            (self.modes.now()).is_none_or(|now| mode_rank(now) > mode_rank(allowed))
+        })
     }
-    pub(super) fn expire_mode_timeout(&mut self, meta: Option<&crate::api::Session>) {
+    #[cfg(test)]
+    pub(crate) fn reported_mode(&self) -> Option<&str> {
+        self.modes.reported.as_deref()
+    }
+    pub(super) fn expire_mode_timeout(&mut self) {
         let (ceiling, allow_full) = self.last_ceiling;
-        if let Some((_, revert)) = self.modes.expire_in_flight(ceiling, allow_full) {
-            self.client.clear_mode_setting();
-            if let Some(target) = revert {
-                self.send_best_effort_revert(target, ceiling);
-            }
-            self.flush();
-            self.push(json!({"kind":"message","role":"assistant","notice":true,
-                "text":"Mode change failed: mode switch timed out"}));
-            if let Some(meta) = meta {
-                self.apply_want(meta);
-            }
+        let Some((_, revert)) = self.modes.expire_in_flight(ceiling, allow_full) else {
+            return;
+        };
+        self.client.clear_mode_setting();
+        if let Some(target) = revert {
+            self.send_best_effort_revert(target, ceiling);
+        }
+        // A seat this leaves looser than the owner allows says so itself (`judge`).
+        if !self.mode_unmet() {
+            self.notice("Mode change failed: mode switch timed out".into());
+            self.apply_want();
         }
     }
     #[cfg(test)]
     pub(crate) fn backdate_mode_in_flight(&mut self, ago: Duration) {
         self.modes.backdate_in_flight(ago);
     }
-    #[cfg(test)]
-    pub(crate) fn backdate_startup_mode(&mut self, ago: Duration) {
-        if let Some((_, since)) = self.pending_startup_mode.as_mut() {
-            *since = Instant::now().checked_sub(ago).unwrap_or(*since);
-        }
-        if let Some((_, _, since)) = self.setting.as_mut() {
-            *since = Instant::now().checked_sub(ago).unwrap_or(*since);
-        }
-    }
-    pub(super) fn queue_startup_mode(&mut self, meta: &crate::api::Session) {
+    /// The owner's permission for this agent is what the seat allows from its start, and is sent before any
+    /// model or level. An agent that does not offer it keeps its own, as before.
+    pub(super) fn require_startup_mode(
+        &mut self,
+        meta: &crate::api::Session,
+        ceiling: PermissionChoice,
+    ) {
         if meta.read_only
             || meta.parent.is_some()
             || meta.no_mcp
@@ -785,62 +852,57 @@ impl super::Acp {
         {
             return;
         }
-        if let Some(want @ (CanonicalMode::AcceptEdits | CanonicalMode::Manual)) = meta
-            .ran_mode
-            .as_deref()
+        let ran = meta.ran_mode.as_deref();
+        let Some(want) = ran
             .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r))
-        {
-            self.pending_startup_mode = Some((want, Instant::now()));
-        }
-    }
-    pub(super) fn apply_startup_mode_if_idle(
-        &mut self,
-        meta: &crate::api::Session,
-        ceiling: PermissionChoice,
-    ) {
-        self.expire_startup_mode_timeout();
-        let Some((want, _)) = self.pending_startup_mode else {
+            .filter(|m| !matches!(m, CanonicalMode::Plan | CanonicalMode::FullAccess))
+        else {
             return;
         };
-        if self.session.is_none()
-            || self.prompting
-            || !self.asks.is_empty()
-            || self.modes.in_flight()
-            || self.setting.is_some()
-            || self.want.is_some()
-        {
+        let Some((native, _)) = self.modes.live_target(want) else {
             return;
-        }
-        self.pending_startup_mode = None;
-        if meta.read_only || self.entry_has_fixed_mode || self.spawned_with_skip {
-            return;
-        }
-        if let Some((native_id, _)) = self.modes.live_target(want)
-            && (self.modes.dropped_over_ceiling() || self.modes.current() != Some(native_id))
-            && crate::caps::check_acp_mode_option(ceiling, native_id).is_ok()
+        };
+        self.allowed = Some(want);
+        // Auto is the core's own (it answers the asks), and a mode above the seat's ceiling is never sent. A switch
+        // that cannot go out leaves the agent where it said it is (`judge`).
+        if want != CanonicalMode::Auto
+            && self.modes.now() != Some(want)
+            && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
         {
-            let _ = self.start_live_mode_switch(want, ceiling);
+            let _ = self.send_mode_switch(want, ceiling);
         }
     }
+    /// The answer to a mode switch: the whole config in it is what the agent runs on now, then the switch ends.
     pub(super) fn handle_mode_set(
         &mut self,
         meta: &mut crate::api::Session,
-        answer: Result<Option<String>, String>,
+        answer: Result<Value, String>,
         ceiling: PermissionChoice,
         allow_full: bool,
     ) {
-        if let Some((_, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full) {
-            if let Some(target) = revert {
-                self.send_best_effort_revert(target, ceiling);
-            }
-            match outcome {
-                Ok(effective) => meta.ran_mode = Some(effective.as_str().into()),
-                Err(error) => {
-                    self.flush();
-                    self.push(json!({"kind":"message","role":"assistant","notice":true,
-                        "text":format!("Mode change failed: {error}")}));
+        if let Ok(result) = &answer {
+            self.config(meta, &result["configOptions"], ceiling, allow_full);
+        }
+        let answer = answer.map(|result| extract_set_mode_reply(&result));
+        let Some((_, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full)
+        else {
+            self.take_allowed_switch();
+            return;
+        };
+        if let Some(target) = revert {
+            self.send_best_effort_revert(target, ceiling);
+        }
+        match outcome {
+            Ok(effective) => {
+                meta.ran_mode = Some(effective.as_str().into());
+                // The owner's looser pick is in effect (no switch but theirs ends looser than `allowed`).
+                if (self.allowed).is_some_and(|a| mode_rank(effective) > mode_rank(a)) {
+                    self.allowed = Some(effective);
                 }
             }
+            // A seat this leaves looser than the owner allows says so itself (`judge`).
+            Err(error) if !self.mode_unmet() => self.notice(format!("Mode change failed: {error}")),
+            Err(_) => {}
         }
     }
     /// Starts a live `session/set_mode` (or mode `session/set_config_option`) RPC for an advertised mode.
@@ -850,23 +912,41 @@ impl super::Acp {
         ceiling: PermissionChoice,
     ) -> Result<bool, String> {
         self.last_ceiling = (ceiling, self.last_ceiling.1);
-        self.expire_startup_mode_timeout();
-        self.expire_mode_timeout(None);
-        let session = self.session.clone().ok_or("agent is starting")?;
+        self.expire_mode_timeout();
+        self.session.as_ref().ok_or("agent is starting")?;
+        // A `want` that waits for the mode is no reason to refuse the mode.
         if self.prompting
             || !self.asks.is_empty()
             || self.modes.in_flight()
             || self.setting.is_some()
-            || self.want.is_some()
         {
             return Err("switch when the agent is idle".into());
         }
+        let sent = self.send_mode_switch(canonical, ceiling)?;
+        self.switch_allowed = false;
+        // The owner's pick is what the seat allows from now, whether or not the agent takes it; a looser one
+        // than before only once it is in effect (`handle_mode_set`), so a pick that fails allows nothing new.
+        if !sent || (self.allowed).is_none_or(|a| mode_rank(canonical) <= mode_rank(a)) {
+            self.allowed = Some(canonical);
+        }
+        Ok(sent)
+    }
+    /// Sends the switch to `canonical` when it is not the agent's mode already.
+    fn send_mode_switch(
+        &mut self,
+        canonical: CanonicalMode,
+        ceiling: PermissionChoice,
+    ) -> Result<bool, String> {
+        let session = self.session.clone().ok_or("agent is starting")?;
         let (native_id, source) = self
             .modes
             .live_target(canonical)
             .map(|(id, s)| (id.to_string(), s.clone()))
             .ok_or("this agent does not support that mode")?;
-        if !self.modes.dropped_over_ceiling() && self.modes.current() == Some(native_id.as_str()) {
+        if !self.modes.dropped_over_ceiling()
+            && self.modes.current() == Some(native_id.as_str())
+            && self.modes.now() == Some(canonical)
+        {
             self.modes.clear_error();
             return Ok(false);
         }

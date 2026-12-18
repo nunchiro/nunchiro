@@ -28,6 +28,8 @@ export const GROUPS: Record<string, string[]> = {
     '{}; current line not cleared: a dialog is focused or the screen is not current', '{}; current line cleared', '{}; current line could not be cleared: {}', 'not imported',
     "fast mode is available after Claude's first reply", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     "a test message is running", // acp/turn.rs: Send test message while one runs
+    '{} is still switching, try again in a moment', 'its model or thinking level is not set yet', // sessions/handoff.rs, acp/switch.rs: a pick of an ACP agent still goes in
+    'a queued hand-off requires another model or thinking level; wait for it or cancel it first', // sessions/handoff.rs: a model switch while a pinned hand-off is queued
   ],
   'err.g.extGone': [
     "no task {}", "no note {}", "no open loop {}", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
@@ -107,6 +109,7 @@ export const GROUPS: Record<string, string[]> = {
     'command: one to 64 non-empty arguments', 'path: 1 to 6 names joined by /, each 1 to 100 bytes, not . or .., no control characters', 'description: one line of 1 to 300 characters', 'query must be 1 to 256 bytes', 'pick a port from 1024 to 65535',
     'a test origin must be http://127.0.0.1:<port>/', 'not auto-allowed: the manifest does not list this file', 'auto-allow is only for cdnjs libraries', 'empty body', 'thread names are 1-40 of a-z, 0-9, - and _',
     'a schedule runs Claude or Codex only', "a schedule's task has 1 to {} characters and no control characters", "a teammate's schedule needs a teammate and a task", 'schedule name is too long or has control characters', 'schedule project must be a real path, not through a symlink', 'schedule time "{}" is not HH:MM', 'schedule date "{}" is not YYYY-MM-DD HH:MM', 'a daily schedule has a time, not a date',
+    'hand off to {}: {}', 'hand off to {}: it does not offer that {}', // sessions/handoff.rs: a hand-off's model or level
     'hand off to an ACP agent by name', 'only a hand-off to an ACP agent names an agent', 'hand off to another agent: Claude, Codex or an ACP agent', 'nothing to send', 'label exceeds 256 bytes', 'an instruction cannot start with /, ! or #',
     'start folder is not a managed worktree of this project', 'folder cannot be combined with worktree or resume', 'invalid repository name', 'the repository has no parent folder', 'worktrees_dir must be absolute', 'invalid project',
     'project must be an absolute path of at most {} bytes without NUL', 'duplicate in {}', 'a project is in two groups', '{} is not a folder', 'invalid widget name: use a-z, 0-9, - and _ (up to 64, not starting with - or _)', 'invalid network host "{}"',
@@ -129,6 +132,8 @@ export const GROUPS: Record<string, string[]> = {
     'your own prompt does not wait for you', 'only a message with words can be attached', 'only one line of words goes back into the box', // sessions/deliver.rs knock, sessions/home.rs ⌘Z put back
     "only a plugin part has a trial run", // approval/mod.rs: Trial run
   ],
+  'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect
+  'err.h.ownModel': ['{} already runs in this conversation on its own model; change it there, or hand off without picking one'], // sessions/handoff.rs
   'err.h.nothingUndo': ['nothing to undo on this card', 'nothing to undo (up to {} steps)', "no message of another sender is waiting in the agent's box"], // sessions/home.rs: ⌘Z take back
   'err.h.noLimit': ["no usage limit with a reset time ahead is on this session's screen"],
   'err.h.nothingInterrupt': ['nothing to send now'],

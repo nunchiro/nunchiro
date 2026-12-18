@@ -742,7 +742,7 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
                     .acp
                     .as_mut()
                     .unwrap()
-                    .backdate_startup_mode(std::time::Duration::from_secs(20));
+                    .backdate_setting(std::time::Duration::from_secs(20));
                 break;
             }
             assert!(start.elapsed() < std::time::Duration::from_secs(10));
@@ -1528,4 +1528,117 @@ fn failed_switch_with_rest_since_does_not_keep_in_flight_hot() {
     };
     assert!(!delivery.in_flight());
     assert!(!delivery.has_work());
+}
+
+/// OD28-01i R3 item 4: while a Codex seat's model switch waits or is applied, a hand-off that picks a model is
+/// refused, as an ACP seat refuses it: its row would move to the replacement, which runs on another model.
+#[test]
+fn codex_handoff_pick_is_refused_while_a_switch_is_applied() {
+    let home = scratch("codex-pick-switching");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_pty(&home, AgentKind::Claude, &home.join("claude.stdin"));
+    setup_fake_pty(&home, AgentKind::Codex, &home.join("codex.stdin"));
+    let mut core = Sessions::open(&home).unwrap();
+    let from = start_pty(&mut core, &project, AgentKind::Claude, Some("opus"));
+    let id = start_pty(&mut core, &project, AgentKind::Codex, Some("gpt-6-astra"));
+    let conversation = store::new_id().unwrap();
+    for key in [&id, &from] {
+        core.entries.get_mut(key).unwrap().meta.conversation = Some(conversation.clone());
+    }
+    core.queue.acp_turn(&id, true).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("gpt-6-luna"), None)).unwrap();
+    let hand_off = |pick| {
+        handoff_send(
+            &registry,
+            None,
+            &from,
+            AgentKind::Codex,
+            None,
+            "go on",
+            pick,
+        )
+        .map(|_| ())
+    };
+    let queued = || registry.lock().unwrap().entries[&id].meta.send_queue.len();
+    let refused = hand_off((Some("gpt-6-astra"), None))
+        .err()
+        .unwrap_or_default();
+    assert!(refused.contains("still switching"), "queued: {refused}");
+    {
+        let mut core = registry.lock().unwrap();
+        core.queue.acp_turn(&id, false).unwrap();
+        core.delivery_pass().unwrap();
+        let switch = core.entries[&id].delivery.next_switch.as_ref().unwrap();
+        assert!(switch.is_applying());
+    }
+    for model in ["gpt-6-astra", "gpt-6-luna"] {
+        let refused = hand_off((Some(model), None)).err().unwrap_or_default();
+        assert!(refused.contains("still switching"), "{model}: {refused}");
+    }
+    assert_eq!(queued(), 0, "no row to move to the replacement");
+    // No pick: the hand-off goes to whatever the seat runs on, as before.
+    assert_eq!(hand_off((None, None)), Ok(()));
+    assert_eq!(queued(), 1);
+    end_handoff(registry, home);
+}
+
+/// While an idle Claude seat runs an immediate `/model` picker walk (`entry.switch.is_some()`, `next_switch.is_none()`),
+/// a hand-off with a model pick is refused, while a hand-off with no pick still queues cleanly.
+#[test]
+fn claude_handoff_pick_is_refused_while_immediate_model_switch_runs() {
+    let home = scratch("claude-pick-immediate-switch");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_pty(&home, AgentKind::Claude, &home.join("claude.stdin"));
+    setup_fake_pty(&home, AgentKind::Codex, &home.join("codex.stdin"));
+    let mut core = Sessions::open(&home).unwrap();
+    let from = start_pty(&mut core, &project, AgentKind::Codex, Some("gpt-6-astra"));
+    let id = start_pty(&mut core, &project, AgentKind::Claude, Some("sonnet"));
+    let conversation = store::new_id().unwrap();
+    for key in [&id, &from] {
+        core.entries.get_mut(key).unwrap().meta.conversation = Some(conversation.clone());
+    }
+    let registry = std::sync::Mutex::new(core);
+    crate::sessions::switch_model(&registry, switch_req(&id, Some("opus"), None)).unwrap();
+    {
+        let core = registry.lock().unwrap();
+        let entry = &core.entries[&id];
+        assert!(
+            entry.switch.is_some(),
+            "immediate picker walk must be active"
+        );
+        assert!(
+            entry.delivery.next_switch.is_none(),
+            "idle Claude uses entry.switch, not next_switch"
+        );
+    }
+    let hand_off = |pick| {
+        handoff_send(
+            &registry,
+            None,
+            &from,
+            AgentKind::Claude,
+            None,
+            "go on",
+            pick,
+        )
+        .map(|_| ())
+    };
+    let queued = || registry.lock().unwrap().entries[&id].meta.send_queue.len();
+    let before = queued();
+    for model in ["sonnet", "opus"] {
+        let refused = hand_off((Some(model), None)).err().unwrap_or_default();
+        assert!(
+            refused.contains("is still switching, try again in a moment"),
+            "{model}: {refused}"
+        );
+    }
+    assert_eq!(queued(), before, "no handoff row queued while switching");
+    assert_eq!(hand_off((None, None)), Ok(()));
+    assert_eq!(queued(), before + 1);
+    end_handoff(registry, home);
 }

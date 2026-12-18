@@ -26,8 +26,10 @@ export function lastOf(kind: AgentKind, all: Session[]): Member | undefined {
 
 /** Fired by the picker, the palette and the chain's links; App holds the one pending handoff. */
 export const HANDOFF_EVENT = 'nunchiro:handoff';
-/** V2-4b: a hand-off to an ACP agent names its approved `agents.toml` entry (`acp`). */
-export const handOff = (from: string, to?: AgentKind, acp?: string, through?: string) => window.dispatchEvent(new CustomEvent(HANDOFF_EVENT, { detail: { from, to, acp, through } }));
+/** V2-4b: a hand-off to an ACP agent names its approved `agents.toml` entry (`acp`). OD28-01i: `pick`, the model and
+ *  level the other agent starts on (the core refuses one it does not offer); none: the ones it last ran with. */
+export const handOff = (from: string, to?: AgentKind, acp?: string, through?: string, pick?: HandoffPick) => window.dispatchEvent(new CustomEvent(HANDOFF_EVENT, { detail: { from, to, acp, through, pick } }));
+export type HandoffPick = { model: string | null; effort: string | null };
 
 /** Ticket 371 item 20: fired by a message row's Rewind; useComposerSend opens the terminal and asks Claude for its picker. */
 export const REWIND_EVENT = 'nunchiro:rewind';

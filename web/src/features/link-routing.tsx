@@ -7,7 +7,7 @@
 // (choices and wording only; the rows are this app's own row kit, final.html builders).
 import { createContext } from 'react';
 import type { T } from '../i18n';
-import { load } from '../settings';
+import { KEY, parse } from '../settings';
 import { registerSettingsSection } from './registry';
 import { defineSetting, readFeature, useFeatureSetting } from '../settings/useFeatureSetting';
 import { Reset, Row, Sec, SecReset, Seg, Switch } from '../settings/shell/Row';
@@ -23,9 +23,9 @@ export const LINKS_IN_APP = defineSetting('browser.links_in_app', false, bool);
 export const SHIFT_FLIPS = defineSetting('browser.links_shift_flips', true, bool);
 export const LINKS_BACKGROUND = defineSetting('browser.links_background', false, bool);
 
-/** The values now, outside React (a terminal link handler): the window store as last saved (settings.ts `load`). */
+/** The values now, outside React (a terminal link handler): the window store as last saved (pure `parse`, no migration side effects). */
 function prefsNow(): Prefs {
-  const f = load().features;
+  const f = parse(localStorage.getItem(KEY)).settings.features;
   const get = (key: string, fallback: boolean) => readFeature(f, key, fallback, bool);
   // shortcut: worktree labels (O-178) are not wired; the window does not know a session's worktree yet.
   return { inApp: get(LINKS_IN_APP, false), shiftFlips: get(SHIFT_FLIPS, true), background: get(LINKS_BACKGROUND, false), labels: false };

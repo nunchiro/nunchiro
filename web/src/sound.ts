@@ -1,6 +1,6 @@
 // v1a-38: a macOS system sound on running -> done and on a new waiting item (needs 56, owner change: system
 // sounds, no bundled audio). The app plays it by name from the same fixed list (`play_sound`); it never takes focus.
-import { load, type SoundChoice } from './settings';
+import { KEY, parse, type SoundChoice } from './settings';
 
 export function play(name: SoundChoice, volume: number) {
   // shortcut: silent outside the app (browser dev page); a web Audio fallback would need bundled files.
@@ -17,6 +17,7 @@ export function cue(event: 'done' | 'waiting') {
   const now = Date.now();
   if (now - (lastCue.get(event) ?? -Infinity) < 1000) return;
   lastCue.set(event, now);
-  const s = load();
+  // parse, not load(): load() notes migrations and resets pendingAnchor.
+  const s = parse(localStorage.getItem(KEY)).settings;
   play(event === 'done' ? s.soundDone : s.soundWaiting, s.soundVolume);
 }

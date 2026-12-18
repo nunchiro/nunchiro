@@ -4,7 +4,7 @@
 // are ahead (the line under the fields says so), then `gh pr create` runs with the body on stdin. Mockup
 // docs/design/git-actions-m2 panel 3. Titles, bodies and branch names are outside text: drawn as text only.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { CoreClient } from '../api';
+import { busyRetry, type CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { PLAIN } from '../plainText';
@@ -68,7 +68,7 @@ export function PrForm({ core, session, writer, writerOff, onCreated, onCancel, 
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let live = true;
-    core.request({ op: 'pr_draft', session }).then(
+    busyRetry(() => core.request({ op: 'pr_draft', session })).then(
       (r) => {
         if (!live) return;
         const d = (r as { draft: Draft }).draft;

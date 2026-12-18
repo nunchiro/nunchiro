@@ -149,21 +149,20 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   // agent's setup sheet), whose focus goes where it went before.
   const deepOpen = useRef(!!(focus && focus.n > linked.focus) || !!(agent && agent.n > linked.agent));
   // D1: if a stored/old page id redirected into a section of its new page (e.g. history -> terminal #h-history), scroll there.
-  const initialAnchor = useRef(
-    (Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? MOVED_PAGE_ANCHORS[rawPage]! : null) ??
-      takeMovedAnchor(page) ??
-      '',
-  );
+  // Consume pendingAnchor inside the effect (after commit), never during render: a discarded concurrent render must not clear it.
   useEffect(() => void (deepOpen.current || box.current?.focus()), []);
   useEffect(() => {
-    if (deepOpen.current || !initialAnchor.current) return;
-    const anchor = initialAnchor.current;
+    if (deepOpen.current) return;
+    const anchor =
+      (Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? MOVED_PAGE_ANCHORS[rawPage]! : null) ??
+      takeMovedAnchor(page) ??
+      '';
+    if (!anchor) return;
     let frame = 0;
     const until = performance.now() + 3000;
     const tick = () => {
       const el = body.current?.querySelector<HTMLElement>(anchor);
       if (el) {
-        initialAnchor.current = '';
         const box = scroller.current;
         if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24;
         else el.scrollIntoView({ block: 'center' });
@@ -173,7 +172,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const initialMachine = focus && focus.n > linked.focus && focus.machine ? focus.machine : '';
   const scope = useScopeState(projects, t, core, initialMachine);
   const onboarding = useOnboardingProgress({ core, settings, hasProject, projects, sessions: sessions ?? [] });

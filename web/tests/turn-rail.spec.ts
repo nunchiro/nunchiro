@@ -285,6 +285,8 @@ test('a long chat\'s slice stays still while the pointer is over the rail or a t
 test('a held slice that the active turn has left still has one tick that takes Tab', async ({ page, chatCore }) => {
   const { view } = await open(page, chatCore, turns(45));
   await expect(ticks(view)).toHaveCount(28);
+  await expect(active(view)).toHaveAttribute('aria-label', 'Turn 45');
+  await expect.poll(() => view.locator('.cscroll').evaluate((sc) => sc.scrollTop)).toBeGreaterThan(0);
   await rail(view).hover();
   await view.locator('.cscroll').evaluate((sc) => (sc.scrollTop = 0));
   await expect(active(view)).toHaveCount(0);

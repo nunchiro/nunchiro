@@ -5,7 +5,7 @@
 // so a file an agent wrote meanwhile is never committed unseen. The message is outside text once written: drawn as text
 // only.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { CoreClient } from '../api';
+import { busyRetry, type CoreClient } from '../api';
 import { ErrorLine } from '../errors';
 import type { T } from '../i18n';
 import { PLAIN } from '../plainText';
@@ -28,7 +28,7 @@ export function CommitForm({ core, session, writer, writerOff, onCommitted, onCa
   useEffect(() => box.current?.focus(), []);
   useEffect(() => {
     let live = true;
-    core.request({ op: 'commit_draft', session }).then(
+    busyRetry(() => core.request({ op: 'commit_draft', session })).then(
       (r) => live && setSeen(r as Seen),
       (e: unknown) => live && setError(e),
     );

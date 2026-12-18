@@ -306,6 +306,7 @@ test('fresh session: a message that reaches the transcript while the popover is 
   await openTab(app, 'Codex');
   await expect(popover(app).locator('[data-item="handoff-codex"]')).toHaveCount(0); // read as empty on opening
   core.said(s);
+  await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; attention?: { working?: boolean } }[]).find((x) => x.id === s.id)?.attention?.working).toBe(true);
   await rows(app).nth(1).click();
   await app.keyboard.press('Escape');
 

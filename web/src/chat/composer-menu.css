@@ -64,6 +64,17 @@
   font-size: var(--fs-12);
   white-space: nowrap;
 }
+/* OD28-01f: where a command's answer shows when it is not the chat (the terminal, or Nunchiro's own view). */
+.composer-menu .cm-opens {
+  flex: none;
+  align-self: center;
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
 .composer-menu .none {
   padding: var(--sp-4) var(--sp-8);
   color: var(--muted);

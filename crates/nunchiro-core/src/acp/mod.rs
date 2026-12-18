@@ -12,9 +12,7 @@ pub(crate) mod modes;
 mod options;
 pub(crate) use modes::supports_skip_permissions_for_name;
 pub(crate) use options::reported;
-use options::{
-    EFFORTS_FILE, MODELS_FILE, ModelOption, config_options, remember_options, remembered,
-};
+use options::{EFFORTS_FILE, InEffect, MODELS_FILE, ModelOption, remember_options, remembered};
 mod outside;
 pub mod probe;
 pub(crate) use outside::runs_of;
@@ -563,33 +561,32 @@ pub(crate) struct Acp {
     models: Option<ModelOption>,
     /// Ticket 994: its thinking level option (`thought_level`), likewise.
     efforts: Option<ModelOption>,
+    /// OD28-01i: the model and level it last reported in effect (the mode: `modes`): what `release` goes by.
+    in_effect: InEffect,
     /// Live ACP session modes (`availableModes` / `configOptions` category `mode`) and switch state.
     modes: modes::ModeTracker,
-    /// Stored startup mode (`accept-edits` / `manual`) and queue timestamp to apply once ready & idle.
-    pending_startup_mode: Option<(crate::api::CanonicalMode, std::time::Instant)>,
     /// Last observed `(ceiling, allow_full)` for best-effort timeout reverts.
     last_ceiling: (crate::api::PermissionChoice, bool),
     /// True when `agents.toml` entry `args` hardcodes an explicit `--mode` or skip/bypass flag.
     entry_has_fixed_mode: bool,
     /// True when the spawned ACP subprocess actually received `--dangerously-skip-permissions`.
     spawned_with_skip: bool,
-    /// The `session/set_config_option` in flight: whether it sets the thinking level (else the model), the value, and start time.
-    setting: Option<(bool, String, std::time::Instant)>,
+    /// The `session/set_config_option` in flight.
+    setting: Option<switch::Setting>,
     /// Ticket 994: the model and thinking level still to set (a seat's level slot, or a pick of both): one request at
     /// a time, each once the agent has listed its options. A prompt waits for it (`ready`).
     want: Option<(Option<String>, Option<String>)>,
     /// True when the active `want`/`setting` came from an owner `switch()` (vs a seat's start-time `want()`).
     owner_switch: bool,
-    /// OD28-01i: the model and thinking level a hand-off's start picked, while they are being set. They must apply
-    /// exactly: a part that does not stops the rest (`fail_start_pick`).
-    start_pick: Option<(Option<String>, Option<String>)>,
-    /// OD28-01i: the start pick or the startup mode did not apply. The registry then stops the rows this start queued
-    /// (`take_start_failed`), so no hand-off text goes in on the wrong model or mode.
-    start_failed: bool,
-    /// OD28-01i: the owner's stricter startup mode could not be set: no prompt goes in until a mode change succeeds.
+    /// OD28-01i: what must be in effect before a prompt goes in (`release`): the owner's permission mode, and whether it
+    /// was in effect since it was asked for (`mode_unmet`).
+    required_mode: Option<(crate::api::CanonicalMode, bool)>,
+    /// And the pick of each hand-off whose row waits here.
+    handoffs: Vec<switch::Handoff>,
+    /// The rows of hand-offs whose pick or mode did not apply, for the registry to stop (`take_stopped`).
+    stopped: Vec<String>,
+    /// Why the required mode is not in effect, once the chat said so.
     mode_blocked: Option<String>,
-    /// OD28-01i: the mode switch in flight is the startup one (`apply_startup_mode_if_idle`).
-    startup_switch: bool,
     /// Last error from an owner `switch()` (or its 15 s timeout), read once by `next_switch::advance`.
     switch_error: Option<String>,
     /// Set once when an owner switch errors or times out so the registry bumps its snapshot revision.
@@ -705,18 +702,18 @@ impl Acp {
             usage_provider,
             models: None,
             efforts: None,
+            in_effect: Default::default(),
             modes: modes::ModeTracker::new(supports_skip),
-            pending_startup_mode: None,
             last_ceiling: (crate::api::PermissionChoice::Ask, false),
             entry_has_fixed_mode,
             spawned_with_skip,
             setting: None,
             want: None,
             owner_switch: false,
-            start_pick: None,
-            start_failed: false,
+            required_mode: None,
+            handoffs: vec![],
+            stopped: vec![],
             mode_blocked: None,
-            startup_switch: false,
             switch_error: None,
             switch_dirty: false,
             session: None,
@@ -760,20 +757,9 @@ impl Acp {
     pub fn terminal_pids(&self) -> Vec<u32> {
         self.client.terminal_pids()
     }
-    /// A prompt can go now: the handshake finished, no turn is in flight, no mode switch is in flight,
-    /// and a seat's model is set (ticket 994: its first prompt must not run on the agent's default).
-    /// OD28-01i: and its start applied: the owner's startup mode is set and the start pick did not fail.
+    /// A prompt can go now (`release`).
     pub fn ready(&self) -> bool {
-        self.session.is_some() && !self.prompting && !self.modes.in_flight() && self.started()
-    }
-    /// OD28-01i: nothing of the start is pending or failed: its startup mode and its model and level are set (or the
-    /// start had none), and no failure waits for the registry. A pending startup mode never expires.
-    fn started(&self) -> bool {
-        self.want.is_none()
-            && self.setting.is_none()
-            && self.pending_startup_mode.is_none()
-            && !self.start_failed
-            && self.mode_blocked.is_none()
+        self.release().is_ok()
     }
     /// V2-CF4: the children this agent announced (`subagent_update`), read-only.
     pub fn kids(&self) -> &crate::chat::kids::Kids {
@@ -848,8 +834,11 @@ impl Acp {
         allow_full: bool,
     ) -> Result<Result<bool, String>, String> {
         self.last_ceiling = (ceiling, allow_full);
-        self.expire_startup_mode_timeout();
-        self.expire_mode_timeout(Some(meta));
+        self.expire_setting(meta);
+        self.expire_mode_timeout();
+        let waits =
+            |row: &str| (meta.send_queue.iter()).any(|s| s.id == row && s.status == "queued");
+        self.handoffs.retain(|h| waits(&h.row));
         self.tick_steer_slow();
         let id = meta.id.clone();
         let runs = runs_of(meta);
@@ -887,9 +876,8 @@ impl Acp {
                     self.config(meta, cfg, ceiling, allow_full);
                     self.flush(); // what `session/load` replayed
                     // OD28-01i: the owner's permission mode goes in before any model or level.
-                    self.queue_startup_mode(meta);
-                    self.apply_startup_mode_if_idle(meta, ceiling);
-                    self.apply_want(meta);
+                    self.require_startup_mode(meta, ceiling);
+                    self.apply_want();
                 }
                 Event::Failed(reason) => {
                     self.client.stop();
@@ -909,8 +897,7 @@ impl Acp {
                 }
                 Event::ModeSet(answer) => {
                     self.handle_mode_set(meta, answer, ceiling, allow_full);
-                    self.apply_want(meta);
-                    self.apply_startup_mode_if_idle(meta, ceiling);
+                    self.apply_want();
                 }
                 Event::TurnEnd { prompt, end } => {
                     self.flush();
@@ -949,7 +936,7 @@ impl Acp {
                 Event::Closed => return Ok(Ok(false)),
             }
         }
-        self.apply_startup_mode_if_idle(meta, ceiling);
+        self.judge();
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
@@ -1180,12 +1167,15 @@ impl Acp {
             // A cut update holds cut values: the last whole list stands.
             "config_option_update" if u["truncated"] != true => {
                 self.config(meta, &u["configOptions"], ceiling, allow_full);
+                self.config_reported();
+                self.mode_reported(meta, ceiling, allow_full);
             }
             "usage_update" if u["truncated"] != true => {
                 crate::session_context::observe_acp_usage(&meta.id, u);
             }
             _ => {
                 self.modes.apply_update(u, ceiling, allow_full);
+                self.mode_reported(meta, ceiling, allow_full);
             }
         }
     }
@@ -1212,7 +1202,12 @@ impl Acp {
         }
     }
 
-    /// The session's model and effort, and the model list when `options` holds the agent's config options.
+    fn show_in_effect(&self, meta: &mut Session) {
+        meta.model.clone_from(&self.in_effect.model);
+        meta.effort.clone_from(&self.in_effect.effort);
+    }
+
+    /// What the agent runs on now, and the model list, when `options` holds its config options.
     fn config(
         &mut self,
         meta: &mut Session,
@@ -1220,7 +1215,8 @@ impl Acp {
         ceiling: crate::api::PermissionChoice,
         allow_full: bool,
     ) {
-        config_options(meta, options);
+        self.in_effect.read(options);
+        self.show_in_effect(meta);
         if options.is_array() {
             (self.models, self.efforts) = remember_options(&self.home, &self.agent, options);
             self.modes.apply_config(options, ceiling, allow_full);
@@ -1229,23 +1225,9 @@ impl Acp {
 
     /// Sends the user's prompt as one turn.
     pub fn prompt(&mut self, meta: &Session, queue: &mut Queue, text: &str) -> Result<(), String> {
-        self.expire_startup_mode_timeout();
-        self.expire_mode_timeout(Some(meta));
+        self.expire_mode_timeout();
+        self.release()?;
         let session = self.session.clone().ok_or("agent is starting")?;
-        if self.prompting || self.modes.in_flight() {
-            return Err("agent is busy".into());
-        }
-        // OD28-01i: refused here too, not only by `ready`: no prompt runs looser than the owner's mode or on a model
-        // or level the start has not set.
-        if let Some(why) = &self.mode_blocked {
-            return Err(why.clone());
-        }
-        if !self.started() {
-            return Err(
-                "agent is starting: its permission mode, model or thinking level is not set yet"
-                    .into(),
-            );
-        }
         self.flush();
         self.push(json!({"kind":"turn","turn_id":null,"state":"started"}));
         self.push(json!({"kind":"message","role":"user","text":text}));

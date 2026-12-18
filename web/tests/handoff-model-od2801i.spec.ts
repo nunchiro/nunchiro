@@ -74,7 +74,7 @@ test('after a message, the Codex tab lists its models and the hand-off starts Co
   await app.keyboard.press('Escape');
 
   // The hand-off chip waits for Enter, naming the model it starts on; nothing started yet.
-  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+  await expect(app.locator('[data-handoff-chip]')).toContainText('prompts'); // Enter waits for the preview
   await expect(app.getByRole('separator').filter({ hasText: /Switching to Codex · .+ · high · handoff/ })).toBeVisible();
   expect(running(core).map((x) => x.kind)).toEqual(['claude']);
   await app.locator('#composer').fill('carry on');
@@ -112,7 +112,7 @@ test('after a message, an ACP agent tab lists the models it reported and the han
   await expect(levels(app).filter({ hasText: /^High$/ })).toBeVisible();
   await levels(app).filter({ hasText: /^High$/ }).click();
   await app.keyboard.press('Escape');
-  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+  await expect(app.locator('[data-handoff-chip]')).toContainText('prompts'); // Enter waits for the preview
   await app.locator('#composer').fill('carry on');
   await app.locator('#composer').press('Enter');
 
@@ -134,7 +134,7 @@ test('a saved ACP level the agent does not list is not sent with the hand-off', 
   await openTab(app, 'acme');
   await rows(app).filter({ hasText: /^Smart/ }).click();
   await app.keyboard.press('Escape');
-  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
+  await expect(app.locator('[data-handoff-chip]')).toContainText('prompts'); // Enter waits for the preview
   await app.locator('#composer').fill('carry on');
   await app.locator('#composer').press('Enter');
 

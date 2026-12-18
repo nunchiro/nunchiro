@@ -110,16 +110,37 @@ pub(super) fn select_option(options: &Value, category: &str) -> Option<ModelOpti
     })
 }
 
-/// Model and effort from the Session Config Options (categories `model` and `thought_level`).
-pub(super) fn config_options(meta: &mut crate::api::Session, options: &Value) {
-    for o in options.as_array().into_iter().flatten() {
-        let value = o["currentValue"]
-            .as_str()
-            .map(|v| v.chars().take(100).collect::<String>());
-        match o["category"].as_str() {
-            Some("model") => meta.model = value,
-            Some("thought_level") => meta.effort = value,
-            _ => {}
+/// OD28-01i: the model and thinking level the agent last reported in effect, never ones only asked for; `None`: not
+/// reported, or set without the agent saying what it runs on now. `Session::model` and `effort` show them.
+#[derive(Default)]
+pub(super) struct InEffect {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+}
+
+impl InEffect {
+    pub(super) fn part(&mut self, effort: bool) -> &mut Option<String> {
+        if effort {
+            &mut self.effort
+        } else {
+            &mut self.model
+        }
+    }
+    pub(super) fn is(&self, effort: bool, value: &str) -> bool {
+        (if effort { &self.effort } else { &self.model }).as_deref() == Some(value)
+    }
+    /// Takes what a config list says (categories `model` and `thought_level`; the first option of one counts, as in
+    /// `select_option`); a part the list leaves out stays as it was.
+    pub(super) fn read(&mut self, options: &Value) {
+        for o in options.as_array().into_iter().flatten().rev() {
+            let value = o["currentValue"]
+                .as_str()
+                .map(|v| v.chars().take(100).collect::<String>());
+            match o["category"].as_str() {
+                Some("model") => self.model = value,
+                Some("thought_level") => self.effort = value,
+                _ => {}
+            }
         }
     }
 }

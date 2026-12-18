@@ -398,16 +398,11 @@ fn passes(
     what: &str,
     mut done: impl FnMut(&Sessions) -> bool,
 ) {
-    for _ in 0..250 {
+    wait_for(what, &mut || {
         let mut core = registry.lock().unwrap();
         core.flush_delivery().unwrap();
-        if done(&core) {
-            return;
-        }
-        drop(core);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("timed out: {what}");
+        done(&core)
+    });
 }
 
 /// What the chat of `id` shows, one `role: text` row each.
@@ -458,7 +453,7 @@ fn acp_handoff_startup_mode_timeout_keeps_ask_and_delivers_nothing() {
         let mut core = registry.lock().unwrap();
         let acp = core.entries.get_mut(&id).unwrap().acp.as_mut().unwrap();
         acp.backdate_mode_in_flight(std::time::Duration::from_secs(16));
-        acp.backdate_startup_mode(std::time::Duration::from_secs(16));
+        acp.backdate_setting(std::time::Duration::from_secs(16));
     }
     passes(&registry, "the mode notice", |core| {
         chat_of(core, &id).contains("permission mode")
@@ -563,7 +558,7 @@ fn acp_handoff_running_pick_compares_the_pick_in_flight() {
     );
     let error = target((Some("fast"), None)).unwrap_err();
     assert!(
-        error.contains("already runs"),
+        error.contains("still switching"),
         "the default meanwhile: {error}"
     );
     end_handoff(registry, home);
@@ -662,5 +657,390 @@ fn acp_handoff_startup_mode_refused_blocks_until_a_mode_change_succeeds() {
         core.entries[&id].acp.as_ref().unwrap().ready()
     });
     assert_text_kept(&registry, &id, &log);
+    end_handoff(registry, home);
+}
+
+fn acp_of<'a>(core: &'a mut Sessions, id: &str) -> &'a mut crate::acp::Acp {
+    core.entries.get_mut(id).unwrap().acp.as_mut().unwrap()
+}
+
+/// Every set the agent has not answered (or not reported) for is 16 s old now.
+fn sixteen_seconds_on(registry: &std::sync::Mutex<Sessions>, id: &str) {
+    let mut core = registry.lock().unwrap();
+    let acp = acp_of(&mut core, id);
+    acp.backdate_mode_in_flight(std::time::Duration::from_secs(16));
+    acp.backdate_setting(std::time::Duration::from_secs(16));
+}
+
+/// The session `id` was handed off from.
+fn source_of(registry: &std::sync::Mutex<Sessions>, id: &str) -> String {
+    let core = registry.lock().unwrap();
+    let conversation = core.entries[id].meta.conversation.clone();
+    (core.entries.values())
+        .find(|e| e.meta.id != id && e.meta.conversation == conversation)
+        .map(|e| e.meta.id.clone())
+        .unwrap()
+}
+
+/// R2 MUST-FIX 1: a pick that fails at once (the agent no longer lists it) never loses its failure to a pass that
+/// runs before the hand-off row exists: 20 starts at the same time, none delivers.
+#[test]
+fn acp_handoff_stale_pick_never_delivers_in_20_parallel_starts() {
+    let runs: Vec<_> = (0..20)
+        .map(|n| {
+            std::thread::spawn(move || {
+                let (registry, home, id, log) = acp_handoff(
+                    &format!("acp-pick-stale-{n}"),
+                    &[],
+                    None,
+                    (Some("gone"), None),
+                );
+                passes(&registry, "the pick notice", |core| {
+                    chat_of(core, &id).contains("gone")
+                });
+                assert_text_kept(&registry, &id, &log);
+                end_handoff(registry, home);
+            })
+        })
+        .collect();
+    let failed = runs.into_iter().filter_map(|r| r.join().err()).count();
+    assert_eq!(failed, 0, "of 20 starts");
+}
+
+/// R2 MUST-FIX 2: an Ok answer that reports nothing is not the pick in effect: the core claims no model, sends no
+/// level and delivers nothing; with no report in 15 s the pick did not apply.
+#[test]
+fn acp_handoff_empty_set_reply_delivers_nothing() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-pick-empty-reply",
+        &["set-empty"],
+        None,
+        (Some("smart"), Some("low")),
+    );
+    passes(&registry, "the model set went in", |_| {
+        !received(&log, "session/set_config_option").is_empty()
+    });
+    for _ in 0..15 {
+        let mut core = registry.lock().unwrap();
+        core.flush_delivery().unwrap();
+        assert_ne!(core.entries[&id].meta.model.as_deref(), Some("smart"));
+        drop(core);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(received(&log, "session/prompt").is_empty());
+    sixteen_seconds_on(&registry, &id);
+    passes(&registry, "the pick notice", |core| {
+        chat_of(core, &id).contains("smart")
+    });
+    assert_text_kept(&registry, &id, &log);
+    assert_eq!(received(&log, "session/set_config_option").len(), 1);
+    end_handoff(registry, home);
+}
+
+/// The same empty answer with the report after it: the pick is in effect then, and the text goes in once.
+#[test]
+fn acp_handoff_empty_set_reply_waits_for_the_report() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-pick-late-report",
+        &["set-empty-late"],
+        None,
+        (Some("smart"), Some("low")),
+    );
+    passes(&registry, "the hand-off text went in", |core| {
+        let sent = !received(&log, "session/prompt").is_empty();
+        let meta = &core.entries[&id].meta;
+        assert!(
+            !sent
+                || (meta.model.as_deref(), meta.effort.as_deref()) == (Some("smart"), Some("low"))
+        );
+        sent
+    });
+    assert_eq!(received(&log, "session/prompt").len(), 1);
+    end_handoff(registry, home);
+}
+
+/// R2 MUST-FIX 2, the second probe: the level's answer says the agent went back to its first model.
+#[test]
+fn acp_handoff_effort_reply_that_resets_the_model_delivers_nothing() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-pick-effort-resets",
+        &["effort-resets-model"],
+        None,
+        (Some("smart"), Some("low")),
+    );
+    passes(&registry, "the pick notice", |core| {
+        chat_of(core, &id).contains("smart")
+    });
+    assert_text_kept(&registry, &id, &log);
+    let core = registry.lock().unwrap();
+    assert_eq!(core.entries[&id].meta.model.as_deref(), Some("fast"));
+    drop(core);
+    end_handoff(registry, home);
+}
+
+/// R2 MUST-FIX 3: the owner's Ask was set, then the model's answer (its mode option, or the mode update beside it)
+/// says the agent is in Auto: nothing goes in, the chat says why, and the stored mode stays the owner's.
+#[test]
+fn acp_handoff_model_reply_that_resets_the_mode_delivers_nothing() {
+    for (name, modes) in [
+        ("acp-pick-mode-reset", "modes:auto,request-review"),
+        ("acp-pick-mode-reset-cfg", "mode-config:auto,request-review"),
+    ] {
+        let (registry, home, id, log) = acp_handoff(
+            name,
+            &[modes, "model-resets-mode:auto"],
+            Some(crate::api::PermissionChoice::Ask),
+            (Some("smart"), None),
+        );
+        passes(&registry, "the mode notice", |core| {
+            chat_of(core, &id).contains("permission mode manual")
+        });
+        assert_text_kept(&registry, &id, &log);
+        let mut guard = registry.lock().unwrap();
+        let core = &mut *guard;
+        let entry = core.entries.get_mut(&id).unwrap();
+        assert_eq!(entry.meta.ran_mode.as_deref(), Some("manual"));
+        let acp = entry.acp.as_mut().unwrap();
+        assert_eq!(acp.current_mode(), Some("auto"), "{modes}");
+        assert!(acp.prompt(&entry.meta, &mut core.queue, "x").is_err());
+        drop(guard);
+        end_handoff(registry, home);
+    }
+}
+
+/// R2 MUST-FIX 3, the other way: the mode's answer says the model changed. It is kept, so a pick of the model the
+/// agent no longer runs on is set, not skipped.
+#[test]
+fn acp_handoff_mode_reply_that_changes_the_model_is_reconciled() {
+    for (name, pick, ends) in [
+        ("acp-pick-mode-model", (Some("fast"), None), "fast"),
+        ("acp-pick-mode-model-none", (None, None), "smart"),
+    ] {
+        let (registry, home, id, log) = acp_handoff(
+            name,
+            &["modes:auto,request-review", "mode-resets-model"],
+            Some(crate::api::PermissionChoice::Ask),
+            pick,
+        );
+        passes(&registry, "the hand-off text went in", |_| {
+            !received(&log, "session/prompt").is_empty()
+        });
+        let core = registry.lock().unwrap();
+        assert_eq!(
+            core.entries[&id].meta.model.as_deref(),
+            Some(ends),
+            "{name}"
+        );
+        drop(core);
+        let sets = received(&log, "session/set_config_option").len();
+        assert_eq!(sets, usize::from(pick.0.is_some()), "{name}");
+        end_handoff(registry, home);
+    }
+}
+
+/// An Ok answer to the startup mode that reports no mode is not that mode in effect: held, then blocked after 15 s.
+#[test]
+fn acp_handoff_mode_reply_without_a_report_delivers_nothing() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-pick-mode-silent",
+        &["modes:auto,request-review", "mode-set-silent"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    passes(&registry, "the startup mode went in", |_| {
+        !received(&log, "session/set_mode").is_empty()
+    });
+    for _ in 0..15 {
+        let mut core = registry.lock().unwrap();
+        core.flush_delivery().unwrap();
+        assert_eq!(acp_of(&mut core, &id).current_mode(), Some("auto"));
+        drop(core);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    sixteen_seconds_on(&registry, &id);
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual")
+    });
+    assert_text_kept(&registry, &id, &log);
+    end_handoff(registry, home);
+}
+
+/// R2 MUST-FIX 4: a seat blocked on its permission mode refuses a model switch and says what comes first, so nothing
+/// waits on anything; the mode change still goes through, and the switch after it.
+#[test]
+fn acp_model_switch_on_a_mode_blocked_seat_is_refused_until_the_mode_is_set() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-pick-mode-first",
+        &["modes:auto,request-review", "mode-set-fails-once"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual could not be set")
+    });
+    let switch =
+        |model: &str| (registry.lock().unwrap()).switch_model(&id, Some(model.into()), None);
+    let refused = switch("smart").unwrap_err();
+    assert!(refused.contains("permission mode first"), "{refused}");
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "manual")
+        .unwrap();
+    passes(&registry, "the owner's mode change", |core| {
+        core.entries[&id].acp.as_ref().unwrap().ready()
+    });
+    switch("smart").unwrap();
+    passes(&registry, "the model switch", |core| {
+        core.entries[&id].meta.model.as_deref() == Some("smart")
+    });
+    assert_text_kept(&registry, &id, &log);
+    end_handoff(registry, home);
+}
+
+/// The mode counts after the start too: a running chat whose agent goes to a looser mode by itself takes no message
+/// until the owner sets a mode; the waiting message goes in then.
+#[test]
+fn acp_agent_that_leaves_the_owners_mode_takes_no_prompt_until_it_is_set_again() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-mode-drift",
+        &["modes:auto,request-review"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && core.entries[&id].acp.as_ref().unwrap().ready()
+    });
+    let send = |text: &str| {
+        (registry.lock().unwrap())
+            .send("user", &id, text.into(), vec![], true)
+            .unwrap()
+    };
+    send("spoof-mode:auto");
+    passes(&registry, "the mode notice", |core| {
+        chat_of(core, &id).contains("permission mode manual")
+    });
+    send("after the drift");
+    for _ in 0..15 {
+        registry.lock().unwrap().flush_delivery().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(prompts(), 2, "the message waits");
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "manual")
+        .unwrap();
+    passes(&registry, "the waiting message went in", |_| prompts() == 3);
+    end_handoff(registry, home);
+}
+
+/// R2 MUST-FIX 5: while a live model switch runs, a hand-off that picks anything else is refused; the same pick is
+/// taken, and its text is stopped when that switch does not apply.
+#[test]
+fn acp_handoff_during_a_live_switch_takes_only_the_same_pick() {
+    let (registry, home, id, log) =
+        acp_handoff("acp-pick-live-switch", &["set-hang"], None, (None, None));
+    passes(&registry, "the first hand-off went in", |core| {
+        !received(&log, "session/prompt").is_empty()
+            && core.entries[&id].acp.as_ref().unwrap().ready()
+    });
+    let from = source_of(&registry, &id);
+    let again = |pick| {
+        handoff_send(
+            &registry,
+            None,
+            &from,
+            AgentKind::Acp,
+            Some("fake"),
+            "hand-off text",
+            pick,
+        )
+    };
+    (registry.lock().unwrap())
+        .switch_model(&id, Some("smart".into()), None)
+        .unwrap();
+    for pick in [(Some("fast"), Some("high")), (Some("smart"), Some("low"))] {
+        let error = again(pick).err().unwrap_or_default();
+        assert!(error.contains("still switching"), "{pick:?}: {error}");
+    }
+    let taken = again((Some("smart"), Some("high")));
+    assert!(matches!(&taken, Ok(Reply::Switched { session, .. }) if session.id == id));
+    sixteen_seconds_on(&registry, &id);
+    passes(&registry, "the pick notice", |core| {
+        chat_of(core, &id).contains("model smart")
+    });
+    for _ in 0..10 {
+        registry.lock().unwrap().flush_delivery().unwrap();
+    }
+    assert_eq!(received(&log, "session/prompt").len(), 1, "only the first");
+    let core = registry.lock().unwrap();
+    let shown = core.snapshot_session(&core.entries[&id].meta.clone());
+    assert_eq!(shown.stopped_sends.len(), 1);
+    drop(core);
+    end_handoff(registry, home);
+}
+
+/// A pick belongs to its hand-off: one that matched when it was sent, to a target whose agent changes its model
+/// before the text goes in, is stopped.
+#[test]
+fn acp_handoff_pick_is_checked_when_its_text_goes_in() {
+    let (registry, home, id, log) = acp_handoff("acp-pick-at-delivery", &[], None, (None, None));
+    passes(&registry, "the first hand-off went in", |core| {
+        !received(&log, "session/prompt").is_empty()
+            && core.entries[&id].acp.as_ref().unwrap().ready()
+    });
+    let from = source_of(&registry, &id);
+    (registry.lock().unwrap())
+        .send("user", &id, "become-smart".into(), vec![], true)
+        .unwrap();
+    let reply = handoff_send(
+        &registry,
+        None,
+        &from,
+        AgentKind::Acp,
+        Some("fake"),
+        "hand-off text",
+        (Some("fast"), Some("high")),
+    );
+    assert!(matches!(reply, Ok(Reply::Switched { .. })), "{reply:?}");
+    passes(&registry, "the pick notice", |core| {
+        chat_of(core, &id).contains("model fast")
+    });
+    assert_eq!(
+        received(&log, "session/prompt").len(),
+        2,
+        "not the hand-off"
+    );
+    end_handoff(registry, home);
+}
+
+/// A model switch that waits for the turn's end: no pick is taken, neither the model that runs nor the one to come.
+#[test]
+fn acp_handoff_pick_is_refused_while_a_switch_waits_for_the_turn() {
+    let (registry, home, id, log) = acp_handoff("acp-pick-waiting", &[], None, (None, None));
+    passes(&registry, "the first hand-off went in", |core| {
+        !received(&log, "session/prompt").is_empty()
+            && core.entries[&id].acp.as_ref().unwrap().ready()
+    });
+    let from = source_of(&registry, &id);
+    (registry.lock().unwrap())
+        .send("user", &id, "hold".into(), vec![], true)
+        .unwrap();
+    let request = Request::Session(SessionReq::SwitchModel {
+        id: id.clone(),
+        model: Some("smart".into()),
+        effort: None,
+        fast: None,
+        ultracode: None,
+    });
+    crate::sessions::switch_model(&registry, request).unwrap();
+    let target = |pick| {
+        (registry.lock().unwrap())
+            .handoff_target(&from, AgentKind::Acp, Some("fake"), pick)
+            .map(|(_, t)| t.ok())
+    };
+    for model in ["fast", "smart"] {
+        let error = target((Some(model), None)).unwrap_err();
+        assert!(error.contains("still switching"), "{model}: {error}");
+    }
+    assert_eq!(target((None, None)), Ok(Some(id)), "no pick");
     end_handoff(registry, home);
 }

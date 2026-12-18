@@ -18,7 +18,6 @@ fn start_pick(pick: Pick, acp: bool, ran: Option<&Session>) -> (Option<String>, 
         .map_or((None, None), |m| (m.model.clone(), m.effort.clone()))
 }
 /// A target that runs keeps its model, as a just-started Claude refuses a later switch: a different pick is refused.
-/// `runs`: the model and level it runs on, or (an ACP start still setting its pick) the ones it is being set to.
 fn running_pick(
     to: AgentKind,
     acp_agent: Option<&str>,
@@ -32,6 +31,24 @@ fn running_pick(
         "{} already runs in this conversation on its own model; change it there, or hand off without picking one",
         who(to, acp_agent)
     ))
+}
+/// `running_pick` for an ACP agent, whose model can change while it runs: each picked part must be what it runs on, or
+/// (OD28-01i) what a start or a model switch that still runs sets it to. With a switch that waits for the turn's end,
+/// neither what it runs on nor what it will run on is sure, so no pick is taken.
+fn running_acp_pick(acp: &crate::acp::Acp, entry: &Entry, pick: Pick) -> Result<(), String> {
+    let (runs, switching) = acp.heading();
+    let waits = (entry.delivery.next_switch.as_ref()).is_some_and(|n| n.is_active())
+        && !acp.switch_in_flight();
+    let fits = (pick.0.is_none() || pick.0 == runs.0) && (pick.1.is_none() || pick.1 == runs.1);
+    if pick == (None, None) || fits && !waits {
+        return Ok(());
+    }
+    let name = entry.meta.acp_agent.as_deref();
+    if switching || waits {
+        let who = who(AgentKind::Acp, name);
+        return Err(format!("{who} is still switching, try again in a moment"));
+    }
+    running_pick(AgentKind::Acp, name, runs, pick)
 }
 impl Sessions {
     /// v2-3a: what the handoff header and paths need from a session.
@@ -95,10 +112,11 @@ impl Sessions {
             .max_by_key(newest);
         if let Some(e) = earlier {
             if e.meta.state == SessionState::Running && (e.pty.is_some() || e.acp.is_some()) {
-                // OD28-01i: an ACP start still setting its pick reports the agent's default meanwhile.
-                let runs = (e.acp.as_ref().and_then(|a| a.pick_in_flight()))
-                    .unwrap_or((e.meta.model.as_deref(), e.meta.effort.as_deref()));
-                running_pick(to, acp_agent, runs, pick)?;
+                let runs = (e.meta.model.as_deref(), e.meta.effort.as_deref());
+                match &e.acp {
+                    Some(acp) => running_acp_pick(acp, e, pick)?,
+                    None => running_pick(to, acp_agent, runs, pick)?,
+                }
                 return Ok((conversation, Ok(e.meta.id.clone())));
             }
             // A Claude conversation exists on disk only after its first finished turn (`--resume` fails before).
@@ -176,14 +194,36 @@ impl Sessions {
         }
         Ok(())
     }
+    /// OD28-01i: a hand-off's text to an ACP agent waits as a row of its own, tied to its pick, before anything the
+    /// agent sent is read: a pick or permission mode that fails, however fast, then stops this row (`Acp::judge`).
+    fn queue_handoff(
+        &mut self,
+        id: &str,
+        text: String,
+        (model, effort): Pick,
+    ) -> Result<crate::delivery::Send, String> {
+        if !self.entry(id)?.agent_live() {
+            return Err("agent is not running".into());
+        }
+        if crate::delivery::blocked(&self.queue.items_of(id)) {
+            return Err("agent_blocked".into());
+        }
+        let send = self.begin_send("user", id, text, vec![], true, "queued")?;
+        if let Some(acp) = self.entry(id)?.acp.as_mut() {
+            let part = |p: Option<&str>| p.map(String::from);
+            acp.hold_handoff(send.id.clone(), part(model), part(effort));
+        }
+        Ok(send)
+    }
     /// v2-3b: both sessions join the conversation, then `text` goes to `target` as one user message through the
-    /// delivery path (queued until the agent is at its prompt).
+    /// delivery path (queued until the agent is at its prompt). An ACP target takes it only on `pick` (`queue_handoff`).
     pub(super) fn handoff_finish(
         &mut self,
         from: &str,
         target: &str,
         conversation: &str,
         text: String,
+        pick: Pick,
     ) -> Response {
         for id in [from, target] {
             if let Some(entry) = self.entries.get_mut(id) {
@@ -191,7 +231,11 @@ impl Sessions {
             }
         }
         self.save()?;
-        let Reply::Delivery { send } = self.send("user", target, text, vec![], true)? else {
+        let send = if self.entry(target)?.acp.is_some() {
+            self.queue_handoff(target, text, pick)?
+        } else if let Reply::Delivery { send } = self.send("user", target, text, vec![], true)? {
+            send
+        } else {
             return Err("handoff not sent".into());
         };
         // The other agent has the work now: the old one keeps no app.

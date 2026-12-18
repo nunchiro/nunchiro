@@ -70,22 +70,12 @@ pub(crate) fn handoff_send(
                 Err(e) => return Err(e),
             };
             launch.committed = true;
-            // OD28-01i: a hand-off's pick must apply exactly, or its text stays stopped in the new chat (a plain
-            // start with an unlisted model keeps the agent's own, ticket 358). Still unapplied: the agent's
-            // handshake is read under this lock only after the text is queued below.
-            if let Some(acp) = sessions
-                .entries
-                .get_mut(&session.id)
-                .and_then(|e| e.acp.as_mut())
-            {
-                acp.strict_start_pick();
-            }
             session.id
         }
         // Anything else is dropped here, which rolls the prepared launch back.
         (Err(_), _) => return Err("handoff target changed; try again".into()),
     };
-    sessions.handoff_finish(from, &target, &conversation, text)
+    sessions.handoff_finish(from, &target, &conversation, text, pick)
 }
 /// Ticket 39: whether a prepared hand-off launch starts what is decided now: every field the start uses (a field
 /// added to `StartSession` fails to compile here until it is compared).

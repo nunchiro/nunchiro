@@ -172,7 +172,7 @@ impl Sessions {
                     acp_allow_full,
                     acp_ledger.as_ref(),
                 )?;
-                changed |= stop_failed_start(entry, &mut self.send_meta.spent);
+                changed |= stop_handoffs(entry, &mut self.send_meta.spent);
                 continue;
             }
             let state = match entry.pty.as_mut().map(|p| (p.alive(), p.lost())) {
@@ -535,19 +535,13 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     file.write_all(format!("seen {code}\n").as_bytes())
 }
 
-/// OD28-01i: a start pick or startup mode that did not apply: what the start queued (the hand-off text) stays shown,
-/// stopped (`spent`), never sent on the wrong model or mode; Cancel send puts it back in the box. True when it did.
-fn stop_failed_start(entry: &mut Entry, spent: &mut std::collections::BTreeSet<String>) -> bool {
-    if !entry.acp.as_mut().is_some_and(|a| a.take_start_failed()) {
-        return false;
-    }
-    let queued = entry
-        .meta
-        .send_queue
-        .iter()
-        .filter(|s| s.status == "queued");
-    spent.extend(queued.map(|s| s.id.clone()));
-    true
+/// OD28-01i: a hand-off whose pick or permission mode did not apply: its text stays shown, stopped (`spent`), never
+/// sent on the wrong model or mode; Cancel send puts it back in the box. True when there was one.
+fn stop_handoffs(entry: &mut Entry, spent: &mut std::collections::BTreeSet<String>) -> bool {
+    let rows = entry.acp.as_mut().map(crate::acp::Acp::take_stopped);
+    let before = spent.len();
+    spent.extend(rows.into_iter().flatten());
+    spent.len() > before
 }
 
 #[allow(clippy::too_many_arguments)]

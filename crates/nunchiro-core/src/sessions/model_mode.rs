@@ -333,7 +333,7 @@ impl Sessions {
                 return Err("pick one of the agent's models".into());
             }
             let acp = self.entry(id)?.acp.as_mut().ok_or("agent is not running")?;
-            acp.switch(&meta, model, effort)?;
+            acp.switch(model, effort)?;
             return Ok(Reply::Ack);
         }
         // Ticket 358: Claude's own picker, which this switch walks, lists only its models, so a custom id starts a

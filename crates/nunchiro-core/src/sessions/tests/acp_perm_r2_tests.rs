@@ -611,14 +611,13 @@ fn r2_se_startup_mode_timeout_and_apply_want_after_mode_timeout() {
     // Start a hanging mode switch, queue a `want` model change while in-flight, then expire the mode timeout:
     // `apply_want` must run and send `session/set_config_option`!
     core.set_mode("user", &id, "accept-edits").unwrap();
-    let meta = core.entries[&id].meta.clone();
     core.entries
         .get_mut(&id)
         .unwrap()
         .acp
         .as_mut()
         .unwrap()
-        .want(&meta, Some("smart".into()), None);
+        .want(Some("smart".into()), None);
     assert!(logged_methods(&log, "session/set_config_option").is_empty());
     core.entries
         .get_mut(&id)
@@ -689,7 +688,7 @@ fn r2_se_startup_mode_timeout_and_apply_want_after_mode_timeout() {
         .acp
         .as_mut()
         .unwrap()
-        .backdate_startup_mode(std::time::Duration::from_secs(16));
+        .backdate_setting(std::time::Duration::from_secs(16));
     core2.refresh().unwrap();
     assert!(
         core2.entries[&id2].acp.as_ref().unwrap().ready(),
@@ -1087,7 +1086,7 @@ fn r3_se_dual_model_and_effort_set_hang_timeout_unblocks_ready() {
         .acp
         .as_mut()
         .unwrap()
-        .backdate_startup_mode(std::time::Duration::from_secs(16));
+        .backdate_setting(std::time::Duration::from_secs(16));
     core.refresh().unwrap();
     assert!(
         core.entries[&id].acp.as_ref().unwrap().ready(),

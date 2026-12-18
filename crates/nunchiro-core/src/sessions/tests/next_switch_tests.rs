@@ -742,7 +742,7 @@ fn failed_or_hung_switch_keeps_the_model_and_releases_the_queue() {
                     .acp
                     .as_mut()
                     .unwrap()
-                    .backdate_startup_mode(std::time::Duration::from_secs(20));
+                    .backdate_setting(std::time::Duration::from_secs(20));
                 break;
             }
             assert!(start.elapsed() < std::time::Duration::from_secs(10));

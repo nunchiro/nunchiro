@@ -2,10 +2,37 @@
 use super::{Acp, ModelOption};
 use crate::api::Session;
 use serde_json::{Value, json};
+use std::time::Instant;
+
+/// The `session/set_config_option` in flight: the thinking level, or the model.
+pub(super) struct Setting {
+    pub(super) effort: bool,
+    pub(super) value: String,
+    pub(super) since: Instant,
+    /// The agent answered Ok without saying what it runs on: the set ends once it does (or in 15 s).
+    pub(super) acked: bool,
+}
+
+/// OD28-01i: a hand-off's row that waits in this seat's queue, and the model and level it must go in on (`None`: any).
+pub(super) struct Handoff {
+    pub(super) row: String,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+/// Why a set counts as not applied after 15 s.
+pub(super) fn no_report(acked: bool) -> &'static str {
+    if acked {
+        "the agent did not report it in 15 s"
+    } else {
+        "no answer in 15 s"
+    }
+}
 
 impl Acp {
     pub fn validate_switch(&self, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
         self.session.as_ref().ok_or("agent is starting")?;
+        self.mode_first()?;
         if let Some(m) = model {
             self.listed(false, m)?;
         }
@@ -15,8 +42,19 @@ impl Acp {
         Ok(())
     }
 
+    /// OD28-01i: no model or level is taken while the seat's permission mode is not in effect, so neither waits for
+    /// the other.
+    fn mode_first(&self) -> Result<(), String> {
+        match &self.mode_blocked {
+            Some(why) if self.mode_unmet() => {
+                Err(format!("set this chat's permission mode first: {why}"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn switch_in_flight(&self) -> bool {
-        self.setting.is_some() || self.want.is_some()
+        self.setting.is_some() || self.want.is_some() && !self.mode_unmet()
     }
 
     pub fn mode_in_flight(&self) -> bool {
@@ -31,38 +69,126 @@ impl Acp {
         std::mem::take(&mut self.switch_dirty)
     }
 
-    /// OD28-01i: true once when the start pick or the startup mode did not apply; the registry then stops the rows
-    /// queued for this start (`Sessions::refresh`).
-    pub fn take_start_failed(&mut self) -> bool {
-        std::mem::take(&mut self.start_failed)
+    /// OD28-01i: the one check before anything goes into the seat, for a waiting row (`ready`) and for the prompt itself:
+    /// nothing is being changed, and each value the seat requires (the owner's permission mode, a hand-off's model and
+    /// level) is the one the agent last reported in effect.
+    pub(super) fn release(&self) -> Result<(), String> {
+        self.session.as_ref().ok_or("agent is starting")?;
+        if self.prompting || self.modes.in_flight() || self.setting.is_some() {
+            return Err("agent is busy".into());
+        }
+        if self.mode_unmet() {
+            let why = self.mode_blocked.as_deref();
+            return Err(why.unwrap_or("its permission mode is not set yet").into());
+        }
+        if self.want.is_some() || self.handoffs.iter().any(|h| self.unmet(h).is_some()) {
+            return Err("its model or thinking level is not set yet".into());
+        }
+        Ok(())
     }
 
-    /// OD28-01i: the model and level the start is still setting: what this target runs on for a hand-off that meets
-    /// it meanwhile (the agent reports its own default until the pick is set).
-    pub fn pick_in_flight(&self) -> Option<(Option<&str>, Option<&str>)> {
-        self.start_pick
-            .as_ref()
-            .map(|(m, e)| (m.as_deref(), e.as_deref()))
+    /// The first part of a hand-off's pick that is not in effect: whether it is the level, and its value.
+    fn unmet<'a>(&self, handoff: &'a Handoff) -> Option<(bool, &'a str)> {
+        [(false, &handoff.model), (true, &handoff.effort)]
+            .into_iter()
+            .filter_map(|(effort, pick)| Some((effort, pick.as_deref()?)))
+            .find(|(effort, value)| !self.in_effect.is(*effort, value))
     }
 
-    /// OD28-01i: the model and level this start still has to set are a hand-off's pick: unlike a plain start's or a
-    /// seat's level slot, they must apply exactly, or the rows queued for the start never go in.
-    pub fn strict_start_pick(&mut self) {
-        self.start_pick = self.want.clone();
+    /// OD28-01i: the hand-off queued as `row` goes in only on this model and level.
+    pub fn hold_handoff(&mut self, row: String, model: Option<String>, effort: Option<String>) {
+        self.handoffs.push(Handoff { row, model, effort });
     }
 
-    /// OD28-01i: a part of the start pick that did not apply stops the rest (no level onto the wrong model) and the
-    /// rows queued for the start (`take_start_failed`); the chat names the pick.
-    pub(super) fn fail_start_pick(&mut self, effort: bool, value: &str, why: &str) {
-        let what = if effort { "thinking level" } else { "model" };
+    /// OD28-01i: the hand-off rows that will not go in (`Sessions::refresh` shows them stopped).
+    pub fn take_stopped(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.stopped)
+    }
+
+    /// OD28-01i: the model and level this agent runs on once what is being set is set, and whether anything is.
+    pub fn heading(&self) -> ((Option<&str>, Option<&str>), bool) {
+        let part = |effort: bool| {
+            let want =
+                (self.want.as_ref()).and_then(|(m, e)| if effort { e } else { m }.as_deref());
+            let set = self.setting.as_ref().filter(|s| s.effort == effort);
+            let now = if effort {
+                &self.in_effect.effort
+            } else {
+                &self.in_effect.model
+            };
+            want.or(set.map(|s| s.value.as_str())).or(now.as_deref())
+        };
+        let switching = self.session.is_none()
+            || self.setting.is_some()
+            || self.want.is_some()
+            || self.modes.in_flight();
+        ((part(false), part(true)), switching)
+    }
+
+    /// OD28-01i: with nothing left to wait for, what the seat requires and the agent does not report in effect will not
+    /// come by itself: the chat says so, and the hand-offs waiting on it are stopped.
+    pub(super) fn judge(&mut self) {
+        if self.session.is_none() || self.modes.in_flight() || self.setting.is_some() {
+            return;
+        }
+        if self.mode_unmet() {
+            if self.mode_blocked.is_none() || !self.handoffs.is_empty() {
+                self.block_mode(&self.modes.now_text());
+            }
+            return;
+        }
+        self.mode_blocked = None;
+        if let Some((_, met)) = self.required_mode.as_mut() {
+            *met = true;
+        }
+        self.apply_want(); // one that waited for the mode
+        // A turn that runs may still change it; the pick counts when its text can go in.
+        if self.want.is_none() && self.setting.is_none() && !self.prompting {
+            self.fail_picks(None, "the agent runs on another one");
+        }
+    }
+
+    /// Stops the hand-offs whose pick is not in effect (`part`: only those waiting on the level, or on the model) and
+    /// what was still to be set for them, so no level goes onto the wrong model; the chat names the pick. True when
+    /// one was.
+    fn fail_picks(&mut self, part: Option<bool>, why: &str) -> bool {
+        let mut named = None;
+        let (mut kept, mut failed) = (vec![], vec![]);
+        for handoff in std::mem::take(&mut self.handoffs) {
+            match self.unmet(&handoff) {
+                Some((effort, value)) if part.is_none_or(|p| p == effort) => {
+                    named.get_or_insert((effort, value.to_string()));
+                    failed.push(handoff.row);
+                }
+                _ => kept.push(handoff),
+            }
+        }
+        self.handoffs = kept;
+        self.stopped.extend(failed);
+        let Some((effort, value)) = named else {
+            return false;
+        };
         self.want = None;
-        self.start_pick = None;
-        self.start_failed = true;
-        self.flush();
-        self.push(json!({"kind":"message","role":"assistant","notice":true,
-            "text":format!("The {what} {value} picked for this chat could not be set ({why}). Your message was not sent; Cancel send puts it back in the box.")}));
+        let what = if effort { "thinking level" } else { "model" };
+        self.notice(format!("The {what} {value} picked for this chat could not be set ({why}). Your message was not sent; Cancel send puts it back in the box."));
+        true
     }
 
+    pub(super) fn notice(&mut self, text: String) {
+        self.flush();
+        self.push(json!({"kind":"message","role":"assistant","notice":true,"text":text}));
+    }
+
+    /// §5.3: for an owner pick, a failed model step must not continue to the effort step.
+    pub(super) fn end_owner_switch(&mut self, error: String) {
+        self.want = None;
+        self.owner_switch = false;
+        self.switch_error = Some(error);
+        self.switch_dirty = true;
+    }
+
+    /// The answer to a model or level set: the whole config in it is what the agent runs on now. An Ok that does not
+    /// say what the set part is leaves it unknown, and the set waits for the agent's next report.
     pub(super) fn handle_config_set(
         &mut self,
         meta: &mut Session,
@@ -70,51 +196,80 @@ impl Acp {
         ceiling: crate::api::PermissionChoice,
         allow_full: bool,
     ) {
-        let set = self.setting.take();
-        let effort = set.as_ref().is_some_and(|(effort, _, _)| *effort);
-        if let (Err(error), Some((effort, value, _))) = (&answer, &set)
-            && self.start_pick.is_some()
-        {
-            self.fail_start_pick(*effort, value, error);
+        let Some(set) = self.setting.take() else {
             return;
-        }
+        };
         match answer {
-            Ok(config) if config.is_array() => self.config(meta, &config, ceiling, allow_full),
-            Ok(_) => match &set {
-                Some((true, value, _)) => meta.effort = Some(value.clone()),
-                Some((false, value, _)) => meta.model = Some(value.clone()),
-                None => {}
-            },
-            Err(error) => {
-                let what = if effort { "Thinking level" } else { "Model" };
-                self.flush();
-                self.push(json!({"kind":"message","role":"assistant","notice":true,
-                    "text":format!("{what} change failed: {error}")}));
-                if self.owner_switch {
-                    // §5.3: for an owner pick, a failed model step must not continue to the effort step.
-                    self.want = None;
-                    self.owner_switch = false;
-                    self.switch_error = Some(error);
-                    self.switch_dirty = true;
-                    self.apply_startup_mode_if_idle(meta, ceiling);
+            Ok(result) => {
+                if !self.in_effect.is(set.effort, &set.value) {
+                    *self.in_effect.part(set.effort) = None;
+                }
+                self.config(meta, &result["configOptions"], ceiling, allow_full);
+                if self.in_effect.part(set.effort).is_none() {
+                    self.setting = Some(Setting { acked: true, ..set });
                     return;
                 }
+                self.finish_setting(&set);
+            }
+            Err(error) => {
+                if !self.fail_picks(Some(set.effort), &error) {
+                    let what = if set.effort {
+                        "Thinking level"
+                    } else {
+                        "Model"
+                    };
+                    self.notice(format!("{what} change failed: {error}"));
+                }
+                if self.owner_switch {
+                    return self.end_owner_switch(error);
+                }
+                self.apply_want();
             }
         }
-        // OD28-01i: an Ok answer that left the agent on another value did not apply the pick.
-        if let Some((effort, value, _)) = &set
-            && self.start_pick.is_some()
-            && (if *effort { &meta.effort } else { &meta.model }).as_deref() != Some(value.as_str())
-        {
-            self.fail_start_pick(*effort, value, "the agent kept another one");
-            return;
+    }
+
+    /// An update said what the agent runs on: ends a set it had answered without saying so.
+    pub(super) fn config_reported(&mut self) {
+        let told = |s: &mut Setting| s.acked && self.in_effect.is(s.effort, &s.value);
+        if let Some(set) = self.setting.take_if(told) {
+            self.finish_setting(&set);
         }
-        self.apply_want(meta);
+    }
+
+    /// The agent said what it runs on after `set`: the next part, when it is what was asked for or nobody needs it.
+    fn finish_setting(&mut self, set: &Setting) {
+        if !self.in_effect.is(set.effort, &set.value) {
+            self.fail_picks(Some(set.effort), "the agent kept another one");
+        }
+        self.apply_want();
         if self.owner_switch && self.setting.is_none() && self.want.is_none() {
             self.owner_switch = false;
             self.switch_dirty = true;
         }
-        self.apply_startup_mode_if_idle(meta, ceiling);
+    }
+
+    /// A model or level set with no answer, or none that says what the agent runs on, ends after 15 s: not applied,
+    /// and what it runs on is unknown until it says so.
+    pub(super) fn expire_setting(&mut self, meta: &mut Session) {
+        let old = |s: &mut Setting| s.since.elapsed() >= super::modes::MODE_SWITCH_TIMEOUT;
+        let Some(set) = self.setting.take_if(old) else {
+            return;
+        };
+        self.client.clear_setting();
+        *self.in_effect.part(set.effort) = None;
+        self.show_in_effect(meta);
+        self.fail_picks(Some(set.effort), no_report(set.acked));
+        self.want = None;
+        if self.owner_switch {
+            self.end_owner_switch(no_report(set.acked).into());
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn backdate_setting(&mut self, ago: std::time::Duration) {
+        if let Some(set) = self.setting.as_mut() {
+            set.since = Instant::now().checked_sub(ago).unwrap_or(set.since);
+        }
     }
 
     /// The agent's option for the model (ticket 358) or the thinking level (ticket 994), when it listed `value` in it:
@@ -139,15 +294,10 @@ impl Acp {
     /// Ticket 358: asks the agent to run `model`, which must be one it reported; ticket 994: and at `effort`, which
     /// must be a thinking level it listed. Refused before anything is sent; the session's model and effort change when
     /// the agent answers.
-    pub fn switch(
-        &mut self,
-        meta: &Session,
-        model: Option<String>,
-        effort: Option<String>,
-    ) -> Result<(), String> {
-        self.expire_startup_mode_timeout();
-        self.expire_mode_timeout(Some(meta));
+    pub fn switch(&mut self, model: Option<String>, effort: Option<String>) -> Result<(), String> {
+        self.expire_mode_timeout();
         self.session.as_ref().ok_or("agent is starting")?;
+        self.mode_first()?;
         if self.prompting
             || !self.asks.is_empty()
             || self.setting.is_some()
@@ -163,27 +313,21 @@ impl Acp {
         }
         self.owner_switch = true;
         self.switch_error = None;
-        self.want_inner(meta, model, effort, true);
+        self.want_inner(model, effort, true);
         Ok(())
     }
 
     /// Ticket 994: a seat's level slot, set once the agent has listed its options (`apply_want`): at its handshake, or
     /// at once when the handshake already ended (a fast agent answers before the seat's start asks), so no prompt
     /// waits on a want nothing would apply.
-    pub fn want(&mut self, meta: &Session, model: Option<String>, effort: Option<String>) {
-        self.want_inner(meta, model, effort, false);
+    pub fn want(&mut self, model: Option<String>, effort: Option<String>) {
+        self.want_inner(model, effort, false);
     }
 
-    fn want_inner(
-        &mut self,
-        meta: &Session,
-        model: Option<String>,
-        effort: Option<String>,
-        owner: bool,
-    ) {
+    fn want_inner(&mut self, model: Option<String>, effort: Option<String>, owner: bool) {
         self.owner_switch = owner;
         self.want = (model.is_some() || effort.is_some()).then_some((model, effort));
-        self.apply_want(meta);
+        self.apply_want();
         if self.owner_switch && self.setting.is_none() && self.want.is_none() {
             self.owner_switch = false;
         }
@@ -192,12 +336,9 @@ impl Acp {
     /// Sends the next part of `want`, the model first (an agent's thinking levels may follow its model), each after the
     /// answer to the one before. A part the agent does not list, or cannot take now, is said in the chat and left as
     /// the agent has it.
-    pub(super) fn apply_want(&mut self, meta: &Session) {
-        // OD28-01i: the startup mode first; nothing is set on a seat whose mode could not be.
-        if self.modes.in_flight()
-            || self.pending_startup_mode.is_some()
-            || self.mode_blocked.is_some()
-        {
+    pub(super) fn apply_want(&mut self) {
+        // OD28-01i: the permission mode first; nothing is set on a seat whose mode is not in effect.
+        if self.modes.in_flight() || self.mode_unmet() {
             return;
         }
         let Some(session) = self.session.clone() else {
@@ -213,11 +354,9 @@ impl Acp {
                 .or_else(|| effort.take().map(|e| (true, e)))
             else {
                 self.want = None;
-                self.start_pick = None;
                 return;
             };
-            let now = if effort { &meta.effort } else { &meta.model };
-            if now.as_deref() == Some(value.as_str()) {
+            if self.in_effect.is(effort, &value) {
                 continue;
             }
             let sent = self
@@ -225,22 +364,21 @@ impl Acp {
                 .map(|o| o.id.clone())
                 .and_then(|option| self.client.set_config_option(&session, &option, &value));
             match sent {
-                Ok(()) => self.setting = Some((effort, value, std::time::Instant::now())),
-                Err(error) if self.start_pick.is_some() => {
-                    self.fail_start_pick(effort, &value, &error);
-                    return;
+                Ok(()) => {
+                    self.setting = Some(Setting {
+                        effort,
+                        value,
+                        since: Instant::now(),
+                        acked: false,
+                    })
                 }
                 Err(error) => {
-                    let what = if effort { "thinking level" } else { "model" };
-                    self.flush();
-                    self.push(json!({"kind":"message","role":"assistant","notice":true,
-                        "text":format!("The {what} {value} was not set ({error}); this agent runs on its own choice.")}));
+                    if !self.fail_picks(Some(effort), &error) {
+                        let what = if effort { "thinking level" } else { "model" };
+                        self.notice(format!("The {what} {value} was not set ({error}); this agent runs on its own choice."));
+                    }
                     if self.owner_switch {
-                        self.want = None;
-                        self.owner_switch = false;
-                        self.switch_error = Some(error);
-                        self.switch_dirty = true;
-                        return;
+                        return self.end_owner_switch(error);
                     }
                 }
             }

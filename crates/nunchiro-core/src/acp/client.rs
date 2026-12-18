@@ -58,10 +58,10 @@ pub enum Event {
     },
     /// One `session/update` body.
     Update(Value),
-    /// Ticket 358: the answer to `session/set_config_option`: the agent's config options (`Null` when it sent none), or its error.
+    /// Ticket 358: the answer to `session/set_config_option`: its result (with the agent's config options, when it sent them), or its error.
     ConfigSet(Result<Value, String>),
-    /// Answer to `session/set_mode` (or mode `session/set_config_option`): optional reported mode id, or error.
-    ModeSet(Result<Option<String>, String>),
+    /// Answer to `session/set_mode` (or mode `session/set_config_option`): its result, or its error.
+    ModeSet(Result<Value, String>),
     /// A prompt's response: prompt id plus `(stop_reason, optional_usage)` or the error.
     TurnEnd {
         prompt: u64,
@@ -502,15 +502,12 @@ impl Reader {
             }
             Some(OPEN) if self.initialized && !self.opened => self.handle_open(m, error),
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.mode_setting, id) => {
-                let res = error.map_or_else(
-                    || Ok(super::modes::extract_set_mode_reply(&m["result"])),
-                    Err,
-                );
+                let res = error.map_or_else(|| Ok(m["result"].clone()), Err);
                 let _ = self.tell.send(Event::ModeSet(res));
                 true
             }
             Some(id) if id >= FIRST_PROMPT && self.take_id(&self.setting, id) => {
-                let res = error.map_or_else(|| Ok(m["result"]["configOptions"].clone()), Err);
+                let res = error.map_or_else(|| Ok(m["result"].clone()), Err);
                 let _ = self.tell.send(Event::ConfigSet(res));
                 true
             }
@@ -527,6 +524,16 @@ impl Reader {
                     Err,
                 );
                 let _ = self.tell.send(Event::TurnEnd { prompt: id, end });
+                true
+            }
+            // OD28-01i: a set's answer after its 15 s, or a revert's, ends nothing, but the config in it is the agent's
+            // now: taken as the update the agent may send at any time.
+            Some(id) if id >= FIRST_PROMPT && m["result"]["configOptions"].is_array() => {
+                let mut update = json!({"sessionUpdate":"config_option_update",
+                    "configOptions":m["result"]["configOptions"]});
+                if fit(&mut update) {
+                    let _ = self.tell.send(Event::Update(update));
+                }
                 true
             }
             _ => {

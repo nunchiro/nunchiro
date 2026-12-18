@@ -17,6 +17,7 @@ import './layout.css';
 import './keys.css';
 import './chrome.css';
 import './widget-quiet.css'; // ticket 1041 lane 7b: quiet buttons and fields inside the widgets
+import './hands/TccWarningRow.css';
 
 syncBreathing();
 /** The UI language's catalogue, loaded while the boot hand-off runs and before the first draw, so the window never shows English first

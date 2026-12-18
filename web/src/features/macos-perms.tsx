@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import { sendHands } from '../hands/send';
+import { TccWarningRow } from '../hands/TccWarningRow';
 import type { Key, T } from '../i18n';
 import { SETTINGS_URLS } from '../PermissionNeeded';
 import { PageActions, PageSummary } from '../settings/shell/PageActions';
@@ -59,9 +60,10 @@ const HANDS_EVERY = 3000;
 /** The one permission Nunchiro Hands needs, read from the helper itself: unknown while the helper does not run. */
 function AccessibilitySection({ core, t }: { core: CoreClient; t: T }) {
   const [granted, setGranted] = useState<boolean | null | undefined>(undefined);
+  const [tcc, setTcc] = useState<{ warning: boolean; held: readonly string[] } | null>(null);
   useEffect(() => {
     let live = true;
-    const read = () =>
+    const read = () => {
       void sendHands(core, 'hands_status').then(
         (r) => {
           const s = r as unknown as { available: boolean; granted_apps: string[] };
@@ -69,6 +71,16 @@ function AccessibilitySection({ core, t }: { core: CoreClient; t: T }) {
         },
         () => live && setGranted(null),
       );
+      void sendHands(core, 'hands_tcc_check').then(
+        (r) => {
+          const s = r as unknown as { warning?: unknown; held?: unknown };
+          if (!live) return;
+          const held = Array.isArray(s?.held) ? s.held.filter((k): k is string => typeof k === 'string') : [];
+          setTcc({ warning: s?.warning === true, held });
+        },
+        () => live && setTcc(null),
+      );
+    };
     read();
     const every = setInterval(read, HANDS_EVERY);
     return () => {
@@ -94,6 +106,9 @@ function AccessibilitySection({ core, t }: { core: CoreClient; t: T }) {
           </button>
         }
       />
+      {tcc?.warning && tcc.held.length > 0 && (
+        <TccWarningRow warning={tcc.warning} held={tcc.held} t={t} onOpenSettings={() => openPane(PANE_URLS.accessibility)} />
+      )}
     </Sec>
   );
 }

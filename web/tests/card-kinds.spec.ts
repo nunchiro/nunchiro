@@ -143,7 +143,8 @@ test('errors_plain_known_all_languages: each KNOWN line has its own words and it
   const gitActions = await import('../src/i18n/areas/git-actions'); // gitActions.err.*: the Diff panel's Push refusals
   const stepCards = await import('../src/i18n/areas/step-cards'); // step.err.*: the Step, Lease and pay cards' refusals
   const digest = await import('../src/i18n/areas/digest'); // digest.receipt.*: receipt undo refusals
-  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards, digest }) as unknown as Record<string, Record<string, string>>;
+  const botSkills = await import('../src/i18n/areas/bot-skills'); // bots.skills.err.*: per-bot local skill refusals
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards, digest, botSkills }) as unknown as Record<string, Record<string, string>>;
   expect(KNOWN.length).toBeGreaterThan(30);
   const missing: string[] = [];
   for (const lang of ALL_LANGS) {

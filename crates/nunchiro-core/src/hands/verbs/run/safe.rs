@@ -8,6 +8,17 @@ use crate::hands::{authority, batch::Series, gate, latch};
 use nunchiro_wire::BatchStatus::{self, MayHaveRun, Stopped};
 
 fn check_current(act: &Act<'_>, lease: &LeaseView, revision: u64) -> Result<(), String> {
+    check_context(act, revision)?;
+    if act.deadline.1.is_some() && lease::for_home(act.home).tripped(act.session_id) {
+        return Err("Careful does not allow batches".into());
+    }
+    if let Some(why) = gate::refusal(act.home, &lease.under()) {
+        return Err(why);
+    }
+    Ok(())
+}
+
+fn check_context(act: &Act<'_>, revision: u64) -> Result<(), String> {
     let (home, sid, app) = (act.home, act.session_id, &act.bundle);
     if act.deadline.left().is_zero() {
         return Err("batch_deadline".into());
@@ -21,9 +32,6 @@ fn check_current(act: &Act<'_>, lease: &LeaseView, revision: u64) -> Result<(), 
     steer::check_act(home, sid, app, act.snapshot_id).map_err(|e| e.told())?;
     if !act.is_open() || taint::locked(home, app) {
         return Err(steer::SIGNED_IN.told());
-    }
-    if let Some(why) = gate::refusal(home, &lease.under()) {
-        return Err(why);
     }
     Ok(())
 }
@@ -106,7 +114,7 @@ impl Series {
         outbox: &impl OutboxBridge,
     ) -> Result<(), (BatchStatus, String)> {
         let (hold, w) = self.prepare(act, outbox).map_err(|why| (Stopped, why))?;
-        let (end, res) = act.run(hold, Some(&w), false, None);
+        let (end, res, _) = act.run(hold, Some(&w), false, None);
         autonomy::end_if_over(act.home, act.session_id, outbox);
         let reply = res.map(|d| act.reply(d));
         super::super::record_verb_outcome(
@@ -204,10 +212,16 @@ pub(super) fn highlight(act: &Act<'_>, outbox: &impl OutboxBridge) -> Result<Han
     let w = safe_check(act, &lease, revision, outbox).map_err(|_| guide::refused())?;
     let hold = reserve(act, &lease, revision)?;
     let token = guide::begin(act.home, None, revision);
-    let (_, res) = act.run(hold, Some(&w), false, Some(token));
+    let (_, res, settlement) = act.run(hold, Some(&w), false, Some(token));
     autonomy::end_if_over(act.home, act.session_id, outbox);
-    if !res.as_ref().is_ok_and(|data| data["ok"] == true)
-        || check_current(act, &lease, revision).is_err()
+    let current = match settlement {
+        lease::Settlement::Active => check_current(act, &lease, revision).is_ok(),
+        lease::Settlement::Spent => check_context(act, revision).is_ok(),
+        lease::Settlement::Gone => false,
+    };
+    if !current
+        || !lease::for_home(act.home).guide_active(token, revision)
+        || !res.as_ref().is_ok_and(|data| data["ok"] == true)
     {
         guide::finish(act.home, token);
         return Err(guide::refused());

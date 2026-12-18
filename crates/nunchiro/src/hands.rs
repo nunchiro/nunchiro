@@ -483,6 +483,8 @@ fn render(reply: &HandsReply) -> Told {
     match reply {
         HandsReply::Batch { stop_reason, .. } => {
             let body = serde_json::to_string(reply).expect("wire reply");
+            // Keep the sanitized JSON on one line even when clean normalizes Unicode separators.
+            let body = clean(&body).replace('\n', "\\n");
             let warning = if stop_reason.as_deref() == Some("may_have_run") {
                 "Do not repeat this step. Take a fresh snapshot first.\n"
             } else {

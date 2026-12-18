@@ -1,5 +1,5 @@
 {
-  "batch_deadline": "agent: only a session can request a batch of app actions",
+  "batch_deadline": "agent: the batch reached its 20-second wall-clock deadline",
   "not_safe": "agent: the batch stops when the next control needs a card",
   "lease_ended": "agent: a batch cannot continue under a different lease",
   "ref_stale": "agent: the snapshot behind a batch no longer matches the window"

@@ -74,6 +74,9 @@ final class HandsAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         ActGate.shared.watchOwnerLeavingApps()
+        EscapeWatch.shared.onDismissPreview = { id in
+            DispatchQueue.main.async { GuideOverlay.shared.hide(through: id) }
+        }
         EscapeWatch.shared.onStop = { job in
             DispatchQueue.main.async { BotCursorOverlay.shared.hide(); GuideOverlay.shared.hide() }
             Self.ownerStopExit([job.callerKey], homePath: homePath, socketPath: sockPath, tokenPath: tokenPath)

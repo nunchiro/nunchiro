@@ -92,6 +92,12 @@ fn rows() -> Vec<Row> {
             Who::Op,
         ),
         job("guide_preview", Who::Owner),
+        Row {
+            name: "press in a batch".into(),
+            op: "hands_verb",
+            args: json!({"verb":press(), "batch_until_ms": u64::MAX}),
+            who: Who::Op,
+        },
         verb(press(), true, Who::Lease),
         verb(press(), false, Who::Op),
         verb(HandVerb::SetValue { index, text }, false, Who::Op),
@@ -441,6 +447,9 @@ fn every_write_needs_the_helper_with_the_gate() {
     let home = Path::new("/nonexistent");
     for row in rows() {
         let class = class(home, row.op, &row.args).unwrap();
+        if row.args.get("batch_until_ms").is_some() {
+            assert_eq!(class.floor, GUIDE_PROTOCOL);
+        }
         let acts = matches!(row.who, Who::Op | Who::YesOp) && row.args["precheck"] != json!(true);
         let writes = acts
             || row.op == "guide_preview"

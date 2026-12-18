@@ -290,7 +290,7 @@ export function BriefLine({ t, lead, sessions, messages }: { t: T; lead: Teammat
  *  Home's room. A press opens its seat; "Add an assistant…" opens Settings > Team's add form. */
 export function AssistantRows({ t, core, mates, sessions, messages, open }: { t: T; core: CoreClient; mates: Teammate[]; sessions: Session[]; messages: RoomMessage[]; open: (id: string) => void }) {
   // The window's one copy of the schedules (schedule/schedules.ts), kept current by the rails. Ticket 993: one that is
-  // switched off has no next run.
+  // switched off or held has no next run.
   const plans = useScheduleList() ?? [];
   const byId = withResumed(new Map(sessions.map((s) => [s.id, s])), sessions); // a resumed seat answers to its old ids too (look v10 N10-S2-3)
   const add = () => askNewBot();
@@ -300,7 +300,7 @@ export function AssistantRows({ t, core, mates, sessions, messages, open }: { t:
       {mates.map((m) => {
         const seat = seatOf(sessions, m.id);
         const st = seat ? rowState({ path: '', name: '', sessions: [seat] }, [seat]) : null;
-        const next = plans.filter((p) => p.run.teammate === m.id && p.next_ms > 0 && !p.paused && !ranOnce(p)).sort((a, b) => a.next_ms - b.next_ms)[0];
+        const next = plans.filter((p) => p.run.teammate === m.id && p.next_ms > 0 && !p.paused && !p.pause_for_unknown && !ranOnce(p)).sort((a, b) => a.next_ms - b.next_ms)[0];
         const said = [...messages].reverse().find((x) => byId.get(x.from)?.teammate === m.id && x.kind !== 'team');
         const word = seat ? t(`mw.status.${status(seat)}`) : t(restKey(sessions, m.id));
         const say = [m.job.split('\n')[0], next ? t('home.mates.next', { when: new Date(next.next_ms).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }) : '', said ? said.body.split('\n')[0] : ''].filter(Boolean);

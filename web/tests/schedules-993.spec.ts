@@ -791,3 +791,53 @@ test('schedule_form_when_segment_has_no_hairlines: the When segment is the kit\'
     await seg.screenshot({ path: path.join(REPO, `.scratch/shots/w108-s3-4-when-${scheme}-${test.info().project.name}.png`) });
   }
 });
+
+test('schedule_held_unknown: a run whose end nobody saw holds its schedule: the row says held, never "running now" or a next run; the detail says why and what ends the hold; off and on does not', async ({ app, core }) => {
+  const demo = core.project('demo');
+  core.shell(demo, 'main');
+  const held = add(core, { project: demo, label: 'Nightly check', task: 'Check the build.' }, '21:00');
+  const fine = add(core, { project: demo, label: 'Morning list', task: 'List the files.' }, '09:00');
+  // The run's session is not among the sessions the restarted core finds: nothing proves that it ended.
+  await stored(app, core, { [held.id]: { last: { session: 'gone-session', at: Date.now() - 3_600_000 } } });
+  expect(listed(core).find((s) => s.id === held.id)).toMatchObject({ pause_for_unknown: { session: 'gone-session' } });
+  await openWindow(app);
+  const widget = await openWidget(app);
+  const r = row(app, held.id);
+  await expect(r.locator('.sched-next')).toHaveText('held');
+  await expect(r).toHaveAttribute('data-held', 'true');
+  await expect(r).toHaveAttribute('data-last', 'idle'); // no moving "working" dot
+  await expect(r.locator('.sched-go')).toHaveAttribute('data-tip', "held: its last run's end is unknown");
+  await expect(r.locator('.sched-l2 .sr')).toHaveText("held: its last run's end is unknown");
+  await expect(r.locator('.sched-dot')).toHaveAccessibleName('Last run: end unknown');
+  await expect(row(app, fine.id).locator('.sched-next')).not.toHaveText('held');
+  await r.locator('.sched-go').click();
+  await expect(r.locator('.sched-last')).toHaveText(/· end unknown$/);
+  const why = r.locator('.sched-held');
+  await expect(why).toContainText("Held: its last run's end is unknown");
+  await expect(why).toContainText("The hold ends when Nunchiro sees that run's session end");
+  await expect(why).toContainText('Turning it off and on, Edit and Run now do not end it');
+  // The owner's switch is its own thing: off reads paused, its detail still names the hold, on reads held again.
+  await r.getByRole('switch').click();
+  await expect(r.locator('.sched-next')).toHaveText('paused');
+  await expect(why).toContainText('Turning it off and on');
+  await r.getByRole('button', { name: 'Turn on: Nightly check' }).click();
+  await expect(r.locator('.sched-next')).toHaveText('held');
+  await expect(widget.getByRole('alert')).toHaveCount(0);
+});
+
+test('schedule_held_run_now: Run now runs a held schedule once; that run reads as itself and the hold stays said', async ({ app, core }) => {
+  const demo = core.project('demo');
+  core.shell(demo, 'main');
+  fs.writeFileSync(path.join(core.home, 'bin/claude'), WAITING_CLAUDE, { mode: 0o700 });
+  const s = add(core, { project: demo, label: 'Nightly check', task: 'Check the build.' }, '21:00');
+  await stored(app, core, { [s.id]: { last: { session: 'gone-session', at: Date.now() - 3_600_000 } } });
+  await openWindow(app);
+  await openWidget(app);
+  const r = row(app, s.id);
+  await r.locator('.sched-go').click();
+  await r.getByRole('button', { name: 'Run now', exact: true }).click();
+  await expect.poll(() => listed(core)[0].last?.session).not.toBe('gone-session');
+  await expect(r).toHaveAttribute('data-last', 'working');
+  await expect(r.locator('.sched-next')).toHaveText('held'); // the new run's end is not the end the hold waits for
+  await expect(r.locator('.sched-held')).toBeVisible();
+});

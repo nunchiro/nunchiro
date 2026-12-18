@@ -15,14 +15,14 @@ import type { Session } from '../types';
 import { ScheduleForm } from './ScheduleForm';
 import { TriggersSection } from './TriggersSection';
 import { WidenMark } from '../history/HistoryView';
-import { dayWords, levelOf, nameOf, NEW_SCHEDULE, nextExact, nextWords, onOpenSchedules, ranOnce, refreshSchedules, scheduleList, scheduleOp, showSchedTab, sorted, takeWanted, taskShown, useSchedAt, useScheduleList, whenWords, type Schedule } from './schedules';
+import { dayWords, endUnknown, levelOf, nameOf, NEW_SCHEDULE, nextExact, nextWords, onOpenSchedules, ranOnce, refreshSchedules, scheduleList, scheduleOp, showSchedTab, sorted, takeWanted, taskShown, useSchedAt, useScheduleList, whenWords, type Schedule } from './schedules';
 import '../lead/lead.css';
 import './schedule.css';
 
 /** At this width of its own a row is one line in columns. */
 const WIDE = 720;
 type Dot = 'working' | 'done' | 'waiting' | 'failed' | 'idle';
-const dotOf = (s: Schedule): Dot | null => (!s.last ? null : !s.last.result ? 'working' : s.last.result === 'finished' ? 'done' : s.last.result === 'needs_you' ? 'waiting' : s.last.result === 'skipped' || s.last.result === 'held' ? 'idle' : 'failed');
+const dotOf = (s: Schedule): Dot | null => (!s.last ? null : endUnknown(s) ? 'idle' : !s.last.result ? 'working' : s.last.result === 'finished' ? 'done' : s.last.result === 'needs_you' ? 'waiting' : s.last.result === 'skipped' || s.last.result === 'held' ? 'idle' : 'failed');
 
 export function SchedulesView({ core, t, sessions, open, where }: { core: CoreClient; t: T; sessions: Session[]; open: (id: string) => void; where: 'side' | 'tab' }) {
   const list = useScheduleList();
@@ -110,11 +110,11 @@ export function SchedulesView({ core, t, sessions, open, where }: { core: CoreCl
     const last = s.last;
     const ran = last ? dayWords(t, last.at) : '';
     const reason = last?.reason ? knownOrRaw(t, last.reason) : '';
-    const result = !last ? t('schedule.never') : !last.result ? t('schedule.running') : t(`schedule.result.${last.result}` as Key);
+    const result = !last ? t('schedule.never') : endUnknown(s) ? t('schedule.held.end') : !last.result ? t('schedule.running') : t(`schedule.result.${last.result}` as Key);
     // A run held for low memory that waits to run by itself (pressure.rs WAITING_SCHEDULE) reads as waiting; a skipped slot
     // says why when it has a reason (dropped after the longest wait: "low memory").
     const waits = last?.result === 'held' && last.reason === 'waiting for memory';
-    const said = !last ? '' : !last.result || waits ? `${t('schedule.lastRun')}: ${waits ? reason : result}` : last.result === 'failed' || last.result === 'held' || (last.result === 'skipped' && reason) ? `${t('schedule.lastRun')} ${result}: ${reason || ran}` : `${t('schedule.lastRun')} ${result} · ${ran}`;
+    const said = !last ? '' : !last.result || waits || endUnknown(s) ? `${t('schedule.lastRun')}: ${waits ? reason : result}` : last.result === 'failed' || last.result === 'held' || (last.result === 'skipped' && reason) ? `${t('schedule.lastRun')} ${result}: ${reason || ran}` : `${t('schedule.lastRun')} ${result} · ${ran}`;
     const session = live(last?.session) ? last!.session! : null;
     const glyph = dot && (
       <i className="tdot sdot" data-s={dot} data-dot={dotOfStatus(dot)} aria-hidden />
@@ -125,9 +125,9 @@ export function SchedulesView({ core, t, sessions, open, where }: { core: CoreCl
     const ranAt = ranOnce(s);
     const off = !!s.paused || ranAt;
     const exact = nextExact(t, s);
-    const next = ranAt ? `${t('schedule.lastRun')} · ${ran}` : exact && `${t('schedule.col.next')} · ${exact}`;
+    const next = s.pause_for_unknown ? t('schedule.held.why') : ranAt ? `${t('schedule.lastRun')} · ${ran}` : exact && `${t('schedule.col.next')} · ${exact}`;
     return (
-      <li key={s.id} className="sched-item" data-schedule={s.id} data-paused={off || undefined} data-ran={ranAt || undefined} data-last={dot ?? 'none'} data-open={isOpen || undefined}>
+      <li key={s.id} className="sched-item" data-schedule={s.id} data-paused={off || undefined} data-ran={ranAt || undefined} data-held={!!s.pause_for_unknown || undefined} data-last={dot ?? 'none'} data-open={isOpen || undefined}>
         <div className="sched-row">
           <input type="checkbox" role="switch" className="stog" checked={!off} aria-busy={busy || undefined} aria-label={t('schedule.switch', { name, when, state: t(off ? 'schedule.off' : 'schedule.on') })} onChange={() => (ranAt ? edit(s) : void act({ op: 'schedule_pause', id: s.id, paused: !s.paused }))} />
           <span className="sched-name">
@@ -186,6 +186,11 @@ export function SchedulesView({ core, t, sessions, open, where }: { core: CoreCl
             <p className="sched-last">
               <span>{t('schedule.lastRun')}</span> {last ? `${ran} · ${result}${reason ? `: ${reason}` : ''}` : result}
             </p>
+            {s.pause_for_unknown && (
+              <p className="sched-held">
+                <b>{t('schedule.held.title')}</b> {t('schedule.held.help')}
+              </p>
+            )}
             {/* Ticket 1002 (mockup frame 3): the runs before the last one, newest first, as the core keeps them. */}
             {!!s.earlier?.length && (
               <div className="sched-log">

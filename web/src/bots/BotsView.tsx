@@ -336,7 +336,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
                   <span className="wordcut">{(s.run.task ?? '').split('\n')[0]}</span>
                   <span className="dim">
                     {whenWords(t, s)}
-                    {s.paused ? ` · ${t('bots.schedules.paused')}` : ''}
+                    {s.paused ? ` · ${t('bots.schedules.paused')}` : s.pause_for_unknown ? ` · ${t('schedule.result.held')}` : ''}
                   </span>
                 </button>
               ))}

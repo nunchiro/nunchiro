@@ -567,14 +567,15 @@ test.describe('web widget edges', () => {
     const frameBox = () => view(app, 'w').locator('iframe').evaluate((e) => [e.getBoundingClientRect().y, e.getBoundingClientRect().height].map(Math.round).join(','));
     const lineHeight = () => line.evaluate((e) => Math.round(e.getBoundingClientRect().height));
     const before = [await frameBox(), await lineHeight()];
-    // One pending confirm per widget: a second act while it shows is busy.
+    // One pending confirm per widget: a click within ARM_MS is ignored (tested right away before extra IPCs burn the 500 ms window),
+    // and a second act while it shows is refused as busy.
     const first = await call(f, 'act', { text: 'one', session: 'target' });
     await expect(line).toHaveAttribute('data-confirm', 'open');
+    // A click within ARM_MS of the confirm rendering is ignored (no click-through from the frame).
+    await line.getByRole('button', { name: 'Send' }).click();
     expect([await frameBox(), await lineHeight()], 'the confirm line reserves its height').toEqual(before);
     const second = await call(f, 'act', { text: 'two', session: 'target' });
     expect((await replyTo(f, second)).error).toBe('busy');
-    // A click within ARM_MS of the confirm rendering is ignored (no click-through from the frame).
-    await line.getByRole('button', { name: 'Send' }).click();
     await app.waitForTimeout(400);
     expect(t.received()).toBe('');
     await expect(line).toHaveAttribute('data-confirm', 'open');

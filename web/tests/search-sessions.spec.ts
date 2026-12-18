@@ -309,6 +309,7 @@ test('no_paging_after_unmount: closing Search stops the scan from asking for its
   asked.hold.release();
   await page.waitForTimeout(800);
   expect(asked).toHaveLength(1);
+  await expect(page.locator('link[rel="modulepreload"][href*="/assets/index-"]')).toHaveCount(0);
   expect(warned).toEqual([]);
 });
 

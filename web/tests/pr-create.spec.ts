@@ -32,12 +32,14 @@ function setup(core: Core, n: number) {
   fs.writeFileSync(path.join(project, 'lex.rs'), 'fn a() {}\n');
   git(project, 'add', '-A');
   git(project, 'commit', '-q', '-m', 'init');
-  git(project, 'remote', 'add', 'origin', URL);
-  git(project, 'config', `url.${origin}.pushInsteadOf`, URL);
+  // Keep origin local while `worktree create` fetches, then point it at GitHub with pushInsteadOf so zero network runs.
+  git(project, 'remote', 'add', 'origin', origin);
   git(project, 'push', '-q', '-u', 'origin', 'main');
   git(project, 'remote', 'set-head', 'origin', 'main');
   fs.copyFileSync(path.join(REPO, 'crates/nunchiro/tests/fixtures/claude-picker'), path.join(core.home, 'bin/claude'));
   const w = (core.cli('worktree', 'create', '--project', project, '--branch', 'fix-lexer', '--no-focus').worktrees as { path: string; branch: string }[]).find((x) => x.branch === 'fix-lexer')!;
+  git(project, 'remote', 'set-url', 'origin', URL);
+  git(project, 'config', `url.${origin}.pushInsteadOf`, URL);
   const s = core.cli('session', 'start', '--kind', 'claude', '--project', w.path, '--label', 'calm').session as { id: string; cwd: string };
   for (let i = 0; i < n; i++) git(s.cwd, 'commit', '-q', '--allow-empty', '-m', `Fix lexer step ${i}`);
   return { origin, s };
@@ -130,4 +132,29 @@ test('pr create: Write with AI fills the fields from a separate agent run; a ter
   await dock.getByRole('button', { name: 'Push & PR', exact: true }).click();
   await expect(form.getByLabel('Title')).toBeVisible();
   await expect(form.getByRole('button', { name: /Write/ })).toHaveCount(0);
+});
+
+test('pr create: form retries pr_draft after a busy core refusal', async ({ app, core }) => {
+  fakeGh(core, 1);
+  setup(core, 1);
+  let refused = 0;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.request?.op === 'pr_draft' && refused === 0) {
+        refused++;
+        return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'too many requests in flight; try again' } }));
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openWindow(app);
+  await diffIcon(app).click();
+  const dock = app.getByRole('complementary', { name: 'Diff' });
+  await dock.getByRole('button', { name: 'Push & PR', exact: true }).click();
+  const form = dock.getByRole('form', { name: 'Create PR' });
+  await expect(form.getByLabel('Title')).toHaveValue('Fix lexer step 0');
+  expect(refused).toBe(1);
 });

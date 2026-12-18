@@ -45,7 +45,7 @@ test('prefix_chip_everywhere: no "prefix +" or "After the prefix" in the UI; chi
 
 test('plus_explained: the project "+" says what it does and shows on keyboard focus', async ({ app, core }) => {
   await start(app, core);
-  const plus = app.locator('.tree .padd').first();
+  const plus = app.locator('.tree .grp[data-project] .padd').first();
   await expect(plus).toHaveAttribute('aria-label', 'New session in demo');
   await expect(plus).toHaveAttribute('title', /^New session in .*demo$/);
   await expect(plus).toBeHidden();

@@ -65,8 +65,10 @@ export async function startInstead(core: CoreClient, sessions: Session[], s: Ses
   leaving.add(s.id); // before the first await: the Enter that closed the popover reaches the composer next
   try {
     const read = async () => ((await core.request({ op: 'snapshot' })) as { sessions: Session[] }).sessions.find((x) => x.id === s.id);
+    const snap = await read();
+    if (!snap || !maybeFresh(snap)) return 'kept';
     // The mode as it is now, not as the popover drew it: a pick right after a stricter mode keeps that one.
-    const mode = keepMode((await read()) ?? s, pick.agent, await readPermissions<AgentPermissions>(core).catch(() => null), newDefaults('claude', s.project).args?.[1]);
+    const mode = keepMode(snap, pick.agent, await readPermissions<AgentPermissions>(core).catch(() => null), newDefaults('claude', s.project).args?.[1]);
     if (!mode) return 'mode';
     const next = await quickStart(core, ordered, null, pick.agent as QuickKind, s.project, anyway, false, { model: pick.model, effort: pick.effort, ...mode, ...(s.cwd !== s.project ? { folder: s.cwd } : {}) });
     if (!next) return;

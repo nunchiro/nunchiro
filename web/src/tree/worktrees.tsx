@@ -5,7 +5,7 @@
 // PR creation is never run by the app: Diff's one button (ticket 373) only asks the session's agent, when pressed.
 import { PLAIN } from '../plainText';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
-import { CoreRefusal, PR_REFUSALS } from '../api';
+import { busyRetry, CoreRefusal, PR_REFUSALS } from '../api';
 import { ErrorDetails, heldNote, isLowMemory, plainError, startOp, tipError, rawError, type Note } from '../errors';
 import { agentName } from '../chat/conversation';
 import { lastAccount, likeNew } from '../NewSession';
@@ -243,8 +243,10 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
   }, [connected, key]);
 
   // A folder gone outside the app: its row fades (the gone row), then the record is cleaned up. No dialog.
+  // Pause auto-clean while the Tidy panel is open so a slow bulk remove never races with background forget.
   const cleaning = useRef(new Set<string>());
   useEffect(() => {
+    if (ask?.kind === 'tidy') return;
     const gone = list.filter((l) => l.missing && !cleaning.current.has(l.path));
     if (!gone.length) return;
     const t = window.setTimeout(() => {
@@ -255,7 +257,7 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
       }
     }, GONE_MS);
     return () => window.clearTimeout(t);
-  }, [list, op]);
+  }, [list, op, ask?.kind]);
 
   useEffect(() => {
     if (!toast || toast.details) return; // ticket 476: a failure stays until × closes it, so its Details can be read
@@ -310,20 +312,26 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
     const kept = new Map<string, WorktreeLoss>();
     let gone = 0;
     let failed = 0;
-    for (const path of paths) {
-      const l = byPath(path);
-      if (!l) continue;
-      if (l.missing) {
-        // The record of a folder that is gone: the core refuses if the folder is back meanwhile.
-        await op({ operation: 'forget', path }).then(() => void gone++, () => void failed++);
-        continue;
+    const claimed = paths.filter((p) => byPath(p)?.missing && !cleaning.current.has(p));
+    for (const p of claimed) cleaning.current.add(p);
+    try {
+      for (const path of paths) {
+        const l = byPath(path);
+        if (!l) continue;
+        if (l.missing) {
+          // The record of a folder that is gone: the core refuses if the folder is back meanwhile.
+          await busyRetry(() => op({ operation: 'forget', path })).then(() => void gone++, () => void failed++);
+          continue;
+        }
+        let r = await busyRetry(() => op({ operation: 'remove', path })).catch(() => null);
+        const loss = r?.loss;
+        if (loss && loss.uncommitted_total === 0 && loss.ignored_total === 0 && loss.kept_on === l.branch) r = await busyRetry(() => op({ operation: 'remove', path, confirm: loss })).catch(() => null);
+        if (!r) failed++;
+        else if (r.loss) kept.set(path, r.loss);
+        else done.push({ project: l.project, path: l.path, branch: l.branch, label: l.label });
       }
-      let r = await op({ operation: 'remove', path }).catch(() => null);
-      const loss = r?.loss;
-      if (loss && loss.uncommitted_total === 0 && loss.ignored_total === 0 && loss.kept_on === l.branch) r = await op({ operation: 'remove', path, confirm: loss }).catch(() => null);
-      if (!r) failed++;
-      else if (r.loss) kept.set(path, r.loss);
-      else done.push({ project: l.project, path: l.path, branch: l.branch, label: l.label });
+    } finally {
+      for (const p of claimed) if (byPath(p)?.missing) cleaning.current.delete(p);
     }
     const why = new Set([...kept.values()].map((k) => t(k.uncommitted_total > 0 ? 'dialog.tidy.whyFiles' : k.ignored_total > 0 ? 'dialog.tidy.whyIgnored' : 'dialog.tidy.commitsOnly')));
     const text = [

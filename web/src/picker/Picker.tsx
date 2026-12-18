@@ -98,13 +98,16 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     return () => void (live = false);
   }, [core, open, s?.kind, s?.acp_agent, s?.model]);
 
-  // Whether the core's transcript read found no message in this session; asked as the popover opens and forgotten as it
-  // closes. A pick made before the answer waits for it (`anew`); startInstead reads the transcript again before the close.
+  // Whether the core's transcript read found no message in this session; asked as the popover opens and kept until it
+  // closes so an incoming transcript event never detaches the open tab's rows mid-click. A pick made before the answer
+  // waits for it (`anew`); startInstead reads the snapshot and transcript again before replacing the session.
   const mayBeFresh = !!s && maybeFresh(s);
+  const mayBeFreshRef = useRef(mayBeFresh);
+  mayBeFreshRef.current = mayBeFresh;
   const [empty, setEmpty] = useState<string>();
   const emptyRead = useRef(Promise.resolve(false));
   useEffect(() => {
-    if (!open || !mayBeFresh || !s) {
+    if (!open || !mayBeFreshRef.current || !s) {
       emptyRead.current = Promise.resolve(false);
       return setEmpty(undefined);
     }
@@ -115,7 +118,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     );
     void emptyRead.current.then((yes) => live && setEmpty(yes ? s.id : undefined));
     return () => void (live = false);
-  }, [core, open, mayBeFresh, s?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [core, open, s?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A Claude switch ends when its send row is delivered or failed.
   const row = busy && s?.send_log?.find((r) => r.id === busy);
@@ -161,9 +164,9 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   // model before the listing arrives, or if it fails; an agent with no model has no chip. Its effort stays the agent's.
   const acp = kind === 'acp' ? acpAgents.find((r) => r.name === s.acp_agent) : undefined;
   const reported = acp?.models ?? [];
-  const free = mayBeFresh && empty === s.id;
+  const free = empty === s.id;
   // A fresh ACP session keeps its chip with no model to name: it is the way to another agent.
-  if (kind === 'acp' && !model && !reported.length && !mayBeFresh) return null;
+  if (kind === 'acp' && !model && !reported.length && !mayBeFresh && !free) return null;
   const who = acp?.label ?? agentName(kind, s.acp_agent);
   const choices: Option[] = kind !== 'acp' ? modelChoices(kind, custom) : model && !reported.some((m) => m.value === model) ? [{ value: model, label: idName(model) }, ...reported] : reported;
   // A switch walks Claude's own picker, which lists only its models, so a custom id starts a new session.

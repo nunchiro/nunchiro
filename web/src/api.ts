@@ -1246,17 +1246,17 @@ export class CoreClient {
   // V2.5-8/9: the PR view, list and merge (the core runs the user's gh; window only). A merge carries the head commit
   // the confirm step showed.
   prView(url: string) {
-    return (this.request({ op: 'pr_view', url }) as Promise<{ view: PrView }>).then((r) => r.view);
+    return (this.busyRetry({ op: 'pr_view', url }) as Promise<{ view: PrView }>).then((r) => r.view);
   }
   prList() {
-    return this.request({ op: 'pr_list' }) as Promise<{ prs: PrItem[]; hint: string | null }>;
+    return this.busyRetry({ op: 'pr_list' }) as Promise<{ prs: PrItem[]; hint: string | null }>;
   }
   // The Issues tab: the open issues of the same repositories, and one issue (read only; window only).
   issueList() {
-    return this.request({ op: 'pr_list', issues: true }) as Promise<{ issues: IssueItem[]; hint: string | null }>;
+    return this.busyRetry({ op: 'pr_list', issues: true }) as Promise<{ issues: IssueItem[]; hint: string | null }>;
   }
   issueView(url: string) {
-    return (this.request({ op: 'pr_view', url }) as Promise<{ issue: IssueView }>).then((r) => r.issue);
+    return (this.busyRetry({ op: 'pr_view', url }) as Promise<{ issue: IssueView }>).then((r) => r.issue);
   }
   prMerge(url: string, method: 'merge' | 'squash' | 'rebase', head: string) {
     return this.request({ op: 'pr_merge', url, method, head });

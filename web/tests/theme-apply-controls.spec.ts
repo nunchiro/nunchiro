@@ -200,6 +200,21 @@ test('hit_targets_24: every visible control on the main window, tree and each Se
   expect(found).toEqual([]);
 });
 
+test('hit_targets_24_empty_usage: the usage block button is at least 24x24 before accounts arrive', async ({ app, core }) => {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.request?.op === 'account_list' || frame?.request?.op === 'account_usage') return;
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await window(app, core);
+  await expect(app.locator('footer.status button.usg')).toBeVisible();
+  expect(await smallTargets(app)).toEqual([]);
+});
+
 test('focus_ring_outside: Tab through the window and Settings > Appearance; each focused control draws its 2px ring outside', async ({ app, core, browserName }) => {
   await window(app, core);
   await settingsPages(app);

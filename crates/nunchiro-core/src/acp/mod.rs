@@ -942,6 +942,7 @@ impl Acp {
     ) -> Result<(), String> {
         self.flush();
         self.prompting = false;
+        self.switch_allowed = false;
         if self.prompt_id == prompt {
             self.prompt_id = 0;
         }
@@ -1270,13 +1271,15 @@ impl Acp {
     ) {
         if let Some(options) = config {
             self.config(meta, options, ceiling, allow_full);
-            self.config_reported();
         }
         if let Some(mode_id) = mode_id {
             let u = json!({"sessionUpdate": "current_mode_update", "currentModeId": mode_id});
             if self.modes.apply_update(&u, ceiling, allow_full) {
                 self.take_allowed_switch();
             }
+        }
+        if config.is_some() {
+            self.config_reported();
         }
     }
 

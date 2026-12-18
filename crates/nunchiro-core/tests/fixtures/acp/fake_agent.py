@@ -430,6 +430,24 @@ def on_prompt(message):
                  "toolCall": {"toolCallId": "leave-%d" % (next_id[0] + 1), "title": "Ready to code?",
                               "kind": "switch_mode"}},
                 answered)
+    elif text.startswith("leave-plan-unused:"):
+        # Asks `switch_mode`; on owner's allow, ends the turn with NO mode change, then later sends the named mode.
+        target = text[18:]
+        def answered_unused(m):
+            end_turn()
+            if m.get("result", {}).get("outcome", {}).get("optionId") == "once":
+                open(LOG + ".turn-ended", "w").close()
+                def send_later():
+                    while not os.path.exists(LOG + ".send-mode"):
+                        time.sleep(0.01)
+                    go_to_mode(session, target)
+                    open(LOG + ".mode-sent-after-turn", "w").close()
+                threading.Thread(target=send_later, daemon=True).start()
+        request("session/request_permission",
+                {"sessionId": session, "options": ALL_OPTIONS,
+                 "toolCall": {"toolCallId": "leave-%d" % (next_id[0] + 1), "title": "Ready to code?",
+                              "kind": "switch_mode"}},
+                answered_unused)
     elif text.startswith("spoof-mode:"):
         update(session, {"sessionUpdate": "current_mode_update", "currentModeId": text[11:]})
         end_turn()
@@ -545,13 +563,17 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "\x1b[31m" + "E" * 50000 + "\nsecond-line"}})
     elif method == "session/set_mode" and "mode-set-hang" in MODES:
         continue
-    elif method == "session/set_mode" and ("mode-set-late-reply" in MODES or "mode-set-late-burst" in MODES):
+    elif method == "session/set_mode" and (
+            "mode-set-late-reply" in MODES
+            or "mode-set-late-burst" in MODES
+            or "mode-set-late-config-mode" in MODES):
         if not os.path.exists(LOG + ".mode-sent"):
             open(LOG + ".mode-sent", "w").close()
             mode_id = message["params"]["modeId"]
             sid = message["params"]["sessionId"]
             burst = "mode-set-late-burst" in MODES
-            def reply_late(req_id=rid, target=mode_id, session=sid, with_burst=burst):
+            cfg_and_mode = "mode-set-late-config-mode" in MODES
+            def reply_late(req_id=rid, target=mode_id, session=sid, with_burst=burst, with_cfg=cfg_and_mode):
                 while not os.path.exists(LOG + ".answer"):
                     time.sleep(0.01)
                 if with_burst:
@@ -571,6 +593,10 @@ for line in sys.stdin:
                     }))
                     raw("\n".join(lines) + "\n")
                     open(LOG + ".burst", "w").close()
+                elif with_cfg:
+                    set_option("model", "smart")
+                    send({"jsonrpc": "2.0", "id": req_id,
+                          "result": {"configOptions": CONFIG, "currentModeId": target}})
                 else:
                     send({"jsonrpc": "2.0", "id": req_id, "result": {"currentModeId": target}})
             threading.Thread(target=reply_late, daemon=True).start()

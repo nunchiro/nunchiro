@@ -1709,13 +1709,19 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
     let (registry, home, _, _) = pick_core("handoff-mf3-terminal-pick");
     let (from, codex) = {
         let mut core = registry.lock().unwrap();
+        core.settings.features.insert(
+            "agents.custom_models".into(),
+            serde_json::json!({
+                "codex": [{"id": "codex-model-a"}, {"id": "codex-model-b"}]
+            }),
+        );
         let from = cat_as(&mut core, &home, AgentKind::Claude);
         let codex = cat_as(&mut core, &home, AgentKind::Codex);
         let conversation = store::new_id().unwrap();
         core.entries.get_mut(&from).unwrap().meta.conversation = Some(conversation.clone());
         let entry = core.entries.get_mut(&codex).unwrap();
         entry.meta.conversation = Some(conversation);
-        entry.meta.model = Some("gpt-6-sol".into());
+        entry.meta.model = Some("codex-model-a".into());
         entry.meta.effort = Some("high".into());
         // Mark Codex busy so both the hand-off row and a switch attempt see an active turn.
         core.queue
@@ -1736,7 +1742,7 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
         AgentKind::Codex,
         None,
         "pinned terminal handoff",
-        (Some("gpt-6-sol"), Some("high")),
+        (Some("codex-model-a"), Some("high")),
     );
     let Ok(Reply::Switched { session, send }) = reply else {
         panic!("expected queued hand-off on busy Codex seat, got {reply:?}");
@@ -1746,8 +1752,8 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
 
     // Part A: conflicting deferred switch (different model or different effort) while busy must be refused.
     for (model, effort, label) in [
-        (Some("gpt-6-luna"), Some("high"), "different model"),
-        (Some("gpt-6-sol"), Some("low"), "different effort"),
+        (Some("codex-model-b"), Some("high"), "different model"),
+        (Some("codex-model-a"), Some("low"), "different effort"),
         (None, None, "default model/effort"),
     ] {
         let err = crate::sessions::switch_model(
@@ -1781,7 +1787,7 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
             .observe(&codex, "Stop", &serde_json::json!({}), "hook", queue::now_ms())
             .unwrap();
         let err = core
-            .switch_model(&codex, Some("gpt-6-luna".into()), Some("high".into()))
+            .switch_model(&codex, Some("codex-model-b".into()), Some("high".into()))
             .unwrap_err();
         assert!(
             err.contains("queued hand-off"),
@@ -1795,12 +1801,12 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
         let mut core = registry.lock().unwrap();
         let repl = cat_as(&mut core, &home, AgentKind::Codex);
         let entry = core.entries.get_mut(&repl).unwrap();
-        entry.meta.model = Some("gpt-6-luna".into());
+        entry.meta.model = Some("codex-model-b".into());
         entry.meta.effort = Some("high".into());
         entry
             .observer
             .screen
-            .feed("› \r\n\r\n  gpt-6-luna high · /tmp\r\n".as_bytes());
+            .feed("› \r\n\r\n  codex-model-b high · /tmp\r\n".as_bytes());
         entry.observer.behind = false;
         entry.observer.unlisted = false;
         entry.observer.before_box = false;
@@ -1836,5 +1842,207 @@ fn terminal_queued_handoff_preserves_pick_across_deferred_switch_and_carry_over(
         repl
     };
     let _ = replacement;
+    end_handoff(registry, home);
+}
+
+/// Approving `switch_mode` from Plan consumes the single approval on the same-rank transition to Manual
+/// (`request-review`), so a subsequent escalation to `auto` in the same pass is blocked.
+#[test]
+fn acp_switch_mode_plan_to_manual_consumes_approval_and_blocks_auto() {
+    for (name, sequence) in [
+        ("acp-mf1-plan-manual-auto", "leave-plan:request-review,auto"),
+        (
+            "acp-mf1-plan-echo-manual-auto",
+            "leave-plan:plan,request-review,auto",
+        ),
+    ] {
+        let (registry, home, id, log) = acp_handoff(
+            name,
+            &["modes:auto,request-review,plan,accept-edits"],
+            Some(crate::api::PermissionChoice::Ask),
+            (None, None),
+        );
+        let prompts = || received(&log, "session/prompt").len();
+        let mode_is = |core: &Sessions, mode: &str| {
+            let acp = core.entries[&id].acp.as_ref().unwrap();
+            acp.current_mode() == Some(mode) && acp.ready()
+        };
+        passes(&registry, "the hand-off text went in", |core| {
+            prompts() == 1 && mode_is(core, "request-review")
+        });
+        (registry.lock().unwrap())
+            .set_mode("user", &id, "plan")
+            .unwrap();
+        passes(&registry, "Plan is in effect", |core| mode_is(core, "plan"));
+        (registry.lock().unwrap())
+            .send("user", &id, sequence.into(), vec![], true)
+            .unwrap();
+        let mut item = None;
+        passes(&registry, "the agent asks to leave Plan", |core| {
+            item = core.queue.items_of(&id).first().map(|i| i.id.clone());
+            item.is_some()
+        });
+        (registry.lock().unwrap())
+            .handle(Request::Approval(crate::api::ApprovalReq::Answer {
+                item: item.unwrap(),
+                answer: queue::Answer::AllowOnce,
+                confirmed: true,
+            }))
+            .unwrap();
+        wait_for("agent sent mode burst", &mut || {
+            home.join("agent.log.burst").exists()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        registry.lock().unwrap().flush_delivery().unwrap();
+        let mut guard = registry.lock().unwrap();
+        let core = &mut *guard;
+        assert!(
+            chat_of(core, &id).contains("permission mode manual is not in effect"),
+            "{name}: seat must lock allowed=manual and block auto, chat={}",
+            chat_of(core, &id)
+        );
+        let entry = core.entries.get_mut(&id).unwrap();
+        let acp = entry.acp.as_mut().unwrap();
+        assert_eq!(acp.reported_mode(), Some("auto"), "{name}");
+        assert!(acp.mode_unmet(), "{name}: auto must violate allowed=manual");
+        assert!(!acp.ready(), "{name}: seat must block subsequent prompts");
+        assert!(
+            acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
+            "{name}: prompt must be refused in unapproved auto"
+        );
+        drop(guard);
+        end_handoff(registry, home);
+    }
+}
+
+/// An unused `switch_mode` approval must be cleared on `TurnEnd` so a later spontaneous escalation to `auto`
+/// after the turn ends is blocked.
+#[test]
+fn acp_switch_mode_approval_does_not_survive_turn_end() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-mf1-turn-end-clears-approval",
+        &["modes:auto,request-review,plan,accept-edits"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    let mode_is = |core: &Sessions, mode: &str| {
+        let acp = core.entries[&id].acp.as_ref().unwrap();
+        acp.current_mode() == Some(mode) && acp.ready()
+    };
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && mode_is(core, "request-review")
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "plan")
+        .unwrap();
+    passes(&registry, "Plan is in effect", |core| mode_is(core, "plan"));
+    (registry.lock().unwrap())
+        .send("user", &id, "leave-plan-unused:auto".into(), vec![], true)
+        .unwrap();
+    let mut item = None;
+    passes(&registry, "the agent asks to leave Plan", |core| {
+        item = core.queue.items_of(&id).first().map(|i| i.id.clone());
+        item.is_some()
+    });
+    (registry.lock().unwrap())
+        .handle(Request::Approval(crate::api::ApprovalReq::Answer {
+            item: item.unwrap(),
+            answer: queue::Answer::AllowOnce,
+            confirmed: true,
+        }))
+        .unwrap();
+    wait_for("turn ended without mode change", &mut || {
+        home.join("agent.log.turn-ended").exists()
+    });
+    passes(&registry, "turn end processed while still in Plan", |core| {
+        prompts() == 2 && mode_is(core, "plan")
+    });
+    // Now the agent spontaneously reports `auto` after TurnEnd with no new prompt or approval.
+    fs::write(home.join("agent.log.send-mode"), "").unwrap();
+    wait_for("agent sent post-turn auto", &mut || {
+        home.join("agent.log.mode-sent-after-turn").exists()
+    });
+    passes(&registry, "post-turn auto reported", |core| {
+        core.entries[&id].acp.as_ref().unwrap().reported_mode() == Some("auto")
+    });
+    let mut guard = registry.lock().unwrap();
+    let core = &mut *guard;
+    assert!(
+        chat_of(core, &id).contains("permission mode plan is not in effect"),
+        "post-turn auto must be blocked against allowed=plan, chat={}",
+        chat_of(core, &id)
+    );
+    let entry = core.entries.get_mut(&id).unwrap();
+    let acp = entry.acp.as_mut().unwrap();
+    assert_eq!(acp.reported_mode(), Some("auto"));
+    assert!(acp.mode_unmet(), "auto must violate allowed=plan after TurnEnd");
+    assert!(!acp.ready(), "seat must block subsequent prompts");
+    assert!(
+        acp.prompt(&entry.meta, &mut core.queue, "blocked").is_err(),
+        "prompt must be refused in unapproved auto after TurnEnd"
+    );
+    drop(guard);
+    end_handoff(registry, home);
+}
+
+/// A late reply carrying both an acknowledged model in `configOptions` AND a contrary `currentModeId: "auto"`
+/// must apply `currentModeId` BEFORE `config_reported()` so a pending effort step is NOT dispatched.
+#[test]
+fn acp_late_reply_applies_contrary_mode_before_dispatching_pending_effort() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-mf2-late-reply-effort-order",
+        &[
+            "modes:request-review,auto",
+            "mode-set-late-config-mode",
+            "set-empty",
+        ],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    let prompts = || received(&log, "session/prompt").len();
+    let idle = |core: &Sessions| core.entries[&id].acp.as_ref().unwrap().ready();
+    passes(&registry, "the hand-off text went in", |core| {
+        prompts() == 1 && acp_mode(core, &id) == Some("request-review") && idle(core)
+    });
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "auto")
+        .unwrap();
+    passes(&registry, "set_mode went in", |_| {
+        !received(&log, "session/set_mode").is_empty()
+    });
+    sixteen_seconds_on(&registry, &id);
+    passes(&registry, "the timeout expired", |core| {
+        chat_of(core, &id).contains("timed out") && idle(core)
+    });
+    // Start a model + effort switch; `set-empty` answers `{}` to the model step so it stays acked-waiting
+    // with the effort step (`think = low`) still pending in `want`.
+    (registry.lock().unwrap())
+        .switch_model(&id, Some("smart".into()), Some("low".into()))
+        .unwrap();
+    passes(&registry, "model set_config_option sent", |_| {
+        received(&log, "session/set_config_option")
+            .iter()
+            .any(|m| m["params"]["configId"] == "model" && m["params"]["value"] == "smart")
+    });
+    // Let the `{}` reply to `model = smart` arrive and mark the setting as acked.
+    settle(&registry);
+    // Release the late set_mode reply carrying BOTH `configOptions` (model = smart) AND `currentModeId: "auto"`.
+    fs::write(home.join("agent.log.answer"), "").unwrap();
+    passes(&registry, "late reply applied contrary auto mode", |core| {
+        core.entries[&id].acp.as_ref().unwrap().reported_mode() == Some("auto")
+    });
+    settle(&registry);
+    let sets = received(&log, "session/set_config_option");
+    assert!(
+        !sets.iter().any(|m| m["params"]["configId"] == "think"),
+        "pending effort step must NOT be dispatched when late reply reports contrary currentModeId=auto; sets={sets:?}"
+    );
+    let core = registry.lock().unwrap();
+    let acp = core.entries[&id].acp.as_ref().unwrap();
+    assert_eq!(acp.reported_mode(), Some("auto"));
+    assert!(acp.mode_unmet(), "contrary auto mode must block seat");
+    assert!(!acp.ready(), "seat must not be ready in unapproved auto");
+    drop(core);
     end_handoff(registry, home);
 }

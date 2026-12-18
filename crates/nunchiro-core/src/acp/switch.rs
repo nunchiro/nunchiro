@@ -193,14 +193,16 @@ impl Acp {
         self.mode_blocked = Some(why);
     }
 
-    /// The owner allowed the agent's own ask to change its mode (`answer`), so the first looser mode it reports
-    /// after that, within the seat's ceiling, becomes the seat's allowed mode and consumes the single approval.
+    /// The owner allowed the agent's own ask to change its mode (`answer`), so the first mode different from
+    /// `self.allowed` it reports after that, within the seat's ceiling, becomes the seat's allowed mode and
+    /// consumes the single approval.
     pub(super) fn take_allowed_switch(&mut self) {
         let (ceiling, allow_full) = self.last_ceiling;
         if self.switch_allowed
             && !self.modes.in_flight()
-            && self.mode_unmet()
+            && let Some(allowed) = self.allowed
             && let Some(now) = self.modes.now_within(ceiling, allow_full)
+            && allowed != now
         {
             self.allowed = Some(now);
             self.switch_allowed = false;

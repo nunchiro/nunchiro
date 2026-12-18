@@ -838,12 +838,44 @@ fn acp_handoff_mode_reply_that_changes_the_model_is_reconciled() {
     }
 }
 
-/// An Ok answer to the startup mode that reports no mode is not that mode in effect: held, then blocked after 15 s.
+/// ACP's answer to session/set_mode has no field for the mode, and Gemini CLI reports nothing after it: its Ok is the
+/// mode in effect, at the start and for a live switch.
 #[test]
-fn acp_handoff_mode_reply_without_a_report_delivers_nothing() {
+fn acp_mode_set_with_a_bare_ok_is_in_effect() {
     let (registry, home, id, log) = acp_handoff(
         "acp-pick-mode-silent",
         &["modes:auto,request-review", "mode-set-silent"],
+        Some(crate::api::PermissionChoice::Ask),
+        (None, None),
+    );
+    passes(&registry, "the hand-off text went in", |core| {
+        received(&log, "session/prompt").len() == 1
+            && core.entries[&id].acp.as_ref().unwrap().ready()
+    });
+    let mode = |core: &Sessions| {
+        let acp = core.entries[&id].acp.as_ref().unwrap();
+        acp.current_mode().map(String::from)
+    };
+    assert_eq!(
+        mode(&registry.lock().unwrap()).as_deref(),
+        Some("request-review")
+    );
+    (registry.lock().unwrap())
+        .set_mode("user", &id, "auto")
+        .unwrap();
+    passes(&registry, "the live switch", |core| {
+        mode(core).as_deref() == Some("auto")
+    });
+    end_handoff(registry, home);
+}
+
+/// An Ok answer to the startup mode from an agent that reported another mode meanwhile is not that mode in effect:
+/// held, then blocked after 15 s.
+#[test]
+fn acp_handoff_mode_reply_after_another_report_delivers_nothing() {
+    let (registry, home, id, log) = acp_handoff(
+        "acp-pick-mode-contrary",
+        &["modes:auto,request-review", "mode-set-contrary"],
         Some(crate::api::PermissionChoice::Ask),
         (None, None),
     );

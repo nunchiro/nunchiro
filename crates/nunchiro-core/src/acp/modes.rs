@@ -37,6 +37,9 @@ struct InFlightMode {
     started: Instant,
     /// The agent answered Ok without saying which mode it is in: the switch ends once it reports one (or in 15 s).
     acked: bool,
+    /// A bare Ok is the mode in effect: ACP's `session/set_mode` answer has no field for it. Not for a config option
+    /// (its answer carries the options), nor once the agent reported a mode during the switch.
+    ok_is_set: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -327,6 +330,9 @@ impl ModeTracker {
         allow_full: bool,
     ) {
         self.reported = Some(mode_id.clone());
+        if let Some(flight) = self.in_flight.as_mut() {
+            flight.ok_is_set = false;
+        }
         if within_ceiling(&mode_id, ceiling, allow_full).is_none() {
             self.dropped_over_ceiling = true;
             return;
@@ -372,6 +378,7 @@ impl ModeTracker {
             prior,
             started: Instant::now(),
             acked: false,
+            ok_is_set: self.from_session_modes,
         });
         self.dirty = true;
     }
@@ -391,7 +398,9 @@ impl ModeTracker {
         self.dirty = true;
         match answer {
             Ok(reported) => {
-                // OD28-01i: an Ok that names no mode says nothing about the one in effect, unless an update did.
+                // OD28-01i: an Ok that names no mode is the one asked for only where it cannot name one.
+                let reported =
+                    reported.or_else(|| flight.ok_is_set.then(|| flight.native_id.clone()));
                 let silent = reported.is_none() && self.now() != Some(canonical);
                 self.reported = reported.clone().or(self.reported.take());
                 let effective_id = reported.unwrap_or_else(|| flight.native_id.clone());

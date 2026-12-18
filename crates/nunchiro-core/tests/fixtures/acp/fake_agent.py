@@ -12,7 +12,7 @@ refuses its first session/set_mode only. `set-empty` answers session/set_config_
 `set-empty-late` answers `{}`, then changes and reports it in a config_option_update; `effort-resets-model` goes back to
 its first model when its level is set; `model-resets-mode:ID` goes to mode ID when its model is set; `mode-resets-model`
 goes to the model `smart` when its mode is set and says so in that reply; `mode-set-silent` answers session/set_mode `{}`
-and neither changes nor reports its mode. The prompt `become-smart` goes to the model `smart`, reports it, ends the turn.
+and reports nothing, as Gemini CLI does; `mode-set-contrary` reports its old mode again, then answers `{}`. The prompt `become-smart` goes to the model `smart`, reports it, ends the turn.
 `held`: a prompt that names handoff.md (not a takeover) holds its turn until a file LOG.go exists, then removes it and ends the turn
 (the test writes the note meanwhile, as a coordinator would in that turn).
 Ticket 1130: while a file LOG.noload exists, `session/load` answers an error (a resume whose load fails).
@@ -513,6 +513,9 @@ for line in sys.stdin:
     elif method == "session/set_mode" and "mode-set-hang" in MODES:
         continue
     elif method == "session/set_mode" and "mode-set-silent" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/set_mode" and "mode-set-contrary" in MODES:
+        go_to_mode(message["params"]["sessionId"], SESSION_MODES["currentModeId"])
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_mode" and "mode-resets-model" in MODES:
         set_option("model", "smart")

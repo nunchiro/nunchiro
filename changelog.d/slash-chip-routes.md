@@ -1,0 +1,1 @@
+- `/model` and `/effort` in the composer now open the model and effort picker, and Claude's `/permissions` opens the permission modes list, instead of the agent's terminal picker. A session without that picker, or a project or personal command or skill with the same name, sends the command to the agent as before.

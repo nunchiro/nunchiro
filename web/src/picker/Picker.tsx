@@ -21,6 +21,7 @@ import { AgentLogo } from '../tree/AgentLogo';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { useReported } from '../chat/ContextRing';
 import { openSession } from '../tree';
+import { useChipOpener } from '../chat/slashCommands';
 
 /** Ticket 358: one ACP listing shared by every chip, since a listing runs each approved agent's `--version`. Read on first use,
  *  then only when `again`; a failed read is dropped so the next use reads again. */
@@ -46,7 +47,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const levelName = useLevelName();
   const [off] = useFeatureSetting(MODELS_OFF);
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
-  const [open, setOpen] = useState<{ keyboard: boolean } | null>(null);
+  const [open, setOpen] = useState<{ keyboard: boolean; effort?: boolean } | null>(null);
   const [draft, setDraftState] = useState<Draft | null>(null); // the picks made in the open popover, sent when it closes
   // Mirrors `draft` for handlers that run twice before React renders (an outside press and a focus change): the first
   // close takes the draft out, so the second finds none and cannot send it again.
@@ -111,6 +112,12 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     window.addEventListener(HANDOFF_EVENT, on);
     return () => window.removeEventListener(HANDOFF_EVENT, on);
   }, [s?.id]);
+  // OD28-01g: a `/model` or `/effort` from the composer opens this popover as a keyboard click does; `/effort` lands on the levels.
+  const toModel = useChipOpener(s?.id, 'model');
+  const toEffort = useChipOpener(s?.id, 'effort');
+  useEffect(() => {
+    if (open?.effort) document.querySelector<HTMLElement>('.pk-pop [data-menu="effort"] [tabindex="0"]')?.focus();
+  }, [open]);
   // Claude's own refusal of ultracode shows beside the chip, as a failed switch does.
   const note = s?.modes?.note;
   useEffect(() => {
@@ -379,10 +386,14 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   // `also`: what the chip draws after the name, in words, for the tooltip and the accessible name.
   const also = `${fast ? ` · ${fastWord}` : ''}${level ? ` · ${t('mw.picker.effortChip', { level })}` : ''}${ultracode ? ' · ultracode' : ''}`;
   const label = t('mw.picker.model');
-  const show = (keyboard: boolean) => {
+  const show = (keyboard: boolean, effort?: boolean) => {
     if (why) return setMsg({ text: why, error: false });
-    setOpen({ keyboard });
+    setOpen({ keyboard, effort });
   };
+  if (!disabledReason) {
+    toModel.current = () => show(true);
+    if (levels.length) toEffort.current = () => show(true, true);
+  }
 
   const pendingNote = (() => {
     if (!pending || !pendingState) return null;

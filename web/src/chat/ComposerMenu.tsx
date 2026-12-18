@@ -15,7 +15,7 @@ import type { Session } from '../types';
 import { addRef, refKey, type Ref } from './contextRefs';
 import { filterOpenApps, listOpenApps, type OpenApp } from './openApps';
 import { promptEntries, stepPromptHistory, type PromptPosition } from './promptHistory';
-import { openNative, OPENS_KEY, SLASH_COMMANDS, type Opens } from './slashCommands';
+import { chipOffered, openChip, openNative, OPENS_KEY, SLASH_COMMANDS, type Chip, type Opens } from './slashCommands';
 import { AppIcon, CmdSym, SkillSym } from './symbols';
 import './composer-menu.css';
 
@@ -34,6 +34,7 @@ type Item = {
   appRow?: 'header' | 'window';
   iconDataUrl?: string;
   opens?: Opens;
+  chip?: Chip;
   aliases?: string[];
   unlocked?: boolean;
   /** Where a command row comes from: the CLI's own table, the project's folder, or the user's. */
@@ -52,7 +53,7 @@ const b = (name: string, hint: Key, sec: Sec = 'commands'): Item => ({ label: `/
 
 // The CLIs' own commands (slashCommands.ts, a fixed table, not read from the CLI).
 const BUILTIN: Record<string, Item[]> = Object.fromEntries(
-  Object.entries(SLASH_COMMANDS).map(([kind, list]) => [kind, list.map((c): Item => ({ ...b(c.name, c.hint), opens: c.opens, aliases: c.aliases, unlocked: c.unlocked, src: 'builtin' }))]),
+  Object.entries(SLASH_COMMANDS).map(([kind, list]) => [kind, list.map((c): Item => ({ ...b(c.name, c.hint), opens: c.opens, chip: c.chip, aliases: c.aliases, unlocked: c.unlocked, src: 'builtin' }))]),
 );
 /** Claude's reload commands are offered to a Claude seat that is neither Home-locked nor read-only. A locked seat starts
  *  with a fixed set of tools, so it is not offered one that loads more. */
@@ -254,11 +255,14 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
     if (!el || !o || !session) return;
     // A file or a session is a chip; the trigger's own text goes.
     if (item.ref) addRef(session.id, item.ref);
-    // OD28-01f: a command Nunchiro has its own view for opens it; nothing goes to the agent.
-    const native = item.opens && item.opens !== 'terminal' ? item.opens : null;
-    write(el, o, item.ref || native ? '' : (item.insert ?? ''));
+    // OD28-01f: a command Nunchiro has its own view for opens it; nothing goes to the agent. OD28-01g: so does one whose
+    // composer chip the session has.
+    const chip = item.chip && chipOffered(session.id, item.chip) ? item.chip : null;
+    const native = !chip && item.opens && item.opens !== 'terminal' ? item.opens : null;
+    write(el, o, item.ref || native || chip ? '' : (item.insert ?? ''));
     if (!item.keep) setOpen(null);
     if (native) openNative(native);
+    if (chip) openChip(session.id, chip);
   };
   /** ⌘↵ on a session row opens that session; its `#…` leaves this box first. */
   const jump = (item: Item) => {
@@ -423,6 +427,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                 </div>
                 {rows.map((it) => {
                   const i = ++n;
+                  const opens = it.chip && chipOffered(session.id, it.chip) ? it.chip : it.opens; // OD28-01g
                   return (
                     <div
                       key={it.ref ? `${it.sec}:${refKey(it.ref)}` : `${it.sec}:${it.src ?? ''}:${it.label}`}
@@ -452,9 +457,9 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                       ) : (
                         it.hint && <span className="d">{t(it.hint)}</span>
                       )}
-                      {it.opens && (
-                        <span className="cm-opens" data-opens={it.opens}>
-                          {t(OPENS_KEY[it.opens])}
+                      {opens && (
+                        <span className="cm-opens" data-opens={opens}>
+                          {t(OPENS_KEY[opens])}
                         </span>
                       )}
                     </div>

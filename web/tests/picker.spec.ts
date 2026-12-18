@@ -40,7 +40,7 @@ const physical = (page: Page, init: Key) =>
 // Ticket 358: a hand-off starts a new session, so an agent turned off is not offered.
 test('picker hand-off leaves out an agent that is off', async ({ app, core }) => {
   fakeAgents(core);
-  start(core, 'claude');
+  core.turn(start(core, 'claude').id);
   await openWindow(app);
   await chip(app).click();
   await tab(app, 'Codex').click(); // another agent's hand-off is in its own tab
@@ -123,6 +123,7 @@ test('picker: a Codex switch resumes the conversation and the tab follows it', a
   fakeAgents(core);
   const s = start(core, 'codex', '--model', 'gpt-6-luna', '--effort', 'medium');
   await expect.poll(() => core.cli('snapshot', '--json').sessions[0].agent_session_id).toBe('FAKE-CODEX-123');
+  core.turn(s.id); // a conversation to resume (with none, the pick is a new start: fresh-session-switch-od2801d)
   await openWindow(app);
   await expect(chip(app)).toHaveText('Codex · GPT-6-Luna Medium'); // Codex's own name
   // AGENTVIEW: the agent redraws when the window fits its terminal, which lives in the side pane.
@@ -168,7 +169,7 @@ test('picker: says why it cannot switch; a shell session has no picker', async (
 test('picker_failure_message_clears_on_handoff', async ({ app, core }) => {
   fakeAgents(core);
   // `--fixture-picker=newer` draws a picker the core does not recognise, so a Claude model pick fails.
-  start(core, 'claude', '--model', 'haiku', '--', '--fixture-picker=newer');
+  core.turn(start(core, 'claude', '--model', 'haiku', '--', '--fixture-picker=newer').id);
   await openWindow(app);
   await chip(app).click();
   await menu(app, 'model').getByRole('menuitemradio', { name: 'Opus' }).click();

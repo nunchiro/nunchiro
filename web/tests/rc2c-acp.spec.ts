@@ -61,6 +61,7 @@ test.describe('acp_list_survives_busy_core', () => {
     fs.writeFileSync(agentsToml(core), tomlEntry('gemini', cmd, ['--experimental-acp']));
     approve(core, 'gemini');
     const s = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude', '--model', 'opus').session as { id: string };
+    core.turn(s.id);
     const busy = await busyOnce(app);
     await openWindow(app);
     await expect.poll(() => core.read(s.id)).toContain('❯');

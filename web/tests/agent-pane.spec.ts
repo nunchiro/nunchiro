@@ -104,7 +104,7 @@ test('terminal_widget_on_right_bar', async ({ app, core }) => {
   await openWindow(app, {}, core);
   await open(app, a.id);
   const right = (await names(app, 'right')).filter((n) => n !== 'Layout' && n !== 'Settings');
-  expect(right).toEqual(['Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules']); // ticket 1073: History placed after Artifacts; ticket 993: Schedules joins the next free slot
+  expect(right).toEqual(['Inspector', 'Board', 'Decisions', 'Terminal', 'Browser', 'Diff', 'Artifacts', 'History', 'Schedules']); // ticket 1073: History placed after Artifacts; ticket 993: Schedules joins the next free slot
   await startEdit(app);
   await expect(lib(app).locator('.lcard[data-card="terminal"]')).toHaveCount(1);
   await expect(lib(app).locator('.lcard', { hasText: /^Terminal/ })).toHaveCount(1);

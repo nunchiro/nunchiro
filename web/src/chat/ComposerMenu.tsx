@@ -15,6 +15,7 @@ import type { Session } from '../types';
 import { addRef, refKey, type Ref } from './contextRefs';
 import { filterOpenApps, listOpenApps, type OpenApp } from './openApps';
 import { promptEntries, stepPromptHistory, type PromptPosition } from './promptHistory';
+import { openNative, OPENS_KEY, SLASH_COMMANDS, type Opens } from './slashCommands';
 import { AppIcon, CmdSym, SkillSym } from './symbols';
 import './composer-menu.css';
 
@@ -32,6 +33,11 @@ type Item = {
   kid?: boolean;
   appRow?: 'header' | 'window';
   iconDataUrl?: string;
+  opens?: Opens;
+  aliases?: string[];
+  unlocked?: boolean;
+  /** Where a command row comes from: the CLI's own table, the project's folder, or the user's. */
+  src?: 'builtin' | 'project' | 'user';
 };
 type Kind = 'slash' | 'at' | 'hash';
 type Open = { kind: Kind; start: number; end: number; q: string };
@@ -44,52 +50,13 @@ const KINDS: Record<string, Kind[]> = { claude: ['slash', 'at', 'hash'], codex: 
 
 const b = (name: string, hint: Key, sec: Sec = 'commands'): Item => ({ label: `/${name}`, hint, sec, insert: `/${name} ` });
 
-// shortcut: fixed lists of the CLIs' own commands (not read from the CLI), upgrade when the core can ask the agent.
-const BUILTIN: Record<string, Item[]> = {
-  claude: [
-    b('add-dir', 'composer.cmd.claude.add-dir'),
-    b('agents', 'composer.cmd.claude.agents'),
-    b('btw', 'composer.cmd.claude.btw'),
-    b('clear', 'composer.cmd.claude.clear'),
-    b('code-review', 'composer.cmd.claude.code-review'),
-    b('compact', 'composer.cmd.claude.compact'),
-    b('config', 'composer.cmd.claude.config'),
-    b('context', 'composer.cmd.claude.context'),
-    b('cost', 'composer.cmd.claude.cost'),
-    b('doctor', 'composer.cmd.claude.doctor'),
-    b('help', 'composer.cmd.claude.help'),
-    b('hooks', 'composer.cmd.claude.hooks'),
-    b('init', 'composer.cmd.claude.init'),
-    b('mcp', 'composer.cmd.claude.mcp'),
-    b('memory', 'composer.cmd.claude.memory'),
-    b('model', 'composer.cmd.claude.model'),
-    b('new', 'composer.cmd.claude.new'), // alias of /clear
-    b('permissions', 'composer.cmd.claude.permissions'),
-    b('resume', 'composer.cmd.claude.resume'),
-    b('review', 'composer.cmd.claude.review'),
-    b('rewind', 'composer.cmd.claude.rewind'),
-    b('security-review', 'composer.cmd.claude.security-review'),
-    b('status', 'composer.cmd.claude.status'),
-  ],
-  codex: [
-    b('approvals', 'composer.cmd.codex.approvals'),
-    b('compact', 'composer.cmd.codex.compact'),
-    b('diff', 'composer.cmd.codex.diff'),
-    b('fork', 'composer.cmd.codex.fork'),
-    b('init', 'composer.cmd.codex.init'),
-    b('mcp', 'composer.cmd.codex.mcp'),
-    b('mention', 'composer.cmd.codex.mention'),
-    b('model', 'composer.cmd.codex.model'),
-    b('new', 'composer.cmd.codex.new'),
-    b('review', 'composer.cmd.codex.review'),
-    b('status', 'composer.cmd.codex.status'),
-    b('undo', 'composer.cmd.codex.undo'),
-  ],
-};
-
-/** Claude's own reload of its plugins: offered to a Claude seat that is neither Home-locked nor read-only. A locked seat
- *  starts with a fixed set of tools, so it is not offered one that loads more. */
-const RELOAD = b('reload-plugins', 'composer.cmd.claude.reload-plugins');
+// The CLIs' own commands (slashCommands.ts, a fixed table, not read from the CLI).
+const BUILTIN: Record<string, Item[]> = Object.fromEntries(
+  Object.entries(SLASH_COMMANDS).map(([kind, list]) => [kind, list.map((c): Item => ({ ...b(c.name, c.hint), opens: c.opens, aliases: c.aliases, unlocked: c.unlocked, src: 'builtin' }))]),
+);
+/** Claude's reload commands are offered to a Claude seat that is neither Home-locked nor read-only. A locked seat starts
+ *  with a fixed set of tools, so it is not offered one that loads more. */
+const GATED = new Set(BUILTIN.claude.filter((i) => i.unlocked).map((i) => i.label));
 const unlockedClaude = (s: Session) => s.kind === 'claude' && !s.home_lock && !s.read_only && !s.side_chat;
 
 /** Where the caret sits in a `/…` at the start, or an `@…` or `#…` at the start or after a space; null elsewhere. A space
@@ -110,15 +77,22 @@ async function projectItems(core: CoreClient, id: string): Promise<Item[]> {
   return [
     ...cmds.filter((e) => e.kind === 'file' && e.name.endsWith('.md')).map((e) => b(e.name.slice(0, -3), 'composer.hint.projectCommand')),
     ...[...skills, ...agents].filter((e) => e.kind === 'dir').map((e) => b(e.name, 'composer.hint.projectSkill', 'skills')),
-  ];
+  ].map((i) => ({ ...i, src: 'project' }));
 }
 
 /** The user's own commands, skills and prompts (read only by the core); an error leaves the menu as it was. */
 async function userItems(core: CoreClient, kind: 'claude' | 'codex'): Promise<Item[]> {
   const hint = { command: 'composer.hint.userCommand', skill: 'composer.hint.userSkill', prompt: 'composer.hint.userPrompt' } as const;
   const reply = await core.userCommands(kind).catch(() => ({ rows: [] }));
-  return reply.rows.map((r) => ({ ...b(r.name, hint[r.source] ?? 'composer.hint.userCommand', r.source === 'skill' ? 'skills' : 'commands'), description: r.description }));
+  return reply.rows.map((r) => ({ ...b(r.name, hint[r.source] ?? 'composer.hint.userCommand', r.source === 'skill' ? 'skills' : 'commands'), description: r.description, src: 'user' }));
 }
+
+/** OD28-01f: each session's own command and skill names (project and user), as the menu last read them. */
+const OWN = new Map<string, Set<string>>();
+/** Whether `/name` may be the project's or the user's own command or skill, which then wins over a built-in's Nunchiro
+ *  view when the typed command is sent (useComposerSend). Read synchronously, so the send decides from one look at the
+ *  box; before the first read it says yes, and the command goes to the agent as typed. */
+export const ownCommand = (s: Session, name: string) => OWN.get(s.id)?.has(name) ?? true;
 
 const MAX = 8;
 
@@ -190,18 +164,18 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
   const [openApps, setOpenApps] = useState<OpenApp[]>([]);
   const composing = useRef(false);
 
+  // Read when the composer meets a session (for the typed-command check) and again each time the menu opens.
   const opening = open?.kind === 'slash';
   useEffect(() => {
-    if (!opening || kind !== 'claude' || !session) return;
+    if ((kind !== 'claude' && kind !== 'codex') || !session || (!opening && OWN.has(session.id))) return;
     let stale = false;
-    void projectItems(core, session.id).then((items) => !stale && setProject({ id: session.id, items }));
-    return () => void (stale = true);
-  }, [opening, kind, session?.id, core]);
-
-  useEffect(() => {
-    if (!opening || (kind !== 'claude' && kind !== 'codex') || !session) return;
-    let stale = false;
-    void userItems(core, kind).then((items) => !stale && setUser({ id: session.id, items }));
+    const id = session.id;
+    void Promise.all([kind === 'claude' ? projectItems(core, id) : [], userItems(core, kind)]).then(([p, u]) => {
+      OWN.set(id, new Set([...p, ...u].map((i) => i.label.slice(1))));
+      if (stale) return;
+      setProject({ id, items: p });
+      setUser({ id, items: u });
+    });
     return () => void (stale = true);
   }, [opening, kind, session?.id, core]);
 
@@ -237,15 +211,20 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
     const want = open.q.toLowerCase();
     const list: Item[] = [];
     const reload = unlockedClaude(session);
-    for (const i of [...(BUILTIN[kind ?? ''] ?? []), ...(reload ? [RELOAD] : []), ...(project && project.id === session.id ? project.items : []), ...(user && user.id === session.id ? user.items : [])])
+    for (const i of [...(BUILTIN[kind ?? ''] ?? []), ...(project && project.id === session.id ? project.items : []), ...(user && user.id === session.id ? user.items : [])])
       // A project or user file of the same name must not put the command back on a seat that may not have it.
-      if (!list.some((x) => x.label === i.label) && (reload || i.label.toLowerCase() !== RELOAD.label)) list.push(i); // built-in wins, then project, then user
+      // OD28-01f: a project or user row stands beside a built-in of the same name (its own hint, no badge, no route);
+      // between project and user rows of one section the project's wins.
+      if (!list.some((x) => x.src !== 'builtin' && i.src !== 'builtin' && x.sec === i.sec && x.label === i.label) && (reload || !GATED.has(i.label.toLowerCase()))) list.push(i);
     // Name from its start, name anywhere, then description (ticket 371); 3 is no match.
-    const rank = (i: Item) => {
-      const at = i.label.slice(1).toLowerCase().indexOf(want);
-      return at === 0 ? 0 : at > 0 ? 1 : i.description?.toLowerCase().includes(want) ? 2 : 3;
-    };
-    return list.filter((i) => rank(i) < 3).sort((x, y) => SECS.slash.indexOf(x.sec) - SECS.slash.indexOf(y.sec) || rank(x) - rank(y));
+    const at = (name: string) => name.toLowerCase().indexOf(want);
+    const rank = (i: Item) => (at(i.label.slice(1)) === 0 ? 0 : at(i.label.slice(1)) > 0 ? 1 : i.description?.toLowerCase().includes(want) ? 2 : 3);
+    // OD28-01f: a typed alias that the name does not match shows the command under the alias (`/stats` is `/usage`).
+    const named = list.map((i): Item => {
+      const alias = want && at(i.label.slice(1)) !== 0 ? i.aliases?.find((a) => at(a) === 0) : undefined;
+      return alias ? { ...i, label: `/${alias}`, insert: `/${alias} ` } : i;
+    });
+    return named.filter((i) => rank(i) < 3).sort((x, y) => SECS.slash.indexOf(x.sec) - SECS.slash.indexOf(y.sec) || rank(x) - rank(y));
   }, [open, files, openApps, project, user, kind, session, sessions]);
   const secs = open ? SECS[open.kind].filter((x) => all.some((i) => i.sec === x)) : [];
   const pills = secs.length > 1 ? (['all', ...secs] as const) : null;
@@ -275,8 +254,11 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
     if (!el || !o || !session) return;
     // A file or a session is a chip; the trigger's own text goes.
     if (item.ref) addRef(session.id, item.ref);
-    write(el, o, item.ref ? '' : (item.insert ?? ''));
+    // OD28-01f: a command Nunchiro has its own view for opens it; nothing goes to the agent.
+    const native = item.opens && item.opens !== 'terminal' ? item.opens : null;
+    write(el, o, item.ref || native ? '' : (item.insert ?? ''));
     if (!item.keep) setOpen(null);
+    if (native) openNative(native);
   };
   /** ⌘↵ on a session row opens that session; its `#…` leaves this box first. */
   const jump = (item: Item) => {
@@ -443,7 +425,7 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                   const i = ++n;
                   return (
                     <div
-                      key={it.ref ? `${it.sec}:${refKey(it.ref)}` : `${it.sec}:${it.label}`}
+                      key={it.ref ? `${it.sec}:${refKey(it.ref)}` : `${it.sec}:${it.src ?? ''}:${it.label}`}
                       id={`${listId}-${i}`}
                       role="option"
                       className={`i${it.kid ? ' kid' : ''}${it.appRow === 'header' ? ' app-hdr' : ''}${it.appRow === 'window' ? ' app-win' : ''}`}
@@ -469,6 +451,11 @@ export function ComposerMenu({ core, session, sessions = [], t }: { core: CoreCl
                         <span className="d">{it.agent.project.split('/').filter(Boolean).pop()}</span>
                       ) : (
                         it.hint && <span className="d">{t(it.hint)}</span>
+                      )}
+                      {it.opens && (
+                        <span className="cm-opens" data-opens={it.opens}>
+                          {t(OPENS_KEY[it.opens])}
+                        </span>
                       )}
                     </div>
                   );

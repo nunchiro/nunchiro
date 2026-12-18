@@ -6,11 +6,12 @@ import { Icon } from '../icons/Icon';
 import { rawError } from '../errors';
 import type { T } from '../i18n';
 import { askAddProject, startChoice, type QuickKind } from '../NewSession';
-import { CLAUDE_ORDER, efforts, idName, modelText, type Option, type Pick } from '../picker/catalog';
+import { efforts, idName, modelText, type Option, type Pick } from '../picker/catalog';
+import { MODE_ARGS, startLevels, startModels } from '../picker/fresh';
 import { ModelPopover, shortName, useLevelName, type AgentTab } from '../picker/ModelPopover';
 import { acpRows } from '../picker/Picker';
 import type { AgentPermissions } from '../settings/accounts/sections';
-import { AGENTS_OFF, isOff, modelChoices, MODELS_OFF, newDefaults, readPermissions, useCustomModels, type AgentChoice } from '../settings/agents/newDefaults';
+import { AGENTS_OFF, isOff, MODELS_OFF, newDefaults, readPermissions, useCustomModels, type AgentChoice } from '../settings/agents/newDefaults';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { AgentLogo } from '../tree/AgentLogo';
 import { basename } from '../tree';
@@ -209,14 +210,9 @@ function useAgentChoices({ core, connected, ordered, project, kind, picks }: Age
   const modelsOf = (k: QuickKind): Option[] => {
     const { entry, base } = baseOf(k);
     const own = acp.find((r) => r.name === entry);
-    const listed = base === 'claude' ? modelChoices(base, custom) : null;
-    // Claude's in the composer's order (Opus first), Default ahead and the added ids after.
-    const all: Option[] = listed
-      ? [...listed.filter((o) => o.value === null), ...CLAUDE_ORDER.flatMap((a) => listed.filter((o) => o.value === a)), ...listed.filter((o) => o.value !== null && !CLAUDE_ORDER.includes(o.value))]
-      : base === 'acp' ? [{ value: null, label: '' }, ...(own?.models ?? [])] : base === 'shell' ? [] : modelChoices(base, custom);
-    return all.filter((o) => (k === kind && o.value === now.model) || !isOff(off, base, o.value, own?.name));
+    return startModels(base, custom, own).filter((o) => (k === kind && o.value === now.model) || !isOff(off, base, o.value, own?.name));
   };
-  const levels: Option[] = base === 'acp' ? (row?.efforts?.length ? [{ value: null, label: '' }, ...row.efforts] : []) : base === 'shell' ? [] : efforts(base, now.model);
+  const levels: Option[] = startLevels(base, now.model, row);
   const agents: { kind: QuickKind; label: string }[] = [
     ...(['claude', 'codex'] as const).filter((k) => !agentsOff.includes(k)).map((k) => ({ kind: k, label: agentName(k) })),
     ...acp.map((r) => ({ kind: `acp:${r.name}` as const, label: r.label })),
@@ -299,13 +295,6 @@ export function AgentChip(props: AgentProps) {
   );
 }
 
-const MODE_ARGS: Record<Mode, string[]> = {
-  manual: ['--permission-mode', 'manual'],
-  'accept edits': ['--permission-mode', 'acceptEdits'],
-  plan: ['--permission-mode', 'plan'],
-  auto: ['--permission-mode', 'auto'],
-  'bypass permissions': ['--dangerously-skip-permissions'],
-};
 const STORED_MODE: Record<AgentChoice, Mode | undefined> = { own: undefined, ask: 'manual', 'accept-edits': 'accept edits', auto: 'auto', 'full-access': SKIP };
 
 /** Claude's mode for the next start: the pick, else what Settings gives it. Codex and ACP agents get none here: a Codex

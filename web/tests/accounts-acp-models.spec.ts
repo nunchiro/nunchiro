@@ -131,5 +131,9 @@ test('acp_models: an agent that reports none has no section and no chip', async 
   await expect(row.locator('[data-field="models"]')).toHaveCount(0);
   await closeSettings(app);
   await openTab(app);
+  // With nothing said yet the chip is the way to another agent (OD28-01d); after a message there is nothing to offer.
+  await expect(modelChip(app)).toContainText('acme');
+  await app.locator('#composer').fill('hello');
+  await app.locator('#composer').press('Enter');
   await expect(modelChip(app)).toHaveCount(0);
 });

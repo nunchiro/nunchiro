@@ -1,11 +1,14 @@
 // The composer's chip for the session's model and thinking level (`Opus 5.5 ↯ High ▾`) and what it puts in the shared
 // popover. Opening and browsing send nothing. Model and level picks wait in a draft and go as one switch_model when the
 // popover closes. Claude's Fast mode and Ultracode are toggles on the same request and go at once, with the draft.
+// With no message sent yet, another agent's tab picks its models too: the close starts that agent instead (fresh.ts).
 import { docT, ErrorDetails, isLowMemory, plainError, rawError, startOp } from '../errors';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AcpRow, CoreClient } from '../api';
-import { shownStatus, status, type Session } from '../types';
+import { shownStatus, status, type AgentKind, type Session } from '../types';
 import { blocked } from './blocked';
+import { leaving, maybeFresh, startInstead, startLevels, startModels } from './fresh';
+import { startChoice, type QuickKind } from '../NewSession';
 import { CLAUDE_ORDER, efforts, fastModel, idName, modelLabel, modelText, models, reportedLabel, type Option, type Pick } from './catalog';
 import { ModelPopover, shortName, useLevelName, type AgentTab, type LevelRow, type ModelRow } from './ModelPopover';
 import { claudeDefault, familyOf, refreshSeen } from './seenModels';
@@ -35,7 +38,8 @@ export function acpRows(core: CoreClient, again: boolean): Promise<AcpRow[]> {
   return listing!.rows;
 }
 
-type Draft = { model: Pick; effort: Pick };
+/** `agent`: the tab id of another agent picked in a fresh session. */
+type Draft = { model: Pick; effort: Pick; agent?: string };
 type Row = { id: string; status: string };
 /** The core reports a Claude switch as one send row; this is what the window sees of it. */
 export type WithLog = Session & { model?: Pick; effort?: Pick; send_log?: Row[] };
@@ -56,8 +60,11 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     setDraftState(d);
   };
   const [confirmFast, setConfirmFast] = useState(false); // a fast toggle restarts Claude: asked once in the popover
+  const [viewing, setViewing] = useState<string>(); // the agent tab shown, when not this session's
   useEffect(() => {
-    if (!open) setConfirmFast(false);
+    if (open) return;
+    setConfirmFast(false);
+    setViewing(undefined);
   }, [open]);
   const custom = useCustomModels(core, open); // read again as the popover opens
   // The versions beside the Claude aliases, read when the window has a core and again as the popover opens.
@@ -89,6 +96,25 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     );
     return () => void (live = false);
   }, [core, open, s?.kind, s?.acp_agent, s?.model]);
+
+  // Whether the core's transcript read found no message in this session; asked as the popover opens and forgotten as it
+  // closes. A pick made before the answer waits for it (`anew`); startInstead reads the transcript again before the close.
+  const mayBeFresh = !!s && maybeFresh(s);
+  const [empty, setEmpty] = useState<string>();
+  const emptyRead = useRef(Promise.resolve(false));
+  useEffect(() => {
+    if (!open || !mayBeFresh || !s) {
+      emptyRead.current = Promise.resolve(false);
+      return setEmpty(undefined);
+    }
+    let live = true;
+    emptyRead.current = core.handoffPreview(s.id).then(
+      (r) => (r as { prompts?: number }).prompts === 0,
+      () => false, // unread: the hand-off tabs stay, which lose nothing
+    );
+    void emptyRead.current.then((yes) => live && setEmpty(yes ? s.id : undefined));
+    return () => void (live = false);
+  }, [core, open, mayBeFresh, s?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A Claude switch ends when its send row is delivered or failed.
   const row = busy && s?.send_log?.find((r) => r.id === busy);
@@ -128,7 +154,9 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   // model before the listing arrives, or if it fails; an agent with no model has no chip. Its effort stays the agent's.
   const acp = kind === 'acp' ? acpAgents.find((r) => r.name === s.acp_agent) : undefined;
   const reported = acp?.models ?? [];
-  if (kind === 'acp' && !model && !reported.length) return null;
+  const free = mayBeFresh && empty === s.id;
+  // A fresh ACP session keeps its chip with no model to name: it is the way to another agent.
+  if (kind === 'acp' && !model && !reported.length && !mayBeFresh) return null;
   const who = acp?.label ?? agentName(kind, s.acp_agent);
   const choices: Option[] = kind !== 'acp' ? modelChoices(kind, custom) : model && !reported.some((m) => m.value === model) ? [{ value: model, label: idName(model) }, ...reported] : reported;
   // A switch walks Claude's own picker, which lists only its models, so a custom id starts a new session.
@@ -143,6 +171,14 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   const activeModel: Pick = pendingState === 'queued' || pendingState === 'applying' ? pendingModel : model;
   const activeEffort: Pick = pendingState === 'queued' || pendingState === 'applying' ? pendingEffort : effort;
   const wanted: Draft = draft ?? { model: activeModel, effort: activeEffort };
+  /** The agent behind a tab id ("claude", "codex", "acp:<name>"). */
+  const agentAt = (id: string) => {
+    const row = acpAgents.find((r) => `acp:${r.name}` === id);
+    const base: AgentKind = id.startsWith('acp:') ? 'acp' : (id as AgentKind);
+    return { base, row, name: row?.label ?? agentName(base) };
+  };
+  const to = draft?.agent ? agentAt(draft.agent) : undefined;
+  const toChoices = to ? startModels(to.base, custom, to.row) : [];
   const st = status(s);
   const isBusy = st === 'working' || st === 'waiting';
 
@@ -171,6 +207,37 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       setMsg({ text: plainError(docT(), e), error: true, details: rawError(e) });
     }
   };
+  /** Starts the picked agent in this session's place; the tab and draft move to it, then the empty one closes. */
+  const replace = async (pick: Required<Draft>, anyway = false) => {
+    setMsg(null);
+    setBusy('anew');
+    try {
+      const next = await startInstead(core, sessions, s, pick, anyway);
+      setBusy(null);
+      if (next === 'kept') return usual(pick, 'pk.notMoved');
+      if (next === 'mode') return usual(pick, kind === 'acp' ? 'pk.modeKept' : 'pk.modeHandoff');
+      if (!next) return;
+      onReplaced(s.id, next);
+      await core.request({ op: 'close', id: s.id });
+    } catch (e) {
+      setBusy(null);
+      const held = isLowMemory(e);
+      setMsg({ text: held ? docT()('err.lowMemory.agent', { agent: agentAt(pick.agent).name }) : plainError(docT(), e), error: true, details: rawError(e), anyway: held ? () => void replace(pick, true) : undefined });
+    }
+  };
+  /** What the pick does where the session cannot start anew: another agent's hands the chat over (an ACP session has no
+   *  hand-off), its own agent switches (`choose`) or, on an id Claude's picker lacks, starts beside it (`startOn`). */
+  const usual = (pick: Required<Draft>, why: 'pk.notMoved' | 'pk.modeHandoff' | 'pk.modeKept') => {
+    if (pick.agent === tabId) return void (switchable(pick.model) ? choose({ model: pick.model, effort: pick.effort }) : startOn(pick.model));
+    const { base, name } = agentAt(pick.agent);
+    if (kind !== 'acp') handOff(s.id, base, base === 'acp' ? pick.agent.slice(4) : undefined);
+    setMsg({ text: docT()(why, { who: name }), error: true }); // after the hand-off, which clears this chip's message
+  };
+  /** A pick in a fresh session: waits for the transcript read of the popover's opening, then starts anew on it. */
+  const anew = (pick: Required<Draft>, read = emptyRead.current) => {
+    leaving.add(s.id); // the answer may still be on its way: an Enter now waits like one during the start
+    void read.then((yes) => (leaving.delete(s.id), yes ? replace(pick) : usual(pick, 'pk.notMoved')));
+  };
   /** Closes the popover without the draft, then does what the row was for. */
   const act = (run: () => void) => () => {
     draftRef.current = null;
@@ -183,18 +250,22 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     draftRef.current = null;
     setOpen(null);
     setDraft(null);
-    if (pending) void choose(pending);
+    // A fresh Codex has no conversation to resume yet (the core refuses its switch), so its own model is a new start too.
+    const own = !!pending && !pending.agent && kind === 'codex' && mayBeFresh && (pending.model !== activeModel || pending.effort !== activeEffort);
+    if (pending && (pending.agent || own)) anew({ agent: pending.agent ?? tabId, model: pending.model, effort: pending.effort });
+    else if (pending) void choose(pending);
     if (refocus) trigger.current?.focus();
   };
   // ACP `acpEfforts` describes only the currently running model; when switching to a different ACP model,
   // omit effort (`null`) so an incompatible level from the old model never causes a false Failed chip.
   const keepEffort = (m: Pick) => {
+    const mine = to ? activeEffort : wanted.effort; // never a level drafted for another agent
     if (kind === 'acp') {
       if (m !== model) return null;
-      const candidate = wanted.effort ?? effort;
+      const candidate = mine ?? effort;
       return acpEfforts.some((e) => e.value === candidate) ? candidate : null;
     }
-    return efforts(kind, m).some((e) => e.value === wanted.effort) ? wanted.effort : null;
+    return efforts(kind, m).some((e) => e.value === mine) ? mine : null;
   };
   // The Default pill sits on the model the user's own settings name; the tick on the model this session
   // runs (its reported one when it was started on Default).
@@ -248,12 +319,12 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     logo: <AgentLogo kind={kind} name={kind === 'acp' ? (s.acp_agent ?? who) : undefined} size={18} />,
     heading: t('mw.picker.modelGroup', { who }),
     rows: main.map((o) =>
-      modelRow(o, o.value === current, () => pickModel(o.value), {
+      modelRow(o, !to && o.value === current, () => pickModel(o.value), {
         pill: kind === 'claude' && o.value === defaultAlias ? pill(t('mw.picker.defaultRow')) : undefined,
         note: kind === 'codex' && o.value === null && wanted.model === null && running ? reportedLabel(kind, running) : undefined,
       }),
     ),
-    extra: yours.length ? { heading: t('pk.yourModels', { who }), rows: yours.map((o) => modelRow(o, o.value === model, act(() => o.value !== model && void startOn(o.value)))) } : undefined,
+    extra: yours.length ? { heading: t('pk.yourModels', { who }), rows: yours.map((o) => modelRow(o, !to && o.value === model, act(() => o.value !== model && (free ? anew({ agent: tabId, model: o.value, effort: null }) : void startOn(o.value))))) } : undefined,
   };
   // Another agent's tab hands this chat over; choosing it starts nothing (Enter does).
   const handTab = (id: string, name: string, logo: ReactNode, words: string, run: () => void): AgentTab => ({
@@ -265,8 +336,28 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     rows: [],
     actions: [{ id: `handoff-${id}`, label: words, run: act(run) }],
   });
-  const handTabs =
-    kind === 'acp'
+  // With nothing said yet there is nothing to hand over: the other agent's tab picks its model, as the start screen does.
+  const freeTab = (id: string): AgentTab => {
+    const { base, row, name } = agentAt(id);
+    return {
+      id,
+      name,
+      logo: <AgentLogo kind={base} name={row?.name} size={18} />,
+      heading: t('mw.picker.modelGroup', { who: name }),
+      rows: startModels(base, custom, row)
+        .filter((o) => !isOff(off, base, o.value, row?.name))
+        .map((o) => ({
+          key: `${id}:${o.value ?? ''}`,
+          label: o.value === null ? t('mw.picker.defaultRow') : o.label,
+          checked: draft?.agent === id && draft.model === o.value,
+          pick: () => setDraft({ agent: id, model: o.value, effort: startChoice(sessions, null, id as QuickKind, s.project, { model: o.value }).effort }),
+        })),
+    };
+  };
+  const others = [...AGENTS.filter((k) => !agentsOff.includes(k as AgentCli)), ...acpAgents.map((r) => `acp:${r.name}`)].filter((id) => id !== tabId);
+  const handTabs = free
+    ? others.map(freeTab)
+    : kind === 'acp'
       ? []
       : [
           ...AGENTS.filter((k) => k !== kind && !agentsOff.includes(k as AgentCli)).map((k) => {
@@ -279,20 +370,22 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
           // An approved ACP agent; the core starts it (the start checks the approval again) on Enter.
           ...acpAgents.map((r) => handTab(`acp:${r.name}`, r.label, <AgentLogo kind="acp" name={r.name} size={18} />, `${r.label} · ACP`, () => handOff(s.id, 'acp', r.name))),
         ];
-  const order = kind === 'acp' ? [tabId] : [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
+  const order = kind === 'acp' && !free ? [tabId] : [...AGENTS, ...acpAgents.map((r) => `acp:${r.name}`)];
+  // Another agent's tab shows no level of this one: its own come with a model picked there.
+  const browsing = free && !!viewing && viewing !== draft?.agent && others.includes(viewing) ? agentAt(viewing) : undefined;
   const tabs = [ownTab, ...handTabs].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 
   // Levels: Claude's (no Default row: a running session cannot be sent back to it), Codex's per-model reasoning levels
   // ("ultra" is one), or the thought levels an ACP agent listed for the model it runs.
-  const levelList: Option[] = kind === 'acp' ? (wanted.model === model ? acpEfforts : []) : efforts(kind, wanted.model).filter((o) => kind !== 'claude' || o.value !== null);
+  const levelList: Option[] = to ? startLevels(to.base, wanted.model, to.row) : kind === 'acp' ? (wanted.model === model ? acpEfforts : []) : efforts(kind, wanted.model).filter((o) => kind !== 'claude' || o.value !== null);
   const fastest = kind === 'claude' ? 'max' : 'ultra';
   const shownLevel = wanted.effort ?? (ranAt || null); // the reported level ticks too
   const levels: LevelRow[] = levelList.map((o) => ({
     key: o.value ?? '',
-    label: kind === 'acp' ? o.label : levelName(o.value),
-    checked: o.value === shownLevel,
-    pill: kind !== 'acp' && o.value === fastest ? pill(`⚠ ${t('pk.fastest')}`, true) : undefined,
-    pick: () => setDraft({ model: wanted.model, effort: o.value }),
+    label: (to?.base ?? kind) !== 'acp' ? levelName(o.value) : o.value === null ? t('mw.picker.defaultRow') : o.label,
+    checked: o.value === (to ? wanted.effort : shownLevel),
+    pill: !to && kind !== 'acp' && o.value === fastest ? pill(`⚠ ${t('pk.fastest')}`, true) : undefined,
+    pick: () => setDraft({ agent: draft?.agent, model: wanted.model, effort: o.value }),
   }));
 
   /** A switch row (Fast mode, Ultracode): on, off, or not read yet (dashed). */
@@ -370,12 +463,15 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   // is never drawn (picker.css), the tooltip and accessible name keep it.
   const chipModel = draft ? draft.model : model;
   const chipEffort = draft ? draft.effort : effort;
-  const text = modelText(who, kind, chipModel, choices, running);
+  const chipBase = to?.base ?? kind;
+  const chipAgent = to ? to.row?.name : s.acp_agent;
+  const text = modelText(to?.name ?? who, chipBase, chipModel, to ? toChoices : choices, to ? undefined : running);
   const at = text.includes(' · ') ? text.indexOf(' · ') + 3 : 0;
-  const reportedEffort = kind === 'acp' ? '' : ranAt || '';
-  const level = chipEffort ? levelWord(chipEffort) : reportedEffort ? levelWord(reportedEffort) : '';
-  const fast = fastOn && kind === 'claude';
-  const ultracode = modes.ultracode === true && kind === 'claude';
+  const reportedEffort = kind === 'acp' || to ? '' : ranAt || '';
+  const chipWord = (e: string) => (to ? (to.base === 'acp' ? (to.row?.efforts?.find((o) => o.value === e)?.label ?? e) : levelName(e)) : levelWord(e));
+  const level = chipEffort ? chipWord(chipEffort) : reportedEffort ? chipWord(reportedEffort) : '';
+  const fast = fastOn && kind === 'claude' && !to;
+  const ultracode = modes.ultracode === true && kind === 'claude' && !to;
   // `also`: what the chip draws after the name, in words, for the tooltip and the accessible name.
   const also = `${fast ? ` · ${fastWord}` : ''}${level ? ` · ${t('mw.picker.effortChip', { level })}` : ''}${ultracode ? ' · ultracode' : ''}`;
   const label = t('mw.picker.model');
@@ -440,7 +536,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
             show(true);
           }}
         >
-          {(kind !== 'acp' || s.acp_agent?.toLowerCase() === 'antigravity') && <AgentLogo kind={kind} name={s.acp_agent ?? undefined} size={12} />}
+          {(chipBase !== 'acp' || chipAgent?.toLowerCase() === 'antigravity') && <AgentLogo kind={chipBase} name={chipAgent ?? undefined} size={12} />}
           {/* One line high and wrapping: in a narrow chip the level (or a mark) goes whole to the hidden second line, so the
               model's name keeps the room. */}
           <span className="pk-words">
@@ -469,8 +565,9 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
             agent={tabId}
             focus={open.keyboard}
             onClose={close}
+            onView={setViewing}
             notice={isBusy ? t(kind === 'codex' ? 'pk.nextTurnCodex' : 'pk.nextTurn') : undefined}
-            effort={{ model: shortName(nameModel(current ?? wanted.model, running)), heading: kind === 'codex' ? t('pk.reasoning') : kind === 'acp' ? t('pk.thinking') : undefined, levels, empty: acpEfforts.length && wanted.model !== model ? t('pk.levelAfter') : undefined, more: kind === 'claude' || (kind === 'codex' && levels.length > 0) ? more : undefined }}
+            effort={browsing ? { model: browsing.name, levels: [], empty: t('pk.levelPickModel') } : { model: shortName(to ? toChoices.find((o) => o.value === wanted.model)?.label || t('mw.picker.defaultRow') : nameModel(current ?? wanted.model, running)), heading: chipBase === 'codex' ? t('pk.reasoning') : chipBase === 'acp' ? t('pk.thinking') : undefined, levels, empty: !to && acpEfforts.length && wanted.model !== model ? t('pk.levelAfter') : undefined, more: !to && (kind === 'claude' || (kind === 'codex' && levels.length > 0)) ? more : undefined }}
             footer={
               kind !== 'acp' ? (
                 <button type="button" className="pk-manage" data-item="manage" onClick={act(() => onManage?.())}>

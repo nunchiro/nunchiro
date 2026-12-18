@@ -138,6 +138,7 @@ test('esc_with_handoff_drops_the_handoff_and_sends_nothing', async ({ app, core 
   fs.copyFileSync(path.join(FIXTURES, 'claude-picker'), path.join(core.home, 'bin/claude'));
   fs.copyFileSync(path.join(FIXTURES, 'codex-picker'), path.join(core.home, 'bin/codex'));
   const s = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude').session as { id: string };
+  core.turn(s.id);
   const w = watch(app);
   await openWindow(app);
   await expect.poll(() => core.read(s.id)).toContain('❯');

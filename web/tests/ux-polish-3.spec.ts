@@ -22,6 +22,7 @@ test('chip_names_agent_after_switch: the model chip reads "<Agent> · <model>", 
   fs.copyFileSync(path.join(FIXTURES, 'claude-picker'), path.join(core.home, 'bin/claude'));
   fs.copyFileSync(path.join(FIXTURES, 'codex-picker'), path.join(core.home, 'bin/codex'));
   const s = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude').session as { id: string };
+  core.turn(s.id);
   await openWindow(app);
   await expect.poll(() => core.read(s.id)).toContain('❯');
   const chip = app.locator('[data-picker="model"]');

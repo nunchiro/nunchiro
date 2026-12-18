@@ -1,0 +1,1 @@
+- A chat with two or more of your messages shows a small tick for each one in its left margin. Point at a tick to preview the message and its reply, click it to jump there, or use the arrows above and below to go to the previous or next one.

@@ -13,7 +13,7 @@ import { accountName, type Account, type AccountAgent, type AccountUsage, type A
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { ageText } from '../chat/PrChip';
-import { openUsage } from '../settings/agents/open';
+import { openUsage, USAGE_POPOVER_EVENT } from '../settings/agents/open';
 import { ACCOUNTS_CHANGED } from '../tree';
 import { AgentLogo } from '../tree/AgentLogo';
 import { barAccount, useClaudeQuota } from '../usage/ClaudeQuota';
@@ -36,6 +36,12 @@ const Refresh = () => (
     <path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8M21 3v5h-5" />
   </svg>
 );
+
+/** The popover opens above the block's button. */
+function above(b: HTMLElement) {
+  const r = b.getBoundingClientRect();
+  return { left: Math.max(4, r.left), bottom: window.innerHeight - r.top + 4 };
+}
 
 function Bars({ windows, left }: { windows: Window[]; left: (w: Window) => string }) {
   return (
@@ -130,6 +136,28 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
   }, [connected, read]);
   // OD28-01h: a Claude read from Anthropic finished: the kept numbers again.
   useEffect(() => void (quota.done && read()), [quota.done, read]);
+  // The ask came from a text box: focus moves into the popover, so Escape closes it there and never reaches the composer.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!open || !asked.current) return;
+    asked.current = false;
+    root.current?.querySelector<HTMLElement>('.usg-pop')?.focus();
+  }, [open]);
+  // OD28-01f: the composer's `/usage` asks for this popover; a block that is not shown leaves the ask to Settings.
+  useEffect(() => {
+    const ask = (e: Event) => {
+      const b = root.current?.querySelector<HTMLElement>('button.usg');
+      if (!b?.getClientRects().length) return;
+      e.preventDefault();
+      setPos(above(b));
+      setOpen(true);
+      const pop = root.current?.querySelector<HTMLElement>('.usg-pop');
+      if (pop) pop.focus(); // already open: no open change runs the focus effect
+      else asked.current = true;
+    };
+    window.addEventListener(USAGE_POPOVER_EVENT, ask);
+    return () => window.removeEventListener(USAGE_POPOVER_EVENT, ask);
+  }, []);
   const close = useCallback(() => {
     setOpen(false);
     root.current?.querySelector<HTMLElement>('button.usg')?.focus();
@@ -191,8 +219,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setPos({ left: Math.max(4, r.left), bottom: window.innerHeight - r.top + 4 });
+          setPos(above(e.currentTarget));
           setOpen((o) => !o);
         }}
       >
@@ -222,7 +249,7 @@ export function UsageBlock({ t, core, connected, onManage }: { t: T; core: CoreC
       </button>
       {refreshButton('it usg-ref')}
       {open && (
-        <div className="usg-pop glass" role="dialog" aria-label={t('usage.title')} style={pos}>
+        <div className="usg-pop glass" role="dialog" aria-label={t('usage.title')} style={pos} tabIndex={-1}>
           <div className="u-head">
             <b>{t('usage.title')}</b>
             <span className="grow" />

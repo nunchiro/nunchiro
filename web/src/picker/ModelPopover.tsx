@@ -48,6 +48,8 @@ type Props = {
   /** Opened by keyboard: the focus moves in. A pointer open leaves it (a Hangul composition in the composer stays). */
   focus: boolean;
   onClose: (refocus: boolean) => void;
+  /** The tab shown, as the user moves between them. */
+  onView?: (id: string) => void;
 };
 
 /** More models than this fold behind Show more. */
@@ -85,7 +87,7 @@ if (typeof window !== 'undefined')
     true,
   );
 
-export function ModelPopover({ anchor, label, tabs, agent, notice, effort, footer, focus, onClose }: Props) {
+export function ModelPopover({ anchor, label, tabs, agent, notice, effort, footer, focus, onClose, onView }: Props) {
   const t = useHtmlLangT();
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState(agent);
@@ -109,6 +111,7 @@ export function ModelPopover({ anchor, label, tabs, agent, notice, effort, foote
   };
   const show = (id: string) => {
     setView(id);
+    onView?.(id);
     setQuery('');
     setMore(false);
   };

@@ -3,8 +3,9 @@
 export const INSPECTOR_OPEN = 'nunchiro:inspector.open';
 export type InspectorSection = 'context' | 'lineage';
 let wanted: InspectorSection | null = null;
-export function openInspector(section: InspectorSection) {
-  wanted = section;
+/** No section: the Inspector opens where it was (a split pane's ⓘ, OD28-01e). */
+export function openInspector(section?: InspectorSection) {
+  wanted = section ?? null;
   window.dispatchEvent(new CustomEvent(INSPECTOR_OPEN, { detail: { section } }));
 }
 /** The section the last ask named, once. */

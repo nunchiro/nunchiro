@@ -159,6 +159,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             Request::AccountUsage {
                 limits: false,
                 refresh: false,
+                cached: false,
             },
         ),
         (

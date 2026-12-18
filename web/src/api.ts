@@ -1092,12 +1092,14 @@ export class CoreClient {
   /** V2-2c: tokens per account counted from the agents' local transcripts (window only). */
   /** Ticket 1031: `limits` reads only the records that carry limits (Codex), not days of Claude transcripts: the status
    *  bar's usage block reads on a timer, so it must be cheap. The rows keep their shape; Claude's token counts are 0.
-   *  `agy_limits` is then the snapshot the core kept, at any age; `refresh` runs `agy` for a new one. */
-  accountUsage(limits = false, refresh = false) {
+   *  `agy_limits` is then the snapshot the core kept, at any age; `refresh` runs `agy` for a new one. `cached` (OD28-01h)
+   *  reads the kept snapshot at any age too, with the full rows: it never starts `agy`. */
+  accountUsage(limits = false, refresh = false, cached = false) {
     return this.request({
       op: 'account_usage',
       ...(limits ? { limits } : {}),
       ...(refresh ? { refresh } : {}),
+      ...(cached ? { cached } : {}),
     }) as Promise<{ rows: AccountUsage[]; agy_limits?: AgyLimits }>;
   }
   /** Ticket 98: the user's own commands, skills (Claude) or prompts (Codex), read only from their config folders. */

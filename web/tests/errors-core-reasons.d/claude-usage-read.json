@@ -1,0 +1,4 @@
+{
+  "could not hand curl its headers": "internal: the only header caller, claude_quota.rs, maps every non-HTTP curl error to \"Anthropic could not be reached\"; never returned bare to a window request",
+  "not an account_usage request": "internal: usage::reply_to is called only after its caller matched Request::AccountUsage (server.rs, http/answer.rs, http/mod.rs); unreachable from a window request"
+}

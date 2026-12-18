@@ -1297,8 +1297,25 @@ fn core_makes_no_other_network_call() {
     assert_eq!(themes.matches("process::command(").count(), 1);
     assert_eq!(themes.matches("Command::new(").count(), 0);
     assert!(
-        themes.contains("process::command(CURL)")
+        themes.contains("process::command(&self.program)")
+            && themes.contains("program: CURL.into(),")
             && themes.contains("const CURL: &str = \"/usr/bin/curl\";")
+    );
+    // OD28-01h: only a unit test's stand-in replaces that program.
+    assert_eq!(themes.matches("self.program = ").count(), 1);
+    assert!(themes.contains("#[cfg(test)]\n    pub(crate) fn with_program("));
+    // OD28-01h (ADR 0001 outbound path 4): the Claude usage quota builds one `Client`, and api.anthropic.com's usage
+    // path is its only URL.
+    let quota = fs::read_to_string(root.join("claude_quota.rs")).unwrap();
+    assert_eq!(quota.matches("Client::new(").count(), 1);
+    assert_eq!(
+        quota.matches("://").count(),
+        1,
+        "claude_quota.rs names another URL"
+    );
+    assert!(
+        quota.contains("const ORIGIN: &str = \"https://api.anthropic.com/\";")
+            && quota.contains("const PATH: &str = \"api/oauth/usage\";")
     );
     // Ticket 358: the version mark builds one `Client`, and the npm registry is the only URL in the file.
     let update = fs::read_to_string(root.join("agent_update.rs")).unwrap();
@@ -1351,6 +1368,7 @@ fn core_makes_no_other_network_call() {
                     | "agent_update.rs"
                     | "plugins_online.rs"
                     | "acp/antigravity_runtime.rs"
+                    | "claude_quota.rs"
             ) {
                 assert!(
                     !text.contains("Client::new("),

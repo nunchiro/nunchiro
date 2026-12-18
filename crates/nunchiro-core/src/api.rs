@@ -555,6 +555,10 @@ pub enum Request {
         /// When true, bypasses the quiet TTL cache on the local `agy --print /usage --output-format json` probe.
         #[serde(default)]
         refresh: bool,
+        /// OD28-01h: the kept `agy` snapshot at any age, as with `limits`, but with the full rows; never starts `agy`,
+        /// also with `refresh`. The usage page's one read after a read in flight.
+        #[serde(default)]
+        cached: bool,
     },
     // Needs 225 (codex_reset.rs): Codex reset tickets through the user's own `codex`, only while `usage.codex_resets`
     // is on. Read and log are the owner's (window, owner socket); use is the owner's confirmed click, or a session's

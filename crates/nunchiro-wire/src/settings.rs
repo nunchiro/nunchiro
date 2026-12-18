@@ -14,7 +14,8 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "usage.codex_reset_weekly_only",
     "usage.codex_reset_keep_last",
     "usage.codex_reset_expiring",
-    "env.inherit_shell", // ticket 260: user_env.rs (names only, never values)
+    "usage.claude_quota", // OD28-01h (claude_quota.rs; default false)
+    "env.inherit_shell",  // ticket 260: user_env.rs (names only, never values)
     "env.names",
     "env.strip_secrets", // ticket 1008: sessions/seat_env.rs (names only)
     "env.keep_secrets",

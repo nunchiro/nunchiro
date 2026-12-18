@@ -987,6 +987,7 @@ fn limits_only_reply_serves_the_kept_agy_snapshot_and_probes_only_on_refresh() {
         &h,
         limits,
         refresh,
+        false,
         Some(bin),
     )
     .expect("reply ok")
@@ -1014,13 +1015,45 @@ fn limits_only_reply_serves_the_kept_agy_snapshot_and_probes_only_on_refresh() {
     let _ = fs::remove_dir_all(&h);
 }
 
+/// OD28-01h Fix2 (Astra R2 #1): the usage page's follow-up read asks with `cached`: the kept `agy` snapshot at any age;
+/// it never starts `agy`, also when the snapshot is stale or `refresh` is set too. (`agy_for`, as `reply_with_agy`
+/// uses it: a full-rows reply would also count this Mac's own transcripts.)
+#[test]
+fn a_cached_reply_never_starts_agy() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("cached-agy");
+    let counter = h.join("calls.txt");
+    let fake = h.join("fake-agy");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\necho x >> \"{}\"\ncat <<'EOF'\n{{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[]}}}}}}\nEOF\n",
+            counter.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let calls = || fs::read_to_string(&counter).map_or(0, |s| s.lines().count());
+    let kept = r#"{"updated_at":1,"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","left_pct":41}]}]}"#;
+    fs::write(h.join("antigravity-limits.json"), kept).unwrap();
+    for (limits, refresh) in [(false, false), (false, true), (true, true)] {
+        let got = agy_for(&h, NOW, limits, refresh, true, Some(&fake));
+        assert_eq!(got.map(|l| l.updated_at), Some(1), "{limits} {refresh}");
+    }
+    assert_eq!(calls(), 0, "a cached read started agy");
+    // The same read without `cached` starts it on the stale snapshot: the fake is the one that would run.
+    let _ = agy_for(&h, NOW, false, false, false, Some(&fake));
+    assert_eq!(calls(), 1);
+    let _ = fs::remove_dir_all(&h);
+}
+
 #[test]
 fn limits_only_refresh_keeps_the_snapshot_when_the_probe_fails() {
     let h = home("limits-agy-fail");
     let kept = r#"{"updated_at":1,"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","left_pct":41}]}]}"#;
     let canonical = fs::canonicalize(&h).unwrap();
     fs::write(canonical.join("antigravity-limits.json"), kept).unwrap();
-    match reply_with_agy(&h, true, true, Some(&h.join("no-such-agy"))).expect("reply ok") {
+    match reply_with_agy(&h, true, true, false, Some(&h.join("no-such-agy"))).expect("reply ok") {
         Reply::AccountUsage { agy_limits, .. } => {
             assert_eq!(agy_limits.map(|l| l.updated_at), Some(1));
         }

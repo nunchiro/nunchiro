@@ -396,6 +396,37 @@ struct LibsFrame {
     request: crate::libs::Op,
 }
 
+// OD28-01h: Claude usage from Anthropic, window only like `ThemeFrame` (claude_quota.rs).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuotaFrame {
+    id: u64,
+    request: crate::claude_quota::Op,
+}
+
+/// Window ops that fetch off the frame loop, for up to 15 s (themes, v1a-47), 30 s (a library Allow, v2-10c) or 45 s
+/// (Claude usage, OD28-01h): `Some` when `text` is one, holding the refusal to send when no job place was free.
+fn spawn_fetch(text: &str, home: &Path, jobs: &mut Jobs) -> Option<Option<serde_json::Value>> {
+    let home = home.to_path_buf();
+    if let Ok(frame) = serde_json::from_str::<ThemeFrame>(text) {
+        return Some(jobs.spawn(frame.id, move || {
+            use crate::themes_online::{Op, Themes};
+            let themes = Themes::new(&home);
+            match frame.request {
+                Op::ThemeIndex => themes.index().map(|themes| Reply::ThemeIndex { themes }),
+                Op::ThemeFile { name } => themes.theme(&name).map(|theme| Reply::Theme { theme }),
+            }
+        }));
+    }
+    if let Ok(frame) = serde_json::from_str::<LibsFrame>(text) {
+        return Some(jobs.spawn(frame.id, move || crate::libs::window(&home, frame.request)));
+    }
+    let frame = serde_json::from_str::<QuotaFrame>(text).ok()?;
+    Some(jobs.spawn(frame.id, move || {
+        crate::claude_quota::window(&home, frame.request)
+    }))
+}
+
 // Owner 2026-11-16: teammates, window only like `LibsFrame`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -907,32 +938,8 @@ fn serve(
                     }
                     continue;
                 }
-                // v1a-47: a fetch can take 15 s, so it runs off this loop and its reply follows when done.
-                if let Ok(frame) = serde_json::from_str::<ThemeFrame>(&text) {
-                    let home = home.to_path_buf();
-                    let refused = jobs.spawn(frame.id, move || {
-                        use crate::themes_online::{Op, Themes};
-                        let themes = Themes::new(&home);
-                        match frame.request {
-                            Op::ThemeIndex => {
-                                themes.index().map(|themes| Reply::ThemeIndex { themes })
-                            }
-                            Op::ThemeFile { name } => {
-                                themes.theme(&name).map(|theme| Reply::Theme { theme })
-                            }
-                        }
-                    });
-                    if let Some(out) = refused {
-                        ws.send(Message::Text(out.to_string().into()))
-                            .map_err(|e| e.to_string())?;
-                    }
-                    continue;
-                }
-                // v2-10c: an Allow fetches for up to 30 s, so it runs off this loop like a theme fetch.
-                if let Ok(frame) = serde_json::from_str::<LibsFrame>(&text) {
-                    let home = home.to_path_buf();
-                    let refused =
-                        jobs.spawn(frame.id, move || crate::libs::window(&home, frame.request));
+                // A fetch (a theme, a library, Claude usage) runs off this loop; its reply follows when done.
+                if let Some(refused) = spawn_fetch(&text, home, &mut jobs) {
                     if let Some(out) = refused {
                         ws.send(Message::Text(out.to_string().into()))
                             .map_err(|e| e.to_string())?;
@@ -1179,11 +1186,11 @@ fn serve(
                     }
                     Ok(frame) if matches!(frame.request, Some(Request::AccountUsage { .. })) => {
                         let (home, registry) = (home.to_path_buf(), registry.clone());
-                        let Some(Request::AccountUsage { limits, refresh }) = frame.request else {
+                        let Some(usage) = frame.request else {
                             unreachable!()
                         };
                         jobs.spawn(frame.id, move || {
-                            let reply = crate::usage::reply(&home, limits, refresh);
+                            let reply = crate::usage::reply_to(&home, &usage);
                             crate::account_near::after_usage(
                                 &registry,
                                 &home,

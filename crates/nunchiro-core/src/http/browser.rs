@@ -511,6 +511,7 @@ pub(crate) fn allowed(text: &str) -> Result<Option<&'static str>, String> {
     }
     if serde_json::from_str::<ThemeFrame>(text).is_ok()
         || serde_json::from_str::<LibsFrame>(text).is_ok()
+        || serde_json::from_str::<super::QuotaFrame>(text).is_ok()
         || serde_json::from_str::<SearchFrame>(text).is_ok()
         || serde_json::from_str::<EditFrame>(text).is_ok()
         || serde_json::from_str::<super::BrowserFrame>(text).is_ok()

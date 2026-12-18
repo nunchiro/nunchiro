@@ -423,6 +423,7 @@ fn machine_forwarding_allows_owner_usage_reads() {
         Request::AccountUsage {
             limits: false,
             refresh: false,
+            cached: false,
         },
         Request::UsageDetail {
             days: 30,

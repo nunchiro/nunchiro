@@ -1239,14 +1239,17 @@ fn usage_reads_allowed_on_read_only_link_and_refused_to_agents() {
         Request::AccountUsage {
             limits: false,
             refresh: false,
+            cached: false,
         },
         Request::AccountUsage {
             limits: false,
             refresh: true,
+            cached: false,
         },
         Request::AccountUsage {
             limits: true,
             refresh: false,
+            cached: false,
         },
         Request::UsageDetail {
             days: 30,

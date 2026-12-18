@@ -20,6 +20,7 @@ import { PageSummary } from '../settings/shell/PageActions';
 import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
 import type { Session } from '../types';
 import '../settings/accounts/accounts.css';
+import { barAccount, useClaudeQuota } from './ClaudeQuota';
 import { useResets, useResetsOn } from './CodexResets';
 import { UsageChart, fmtTok } from './UsageChart';
 import {
@@ -275,11 +276,17 @@ export function UsagePage({
     return () => document.removeEventListener('keydown', onKey);
   }, [spot]);
 
-  const load = useCallback(async (forceRefresh = false) => {
-    if (busy.current) return;
+  // `tick`: the timer, a focus or the page opening; dropped while a read is out, so slow reads never queue more behind
+  // them (OD28-01h Fix2). `changed`: something the reply shows changed (a finished Claude read, an allowed folder); one
+  // read after the read in flight, from what the core keeps only (`cached`: it starts no `agy`). `refresh`: Refresh.
+  const load = useCallback(async (why: 'tick' | 'changed' | 'refresh' = 'tick', cached = false) => {
+    if (busy.current) {
+      if (why === 'changed') again.current = true;
+      return;
+    }
     busy.current = true;
     try {
-      const reply = await core.accountUsage(false, forceRefresh);
+      const reply = await core.accountUsage(false, why === 'refresh', cached);
       const fresh = reply.rows as AccountUsage[];
       const freshAgy = reply.agy_limits ?? null;
       setRows(fresh);
@@ -294,7 +301,7 @@ export function UsagePage({
       busy.current = false;
       if (again.current) {
         again.current = false;
-        void load();
+        void load('tick', true);
       }
     }
   }, [core]);
@@ -354,6 +361,7 @@ export function UsagePage({
   const [now, setNow] = useState(() => Date.now());
   const [resetsOn] = useResetsOn(core);
   const resets = useResets(core);
+  const quota = useClaudeQuota(core);
 
   const localSessionIds = useMemo(
     () => [...new Set(sessions.filter((s) => !s.machine).flatMap((s) => (s.agent_session_id ? [s.agent_session_id, s.id] : [s.id])))],
@@ -597,8 +605,7 @@ export function UsagePage({
     setAllowError('');
     try {
       await core.request({ op: 'quit_settings', patch: { usage_allow_link: target } });
-      if (busy.current) again.current = true;
-      void load();
+      void load('changed');
       void loadDetail(query);
     } catch (e) {
       setAllowError(rawError(e));
@@ -651,7 +658,7 @@ export function UsagePage({
   const refresh = () => {
     setNow(Date.now());
     refreshFleet();
-    void load(true);
+    void load('refresh');
     void loadSessions();
     void loadDetail(query);
     if (remotePeers.length > 0) {
@@ -659,7 +666,11 @@ export function UsagePage({
       void loadRemoteDetails(remotePeers, days, scope, account, sessions);
     }
     if (resetsOn) void resets.refresh((rows ?? []).filter((r) => r.agent === 'codex').map((r) => r.id));
+    const claude = barAccount(labels);
+    if (quota.on && claude) void quota.refresh(claude.id); // OD28-01h: one Anthropic read, the bar's Claude account
   };
+  // OD28-01h: a Claude read from Anthropic finished (here or in the status bar): the kept numbers again.
+  useEffect(() => void (quota.done && load('changed')), [quota.done, load]);
 
   // Resolve per-peer detail & account entries (combining in-memory live state with bounded in-memory-synced cache fallback).
   const peerDetailOf = useCallback(
@@ -1184,8 +1195,8 @@ export function UsagePage({
               type="button"
               className="btn sm"
               aria-label={t('usage.v4.refreshAria')}
-              disabled={resets.busy}
-              aria-busy={resets.busy || undefined}
+              disabled={resets.busy || quota.busy}
+              aria-busy={resets.busy || quota.busy || undefined}
               onClick={refresh}
             >
               {t('usage.v4.refresh')}
@@ -1354,6 +1365,7 @@ export function UsagePage({
           now={now}
           resetsOn={resetsOn}
           resets={resets}
+          quota={quota}
           prefsOpen={prefsOpen}
           onTogglePrefs={setPrefsOpen}
           linkNote={(r) => (r.link ? <LinkNote t={t} link={r.link} onAllow={allow} /> : null)}

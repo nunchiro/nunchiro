@@ -87,6 +87,7 @@ pub struct Theme {
 pub struct Client {
     origin: String,
     total: Duration,
+    program: PathBuf,
 }
 impl Client {
     pub fn new(origin: &str, total: Duration) -> Result<Self, String> {
@@ -96,7 +97,14 @@ impl Client {
         Ok(Self {
             origin: origin.into(),
             total,
+            program: CURL.into(),
         })
+    }
+    /// Test seam: a stand-in for `/usr/bin/curl` (OD28-01h's tests record its argv, env and stdin).
+    #[cfg(test)]
+    pub(crate) fn with_program(mut self, program: PathBuf) -> Self {
+        self.program = program;
+        self
     }
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.origin)
@@ -107,7 +115,7 @@ impl Client {
         } else {
             "=http"
         };
-        let mut cmd = crate::process::command(CURL);
+        let mut cmd = crate::process::command(&self.program);
         // `-q` first: no ~/.curlrc can add options.
         cmd.arg("-q")
             .args([
@@ -143,13 +151,38 @@ impl Client {
     /// The body of a 200 answer at most `cap` bytes long. Any other status (3xx included, never followed), a larger
     /// body, a connect failure or the deadline is an error. `path` must already be percent-encoded.
     pub fn get(&self, path: &str, cap: usize) -> Result<Vec<u8>, String> {
-        let mut child = self
-            .curl_command(cap as u64)
+        self.fetch(path, cap, None)
+    }
+    /// `get` with request headers that curl reads from its stdin (`-H @-`, one per line), so a secret header is never
+    /// in curl's argv or environment (OD28-01h: the Claude usage quota's bearer token).
+    pub fn get_with_headers(
+        &self,
+        path: &str,
+        cap: usize,
+        headers: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        self.fetch(path, cap, Some(headers))
+    }
+    fn fetch(&self, path: &str, cap: usize, headers: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        let mut cmd = self.curl_command(cap as u64);
+        if headers.is_some() {
+            cmd.args(["-H", "@-"]).stdin(Stdio::piped());
+        }
+        let mut child = cmd
             .arg(self.url(path))
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| format!("could not run curl: {e}"))?;
         let mut guard = Reap(Some(child.id()));
+        if let (Some(h), Some(mut stdin)) = (headers, child.stdin.take()) {
+            // A few hundred bytes, below a pipe's buffer; closing stdin ends curl's header read.
+            use std::io::Write;
+            if stdin.write_all(h).is_err() {
+                guard.kill();
+                let _ = child.wait();
+                return Err("could not hand curl its headers".into());
+            }
+        }
         let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {

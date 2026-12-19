@@ -49,6 +49,7 @@ A prompt's first text block picks the behaviour:
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -58,6 +59,11 @@ LOG = sys.argv[1]
 LOAD = "load" in sys.argv[2:]
 VERSION = 2 if "v2" in sys.argv[2:] else 1
 MODES = sys.argv[2:]
+if "ignore-sigterm" in MODES:
+    def _on_sigterm(_signum, _frame):
+        with open(LOG + ".sigterm", "w") as marker:
+            marker.write("sigterm\n")
+    signal.signal(signal.SIGTERM, _on_sigterm)
 if "info" in MODES:
     with open(LOG + ".info", "w") as info:
         json.dump({"cwd": os.getcwd(), "env": sorted(os.environ.keys()), "pid": os.getpid()}, info)
@@ -189,6 +195,44 @@ def on_prompt(message):
             if prompt["id"] == pid:
                 end_turn("cancelled")
         threading.Thread(target=release_deaf, daemon=True).start()
+    elif text.startswith("hold-widen:"):
+        _, gate, mode_id = text.split(":", 2)
+        pid = prompt["id"]
+        def release_widen():
+            while not os.path.exists(gate):
+                time.sleep(0.01)
+            if prompt["id"] == pid:
+                if SESSION_MODES is not None:
+                    SESSION_MODES["currentModeId"] = mode_id
+                update(session, {"sessionUpdate": "current_mode_update", "currentModeId": mode_id})
+                end_turn()
+        threading.Thread(target=release_widen, daemon=True).start()
+    elif text.startswith("hold-bad-mode:"):
+        _, gate, kind = text.split(":", 2)
+        pid = prompt["id"]
+        def release_bad_mode():
+            while not os.path.exists(gate):
+                time.sleep(0.01)
+            if prompt["id"] == pid:
+                if kind == "malformed":
+                    update(session, {"sessionUpdate": "current_mode_update"})
+                elif kind == "empty":
+                    update(session, {"sessionUpdate": "current_mode_update", "currentModeId": ""})
+                elif kind == "truncated":
+                    update(session, {"sessionUpdate": "current_mode_update", "currentModeId": "auto",
+                                     "padding": "x" * 70000})
+                elif kind == "config-missing":
+                    update(session, {"sessionUpdate": "config_option_update", "configOptions": [
+                        {"id": "mode", "category": "mode", "type": "select",
+                         "options": [{"value": "request-review"}, {"value": "auto"}]}
+                    ]})
+                elif kind == "config-null":
+                    update(session, {"sessionUpdate": "config_option_update", "configOptions": [
+                        {"id": "mode", "category": "mode", "type": "select", "currentValue": None,
+                         "options": [{"value": "request-review"}, {"value": "auto"}]}
+                    ]})
+                end_turn()
+        threading.Thread(target=release_bad_mode, daemon=True).start()
     elif text.startswith("edit:"):
         path = text[5:]
         body = "hello\nworld\n"

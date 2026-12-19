@@ -911,7 +911,11 @@ fn effective_acp_mode(
             Some(CanonicalMode::FullAccess),
         );
     }
-    let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None)).unwrap_or(0);
+    let strict_rank = acp.strict_mode_ceiling().map(mode_rank);
+    let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None))
+        .unwrap_or(0)
+        .min(strict_rank.unwrap_or(u8::MAX));
+    let core_auto_active = core_auto_active && mode_rank(CanonicalMode::Auto) <= cap_rank;
     let clamp = |c: CanonicalMode| -> Option<CanonicalMode> {
         if c == CanonicalMode::FullAccess && !allow_full {
             return None;

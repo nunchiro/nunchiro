@@ -1029,6 +1029,14 @@ pub(super) fn acp_mode_ceiling_with(
             cap = crate::caps::meet(cap, crate::caps::of_seat(seat, &place).permission);
         }
     }
+    if let Some(strict) = sessions
+        .entries
+        .get(id)
+        .and_then(|e| e.acp.as_ref())
+        .and_then(crate::acp::Acp::strict_mode_ceiling)
+    {
+        cap = crate::caps::meet(cap, crate::caps::canonical::to_choice(strict));
+    }
     cap
 }
 
@@ -1056,6 +1064,7 @@ pub(super) fn acp_launch_only_allowed(
         || meta.read_only
         || meta.home_lock
         || acp.entry_has_fixed_mode()
+        || acp.strict_mode_ceiling().is_some()
     {
         return false;
     }

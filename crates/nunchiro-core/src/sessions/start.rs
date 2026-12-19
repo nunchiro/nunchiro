@@ -101,6 +101,8 @@ impl Sessions {
             effective_grants: None,
             isolated_codex_home: None,
             session_preset_mcp: Vec::new(),
+            handoff_skills_cap: None,
+            strict_acp_mode_ceiling: None,
         }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
@@ -234,6 +236,22 @@ impl Sessions {
         launch: &Launch,
         parent: Option<&str>,
     ) -> Result<Session, String> {
+        self.start_with_parent_options(launch, parent, true)
+    }
+    /// Starts a session without resetting an open item start breaker (used by owner hand-off).
+    pub(crate) fn start_with_parent_preserving_breaker(
+        &mut self,
+        launch: &Launch,
+        parent: Option<&str>,
+    ) -> Result<Session, String> {
+        self.start_with_parent_options(launch, parent, false)
+    }
+    fn start_with_parent_options(
+        &mut self,
+        launch: &Launch,
+        parent: Option<&str>,
+        reset_breaker: bool,
+    ) -> Result<Session, String> {
         // Ticket 1122 B: a start served after the Stop (the window's, in the stop's wake) spawned a holder the stopped
         // core never stops; it outlived the core and wrote into the data folder.
         if self.stopped() {
@@ -318,7 +336,10 @@ impl Sessions {
             self.merge_yes_on_resume(&session.id);
         }
         // ORCH-2 K7 (§2.3): an owner start in a task's worktree resets an open start breaker on that task.
-        if (launch.owner || launch.owner_terminal) && launch.start.kind != AgentKind::Shell {
+        if reset_breaker
+            && (launch.owner || launch.owner_terminal)
+            && launch.start.kind != AgentKind::Shell
+        {
             self.reset_owner_breaker(&launch.cwd);
         }
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
@@ -1258,7 +1279,7 @@ fn prior_resume_runs(
         .unwrap_or_default()
 }
 
-fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {
+pub(super) fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {
     let claude = launch.start.kind == AgentKind::Claude;
     let codex_or_acp = matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp);
     let in_home = crate::home_lock::in_home(home, &launch.cwd);

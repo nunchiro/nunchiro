@@ -146,6 +146,7 @@ fn run_tick(
             registry.next_deadline(),
         )
     };
+    crate::sessions::flush_off_lock_stops(|| sessions.lock().ok());
     fast.lock()
         .unwrap_or_else(|e| e.into_inner())
         .in_flight(in_flight);

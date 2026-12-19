@@ -1,6 +1,12 @@
 //! The per-tick refresh: which sessions still run, and an ended agent's marker and card.
 use super::*;
 
+fn skip_refresh(hold: &CloseHold, entry: &Entry) -> bool {
+    entry.meta.state != SessionState::Running
+        || hold.handoff_stopping.contains(&entry.meta.id)
+        || hold.exit_proof_holds.contains_key(&entry.meta.id)
+}
+
 impl Entry {
     /// Whether this entry can parent a Side chat: its agent is live and (for ACP) attached.
     pub(super) fn side_parent_attached(&self) -> bool {
@@ -64,7 +70,7 @@ impl Sessions {
         if tick_board {
             self.observe_board_tick();
         }
-        let mut changed = false;
+        let mut changed = super::exit_proof::try_release_esrch_exit_proofs(self);
         let mut saves = vec![];
         let mut finished_workers = vec![];
         let mut acp_settled = vec![]; // ticket 1130 round 3: resumed ACP sessions whose load ended, and how
@@ -96,7 +102,7 @@ impl Sessions {
                 entry.meta.agent_version = Some(version);
                 changed = true;
             }
-            if entry.meta.state != SessionState::Running {
+            if skip_refresh(&self.close_hold, entry) {
                 continue;
             }
             // v1a-33: EPERM/EACCES or no answer within the bound is macOS file access; any other answer is not ours.
@@ -255,7 +261,7 @@ impl Sessions {
                     && e.meta.state != SessionState::Closed
                     && e.meta.side_parent.as_ref().is_some_and(|p| {
                         // ticket 286: a side chat ends with its parent's agent
-                        !self.entries.get(p).is_some_and(Entry::side_parent_attached)
+                        !self.side_parent_live(p)
                     })
             })
             .map(|e| e.meta.id.clone())
@@ -273,6 +279,14 @@ impl Sessions {
         }
         self.sync_breaker();
         Ok(())
+    }
+
+    fn side_parent_live(&self, id: &str) -> bool {
+        self.close_hold.handoff_stopping.contains(id)
+            || self
+                .entries
+                .get(id)
+                .is_some_and(Entry::side_parent_attached)
     }
 
     /// ORCH-2 K7 (O2-10): reports newly crashed zero-turn seats and newly completed turns to the 3-strike start
@@ -482,10 +496,27 @@ impl Sessions {
             {
                 // R2-MF-3: the loaded run takes the seats of the runs it continues, as a PTY resume does at its spawn
                 // (`reseat_resumed`), so one writer per task (K4) and the close guard (K9) follow it.
+                // Skip any prior seat on a task that `handoff_send` already reseated to `id` to avoid duplicate seats.
                 let ledger = crate::ledger::Ledger::open(&self.home);
-                let read_only = self.launched_read_only(&id) || ledger.seats_read_only(&prior);
-                if let Err(e) = ledger.reseat(&prior, &id, read_only) {
-                    eprintln!("session {id}: ledger seat not moved: {e}");
+                let unseated_prior: Vec<String> = match ledger.list() {
+                    Ok(tasks) => prior
+                        .iter()
+                        .filter(|old| {
+                            !tasks.iter().any(|t| {
+                                t.seats.iter().any(|s| s.session == id)
+                                    && t.seats.iter().any(|s| &s.session == *old)
+                            })
+                        })
+                        .cloned()
+                        .collect(),
+                    Err(_) => prior.clone(),
+                };
+                if !unseated_prior.is_empty() {
+                    let read_only =
+                        self.launched_read_only(&id) || ledger.seats_read_only(&unseated_prior);
+                    if let Err(e) = ledger.reseat(&unseated_prior, &id, read_only) {
+                        eprintln!("session {id}: ledger seat not moved: {e}");
+                    }
                 }
                 for old in prior {
                     if let Err(e) = remove_hooks(&self.home, &old) {
@@ -559,10 +590,13 @@ fn pump_acp_entry(
     let Some(acp) = entry.acp.as_mut() else {
         return Ok(false);
     };
-    let cap = caps
+    let mut cap = caps
         .get(&entry.meta.id)
         .copied()
         .unwrap_or(PermissionChoice::Ask);
+    if let Some(strict) = acp.strict_mode_ceiling() {
+        cap = crate::caps::meet(cap, crate::caps::canonical::to_choice(strict));
+    }
     let before = acp_meta_key(&entry.meta);
     let linked = entry.linked.as_deref();
     let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);

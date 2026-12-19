@@ -1629,3 +1629,149 @@ fn lead_opening_teammate_preserves_teammate_skills_while_attenuating_mcp_and_con
 
     core.close(&lead_sess.id, true, false).unwrap();
 }
+
+#[test]
+fn lead_opened_teammate_keeps_own_skills_on_plain_resume_and_handoff_without_widening() {
+    let home = scratch("teammate-resume-skills");
+    approve_fake_claude(&home, &[]);
+    let proj = scratch("teammate-resume-skills-proj");
+    let proj = fs::canonicalize(&proj).unwrap();
+
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "LeadBot".into(),
+                job: "coordinate".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: true,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let lead_id = saved.into_iter().find(|t| t.name == "LeadBot").unwrap().id;
+    bot_skills::write_skill(
+        &home,
+        &lead_id,
+        "lead-plan",
+        "---\nname: lead-plan\ndescription: Lead skill\n---\nlead body\n",
+    )
+    .unwrap();
+
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "SpecBot".into(),
+                job: "specialize".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let spec_id = saved.into_iter().find(|t| t.name == "SpecBot").unwrap().id;
+    bot_skills::write_skill(
+        &home,
+        &spec_id,
+        "specialist-brief",
+        "---\nname: specialist-brief\ndescription: Specialist skill\n---\nspec body\n",
+    )
+    .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap();
+    let mut lead_launch = core.launch(claude_start(&proj, &[])).owner_start();
+    lead_launch.teammate = Some(lead_id.clone());
+    let mut lead_launch = lead_launch.prepare().unwrap();
+    let lead_sess = core.start(&lead_launch).unwrap();
+    lead_launch.committed = true;
+    assert_eq!(
+        lead_sess.effective_grants.as_ref().unwrap().skills,
+        vec!["lead-plan".to_string()]
+    );
+
+    let lead_caller = crate::grants::Caller {
+        id: lead_sess.id.clone(),
+        project: proj.clone(),
+    };
+    let mut spec_launch = core
+        .launch_as(Some(&lead_caller), claude_start(&proj, &[]), false)
+        .unwrap()
+        .for_teammate(spec_id.clone())
+        .prepare()
+        .unwrap();
+    let spec_sess = core
+        .start_granted(&lead_caller, &spec_launch, false)
+        .unwrap();
+    spec_launch.committed = true;
+    // As `team::open_seat` does right after `start_granted`, mark the opened seat as `spec_id`.
+    core.entries.get_mut(&spec_sess.id).unwrap().meta.teammate = Some(spec_id.clone());
+    assert_eq!(spec_sess.parent.as_deref(), Some(lead_sess.id.as_str()));
+    assert_eq!(
+        spec_sess.effective_grants.as_ref().unwrap().skills,
+        vec!["specialist-brief".to_string()]
+    );
+
+    // 1) Plain resume of the lead-opened specialist while lead row still exists must keep `specialist-brief`.
+    let conv_id = crate::store::new_id().unwrap();
+    if let Some(mut pty) = core.entries.get_mut(&spec_sess.id).unwrap().pty.take() {
+        let _ = pty.stop();
+    }
+    {
+        let entry = core.entries.get_mut(&spec_sess.id).unwrap();
+        entry.meta.agent_session_id = Some(conv_id.clone());
+        entry.meta.state = SessionState::Exited;
+    }
+    let resumed_launch = core
+        .launch(StartSession {
+            resume: Some(conv_id),
+            ..claude_start(&proj, &[])
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        resumed_launch.effective_grants.as_ref().unwrap().skills,
+        vec!["specialist-brief".to_string()],
+        "plain resume of lead-opened teammate must keep its own skills while lead row still exists"
+    );
+
+    // 2) Add `skill-b` after specialist launched; hand-off while lead row still exists must keep
+    //    `["specialist-brief"]` (NOT intersected with lead's `["lead-plan"]` -> `[]`, and NOT gaining `skill-b`).
+    bot_skills::write_skill(
+        &home,
+        &spec_id,
+        "skill-b",
+        "---\nname: skill-b\ndescription: Added after launch\n---\nbody b\n",
+    )
+    .unwrap();
+    let (_, target) = core
+        .handoff_target(&spec_sess.id, AgentKind::Codex, None, (None, None))
+        .unwrap();
+    let Err(handoff_launch) = target else {
+        panic!("expected new Codex hand-off launch");
+    };
+    let handoff_launch = handoff_launch.prepare().unwrap();
+    assert_eq!(
+        handoff_launch.effective_grants.as_ref().unwrap().skills,
+        vec!["specialist-brief".to_string()],
+        "hand-off of lead-opened teammate must keep recorded own skills without widening to skill-b"
+    );
+
+    core.close(&lead_sess.id, true, false).unwrap();
+}

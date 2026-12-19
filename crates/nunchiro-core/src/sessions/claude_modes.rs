@@ -873,9 +873,7 @@ impl Sessions {
             version: meta.agent_version.clone(),
             version_probe: Default::default(), // set once the agent is stopped
             // v2-2a: a model switch is never an account login; v2-2b: it keeps the session's account.
-            config: account
-                .clone()
-                .map(|(folder, _)| (crate::accounts::variable(agent), folder)),
+            config: restart_account_config(agent, &account),
             resume_config: None,
             carry_from: None,
             account: account.map(|(_, label)| label),
@@ -892,10 +890,11 @@ impl Sessions {
             effective_grants: None, // re-resolved live below so revocations take effect immediately
             isolated_codex_home: None,
             session_preset_mcp: Vec::new(),
+            handoff_skills_cap: None,
+            strict_acp_mode_ceiling: None,
             // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
             // R2-MF-2: a reattached run is read-only by its row or by its seat, so `sandbox_kept` refuses it unwrapped.
-            read_only: self.launched_read_only(id)
-                || crate::ledger::Ledger::open(&self.home).seats_read_only(&[id.to_string()]),
+            read_only: restart_is_read_only(self, id),
             keep_open: self.grants.keep_open.contains(id),
             hands_requested: false,
             hands_carried: meta.reach.is_some_and(|r| r.hands),
@@ -1063,6 +1062,20 @@ fn existing_codex_seat_key(meta: &Session) -> String {
         .and_then(|n| n.to_str())
         .map(String::from)
         .unwrap_or_else(|| meta.artifacts.clone().unwrap_or_else(|| meta.id.clone()))
+}
+
+fn restart_account_config(
+    agent: crate::accounts::Agent,
+    account: &Option<(PathBuf, String)>,
+) -> Option<(&'static str, PathBuf)> {
+    account
+        .as_ref()
+        .map(|(folder, _)| (crate::accounts::variable(agent), folder.clone()))
+}
+
+fn restart_is_read_only(sessions: &Sessions, id: &str) -> bool {
+    sessions.launched_read_only(id)
+        || crate::ledger::Ledger::open(&sessions.home).seats_read_only(&[id.to_string()])
 }
 
 fn reresolve_restart_grants(

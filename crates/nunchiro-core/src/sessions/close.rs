@@ -194,11 +194,16 @@ impl Sessions {
         owner: bool,
         window: bool,
     ) -> (Response, Option<PathBuf>) {
+        if self.close_hold.handoff_stopping.contains(id) {
+            return (Err(format!("{id} is busy: not closed")), None);
+        }
         if let Some(entry) = self.entries.get_mut(id) {
             entry.delivery.clear_on_close_start();
         }
         self.forget_home(id); // words left in its box that never came home
-        self.close_hold.acp_loading.remove(id); // a resume closed before its load ended: the rows it continued stay
+        if !self.close_hold.exit_proof_holds.contains_key(id) {
+            self.close_hold.acp_loading.remove(id); // a resume closed before its load ended: the rows it continued stay
+        }
         let entry = match self.entry(id) {
             Ok(e) => e,
             Err(e) => return (Err(e), None),
@@ -210,8 +215,9 @@ impl Sessions {
         let linked = entry.linked.clone();
         let side_chat = entry.meta.side_chat;
         let state = entry.meta.state;
+        let has_hold = self.close_hold.exit_proof_holds.contains_key(id);
         // V2-6d: a stopped or done session goes in two phases (its turn is over, so nothing is lost by waiting).
-        let reply = if !side_chat && state != SessionState::Running {
+        let reply = if !side_chat && !has_hold && state != SessionState::Running {
             self.close_later(id, owner)
         } else {
             let before = match self.entry(id) {
@@ -232,6 +238,7 @@ impl Sessions {
             None
         };
         if reply.is_ok() {
+            self.close_hold.acp_loading.remove(id);
             self.coordinator_left(id);
         }
         (reply, candidate)
@@ -469,7 +476,8 @@ impl Sessions {
             .entries
             .values()
             .filter(|e| {
-                caller.is_none_or(|c| e.meta.id == c.id || self.started_by(&e.meta, &c.id))
+                !self.close_hold.handoff_stopping.contains(&e.meta.id)
+                    && caller.is_none_or(|c| e.meta.id == c.id || self.started_by(&e.meta, &c.id))
                     && e.meta.cwd.starts_with(path)
                     && matches!(
                         e.meta.state,
@@ -506,32 +514,42 @@ impl Sessions {
     }
 }
 
-/// Closes `id` for the owner and runs any folder-state or linked-worktree check strictly off the registry lock.
+/// Closes `id` for the owner and runs any exit-proof probes/waits and folder-state or linked-worktree
+/// checks strictly off the registry lock.
 pub(crate) fn close_off_lock<'a>(
-    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    sessions: std::sync::MutexGuard<'a, Sessions>,
     home: &Path,
     id: &str,
     window: bool,
-    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+    relock: impl Fn() -> Option<std::sync::MutexGuard<'a, Sessions>>,
 ) -> Response {
+    let (mut sessions, drop_off_lock) =
+        match exit_proof::resolve_close_hold_off_lock(sessions, id, &relock) {
+            exit_proof::CloseHoldOutcome::NoHold(s) => (s, None),
+            exit_proof::CloseHoldOutcome::Resolved(s, stopped) => (s, Some(stopped)),
+            exit_proof::CloseHoldOutcome::RemovedUnsaved(reply)
+            | exit_proof::CloseHoldOutcome::Failed(reply) => return reply,
+        };
     let (reply, candidate) = sessions.close_with_head_candidate(id, true, window);
     drop(sessions);
+    drop(drop_off_lock);
     if let Some(project) = candidate {
         finish_project_head_off_lock(home, &project, relock);
     }
     reply
 }
 
-/// Handles owner close requests so any folder-state or linked-worktree check runs strictly off the registry lock.
+/// Handles owner close requests so any exit-proof probes/waits and folder-state or linked-worktree
+/// checks run strictly off the registry lock.
 #[allow(clippy::result_large_err)]
 pub(crate) fn close_request_off_lock<'a>(
     mut sessions: std::sync::MutexGuard<'a, Sessions>,
     home: &Path,
     request: Request,
     window: bool,
-    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+    relock: impl Fn() -> Option<std::sync::MutexGuard<'a, Sessions>>,
 ) -> Result<Response, (std::sync::MutexGuard<'a, Sessions>, Request)> {
-    let (reply, candidate) = match request {
+    match request {
         Request::Session(SessionReq::Close { id }) => {
             if !window {
                 sessions.changed();
@@ -539,7 +557,7 @@ pub(crate) fn close_request_off_lock<'a>(
                     return Ok(Err("core is stopping".into()));
                 }
             }
-            sessions.close_with_head_candidate(&id, true, window)
+            Ok(close_off_lock(sessions, home, &id, window, relock))
         }
         Request::Session(SessionReq::SessionTidy { id, .. }) => {
             sessions.changed();
@@ -549,7 +567,7 @@ pub(crate) fn close_request_off_lock<'a>(
             if let Err(e) = sessions.refresh().and_then(|()| sessions.observe()) {
                 return Ok(Err(e));
             }
-            sessions.close_with_head_candidate(&id, true, false)
+            Ok(close_off_lock(sessions, home, &id, false, relock))
         }
         Request::Session(SessionReq::CloseIdle { id }) => {
             sessions.changed();
@@ -569,15 +587,10 @@ pub(crate) fn close_request_off_lock<'a>(
             if busy {
                 return Ok(Err(format!("{id} is busy: not closed")));
             }
-            sessions.close_with_head_candidate(&id, true, false)
+            Ok(close_off_lock(sessions, home, &id, false, relock))
         }
-        other => return Err((sessions, other)),
-    };
-    drop(sessions);
-    if let Some(project) = candidate {
-        finish_project_head_off_lock(home, &project, relock);
+        other => Err((sessions, other)),
     }
-    Ok(reply)
 }
 
 /// Checks `project` on disk off the registry lock before filing it into `tree.toml`: a missing folder or

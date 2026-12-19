@@ -232,6 +232,9 @@ fn start_seat(
             (other, _) => other,
         }
     };
+    if result.is_err() {
+        crate::sessions::flush_off_lock_stops(|| registry.lock().ok());
+    }
     // F15: off the lock, so a folder that does not answer holds this request only.
     let result = result.map_err(|e| {
         crate::sessions::refused_start(crate::sessions::probe_folder, session.kind, &launch.cwd, e)

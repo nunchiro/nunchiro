@@ -151,6 +151,20 @@ impl ModeTracker {
         }
     }
 
+    /// Invalidates the last reported mode after a malformed, truncated, or unverifiable mode
+    /// notification so `current_mode()`, `mode_unmet()`, and `release()` fail closed until a valid
+    /// mode is reported again.
+    pub(super) fn invalidate_reported(&mut self) {
+        if self.current.take().is_some() {
+            self.dirty = true;
+        }
+        self.reported = None;
+        self.dropped_over_ceiling = true;
+        if let Some(flight) = self.in_flight.as_mut() {
+            flight.ok_is_set = false;
+        }
+    }
+
     pub(crate) fn dropped_over_ceiling(&self) -> bool {
         self.dropped_over_ceiling
     }
@@ -241,9 +255,14 @@ impl ModeTracker {
         ceiling: PermissionChoice,
         allow_full: bool,
     ) -> bool {
+        let malformed = has_malformed_config_mode_current(config);
+        if malformed {
+            self.invalidate_reported();
+        }
         let Some((config_id, current, values)) = parse_config_mode_option(config) else {
             return false;
         };
+        let current = (!malformed).then_some(current).flatten();
         let reported = current.is_some();
         if self.from_session_modes {
             if let Some(cur) = current {
@@ -277,15 +296,29 @@ impl ModeTracker {
         ceiling: PermissionChoice,
         allow_full: bool,
     ) -> bool {
-        if u["truncated"] == true {
+        let kind = u["sessionUpdate"].as_str().unwrap_or_default();
+        if super::is_truncated(u) {
+            if matches!(
+                kind,
+                "current_mode_update"
+                    | "available_modes_update"
+                    | "modes_update"
+                    | "config_option_update"
+            ) {
+                self.invalidate_reported();
+            }
             return false;
         }
-        match u["sessionUpdate"].as_str().unwrap_or_default() {
+        match kind {
             "current_mode_update" => {
                 if let Some((list, current)) = parse_session_modes(u) {
+                    let has_current = current.is_some();
                     self.set_session_modes(list, current, ceiling, allow_full);
-                } else if let Some(cur) = current_mode_field(u) {
-                    self.set_current_checked(cur, ceiling, allow_full);
+                    if !has_current {
+                        self.invalidate_reported();
+                    }
+                } else {
+                    self.invalidate_reported();
                 }
                 true
             }
@@ -296,7 +329,13 @@ impl ModeTracker {
                     u
                 };
                 if let Some((list, current)) = parse_session_modes(target) {
+                    let has_current = current.is_some();
                     self.set_session_modes(list, current, ceiling, allow_full);
+                    if !has_current && has_current_mode_key(target) {
+                        self.invalidate_reported();
+                    }
+                } else if has_current_mode_key(target) {
+                    self.invalidate_reported();
                 }
                 true
             }
@@ -647,8 +686,15 @@ fn valid_mode_id(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+const CURRENT_MODE_KEYS: [&str; 4] = ["currentModeId", "currentMode", "current_mode_id", "modeId"];
+
+fn has_current_mode_key(v: &Value) -> bool {
+    v.as_object()
+        .is_some_and(|map| CURRENT_MODE_KEYS.iter().any(|k| map.contains_key(*k)))
+}
+
 fn current_mode_field(v: &Value) -> Option<String> {
-    for key in ["currentModeId", "currentMode", "current_mode_id", "modeId"] {
+    for key in CURRENT_MODE_KEYS {
         if let Some(id) = v.get(key).and_then(Value::as_str).and_then(valid_mode_id) {
             return Some(id);
         }
@@ -684,19 +730,40 @@ fn parse_session_modes(v: &Value) -> Option<(Option<Vec<String>>, Option<String>
     (current.is_some() || list.is_some()).then_some((list, current))
 }
 
-fn parse_config_mode_option(options: &Value) -> Option<(String, Option<String>, Vec<String>)> {
-    let option = options.as_array()?.iter().find(|o| {
-        let is_mode_cat = o["category"] == "mode"
-            || (o["category"].is_null()
-                && o["id"]
-                    .as_str()
-                    .is_some_and(crate::caps::is_acp_mode_config_id));
-        is_mode_cat
-            && o["type"] == "select"
+fn is_mode_bearing_config_option(o: &Value) -> bool {
+    o["category"] == "mode"
+        || (o["category"].is_null()
             && o["id"]
                 .as_str()
-                .is_some_and(|id| !id.trim().is_empty() && id.len() <= 256)
-    })?;
+                .is_some_and(crate::caps::is_acp_mode_config_id))
+}
+
+fn is_mode_config_option(o: &Value) -> bool {
+    is_mode_bearing_config_option(o)
+        && o["type"] == "select"
+        && o["id"]
+            .as_str()
+            .is_some_and(|id| !id.trim().is_empty() && id.len() <= 256)
+}
+
+fn has_malformed_config_mode_current(options: &Value) -> bool {
+    options.as_array().is_some_and(|arr| {
+        arr.iter()
+            .filter(|o| is_mode_bearing_config_option(o))
+            .any(|o| {
+                o.get("currentValue")
+                    .and_then(Value::as_str)
+                    .and_then(valid_mode_id)
+                    .is_none()
+            })
+    })
+}
+
+fn parse_config_mode_option(options: &Value) -> Option<(String, Option<String>, Vec<String>)> {
+    let option = options
+        .as_array()?
+        .iter()
+        .find(|o| is_mode_config_option(o))?;
     let id = option["id"].as_str()?.to_string();
     let current = option["currentValue"].as_str().and_then(valid_mode_id);
     let mut values = Vec::new();
@@ -808,8 +875,9 @@ impl super::Acp {
     /// The agent's mode, as it last said, is looser than the owner allows, or it said none the core knows.
     /// The one question a prompt, a model set and a waiting row ask about the mode (`release`).
     pub(crate) fn mode_unmet(&self) -> bool {
-        self.allowed.is_some_and(|allowed| {
-            (self.modes.now()).is_none_or(|now| mode_rank(now) > mode_rank(allowed))
+        self.effective_mode_limit().is_some_and(|allowed| {
+            (self.spawned_with_skip && mode_rank(allowed) < mode_rank(CanonicalMode::FullAccess))
+                || (self.modes.now()).is_none_or(|now| mode_rank(now) > mode_rank(allowed))
         })
     }
     #[cfg(test)]
@@ -835,13 +903,55 @@ impl super::Acp {
     pub(crate) fn backdate_mode_in_flight(&mut self, ago: Duration) {
         self.modes.backdate_in_flight(ago);
     }
+    /// Active strict live-mode ceiling on this ACP handle, if any.
+    pub fn strict_mode_ceiling(&self) -> Option<CanonicalMode> {
+        self.strict_mode_ceiling
+    }
+    /// True when no strict mode ceiling prevents core auto-approval (`Auto`).
+    pub(super) fn strict_allows_auto(&self) -> bool {
+        self.strict_ceiling_now()
+            .is_none_or(|strict| mode_rank(CanonicalMode::Auto) <= mode_rank(strict))
+    }
+    /// Monotonically enforces a strict live-mode ceiling (e.g. clamped hand-off): `require_startup_mode`
+    /// never skips enforcement, and `release()` refuses delivery until live reported mode is `<= ceiling`.
+    pub fn enforce_strict_mode_ceiling(&mut self, ceiling: CanonicalMode) {
+        self.strict_mode_ceiling = Some(match self.strict_mode_ceiling {
+            Some(existing) if mode_rank(existing) <= mode_rank(ceiling) => existing,
+            _ => ceiling,
+        });
+        self.allowed = Some(match self.allowed {
+            Some(existing) if mode_rank(existing) <= mode_rank(ceiling) => existing,
+            _ => ceiling,
+        });
+    }
+    /// True when the agent has reported a recognized live mode within `ceiling`.
+    pub(crate) fn verified_mode_within(&self, ceiling: PermissionChoice) -> bool {
+        if self.spawned_with_skip {
+            return crate::caps::rank(ceiling) >= crate::caps::rank(PermissionChoice::FullAccess);
+        }
+        let cap_rank = crate::caps::rank(ceiling).unwrap_or(0);
+        self.modes
+            .now()
+            .is_some_and(|now| mode_rank(now) <= cap_rank)
+    }
     /// The owner's permission for this agent is what the seat allows from its start, and is sent before any
-    /// model or level. An agent that does not offer it keeps its own, as before.
+    /// model or level. An agent that does not offer it keeps its own, as before (except strict hand-off ceilings).
     pub(super) fn require_startup_mode(
         &mut self,
         meta: &crate::api::Session,
         ceiling: PermissionChoice,
     ) {
+        if let Some(strict) = self.strict_mode_ceiling {
+            self.enforce_strict_mode_ceiling(strict);
+            if strict != CanonicalMode::Auto
+                && self.mode_unmet()
+                && let Some((native, _)) = self.modes.live_target(strict)
+                && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
+            {
+                let _ = self.send_mode_switch(strict, ceiling);
+            }
+            return;
+        }
         if meta.read_only
             || meta.parent.is_some()
             || meta.no_mcp
@@ -895,8 +1005,11 @@ impl super::Acp {
         match outcome {
             Ok(effective) => {
                 meta.ran_mode = Some(effective.as_str().into());
-                // The owner's looser pick is in effect (no switch but theirs ends looser than `allowed`).
-                if (self.allowed).is_some_and(|a| mode_rank(effective) > mode_rank(a)) {
+                // The owner's looser pick is in effect (never above any strict hand-off ceiling).
+                if (self.allowed).is_some_and(|a| mode_rank(effective) > mode_rank(a))
+                    && (self.strict_mode_ceiling)
+                        .is_none_or(|s| mode_rank(effective) <= mode_rank(s))
+                {
                     self.allowed = Some(effective);
                 }
             }
@@ -914,6 +1027,11 @@ impl super::Acp {
         self.last_ceiling = (ceiling, self.last_ceiling.1);
         self.expire_mode_timeout();
         self.session.as_ref().ok_or("agent is starting")?;
+        if let Some(strict) = self.strict_mode_ceiling
+            && mode_rank(canonical) > mode_rank(strict)
+        {
+            return Err("caps_escalation_denied: mode exceeds hand-off permission ceiling".into());
+        }
         // A `want` that waits for the mode is no reason to refuse the mode.
         if self.prompting
             || !self.asks.is_empty()

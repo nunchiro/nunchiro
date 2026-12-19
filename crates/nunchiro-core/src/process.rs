@@ -507,7 +507,11 @@ pub(crate) fn output_detached(
     run_capped(command, timeout, cap, true, None, None)
 }
 /// `output` keeping up to `cap` bytes of stdout and up to `OUTPUT_CAP` of stderr (ticket 403 item 15).
-fn output_capped(command: Command, timeout: Duration, cap: usize) -> Result<Output, String> {
+pub(crate) fn output_capped(
+    command: Command,
+    timeout: Duration,
+    cap: usize,
+) -> Result<Output, String> {
     run_capped(command, timeout, cap, false, None, None)
 }
 /// `output` with `input` written to the child's stdin (a pull request body), then stdin closed.

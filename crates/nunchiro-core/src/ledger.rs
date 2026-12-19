@@ -1146,14 +1146,25 @@ impl Ledger {
                     continue;
                 }
                 if let Some(existing) = task.seats.iter_mut().find(|seat| seat.session == next) {
-                    if existing.follows.is_none()
-                        && let Some(p) = prev.as_ref().filter(|p| p.session != next)
-                    {
-                        existing.follows = Some(p.session.clone());
-                        changed = true;
+                    let mut seat_changed = false;
+                    if let Some(p) = prev.as_ref().filter(|p| p.session != next) {
+                        if existing.follows.as_deref() != Some(p.session.as_str()) {
+                            existing.follows = Some(p.session.clone());
+                            seat_changed = true;
+                        }
+                        let next_at = now.max(p.at.saturating_add(1));
+                        if existing.at < next_at {
+                            existing.at = next_at;
+                            seat_changed = true;
+                        }
                     }
                     if !read_only && !existing.writes {
                         existing.writes = true;
+                        seat_changed = true;
+                    }
+                    if seat_changed {
+                        task.updated = now;
+                        task.bump_seq();
                         changed = true;
                     }
                 } else if let Some(prev) = prev {

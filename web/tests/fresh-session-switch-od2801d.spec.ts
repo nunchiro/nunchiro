@@ -307,6 +307,8 @@ test('fresh session: a message that reaches the transcript while the popover is 
   await expect(popover(app).locator('[data-item="handoff-codex"]')).toHaveCount(0); // read as empty on opening
   core.said(s);
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; attention?: { working?: boolean } }[]).find((x) => x.id === s.id)?.attention?.working).toBe(true);
+  // The window has the news too, not only the core: the pick then meets a session no longer fresh in an open popover.
+  await expect(app.locator(`.tab[data-tab="${s.id}"] .sdot`)).toHaveAttribute('data-s', 'working');
   await rows(app).nth(1).click();
   await app.keyboard.press('Escape');
 

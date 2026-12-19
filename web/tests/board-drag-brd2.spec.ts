@@ -104,6 +104,9 @@ test('board_drag_drop_slot_placeholder_opens_in_target_column_without_jump', asy
   expect(Math.abs(workingHeightAfterDrop - workingHeightBeforeDrop)).toBeLessThanOrEqual(4);
 });
 
+type Landed = { seen: boolean; duration: string; timing: string };
+type LandingProbe = { __landing?: Promise<Landed>; __landingSeen?: boolean; __landingObs?: MutationObserver };
+
 test('board_drag_smooth_landing_and_reduced_motion_disable', async ({ app, core }) => {
   seed(core, [
     { id: 'm1', title: 'Motion card', column: 'todo' },
@@ -120,26 +123,39 @@ test('board_drag_smooth_landing_and_reduced_motion_disable', async ({ app, core 
   await startDrag(app, motion);
   await app.mouse.move(workingBox.x + workingBox.width / 2, workingBox.y + workingBox.height + 16, { steps: 6 });
 
-  // Observe the landing attribute and transition right on pointerup before it finishes.
-  const landingObserved = app.evaluate(() => {
-    return new Promise<{ seen: boolean; duration: string; timing: string }>((resolve) => {
-      const obs = new MutationObserver(() => {
+  // Observe the landing attribute and transition right on pointerup before it finishes. The observer is attached before
+  // the release is sent (the attribute lives only ~230ms), and its deadline starts after it: a slow runner spends neither.
+  await app.evaluate(() => {
+    const w = window as unknown as LandingProbe;
+    w.__landing = new Promise((resolve) => {
+      w.__landingObs = new MutationObserver(() => {
         const el = document.querySelector<HTMLElement>('.bcols .bcards > li[data-landing="true"]');
         if (!el) return;
         const cs = getComputedStyle(el);
-        obs.disconnect();
+        w.__landingObs!.disconnect();
         resolve({ seen: true, duration: cs.transitionDuration, timing: cs.transitionTimingFunction });
       });
-      obs.observe(document.querySelector('.bcols')!, { subtree: true, attributes: true, attributeFilter: ['data-landing'] });
-      setTimeout(() => {
-        obs.disconnect();
-        resolve({ seen: false, duration: '0s', timing: '' });
-      }, 1000);
+      w.__landingObs.observe(document.querySelector('.bcols')!, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-landing'] });
     });
   });
 
-  await app.mouse.up();
-  const landed = await landingObserved;
+  let landed: Landed;
+  try {
+    await app.mouse.up();
+    landed = await app.evaluate(() =>
+      Promise.race([
+        (window as unknown as LandingProbe).__landing!,
+        new Promise<Landed>((resolve) => setTimeout(() => resolve({ seen: false, duration: '0s', timing: '' }), 1000)),
+      ]),
+    );
+  } finally {
+    await app.evaluate(() => {
+      const w = window as unknown as LandingProbe;
+      w.__landingObs?.disconnect();
+      delete w.__landingObs;
+      delete w.__landing;
+    });
+  }
   expect(landed.seen).toBe(true);
   expect(landed.duration).toBe('0.17s');
   await expect.poll(() => cardsIn(app, 'working')).toEqual(['Target anchor', 'Motion card']);
@@ -157,22 +173,28 @@ test('board_drag_smooth_landing_and_reduced_motion_disable', async ({ app, core 
   expect(matrix).toMatch(/^matrix\(1, 0, 0, 1,/);
 
   await app.mouse.move(reviewBox.x + reviewBox.width / 2, reviewBox.y + 24, { steps: 6 });
-  const reducedObserved = app.evaluate(() => {
-    return new Promise<boolean>((resolve) => {
-      let seen = false;
-      const obs = new MutationObserver(() => {
-        if (document.querySelector('.bcols .bcards > li[data-landing="true"]')) seen = true;
-      });
-      obs.observe(document.querySelector('.bcols')!, { subtree: true, attributes: true, attributeFilter: ['data-landing'] });
-      setTimeout(() => {
-        obs.disconnect();
-        resolve(seen);
-      }, 150);
+  // Attached before the release, as above: an observer that came late would pass here without having looked.
+  await app.evaluate(() => {
+    const w = window as unknown as LandingProbe;
+    w.__landingSeen = false;
+    w.__landingObs = new MutationObserver(() => {
+      if (document.querySelector('.bcols .bcards > li[data-landing="true"]')) w.__landingSeen = true;
     });
+    w.__landingObs.observe(document.querySelector('.bcols')!, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-landing'] });
   });
 
-  await app.mouse.up();
-  expect(await reducedObserved).toBe(false);
+  try {
+    await app.mouse.up();
+    await app.waitForTimeout(150);
+    expect(await app.evaluate(() => (window as unknown as LandingProbe).__landingSeen)).toBe(false);
+  } finally {
+    await app.evaluate(() => {
+      const w = window as unknown as LandingProbe;
+      w.__landingObs?.disconnect();
+      delete w.__landingObs;
+      delete w.__landingSeen;
+    });
+  }
   await expect.poll(() => cardsIn(app, 'review')).toEqual(['Motion card']);
   const liDuration = await cardOf(app, 'Motion card').evaluate((el) => getComputedStyle(el.closest('li')!).transitionDuration);
   expect(liDuration).toBe('0s');

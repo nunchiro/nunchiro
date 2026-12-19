@@ -25,14 +25,14 @@ env:
   WEB_SHARDS: 6 # keep equal to the length of the web job's `shard` list; summary expects twice this many reports (2 projects) plus shots-1
 
 jobs:
-  # At most 2 web shards, the shots job and the Rust job at once: 4 macOS jobs, one of the free plan's 5 left for pull
-  # requests.
+  # Up to 4 web shards at once, about half the web job's wall clock at 2. With the shots and Rust jobs that can be more
+  # than the free plan's 5 macOS jobs: GitHub queues the rest, and pull requests' macOS jobs may wait during a run.
   web:
     runs-on: macos-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         project: [chromium, webkit]
         shard: [1, 2, 3, 4, 5, 6]

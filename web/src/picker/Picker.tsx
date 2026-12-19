@@ -106,7 +106,11 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   mayBeFreshRef.current = mayBeFresh;
   const [empty, setEmpty] = useState<string>();
   const emptyRead = useRef(Promise.resolve(false));
+  // A message can reach the window between the opening and the close: the pick was made as a fresh one, so it still says
+  // why nothing moved.
+  const openedFresh = useRef(false);
   useEffect(() => {
+    openedFresh.current = !!open && mayBeFreshRef.current;
     if (!open || !mayBeFreshRef.current || !s) {
       emptyRead.current = Promise.resolve(false);
       return setEmpty(undefined);
@@ -264,7 +268,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
     // A fresh Codex has no conversation to resume yet (the core refuses its switch), so its own model is a new start too.
     const own = !!pending && !pending.agent && kind === 'codex' && mayBeFresh && (pending.model !== activeModel || pending.effort !== activeEffort);
     // After a message, another agent's pick hands the chat over to it on that model (OD28-01i).
-    if (pending?.agent && !mayBeFresh) usual({ agent: pending.agent, model: pending.model, effort: pending.effort });
+    if (pending?.agent && !mayBeFresh) usual({ agent: pending.agent, model: pending.model, effort: pending.effort }, openedFresh.current ? 'pk.notMoved' : undefined);
     else if (pending && (pending.agent || own)) anew({ agent: pending.agent ?? tabId, model: pending.model, effort: pending.effort });
     else if (pending) void choose(pending);
     if (refocus) trigger.current?.focus();

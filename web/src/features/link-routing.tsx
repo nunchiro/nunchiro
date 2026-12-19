@@ -25,7 +25,13 @@ export const LINKS_BACKGROUND = defineSetting('browser.links_background', false,
 
 /** The values now, outside React (a terminal link handler): the window store as last saved (pure `parse`, no migration side effects). */
 function prefsNow(): Prefs {
-  const f = parse(localStorage.getItem(KEY)).settings.features;
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(KEY);
+  } catch {
+    // Blocked site data: fall back to default link-routing prefs.
+  }
+  const f = parse(raw).settings.features;
   const get = (key: string, fallback: boolean) => readFeature(f, key, fallback, bool);
   // shortcut: worktree labels (O-178) are not wired; the window does not know a session's worktree yet.
   return { inApp: get(LINKS_IN_APP, false), shiftFlips: get(SHIFT_FLIPS, true), background: get(LINKS_BACKGROUND, false), labels: false };

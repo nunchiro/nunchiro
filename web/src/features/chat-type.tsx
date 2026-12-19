@@ -68,7 +68,15 @@ function apply(v: Values, termFont: string) {
 function Applier() {
   const [v] = useValues();
   // parse, not load(): load() also notes migrations and may write a backup, which the Applier must not do.
-  useEffect(() => apply(v, parse(localStorage.getItem(KEY)).settings.termFont), [v]);
+  useEffect(() => {
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(KEY);
+    } catch {
+      // Blocked site data: fall back to default terminal font.
+    }
+    apply(v, parse(raw).settings.termFont);
+  }, [v]);
   return null;
 }
 if (typeof document !== 'undefined') createRoot(document.createElement('div')).render(<Applier />);

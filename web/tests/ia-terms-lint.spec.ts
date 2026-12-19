@@ -31,12 +31,19 @@ async function loadEnglish(): Promise<{ file: string; key: string; text: string 
   return entries;
 }
 
+// Apple's official macOS System Settings > Privacy & Security pane is named "Automation".
+const ALLOWED_MACOS_TCC_KEYS = new Set([
+  'hands.tcc.grant.automationNotes',
+  'hands.tcc.grant.automationSystemEvents',
+]);
+
 test('english_i18n_bans_retired_settings_nouns', async () => {
   const all = await loadEnglish();
   expect(all.length).toBeGreaterThan(200);
   const violations: string[] = [];
   for (const { file, key, text } of all) {
     for (const rule of RETIRED) {
+      if (rule.name.startsWith('Automations ') && ALLOWED_MACOS_TCC_KEYS.has(key)) continue;
       if (rule.re.test(text)) violations.push(`${file} [${key}] matched retired "${rule.name}": ${JSON.stringify(text)}`);
     }
   }

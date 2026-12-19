@@ -227,11 +227,16 @@ chatTest('popover_and_history_widget: the green bar lists the finished sessions;
   chatCore.cli('session', 'close', talker.id);
   chatCore.cli('session', 'send-text', quiet.id, 'EXIT\r');
   await expect.poll(() => snap(chatCore).filter((x) => (x.id === talker.id && x.state === 'closed') || (x.id === quiet.id && x.agent_ended)).length).toBe(2);
+  // Pin to midday so fast-forwarding 11 minutes never crosses local midnight and flips isToday() to false.
+  const noon = new Date().setHours(12, 0, 0, 0);
+  const endedAt = noon - 11 * 60_000;
+  const set = await patchSnapshots(page);
+  set({ talker: { at: endedAt }, quiet: { at: endedAt } });
   for (const [w, h] of [[1440, 900], [1000, 760]] as const)
     for (const scheme of ['dark', 'light'] as const) {
       await page.setViewportSize({ width: w, height: h });
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      await page.clock.install();
+      await page.clock.install({ time: endedAt });
       await openWindow(page, {}, chatCore);
       await page.clock.fastForward('11:00'); // the closed one has its end time: past its 10 minutes in the tree
       await narrow(page);

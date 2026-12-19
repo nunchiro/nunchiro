@@ -164,6 +164,8 @@ if [ -z "$finish" ]; then
   unset NUNCHIRO_BUILD APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_ID APPLE_API_KEY APPLE_API_ISSUER || true
   pnpm install --frozen-lockfile --prefer-offline >&2
   pnpm --filter nunchiro-web build >&2
+  # Work around rustc proc-macro LC_DYLD_CHAINED_FIXUPS load failures when MACOSX_DEPLOYMENT_TARGET >= 12.0.
+  export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-no_fixup_chains"
   (cd app && pnpm exec tauri build --bundles app --config src-tauri/tauri.release.conf.json --config "{\"version\":\"$version\",\"plugins\":{\"updater\":{\"pubkey\":\"$pub\"}}}") >&2
   # Ticket 1117: the repository whose main orders installs (update.rs); a build without it refuses every install.
   NUNCHIRO_RELEASE=$stamp NUNCHIRO_UPDATE_REPO=https://github.com/$REPO.git cargo build --release --locked -p nunchiro >&2

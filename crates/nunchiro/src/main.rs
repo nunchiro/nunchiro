@@ -177,7 +177,7 @@ fn run() -> Result<(), String> {
             "nunchiro serve [stop [--yes]]\nnunchiro serve status [--json]\nnunchiro session start --kind claude|codex|shell --project DIR [--worktree] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID] [--account LABEL] [--env KEY=VALUE]... [-- ARGS...]\nnunchiro session start --agent acp:NAME --project DIR [--worktree] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID]\nnunchiro session list|read|send-text|send-keys|close|label|resize\nnunchiro snapshot --json\nnunchiro widget new NAME\nnunchiro widget allow NAME --read|--act\nnunchiro permission-answers on|off [--project DIR]\nNUNCHIRO_HOME defaults to ~/.nunchiro (a debug build: nunchiro-home beside its binary); settings.json supports disable_hook_injection and worktrees_dir.\nread emits JSON byte replay; send-text writes exact text, send-keys enter submits.\nWaiting detection, queue and HTTP are reserved for later tickets."
         );
         println!(
-            "nunchiro agent start|failover|prompt|send|wait|read|get|list|close|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose [--summary]\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
+            "nunchiro agent start|failover|prompt|send|wait|read|get|list|close|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose [--summary]\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off (off by default, opt-in)\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
         );
         println!(
             "nunchiro --machine <m> ...\nnunchiro machine status|list|meta [<args>]\nnunchiro machines [--json]\nnunchiro machines show|set|when|link|unlink|propose [<args>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)\nnunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]\nnunchiro skill get classic [--file NAME] [--full]\nnunchiro skill get team [--file NAME] [--full]\nnunchiro skill list\nnunchiro skill propose <name> --file <file> [--item <id>]\nnunchiro skill undo <name>"
@@ -1441,11 +1441,14 @@ fn leads_any(home: &Path, args: &[String]) -> Result<(), String> {
     owner_switch(home, nunchiro_core::accounts::LEADS_ANY, value, said, on)
 }
 /// VC1: `nunchiro account version-check on|off`, the core's own delivery turn on your default account when a new
-/// Claude Code or Codex version appears (on unless set off).
+/// Claude Code or Codex version appears (off by default).
 fn version_check(home: &Path, args: &[String]) -> Result<(), String> {
-    let on = on_off(args, "usage: nunchiro account version-check on|off")?;
-    let value = (!on).then_some(serde_json::Value::Bool(false));
-    let said = "new agent versions checked on your default account";
+    let on = on_off(
+        args,
+        "usage: nunchiro account version-check on|off (off by default, opt-in)",
+    )?;
+    let value = on.then_some(serde_json::Value::Bool(true));
+    let said = "version-check turn on your default account (off by default)";
     owner_switch(home, "agents.version_check_turn", value, said, on)
 }
 fn on_off(args: &[String], usage: &str) -> Result<bool, String> {

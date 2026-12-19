@@ -3,11 +3,27 @@
 use super::*;
 
 #[test]
-fn a_new_version_gets_one_turn_on_a_fake_agent_then_none() {
+fn agent_canary_turn_requires_opt_in_and_runs_once() {
     fake_agents();
     let home = scratch("agent-turn");
     crate::agent_canary::opt_in(Some(&home));
     crate::agent_canary::version_seen(&home, AgentKind::Claude, "2.1.310 (Claude Code)");
+    // The test harness enables delivery checks. Only the owner's setting may enable a turn.
+    let reg = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    crate::agent_canary::turn_watch(&reg);
+    // The watcher records a claim synchronously, before spawning the agent.
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("agent-canary.json")).unwrap()).unwrap();
+    assert!(
+        saved["claude"]["turned"] == serde_json::json!([]),
+        "without an explicit opt-in the watcher must skip the turn"
+    );
+    drop(reg);
+    fs::write(
+        home.join("settings.json"),
+        r#"{"features":{"agents.version_check_turn":true}}"#,
+    )
+    .unwrap();
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     let limit = std::time::Duration::from_secs(1);
     assert!(

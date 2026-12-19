@@ -1,5 +1,5 @@
 //! VC1 part A: when the core sees a new Claude Code or Codex version, the canary runs one cheap turn of its own on the
-//! owner's default account, unasked, so the seats that wait for that version's delivery (`delivery`) need not wait for
+//! owner's default account, if enabled, so the seats that wait for that version's delivery (`delivery`) need not wait for
 //! one of the owner's sessions. The turn is an ordinary core session: a throwaway folder under `<home>/canary`, a
 //! fixed one-word prompt, the agent's lightest level (Claude `--model haiku` and no tools; Codex low effort and a
 //! read-only sandbox; Claude also without the owner's MCP servers and connectors, in Ask mode), as launch arguments.
@@ -8,7 +8,7 @@
 //! After its verdict or `LIMIT` the session is closed, the folder removed, and one line goes to the Home room.
 //!
 //! Once per agent version (`Record::turned`, kept on disk), never in a test core (`delivery::checks`), and only while
-//! the owner's setting `agents.version_check_turn` is not `false`.
+//! the owner's setting `agents.version_check_turn` is `true`.
 use super::{Kept, build, delivery, key, name, save, with};
 use crate::api::{AgentKind, StartSession};
 use crate::sessions::Sessions;
@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The owner's switch (`settings.json` `features`); absent means on.
+/// The owner's switch (`settings.json` `features`); absent means off.
 pub(crate) const SETTING: &str = "agents.version_check_turn";
 const PROMPT: &str = "Reply with the single word ok. Use no tools.";
 /// Longer than a step's limit after Enter plus one after the agent goes quiet (`delivery::STEP_LIMIT`), so a slow
@@ -125,6 +125,18 @@ fn verdict(home: &Path, k: &str, limit: Duration) -> Option<Verdict> {
     })
 }
 
+fn claim_enabled(registry: &Mutex<Sessions>) -> Option<(std::path::PathBuf, AgentKind, String)> {
+    let home = {
+        let sessions = registry.lock().ok()?;
+        if sessions.feature::<bool>(SETTING) != Some(true) {
+            return None;
+        }
+        sessions.home().to_path_buf()
+    };
+    let (kind, version) = claim(&home)?;
+    Some((home, kind, version))
+}
+
 /// The core's loop, every tick: a version that needs its turn gets it on a thread of its own.
 pub(crate) fn watch(registry: &Arc<Mutex<Sessions>>) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -135,18 +147,7 @@ pub(crate) fn watch(registry: &Arc<Mutex<Sessions>>) {
         }
         *last = Some(Instant::now());
     }
-    let Ok((home, on)) = registry.lock().map(|s| {
-        (
-            s.home().to_path_buf(),
-            s.feature::<bool>(SETTING) != Some(false),
-        )
-    }) else {
-        return;
-    };
-    if !on {
-        return;
-    }
-    let Some((kind, version)) = claim(&home) else {
+    let Some((home, kind, version)) = claim_enabled(registry) else {
         return;
     };
     let registry = registry.clone();
@@ -342,9 +343,10 @@ pub(crate) fn room(home: &Path) -> Vec<String> {
 }
 #[cfg(test)]
 pub(crate) fn turn_now(registry: &Mutex<Sessions>, home: &Path, limit: Duration) -> bool {
-    let Some((kind, version)) = claim(home) else {
+    let Some((claimed_home, kind, version)) = claim_enabled(registry) else {
         return false;
     };
+    assert_eq!(claimed_home, home);
     run(registry, home, kind, &version, limit);
     true
 }

@@ -759,7 +759,7 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
 
 #[cfg(test)]
 pub(crate) fn policy_git(repo: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
+    let out = crate::process::command("git")
         .current_dir(repo)
         .args([
             "-c",

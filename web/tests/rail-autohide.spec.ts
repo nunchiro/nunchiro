@@ -6,7 +6,7 @@ import { cleanBars, defaultBars, toggleBars, toggleBarsAuto } from '../src/layou
 const AUTO = 'Auto-hide icon bars'; // ticket 1093: the command has the window button's words
 const run = async (app: import('@playwright/test').Page) => {
   await app.keyboard.press('Meta+KeyK');
-  await app.getByRole('combobox').fill(AUTO);
+  await app.getByRole('dialog').getByRole('combobox').fill(AUTO);
   await app.keyboard.press('Enter');
 };
 const centre = (app: import('@playwright/test').Page) => app.locator('.body > :not(.ib):not(aside)').first().boundingBox();

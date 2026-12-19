@@ -166,14 +166,14 @@ test('layout_a05_docks_gone_commands_kept', async ({ app }) => {
   await expect(app.locator('.dock.fdock, .dock.sdock, .dock.pdock')).toHaveCount(0);
   // The palette's command moves Files to the other bar; files.show then acts on the bar it is on now.
   await app.getByRole('button', { name: 'Open command palette' }).click();
-  await app.getByRole('combobox').fill('Move Files to other side');
+  await app.getByRole('dialog').getByRole('combobox').fill('Move Files to other side');
   await app.keyboard.press('Enter');
   await expect(toast(app)).toContainText('Files moved to the right bar');
   expect(await names(app, 'right')).toContain('Files');
   await icon(app, 'right', 'Files').click(); // Files is open on its new bar: collapse it, then the command opens it there
   await expect(sidebar(app, 'right')).toHaveCount(0);
   await app.getByRole('button', { name: 'Open command palette' }).click();
-  await app.getByRole('combobox').fill('Show or hide Files');
+  await app.getByRole('dialog').getByRole('combobox').fill('Show or hide Files');
   await app.keyboard.press('Enter');
   await expect(sidebar(app, 'right').locator('.sbh b')).toHaveText('Files');
 });

@@ -454,6 +454,16 @@ impl Ledger {
         self.change(|stored| {
             let (closed, blockers, changed) =
                 close::apply_close_step3(stored, &self.file, snap, req, &facts)?;
+            // An otherwise unused automatic task can be pruned on drop. Retain the
+            // closed row while it holds review evidence for a future attachment.
+            if changed
+                && req.how == "dropped"
+                && closed.auto
+                && has_review_evidence(&closed)
+                && !stored.tasks.iter().any(|t| t.id == closed.id)
+            {
+                stored.tasks.push(closed.clone());
+            }
             Ok(((closed, blockers), changed))
         })
     }
@@ -791,8 +801,13 @@ impl Ledger {
                 let mut seats = vec![];
                 let mut told = vec![];
                 let mut sources = Vec::new();
-                for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
+                let mut evidence = s.tasks[to].clone();
+                for t in &mut s.tasks {
                     if t.worktrees.iter().any(|w| w == path) {
+                        if t.closed.is_some() {
+                            review::inherit(&mut evidence, t, now);
+                            continue;
+                        }
                         sources.push(t.clone());
                         t.worktrees.retain(|w| w != path);
                         let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut t.seats)
@@ -811,13 +826,12 @@ impl Ledger {
                         t.updated = now;
                     }
                 }
-                let target = s.tasks[to].id.clone();
-                drop_unused(&mut s.tasks, Some(&target), now);
-                let t = s
-                    .tasks
-                    .iter_mut()
-                    .find(|t| t.id == target)
-                    .ok_or("task lost")?;
+                drop_unused(&mut s.tasks, Some(id), now);
+                let t = s.tasks.iter_mut().find(|t| t.id == id).ok_or("task lost")?;
+                // Only worktree evidence follows a closed task. Its review history stays put.
+                t.protected_seen = evidence.protected_seen;
+                t.proof_lines = evidence.proof_lines;
+                t.auto_risk = evidence.auto_risk;
                 for source in &sources {
                     review::inherit(t, source, now);
                 }
@@ -1351,9 +1365,7 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
         Some(t.id.as_str()) != keep
             && t.auto
             && t.closed.is_none()
-            && t.protected_seen.is_none()
-            && t.proof_lines.is_none()
-            && t.auto_risk.is_empty()
+            && !has_review_evidence(t)
             && empty(t)
     };
     let waited: Vec<String> = tasks
@@ -1375,6 +1387,10 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
         t.updated = now;
     }
     tasks.retain(|t| !unused(t));
+}
+
+fn has_review_evidence(t: &Task) -> bool {
+    t.protected_seen.is_some() || t.proof_lines.is_some() || !t.auto_risk.is_empty()
 }
 
 fn empty(t: &Task) -> bool {

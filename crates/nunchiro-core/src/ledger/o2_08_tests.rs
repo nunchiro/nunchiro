@@ -1823,3 +1823,113 @@ fn landed_auto_risk_binary() {
         std::fs::write(wt.join("image"), [0, 1, 2]).unwrap();
     });
 }
+
+#[test]
+fn attaching_a_dropped_worktree_keeps_unreviewed_evidence_after_landing() {
+    for named in [false, true] {
+        check_dropped_worktree(named);
+    }
+}
+
+fn check_dropped_worktree(named: bool) {
+    policy_worktree("auto", |home, ledger, task| {
+        let wt = &task.worktrees[0];
+        let rules = ledger
+            .set_rule(&task.place, |p| {
+                p.judge = Some("test -f code".into());
+                p.review_paths.push("code".into());
+                Ok(())
+            })
+            .unwrap();
+        if named {
+            let (named, _) = ledger
+                .make(&task.place, Some("lead"), &task.title, &[], false, 2)
+                .unwrap();
+            assert_eq!(named.id, task.id);
+            assert!(!named.auto);
+            // The old task's review history belongs to that task alone.
+            ledger
+                .change_task_with_wakes(&task.id, |t, _| {
+                    t.fixes = 1;
+                    t.history.push(ItemEvent {
+                        kind: "review_requested".into(),
+                        at: 2,
+                        note: String::new(),
+                    });
+                    Ok(true)
+                })
+                .unwrap();
+        }
+        let pin = revision_of(task).unwrap();
+        policy_request(home, task, "prove").unwrap();
+        let proved = ledger.list().unwrap().remove(0);
+        require_proof(&proved, Some(&pin), rules.judge.as_deref()).unwrap();
+        assert_eq!(proved.proof_lines, Some(1));
+        assert!(proved.auto_risk.proof_inputs.contains("code"));
+        assert_eq!(proved.protected_seen.as_ref().unwrap().files, ["code"]);
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        close::close_item_with_hooks(
+            ledger,
+            close::CloseRequest {
+                task_id: &task.id,
+                how: "dropped",
+                is_owner: false,
+                enforce_close_guard: false,
+                caller_session: Some("lead"),
+                caller_name: "Lead",
+                receipt: None,
+                now: 3,
+            },
+            None,
+            &|_| Default::default(),
+            &|_| Ok(Default::default()),
+        )
+        .unwrap();
+        let dropped = ledger
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .expect("dropping unreviewed work must retain its evidence");
+        assert_eq!(dropped.closed.as_ref().unwrap().how, "dropped");
+        let (next, _) = ledger
+            .make(&task.place, Some("lead"), "next", &[], false, 4)
+            .unwrap();
+        let attached = ledger.attach(&next.id, wt, 5).unwrap();
+        let diff = changed(&attached, Some(&pin));
+        assert_eq!(diff.lines(), Some(0));
+        assert_eq!(
+            need(
+                &attached,
+                &rules,
+                Some(&pin),
+                &diff,
+                Some(0),
+                rules.judge.as_deref()
+            ),
+            Need::Review(vec![
+                Reason::ProofInput("code".into()),
+                Reason::ProtectedPath("code".into())
+            ])
+        );
+        assert_eq!(attached.protected_seen, proved.protected_seen);
+        assert_eq!(attached.proof_lines, proved.proof_lines);
+        assert_eq!(attached.auto_risk, proved.auto_risk);
+        assert!(attached.receipt.is_none());
+        policy_request(home, &attached, "prove").unwrap();
+        assert!(
+            policy_request(home, &attached, "merge")
+                .unwrap_err()
+                .contains("required review path")
+        );
+        assert!(
+            agent_done(ledger, &attached)
+                .unwrap_err()
+                .contains("required review path")
+        );
+        assert_eq!(
+            ledger.list().unwrap().iter().find(|t| t.id == dropped.id),
+            Some(&dropped)
+        );
+    });
+}

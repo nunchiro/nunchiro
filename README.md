@@ -7,7 +7,8 @@ Nunchiro is a Mac app for working with coding agents. It runs Claude Code and Co
 background service, and shows each session as a terminal, a chat, its files and its diff, in one window. Images, HTML
 and Markdown that an agent writes open as cards in the chat. Every permission request and question from every agent
 lands in one queue, so nothing waiting on you gets buried. Nunchiro uses your own `claude` and `codex` installs and
-sign-ins; it does not call a model itself.
+sign-ins. The agent CLIs make model calls. A short test turn for new agent versions is off by default and uses your
+plan if enabled. See [Privacy](PRIVACY.md) and the [security model](docs/security-architecture.md).
 
 Nunchiro enforces safety boundaries through its central permission queue, fail-closed outward guards, pre-write secret
 checks, and macOS Seatbelt isolation for approved script widgets, board integration sources, and Home Codex and ACP

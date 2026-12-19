@@ -798,17 +798,10 @@ impl Ledger {
                 if s.tasks[to].worktrees.iter().any(|w| w == path) {
                     return Ok(((), false));
                 }
-                let mut seats = vec![];
-                let mut told = vec![];
-                let mut sources = Vec::new();
-                let mut evidence = s.tasks[to].clone();
-                for t in &mut s.tasks {
+                let mut target = s.tasks[to].clone();
+                inherit_worktree_evidence(&mut target, &s.tasks, path, now);
+                for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
                     if t.worktrees.iter().any(|w| w == path) {
-                        if t.closed.is_some() {
-                            review::inherit(&mut evidence, t, now);
-                            continue;
-                        }
-                        sources.push(t.clone());
                         t.worktrees.retain(|w| w != path);
                         let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut t.seats)
                             .into_iter()
@@ -820,26 +813,17 @@ impl Ledger {
                             .into_iter()
                             .partition(|n| sessions.contains(&n.session.as_str()));
                         t.told = stay;
-                        told.extend(went);
-                        seats.extend(moved);
+                        target.told.extend(went);
+                        target.seats.extend(moved);
                         t.review = None; // it was bound to the worktree that left
                         t.updated = now;
                     }
                 }
+                target.worktrees.push(path.into());
+                target.review = None; // a review never covers a worktree it did not see
+                target.updated = now;
+                s.tasks[to] = target;
                 drop_unused(&mut s.tasks, Some(id), now);
-                let t = s.tasks.iter_mut().find(|t| t.id == id).ok_or("task lost")?;
-                // Only worktree evidence follows a closed task. Its review history stays put.
-                t.protected_seen = evidence.protected_seen;
-                t.proof_lines = evidence.proof_lines;
-                t.auto_risk = evidence.auto_risk;
-                for source in &sources {
-                    review::inherit(t, source, now);
-                }
-                t.worktrees.push(path.into());
-                t.seats.extend(seats);
-                t.told.extend(told);
-                t.review = None; // a review never covers a worktree it did not see
-                t.updated = now;
                 Ok(((), true))
             },
             |s, ()| task_by_id(s, id),
@@ -1387,6 +1371,26 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
         t.updated = now;
     }
     tasks.retain(|t| !unused(t));
+}
+
+/// Closed tasks contribute only worktree evidence. Open tasks also carry review requests and fixes.
+fn inherit_worktree_evidence(target: &mut Task, tasks: &[Task], path: &Path, now: u64) {
+    let sources = tasks
+        .iter()
+        .filter(|t| t.worktrees.iter().any(|w| w == path));
+    let mut evidence = target.clone();
+    for t in sources
+        .clone()
+        .filter(|t| t.closed.is_some() && has_review_evidence(t))
+    {
+        review::inherit(&mut evidence, t, now);
+    }
+    target.protected_seen = evidence.protected_seen;
+    target.proof_lines = evidence.proof_lines;
+    target.auto_risk = evidence.auto_risk;
+    for t in sources.filter(|t| t.closed.is_none()) {
+        review::inherit(target, t, now);
+    }
 }
 
 fn has_review_evidence(t: &Task) -> bool {

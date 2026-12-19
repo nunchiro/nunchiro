@@ -118,6 +118,7 @@ impl Ledger {
                 if let Some(home) = self.file.parent() {
                     task.skills = crate::team::skills::active_stamps(home);
                 }
+                inherit_worktree_evidence(&mut task, &s.tasks, path, now);
                 task.worktrees.push(path.to_path_buf());
                 if let Some(w) = writer {
                     task.seats
@@ -195,6 +196,7 @@ impl Ledger {
                 }
                 let wt = (session.cwd != session.project).then(|| session.cwd.clone());
                 if let Some(ref w) = wt {
+                    inherit_worktree_evidence(&mut task, &s.tasks, w, now);
                     task.worktrees.push(w.clone());
                 }
                 task.seats.push(observed_seat(session, wt, true, now));

@@ -1827,13 +1827,63 @@ fn landed_auto_risk_binary() {
 #[test]
 fn attaching_a_dropped_worktree_keeps_unreviewed_evidence_after_landing() {
     for named in [false, true] {
-        check_dropped_worktree(named);
+        check_dropped_worktree(named, |ledger, task| {
+            let (next, _) = ledger
+                .make(&task.place, Some("lead"), "next", &[], false, 4)
+                .unwrap();
+            ledger.attach(&next.id, &task.worktrees[0], 5).unwrap()
+        });
     }
 }
 
-fn check_dropped_worktree(named: bool) {
+#[test]
+fn observed_pr_keeps_dropped_worktree_evidence_after_landing() {
+    check_dropped_worktree(true, |ledger, task| {
+        let session = ObservedSession {
+            id: "lead".into(),
+            label: "Lead".into(),
+            project: task.place.clone(),
+            cwd: task.worktrees[0].clone(),
+            kind: crate::api::AgentKind::Shell,
+        };
+        let observed = ledger
+            .observe_pr_open(&session, "org/repo", 1, false, 5)
+            .unwrap();
+        assert!(observed.auto);
+        assert_ne!(observed.id, task.id);
+        observed
+    });
+}
+
+#[test]
+fn observed_worktree_keeps_dropped_evidence_after_landing() {
+    check_dropped_worktree(false, |ledger, task| {
+        ledger
+            .observe_worktree(
+                &task.place,
+                Some("lead"),
+                &task.worktrees[0],
+                "next",
+                None,
+                true,
+                5,
+            )
+            .unwrap()
+    });
+}
+
+#[test]
+fn legacy_drop_retains_automatic_task_with_review_evidence() {
     policy_worktree("auto", |home, ledger, task| {
-        let wt = &task.worktrees[0];
+        policy_request(home, task, "prove").unwrap();
+        let dropped = ledger.close(&task.id, "dropped", 3).unwrap();
+        assert_eq!(dropped.proof_lines, Some(1));
+        assert_eq!(ledger.list().unwrap(), [dropped]);
+    });
+}
+
+fn check_dropped_worktree(named: bool, reopen: impl FnOnce(&Ledger, &Task) -> Task) {
+    policy_worktree("auto", |home, ledger, task| {
         let rules = ledger
             .set_rule(&task.place, |p| {
                 p.judge = Some("test -f code".into());
@@ -1892,10 +1942,8 @@ fn check_dropped_worktree(named: bool) {
             .find(|t| t.id == task.id)
             .expect("dropping unreviewed work must retain its evidence");
         assert_eq!(dropped.closed.as_ref().unwrap().how, "dropped");
-        let (next, _) = ledger
-            .make(&task.place, Some("lead"), "next", &[], false, 4)
-            .unwrap();
-        let attached = ledger.attach(&next.id, wt, 5).unwrap();
+        let attached = reopen(ledger, &dropped);
+        assert_eq!(attached.worktrees, dropped.worktrees);
         let diff = changed(&attached, Some(&pin));
         assert_eq!(diff.lines(), Some(0));
         assert_eq!(

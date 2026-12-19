@@ -1261,6 +1261,33 @@ fn prerequisite(dirty: bool) -> (PathBuf, Ledger, Task) {
 
 fn close_prerequisite(how: &str, is_owner: bool, dirty: bool) -> Task {
     let (home, ledger, task) = prerequisite(dirty);
+    if !is_owner && dirty {
+        // Warn mode may record open work when Manual permits an unreviewed close.
+        ledger
+            .set_place(&task.place, Some("solo"), None, None)
+            .unwrap();
+    } else if !is_owner {
+        // An empty diff still needs an exact pass under the default Always policy.
+        assert!(
+            agent_done(&ledger, &task)
+                .unwrap_err()
+                .contains("not approved")
+        );
+        ledger
+            .review(
+                &task.id,
+                Review {
+                    revision: revision_of(&task).unwrap(),
+                    pass: true,
+                    lead: false,
+                    by: "reviewer".into(),
+                    name: "Reviewer".into(),
+                    note: String::new(),
+                    at: 2,
+                },
+            )
+            .unwrap();
+    }
     let (_, open) = close::close_item_with_hooks(
         &ledger,
         close::CloseRequest {
@@ -1399,6 +1426,9 @@ fn owner_board_done_and_move_verify_worktrees_and_keep_undo() {
 fn repeated_done_or_last_merge_releases_once_after_all_work_lands() {
     for (retry, child) in [(true, false), (false, false), (false, true)] {
         let (home, ledger, task) = prerequisite(true);
+        ledger
+            .set_place(&task.place, Some("solo"), None, None)
+            .unwrap();
         let (waiter, _) = ledger
             .make(&task.place, Some("lead"), "next", &[], false, 2)
             .unwrap();
@@ -1480,7 +1510,20 @@ fn a_rename_out_of_a_protected_path_is_still_touched() {
     assert_eq!(
         diff,
         ops::Diff::Known {
-            files: vec![old.into(), new.into()]
+            files: vec![
+                FileChange {
+                    path: old.into(),
+                    status: 'D',
+                    lines: 1,
+                    binary: false
+                },
+                FileChange {
+                    path: new.into(),
+                    status: 'A',
+                    lines: 1,
+                    binary: false
+                },
+            ]
         }
     );
 }

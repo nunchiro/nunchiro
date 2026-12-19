@@ -799,6 +799,12 @@ pub(crate) fn require_pass(
     if passed(task, rev) {
         return Ok(());
     }
+    if task.review.as_ref().is_some_and(|r| r.pass && r.lead) {
+        return Err(format!(
+            "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it",
+            task.id
+        ));
+    }
     if let Some(file) = reasons.iter().find_map(|r| match r {
         Reason::ProtectedPath(p) => Some(p.as_str()),
         Reason::DiffUnknown => Some("unknown files (could not read the diff)"),
@@ -806,12 +812,6 @@ pub(crate) fn require_pass(
     }) {
         return Err(format!(
             "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
-            task.id
-        ));
-    }
-    if task.review.as_ref().is_some_and(|r| r.pass && r.lead) {
-        return Err(format!(
-            "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it",
             task.id
         ));
     }
@@ -896,7 +896,12 @@ fn review_policy_truth_table() {
         };
         assert!(r.contains(&PriorChanges) && r.contains(&Requested) && r.contains(&DiffUnknown));
         let known = Diff::Known {
-            files: vec![FileChange::from("secure/file")],
+            files: vec![FileChange {
+                path: "secure/file".into(),
+                status: 'M',
+                lines: 1,
+                binary: false,
+            }],
         };
         let Need::Review(r) = need(&task, &rules, Some("tip"), &known, Some(0), true) else {
             panic!()

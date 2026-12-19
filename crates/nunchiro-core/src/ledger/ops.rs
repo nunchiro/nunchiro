@@ -1497,7 +1497,7 @@ pub(crate) fn serve(
             if need == review::Need::OwnerCard {
                 card.title = format!("Not reviewed. Not verified. {}", card.title);
             }
-            if ledger.try_place(&task.place)? != rules
+            if !route::card_current(&ledger, task, &rules)?
                 || revision_of(task).as_deref() != Some(revision)
             {
                 return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
@@ -1805,7 +1805,8 @@ fn manual_non_protected_forces_owner_card_saying_not_reviewed() {
         let cards = crate::queue::Queue::open(home).unwrap().owner_items();
         assert!(cards.iter().any(|card| matches!(
             &card.owner,
-            Some(crate::queue::OwnerAsk::Merge {title, ..}) if title.contains("Not reviewed. Not verified.")
+            Some(crate::queue::OwnerAsk::Merge { title, reason, .. })
+                if reason.as_deref() == Some("manual") && title.contains("Not reviewed. Not verified.")
         )));
         assert!(ledger.list().unwrap()[0].merge.is_none());
     });

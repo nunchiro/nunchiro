@@ -828,7 +828,7 @@ impl Gaps {
         let owner = g.owner.clone();
         (g.coord, g.coord_token) = g.start(&owner, &g.proj, "Coordinator");
         g.user("coordinator", &g.coord);
-        g.user("way", "solo");
+        g.user("way", "team");
         g.user("main-ask", "off");
         let new = g.task(&g.coord_token, json!({"operation":"new","text":"tax"}));
         assert!(new["Ok"].is_object(), "{new}");

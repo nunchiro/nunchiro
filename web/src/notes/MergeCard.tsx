@@ -1,6 +1,4 @@
-// Ticket 990 slice h (team-j.html view ③): a lead asks to merge a reviewed task. The lessons its seats proposed are
-// kept as notes only on the user's word, each in the scope chosen here, and before the yes: a branch the user drops
-// leaves nothing behind. The yes is bound by the core to the reviewed revision, so it is the confirmed allow.
+// Keep the selected lessons as notes before approving the exact revision on the card.
 import { PLAIN } from '../plainText';
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
@@ -67,6 +65,8 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
     }
   };
   const short = ask.revision.slice(0, 7);
+  // Older Manual cards carried the warning in their title alone.
+  const manual = ask.reason === 'manual' || ask.title.startsWith('Not reviewed. Not verified. ');
   const by = review?.pass && review.revision === ask.revision ? review.name : '';
   const title = t('notes.merge.title', { title: plain(ask.title) });
   const yes = learned.length && keeping.length ? t(keeping.length === 1 ? 'notes.merge.keep.one' : 'notes.merge.keep.other', { n: keeping.length }) : t('notes.merge.merge');
@@ -81,7 +81,7 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
           </span>
         )}
         <b>{title}</b>
-        <span className="mc-meta">{who && `${plain(who)} · `}{by ? t('notes.merge.reviewedBy', { rev: short, name: plain(by) }) : t('notes.merge.reviewed', { rev: short })}</span>
+        <span className="mc-meta">{who && `${plain(who)} · `}{manual ? short : by ? t('notes.merge.reviewedBy', { rev: short, name: plain(by) }) : t('notes.merge.reviewed', { rev: short })}</span>
       </div>
       {/* "Into main: ask me" is off, yet the card is here: the place has no judge, or it lost its host. The card says so. */}
       {ask.reason === 'no_judge' && <p className="dc-hint">{t('notes.merge.noJudge')}</p>}

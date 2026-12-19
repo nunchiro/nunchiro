@@ -101,7 +101,9 @@ pub(super) fn ruled(
     now: u64,
 ) -> Result<Ruled, String> {
     if *need == review::Need::OwnerCard {
-        return Ok(Ruled::Card { reason: None });
+        return Ok(Ruled::Card {
+            reason: Some("manual"),
+        });
     }
     // One read of the checkout gives the route and whether it goes into the default branch.
     let (route, into_main, reason) = route_here(ledger, rules, &task.place);
@@ -183,6 +185,23 @@ pub(super) fn ruled(
         ));
     }
     Ok(Ruled::Card { reason: reason_now })
+}
+
+/// Turning on owner approval during a judge run should raise a card. Only changes to
+/// the task or the evidence required for approval invalidate the check behind that card.
+pub(super) fn card_current(ledger: &Ledger, task: &Task, rules: &Place) -> Result<bool, String> {
+    let stored = ledger.read()?;
+    let current = stored.places.get(&task.place).cloned().unwrap_or_default();
+    Ok(
+        review::effective_way(&current) == review::effective_way(rules)
+            && current.review_paths == rules.review_paths
+            && current.default_branch == rules.default_branch
+            && current.judge == rules.judge
+            && stored
+                .tasks
+                .iter()
+                .any(|t| t.id == task.id && t.seq == task.seq && t.closed.is_none()),
+    )
 }
 
 /// Recheck the task and the policy in the same ledger transaction as the no-card grant.
@@ -272,32 +291,12 @@ impl Route {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileChange {
     pub path: String,
     pub status: char,
     pub lines: u32,
     pub binary: bool,
-}
-
-// A path identifies an entry for callers comparing file lists.
-#[cfg(test)]
-impl From<&str> for FileChange {
-    fn from(path: &str) -> Self {
-        Self {
-            path: path.into(),
-            status: 'M',
-            lines: 0,
-            binary: false,
-        }
-    }
-}
-
-#[cfg(test)]
-impl PartialEq for FileChange {
-    fn eq(&self, other: &Self) -> bool {
-        self.path == other.path
-    }
 }
 
 /// Both listings must be complete and agree on every literal path.

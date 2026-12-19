@@ -943,6 +943,7 @@ fn a_task_with_no_package_prints_as_before() {
             caps: None,
         }],
         told: vec![],
+        protected_seen: None,
         review: Some(Review {
             revision: "r".into(),
             pass: true,

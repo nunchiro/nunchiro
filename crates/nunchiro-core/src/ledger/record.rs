@@ -5,7 +5,7 @@ use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
 impl Ledger {
     /// The review of what the worktrees hold now. A later review replaces it.
     pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
-        let kind = self.kind(id);
+        let kind = self.kind(id, Some(&review.revision));
         self.change_then(
             |s| {
                 let t = s
@@ -29,7 +29,7 @@ impl Ledger {
 
     /// Closes task `id` and keeps what it touched, for its record.
     pub fn close(&self, id: &str, how: &str, now: u64) -> Result<Task, String> {
-        let kind = self.kind(id);
+        let kind = self.kind(id, None);
         self.change(|s| {
             let t = s
                 .tasks
@@ -96,9 +96,9 @@ impl Ledger {
     }
 
     /// What open or closed task `id` touched now (`team::track::kind_of`), when its worktrees can be read.
-    pub(super) fn kind(&self, id: &str) -> Option<String> {
+    fn kind(&self, id: &str, revision: Option<&str>) -> Option<String> {
         let task = self.list().ok()?.into_iter().find(|t| t.id == id)?;
-        crate::team::track::kind_of(&super::ops::changed(&task))
+        super::ops::changed(&task, revision).kind()
     }
 
     /// Marks the seat of `session` as bot `bot` (a teammate id, or none) running on model family `family`: the tests'

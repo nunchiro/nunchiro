@@ -1454,3 +1454,211 @@ fn repeated_done_or_last_merge_releases_once_after_all_work_lands() {
         std::fs::remove_dir_all(home).unwrap();
     }
 }
+
+fn commit_file(dir: &std::path::Path, file: &str) {
+    let path = dir.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "change\n").unwrap();
+    git(dir, &["add", file]);
+    git(dir, &["commit", "-qm", "change"]);
+}
+
+#[test]
+fn a_rename_out_of_a_protected_path_is_still_touched() {
+    let (home, _, task) = prerequisite(false);
+    let wt = &task.worktrees[0];
+    let old = "protected/old name";
+    let new = "public";
+    commit_file(&task.place, old);
+    git(wt, &["reset", "--hard", "main"]);
+    git(wt, &["mv", old, new]);
+    git(wt, &["commit", "-qm", "move"]);
+    let diff = ops::changed(&task, None);
+    let touched = ops::touched(&diff, &["protected".into()]);
+    std::fs::remove_dir_all(home).unwrap();
+    assert_eq!(touched, Some(old));
+    assert_eq!(
+        diff,
+        ops::Diff::Known {
+            files: vec![old.into(), new.into()]
+        }
+    );
+}
+
+#[test]
+fn a_diff_that_cannot_be_read_is_unknown_not_empty() {
+    let (home, _, mut task) = prerequisite(false);
+    task.worktrees.push(home.join("missing"));
+    let diff = ops::changed(&task, None);
+    let touched = ops::touched(&diff, &["protected".into()]);
+    std::fs::remove_dir_all(home).unwrap();
+    assert_eq!(diff, ops::Diff::Unknown);
+    assert!(touched.is_some(), "missing worktree must require review");
+    assert!(ops::touched(&diff, &[]).is_none());
+}
+
+#[test]
+fn case_and_ancestor_paths_match_protected_paths() {
+    let paths = ["crates/core".into()];
+    assert!(ops::under("Crates/Core/lib.rs", &paths));
+    assert!(ops::under("crates", &paths));
+    assert!(ops::under(
+        "./crates/core/lib.rs",
+        &[".\\CRATES\\Core/".into()]
+    ));
+    assert!(ops::under("Straße/É", &["STRASSE/é".into()]));
+    assert!(!ops::under("crate", &paths));
+}
+
+fn agent_done(ledger: &Ledger, task: &Task) -> Result<Task, String> {
+    finish_with_hook(ledger, task, false, &|_| Ok(Default::default()))
+}
+
+fn finish_with_hook(
+    ledger: &Ledger,
+    task: &Task,
+    is_owner: bool,
+    seats: close::SeatStateHook<'_>,
+) -> Result<Task, String> {
+    close::close_item_with_hooks(
+        ledger,
+        close::CloseRequest {
+            task_id: &task.id,
+            how: "done",
+            is_owner,
+            enforce_close_guard: false,
+            caller_session: Some("lead"),
+            caller_name: "Lead",
+            receipt: None,
+            now: 4,
+        },
+        None,
+        &|_| Default::default(),
+        seats,
+    )
+    .map(|(closed, _)| closed)
+}
+
+#[test]
+fn agent_done_on_protected_path_without_pass_is_refused() {
+    for file in ["protected/code", "docs/readme"] {
+        let (home, ledger, task) = prerequisite(false);
+        commit_file(&task.worktrees[0], file);
+        ledger
+            .set_rule(&task.place, |p| {
+                p.way = "solo".into();
+                p.review_paths = vec!["protected".into()];
+                Ok(())
+            })
+            .unwrap();
+        if file.starts_with("protected/") {
+            let refusal = agent_done(&ledger, &task).err();
+            assert!(
+                refusal
+                    .as_deref()
+                    .is_some_and(|e| e.contains("required review path")),
+                "expected review refusal, got {refusal:?}"
+            );
+            ledger
+                .review(
+                    &task.id,
+                    Review {
+                        revision: revision_of(&task).unwrap(),
+                        pass: true,
+                        note: "ok".into(),
+                        by: "reviewer".into(),
+                        name: "Reviewer".into(),
+                        at: 3,
+                        lead: false,
+                    },
+                )
+                .unwrap();
+        }
+        assert!(
+            agent_done(&ledger, &task)
+                .unwrap()
+                .closed
+                .unwrap()
+                .open_work
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn a_pinned_diff_keeps_literal_names_after_head_moves() {
+    let (home, _, task) = prerequisite(false);
+    let wt = &task.worktrees[0];
+    let name = "protected/quoted \"file\"\nwith spaces";
+    commit_file(wt, name);
+    let pin = revision_of(&task).unwrap();
+    git(wt, &["reset", "--hard", "main"]);
+    let paths = ["protected".into()];
+    let diff = ops::changed(&task, Some(&pin));
+    assert_eq!(ops::touched(&diff, &paths), Some(name));
+    assert!(ops::touched(&ops::changed(&task, None), &paths).is_none());
+    for bad in ["", "HEAD", &format!("{pin} {pin}"), &"0".repeat(40)] {
+        assert_eq!(ops::changed(&task, Some(bad)), ops::Diff::Unknown);
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn protected_close_rechecks_rules_and_revision_after_probing() {
+    let (home, ledger, task) = prerequisite(false);
+    let rules_change = finish_with_hook(&ledger, &task, false, &|t| {
+        ledger.set_rule(&t.place, |p| {
+            p.review_paths = vec!["protected".into()];
+            Ok(())
+        })?;
+        Ok(Default::default())
+    });
+    assert!(rules_change.unwrap_err().contains("item_changed"));
+    let revision_change = finish_with_hook(&ledger, &task, false, &|t| {
+        commit_file(&t.worktrees[0], "protected/change");
+        Ok(Default::default())
+    });
+    assert!(revision_change.unwrap_err().contains("item_changed"));
+    assert!(ledger.list().unwrap()[0].closed.is_none());
+    let closed = finish_with_hook(&ledger, &task, true, &|_| Ok(Default::default())).unwrap();
+    assert!(closed.closed.unwrap().open_work);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn an_old_pass_cannot_cover_new_or_unreadable_changes() {
+    let (home, ledger, task) = prerequisite(false);
+    ledger
+        .set_rule(&task.place, |p| {
+            p.review_paths = vec!["protected".into()];
+            Ok(())
+        })
+        .unwrap();
+    ledger
+        .review(
+            &task.id,
+            Review {
+                revision: revision_of(&task).unwrap(),
+                pass: true,
+                note: "ok".into(),
+                by: "reviewer".into(),
+                name: "Reviewer".into(),
+                at: 2,
+                lead: false,
+            },
+        )
+        .unwrap();
+    commit_file(&task.worktrees[0], "protected/new");
+    assert!(
+        agent_done(&ledger, &task)
+            .unwrap_err()
+            .contains("required review path")
+    );
+    std::fs::remove_dir_all(&task.worktrees[0]).unwrap();
+    assert!(
+        agent_done(&ledger, &task)
+            .unwrap_err()
+            .contains("could not read the diff")
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}

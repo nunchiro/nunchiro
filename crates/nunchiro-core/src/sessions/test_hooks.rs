@@ -14,4 +14,14 @@ thread_local! {
 thread_local! {
     // Ticket 39: runs in `handoff_send` between the first decision (and prepare) and the lock that decides again.
     pub(super) static BEFORE_DECIDE: std::cell::Cell<Option<BeforeDecide>> = const { std::cell::Cell::new(None) };
+    // Runs off-lock in stop-first item hand-off while the source is stopping (before source exit proof).
+    pub(super) static DURING_HANDOFF_STOP: std::cell::Cell<Option<BeforeDecide>> = const { std::cell::Cell::new(None) };
+    // Runs off-lock in stop-first item hand-off after the source process is proved exited, before re-locking.
+    pub(super) static AFTER_HANDOFF_STOP: std::cell::Cell<Option<BeforeDecide>> = const { std::cell::Cell::new(None) };
+    // Forces `stop_taken_source` to fail in stop-first item hand-off tests to prove source restoration.
+    pub(super) static FORCE_HANDOFF_STOP_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+    // Forces `reseat_failover` to fail in stop-first item hand-off tests to prove fail-closed rollback.
+    pub(super) static FORCE_HANDOFF_RESEAT_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+    // Forces `handoff_finish` to fail after reseat in stop-first item hand-off tests to prove rollback + event recording.
+    pub(super) static FORCE_HANDOFF_FINISH_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
 }

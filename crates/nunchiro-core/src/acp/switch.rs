@@ -13,11 +13,13 @@ pub(super) struct Setting {
     pub(super) acked: bool,
 }
 
-/// A hand-off's row that waits in this seat's queue, and the model and level it must go in on (`None`: any).
+/// A hand-off's row that waits in this seat's queue, and the model, level, and strict permission
+/// ceiling it must go in on (`None`: any).
 pub(super) struct Handoff {
     pub(super) row: String,
     model: Option<String>,
     effort: Option<String>,
+    pub(super) strict_ceiling: Option<crate::api::CanonicalMode>,
 }
 
 /// Why a set counts as not applied after 15 s.
@@ -69,9 +71,25 @@ impl Acp {
         std::mem::take(&mut self.switch_dirty)
     }
 
+    /// Strictest live-mode ceiling across this handle and all queued hand-off rows.
+    pub(super) fn strict_ceiling_now(&self) -> Option<crate::api::CanonicalMode> {
+        self.strict_mode_ceiling
+            .into_iter()
+            .chain(self.handoffs.iter().filter_map(|h| h.strict_ceiling))
+            .min_by_key(|m| super::modes::mode_rank(*m))
+    }
+
+    /// Strictest mode limit across `allowed`, `strict_mode_ceiling`, and queued hand-offs.
+    pub(super) fn effective_mode_limit(&self) -> Option<crate::api::CanonicalMode> {
+        self.allowed
+            .into_iter()
+            .chain(self.strict_ceiling_now())
+            .min_by_key(|m| super::modes::mode_rank(*m))
+    }
+
     /// The one check before anything goes into the seat, for a waiting row (`ready`) and for the prompt itself:
-    /// nothing is being changed, and each value the seat requires (the owner's permission mode, a hand-off's model and
-    /// level) is the one the agent last reported in effect.
+    /// nothing is being changed, and each value the seat requires (the owner's permission mode, any strict hand-off
+    /// permission ceiling, and a hand-off's model and level) is the one the agent last reported in effect.
     pub(super) fn release(&self) -> Result<(), String> {
         self.session.as_ref().ok_or("agent is starting")?;
         if self.prompting || self.modes.in_flight() || self.setting.is_some() {
@@ -80,6 +98,16 @@ impl Acp {
         if self.mode_unmet() {
             let why = self.mode_blocked.as_deref();
             return Err(why.unwrap_or("its permission mode is not set yet").into());
+        }
+        if let Some(strict) = self.strict_ceiling_now()
+            && ((self.spawned_with_skip
+                && super::modes::mode_rank(strict)
+                    < super::modes::mode_rank(crate::api::CanonicalMode::FullAccess))
+                || self.modes.now().is_none_or(|now| {
+                    super::modes::mode_rank(now) > super::modes::mode_rank(strict)
+                }))
+        {
+            return Err("its permission mode exceeds hand-off ceiling".into());
         }
         if self.want.is_some() || self.handoffs.iter().any(|h| self.unmet(h).is_some()) {
             return Err("its model or thinking level is not set yet".into());
@@ -95,9 +123,23 @@ impl Acp {
             .find(|(effort, value)| !self.in_effect.is(*effort, value))
     }
 
-    /// The hand-off queued as `row` goes in only on this model and level.
-    pub fn hold_handoff(&mut self, row: String, model: Option<String>, effort: Option<String>) {
-        self.handoffs.push(Handoff { row, model, effort });
+    /// The hand-off queued as `row` goes in only on this model, level, and optional strict ceiling.
+    pub fn hold_handoff(
+        &mut self,
+        row: String,
+        model: Option<String>,
+        effort: Option<String>,
+        strict_ceiling: Option<crate::api::CanonicalMode>,
+    ) {
+        if let Some(ceiling) = strict_ceiling {
+            self.enforce_strict_mode_ceiling(ceiling);
+        }
+        self.handoffs.push(Handoff {
+            row,
+            model,
+            effort,
+            strict_ceiling,
+        });
     }
 
     /// The hand-off rows that will not go in (`Sessions::refresh` shows them stopped).
@@ -133,7 +175,7 @@ impl Acp {
             return;
         }
         self.take_allowed_switch();
-        if let Some(allowed) = self.allowed.filter(|_| self.mode_unmet()) {
+        if let Some(allowed) = self.effective_mode_limit().filter(|_| self.mode_unmet()) {
             if self.mode_blocked.is_none() || !self.handoffs.is_empty() {
                 self.block_mode(allowed);
             }
@@ -203,6 +245,8 @@ impl Acp {
             && let Some(allowed) = self.allowed
             && let Some(now) = self.modes.now_within(ceiling, allow_full)
             && allowed != now
+            && (self.strict_mode_ceiling)
+                .is_none_or(|s| super::modes::mode_rank(now) <= super::modes::mode_rank(s))
         {
             self.allowed = Some(now);
             self.switch_allowed = false;

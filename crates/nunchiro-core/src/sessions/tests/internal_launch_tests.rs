@@ -555,19 +555,10 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "sessions/handoff.rs",
-        r#"let mut launch = self.launch(start).owner_start();"#,
-        HANDOFF,
-    ),
-    (
-        "sessions/handoff.rs",
         r#"let start = StartSession {"#,
         HANDOFF,
     ),
-    (
-        "sessions/handoff.rs",
-        r#"let mut launch = self.launch(start).owner_start();"#,
-        HANDOFF,
-    ),
+    ("sessions/handoff.rs", r#".launch(start)"#, HANDOFF),
     (
         "sessions/seats.rs",
         r#"self.launch_as(None, start.clone(), false)"#,

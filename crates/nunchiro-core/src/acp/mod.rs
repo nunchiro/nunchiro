@@ -4,6 +4,8 @@ pub(crate) mod add;
 mod antigravity;
 pub(crate) mod antigravity_runtime;
 mod client;
+#[cfg(test)]
+pub(crate) use client::terminal_seal::INJECT_ON_ALL_PIDS;
 pub mod config;
 mod home_hands;
 pub(crate) mod isolation;
@@ -583,6 +585,8 @@ pub(crate) struct Acp {
     /// The loosest permission mode the owner allows here (`mode_unmet`): their permission for this agent at
     /// its start, then each mode they pick. `None`: the agent's own.
     allowed: Option<crate::api::CanonicalMode>,
+    /// Strict live-mode ceiling carried by clamped hand-offs (`ceiling < FullAccess`): never skipped.
+    strict_mode_ceiling: Option<crate::api::CanonicalMode>,
     /// The owner allowed the agent's ask to change its mode; the mode it reports next is theirs (`judge`).
     switch_allowed: bool,
     /// What a prompt goes in on (`release`): the pick of each hand-off whose row waits here.
@@ -715,6 +719,7 @@ impl Acp {
             want: None,
             owner_switch: false,
             allowed: None,
+            strict_mode_ceiling: None,
             switch_allowed: false,
             handoffs: vec![],
             stopped: vec![],
@@ -838,6 +843,7 @@ impl Acp {
         ceiling: crate::api::PermissionChoice,
         allow_full: bool,
     ) -> Result<Result<bool, String>, String> {
+        let auto_allow = auto_allow && self.strict_allows_auto();
         self.last_ceiling = (ceiling, allow_full);
         self.expire_setting(meta);
         self.expire_mode_timeout();
@@ -1200,7 +1206,7 @@ impl Acp {
                     "is_error":u["status"] == "failed"}));
             }
             // A cut update holds cut values: the last whole list stands.
-            "config_option_update" if u["truncated"] != true => {
+            "config_option_update" if !is_truncated(u) => {
                 self.config(meta, &u["configOptions"], ceiling, allow_full);
                 self.config_reported();
             }

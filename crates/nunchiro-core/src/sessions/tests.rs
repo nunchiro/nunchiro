@@ -11573,6 +11573,7 @@ mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, ca
 mod effect_unknown_tests; // an outward action whose result is unknown waits for the owner's word
 mod gap_tests; // the gap rule
 mod grants_launch_tests; // launch grants resolver, ACP isolation, opt-in Home clamp, skill index
+mod handoff_one_writer_tests; // stop-first one-writer invariant on live Work Item hand-off
 mod handoff_pick_tests; // OD28-01i: a hand-off's model and effort, checked and applied at the target's start
 use handoff_pick_tests::handoff_send;
 mod hands_fill_tests; // a saved sign-in goes into a field: the owner's click and the lock first, and no secret in the core

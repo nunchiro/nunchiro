@@ -632,20 +632,49 @@ fn group_settles(mut no_live_members: impl FnMut() -> bool, wait: std::time::Dur
 fn group_has_no_live_members(pgid: i32) -> bool {
     group_live(pgid) == Some(false)
 }
-/// Whether process group `pgid` has a live (not zombie) member now; `None` when `/bin/ps` cannot say (no proof).
-pub(crate) fn group_live(pgid: i32) -> Option<bool> {
+/// Maximum `/bin/ps` stdout accepted for a process-group liveness snapshot; any output reaching
+/// this cap may have been truncated and is treated as unknown (`None`, fail-closed).
+const PS_LIVE_GROUPS_CAP: usize = 4 << 20;
+
+#[cfg(test)]
+pub(crate) use local_tests::PS_CAP_OVERRIDE;
+
+/// Snapshot of all process group IDs with at least one live (non-zombie) member; `None` when `/bin/ps` cannot say.
+pub(crate) fn live_groups() -> Option<std::collections::BTreeSet<i32>> {
     // Darwin returns EPERM for a group containing only its unreaped zombie leader.
+    #[cfg(test)]
+    let cap = PS_CAP_OVERRIDE.get().unwrap_or(PS_LIVE_GROUPS_CAP);
+    #[cfg(not(test))]
+    let cap = PS_LIVE_GROUPS_CAP;
     let mut ps = crate::process::command("/bin/ps");
     ps.args(["-A", "-o", "pgid=,stat="]);
-    let output = crate::process::output(ps, std::time::Duration::from_secs(1)).ok()?;
-    if !output.status.success() {
+    live_groups_from(ps, cap)
+}
+fn live_groups_from(
+    ps: std::process::Command,
+    cap: usize,
+) -> Option<std::collections::BTreeSet<i32>> {
+    let output = crate::process::output_capped(ps, std::time::Duration::from_secs(1), cap).ok()?;
+    if !output.status.success() || output.stdout.is_empty() || output.stdout.len() >= cap {
         return None;
     }
-    Some(String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-        let mut words = line.split_whitespace();
-        words.next().and_then(|word| word.parse::<i32>().ok()) == Some(pgid)
-            && words.next().is_none_or(|state| !state.starts_with('Z'))
-    }))
+    Some(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let pgid = words.next()?.parse::<i32>().ok()?;
+                words
+                    .next()
+                    .is_none_or(|state| !state.starts_with('Z'))
+                    .then_some(pgid)
+            })
+            .collect(),
+    )
+}
+/// Whether process group `pgid` has a live (not zombie) member now; `None` when `/bin/ps` cannot say (no proof).
+pub(crate) fn group_live(pgid: i32) -> Option<bool> {
+    live_groups().map(|live| live.contains(&pgid))
 }
 
 impl Drop for Local {
@@ -1005,3 +1034,7 @@ mod tests {
         assert_eq!(pty.alive(), Ok(false));
     }
 }
+
+#[cfg(test)]
+#[path = "local_tests.rs"]
+mod local_tests;

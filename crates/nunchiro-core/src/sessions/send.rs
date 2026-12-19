@@ -240,6 +240,9 @@ impl Sessions {
     /// Ticket 286 item 1 (card C-20261106-03): the composer writes to the agent only; once the agent ended its text and
     /// Enter would run in the shell it left. Refused before any write; the terminal's own keys (`composer: false`) pass.
     pub(super) fn composer_live(&mut self, id: &str) -> Result<(), String> {
+        if self.close_hold.handoff_stopping.contains(id) {
+            return Err("agent is not running".into());
+        }
         if self.entry(id)?.agent_ended {
             return Err(crate::delivery::AGENT_ENDED.into());
         }
@@ -373,6 +376,9 @@ impl Sessions {
     /// never typed there and never lost: it waits in that session's queue, and `deliver` writes it once the mark is
     /// gone (the user's next Enter there, or the box cleared after a Stop).
     pub(crate) fn send_line(&mut self, sender: &str, id: &str, text: String) -> Response {
+        if self.close_hold.handoff_stopping.contains(id) {
+            return Err("agent is not running".into());
+        }
         if !self.box_edited(id) {
             return self.send_inner(sender, id, text, vec![], true, false);
         }
@@ -407,7 +413,7 @@ impl Sessions {
         self.observe()?;
         let meta = self.entry(id)?.meta.clone();
         // Ticket 286: never into the shell an ended agent left; only the user's own terminal keys go there.
-        if !self.entry(id)?.agent_live() {
+        if !self.entry(id)?.agent_live() || self.close_hold.handoff_stopping.contains(id) {
             return Err("agent is not running".into());
         }
         crate::delivery::check_text(meta.kind, &text)?;
@@ -567,7 +573,7 @@ impl Sessions {
         self.observe()?;
         let meta = self.entry(id)?.meta.clone();
         // Ticket 286: never into the shell an ended agent left; only the user's own terminal keys go there.
-        if !self.entry(id)?.agent_live() {
+        if !self.entry(id)?.agent_live() || self.close_hold.handoff_stopping.contains(id) {
             return Err("agent is not running".into());
         }
         // A shell has no turn to interrupt; an ACP agent queues the steer row and sends `session/cancel`.
@@ -1537,6 +1543,9 @@ pub(super) fn begin_send_at(
     status: &str,
     explicit_at: Option<usize>,
 ) -> Result<crate::delivery::Send, String> {
+    if sessions.close_hold.handoff_stopping.contains(id) {
+        return Err("agent is not running".into());
+    }
     sessions.touch_input(id); // ticket 992: a prompt or keys on their way into the box
     let attention = sessions.queue.attention(id);
     let send = crate::delivery::Send {

@@ -38,7 +38,7 @@ fn parses_session_modes_and_updates_and_config_fallback() {
     assert_eq!(t.live_target(CanonicalMode::Auto), None);
     assert_eq!(t.live_target(CanonicalMode::FullAccess), None);
 
-    // `session/update` current_mode_update updates current mode; truncated update is ignored.
+    // `session/update` current_mode_update updates current mode; truncated update invalidates it.
     assert!(t.apply_update(
         &json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"}),
         PermissionChoice::FullAccess,
@@ -50,9 +50,15 @@ fn parses_session_modes_and_updates_and_config_fallback() {
         PermissionChoice::FullAccess,
         true,
     ));
-    assert_eq!(t.current(), Some("plan"));
+    assert_eq!(t.current(), None);
 
-    // Carbon SHOULD-3: `apply_config` must NOT overwrite `current` or advertised list when `from_session_modes` is true.
+    // Re-report a valid mode, then check `apply_config` does NOT overwrite `current` or advertised list when `from_session_modes` is true.
+    assert!(t.apply_update(
+        &json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"}),
+        PermissionChoice::FullAccess,
+        true,
+    ));
+    assert_eq!(t.current(), Some("plan"));
     let cfg_override = json!([{
         "id": "mode", "category": "mode", "type": "select", "currentValue": "auto",
         "options": [{"value": "auto"}]
@@ -221,4 +227,174 @@ fn spoofed_updates_reply_ceiling_recheck_error_sanitization_and_timeout() {
         state.walk.unwrap().error.as_deref(),
         Some("mode switch timed out")
     );
+}
+
+#[test]
+fn malformed_or_truncated_current_mode_update_invalidates_reported_mode() {
+    for (label, bad_update) in [
+        (
+            "truncated",
+            json!({"sessionUpdate": "current_mode_update", "currentModeId": "auto", "truncated": true}),
+        ),
+        (
+            "missing_mode",
+            json!({"sessionUpdate": "current_mode_update"}),
+        ),
+        (
+            "empty_mode",
+            json!({"sessionUpdate": "current_mode_update", "currentModeId": ""}),
+        ),
+        (
+            "non_string_mode",
+            json!({"sessionUpdate": "current_mode_update", "currentModeId": 42}),
+        ),
+        (
+            "available_modes_without_current",
+            json!({"sessionUpdate": "current_mode_update", "availableModes": [{"id": "request-review"}]}),
+        ),
+    ] {
+        let mut t = ModeTracker::new(true);
+        let ready = json!({
+            "currentModeId": "request-review",
+            "availableModes": [{"id": "request-review"}, {"id": "auto"}]
+        });
+        t.apply_ready(&ready, &json!([]), PermissionChoice::Ask, false);
+        assert_eq!(
+            t.now(),
+            Some(CanonicalMode::Manual),
+            "{label}: initial mode"
+        );
+
+        let _ = t.apply_update(&bad_update, PermissionChoice::Ask, false);
+        assert_eq!(
+            t.now(),
+            None,
+            "{label}: malformed/truncated current_mode_update must invalidate reported mode"
+        );
+        assert_eq!(
+            t.current(),
+            None,
+            "{label}: malformed/truncated current_mode_update must clear current mode"
+        );
+        assert_eq!(
+            t.now_within(PermissionChoice::Ask, false),
+            None,
+            "{label}: now_within must be None until a valid mode is reported again"
+        );
+
+        // Recovery once a valid mode within ceiling is reported again.
+        assert!(t.apply_update(
+            &json!({"sessionUpdate": "current_mode_update", "currentModeId": "request-review"}),
+            PermissionChoice::Ask,
+            false,
+        ));
+        assert_eq!(
+            t.now(),
+            Some(CanonicalMode::Manual),
+            "{label}: valid mode report must restore verified mode"
+        );
+        assert_eq!(
+            t.current(),
+            Some("request-review"),
+            "{label}: valid mode report must restore current mode"
+        );
+    }
+}
+
+#[test]
+fn missing_or_null_config_mode_current_value_invalidates_reported_mode() {
+    for (label, bad_config) in [
+        (
+            "category_mode_absent_current_value",
+            json!([{
+                "id": "mode",
+                "category": "mode",
+                "type": "select",
+                "options": [{"value": "request-review"}, {"value": "auto"}]
+            }]),
+        ),
+        (
+            "category_mode_null_current_value",
+            json!([{
+                "id": "mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": null,
+                "options": [{"value": "request-review"}, {"value": "auto"}]
+            }]),
+        ),
+        (
+            "id_mode_absent_current_value",
+            json!([{
+                "id": "mode",
+                "type": "select",
+                "options": [{"value": "request-review"}, {"value": "auto"}]
+            }]),
+        ),
+        (
+            "id_mode_null_current_value",
+            json!([{
+                "id": "mode",
+                "type": "select",
+                "currentValue": null,
+                "options": [{"value": "request-review"}, {"value": "auto"}]
+            }]),
+        ),
+        (
+            "category_mode_non_string_current_value",
+            json!([{
+                "id": "mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": 42,
+                "options": [{"value": "request-review"}, {"value": "auto"}]
+            }]),
+        ),
+    ] {
+        let mut t = ModeTracker::new(true);
+        let ready = json!({
+            "currentModeId": "request-review",
+            "availableModes": [{"id": "request-review"}, {"id": "auto"}]
+        });
+        t.apply_ready(&ready, &json!([]), PermissionChoice::Ask, false);
+        assert_eq!(
+            t.now(),
+            Some(CanonicalMode::Manual),
+            "{label}: initial mode"
+        );
+
+        assert!(!t.apply_config(&bad_config, PermissionChoice::Ask, false));
+        assert_eq!(
+            t.now(),
+            None,
+            "{label}: missing/null/non-string config currentValue must invalidate reported mode"
+        );
+        assert_eq!(
+            t.current(),
+            None,
+            "{label}: missing/null/non-string config currentValue must clear current mode"
+        );
+        assert_eq!(
+            t.now_within(PermissionChoice::Ask, false),
+            None,
+            "{label}: now_within must be None until a valid mode is reported again"
+        );
+
+        assert!(t.apply_config(
+            &json!([{
+                "id": "mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": "request-review",
+                "options": [{"value": "request-review"}, {"value": "auto"}]
+            }]),
+            PermissionChoice::Ask,
+            false,
+        ));
+        assert_eq!(
+            t.now(),
+            Some(CanonicalMode::Manual),
+            "{label}: valid mode report must restore verified mode"
+        );
+    }
 }

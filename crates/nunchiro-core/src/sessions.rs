@@ -7,7 +7,9 @@ use crate::{
     store, waiting,
 };
 mod claude_modes; // W35 picker
+mod exit_proof;
 mod handoff_acp; // 2026-11-20: moved out for the 1 MiB publish scan
+pub(crate) use exit_proof::flush_off_lock_stops;
 pub(crate) use handoff_acp::{handoff_send, problem_fix};
 pub(crate) mod locate; // ticket 1040
 mod prelock; // ticket 1002 lane 1
@@ -995,7 +997,11 @@ impl Sessions {
     fn close_and_drop(&mut self, id: &str, owner: bool) {
         if let Err(e) = self.close_unsaved(id, owner) {
             eprintln!("close {id}: {e}");
-        } else if self.token_origin(&self.entries[id].meta).is_none() {
+        } else if self
+            .entries
+            .get(id)
+            .is_some_and(|e| self.token_origin(&e.meta).is_none())
+        {
             // Ticket 621 round 3: a token row stays, Closed, so a later resume of its conversation keeps the token's limits.
             self.entries.remove(id);
             self.close_hold.closed_views.retain(|other| other != id);
@@ -1006,29 +1012,16 @@ impl Sessions {
     }
     fn close_now(&mut self, id: &str, owner: bool) -> Response {
         self.close_unsaved(id, owner)?;
-        self.save()?;
+        self.entries
+            .contains_key(id)
+            .then(|| self.save())
+            .transpose()?;
         Ok(Reply::Ack)
     }
     /// `close_now` without its final save, for `finish_close`, which removes the row before it saves.
     fn close_unsaved(&mut self, id: &str, owner: bool) -> Response {
-        let entry = self.entry(id)?;
-        if let Some(stale) = entry.stale.as_ref() {
-            if !stop_stale(stale, owner) {
-                return Err("session holder did not answer; the agent still runs".into());
-            }
-            entry.stale = None;
-        }
-        if let Some(pty) = entry.pty.as_mut()
-            && let Err(e) = pty.stop()
-        {
-            let (pid, started, record) = (pty.pid(), pty.agent_started(), pty.holder().clone());
-            if !(owner && pty.agent_running() && end_group(pid, started, &record)) {
-                return Err(e);
-            }
-        }
-        // V2-4a
-        if let Some(mut acp) = entry.acp.take() {
-            acp.stop();
+        if exit_proof::stop_acp_and_verify_exit_proof(self, id, owner)? {
+            return Ok(Reply::Ack);
         }
         close::close_session_queues(self, id);
         let home = self.home.clone();

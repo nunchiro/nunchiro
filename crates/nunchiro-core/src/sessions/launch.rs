@@ -185,6 +185,12 @@ pub struct Launch {
     pub(super) isolated_codex_home: Option<PathBuf>,
     /// Optional session-start preset MCP server names (intersected with verified sealed servers).
     pub(crate) session_preset_mcp: Vec<String>,
+    /// Source row's recorded skills ceiling carried only on hand-off so teammate hand-off never
+    /// widens skills while plain resume/restart of a lead-opened teammate keeps its own skills.
+    pub(super) handoff_skills_cap: Option<Vec<String>>,
+    /// Strict ACP live-mode ceiling enforced for clamped hand-off launches (`ceiling < FullAccess`),
+    /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
+    pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
 }
 pub(super) fn managed_start_folder(
     home: &Path,
@@ -277,9 +283,7 @@ impl Launch {
         self
     }
     pub(crate) fn for_teammate(mut self, teammate: impl Into<String>) -> Self {
-        let id = teammate.into();
-        self.teammate = Some(id.clone());
-        self.grants_bot = Some(id);
+        self.teammate = Some(teammate.into());
         self
     }
     pub(super) fn effective_grants_bot(&self) -> Option<String> {
@@ -636,8 +640,16 @@ impl Launch {
     pub(super) fn resolve_launch_grants(
         &mut self,
     ) -> Result<(crate::api::EffectiveGrants, Vec<String>), String> {
-        let legacy_off = self
-            .settings
+        let (effective, acp_proved_args) = self.resolve_launch_grants_with(&self.settings, true)?;
+        self.effective_grants = Some(effective.clone());
+        Ok((effective, acp_proved_args))
+    }
+    pub(super) fn resolve_launch_grants_with(
+        &self,
+        settings: &Settings,
+        allow_probe: bool,
+    ) -> Result<(crate::api::EffectiveGrants, Vec<String>), String> {
+        let legacy_off = settings
             .features
             .get(crate::home_lock::CONNECTORS_OFF_KEY)
             .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
@@ -671,7 +683,8 @@ impl Launch {
             let name = self.start.args.first().map(String::as_str).unwrap_or("");
             let variant = crate::acp::isolation::identify_variant(&self.home, name);
             let mut proved = crate::acp::isolation::proved_isolation_args(&self.home, &variant.key);
-            if proved.is_none()
+            if allow_probe
+                && proved.is_none()
                 && self.home_lock
                 && !name.is_empty()
                 && let Ok(rec) = crate::acp::isolation::probe_and_record(&self.home, name)
@@ -687,9 +700,16 @@ impl Launch {
         if self.teammate.is_some()
             && let Some(pg) = parent_grants.as_mut()
         {
-            // A teammate seat's skills always come from its own `team/<bot>/skills`, never
-            // intersected with its opening lead's skills.
-            pg.skills = skills.clone();
+            // A teammate seat takes skills from its own `team/<bot>/skills` (never intersected
+            // with a lead parent's skills); hand-off caps them to the source row's recorded skills.
+            pg.skills = match &self.handoff_skills_cap {
+                Some(cap) => skills
+                    .iter()
+                    .filter(|s| cap.contains(*s))
+                    .cloned()
+                    .collect(),
+                None => skills.clone(),
+            };
         }
         let input = nunchiro_safety::grants::LaunchGrantsInput {
             kind: self.start.kind,
@@ -711,7 +731,6 @@ impl Launch {
         };
         let resolved =
             nunchiro_safety::grants::resolve_launch_grants(&input).map_err(|e| e.to_string())?;
-        self.effective_grants = Some(resolved.effective.clone());
         Ok((resolved.effective, acp_proved_args))
     }
     fn prepare_home_lock(

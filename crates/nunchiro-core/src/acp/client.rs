@@ -1,6 +1,7 @@
 //! The ACP v1 client side of one agent: a stdio child of the core (its own session, ended with the core), one reader
 //! and one writer thread. The reader answers client capabilities itself (files confined to the session root, terminals
 //! in core PTYs) and sends user/registry messages to `events`; nothing here takes the registry lock or blocks the registry.
+pub(super) mod terminal_seal;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -244,13 +245,9 @@ impl Client {
     pub fn env_path(&self) -> Option<&std::ffi::OsStr> {
         path_of(&self.terminals.env)
     }
-    /// Pids of the core PTYs the agent's terminals run in (each its own session leader).
+    /// Pids of the core PTYs the agent's terminals run in (each its own session leader), including sealed/in-flight ones.
     pub fn terminal_pids(&self) -> Vec<u32> {
-        self.terminals
-            .list
-            .lock()
-            .map(|l| l.values().filter_map(|t| t.pid).collect())
-            .unwrap_or_default()
+        terminal_seal::all_pids(Arc::as_ptr(&self.terminals) as usize, &self.terminals.list)
     }
     /// The agent itself exited (its stdout may stay open in a child it left behind).
     pub fn exited(&mut self) -> bool {
@@ -368,17 +365,17 @@ impl Client {
         self.terminals.release_all();
         let pid = self.child.id() as i32;
         let group = || unsafe { libc::kill(-pid, 0) } == 0;
-        // Pid reuse: a group id stays taken while any member lives; once all are gone the signal finds no group
-        // (ESRCH) unless the pid was reused by a new group leader in between (a narrow window, accepted).
-        unsafe { libc::kill(-pid, libc::SIGTERM) };
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
-        while (matches!(self.child.try_wait(), Ok(None)) || group())
-            && std::time::Instant::now() < until
-        {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        for (sig, wait_group) in [(libc::SIGTERM, true), (libc::SIGKILL, false)] {
+            unsafe { libc::kill(-pid, sig) };
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            while (matches!(self.child.try_wait(), Ok(None)) || (wait_group && group()))
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
-        let _ = self.child.wait();
+        let _ = self.child.try_wait();
+        self.terminals.release_all();
     }
 }
 impl Drop for Client {
@@ -1074,6 +1071,11 @@ impl Terminal {
         let _ = self.killer.lock().map(|mut k| k.kill());
     }
 }
+impl Drop for Terminals {
+    fn drop(&mut self) {
+        terminal_seal::drop_key(self as *const Self as usize);
+    }
+}
 impl Terminals {
     fn get(&self, params: &Value) -> Result<Arc<Terminal>, String> {
         let id = params["terminalId"].as_str().ok_or("missing terminalId")?;
@@ -1173,9 +1175,8 @@ impl Terminals {
         }
         let command = params["command"].as_str().ok_or("missing command")?;
         let cwd = self.resolve_cwd(params["cwd"].as_str())?;
-        if self.list.lock().map_err(|_| "terminals unavailable")?.len() >= TERMINALS_MAX {
-            return Err("too many terminals".into());
-        }
+        let mut guard =
+            terminal_seal::admit(self as *const Self as usize, &self.list, TERMINALS_MAX)?;
         let mut cmd = self.build_command(command);
         cmd.env_clear();
         for (k, v) in &self.env {
@@ -1207,26 +1208,29 @@ impl Terminals {
             .map_err(|e| e.to_string())?;
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave);
-        let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let (pid, mut killer) = (child.process_id(), child.clone_killer());
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| terminal_seal::abort_child(&guard, pid, killer.as_mut(), e))?;
         let limit = params["outputByteLimit"]
             .as_u64()
             .map_or(TERMINAL_OUTPUT_MAX, |l| {
                 (l as usize).min(TERMINAL_OUTPUT_MAX)
             });
         let terminal = Arc::new(Terminal {
-            pid: child.process_id(),
-            killer: Mutex::new(child.clone_killer()),
+            pid,
+            killer: Mutex::new(killer),
             output: Mutex::new((vec![], false)),
             limit,
             exit: Mutex::new((None, vec![])),
             _master: Mutex::new(pair.master),
         });
-        self.spawn_watchers(&terminal, reader, child)?;
-        let id = crate::store::new_id()?;
-        self.list
-            .lock()
-            .map_err(|_| "terminals unavailable")?
-            .insert(id.clone(), terminal);
+        let id = self
+            .spawn_watchers(&terminal, reader, child)
+            .and_then(|()| crate::store::new_id())
+            .map_err(|e| terminal_seal::abort_terminal(&guard, &terminal, e))?;
+        terminal_seal::register(&mut guard, &self.list, id.clone(), terminal)?;
         Ok(json!({ "terminalId": id }))
     }
     fn output(&self, params: &Value) -> Result<Value, String> {
@@ -1262,20 +1266,12 @@ impl Terminals {
         t.kill();
         if release {
             let id = params["terminalId"].as_str().unwrap_or_default();
-            self.list
-                .lock()
-                .map_err(|_| "terminals unavailable")?
-                .remove(id);
+            terminal_seal::release_one(self as *const Self as usize, &self.list, id, t.pid)?;
         }
         Ok(Value::Null)
     }
     fn release_all(&self) {
-        if let Ok(mut list) = self.list.lock() {
-            for t in list.values() {
-                t.kill();
-            }
-            list.clear();
-        }
+        terminal_seal::release_all(self as *const Self as usize, &self.list);
     }
 }
 

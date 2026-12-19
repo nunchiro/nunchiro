@@ -104,6 +104,7 @@ impl Sessions {
     /// account `to` last ran with. Changes nothing; `handoff_finish` records the conversation once the target exists.
     /// A `pick` (checked by `check_pick`) replaces the model and effort of a new or resumed target; a running
     /// one keeps its own, so a different pick is refused.
+    #[cfg(test)]
     pub(crate) fn handoff_target(
         &mut self,
         from: &str,
@@ -111,106 +112,8 @@ impl Sessions {
         acp_agent: Option<&str>,
         pick: Pick,
     ) -> Result<(String, Result<String, Box<Launch>>), String> {
-        let meta = self.entry(from)?.meta.clone();
-        // Ticket 1002 lane 1 (Fable review R4): the target would be an unlocked Codex or ACP agent fed the locked seat's
-        // transcript.
-        if meta.home_lock {
-            return Err("the chief of staff's seat is not handed off in v1".into());
-        }
-        // V2-4b: a hand-off to an ACP agent names its `agents.toml` entry (the start checks it is approved); no other
-        // target takes a name. Handing from one ACP agent to another is a switch.
-        match (to, acp_agent) {
-            (AgentKind::Acp, Some(name)) if !name.is_empty() => {}
-            (AgentKind::Acp, _) => return Err("hand off to an ACP agent by name".into()),
-            (_, Some(_)) => return Err("only a hand-off to an ACP agent names an agent".into()),
-            _ => {}
-        }
-        let same =
-            to == meta.kind && (to != AgentKind::Acp || acp_agent == meta.acp_agent.as_deref());
-        if same || to == AgentKind::Shell || meta.kind == AgentKind::Shell {
-            return Err("hand off to another agent: Claude, Codex or an ACP agent".into());
-        }
-        self.check_pick(to, acp_agent, pick)?;
-        // An ACP session takes its agent's name only: no account, and a model and effort only when picked.
-        let (args, acp) = match acp_agent {
-            Some(name) => (vec![name.to_string()], true),
-            None => (vec![], false),
-        };
-        let conversation = match meta.conversation.clone() {
-            Some(c) => c,
-            None => store::new_id()?,
-        };
-        let newest = |e: &&Entry| {
-            let a = self.queue.attention(&e.meta.id);
-            (a.last_activity, a.completion_seq)
-        };
-        let earlier = self
-            .entries
-            .values()
-            .filter(|e| {
-                e.meta.kind == to
-                    && e.meta.conversation.as_ref() == Some(&conversation)
-                    && (!acp || e.meta.acp_agent.as_deref() == acp_agent)
-            })
-            .max_by_key(newest);
-        if let Some(e) = earlier {
-            if e.meta.state == SessionState::Running && (e.pty.is_some() || e.acp.is_some()) {
-                running_pick(e, pick)?;
-                return Ok((conversation, Ok(e.meta.id.clone())));
-            }
-            // A Claude conversation exists on disk only after its first finished turn (`--resume` fails before).
-            if let Some(resume) = e.meta.agent_session_id.clone().filter(|_| {
-                to != AgentKind::Claude || self.queue.attention(&e.meta.id).completion_seq > 0
-            }) {
-                let (model, effort) = start_pick(pick, acp, Some(&e.meta));
-                let start = StartSession {
-                    kind: to,
-                    project: e.meta.project.clone(),
-                    worktree: false,
-                    label: e.meta.label.clone(),
-                    args: args.clone(),
-                    model,
-                    effort,
-                    resume: Some(resume),
-                    account: None, // a resume keeps the account it ran on
-                };
-                let mut launch = self.launch(start).owner_start();
-                launch.teammate = meta.teammate.clone();
-                super::start::carry_grants_from_meta(self, &mut launch, &meta);
-                launch.no_mcp |= meta.no_mcp;
-                launch.hands_requested = false;
-                launch.hands_carried |=
-                    meta.reach.is_some_and(|r| r.hands) && e.meta.reach.is_none_or(|r| r.hands);
-                return Ok((conversation, Err(Box::new(launch))));
-            }
-        }
-        let last = self
-            .entries
-            .values()
-            .filter(|e| e.meta.kind == to)
-            .max_by_key(newest)
-            .map(|e| e.meta.clone());
-        let (model, effort) = start_pick(pick, acp, last.as_ref());
-        let start = StartSession {
-            kind: to,
-            project: meta.project.clone(),
-            worktree: false,
-            label: meta.label.clone(),
-            args,
-            model,
-            effort,
-            resume: None,
-            account: last.and_then(|m| m.account).filter(|_| !acp),
-        };
-        let mut launch = self.launch(start).owner_start();
-        launch.teammate = meta.teammate.clone();
-        super::start::carry_grants_from_meta(self, &mut launch, &meta);
-        launch.no_mcp |= meta.no_mcp;
-        launch.hands_requested = false;
-        launch.hands_carried |= meta.reach.is_some_and(|r| r.hands);
-        // The same folder or worktree as the session handed off from.
-        launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
-        Ok((conversation, Err(Box::new(launch))))
+        let all = crate::ledger::Ledger::open(&self.home).list()?;
+        handoff_target_for_item(self, from, to, acp_agent, pick, false, &all)
     }
     /// A hand-off's pick is one `to` offers: Claude's and Codex's models and levels with the owner's own ids
     /// (`check_stored_model`, the model chip's list), an ACP agent's as it last reported them (the shared listing).
@@ -233,13 +136,15 @@ impl Sessions {
         }
         Ok(())
     }
-    /// A hand-off's text to an ACP agent waits as a row of its own, tied to its pick, before anything the
-    /// agent sent is read: a pick or permission mode that fails, however fast, then stops this row (`Acp::judge`).
+    /// A hand-off's text to an ACP agent waits as a row of its own, tied to its pick and any strict
+    /// permission ceiling, before anything the agent sent is read: a pick or permission mode that fails,
+    /// however fast, then stops this row (`Acp::judge`).
     fn queue_handoff(
         &mut self,
         id: &str,
         text: String,
         (model, effort): Pick,
+        strict_ceiling: Option<crate::api::CanonicalMode>,
     ) -> Result<crate::delivery::Send, String> {
         if !self.entry(id)?.agent_live() {
             return Err("agent is not running".into());
@@ -250,12 +155,13 @@ impl Sessions {
         let send = self.begin_send("user", id, text, vec![], true, "queued")?;
         if let Some(acp) = self.entry(id)?.acp.as_mut() {
             let part = |p: Option<&str>| p.map(String::from);
-            acp.hold_handoff(send.id.clone(), part(model), part(effort));
+            acp.hold_handoff(send.id.clone(), part(model), part(effort), strict_ceiling);
         }
         Ok(send)
     }
     /// v2-3b: both sessions join the conversation, then `text` goes to `target` as one user message through the
-    /// delivery path (queued until the agent is at its prompt). An ACP target takes it only on `pick` (`queue_handoff`).
+    /// delivery path (queued until the agent is at its prompt). An ACP target takes it only on `pick` and
+    /// `strict_ceiling` (`queue_handoff`).
     pub(super) fn handoff_finish(
         &mut self,
         from: &str,
@@ -263,6 +169,7 @@ impl Sessions {
         conversation: &str,
         text: String,
         pick: Pick,
+        strict_ceiling: Option<crate::api::CanonicalMode>,
     ) -> Response {
         for id in [from, target] {
             if let Some(entry) = self.entries.get_mut(id) {
@@ -271,7 +178,7 @@ impl Sessions {
         }
         self.save()?;
         let send = if self.entry(target)?.acp.is_some() {
-            self.queue_handoff(target, text, pick)?
+            self.queue_handoff(target, text, pick, strict_ceiling)?
         } else if let Reply::Delivery { send } = self.send("user", target, text, vec![], true)? {
             if pick != (None, None)
                 && let Some(entry) = self.entries.get_mut(target)
@@ -295,4 +202,1121 @@ impl Sessions {
             send,
         })
     }
+}
+
+pub(super) fn handoff_target_for_item(
+    sessions: &mut Sessions,
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: Pick,
+    same_cwd_only: bool,
+    all: &[crate::ledger::Task],
+) -> Result<(String, Result<String, Box<Launch>>), String> {
+    let meta = sessions.entry(from)?.meta.clone();
+    // A Home-locked seat is not handed off to an unlocked target that would receive its transcript.
+    if meta.home_lock {
+        return Err("the chief of staff's seat is not handed off in v1".into());
+    }
+    // V2-4b: a hand-off to an ACP agent names its `agents.toml` entry (the start checks it is approved); no other
+    // target takes a name. Handing from one ACP agent to another is a switch.
+    match (to, acp_agent) {
+        (AgentKind::Acp, Some(name)) if !name.is_empty() => {}
+        (AgentKind::Acp, _) => return Err("hand off to an ACP agent by name".into()),
+        (_, Some(_)) => return Err("only a hand-off to an ACP agent names an agent".into()),
+        _ => {}
+    }
+    let same = to == meta.kind && (to != AgentKind::Acp || acp_agent == meta.acp_agent.as_deref());
+    if same || to == AgentKind::Shell || meta.kind == AgentKind::Shell {
+        return Err("hand off to another agent: Claude, Codex or an ACP agent".into());
+    }
+    if same_cwd_only && !meta.cwd.is_dir() {
+        return Err("not a folder".into());
+    }
+    sessions.check_pick(to, acp_agent, pick)?;
+    // An ACP session takes its agent's name only: no account, and a model and effort only when picked.
+    let (args, acp) = match acp_agent {
+        Some(name) => (vec![name.to_string()], true),
+        None => (vec![], false),
+    };
+    let conversation = match meta.conversation.clone() {
+        Some(c) => c,
+        None => store::new_id()?,
+    };
+    let newest = |e: &&Entry| {
+        let a = sessions.queue.attention(&e.meta.id);
+        (a.last_activity, a.completion_seq)
+    };
+    let earlier = sessions
+        .entries
+        .values()
+        .filter(|e| {
+            e.meta.kind == to
+                && e.meta.conversation.as_ref() == Some(&conversation)
+                && (!acp || e.meta.acp_agent.as_deref() == acp_agent)
+                && (!same_cwd_only || e.meta.cwd == meta.cwd)
+        })
+        .max_by_key(newest);
+    if let Some(e) = earlier {
+        if e.meta.state == SessionState::Running && (e.pty.is_some() || e.acp.is_some()) {
+            running_pick(e, pick)?;
+            return Ok((conversation, Ok(e.meta.id.clone())));
+        }
+        // A Claude conversation exists on disk only after its first finished turn (`--resume` fails before).
+        if let Some(resume) = e.meta.agent_session_id.clone().filter(|_| {
+            to != AgentKind::Claude || sessions.queue.attention(&e.meta.id).completion_seq > 0
+        }) {
+            let (model, effort) = start_pick(pick, acp, Some(&e.meta));
+            let start = StartSession {
+                kind: to,
+                project: e.meta.project.clone(),
+                worktree: false,
+                label: e.meta.label.clone(),
+                args,
+                model,
+                effort,
+                resume: Some(resume),
+                account: None, // a resume keeps the account it ran on
+            };
+            let launch = handoff_launch_from_meta(
+                sessions,
+                start,
+                &meta,
+                e.meta.reach.is_none_or(|r| r.hands),
+                all,
+            )?;
+            return Ok((conversation, Err(Box::new(launch))));
+        }
+    }
+    let last = sessions
+        .entries
+        .values()
+        .filter(|e| e.meta.kind == to)
+        .max_by_key(newest)
+        .map(|e| e.meta.clone());
+    let (model, effort) = start_pick(pick, acp, last.as_ref());
+    let start = StartSession {
+        kind: to,
+        project: meta.project.clone(),
+        worktree: false,
+        label: meta.label.clone(),
+        args,
+        model,
+        effort,
+        resume: None,
+        account: last.and_then(|m| m.account).filter(|_| !acp),
+    };
+    let mut launch = handoff_launch_from_meta(sessions, start, &meta, true, all)?;
+    // The same folder or worktree as the session handed off from.
+    launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
+    Ok((conversation, Err(Box::new(launch))))
+}
+
+pub(super) fn source_is_read_only(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    id: &str,
+) -> bool {
+    sessions.launched_read_only(id)
+        || sessions
+            .entries
+            .get(id)
+            .is_some_and(|e| e.readonly_sandbox.is_some())
+        || all
+            .iter()
+            .any(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == id && !s.writes))
+}
+
+pub(super) fn level_rank(level: crate::team::Level) -> u8 {
+    match level {
+        crate::team::Level::Light => 0,
+        crate::team::Level::Standard => 1,
+        crate::team::Level::Deep => 2,
+    }
+}
+
+pub(super) fn clamped_level(
+    source: Option<crate::team::Level>,
+    target: Option<crate::team::Level>,
+) -> Option<crate::team::Level> {
+    match (source, target) {
+        (Some(s), Some(t)) => Some(if level_rank(s) <= level_rank(t) { s } else { t }),
+        (Some(s), None) => Some(s),
+        (None, t) => t,
+    }
+}
+
+fn clamp_permission_choice(slot: PermissionChoice, next: PermissionChoice) -> PermissionChoice {
+    crate::caps::meet(slot, next)
+}
+
+fn machine_access_to_choice(access: crate::machines::MachineAccess) -> PermissionChoice {
+    match access {
+        crate::machines::MachineAccess::ApprovalRequired => PermissionChoice::Ask,
+        crate::machines::MachineAccess::AutoAcceptEdits => PermissionChoice::AcceptEdits,
+        crate::machines::MachineAccess::Auto => PermissionChoice::Auto,
+        crate::machines::MachineAccess::FullAccess => PermissionChoice::FullAccess,
+    }
+}
+
+fn entry_stated_permission_choice(entry: &Entry) -> Option<PermissionChoice> {
+    if let Some(mode) = entry
+        .meta
+        .ran_mode
+        .as_deref()
+        .or(entry.meta.permission_mode.as_deref())
+    {
+        return Some(crate::caps::ran_choice(Some(mode)));
+    }
+    let perms = &entry.permission;
+    if perms.is_empty() {
+        return None;
+    }
+    if perms.iter().any(|a| {
+        a == crate::agent_permission::START_IN_SKIP || a == crate::agent_permission::CODEX_BYPASS
+    }) {
+        return Some(PermissionChoice::FullAccess);
+    }
+    if perms.windows(2).any(|w| {
+        matches!(
+            w[0].as_str(),
+            "--permission-mode" | "-s" | "--sandbox" | "-a" | "--ask-for-approval"
+        ) && matches!(
+            w[1].as_str(),
+            "default" | "plan" | "read-only" | "on-request"
+        )
+    }) {
+        return Some(PermissionChoice::Ask);
+    }
+    if perms
+        .windows(2)
+        .any(|w| w[0] == "--permission-mode" && w[1] == "acceptEdits")
+    {
+        return Some(PermissionChoice::AcceptEdits);
+    }
+    if perms
+        .windows(2)
+        .any(|w| w[0] == "--permission-mode" && w[1] == "auto")
+        || perms.iter().any(|a| a == "--full-auto")
+    {
+        return Some(PermissionChoice::Auto);
+    }
+    None
+}
+
+/// Computes the strictest permission ceiling applicable to `id` so hand-off never widens
+/// a source session's permission or sandbox mode via owner startup defaults.
+pub(super) fn source_permission_ceiling(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    id: &str,
+) -> Result<PermissionChoice, String> {
+    let entry = sessions.entries.get(id).ok_or("session not found")?;
+    let mut cap = PermissionChoice::FullAccess;
+    if let Some(access) = entry.meta.machine_access {
+        cap = clamp_permission_choice(cap, machine_access_to_choice(access));
+    }
+    if source_is_read_only(sessions, all, id) {
+        cap = clamp_permission_choice(cap, PermissionChoice::Ask);
+    }
+    if entry.bypass_disabled {
+        cap = clamp_permission_choice(cap, PermissionChoice::Auto);
+    }
+    if let Some(choice) = entry_stated_permission_choice(entry) {
+        cap = clamp_permission_choice(cap, choice);
+    }
+    if let Some(strict) = entry
+        .acp
+        .as_ref()
+        .and_then(crate::acp::Acp::strict_mode_ceiling)
+    {
+        cap = clamp_permission_choice(cap, crate::caps::canonical::to_choice(strict));
+    }
+    let open_seat = all.iter().find_map(|t| {
+        t.closed
+            .is_none()
+            .then(|| t.seats.iter().find(|s| s.session == id).map(|s| (t, s)))
+            .flatten()
+    });
+    if open_seat.is_some()
+        || entry.meta.parent.is_some()
+        || entry.meta.no_mcp
+        || entry.meta.schedule.is_some()
+    {
+        let place_path = open_seat
+            .map(|(t, _)| t.place.as_path())
+            .unwrap_or(entry.meta.project.as_path());
+        let place = crate::ledger::Ledger::open(&sessions.home).try_place(place_path)?;
+        let parent_choice = entry.meta.parent.as_deref().map(|p| {
+            crate::caps::ran_choice(
+                sessions
+                    .entries
+                    .get(p)
+                    .and_then(|e| e.meta.ran_mode.as_deref()),
+            )
+        });
+        let seat_cap = crate::caps::session_ceiling(&place.seats, false, parent_choice);
+        cap = clamp_permission_choice(cap, seat_cap);
+        if let Some((_, seat)) = open_seat {
+            if !seat.writes {
+                cap = clamp_permission_choice(cap, PermissionChoice::Ask);
+            } else {
+                cap = clamp_permission_choice(cap, crate::caps::of_seat(seat, &place).permission);
+            }
+        }
+    }
+    Ok(cap)
+}
+
+fn apply_handoff_clamped_permission(
+    sessions: &Sessions,
+    launch: &mut Launch,
+    source_ro: bool,
+    ceiling: PermissionChoice,
+) {
+    let stored = sessions
+        .settings
+        .features
+        .get(crate::agent_permission::FEATURE_KEY);
+    match launch.start.kind {
+        AgentKind::Claude => {
+            let effective = if source_ro {
+                PermissionChoice::Ask
+            } else {
+                let target_stored = crate::agent_permission::stored_choice(stored, "claude");
+                if target_stored == PermissionChoice::Own {
+                    ceiling
+                } else {
+                    crate::caps::meet(target_stored, ceiling)
+                }
+            };
+            let limits = crate::agent_permission::ClaudeLimits {
+                bypass_disabled: true,
+                ..Default::default()
+            };
+            launch.permission = crate::agent_permission::launch_args(
+                AgentKind::Claude,
+                effective,
+                &launch.start.args,
+                false,
+                limits,
+            );
+            launch.ran_mode =
+                crate::agent_permission::claude_start_mode(&launch.permission).map(String::from);
+            launch.bypass_disabled = true;
+        }
+        AgentKind::Codex => {
+            if source_ro {
+                launch.permission = vec![
+                    "-a".into(),
+                    "on-request".into(),
+                    "-s".into(),
+                    "read-only".into(),
+                ];
+                launch.ran_mode = Some("ask".into());
+            } else {
+                let target_stored = crate::agent_permission::stored_choice(stored, "codex");
+                let effective = if target_stored == PermissionChoice::Own {
+                    ceiling
+                } else {
+                    crate::caps::meet(target_stored, ceiling)
+                };
+                launch.permission = crate::agent_permission::launch_args(
+                    AgentKind::Codex,
+                    effective,
+                    &launch.start.args,
+                    false,
+                    Default::default(),
+                );
+                launch.ran_mode =
+                    crate::agent_permission::codex_mode(effective, &launch.start.args)
+                        .map(String::from);
+            }
+        }
+        AgentKind::Acp => {
+            if let Some(acp_name) = launch.start.args.first().map(String::as_str) {
+                let effective = if source_ro {
+                    PermissionChoice::Ask
+                } else {
+                    let target_stored =
+                        crate::agent_permission::stored_acp_choice(stored, acp_name);
+                    if target_stored == PermissionChoice::Own {
+                        ceiling
+                    } else {
+                        crate::caps::meet(target_stored, ceiling)
+                    }
+                };
+                let supports_skip =
+                    crate::acp::supports_skip_permissions_for_name(&sessions.home, acp_name);
+                launch.permission =
+                    crate::agent_permission::acp_launch_args(effective, &[], supports_skip);
+                launch.ran_mode =
+                    crate::agent_permission::acp_mode_name(effective).map(String::from);
+                launch.strict_acp_mode_ceiling = crate::caps::canonical::from_choice(effective)
+                    .filter(|m| !matches!(m, crate::api::CanonicalMode::FullAccess));
+            }
+        }
+        AgentKind::Shell => {}
+    }
+}
+
+fn handoff_launch_from_meta(
+    sessions: &Sessions,
+    mut start: StartSession,
+    meta: &Session,
+    allow_carried_hands: bool,
+    all: &[crate::ledger::Task],
+) -> Result<Launch, String> {
+    let source_ro = source_is_read_only(sessions, all, &meta.id);
+    if source_ro {
+        match start.kind {
+            AgentKind::Claude => {
+                if !crate::caps::launched_read_only(AgentKind::Claude, &start.args) {
+                    let mut args = crate::caps::read_only_args(AgentKind::Claude);
+                    args.extend(start.args);
+                    start.args = args;
+                }
+            }
+            AgentKind::Codex => {
+                if !crate::caps::launched_read_only(AgentKind::Codex, &start.args) {
+                    let mut args = vec!["--sandbox".into(), "read-only".into()];
+                    args.extend(start.args);
+                    start.args = args;
+                }
+            }
+            AgentKind::Acp | AgentKind::Shell => {}
+        }
+    }
+    let ceiling = source_permission_ceiling(sessions, all, &meta.id)?;
+    let clamped_local =
+        source_ro || crate::caps::rank(ceiling) < crate::caps::rank(PermissionChoice::FullAccess);
+    let mut launch = sessions
+        .launch(start)
+        .with_inherited_machine_cap(meta.machine_access);
+    if !clamped_local {
+        launch = launch.owner_start();
+    }
+    launch.read_only |= source_ro;
+    if clamped_local {
+        apply_handoff_clamped_permission(sessions, &mut launch, source_ro, ceiling);
+    }
+    launch.teammate = meta.teammate.clone();
+    if launch.teammate.is_some() {
+        launch.grants_bot = launch.teammate.clone();
+    }
+    launch.origin = meta.token_origin.clone();
+    super::start::carry_grants_from_meta(sessions, &mut launch, meta);
+    if let Some(own) = &meta.effective_grants {
+        super::start::merge_parent_grants(&mut launch.parent_grants, own.clone());
+        launch.handoff_skills_cap = Some(own.skills.clone());
+    }
+    launch.no_mcp |= meta.no_mcp;
+    launch.hands_requested = false;
+    launch.hands_carried |= meta.reach.is_some_and(|r| r.hands) && allow_carried_hands;
+    Ok(launch)
+}
+
+/// Returns the open Work Item when `from` is a writer seat on it (live or stopped).
+pub(super) fn item_writer_task(
+    all: &[crate::ledger::Task],
+    from: &str,
+) -> Option<crate::ledger::Task> {
+    all.iter()
+        .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == from && s.writes))
+        .cloned()
+}
+
+/// Refuses a live item writer hand-off while `from` is mid-turn, switching modes/models,
+/// has queued/submitting prompts, or is waiting on any session or owner decision.
+pub(super) fn check_handoff_source_idle(sessions: &Sessions, from: &str) -> Result<(), String> {
+    if sessions.walk_hold(from) {
+        return Err(MODE_BUSY.into());
+    }
+    let entry = sessions.entries.get(from).ok_or("session not found")?;
+    if entry.switch.is_some()
+        || entry
+            .delivery
+            .next_switch
+            .as_ref()
+            .is_some_and(|n| n.is_active())
+    {
+        return Err("a model switch is already running for this session".into());
+    }
+    if entry.delivery.pending_enter.is_some() || !entry.meta.send_queue.is_empty() {
+        return Err("a prompt is being submitted; switch when it is idle".into());
+    }
+    let session_items = sessions.queue.items_of(from);
+    let blocked_owner = sessions
+        .queue
+        .owner_items()
+        .iter()
+        .any(|i| i.session_id == from && i.actionable)
+        || session_items
+            .iter()
+            .any(|i| i.kind == crate::queue::Kind::Owner && i.actionable);
+    if crate::delivery::blocked(&session_items) || blocked_owner {
+        return Err("answer the waiting decision first".into());
+    }
+    if sessions.attention_of(from).working
+        || entry.acp.as_ref().is_some_and(crate::acp::Acp::prompting)
+    {
+        return Err("the agent is working; switch when it is idle".into());
+    }
+    Ok(())
+}
+
+/// Returns true when any explicit ACP CLI flag in `args` would exceed `ceiling` (failing closed on unknown `--mode`).
+fn acp_args_exceed_ceiling(args: &[String], ceiling: PermissionChoice) -> bool {
+    if crate::caps::rank(ceiling) >= crate::caps::rank(PermissionChoice::FullAccess) {
+        return false;
+    }
+    if crate::caps::names_bypass(args).is_some()
+        || crate::agent_permission::names(args, crate::agent_permission::START_IN_SKIP)
+        || crate::caps::names_widening(AgentKind::Acp, ceiling, args).is_some()
+    {
+        return true;
+    }
+    args.last().is_some_and(|a| {
+        a.trim()
+            .trim_matches(['"', '\''])
+            .eq_ignore_ascii_case("--mode")
+    })
+}
+
+/// Ensures an ACP hand-off target's effective and fixed `agents.toml` modes do not exceed `from`'s ceiling.
+pub(super) fn check_acp_handoff_permission_ceiling(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+    launch: &Launch,
+) -> Result<(), String> {
+    let ceiling = source_permission_ceiling(sessions, all, from)?;
+    if crate::caps::rank(ceiling) >= crate::caps::rank(PermissionChoice::FullAccess) {
+        return Ok(());
+    }
+    let deny = || {
+        Err("caps_escalation_denied: target session has broader permissions than the source".into())
+    };
+    if launch.ran_mode.as_deref().is_none_or(|m| {
+        crate::caps::rank(crate::caps::ran_choice(Some(m))) > crate::caps::rank(ceiling)
+    }) {
+        return deny();
+    }
+    if acp_args_exceed_ceiling(&launch.permission, ceiling) {
+        return deny();
+    }
+    if let Some(acp_name) = launch.start.args.first().map(String::as_str)
+        && let Some(entry) = crate::acp::config::load(&sessions.home)?
+            .into_iter()
+            .find(|e| e.name == acp_name)
+        && acp_args_exceed_ceiling(&entry.args, ceiling)
+    {
+        return deny();
+    }
+    Ok(())
+}
+
+fn grants_exceed(
+    target: &crate::api::EffectiveGrants,
+    ceiling: &crate::api::EffectiveGrants,
+) -> bool {
+    (target.home_connectors && !ceiling.home_connectors)
+        || (ceiling.native_mcp == crate::api::NativeMcp::Off
+            && target.native_mcp != crate::api::NativeMcp::Off)
+        || target
+            .mcp_servers
+            .iter()
+            .any(|s| !ceiling.mcp_servers.contains(s))
+        || target.skills.iter().any(|s| !ceiling.skills.contains(s))
+}
+
+/// Strict ACP canonical permission ceiling derived from `from` (`None` when unclamped `FullAccess`).
+pub(super) fn source_strict_acp_ceiling(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+) -> Result<Option<crate::api::CanonicalMode>, String> {
+    let cap = source_permission_ceiling(sessions, all, from)?;
+    if crate::caps::rank(cap) >= crate::caps::rank(PermissionChoice::FullAccess) {
+        return Ok(None);
+    }
+    Ok(crate::caps::canonical::from_choice(cap)
+        .filter(|m| !matches!(m, crate::api::CanonicalMode::FullAccess)))
+}
+
+/// Reads the raw/unresolved `native_mcp` setting from `team/<bot>/grants.json` for `launch`
+/// so an unenforceable `Off` restriction on an unproved non-Home ACP runtime is never silently
+/// flattened to `Inherit` during authority revalidation.
+pub(super) fn raw_target_bot_native_mcp(
+    home: &Path,
+    launch: &Launch,
+) -> Result<Option<crate::api::NativeMcp>, String> {
+    let Some(bid) = launch.teammate.as_deref().or(launch.grants_bot.as_deref()) else {
+        return Ok(None);
+    };
+    Ok(crate::team::grants::load(home, bid)?.and_then(|g| g.native_mcp))
+}
+
+/// Ensures a prepared hand-off launch (PTY or ACP) never widens `from`'s `effective_grants`
+/// or exceeds the target's currently resolved policy/grants/skills on disk.
+pub(super) fn check_handoff_launch_grants(
+    sessions: &Sessions,
+    from: &str,
+    launch: &Launch,
+) -> Result<(), String> {
+    let from_meta = &sessions.entries.get(from).ok_or("session not found")?.meta;
+    let raw_native_mcp = raw_target_bot_native_mcp(&sessions.home, launch)?;
+    if let Some(tg) = &launch.effective_grants {
+        if let Some(fg) = &from_meta.effective_grants
+            && grants_exceed(tg, fg)
+        {
+            return Err(
+                "caps_escalation_denied: target session grants exceed source grants".into(),
+            );
+        }
+        let (current_target, _) = launch.resolve_launch_grants_with(&sessions.settings, false)?;
+        if grants_exceed(tg, &current_target)
+            || (raw_native_mcp == Some(crate::api::NativeMcp::Off)
+                && tg.native_mcp != crate::api::NativeMcp::Off)
+        {
+            return Err(
+                "caps_escalation_denied: target session grants exceed current target policy".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Validates every target start precondition before stopping `from` (and again after `from` exits).
+pub(super) fn precheck_handoff_launch(
+    sessions: &mut Sessions,
+    from: &str,
+    task: &crate::ledger::Task,
+    all: &[crate::ledger::Task],
+    launch: &Launch,
+    replacing: Option<&str>,
+) -> Result<(), String> {
+    if let Some(resume) = &launch.start.resume
+        && sessions
+            .entries
+            .values()
+            .any(|entry| entry.meta.side_chat && entry.meta.owns_agent_session_id(resume))
+    {
+        return Err("Side chat is temporary; open a new side chat".into());
+    }
+    sessions.start_checks(launch)?;
+    super::start::check_home_lock_present(&sessions.home, launch)?;
+    sessions.derive_start_reach(launch, Some(from))?;
+    check_handoff_launch_grants(sessions, from, launch)?;
+    if launch.start.kind == AgentKind::Acp {
+        check_acp_handoff_permission_ceiling(sessions, all, from, launch)?;
+        super::handoff_acp::precheck_acp_handoff(sessions, from, launch)?;
+    } else if sessions
+        .entries
+        .values()
+        .filter(|e| replacing != Some(e.meta.id.as_str()) && e.pty.is_some())
+        .count()
+        >= 32
+    {
+        return Err("maximum 32 retained PTYs; close an exited session first".into());
+    }
+    if launch.start.resume.is_some() {
+        precheck_handoff_resume(sessions, &launch.start, &launch.project, replacing)?;
+    }
+    let in_task = (task.clone(), launch.cwd.clone());
+    sessions.check_launch_checkout(all, launch, Some(&in_task), None, replacing)?;
+    let live_other = |s: &str| replacing != Some(s) && sessions.seat_now(s).live;
+    crate::ledger::one_writer(task, &live_other)?;
+    crate::ledger::under_limit(all, &task.place, &live_other, &|l| sessions.seat_of(l))
+}
+
+fn precheck_handoff_resume(
+    sessions: &mut Sessions,
+    start: &StartSession,
+    project: &Path,
+    replacing: Option<&str>,
+) -> Result<(), String> {
+    let prior = sessions.prior_runs(start, project);
+    let ledger = crate::ledger::Ledger::open(&sessions.home);
+    let held =
+        prior.iter().any(|id| sessions.launched_read_only(id)) || ledger.seats_read_only(&prior);
+    if held
+        && start.kind == AgentKind::Codex
+        && !crate::caps::codex_sandbox_stays_read_only(&start.args)
+    {
+        return Err("read-only session cannot use writable sandbox flags".into());
+    }
+    let back = crate::caps::read_only_args(start.kind);
+    let put_back =
+        held && !back.is_empty() && !crate::caps::launched_read_only(start.kind, &start.args);
+    let read_only = held || put_back || crate::caps::launched_read_only(start.kind, &start.args);
+    let live = |s: &str| replacing != Some(s) && sessions.seat_now(s).live;
+    if let Err(e) = ledger.resume_free(&prior, &live, read_only) {
+        sessions.writer_refused(project, &e);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn web_within(target: crate::caps::WebReach, source: crate::caps::WebReach) -> bool {
+    use crate::caps::WebReach;
+    match (target, source) {
+        (WebReach::None, _) => true,
+        (WebReach::Sealed, WebReach::Sealed | WebReach::Named(_)) => true,
+        (WebReach::Named(a), WebReach::Named(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Ensures an existing live target session does not hold broader authority than `from`.
+pub(super) fn check_existing_authority(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+    existing: &str,
+) -> Result<(), String> {
+    let from_entry = sessions.entries.get(from).ok_or("session not found")?;
+    let target_entry = sessions.entries.get(existing).ok_or("session not found")?;
+    let from_ro = source_is_read_only(sessions, all, from);
+    let target_ro = source_is_read_only(sessions, all, existing);
+    if from_ro && !target_ro {
+        return Err(
+            "caps_escalation_denied: cannot hand off a read-only session to a writable session"
+                .into(),
+        );
+    }
+    if from_entry.readonly_sandbox.is_some() && target_entry.readonly_sandbox.is_none() {
+        return Err(
+            "caps_escalation_denied: target session lacks the source's read-only sandbox".into(),
+        );
+    }
+    if from_entry.meta.no_mcp && !target_entry.meta.no_mcp {
+        return Err(
+            "caps_escalation_denied: target session has broader MCP access than the source".into(),
+        );
+    }
+    let from_cap = source_permission_ceiling(sessions, all, from)?;
+    let target_cap = source_permission_ceiling(sessions, all, existing)?;
+    if crate::caps::rank(target_cap) > crate::caps::rank(from_cap) {
+        return Err(
+            "caps_escalation_denied: target session has broader permissions than the source".into(),
+        );
+    }
+    if crate::caps::rank(from_cap) < crate::caps::rank(PermissionChoice::FullAccess)
+        && let Some(acp) = target_entry.acp.as_ref()
+        && !acp.verified_mode_within(from_cap)
+    {
+        return Err(
+            "caps_escalation_denied: target session has broader or unverified live permission mode"
+                .into(),
+        );
+    }
+    if target_entry.meta.kind == AgentKind::Acp
+        && let Some(bid) = target_entry
+            .meta
+            .teammate
+            .as_deref()
+            .or(target_entry.meta.grants_bot.as_deref())
+        && crate::team::grants::load(&sessions.home, bid)?.and_then(|g| g.native_mcp)
+            == Some(crate::api::NativeMcp::Off)
+        && target_entry
+            .meta
+            .effective_grants
+            .as_ref()
+            .is_none_or(|g| g.native_mcp != crate::api::NativeMcp::Off)
+    {
+        return Err(
+            "caps_escalation_denied: target session grants exceed current target policy".into(),
+        );
+    }
+    if let Some(fg) = &from_entry.meta.effective_grants {
+        match &target_entry.meta.effective_grants {
+            None => {
+                if fg.native_mcp == crate::api::NativeMcp::Off || !fg.home_connectors {
+                    return Err(
+                        "caps_escalation_denied: target session grants exceed source grants".into(),
+                    );
+                }
+            }
+            Some(tg) => {
+                if (tg.home_connectors && !fg.home_connectors)
+                    || (fg.native_mcp == crate::api::NativeMcp::Off
+                        && tg.native_mcp != crate::api::NativeMcp::Off)
+                    || tg.mcp_servers.iter().any(|s| !fg.mcp_servers.contains(s))
+                    || tg.skills.iter().any(|s| !fg.skills.contains(s))
+                {
+                    return Err(
+                        "caps_escalation_denied: target session grants exceed source grants".into(),
+                    );
+                }
+            }
+        }
+    }
+    if let Some(fr) = from_entry.meta.reach {
+        let tr = target_entry.meta.reach.unwrap_or(crate::caps::Reach {
+            private: !target_entry.meta.no_mcp,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        });
+        if (tr.private && !fr.private) || (tr.hands && !fr.hands) || !web_within(tr.web, fr.web) {
+            return Err("caps_escalation_denied: target session reach exceeds source reach".into());
+        }
+    }
+    if let (Some(fl), Some(tl)) = (from_entry.meta.level, target_entry.meta.level)
+        && level_rank(tl) > level_rank(fl)
+    {
+        return Err("caps_escalation_denied: target session level exceeds source level".into());
+    }
+    Ok(())
+}
+
+pub(super) fn precheck_handoff_existing(
+    sessions: &Sessions,
+    from: &str,
+    task: &crate::ledger::Task,
+    all: &[crate::ledger::Task],
+    existing: &str,
+    replacing: Option<&str>,
+) -> Result<(), String> {
+    let target_entry = sessions
+        .entries
+        .get(existing)
+        .filter(|e| e.agent_live())
+        .ok_or("agent is not running")?;
+    if crate::delivery::blocked(&sessions.queue.items_of(existing)) {
+        return Err("agent_blocked".into());
+    }
+    // Never hand off a writer seat to a read-only target or a non-writing (e.g., reviewer) seat on an item.
+    if source_is_read_only(sessions, all, existing)
+        || task
+            .seats
+            .iter()
+            .any(|s| s.session == existing && !s.writes)
+    {
+        return Err(
+            "caps_escalation_denied: cannot hand off a writer seat to a read-only or reviewer session"
+                .into(),
+        );
+    }
+    check_existing_authority(sessions, all, from, existing)?;
+    // K4 checkout exclusivity for the existing target (using cached keys; never spawns git under lock).
+    if !target_entry.meta.home_lock
+        && !crate::home_lock::in_home(&sessions.home, &target_entry.meta.cwd)
+    {
+        let candidate = target_entry
+            .checkout_key
+            .clone()
+            .unwrap_or_else(|| (target_entry.meta.cwd.clone(), target_entry.meta.cwd.clone()));
+        let mut except = vec![existing.to_string()];
+        if let Some(old) = replacing {
+            except.push(old.to_string());
+        }
+        let seat_keys = sessions.live_writer_keys(&except);
+        let worktree_keys: BTreeMap<PathBuf, crate::ledger::CheckoutKey> = all
+            .iter()
+            .filter(|t| t.closed.is_none())
+            .flat_map(|t| t.worktrees.iter())
+            .map(|wt| (wt.clone(), (wt.clone(), wt.clone())))
+            .collect();
+        let live_for_checkout =
+            |s: &str| s != existing && replacing != Some(s) && sessions.seat_now(s).live;
+        crate::ledger::check_checkout_conflict(
+            all,
+            &candidate,
+            &live_for_checkout,
+            &worktree_keys,
+            &seat_keys,
+        )?;
+    }
+    let live_other = |s: &str| s != existing && replacing != Some(s) && sessions.seat_now(s).live;
+    crate::ledger::one_writer(task, &live_other)?;
+    crate::ledger::under_limit(all, &task.place, &live_other, &|l| sessions.seat_of(l))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadOnlySandboxKey {
+    checkout: PathBuf,
+    git_dirs: Vec<PathBuf>,
+    cargo_target_dir: Option<PathBuf>,
+    agent_config_dirs: Vec<PathBuf>,
+    core_sock: Option<PathBuf>,
+    nunchiro_home: Option<PathBuf>,
+    home_writable: Vec<PathBuf>,
+}
+
+impl From<&crate::sandbox::ReadOnlyCheckout> for ReadOnlySandboxKey {
+    fn from(s: &crate::sandbox::ReadOnlyCheckout) -> Self {
+        Self {
+            checkout: s.checkout.clone(),
+            git_dirs: s.git_dirs.clone(),
+            cargo_target_dir: s.cargo_target_dir.clone(),
+            agent_config_dirs: s.agent_config_dirs.clone(),
+            core_sock: s.core_sock.clone(),
+            nunchiro_home: s.nunchiro_home.clone(),
+            home_writable: s.home_writable.clone(),
+        }
+    }
+}
+
+/// Authority snapshot captured from the source session and unplanned launch before `Launch::prepare()`,
+/// and re-checked in `same_start` before stopping and before spawning so tightened authority never
+/// reuses a stale broader prepared launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HandoffAuthority {
+    permission_ceiling: PermissionChoice,
+    allow_full_access: bool,
+    target_stored_permission: PermissionChoice,
+    clamped_permission: Vec<String>,
+    clamped_ran_mode: Option<String>,
+    strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
+    owner: bool,
+    machine: Option<crate::machines::MachineAccess>,
+    inherited_machine_cap: Option<crate::machines::MachineAccess>,
+    read_only: bool,
+    readonly_sandbox: Option<ReadOnlySandboxKey>,
+    seatbelt_enabled: bool,
+    no_mcp: bool,
+    home_lock: bool,
+    teammate: Option<String>,
+    grants_bot: Option<String>,
+    origin: Option<String>,
+    parent_grants: Option<crate::api::EffectiveGrants>,
+    handoff_skills_cap: Option<Vec<String>>,
+    source_effective_grants: Option<crate::api::EffectiveGrants>,
+    target_effective_grants: crate::api::EffectiveGrants,
+    target_bot_native_mcp: Option<crate::api::NativeMcp>,
+    target_bot_reach: Option<crate::caps::Reach>,
+    hands_requested: bool,
+    hands_carried: bool,
+    resume_cwd: Option<PathBuf>,
+    source_level: Option<crate::team::Level>,
+}
+
+pub(super) struct PlannedLaunch {
+    pub(super) launch: Launch,
+    pub(super) authority: HandoffAuthority,
+}
+
+pub(super) fn handoff_authority(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+    launch: &Launch,
+) -> Result<HandoffAuthority, String> {
+    let permission_ceiling = source_permission_ceiling(sessions, all, from)?;
+    let allow_full_access = super::settings::allow_full_access(&sessions.settings, &sessions.home);
+    let stored = sessions
+        .settings
+        .features
+        .get(crate::agent_permission::FEATURE_KEY);
+    let target_stored_permission = match launch.start.kind {
+        AgentKind::Claude => crate::agent_permission::stored_choice(stored, "claude"),
+        AgentKind::Codex => crate::agent_permission::stored_choice(stored, "codex"),
+        AgentKind::Acp => launch
+            .start
+            .args
+            .first()
+            .map_or(PermissionChoice::Own, |n| {
+                crate::agent_permission::stored_acp_choice(stored, n)
+            }),
+        AgentKind::Shell => PermissionChoice::Own,
+    };
+    let (target_effective_grants, _) =
+        launch.resolve_launch_grants_with(&sessions.settings, false)?;
+    let target_bot_native_mcp = raw_target_bot_native_mcp(&sessions.home, launch)?;
+    let target_bot_reach = launch
+        .teammate
+        .as_deref()
+        .or(launch.grants_bot.as_deref())
+        .map(|bid| crate::team::reach::load(&sessions.home, bid))
+        .transpose()?
+        .flatten();
+    let from_entry = sessions.entries.get(from).ok_or("session not found")?;
+    Ok(HandoffAuthority {
+        permission_ceiling,
+        allow_full_access,
+        target_stored_permission,
+        clamped_permission: launch.permission.clone(),
+        clamped_ran_mode: launch.ran_mode.clone(),
+        strict_acp_mode_ceiling: launch.strict_acp_mode_ceiling,
+        owner: launch.owner,
+        machine: launch.machine,
+        inherited_machine_cap: launch.inherited_machine_cap,
+        read_only: launch.read_only,
+        readonly_sandbox: from_entry
+            .readonly_sandbox
+            .as_ref()
+            .map(ReadOnlySandboxKey::from),
+        seatbelt_enabled: crate::sandbox::seatbelt_enabled(&sessions.settings.features),
+        no_mcp: launch.no_mcp,
+        home_lock: launch.home_lock,
+        teammate: launch.teammate.clone(),
+        grants_bot: launch.grants_bot.clone(),
+        origin: launch.origin.clone(),
+        parent_grants: launch.parent_grants.clone(),
+        handoff_skills_cap: launch.handoff_skills_cap.clone(),
+        source_effective_grants: from_entry.meta.effective_grants.clone(),
+        target_effective_grants,
+        target_bot_native_mcp,
+        target_bot_reach,
+        hands_requested: launch.hands_requested,
+        hands_carried: launch.hands_carried,
+        resume_cwd: launch.resume_cwd.clone(),
+        source_level: from_entry.meta.level,
+    })
+}
+
+/// Ticket 39: whether a prepared hand-off launch starts what is decided now: every field the start uses (a field
+/// added to `StartSession` fails to compile here until it is compared) plus the full authority snapshot.
+pub(super) fn same_start(
+    a: &StartSession,
+    a_auth: &HandoffAuthority,
+    b: &StartSession,
+    b_auth: &HandoffAuthority,
+) -> bool {
+    let StartSession {
+        kind,
+        project,
+        worktree,
+        label,
+        args,
+        model,
+        effort,
+        resume,
+        account,
+    } = a;
+    (
+        kind, project, worktree, label, args, model, effort, resume, account,
+    ) == (
+        &b.kind,
+        &b.project,
+        &b.worktree,
+        &b.label,
+        &b.args,
+        &b.model,
+        &b.effort,
+        &b.resume,
+        &b.account,
+    ) && a_auth == b_auth
+}
+
+pub(super) fn parse_handoff_req(
+    request: &ChatReq,
+) -> Result<(&str, AgentKind, Option<&str>, Pick<'_>, String), String> {
+    let ChatReq::HandoffSend {
+        from,
+        to,
+        text,
+        acp_agent,
+        model,
+        effort,
+    } = request
+    else {
+        return Err("not a hand-off".into());
+    };
+    let (to, acp_agent) = (*to, acp_agent.as_deref());
+    let pick = (model.as_deref(), effort.as_deref());
+    let text = crate::chat::handoff::outgoing(text);
+    if text.trim().is_empty() {
+        return Err("nothing to send".into());
+    }
+    crate::delivery::check_text(to, &text)?;
+    Ok((from.as_str(), to, acp_agent, pick, text))
+}
+
+pub(super) fn prepare_planned_handoff(
+    target: Result<String, Box<PlannedLaunch>>,
+) -> Result<Option<PlannedLaunch>, String> {
+    match target {
+        Ok(_) => Ok(None),
+        Err(planned) => {
+            let PlannedLaunch { launch, authority } = *planned;
+            // A new seat for the handoff waits under memory pressure as the window's start (a resume never does).
+            let who = crate::pressure::Who::Window;
+            crate::pressure::check_start(&launch.start, who, false, "handoff")?;
+            let clamped_ran_mode = (!launch.owner).then(|| launch.ran_mode.clone()).flatten();
+            let mut prepared = launch.prepare()?;
+            if prepared.ran_mode.is_none() {
+                prepared.ran_mode = clamped_ran_mode;
+            }
+            Ok(Some(PlannedLaunch {
+                launch: prepared,
+                authority,
+            }))
+        }
+    }
+}
+
+pub(super) fn record_handoff_failure(
+    ledger: &crate::ledger::Ledger,
+    task_id: &str,
+    place: &Path,
+    from: &str,
+    reason: &str,
+) {
+    let now = queue::now_ms();
+    let note = format!("hand-off from {from} stopped prior writer and failed: {reason}");
+    if let Err(e) = ledger.change_task_with_wakes(task_id, |t, _| {
+        t.history.push(crate::ledger::ItemEvent {
+            at: now,
+            kind: "handoff_failed".into(),
+            note: note.clone(),
+        });
+        if t.history.len() > 64 {
+            let drop_n = t.history.len() - 64;
+            t.history.drain(0..drop_n);
+        }
+        t.updated = now;
+        t.bump_seq();
+        Ok(true)
+    }) {
+        eprintln!("handoff failure event not recorded for task {task_id}: {e}");
+    }
+    crate::events::tasks(place);
+}
+
+pub(super) fn wait_pid_exited(
+    pid: u32,
+    started: Option<u64>,
+    bound: std::time::Duration,
+    #[cfg(test)] on_wait: &mut dyn FnMut(),
+) -> bool {
+    #[cfg(test)]
+    on_wait();
+    let until = std::time::Instant::now() + bound;
+    while crate::peer::running_since(pid, started) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    !crate::peer::running_since(pid, started)
+}
+
+pub(super) fn group_esrch(pgid: i32) -> bool {
+    (unsafe { libc::kill(-pgid, 0) } == -1)
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+pub(super) fn wait_group_exited(
+    pid: u32,
+    bound: std::time::Duration,
+    #[cfg(test)] on_wait: &mut dyn FnMut(),
+) -> bool {
+    #[cfg(test)]
+    on_wait();
+    let Ok(pgid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pgid <= 0 {
+        return false;
+    }
+    if group_esrch(pgid) {
+        return true;
+    }
+    let until = std::time::Instant::now() + bound;
+    while std::time::Instant::now() < until {
+        if group_esrch(pgid) || crate::holder::local::group_live(pgid) == Some(false) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    group_esrch(pgid) || crate::holder::local::group_live(pgid) == Some(false)
 }

@@ -143,4 +143,12 @@ pub(super) struct CloseHold {
     pub(super) closed_views: VecDeque<String>,
     // V2-6d: the one stopped or done session closed less than CLOSE_UNDO_MS ago, out of `entries` and sessions.json.
     pub(super) closing: Option<Closing>,
+    /// Live writer seats whose process handles were taken off-lock for a stop-first hand-off exit wait.
+    pub(super) handoff_stopping: BTreeSet<String>,
+    /// Detached rollback targets (e.g. unsaved ACP starts whose initial `save()` failed) awaiting
+    /// off-lock stop and exit proof before clearing `handoff_stopping`, `acp_loading`, and removing the row.
+    pub(super) pending_off_lock_stops: Vec<super::handoff_acp::OffLockStop>,
+    /// Failed stop/rollback exit-proof reservations held across `refresh()` and owner `close()`
+    /// until every tracked process/terminal group is proved exited.
+    pub(super) exit_proof_holds: BTreeMap<String, super::exit_proof::ExitProofHold>,
 }

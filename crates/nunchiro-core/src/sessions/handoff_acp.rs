@@ -1,33 +1,81 @@
 //! The end of sessions.rs, moved out whole on 2026-11-20 (the publish scan's 1 MiB limit): `handoff_send`,
 //! `problem_fix`, restarts and the ACP sessions' launch and sends.
+pub(crate) use super::exit_proof::flush_off_lock_stops;
+use super::handoff::{
+    PlannedLaunch, handoff_authority, parse_handoff_req, prepare_planned_handoff,
+    record_handoff_failure, same_start, wait_group_exited, wait_pid_exited,
+};
 use super::*;
+
+/// Bounded wait for proving a stopped writer's process or group has exited off the registry lock.
+const HANDOFF_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: runs off-lock during target rollback stop before exit proof completes.
+    pub(super) static DURING_ROLLBACK_STOP: std::cell::Cell<Option<BeforeDecide>> =
+        const { std::cell::Cell::new(None) };
+    /// Test seam: forces rollback exit proof failure to verify K4 reservation retention.
+    pub(super) static FORCE_ROLLBACK_STOP_ERR: std::cell::Cell<Option<String>> =
+        const { std::cell::Cell::new(None) };
+}
+
+enum PreparedHandoff {
+    Existing(String),
+    New(Box<PlannedLaunch>),
+}
+
+pub(super) struct TakenHandoffSource {
+    pub(super) pty: Option<Pty>,
+    pub(super) acp: Option<crate::acp::Acp>,
+    pub(super) stale: Option<Stale>,
+    pub(super) scrollback: Option<Vec<u8>>,
+}
+
+type StopHandlesResult = Result<Option<Vec<u8>>, Box<(String, TakenHandoffSource, Vec<u32>)>>;
+
+pub(super) enum OffLockStop {
+    /// Orphaned handles whose row is already gone or non-running.
+    Orphan(TakenHandoffSource),
+    /// Newly started target being rolled back: `id` stays in `handoff_stopping` and `Running`
+    /// so `seat_now(id).live == true` retains K4 exclusion until exit is proved.
+    RollbackTarget {
+        id: String,
+        taken: TakenHandoffSource,
+        remove_unsaved: bool,
+    },
+}
+
+/// Generic RAII guard that runs its cleanup closure on panic, early return, or poisoned-lock unwind.
+struct HandoffStopGuard<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> HandoffStopGuard<F> {
+    fn new(cleanup: F) -> Self {
+        Self(Some(cleanup))
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for HandoffStopGuard<F> {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.0.take() {
+            cleanup();
+        }
+    }
+}
 
 /// v2-3b: `handoff_send` for the window and the owner socket. Nothing is written to any PTY unless the text passes;
 /// a new or resumed target is prepared off the registry lock, like `start`.
+/// When `from` is a writer seat of an open ledger Work Item, enforces stop-first one-writer reseat.
 pub(crate) fn handoff_send(
     registry: &std::sync::Mutex<Sessions>,
     stopping: Option<&std::sync::atomic::AtomicBool>,
     request: &ChatReq,
 ) -> Response {
-    let ChatReq::HandoffSend {
-        from,
-        to,
-        text,
-        acp_agent,
-        model,
-        effort,
-    } = request
-    else {
-        return Err("not a hand-off".into());
-    };
-    let (to, acp_agent) = (*to, acp_agent.as_deref());
-    // OD28-01i: the model and effort the target starts on (`handoff_target` checks them).
-    let pick = (model.as_deref(), effort.as_deref());
-    let text = crate::chat::handoff::outgoing(text);
-    if text.trim().is_empty() {
-        return Err("nothing to send".into());
-    }
-    crate::delivery::check_text(to, &text)?;
+    let (from, to, acp_agent, pick, text) = parse_handoff_req(request)?;
     // Ticket 39: before any lookup or prepare, and again under the lock that starts and sends.
     let stopped = || stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
     if stopped() {
@@ -35,16 +83,11 @@ pub(crate) fn handoff_send(
     }
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     // Bound first: a guard taken in a `match` scrutinee would live through `prepare` (version probe, worktree).
-    let target = lock()?.handoff_target(from, to, acp_agent, pick)?.1;
-    let prepared = match target {
-        Ok(_) => None,
-        Err(launch) => {
-            // A new seat for the handoff waits under memory pressure as the window's start (a resume never does).
-            let who = crate::pressure::Who::Window;
-            crate::pressure::check_start(&launch.start, who, false, "handoff")?;
-            Some(launch.prepare()?)
-        }
+    let target = {
+        let mut sessions = lock()?;
+        plan_handoff_target(&mut sessions, from, to, acp_agent, pick)?
     };
+    let prepared = prepare_planned_handoff(target)?;
     #[cfg(test)]
     if let Some(hook) = BEFORE_DECIDE.take() {
         hook(registry);
@@ -53,14 +96,417 @@ pub(crate) fn handoff_send(
     if stopped() {
         return Err("core is stopping".into());
     }
+    if sessions.close_hold.handoff_stopping.contains(from) {
+        return Err("handoff target changed; try again".into());
+    }
+    let all = load_ledger_for_handoff(&mut sessions)?;
+    if let Some(task) = super::handoff::item_writer_task(&all, from) {
+        #[cfg(test)]
+        let on_rollback_wait = || {
+            if let Some(hook) = DURING_ROLLBACK_STOP.take() {
+                hook(registry);
+            }
+        };
+        if source_has_live_process(&sessions, from) {
+            let (home, prepared_handoff, taken) = begin_item_handoff(
+                &mut sessions,
+                &task,
+                &all,
+                from,
+                to,
+                acp_agent,
+                pick,
+                prepared,
+            )?;
+            drop(sessions);
+            return run_live_item_handoff(
+                lock,
+                || registry.lock().unwrap_or_else(|p| p.into_inner()),
+                #[cfg(test)]
+                || {
+                    if let Some(hook) = DURING_HANDOFF_STOP.take() {
+                        hook(registry);
+                    }
+                },
+                #[cfg(test)]
+                || {
+                    if let Some(hook) = AFTER_HANDOFF_STOP.take() {
+                        hook(registry);
+                    }
+                },
+                #[cfg(test)]
+                on_rollback_wait,
+                stopping,
+                &home,
+                &task,
+                from,
+                to,
+                acp_agent,
+                pick,
+                text,
+                prepared_handoff,
+                taken,
+            );
+        }
+        return run_stopped_item_handoff(
+            sessions,
+            || registry.lock().ok(),
+            #[cfg(test)]
+            on_rollback_wait,
+            stopping,
+            &task,
+            &all,
+            from,
+            to,
+            acp_agent,
+            pick,
+            text,
+            prepared,
+        );
+    }
+    run_non_item_handoff(
+        || registry.lock().ok(),
+        sessions,
+        &all,
+        from,
+        to,
+        acp_agent,
+        pick,
+        text,
+        prepared,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_non_item_handoff<'a>(
+    relock: impl Fn() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    all: &[crate::ledger::Task],
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    text: String,
+    prepared: Option<PlannedLaunch>,
+) -> Response {
+    let reply = finish_non_item_handoff(
+        &mut sessions,
+        all,
+        from,
+        to,
+        acp_agent,
+        pick,
+        text,
+        prepared,
+    );
+    let has_stops = !sessions.close_hold.pending_off_lock_stops.is_empty();
+    drop(sessions);
+    if has_stops {
+        flush_off_lock_stops(relock);
+    }
+    reply
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_live_item_handoff<'a>(
+    lock: impl Fn() -> Result<std::sync::MutexGuard<'a, Sessions>, &'static str>,
+    lock_recover: impl FnOnce() -> std::sync::MutexGuard<'a, Sessions>,
+    #[cfg(test)] on_stop_wait: impl FnMut(),
+    #[cfg(test)] on_after_stop: impl FnOnce(),
+    #[cfg(test)] on_rollback_wait: impl FnMut(),
+    stopping: Option<&std::sync::atomic::AtomicBool>,
+    home: &Path,
+    task: &crate::ledger::Task,
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    text: String,
+    prepared_handoff: PreparedHandoff,
+    taken: TakenHandoffSource,
+) -> Response {
+    let from_owned = from.to_string();
+    let mut stop_guard = HandoffStopGuard::new(move || {
+        let mut s = lock_recover();
+        s.close_hold.handoff_stopping.remove(&from_owned);
+    });
+    let stop_res = stop_taken_source(
+        taken,
+        #[cfg(test)]
+        on_stop_wait,
+    );
+    #[cfg(test)]
+    if stop_res.is_ok() {
+        on_after_stop();
+    }
+    let (reply, off_lock_kills) = match lock() {
+        Ok(mut sessions) => {
+            sessions.close_hold.handoff_stopping.remove(from);
+            stop_guard.disarm();
+            let (reply, kill) = finish_item_handoff(
+                &mut sessions,
+                stopping,
+                home,
+                task,
+                from,
+                to,
+                acp_agent,
+                pick,
+                text,
+                prepared_handoff,
+                stop_res,
+            );
+            (reply, sessions.collect_off_lock_stops(kill))
+        }
+        Err(e) => return fail_poisoned_handoff(home, task, from, stop_res.is_ok(), e),
+    };
+    #[cfg(test)]
+    let mut on_rollback_wait = on_rollback_wait;
+    for kill in off_lock_kills {
+        finish_off_lock_stop(
+            || lock().ok(),
+            kill,
+            #[cfg(test)]
+            &mut on_rollback_wait,
+        );
+    }
+    reply
+}
+
+fn fail_poisoned_handoff(
+    home: &Path,
+    task: &crate::ledger::Task,
+    from: &str,
+    source_stopped: bool,
+    err: &str,
+) -> Response {
+    if source_stopped {
+        record_handoff_failure(
+            &crate::ledger::Ledger::open(home),
+            &task.id,
+            &task.place,
+            from,
+            err,
+        );
+    }
+    Err(err.into())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stopped_item_handoff<'a>(
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    relock: impl Fn() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+    #[cfg(test)] mut on_rollback_wait: impl FnMut(),
+    stopping: Option<&std::sync::atomic::AtomicBool>,
+    task: &crate::ledger::Task,
+    all: &[crate::ledger::Task],
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    text: String,
+    prepared: Option<PlannedLaunch>,
+) -> Response {
+    let home = sessions.home.clone();
+    let prepared_handoff = prepare_item_handoff_target(
+        &mut sessions,
+        task,
+        all,
+        from,
+        to,
+        acp_agent,
+        pick,
+        prepared,
+        None,
+    )?;
+    let (reply, off_lock_kill) = commit_item_handoff(
+        &mut sessions,
+        stopping,
+        &home,
+        task,
+        from,
+        to,
+        acp_agent,
+        pick,
+        text,
+        prepared_handoff,
+        false,
+    );
+    let kills = sessions.collect_off_lock_stops(off_lock_kill);
+    drop(sessions);
+    for kill in kills {
+        finish_off_lock_stop(
+            &relock,
+            kill,
+            #[cfg(test)]
+            &mut on_rollback_wait,
+        );
+    }
+    reply
+}
+
+fn load_ledger_for_handoff(sessions: &mut Sessions) -> Result<Vec<crate::ledger::Task>, String> {
+    let all = crate::ledger::Ledger::open(&sessions.home).list()?;
+    if all.iter().any(|t| t.closed.is_none()) {
+        sessions.refresh()?;
+    }
+    Ok(all)
+}
+
+fn source_has_live_process(sessions: &Sessions, from: &str) -> bool {
+    sessions.seat_now(from).live
+        || sessions
+            .entries
+            .get(from)
+            .is_some_and(|e| e.pty.is_some() || e.acp.is_some() || e.stale.is_some())
+}
+
+fn plan_handoff_target(
+    sessions: &mut Sessions,
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+) -> Result<Result<String, Box<PlannedLaunch>>, String> {
+    let all = load_ledger_for_handoff(sessions)?;
+    if sessions.close_hold.handoff_stopping.contains(from) {
+        return Err("handoff target changed; try again".into());
+    }
+    let writer_task = super::handoff::item_writer_task(&all, from);
+    let from_live = source_has_live_process(sessions, from);
+    if let Some(task) = &writer_task {
+        if from_live {
+            super::handoff::check_handoff_source_idle(sessions, from)?;
+        } else {
+            let live = |s: &str| sessions.seat_now(s).live;
+            crate::ledger::one_writer(task, &live)?;
+        }
+    }
+    let target = super::handoff::handoff_target_for_item(
+        sessions,
+        from,
+        to,
+        acp_agent,
+        pick,
+        writer_task.is_some(),
+        &all,
+    )?
+    .1;
+    match target {
+        Ok(existing_id) => {
+            super::handoff::check_existing_authority(sessions, &all, from, &existing_id)?;
+            if let Some(task) = &writer_task {
+                let replacing = from_live.then_some(from);
+                super::handoff::precheck_handoff_existing(
+                    sessions,
+                    from,
+                    task,
+                    &all,
+                    &existing_id,
+                    replacing,
+                )?;
+            }
+            Ok(Ok(existing_id))
+        }
+        Err(launch) => {
+            if launch.start.kind == AgentKind::Acp {
+                let name = acp_launch_agent(&launch)?;
+                if writer_task.is_some() {
+                    crate::approval::check_agent(&sessions.home, name)?;
+                }
+                super::handoff::check_acp_handoff_permission_ceiling(
+                    sessions, &all, from, &launch,
+                )?;
+                check_acp_handoff_isolation(sessions, from, &launch)?;
+            }
+            let authority = handoff_authority(sessions, &all, from, &launch)?;
+            Ok(Err(Box::new(PlannedLaunch {
+                launch: *launch,
+                authority,
+            })))
+        }
+    }
+}
+
+fn carry_source_readonly_sandbox(sessions: &Sessions, from: &str, launch: &mut Launch) {
+    if let Some(entry) = sessions.entries.get(from)
+        && entry.readonly_sandbox.is_some()
+        && launch.readonly_sandbox.is_none()
+        && launch.cwd == entry.meta.cwd
+    {
+        launch.readonly_sandbox = entry.readonly_sandbox.clone();
+    }
+}
+
+fn carry_source_level_after_start(sessions: &mut Sessions, from: &str, target_id: &str) {
+    let source_level = sessions.entries.get(from).and_then(|e| e.meta.level);
+    let target_level = sessions.entries.get(target_id).and_then(|e| e.meta.level);
+    let clamped = super::handoff::clamped_level(source_level, target_level);
+    if clamped != target_level
+        && let Some(entry) = sessions.entries.get_mut(target_id)
+    {
+        entry.meta.level = clamped;
+        if let Err(e) = sessions.save() {
+            eprintln!("handoff {target_id}: level not saved: {e}");
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_non_item_handoff(
+    sessions: &mut Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    text: String,
+    prepared: Option<PlannedLaunch>,
+) -> Response {
     // Decided again under the lock that starts and sends: a handoff that ran meanwhile may have started or resumed
     // the target (then the prepared launch is dropped and rolled back), or given `from` its conversation.
-    let (conversation, target) = sessions.handoff_target(from, to, acp_agent, pick)?;
+    let (conversation, target) =
+        super::handoff::handoff_target_for_item(sessions, from, to, acp_agent, pick, false, all)?;
     let target = match (target, prepared) {
-        (Ok(id), _) => id,
-        // The prepared launch must be the one decided now (a new session, or a resume of the same conversation).
-        (Err(now), Some(mut launch)) if same_start(&now.start, &launch.start) => {
-            let session = match sessions.start_with_parent(&launch, Some(from)) {
+        (Ok(id), _) => {
+            super::handoff::check_existing_authority(sessions, all, from, &id)?;
+            id
+        }
+        // The prepared launch must match both the start shape and the source's full authority snapshot.
+        (Err(now), Some(mut planned)) => {
+            let now_auth = handoff_authority(sessions, all, from, &now)?;
+            if !same_start(
+                &now.start,
+                &now_auth,
+                &planned.launch.start,
+                &planned.authority,
+            ) {
+                return Err("handoff target changed; try again".into());
+            }
+            let launch = &mut planned.launch;
+            carry_source_readonly_sandbox(sessions, from, launch);
+            super::handoff::check_handoff_launch_grants(sessions, from, launch)?;
+            if launch.start.kind == AgentKind::Acp {
+                super::handoff::check_acp_handoff_permission_ceiling(sessions, all, from, launch)?;
+                check_acp_handoff_isolation(sessions, from, launch)?;
+            }
+            let target_read_only = launch.read_only
+                || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+            if !target_read_only {
+                let in_task = all
+                    .iter()
+                    .find(|t| t.closed.is_none() && t.worktrees.iter().any(|w| w == &launch.cwd))
+                    .map(|t| (t.clone(), launch.cwd.clone()));
+                if all.iter().any(|t| t.closed.is_none()) {
+                    sessions.check_launch_checkout(all, launch, in_task.as_ref(), None, None)?;
+                }
+                if let Some((ref task, _)) = in_task {
+                    let live = |s: &str| sessions.seat_now(s).live;
+                    crate::ledger::one_writer(task, &live)?;
+                    crate::ledger::under_limit(all, &task.place, &live, &|l| sessions.seat_of(l))?;
+                }
+            }
+            let session = match sessions.start_with_parent_preserving_breaker(launch, Some(from)) {
                 Ok(session) => session,
                 // V2-4b: an ACP agent that cannot start leaves a failed row with its card (none for an entry that
                 // is not approved or changed: the window opens the setup sheet).
@@ -70,40 +516,706 @@ pub(crate) fn handoff_send(
                 Err(e) => return Err(e),
             };
             launch.committed = true;
+            carry_source_level_after_start(sessions, from, &session.id);
             session.id
         }
         // Anything else is dropped here, which rolls the prepared launch back.
         (Err(_), _) => return Err("handoff target changed; try again".into()),
     };
-    sessions.handoff_finish(from, &target, &conversation, text, pick)
+    let strict = super::handoff::source_strict_acp_ceiling(sessions, all, from)?;
+    sessions.handoff_finish(from, &target, &conversation, text, pick, strict)
 }
-/// Ticket 39: whether a prepared hand-off launch starts what is decided now: every field the start uses (a field
-/// added to `StartSession` fails to compile here until it is compared).
-pub(super) fn same_start(a: &StartSession, b: &StartSession) -> bool {
-    let StartSession {
-        kind,
-        project,
-        worktree,
-        label,
-        args,
-        model,
-        effort,
-        resume,
-        account,
-    } = a;
-    (
-        kind, project, worktree, label, args, model, effort, resume, account,
-    ) == (
-        &b.kind,
-        &b.project,
-        &b.worktree,
-        &b.label,
-        &b.args,
-        &b.model,
-        &b.effort,
-        &b.resume,
-        &b.account,
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_item_handoff_target(
+    sessions: &mut Sessions,
+    task: &crate::ledger::Task,
+    all: &[crate::ledger::Task],
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    prepared: Option<PlannedLaunch>,
+    replacing: Option<&str>,
+) -> Result<PreparedHandoff, String> {
+    let (_, target) =
+        super::handoff::handoff_target_for_item(sessions, from, to, acp_agent, pick, true, all)?;
+    match (target, prepared) {
+        (Ok(id), _) => {
+            super::handoff::precheck_handoff_existing(sessions, from, task, all, &id, replacing)?;
+            Ok(PreparedHandoff::Existing(id))
+        }
+        (Err(now), Some(mut planned)) => {
+            let now_auth = handoff_authority(sessions, all, from, &now)?;
+            if !same_start(
+                &now.start,
+                &now_auth,
+                &planned.launch.start,
+                &planned.authority,
+            ) {
+                return Err("handoff target changed; try again".into());
+            }
+            carry_source_readonly_sandbox(sessions, from, &mut planned.launch);
+            super::handoff::precheck_handoff_launch(
+                sessions,
+                from,
+                task,
+                all,
+                &planned.launch,
+                replacing,
+            )?;
+            Ok(PreparedHandoff::New(Box::new(planned)))
+        }
+        (Err(_), _) => Err("handoff target changed; try again".into()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_item_handoff(
+    sessions: &mut Sessions,
+    task: &crate::ledger::Task,
+    all: &[crate::ledger::Task],
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    prepared: Option<PlannedLaunch>,
+) -> Result<(PathBuf, PreparedHandoff, TakenHandoffSource), String> {
+    if sessions.stopped() {
+        return Err("core is stopping".into());
+    }
+    if sessions.close_hold.handoff_stopping.contains(from) {
+        return Err("handoff target changed; try again".into());
+    }
+    super::handoff::check_handoff_source_idle(sessions, from)?;
+    let prepared_handoff = prepare_item_handoff_target(
+        sessions,
+        task,
+        all,
+        from,
+        to,
+        acp_agent,
+        pick,
+        prepared,
+        Some(from),
+    )?;
+    let home = sessions.home.clone();
+    let taken = sessions.take_handoff_source(from)?;
+    Ok((home, prepared_handoff, taken))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_item_handoff(
+    sessions: &mut Sessions,
+    stopping: Option<&std::sync::atomic::AtomicBool>,
+    home: &Path,
+    task: &crate::ledger::Task,
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    text: String,
+    prepared_handoff: PreparedHandoff,
+    stop_res: StopHandlesResult,
+) -> (Response, Option<OffLockStop>) {
+    let scrollback = match stop_res {
+        Ok(bytes) => bytes,
+        Err(failed) => {
+            let (err, unstopped, unproved) = *failed;
+            let orphan = sessions.restore_handoff_source(from, unstopped);
+            if orphan.is_none() {
+                super::exit_proof::record_hold(sessions, from, unproved, false, false);
+            }
+            return (Err(err), orphan.map(OffLockStop::Orphan));
+        }
+    };
+    if let Err(e) = sessions.finalize_stopped_source(from, scrollback) {
+        record_handoff_failure(
+            &crate::ledger::Ledger::open(home),
+            &task.id,
+            &task.place,
+            from,
+            &e,
+        );
+        return (Err(e), None);
+    }
+    commit_item_handoff(
+        sessions,
+        stopping,
+        home,
+        task,
+        from,
+        to,
+        acp_agent,
+        pick,
+        text,
+        prepared_handoff,
+        true,
     )
+}
+
+/// Validates and starts (or re-validates an existing) item hand-off target right before reseating.
+/// Returns `Ok((target_id, started_new))` or `Err((reason, always_record_failure))`.
+#[allow(clippy::too_many_arguments)]
+fn resolve_commit_target(
+    sessions: &mut Sessions,
+    task_now: &crate::ledger::Task,
+    all: &[crate::ledger::Task],
+    from: &str,
+    now_target: Result<String, Box<Launch>>,
+    prepared: PreparedHandoff,
+) -> Result<(String, bool), (String, bool)> {
+    match (now_target, prepared) {
+        (Err(now), PreparedHandoff::New(mut planned)) => {
+            let now_auth = handoff_authority(sessions, all, from, &now).map_err(|e| (e, false))?;
+            if !same_start(
+                &now.start,
+                &now_auth,
+                &planned.launch.start,
+                &planned.authority,
+            ) {
+                return Err(("handoff target changed; try again".into(), false));
+            }
+            let launch = &mut planned.launch;
+            carry_source_readonly_sandbox(sessions, from, launch);
+            super::handoff::precheck_handoff_launch(sessions, from, task_now, all, launch, None)
+                .map_err(|e| (e, false))?;
+            let session = sessions
+                .start_with_parent_preserving_breaker(launch, Some(from))
+                .map_err(|e| (e, true))?;
+            launch.committed = true;
+            carry_source_level_after_start(sessions, from, &session.id);
+            Ok((session.id, true))
+        }
+        (Ok(id), PreparedHandoff::Existing(prev)) if id == prev => {
+            super::handoff::precheck_handoff_existing(sessions, from, task_now, all, &id, None)
+                .map_err(|e| (e, false))?;
+            Ok((id, false))
+        }
+        _ => Err(("handoff target changed; try again".into(), false)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn commit_item_handoff(
+    sessions: &mut Sessions,
+    stopping: Option<&std::sync::atomic::AtomicBool>,
+    home: &Path,
+    task: &crate::ledger::Task,
+    from: &str,
+    to: AgentKind,
+    acp_agent: Option<&str>,
+    pick: super::handoff::Pick,
+    text: String,
+    prepared: PreparedHandoff,
+    source_was_stopped: bool,
+) -> (Response, Option<OffLockStop>) {
+    let ledger = crate::ledger::Ledger::open(home);
+    let fail = |reason: String,
+                record: bool,
+                kill: Option<OffLockStop>|
+     -> (Response, Option<OffLockStop>) {
+        if record {
+            record_handoff_failure(&ledger, &task.id, &task.place, from, &reason);
+        }
+        (Err(reason), kill)
+    };
+    if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) || sessions.stopped() {
+        return fail("core is stopping".into(), source_was_stopped, None);
+    }
+    let all = match ledger.list() {
+        Ok(all) => all,
+        Err(e) => return fail(e, source_was_stopped, None),
+    };
+    let Some(task_now) = all
+        .iter()
+        .find(|t| {
+            t.id == task.id
+                && t.closed.is_none()
+                && t.seats.iter().any(|s| s.session == from && s.writes)
+        })
+        .cloned()
+    else {
+        return fail(
+            "handoff target changed; try again".into(),
+            source_was_stopped,
+            None,
+        );
+    };
+    let (conversation, now_target) = match super::handoff::handoff_target_for_item(
+        sessions, from, to, acp_agent, pick, true, &all,
+    ) {
+        Ok(v) => v,
+        Err(e) => return fail(e, source_was_stopped, None),
+    };
+    let (target_id, started_new) =
+        match resolve_commit_target(sessions, &task_now, &all, from, now_target, prepared) {
+            Ok(pair) => pair,
+            Err((e, always_record)) => return fail(e, source_was_stopped || always_record, None),
+        };
+    if let Err(e) = reseat_and_verify_item_handoff(
+        sessions,
+        &ledger,
+        &task_now.id,
+        from,
+        &target_id,
+        started_new,
+    ) {
+        let kill = started_new.then(|| sessions.take_for_rollback(&target_id, false));
+        return fail(e, true, kill);
+    }
+    crate::events::tasks(&task_now.place);
+    let strict = match super::handoff::source_strict_acp_ceiling(sessions, &all, from) {
+        Ok(s) => s,
+        Err(e) => {
+            let kill = started_new.then(|| sessions.take_for_rollback(&target_id, false));
+            return fail(e, true, kill);
+        }
+    };
+    match finish_handoff_send(
+        sessions,
+        from,
+        &target_id,
+        &conversation,
+        text,
+        pick,
+        strict,
+    ) {
+        Ok(reply) => (Ok(reply), None),
+        Err(e) => {
+            let kill = started_new.then(|| sessions.take_for_rollback(&target_id, false));
+            fail(e, true, kill)
+        }
+    }
+}
+
+fn finish_handoff_send(
+    sessions: &mut Sessions,
+    from: &str,
+    target_id: &str,
+    conversation: &str,
+    text: String,
+    pick: super::handoff::Pick,
+    strict: Option<crate::api::CanonicalMode>,
+) -> Response {
+    #[cfg(test)]
+    if let Some(err) = FORCE_HANDOFF_FINISH_ERR.take() {
+        return Err(err);
+    }
+    sessions.handoff_finish(from, target_id, conversation, text, pick, strict)
+}
+
+fn reseat_and_verify_item_handoff(
+    sessions: &Sessions,
+    ledger: &crate::ledger::Ledger,
+    task_id: &str,
+    from: &str,
+    target_id: &str,
+    started_new: bool,
+) -> Result<(), String> {
+    let prior = [from.to_string()];
+    let read_only = sessions.launched_read_only(target_id);
+    #[cfg(test)]
+    if let Some(err) = FORCE_HANDOFF_RESEAT_ERR.take() {
+        return Err(err);
+    }
+    ledger.reseat_failover(&prior, target_id, read_only, false, true, &|s| {
+        s != from && (started_new || s != target_id) && sessions.seat_now(s).live
+    })?;
+    let seated = ledger.list()?.into_iter().any(|t| {
+        t.id == task_id
+            && t.closed.is_none()
+            && t.seats
+                .iter()
+                .any(|s| s.session == target_id && s.writes == !read_only)
+    });
+    if seated {
+        Ok(())
+    } else {
+        Err("handoff target changed; try again".into())
+    }
+}
+
+fn check_acp_handoff_isolation(
+    sessions: &Sessions,
+    from: &str,
+    launch: &Launch,
+) -> Result<(), String> {
+    let name = acp_launch_agent(launch)?;
+    let from_meta = &sessions.entries.get(from).ok_or("session not found")?.meta;
+    let raw_bot_off = super::handoff::raw_target_bot_native_mcp(&sessions.home, launch)?
+        == Some(crate::api::NativeMcp::Off);
+    let requires_off = from_meta.no_mcp
+        || from_meta
+            .effective_grants
+            .as_ref()
+            .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off)
+        || launch.no_mcp
+        || raw_bot_off
+        || launch
+            .parent_grants
+            .as_ref()
+            .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off)
+        || launch
+            .effective_grants
+            .as_ref()
+            .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off);
+    if requires_off {
+        let variant = crate::acp::isolation::identify_variant(&sessions.home, name);
+        if !crate::acp::isolation::is_isolation_proved(&sessions.home, &variant.key) {
+            return Err(format!(
+                "caps_escalation_denied: native MCP isolation is not proved for ACP runtime {}",
+                variant.label
+            ));
+        }
+        if let Some(eff) = &launch.effective_grants
+            && eff.native_mcp != crate::api::NativeMcp::Off
+        {
+            return Err(
+                "caps_escalation_denied: ACP target cannot enforce native MCP isolation".into(),
+            );
+        }
+    }
+    if let (Some(fg), Some(tg)) = (&from_meta.effective_grants, &launch.effective_grants)
+        && ((tg.home_connectors && !fg.home_connectors)
+            || (fg.native_mcp == crate::api::NativeMcp::Off
+                && tg.native_mcp != crate::api::NativeMcp::Off)
+            || tg.mcp_servers.iter().any(|s| !fg.mcp_servers.contains(s))
+            || tg.skills.iter().any(|s| !fg.skills.contains(s)))
+    {
+        return Err("caps_escalation_denied: target session grants exceed source grants".into());
+    }
+    Ok(())
+}
+
+pub(super) fn precheck_acp_handoff(
+    sessions: &Sessions,
+    from: &str,
+    launch: &Launch,
+) -> Result<(), String> {
+    let name = acp_launch_agent(launch)?;
+    if launch.start.account.is_some() || launch.account.is_some() || launch.config.is_some() {
+        return Err("an ACP agent has no account; it signs in on its own".into());
+    }
+    crate::approval::check_agent(&sessions.home, name)?;
+    sessions.acp_prior(launch, name)?;
+    if launch.home_lock && launch.daily_sandbox.is_none() {
+        return Err("the Home seat lock is missing from this start".into());
+    }
+    verify_acp_home_isolation(&sessions.home, name, launch)?;
+    check_acp_handoff_isolation(sessions, from, launch)
+}
+
+fn stop_taken_handles(
+    mut taken: TakenHandoffSource,
+    force_group_kill: bool,
+    #[cfg(test)] on_wait: &mut dyn FnMut(),
+) -> StopHandlesResult {
+    if let Some(stale) = taken.stale.take() {
+        let stopped = stop_stale(&stale, true);
+        let pid_gone = wait_pid_exited(
+            stale.pid,
+            stale.started,
+            HANDOFF_STOP_WAIT,
+            #[cfg(test)]
+            on_wait,
+        );
+        let group_gone = pid_gone
+            && wait_group_exited(
+                stale.pid,
+                HANDOFF_STOP_WAIT,
+                #[cfg(test)]
+                on_wait,
+            );
+        if !stopped || !group_gone {
+            let pid = stale.pid;
+            taken.stale = Some(stale);
+            return Err(Box::new((
+                "session holder did not answer; the agent still runs".into(),
+                taken,
+                vec![pid],
+            )));
+        }
+    }
+    if let Some(mut pty) = taken.pty.take() {
+        let (pid, started, record) = (pty.pid(), pty.agent_started(), pty.holder().clone());
+        let res = pty.stop();
+        if force_group_kill && res.is_err() {
+            let _ = end_group(pid, started, &record);
+        }
+        let pid_gone = wait_pid_exited(
+            pid,
+            started,
+            HANDOFF_STOP_WAIT,
+            #[cfg(test)]
+            on_wait,
+        );
+        let group_gone = pid_gone
+            && wait_group_exited(
+                pid,
+                HANDOFF_STOP_WAIT,
+                #[cfg(test)]
+                on_wait,
+            );
+        if !group_gone {
+            taken.pty = Some(pty);
+            let err = match res {
+                Err(e) if e.ends_with("; the agent still runs") => e,
+                Err(e) => format!("{e}; the agent still runs"),
+                Ok(()) => "session holder did not answer; the agent still runs".into(),
+            };
+            return Err(Box::new((err, taken, vec![pid])));
+        }
+    }
+    if let Some(mut acp) = taken.acp.take() {
+        let pid = acp.pid();
+        // Seal terminal admission and drain any in-flight creates inside `stop()` BEFORE
+        // snapshotting terminal PIDs so exit proof covers every tracked + in-flight child.
+        acp.stop();
+        let term_pids = acp.terminal_pids();
+        let mut unproved = Vec::new();
+        if !wait_group_exited(
+            pid,
+            HANDOFF_STOP_WAIT,
+            #[cfg(test)]
+            on_wait,
+        ) {
+            unproved.push(pid);
+        }
+        for tpid in term_pids {
+            if !wait_group_exited(
+                tpid,
+                HANDOFF_STOP_WAIT,
+                #[cfg(test)]
+                on_wait,
+            ) && !unproved.contains(&tpid)
+            {
+                unproved.push(tpid);
+            }
+        }
+        if !unproved.is_empty() {
+            taken.acp = Some(acp);
+            return Err(Box::new((
+                "session holder did not answer; the agent still runs".into(),
+                taken,
+                unproved,
+            )));
+        }
+    }
+    #[cfg(test)]
+    on_wait();
+    Ok(taken.scrollback)
+}
+
+fn stop_taken_source(
+    taken: TakenHandoffSource,
+    #[cfg(test)] mut on_wait: impl FnMut(),
+) -> StopHandlesResult {
+    #[cfg(test)]
+    if let Some(err) = FORCE_HANDOFF_STOP_ERR.take() {
+        let pgids = super::exit_proof::unproved_pgids_of(&taken);
+        return Err(Box::new((err, taken, pgids)));
+    }
+    stop_taken_handles(
+        taken,
+        false,
+        #[cfg(test)]
+        &mut on_wait,
+    )
+}
+
+/// Completes off-lock stop cleanup: orphaned handles are stopped directly, while rolled-back
+/// hand-off targets retain their K4 reservation (`handoff_stopping` + `Running` row) until
+/// full exit is proved, and only then clear `handoff_stopping`, `acp_loading`, and close the row.
+pub(super) fn finish_off_lock_stop<'a>(
+    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+    stop: OffLockStop,
+    #[cfg(test)] mut on_wait: impl FnMut(),
+) {
+    match stop {
+        OffLockStop::Orphan(taken) => super::exit_proof::stop_handles_off_lock(taken),
+        OffLockStop::RollbackTarget {
+            id,
+            taken,
+            remove_unsaved,
+        } => {
+            let id_guard = id.clone();
+            let mut guard = HandoffStopGuard::new(move || {
+                eprintln!(
+                    "handoff rollback {id_guard}: unwound before exit proof; retaining live K4 reservation"
+                );
+            });
+            #[cfg(test)]
+            let forced = FORCE_ROLLBACK_STOP_ERR.take();
+            #[cfg(not(test))]
+            let forced: Option<String> = None;
+            let stop_res = match forced {
+                Some(err) => {
+                    #[cfg(test)]
+                    on_wait();
+                    let pgids = super::exit_proof::unproved_pgids_of(&taken);
+                    Err(Box::new((err, taken, pgids)))
+                }
+                None => stop_taken_handles(
+                    taken,
+                    true,
+                    #[cfg(test)]
+                    &mut on_wait,
+                )
+                .map(|_| ()),
+            };
+            match stop_res {
+                Ok(()) => match relock() {
+                    Some(mut sessions) => {
+                        guard.disarm();
+                        sessions.close_hold.handoff_stopping.remove(&id);
+                        sessions.close_hold.acp_loading.remove(&id);
+                        if remove_unsaved {
+                            super::exit_proof::finish_remove_unsaved(&mut sessions, &id);
+                        } else if let Err(e) = sessions.close_now(&id, true) {
+                            eprintln!("handoff rollback close {id} failed: {e}");
+                        }
+                    }
+                    None => {
+                        guard.disarm();
+                        eprintln!(
+                            "handoff rollback {id}: registry poisoned after exit proof; reservation retained"
+                        );
+                    }
+                },
+                Err(failed) => {
+                    let (err, unstopped, unproved) = *failed;
+                    eprintln!(
+                        "handoff rollback {id}: exit proof failed ({err}); retaining retryable K4 hold"
+                    );
+                    let orphan = match relock() {
+                        Some(mut sessions) => {
+                            let orphan = sessions.restore_handoff_source(&id, unstopped);
+                            if orphan.is_none() {
+                                sessions.close_hold.handoff_stopping.remove(&id);
+                                super::exit_proof::record_hold(
+                                    &mut sessions,
+                                    &id,
+                                    unproved,
+                                    remove_unsaved,
+                                    true,
+                                );
+                            }
+                            orphan
+                        }
+                        None => Some(unstopped),
+                    };
+                    drop(orphan);
+                    guard.disarm();
+                }
+            }
+        }
+    }
+}
+
+impl Sessions {
+    fn take_handoff_source(&mut self, from: &str) -> Result<TakenHandoffSource, String> {
+        let entry = self.entry(from)?;
+        let scrollback = entry.pty.as_ref().map(Pty::snapshot);
+        let taken = TakenHandoffSource {
+            pty: entry.pty.take(),
+            acp: entry.acp.take(),
+            stale: entry.stale.take(),
+            scrollback,
+        };
+        self.close_hold.handoff_stopping.insert(from.to_string());
+        Ok(taken)
+    }
+    fn restore_handoff_source(
+        &mut self,
+        from: &str,
+        taken: TakenHandoffSource,
+    ) -> Option<TakenHandoffSource> {
+        let Some(entry) = self.entries.get_mut(from) else {
+            return Some(taken);
+        };
+        if entry.meta.state != SessionState::Running || entry.agent_ended {
+            return Some(taken);
+        }
+        if let Some(pty) = taken.pty {
+            entry.pty = Some(pty);
+        }
+        if let Some(acp) = taken.acp {
+            entry.acp = Some(acp);
+        }
+        if let Some(stale) = taken.stale {
+            entry.stale = Some(stale);
+        }
+        None
+    }
+    /// Detaches live process handles from a newly started rollback target while keeping its row
+    /// `Running` and reserved in `handoff_stopping` so `seat_now(id).live == true` maintains K4
+    /// writer exclusion until off-lock exit proof completes.
+    fn take_for_rollback(&mut self, id: &str, remove_unsaved: bool) -> OffLockStop {
+        let taken = match self.entries.get_mut(id) {
+            Some(entry) => TakenHandoffSource {
+                pty: entry.pty.take(),
+                acp: entry.acp.take(),
+                stale: entry.stale.take(),
+                scrollback: None,
+            },
+            None => TakenHandoffSource {
+                pty: None,
+                acp: None,
+                stale: None,
+                scrollback: None,
+            },
+        };
+        self.close_hold.handoff_stopping.insert(id.to_string());
+        OffLockStop::RollbackTarget {
+            id: id.to_string(),
+            taken,
+            remove_unsaved,
+        }
+    }
+    fn collect_off_lock_stops(&mut self, extra: Option<OffLockStop>) -> Vec<OffLockStop> {
+        let mut stops = std::mem::take(&mut self.close_hold.pending_off_lock_stops);
+        if let Some(stop) = extra {
+            stops.push(stop);
+        }
+        stops
+    }
+    fn finalize_stopped_source(
+        &mut self,
+        from: &str,
+        scrollback: Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        if let Some(bytes) = scrollback {
+            self.queue_save(from.to_string(), bytes);
+        }
+        let mut canceled_sends = Vec::new();
+        if let Some(entry) = self.entries.get_mut(from) {
+            if let Some(token) = entry.token.take() {
+                crate::logs::unregister(&token);
+            }
+            entry.pty = None;
+            entry.acp = None;
+            entry.stale = None;
+            entry.token_hash = None;
+            entry.meta.pid = None;
+            entry.meta.holder_status = None;
+            if entry.meta.state == SessionState::Running {
+                entry.meta.state = resumable(&entry.meta);
+            }
+            entry.meta.ended_at.get_or_insert(queue::now_ms());
+            canceled_sends = entry.meta.send_queue.iter().map(|s| s.id.clone()).collect();
+            cancel_queue(entry);
+            cap_log(&mut entry.meta.send_log);
+        }
+        for send_id in canceled_sends {
+            self.send_meta.widget_hashes.remove(&send_id);
+        }
+        self.queue.close(from, false)?;
+        remove_hooks(&self.home, from)?;
+        crate::sandbox::daily::remove_daily_profile(&self.home, from);
+        super::hands_steer::release(&mut self.queue, from);
+        self.save()
+    }
 }
 
 /// V2-5b: a problem card's fix. The ended session starts again as it ran (its conversation resumed when there is one),
@@ -301,24 +1413,32 @@ fn clear_acp_prior(queue: &mut queue::Queue, old: &str, id: &str) -> Result<(), 
 }
 
 fn verify_acp_home_isolation(home: &Path, acp_agent: &str, launch: &Launch) -> Result<(), String> {
-    if !launch.home_lock {
-        return Ok(());
-    }
+    let parent_off = launch
+        .parent_grants
+        .as_ref()
+        .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off);
     let needs_off = launch
         .effective_grants
         .as_ref()
-        .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off);
-    if !needs_off {
+        .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off)
+        || parent_off;
+    if !needs_off || (!launch.home_lock && !parent_off) {
         return Ok(());
     }
     let variant = crate::acp::isolation::identify_variant(home, acp_agent);
     if !crate::acp::isolation::is_isolation_proved(home, &variant.key) {
-        return Err(
-            nunchiro_safety::grants::GrantsRefusal::AcpIsolationUnproved {
-                variant: variant.label,
-            }
-            .to_string(),
-        );
+        if launch.home_lock {
+            return Err(
+                nunchiro_safety::grants::GrantsRefusal::AcpIsolationUnproved {
+                    variant: variant.label,
+                }
+                .to_string(),
+            );
+        }
+        return Err(format!(
+            "caps_escalation_denied: native MCP isolation is not proved for ACP runtime {}",
+            variant.label
+        ));
     }
     Ok(())
 }
@@ -475,7 +1595,7 @@ impl Sessions {
         verify_acp_home_isolation(&self.home, name, launch)?;
         let resolved_mcp =
             crate::acp::mcp::resolve_for_launch(&self.home, launch.effective_grants.as_ref());
-        let acp = crate::acp::Acp::spawn_with_readonly(
+        let mut acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
             &self.home,
@@ -486,6 +1606,9 @@ impl Sessions {
             &launch.permission,
             resolved_mcp.wire,
         )?;
+        if let Some(ceiling) = launch.strict_acp_mode_ceiling {
+            acp.enforce_strict_mode_ceiling(ceiling);
+        }
         let id = launch.id.clone();
         match prior.first() {
             Some(old) => clear_acp_prior(&mut self.queue, old, &id)?,
@@ -505,7 +1628,8 @@ impl Sessions {
         self.entries
             .insert(id.clone(), acp_entry(meta.clone(), token, launch, acp));
         if let Err(e) = self.save() {
-            rollback_failed_acp_save(&mut self.entries, &mut self.close_hold.acp_loading, &id);
+            let stop = self.take_for_rollback(&id, true);
+            self.close_hold.pending_off_lock_stops.push(stop);
             return Err(e);
         }
         // shortcut: the agent's own list decides at apply time (`Acp::want` says an unlisted value in the chat and
@@ -818,19 +1942,6 @@ fn failed_session_meta(
         by_machine: None,
         acp_agent, // V2-4b: the sheet and the install page need the name
     }
-}
-
-fn rollback_failed_acp_save(
-    entries: &mut BTreeMap<String, Entry>,
-    acp_loading: &mut BTreeMap<String, Vec<String>>,
-    id: &str,
-) {
-    if let Some(mut entry) = entries.remove(id)
-        && let Some(acp) = entry.acp.as_mut()
-    {
-        acp.stop();
-    }
-    acp_loading.remove(id);
 }
 
 fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {

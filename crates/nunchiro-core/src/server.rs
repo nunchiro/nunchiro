@@ -151,7 +151,7 @@ fn dispatch_owner_tree_or_close<'a>(
     sessions: std::sync::MutexGuard<'a, Sessions>,
     home: &Path,
     request: Request,
-    relock: impl FnOnce() -> Option<std::sync::MutexGuard<'a, Sessions>>,
+    relock: impl Fn() -> Option<std::sync::MutexGuard<'a, Sessions>>,
 ) -> Result<Response, (std::sync::MutexGuard<'a, Sessions>, Request)> {
     // Q9 en-b-J6-2: an added folder is checked on disk off the registry lock (owner only: `check_agent` above).
     if let Request::Tree(TreeReq::TreeEdit { edit }) = request {

@@ -549,14 +549,24 @@ impl Sessions {
         }
     }
     /// ORCH-2 §2.4, §2.5 (O2-10): exact live seat facts for `liveness::live`, including direct hold cause and quota.
+    /// A session the registry does not hold is unobserved, unless its close is pending or its machine says it ended.
     pub(crate) fn live_seat_facts(&self, id: &str) -> crate::liveness::live::LiveSeat {
+        use crate::liveness::live::{LiveSeat, ended_word};
         let Some(e) = self.entries.get(id) else {
-            return Default::default();
+            let closing = self.close_hold.closing.as_ref();
+            let ended = closing.is_some_and(|c| c.entry.meta.id == id)
+                || ended_word(self.seat_now(id).state);
+            return if ended {
+                LiveSeat::default()
+            } else {
+                LiveSeat::unseen()
+            };
         };
         let s = self.snapshot_session(&e.meta);
         let dialog = s.pending.iter().any(|p| p.kind == queue::Kind::Dialog);
-        crate::liveness::live::LiveSeat {
+        LiveSeat {
             name: e.meta.label.clone(),
+            unobserved: false,
             live: e.agent_live(),
             working: s.attention.working,
             waits: s.attention.asking

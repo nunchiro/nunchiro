@@ -111,7 +111,38 @@ pub(crate) struct WriterView {
     pub moved: bool,
     /// The commit the seat's session started at (`Session.start_commit`), read under the registry lock.
     pub start: Option<String>,
+    /// Quiet counts from here at the earliest (`Watched`); `last` stays as observed, since it names the stall episode.
+    pub quiet_from: u64,
 }
+
+/// When the pass last looked, and since when it has looked without a gap. Time nobody watched (the Mac slept, the core
+/// was down) is not quiet time: a seat reads stalled only after a full wait since the last gap.
+#[derive(Debug, Default)]
+struct Watched {
+    last_pass: u64,
+    from: u64,
+}
+
+impl Watched {
+    const fn new() -> Self {
+        Self {
+            last_pass: 0,
+            from: 0,
+        }
+    }
+    /// Opens a pass at `now` and gives the time quiet may count from: `now` itself on the first pass and after a gap.
+    fn open(&mut self, now: u64) -> u64 {
+        let last_pass = std::mem::replace(&mut self.last_pass, now);
+        if last_pass == 0 || now.saturating_sub(last_pass) > crate::liveness::live::GAP_MS {
+            self.from = now;
+        }
+        // A clock set back must not leave the start in the future.
+        self.from = self.from.min(now);
+        self.from
+    }
+}
+
+static WATCHED: Mutex<Watched> = Mutex::new(Watched::new());
 
 impl WriterView {
     pub(crate) fn turn_ended(&self) -> bool {
@@ -158,11 +189,12 @@ pub(crate) fn item_facts(
             moved: w.moved,
             verdict_at_head: verdict.is_some(),
         });
-    let quiet = now.saturating_sub(w.last.max(w.since));
+    let last = w.last.max(w.quiet_from);
+    let quiet = now.saturating_sub(last.max(w.since));
     let stalled = w.live
         && !settles
         && !w.held
-        && ((w.working && now.saturating_sub(w.last) >= crate::liveness::quiet_ms())
+        && ((w.working && now.saturating_sub(last) >= crate::liveness::quiet_ms())
             || (w.turn_ended() && !clean && quiet >= crate::liveness::stall_ms()));
     ItemFacts {
         turn_end_clean: clean.then(|| format!("{}@{}", w.session, w.head.as_deref().unwrap_or(""))),
@@ -259,6 +291,7 @@ pub(crate) fn pass_in_mode(
     if kernel == crate::liveness::shadow::Mode::Off {
         return;
     }
+    let quiet_from = WATCHED.lock().unwrap_or_else(|e| e.into_inner()).open(now);
     let shadow = kernel == crate::liveness::shadow::Mode::Shadow;
     let ledger = Ledger::open(home);
     let tasks = ledger.list().unwrap_or_default();
@@ -291,7 +324,7 @@ pub(crate) fn pass_in_mode(
                 && t.closed.is_none()
                 && t.custody.holder != crate::ledger::CustodyHolder::Owner
         }) {
-            if let Err(e) = item_pass(registry, home, task, rows, u2_on, now) {
+            if let Err(e) = item_pass(registry, home, task, rows, u2_on, quiet_from, now) {
                 eprintln!("policy: task {}: {e}", task.id);
             }
         }
@@ -313,6 +346,7 @@ fn item_pass(
     task: &Task,
     rows: &[Rule],
     u2_on: bool,
+    quiet_from: u64,
     now: u64,
 ) -> Result<(), String> {
     let mut writer = {
@@ -321,6 +355,9 @@ fn item_pass(
             .map_err(|_| "session registry unavailable")?;
         writer_of(&sessions, task)
     };
+    if let Some(w) = writer.as_mut() {
+        w.quiet_from = quiet_from;
+    }
     let rev = crate::ledger::revision_of(task);
     if let Some(w) = writer.as_mut().filter(|w| w.live) {
         if let Some((dirty, head)) = gate::tree_state_bounded(&w.cwd, GIT_WAIT) {
@@ -364,5 +401,42 @@ fn settle_line(registry: &Mutex<crate::sessions::Sessions>, rows: &[Rule], w: Op
         && let Err(e) = sessions.core_line(&w.session, gate::SETTLE_LINE.into())
     {
         eprintln!("policy: settle line to {} not queued: {e}", w.session);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const M: u64 = 60_000;
+    /// The minute, of 60 watched from `start`, at which the unattended row first replaces the writer.
+    fn replaced(clock: &mut Watched, w: &WriterView, start: u64) -> Option<u64> {
+        let task = r#"{"id": "t", "place": "/p", "title": "x", "created": 1, "updated": 1}"#;
+        let task: Task = serde_json::from_str(task).unwrap();
+        let rows = [Rule::new(Trigger::Stalled, Action::Replace, Some(1))];
+        (0..=60).find(|m| {
+            let (now, mut w) = (start + m * M, w.clone());
+            w.quiet_from = clock.open(now);
+            let facts = item_facts(&task, Some(&w), None, now);
+            !plan(&rows, &fired(&facts), &[]).is_empty()
+        })
+    }
+
+    #[test]
+    fn policy_sleep_is_no_stall_but_watched_quiet_is() {
+        let (t0, wake) = (1_000 * M, 1_480 * M);
+        for (working, wait) in [(true, 25), (false, 20)] {
+            let w = WriterView {
+                live: true,
+                working,
+                last: t0,
+                ..WriterView::default()
+            };
+            let mut clock = Watched::default();
+            clock.open(t0);
+            // Eight hours asleep, then a core's first pass: replaced only after a whole watched wait.
+            assert_eq!(replaced(&mut clock, &w, wake), Some(wait), "{working}");
+            clock = Watched::default();
+            assert_eq!(replaced(&mut clock, &w, wake), Some(wait), "{working}");
+        }
     }
 }

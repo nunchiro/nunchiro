@@ -491,3 +491,105 @@ fn wait_own_local_child_excludes_shell_parent_teammate_other_parent_and_remote()
         &working
     ));
 }
+
+#[test]
+fn orchestration_guide_start_commands_parse_cleanly() {
+    let parse_agent_start_tail = |tail: &[&str]| -> Result<(), String> {
+        let m2 = parse_start_m2(tail)?;
+        let mut session_args = vec![
+            "session".to_string(),
+            "start".to_string(),
+            "--label".to_string(),
+            "worker-1".to_string(),
+        ];
+        session_args.extend(m2.tail.iter().cloned());
+        super::super::parse(&session_args)?;
+        Ok(())
+    };
+
+    // Guardrail: `--parent` and `--after` are task-new flags, rejected by `agent start`.
+    for flag in ["--parent", "--after"] {
+        let err = parse_agent_start_tail(&[flag, "item-1"])
+            .expect_err(&format!("agent start must reject {flag}"));
+        assert!(
+            err.contains("unknown option"),
+            "unexpected error for {flag}: {err}"
+        );
+    }
+
+    let guide = include_str!("../guides/orchestration/guide.md");
+    let section = guide
+        .split("## Start and track work")
+        .nth(1)
+        .and_then(|s| s.split("\n## ").next())
+        .expect("guide has '## Start and track work'");
+    let step2 = section
+        .split("\n2. ")
+        .nth(1)
+        .and_then(|s| s.split("\n3. ").next())
+        .expect("section has step 2");
+
+    let spans: Vec<&str> = step2.split('`').skip(1).step_by(2).collect();
+
+    // 1) Every `nunchiro agent start ...` command shown in step 2 must parse cleanly.
+    let agent_start_cmds: Vec<&str> = spans
+        .iter()
+        .copied()
+        .filter(|s| s.starts_with("nunchiro agent start "))
+        .collect();
+    assert!(
+        !agent_start_cmds.is_empty(),
+        "step 2 must show at least one `nunchiro agent start` command"
+    );
+    for cmd in agent_start_cmds {
+        let tokens: Vec<&str> = cmd.split_whitespace().collect();
+        assert!(tokens.len() >= 4, "short agent start command: {cmd}");
+        let tail = &tokens[4..];
+        parse_agent_start_tail(tail)
+            .unwrap_or_else(|e| panic!("guide command `{cmd}` failed to parse: {e}"));
+    }
+
+    // 2) Every `--flag` recommended on the `Add ...` line for `agent start` must parse cleanly.
+    let add_line = step2
+        .lines()
+        .find(|l| l.trim_start().starts_with("Add "))
+        .expect("step 2 has an `Add ...` line for agent start options");
+    let add_flags: Vec<&str> = add_line
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| s.starts_with("--"))
+        .collect();
+    assert!(
+        !add_flags.is_empty(),
+        "Add line should list agent start flags"
+    );
+    for spec in add_flags {
+        let tokens: Vec<&str> = spec.split_whitespace().collect();
+        parse_agent_start_tail(&tokens)
+            .unwrap_or_else(|e| panic!("guide `agent start` option `{spec}` failed to parse: {e}"));
+    }
+
+    // 3) `--parent` and `--after` must be documented on `nunchiro task new`, matching task::USAGE.
+    let task_new_cmd = spans
+        .iter()
+        .copied()
+        .find(|s| s.starts_with("nunchiro task new "))
+        .expect("step 2 must show `nunchiro task new` for --parent / --after");
+    assert!(
+        task_new_cmd.contains("--parent") && task_new_cmd.contains("--after"),
+        "guide `task new` command must show --parent and --after: {task_new_cmd}"
+    );
+    let task_new_usage = super::super::task::USAGE
+        .lines()
+        .next()
+        .expect("task::USAGE has task new line");
+    for token in task_new_cmd.split_whitespace() {
+        if token.starts_with("--") {
+            assert!(
+                task_new_usage.contains(token),
+                "guide `task new` flag {token} missing from task::USAGE: {task_new_usage}"
+            );
+        }
+    }
+}

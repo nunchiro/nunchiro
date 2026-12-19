@@ -945,6 +945,7 @@ fn a_task_with_no_package_prints_as_before() {
         told: vec![],
         protected_seen: None,
         proof_lines: None,
+        auto_risk: Default::default(),
         review: Some(Review {
             revision: "r".into(),
             pass: true,

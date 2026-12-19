@@ -2210,6 +2210,37 @@
       ],
       "type": "object"
     },
+    "AutoRisk": {
+      "description": "Unreviewed Auto triggers remain relevant after the project absorbs the commits.",
+      "properties": {
+        "binary": {
+          "default": false,
+          "type": "boolean"
+        },
+        "files": {
+          "default": 0,
+          "description": "Largest file count that triggered review by size or binary content.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proof_inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "tests_changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
     "Background": {
       "description": "The lead's own text: what came before, what is decided, what must not change.",
       "properties": {
@@ -7577,6 +7608,9 @@
         "auto": {
           "description": "Made by the core for a lead's worktree that named no task: its title is the worktree's name.",
           "type": "boolean"
+        },
+        "auto_risk": {
+          "$ref": "#/$defs/AutoRisk"
         },
         "blockers": {
           "description": "The tasks of `after` that have not landed (`blockers`).",

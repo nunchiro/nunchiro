@@ -84,8 +84,7 @@ pub(super) fn route_here(
 pub(super) enum Ruled {
     /// No card: the yes is stored, and this line tells the coordinator the route.
     Line(String),
-    /// The user's card. `reason`: the rules asked for no card into main, and the card says why it is asked all the
-    /// same (`no_judge`, `host_gone`).
+    /// The owner decides by rule, by mode (`manual`), or on a fallback (`no_judge` or `host_gone`).
     Card { reason: Option<&'static str> },
 }
 

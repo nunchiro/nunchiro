@@ -679,6 +679,72 @@ fn test_file(path: &str, name: &str) -> bool {
         || (name.starts_with("test_") && name.ends_with(".py"))
 }
 
+impl AutoRisk {
+    pub(super) fn is_empty(&self) -> bool {
+        self.proof_inputs.is_empty()
+            && self.tests_changed.is_empty()
+            && !self.binary
+            && self.files == 0
+    }
+
+    fn include(&mut self, other: &Self) {
+        self.proof_inputs.extend(other.proof_inputs.iter().cloned());
+        self.tests_changed
+            .extend(other.tests_changed.iter().cloned());
+        self.binary |= other.binary;
+        self.files = self.files.max(other.files);
+    }
+
+    /// Use the same classification for the live gate and the durable record.
+    fn observe(&mut self, files: &[FileChange], judge: Option<&str>) {
+        let inputs = judge.map(judge_inputs).unwrap_or_default();
+        for file in files {
+            let path = file.path.to_ascii_lowercase();
+            let name = path.rsplit('/').next().unwrap_or_default();
+            if proof_input(&path, name, &inputs) {
+                self.proof_inputs.insert(file.path.clone());
+            }
+            if file.status != 'A' && test_file(&path, name) {
+                self.tests_changed.insert(file.path.clone());
+            }
+            self.binary |= file.binary;
+        }
+        if files.len() > AUTO_MAX_FILES as usize || self.binary {
+            self.files = self.files.max(files.len() as u32);
+        }
+    }
+}
+
+fn auto_reasons(
+    task: &Task,
+    diff: &Diff,
+    sibling_lines: Option<u32>,
+    judge: Option<&str>,
+    reasons: &mut Vec<Reason>,
+) {
+    let mut risk = task.auto_risk.clone();
+    let mut files = risk.files;
+    if let Diff::Known { files: live } = diff {
+        risk.observe(live, judge);
+        files = files.max(live.len() as u32);
+    }
+    reasons.extend(risk.proof_inputs.into_iter().map(Reason::ProofInput));
+    reasons.extend(risk.tests_changed.into_iter().map(Reason::TestsChanged));
+    let lines = diff
+        .lines()
+        .unwrap_or_default()
+        .max(task.proof_lines.unwrap_or(0));
+    if files > AUTO_MAX_FILES || lines > AUTO_MAX_LINES || risk.binary {
+        reasons.push(Reason::Large { files, lines });
+    }
+    if let Some(other) = sibling_lines {
+        let lines = lines.saturating_add(other);
+        if lines > AUTO_SIBLING_MAX_LINES {
+            reasons.push(Reason::SiblingLarge { lines });
+        }
+    }
+}
+
 /// Pure policy over core observations. A missing sibling count means a probe failed.
 pub(crate) fn need(
     task: &Task,
@@ -691,46 +757,16 @@ pub(crate) fn need(
     use Reason::*;
     let way = effective_way(rules);
     let auto = way == "auto";
-    let inputs = judge.map(judge_inputs).unwrap_or_default();
     let mut reasons = Vec::new();
     if let Diff::Known { files } = diff {
         for file in files {
             if under(&file.path, &rules.review_paths) {
                 reasons.push(ProtectedPath(file.path.clone()));
             }
-            if auto {
-                let path = file.path.to_ascii_lowercase();
-                let name = path.rsplit('/').next().unwrap_or_default();
-                if proof_input(&path, name, &inputs) {
-                    reasons.push(ProofInput(file.path.clone()));
-                }
-                if file.status != 'A' && test_file(&path, name) {
-                    reasons.push(TestsChanged(file.path.clone()));
-                }
-            }
         }
-        if auto {
-            // Landing can empty the live diff without a reviewer ever seeing the change.
-            let lines = diff
-                .lines()
-                .unwrap_or_default()
-                .max(task.proof_lines.unwrap_or(0));
-            if files.len() > AUTO_MAX_FILES as usize
-                || lines > AUTO_MAX_LINES
-                || files.iter().any(|f| f.binary)
-            {
-                reasons.push(Large {
-                    files: files.len() as u32,
-                    lines,
-                });
-            }
-            if let Some(other) = sibling_lines {
-                let lines = lines.saturating_add(other);
-                if lines > AUTO_SIBLING_MAX_LINES {
-                    reasons.push(SiblingLarge { lines });
-                }
-            }
-        }
+    }
+    if auto {
+        auto_reasons(task, diff, sibling_lines, judge, &mut reasons);
     }
     if (matches!(diff, Diff::Unknown) && (way != "team" || !rules.review_paths.is_empty()))
         || (auto && sibling_lines.is_none())
@@ -829,6 +865,8 @@ pub(super) fn inherit(target: &mut Task, source: &Task, now: u64) {
     if let Some(seen) = source.protected_seen.clone() {
         union_seen(target, seen);
     }
+    target.auto_risk.include(&source.auto_risk);
+    target.proof_lines = target.proof_lines.max(source.proof_lines);
     target.fixes = target
         .fixes
         .max(source.fixes)
@@ -851,6 +889,7 @@ pub(crate) fn remember(
     rules: &Place,
     revision: Option<&str>,
     diff: &Diff,
+    judge: Option<&str>,
 ) -> Result<Option<Task>, String> {
     let (Some(pin), Diff::Known { files }) = (revision, diff) else {
         return Ok(None);
@@ -858,13 +897,15 @@ pub(crate) fn remember(
     if passed(task, revision) || task.worktrees.is_empty() {
         return Ok(None);
     }
+    let mut risk = task.auto_risk.clone();
+    risk.observe(files, judge.or(rules.judge.as_deref()));
     let files: Vec<_> = files
         .iter()
         .filter(|f| under(&f.path, &rules.review_paths))
         .map(|f| f.path.clone())
         .collect();
     let lines = diff.lines().filter(|&lines| lines > 0);
-    if files.is_empty() && lines <= task.proof_lines {
+    if files.is_empty() && lines <= task.proof_lines && risk == task.auto_risk {
         return Ok(None);
     }
     ledger
@@ -876,6 +917,7 @@ pub(crate) fn remember(
                 ));
             }
             record_lines(t, revision, lines);
+            t.auto_risk = risk;
             if !files.is_empty() {
                 union_seen(
                     t,
@@ -885,7 +927,9 @@ pub(crate) fn remember(
                     },
                 );
             }
-            Ok(task.proof_lines != t.proof_lines || task.protected_seen != t.protected_seen)
+            Ok(task.proof_lines != t.proof_lines
+                || task.protected_seen != t.protected_seen
+                || task.auto_risk != t.auto_risk)
         })
         .map(Some)
 }
@@ -1519,9 +1563,16 @@ fn merge_policy_empty_diff_does_not_create_a_line_count() {
         assert_eq!(diff.lines(), Some(0));
         let rules = ledger.place(&task.place);
         assert!(
-            remember(ledger, task, &rules, Some(&pin), &diff)
-                .unwrap()
-                .is_none()
+            remember(
+                ledger,
+                task,
+                &rules,
+                Some(&pin),
+                &diff,
+                rules.judge.as_deref()
+            )
+            .unwrap()
+            .is_none()
         );
         assert_eq!(ledger.list().unwrap()[0].proof_lines, None);
     });

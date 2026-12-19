@@ -1432,22 +1432,22 @@ pub(crate) fn serve(
             let diff = rev
                 .as_deref()
                 .map_or(Diff::Unknown, |pin| changed(task, Some(pin)));
-            if let Some(updated) = review::remember(&ledger, task, &rules, rev.as_deref(), &diff)? {
+            let command = if rules.way == "auto" {
+                judge_of(&rules, &task.place)
+            } else {
+                None
+            };
+            let judge = command.as_deref();
+            if let Some(updated) =
+                review::remember(&ledger, task, &rules, rev.as_deref(), &diff, judge)?
+            {
                 view.task = updated;
             }
             let task = &view.task;
-            let judge = (rules.way == "auto")
-                .then(|| judge_of(&rules, &task.place))
-                .flatten();
-            let need = review::assess(
-                task,
-                &rules,
-                rev.as_deref(),
-                &diff,
-                judge.as_deref(),
-                || ledger.list().ok(),
-            );
-            let revision = merge_revision(&view, &need, rev.as_deref(), judge.as_deref())?;
+            let need = review::assess(task, &rules, rev.as_deref(), &diff, judge, || {
+                ledger.list().ok()
+            });
+            let revision = merge_revision(&view, &need, rev.as_deref(), judge)?;
             if task.merge.as_ref().is_some_and(|m| {
                 m.revision == revision && (m.into.is_none() || need != review::Need::OwnerCard)
             }) {

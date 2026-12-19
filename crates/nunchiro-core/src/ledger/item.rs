@@ -7,6 +7,7 @@ use super::links;
 use super::package;
 use super::redact;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// Maximum characters stored in `Signal.note` (§3.1).
@@ -21,6 +22,20 @@ const ASK_OPTION_MAX: usize = 200;
 pub struct ProtectedSeen {
     pub revision: String,
     pub files: Vec<String>,
+}
+
+/// Unreviewed Auto triggers remain relevant after the project absorbs the commits.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct AutoRisk {
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub proof_inputs: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub tests_changed: BTreeSet<String>,
+    pub binary: bool,
+    /// Largest file count that triggered review by size or binary content.
+    pub files: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +68,8 @@ pub struct Task {
     /// Largest unreviewed diff observed before a merge can empty it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof_lines: Option<u32>,
+    #[serde(default, skip_serializing_if = "AutoRisk::is_empty")]
+    pub auto_risk: AutoRisk,
     /// Slice h: lessons its seats proposed, at most `LEARNED_KEPT`. They are no notes: the user's yes on the merge
     /// card copies one to `notes.json`; a dropped task's lessons go with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

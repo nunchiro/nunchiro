@@ -49,10 +49,10 @@ pub use close::{
 };
 use item::Stored;
 pub use item::{
-    Advance, Ask, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemEvent, ItemReceipt, Lesson,
-    Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ProtectedSeen, ReceiptBy, Review,
-    SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task,
-    Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
+    Advance, Ask, AutoRisk, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemEvent,
+    ItemReceipt, Lesson, Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ProtectedSeen,
+    ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome,
+    Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
 pub(crate) use item_ops::{DeriveFacts, answer_item_ask, derive_item_status, enrich_views};
 pub use item_ops::{
@@ -1353,6 +1353,7 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
             && t.closed.is_none()
             && t.protected_seen.is_none()
             && t.proof_lines.is_none()
+            && t.auto_risk.is_empty()
             && empty(t)
     };
     let waited: Vec<String> = tasks
@@ -1547,6 +1548,7 @@ fn build_new_task(
         review: None,
         protected_seen: None,
         proof_lines: None,
+        auto_risk: AutoRisk::default(),
         learned: vec![],
         merge: None,
         granted: vec![],
@@ -1594,10 +1596,12 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
             None => task.redact_text(),
             Some(prev) if task != prev => {
                 if task.review != prev.review
+                    && !task.worktrees.is_empty()
                     && task.review.as_ref().is_some_and(|r| r.pass && !r.lead)
                 {
                     task.protected_seen = None;
                     task.proof_lines = None;
+                    task.auto_risk = AutoRisk::default();
                 }
                 if prev.is_code_item() && !task.is_code_item() {
                     task.ever_code = true;

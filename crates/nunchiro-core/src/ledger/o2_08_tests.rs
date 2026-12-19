@@ -1,5 +1,6 @@
 //! Red-first unit and integration tests for M2 O2-08 (SF-A, SF-B, K4 checkout key, K9 close guard,
 //! `task prove` + `proof = "claim"|"core"`, and stale ask refusal).
+use super::review::{Need, Reason, need, policy_worktree, require_proof};
 use super::*;
 use std::path::PathBuf;
 
@@ -1704,4 +1705,121 @@ fn an_old_pass_cannot_cover_new_or_unreadable_changes() {
             .contains("could not read the diff")
     );
     std::fs::remove_dir_all(home).unwrap();
+}
+
+fn check_landed_risk(expected: Reason, edit: impl FnOnce(&Path)) {
+    policy_worktree("auto", |home, ledger, task| {
+        let wt = &task.worktrees[0];
+        std::fs::write(wt.join("tests.rs"), "original\n").unwrap();
+        policy_git(wt, &["add", "tests.rs"]);
+        policy_git(wt, &["commit", "-qm", "baseline"]);
+        policy_git(
+            &task.place,
+            &["merge", "--ff-only", &revision_of(task).unwrap()],
+        );
+        ledger
+            .set_rule(&task.place, |p| {
+                p.judge = Some("test -f code".into());
+                Ok(())
+            })
+            .unwrap();
+        edit(wt);
+        policy_git(wt, &["add", "."]);
+        policy_git(wt, &["commit", "-qm", "change"]);
+        let pin = revision_of(task).unwrap();
+        let rules = ledger.place(&task.place);
+        let policy = |t: &Task, diff: &Diff| {
+            need(t, &rules, Some(&pin), diff, Some(0), rules.judge.as_deref())
+        };
+        let risk = Need::Review(vec![expected]);
+        assert_eq!(policy(task, &changed(task, Some(&pin))), risk);
+        policy_request(home, task, "prove").unwrap();
+        let proved = ledger.list().unwrap().remove(0);
+        require_proof(&proved, Some(&pin), rules.judge.as_deref()).unwrap();
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        let empty = changed(&proved, Some(&pin));
+        assert_eq!(empty.lines(), Some(0));
+        assert_eq!(policy(&proved, &empty), risk);
+        assert!(
+            policy_request(home, task, "merge")
+                .unwrap_err()
+                .contains("not approved")
+        );
+        assert!(
+            policy_done(ledger, task, &|_| Ok(Default::default()))
+                .unwrap_err()
+                .contains("not approved")
+        );
+        let (target, _) = ledger
+            .make(&task.place, Some("lead"), "another", &[], false, 4)
+            .unwrap();
+        let moved = ledger.attach(&target.id, wt, 5).unwrap();
+        assert_eq!(policy(&moved, &empty), risk);
+        assert!(
+            policy_done(ledger, task, &|_| Ok(Default::default()))
+                .unwrap_err()
+                .contains("not approved")
+        );
+        let verdict = |lead, pass| {
+            ledger
+                .review(
+                    &moved.id,
+                    Review {
+                        revision: pin.clone(),
+                        pass,
+                        lead,
+                        name: "Reviewer".into(),
+                        by: "review".into(),
+                        at: 6,
+                        note: String::new(),
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(policy(&verdict(true, true), &empty), risk);
+        let failed = verdict(false, false);
+        let Need::Review(reasons) = policy(&failed, &empty) else {
+            panic!()
+        };
+        assert!(reasons.contains(&Reason::PriorChanges));
+        assert_eq!(failed.auto_risk, proved.auto_risk);
+        let reviewed = verdict(false, true);
+        assert_eq!(policy(&reviewed, &empty), Need::Proof);
+        assert!(
+            serde_json::to_value(&reviewed)
+                .unwrap()
+                .get("auto_risk")
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn landed_auto_risk_existing_test() {
+    check_landed_risk(Reason::TestsChanged("tests.rs".into()), |wt| {
+        std::fs::write(wt.join("tests.rs"), "changed\n").unwrap();
+    });
+}
+
+#[test]
+fn landed_auto_risk_judge_input() {
+    check_landed_risk(Reason::ProofInput("code".into()), |wt| {
+        std::fs::write(wt.join("code"), "changed\n").unwrap();
+    });
+}
+
+#[test]
+fn landed_auto_risk_many_small_files() {
+    check_landed_risk(Reason::Large { files: 6, lines: 6 }, |wt| {
+        for i in 0..6 {
+            std::fs::write(wt.join(format!("file-{i}")), "line\n").unwrap();
+        }
+    });
+}
+
+#[test]
+fn landed_auto_risk_binary() {
+    check_landed_risk(Reason::Large { files: 1, lines: 0 }, |wt| {
+        std::fs::write(wt.join("image"), [0, 1, 2]).unwrap();
+    });
 }

@@ -88,8 +88,8 @@ fn act(
                 && let Some(pin) = revision_of(task)
             {
                 let diff = changed(task, Some(&pin));
-                review::remember(&ledger, task, &rules, Some(&pin), &diff)?;
                 let judge = judge_of(&rules, &task.place);
+                review::remember(&ledger, task, &rules, Some(&pin), &diff, judge.as_deref())?;
                 if review::assess(task, &rules, Some(&pin), &diff, judge.as_deref(), || {
                     ledger.list().ok()
                 }) == review::Need::Proof

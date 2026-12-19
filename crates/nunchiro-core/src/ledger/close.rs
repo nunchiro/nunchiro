@@ -524,8 +524,12 @@ pub(crate) fn close_item_with_hooks(
     }
     // Step 2 (OUTSIDE both ledger and registry locks): refresh PRs, compute git unmerged & revision.
     let agent_done = !req.is_owner && req.how == "done";
-    let inspect =
-        agent_done && (!snap.task.worktrees.is_empty() || snap.task.protected_seen.is_some());
+    let inspect = agent_done
+        && (!snap.task.worktrees.is_empty()
+            || snap.task.protected_seen.is_some()
+            || (snap.rules.way == "auto"
+                && (!snap.task.auto_risk.is_empty()
+                    || snap.task.proof_lines.unwrap_or(0) > review::AUTO_MAX_LINES)));
     let review_rev = (!snap.task.worktrees.is_empty())
         .then(|| revision_of(&snap.task))
         .flatten();
@@ -557,6 +561,7 @@ pub(crate) fn close_item_with_hooks(
         &snap.rules,
         review_rev.as_deref(),
         &diff,
+        judge.as_deref(),
     )? {
         snap.seq = updated.seq;
         snap.task = updated;
@@ -978,7 +983,7 @@ pub(crate) fn op_prove(
         );
     }
     let diff = changed(&task, Some(&rev));
-    review::remember(ledger, &task, &place, Some(&rev), &diff)?;
+    review::remember(ledger, &task, &place, Some(&rev), &diff, Some(&judge))?;
     let trees = prove_trees(&task, &rev)?;
     let log = home.join("judge").join(format!("prove-{}.log", task.id));
     crate::judge::run(&judge, &trees, home, crate::judge::LIMIT, &log)?;

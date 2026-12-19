@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Maximum lifecycle history entries kept on a Work Item.
-const HISTORY_MAX: usize = 50;
+pub(super) const HISTORY_MAX: usize = 50;
 /// Bounded git timeout for close-guard unmerged/dirty probes (computed off-lock).
 const GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// `settings.json` feature key for K9 close-guard enforcement (§5.1, §7 Decision 5).
@@ -433,6 +433,7 @@ pub(crate) struct CloseSnapshot {
     pub task: Task,
     pub seq: u64,
     pub pr_links: Vec<(String, u32)>,
+    pub rules: Place,
     pub place_proof: String,
     /// MF-5: the place's explicit judge at Step 1; a core receipt must come from it.
     pub place_judge: Option<String>,
@@ -517,22 +518,21 @@ pub(crate) fn close_item_with_hooks(
         crate::board::rights::check_receipt(r)?;
     }
     // Step 1 (under ledger lock): capture `seq` and PR links.
-    let snap = ledger.read_close_snapshot(req.task_id)?;
+    let mut snap = ledger.read_close_snapshot(req.task_id)?;
     if snap.task.closed.is_some() && !(req.how == "done" && pending_done(&snap.task)) {
         return Ok((snap.task, vec![]));
     }
     // Step 2 (OUTSIDE both ledger and registry locks): refresh PRs, compute git unmerged & revision.
     let agent_done = !req.is_owner && req.how == "done";
-    let review_paths = if agent_done && !snap.task.worktrees.is_empty() {
-        ledger.try_place(&snap.task.place)?.review_paths
-    } else {
-        Vec::new()
-    };
-    let review_rev = if review_paths.is_empty() {
-        None
-    } else {
-        revision_of(&snap.task)
-    };
+    let inspect = agent_done
+        && (!snap.task.worktrees.is_empty()
+            || snap.task.protected_seen.is_some()
+            || (snap.rules.way == "auto"
+                && (!snap.task.auto_risk.is_empty()
+                    || snap.task.proof_lines.unwrap_or(0) > review::AUTO_MAX_LINES)));
+    let review_rev = (!snap.task.worktrees.is_empty())
+        .then(|| revision_of(&snap.task))
+        .flatten();
     let pr_states = if snap.pr_links.is_empty() {
         BTreeMap::new()
     } else {
@@ -544,25 +544,46 @@ pub(crate) fn close_item_with_hooks(
     } else {
         compute_unmerged(&snap.task)
     };
-    let current_rev = if agent_done && snap.place_proof == "core" {
-        prove_revision(&snap.task)
-    } else {
-        None
-    };
-    // R2-NIT-3: a place with no judge of its own is judged by its manifests' test command (`judge_of`), as `task prove`
-    // ran it; read here, off both locks, so a core receipt must come from that one too.
-    let judge = (current_rev.is_some() && snap.place_judge.is_none())
-        .then(|| super::ops::judge_default(&snap.task.place))
+    let check_proof =
+        agent_done && (snap.place_proof == "core" || (inspect && snap.rules.way == "auto"));
+    let current_rev = check_proof.then(|| prove_revision(&snap.task)).flatten();
+    let judge = check_proof
+        .then(|| judge_of(&snap.rules, &snap.task.place))
         .flatten();
-    let diff = if !review_paths.is_empty() && review_rev.is_none() {
+    let diff = if !snap.task.worktrees.is_empty() && review_rev.is_none() {
         Diff::Unknown
     } else {
-        super::ops::changed(&snap.task, review_rev.as_deref().or(current_rev.as_deref()))
+        changed(&snap.task, review_rev.as_deref())
     };
+    if let Some(updated) = review::remember(
+        ledger,
+        &snap.task,
+        &snap.rules,
+        review_rev.as_deref(),
+        &diff,
+        judge.as_deref(),
+    )? {
+        snap.seq = updated.seq;
+        snap.task = updated;
+    }
+    let need = inspect.then(|| {
+        review::assess(
+            &snap.task,
+            &snap.rules,
+            review_rev.as_deref(),
+            &diff,
+            judge.as_deref(),
+            || ledger.list().ok(),
+        )
+    });
     let kind = diff.kind();
     let now_map = seat_states(&snap.task)?;
     // The registry hook has released its lock. Re-read after all other probes, before the ledger write.
-    if !review_paths.is_empty() && revision_of(&snap.task) != review_rev {
+    if (inspect && !snap.task.worktrees.is_empty() && revision_of(&snap.task) != review_rev)
+        || (check_proof
+            && (prove_revision(&snap.task) != current_rev
+                || judge_of(&snap.rules, &snap.task.place) != judge))
+    {
         return Err(format!(
             "item_changed: task {} changed during close check; retry",
             snap.task.id
@@ -573,9 +594,8 @@ pub(crate) fn close_item_with_hooks(
         &snap,
         &req,
         CloseStep2Facts {
-            review_paths,
+            need,
             review_rev,
-            diff,
             pr_states,
             unmerged,
             ignore_unmerged,
@@ -587,28 +607,31 @@ pub(crate) fn close_item_with_hooks(
         },
     )?;
     if !req.is_owner && !req.enforce_close_guard && !blockers.is_empty() {
-        let warning = format_warn_note(&closed.id, &blockers);
-        crate::events::push(crate::events::Event {
-            kind: "close_guard_warn".into(),
-            project: closed.place.clone(),
-            session: req.caller_session.map(str::to_string),
-            label: Some(req.caller_name.to_string()),
-            data: Some(serde_json::json!({
-                "task": closed.id,
-                "how": req.how,
-                "blockers": blockers,
-                "warning": warning,
-            })),
-            ..Default::default()
-        });
+        warn_open_work(&req, &closed, &blockers);
     }
     Ok((closed, blockers))
 }
 
+fn warn_open_work(req: &CloseRequest<'_>, closed: &Task, blockers: &[OpenWork]) {
+    let warning = format_warn_note(&closed.id, blockers);
+    crate::events::push(crate::events::Event {
+        kind: "close_guard_warn".into(),
+        project: closed.place.clone(),
+        session: req.caller_session.map(str::to_string),
+        label: Some(req.caller_name.to_string()),
+        data: Some(serde_json::json!({
+            "task": closed.id,
+            "how": req.how,
+            "blockers": blockers,
+            "warning": warning,
+        })),
+        ..Default::default()
+    });
+}
+
 pub(crate) struct CloseStep2Facts {
-    review_paths: Vec<String>,
+    need: Option<review::Need>,
     review_rev: Option<String>,
-    diff: Diff,
     pub pr_states: BTreeMap<(String, u32), PrSeen>,
     pub unmerged: Vec<UnmergedWorktree>,
     pub ignore_unmerged: bool,
@@ -629,24 +652,15 @@ fn open_child_ids(tasks: &[Task], id: &str) -> Vec<String> {
 }
 
 /// Place edits do not bump the task sequence. Compare against the same ledger read as the close.
-fn close_rules_changed(
-    stored: &item::Stored,
-    snap: &CloseSnapshot,
-    req: &CloseRequest<'_>,
-    facts: &CloseStep2Facts,
-) -> bool {
+fn close_rules_changed(stored: &item::Stored, snap: &CloseSnapshot) -> bool {
     let place = &snap.task.place;
     let (proof, judge) = place_rules(stored, place);
-    let paths = stored
-        .places
-        .get(place)
-        .map_or(&[][..], |p| p.review_paths.as_slice());
+    let now = stored.places.get(place).cloned().unwrap_or_default();
     proof != snap.place_proof
         || judge != snap.place_judge
-        || (!req.is_owner
-            && req.how == "done"
-            && !snap.task.worktrees.is_empty()
-            && paths != facts.review_paths)
+        || now.review_paths != snap.rules.review_paths
+        || review::effective_way(&now) != review::effective_way(&snap.rules)
+        || now.default_branch != snap.rules.default_branch
 }
 
 /// Validates and executes Step 3 inside `Ledger::change_then` under `CHANGE`.
@@ -658,7 +672,7 @@ pub(super) fn apply_close_step3(
     facts_in: &CloseStep2Facts,
 ) -> Result<(Task, Vec<OpenWork>, bool), String> {
     let open_children = open_child_ids(&stored.tasks, &snap.task.id);
-    let rules_changed = close_rules_changed(stored, snap, req, facts_in);
+    let rules_changed = close_rules_changed(stored, snap);
     let t = stored
         .tasks
         .iter_mut()
@@ -809,10 +823,18 @@ fn verify_agent_close_gates(
     if req.enforce_close_guard && !blockers.is_empty() {
         return Err(format_refusal(&t.id, blockers));
     }
-    if req.how == "done" {
-        facts_in
-            .diff
-            .require_review(t, &facts_in.review_paths, facts_in.review_rev.as_deref())?;
+    match &facts_in.need {
+        Some(review::Need::Review(reasons)) => {
+            review::require_pass(t, facts_in.review_rev.as_deref(), reasons, "done")?
+        }
+        Some(review::Need::Proof) => {
+            review::require_proof(
+                t,
+                facts_in.current_rev.as_deref(),
+                facts_in.judge.as_deref(),
+            )?;
+        }
+        _ => {}
     }
     if req.how == "done" && snap.place_proof == "core" {
         // MF-5: a receipt the core stored for an earlier judge does not prove the work to the place's judge now.
@@ -960,6 +982,8 @@ pub(crate) fn op_prove(
                 .into(),
         );
     }
+    let diff = changed(&task, Some(&rev));
+    review::remember(ledger, &task, &place, Some(&rev), &diff, Some(&judge))?;
     let trees = prove_trees(&task, &rev)?;
     let log = home.join("judge").join(format!("prove-{}.log", task.id));
     crate::judge::run(&judge, &trees, home, crate::judge::LIMIT, &log)?;

@@ -188,6 +188,7 @@ impl Sessions {
                 title,
                 place,
                 revision,
+                reason,
                 ..
             }) = &item.owner
             {
@@ -228,14 +229,18 @@ impl Sessions {
                 }
                 // Look 11-17 v5 item 8: answered, the task's cards leave the needs-decision column (a merge then
                 // retires them to done).
-                if let Some(t) = ledger.list()?.iter().find(|t| t.id == *task)
+                let tasks = ledger.list()?;
+                let current = tasks.iter().find(|t| t.id == *task);
+                if let Some(t) = current
                     && let Err(e) = crate::board::park_task(&self.home, t, false)
                 {
                     eprintln!("board: task {task} cards not moved back: {e}");
                 }
                 crate::events::tasks(place);
+                let evidence = queue::OwnerAsk::merge_evidence(reason.as_deref(), title);
+                let title = queue::OwnerAsk::merge_title(reason.as_deref(), title);
                 let body = match (yes, why.is_empty()) {
-                    (true, _) => merge_yes_line(task, title, revision),
+                    (true, _) => merge_approval_line(task, title, revision, evidence),
                     (false, true) => {
                         format!("The user said not yet to merging task {task} ({title}).")
                     }
@@ -243,21 +248,16 @@ impl Sessions {
                         format!("The user said not yet to merging task {task} ({title}): \"{why}\"")
                     }
                 };
-                if let Some(lead) = ledger
-                    .list()?
-                    .iter()
-                    .find(|t| t.id == *task)
-                    .and_then(|t| t.lead.clone())
-                {
+                if let Some(lead) = current.and_then(|t| t.lead.as_deref()) {
                     self.team_note(
                         place,
-                        &lead,
+                        lead,
                         None,
                         body,
                         crate::room::TeamNote {
                             what: if yes { "merge_yes" } else { "merge_no" }.into(),
                             worktree: None,
-                            name: Some(title.clone()),
+                            name: Some(title.into()),
                             branch: None,
                             merged: None,
                             seat: None,
@@ -1214,15 +1214,17 @@ fn typed_field(screen: &str, digit: &str) -> Option<String> {
 /// for the user; the goal's prompt says how to ask, as the Home lead's brief does.
 // Look 11-17 v4 Home N10: "The line is also in this project's room" was read as a line of the goal's file.
 pub(crate) const GOAL_NEXT: &str = "This goal is also posted as a message in this project's room. Plan it as tasks (`nunchiro task new`). If you need the user to decide or tell you something first, ask with your question tool, one question with its options, so the user sees a card that waits for them; never only as a line in chat.";
-/// The lead's line for the user's yes on a merge card. The exact commit: a lead that merges what it is told merges what
-/// was reviewed, whatever the worktree holds by now. Look 11-17 v3 (N31): merging a commit id, git's own message is
-/// "Merge commit '704fffb…'", which names no task; the line says what to write.
+/// On resume only the approval and revision remain, so make no claim about a review.
 pub(super) fn merge_yes_line(task: &str, title: &str, revision: &str) -> String {
+    merge_approval_line(task, title, revision, "approved")
+}
+
+fn merge_approval_line(task: &str, title: &str, revision: &str, evidence: &str) -> String {
     let short: String = revision.chars().take(7).collect();
     format!(
-        "The user said yes: merge task {task} ({title}) as reviewed at {short}. Merge exactly that commit as a merge commit (`git merge \
+        "The user said yes: merge task {task} ({title}), {evidence} at {short}. Merge exactly that commit as a merge commit (`git merge \
          --no-ff {revision}`), not the branch as it is now, and name the task in the merge's message (\"Merge task {task}: \
-         {title}\") instead of git's default; if anything changed since, have it reviewed and ask again."
+         {title}\") instead of git's default; if anything changed since, ask again for the new commit."
     )
 }
 pub(super) const NOT_ON_SCREEN: &str = "decision is no longer on screen";
@@ -1593,4 +1595,22 @@ mod outbox_answer_tests {
         ));
         let _ = std::fs::remove_dir_all(&home);
     }
+}
+
+#[test]
+fn merge_approval_names_only_the_evidence_on_the_card() {
+    for (kind, expected) in [
+        ("reviewed", "reviewed"),
+        ("proved", "verified"),
+        ("manual", "not reviewed, not verified"),
+    ] {
+        let label = queue::OwnerAsk::merge_evidence(Some(kind), "change");
+        let line = merge_approval_line("task", "change", "abcdef012", label);
+        assert!(
+            line.contains(&format!(", {expected} at abcdef0.")),
+            "{line}"
+        );
+        assert!(line.contains("git merge --no-ff abcdef012"));
+    }
+    assert!(!merge_yes_line("task", "change", "abcdef012").contains("reviewed"));
 }

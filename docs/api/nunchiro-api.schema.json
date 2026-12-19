@@ -2210,6 +2210,37 @@
       ],
       "type": "object"
     },
+    "AutoRisk": {
+      "description": "Unreviewed Auto triggers remain relevant after the project absorbs the commits.",
+      "properties": {
+        "binary": {
+          "default": false,
+          "type": "boolean"
+        },
+        "files": {
+          "default": 0,
+          "description": "Largest file count that triggered review by size or binary content.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proof_inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "tests_changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
     "Background": {
       "description": "The lead's own text: what came before, what is decided, what must not change.",
       "properties": {
@@ -7578,6 +7609,9 @@
           "description": "Made by the core for a lead's worktree that named no task: its title is the worktree's name.",
           "type": "boolean"
         },
+        "auto_risk": {
+          "$ref": "#/$defs/AutoRisk"
+        },
         "blockers": {
           "description": "The tasks of `after` that have not landed (`blockers`).",
           "items": {
@@ -7792,6 +7826,26 @@
             "$ref": "#/$defs/Tally"
           },
           "type": "array"
+        },
+        "proof_lines": {
+          "description": "Largest unreviewed diff observed before a merge can empty it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "protected_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProtectedSeen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Unreviewed protected changes survive a merge that empties the worktree diff."
         },
         "receipt": {
           "anyOf": [
@@ -9965,7 +10019,7 @@
           "type": "object"
         },
         {
-          "description": "Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and\nthe lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own\nrequest (`note keep`) before the yes. `reason`: \"Into main: ask me\" is off, yet the card is asked, and the card\nsays why: `no_judge` (the place has no judge) or `host_gone` (the project had a remote on a host, and that\nremote is gone or is a folder now).",
+          "description": "A lead asks the owner to merge the exact commits in `revision`. The owner can keep up to two\nproposed lessons (`learned`) as notes before approving. Older cards may omit `reason`.\nOn an ordinary card, `reviewed` means a reviewer passed the revision, `proved` means the core\nverified it with the judge, and `manual` means it was neither reviewed nor verified.\nA fallback card asks because the destination has no judge (`no_judge` after review or\n`proved_no_judge` after core proof) or the hosted remote is gone (`host_gone` after review or\n`proved_host_gone` after core proof).",
           "properties": {
             "learned": {
               "default": [],
@@ -11839,7 +11893,7 @@
           "type": "string"
         },
         "way": {
-          "description": "The way of working: `solo` (build only), `team` (build, then a fresh review), `strict` (team plus a security\nreview). The guide's `levels.md`.",
+          "description": "Review policy: auto, team (Always, also legacy strict), or solo (Manual).",
           "type": "string"
         }
       },
@@ -12548,6 +12602,24 @@
         "text",
         "from",
         "at_ms"
+      ],
+      "type": "object"
+    },
+    "ProtectedSeen": {
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "files"
       ],
       "type": "object"
     },

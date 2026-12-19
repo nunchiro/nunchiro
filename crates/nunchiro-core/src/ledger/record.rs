@@ -59,6 +59,7 @@ impl Ledger {
             // 11-17: a lead made its worktrees, then its own tasks, and the view read "2 dropped today").
             if how == "dropped"
                 && closed.auto
+                && !super::has_review_evidence(&closed)
                 // Its waiters read it as dropped and ask; gone, they would start as if it had landed.
                 && !s.tasks.iter().any(|w| w.closed.is_none() && w.after.contains(&closed.id))
                 && closed.seats.is_empty()

@@ -247,8 +247,15 @@ impl Ledger {
 }
 
 /// The rules a no-card yes rests on.
-fn merge_rules(p: &Place) -> (bool, bool, &Option<String>, &Option<String>) {
-    (p.ask_main, p.ask_merge, &p.judge, &p.default_branch)
+fn merge_rules(p: &Place) -> impl PartialEq + '_ {
+    (
+        p.ask_main,
+        p.ask_merge,
+        &p.judge,
+        &p.default_branch,
+        review::effective_way(p),
+        &p.review_paths,
+    )
 }
 
 /// "Task work: ask me", "Into main: ask me", the judge or the default branch changed: a no-card yes the old rules gave

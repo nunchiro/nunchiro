@@ -28,7 +28,8 @@ nunchiro task policy list [--project DIR] (the user's alone: each place's profil
 nunchiro task prove <id> (runs the place judge in the sandbox at the current revision and stores a core proof receipt)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
 nunchiro task learn \"<a lesson in one line>\" [--cites <file>] [--task <id>]\n\
-nunchiro task ask-merge <id> (asks the user on a card; needs a passed review of the committed files)\n\
+nunchiro task way auto|always|manual --project DIR (owner only; also accepts team, strict and solo)\n\
+nunchiro task ask-merge <id> (checks the review policy for the current commits)\n\
 nunchiro task done <id> [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
 nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --when \"<when>\" [--image <attached image>]... | unquote <n> | background \"<your text>\" | see \"<what the user will see>\" | shown <n> | approve <n> | link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n> (the lead or the user: the task's work package; a quote is never edited, only removed and added)\n\
 nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at auto)\n\

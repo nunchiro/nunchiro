@@ -49,10 +49,10 @@ pub use close::{
 };
 use item::Stored;
 pub use item::{
-    Advance, Ask, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemEvent, ItemReceipt, Lesson,
-    Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX,
-    STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
-    WAIT_NOTE_MAX, Wait, WaitOn, Watch,
+    Advance, Ask, AutoRisk, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemEvent,
+    ItemReceipt, Lesson, Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ProtectedSeen,
+    ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome,
+    Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
 pub(crate) use item_ops::{DeriveFacts, answer_item_ask, derive_item_status, enrich_views};
 pub use item_ops::{
@@ -436,6 +436,7 @@ impl Ledger {
         Ok(close::CloseSnapshot {
             seq: task.seq,
             pr_links: close::pr_targets(&task.links),
+            rules: stored.places.get(&task.place).cloned().unwrap_or_default(),
             task,
             place_proof,
             place_judge,
@@ -453,6 +454,16 @@ impl Ledger {
         self.change(|stored| {
             let (closed, blockers, changed) =
                 close::apply_close_step3(stored, &self.file, snap, req, &facts)?;
+            // An otherwise unused automatic task can be pruned on drop. Retain the
+            // closed row while it holds review evidence for a future attachment.
+            if changed
+                && req.how == "dropped"
+                && closed.auto
+                && has_review_evidence(&closed)
+                && !stored.tasks.iter().any(|t| t.id == closed.id)
+            {
+                stored.tasks.push(closed.clone());
+            }
             Ok(((closed, blockers), changed))
         })
     }
@@ -522,17 +533,14 @@ impl Ledger {
         seats: Option<&str>,
         auto: Option<bool>,
     ) -> Result<Place, String> {
-        if way.is_some_and(|w| !["solo", "team", "strict"].contains(&w)) {
-            return Err("the way of working is solo, team or strict".into());
-        }
+        let way = way.map(review::stored_way).transpose()?;
         // ORCH-2 decision 1 (Phase 3): `auto` is the default for new places; existing places keep their stored value.
         if seats.is_some_and(|s| !["ask", "edits", "auto"].contains(&s)) {
             return Err(
                 "seats ask before each edit (ask), edit without asking (edits) or run in auto mode (auto)".into(),
             );
         }
-        self.change(|s| {
-            let p = s.places.entry(place.to_path_buf()).or_default();
+        self.set_rule(place, |p| {
             if let Some(way) = way {
                 p.way = way.into();
             }
@@ -542,7 +550,7 @@ impl Ledger {
             if let Some(auto) = auto {
                 p.auto = auto;
             }
-            Ok((p.clone(), true))
+            Ok(())
         })
     }
 
@@ -790,8 +798,8 @@ impl Ledger {
                 if s.tasks[to].worktrees.iter().any(|w| w == path) {
                     return Ok(((), false));
                 }
-                let mut seats = vec![];
-                let mut told = vec![];
+                let mut target = s.tasks[to].clone();
+                inherit_worktree_evidence(&mut target, &s.tasks, path, now);
                 for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
                     if t.worktrees.iter().any(|w| w == path) {
                         t.worktrees.retain(|w| w != path);
@@ -805,24 +813,17 @@ impl Ledger {
                             .into_iter()
                             .partition(|n| sessions.contains(&n.session.as_str()));
                         t.told = stay;
-                        told.extend(went);
-                        seats.extend(moved);
+                        target.told.extend(went);
+                        target.seats.extend(moved);
                         t.review = None; // it was bound to the worktree that left
                         t.updated = now;
                     }
                 }
-                let target = s.tasks[to].id.clone();
-                drop_unused(&mut s.tasks, Some(&target), now);
-                let t = s
-                    .tasks
-                    .iter_mut()
-                    .find(|t| t.id == target)
-                    .ok_or("task lost")?;
-                t.worktrees.push(path.into());
-                t.seats.extend(seats);
-                t.told.extend(told);
-                t.review = None; // a review never covers a worktree it did not see
-                t.updated = now;
+                target.worktrees.push(path.into());
+                target.review = None; // a review never covers a worktree it did not see
+                target.updated = now;
+                s.tasks[to] = target;
+                drop_unused(&mut s.tasks, Some(id), now);
                 Ok(((), true))
             },
             |s, ()| task_by_id(s, id),
@@ -1344,7 +1345,13 @@ fn in_project(t: &Task) -> bool {
 /// An automatic task left with nothing (no worktree, seat, word or review) goes, but `keep`; one an open task waits for
 /// closes as dropped instead, so its waiters ask rather than start as if it had landed.
 fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
-    let unused = |t: &Task| Some(t.id.as_str()) != keep && t.auto && t.closed.is_none() && empty(t);
+    let unused = |t: &Task| {
+        Some(t.id.as_str()) != keep
+            && t.auto
+            && t.closed.is_none()
+            && !has_review_evidence(t)
+            && empty(t)
+    };
     let waited: Vec<String> = tasks
         .iter()
         .filter(|t| {
@@ -1364,6 +1371,30 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
         t.updated = now;
     }
     tasks.retain(|t| !unused(t));
+}
+
+/// Closed tasks contribute only worktree evidence. Open tasks also carry review requests and fixes.
+fn inherit_worktree_evidence(target: &mut Task, tasks: &[Task], path: &Path, now: u64) {
+    let sources = tasks
+        .iter()
+        .filter(|t| t.worktrees.iter().any(|w| w == path));
+    let mut evidence = target.clone();
+    for t in sources
+        .clone()
+        .filter(|t| t.closed.is_some() && has_review_evidence(t))
+    {
+        review::inherit(&mut evidence, t, now);
+    }
+    target.protected_seen = evidence.protected_seen;
+    target.proof_lines = evidence.proof_lines;
+    target.auto_risk = evidence.auto_risk;
+    for t in sources.filter(|t| t.closed.is_none()) {
+        review::inherit(target, t, now);
+    }
+}
+
+fn has_review_evidence(t: &Task) -> bool {
+    t.protected_seen.is_some() || t.proof_lines.is_some() || !t.auto_risk.is_empty()
 }
 
 fn empty(t: &Task) -> bool {
@@ -1535,6 +1566,9 @@ fn build_new_task(
         seats: vec![],
         told: vec![],
         review: None,
+        protected_seen: None,
+        proof_lines: None,
+        auto_risk: AutoRisk::default(),
         learned: vec![],
         merge: None,
         granted: vec![],
@@ -1581,6 +1615,14 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
         match before.get(&task.id) {
             None => task.redact_text(),
             Some(prev) if task != prev => {
+                if task.review != prev.review
+                    && !task.worktrees.is_empty()
+                    && task.review.as_ref().is_some_and(|r| r.pass && !r.lead)
+                {
+                    task.protected_seen = None;
+                    task.proof_lines = None;
+                    task.auto_risk = AutoRisk::default();
+                }
                 if prev.is_code_item() && !task.is_code_item() {
                     task.ever_code = true;
                 }

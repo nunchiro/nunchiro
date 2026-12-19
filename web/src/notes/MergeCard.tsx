@@ -1,6 +1,4 @@
-// Ticket 990 slice h (team-j.html view ③): a lead asks to merge a reviewed task. The lessons its seats proposed are
-// kept as notes only on the user's word, each in the scope chosen here, and before the yes: a branch the user drops
-// leaves nothing behind. The yes is bound by the core to the reviewed revision, so it is the confirmed allow.
+// Keep the selected lessons as notes before approving the exact revision on the card.
 import { PLAIN } from '../plainText';
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
@@ -17,7 +15,7 @@ import { Avatar, hue } from '../lead/LeadHead';
 import type { Seat } from '../lead/tasks';
 import './notes.css';
 
-type Review = { revision: string; pass: boolean; name: string };
+type Review = { revision: string; pass: boolean; lead?: boolean; name: string };
 
 /** `who`: the name of the lead that asks (look v15 B: the card named only the task's seats). */
 export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T; who?: string }) {
@@ -67,8 +65,16 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
     }
   };
   const short = ask.revision.slice(0, 7);
-  const by = review?.pass && review.revision === ask.revision ? review.name : '';
-  const title = t('notes.merge.title', { title: plain(ask.title) });
+  const warning = 'Not reviewed. Not verified. ';
+  const manual = ask.reason === 'manual' || (!ask.reason && ask.title.startsWith(warning));
+  const proved = ask.reason === 'proved' || ask.reason?.startsWith('proved_');
+  const by = review?.pass && !review.lead && review.revision === ask.revision ? review.name : '';
+  const caption = manual ? t('notes.merge.manual', { rev: short })
+    : proved ? t('notes.merge.verified', { rev: short })
+    : by ? t('notes.merge.reviewedBy', { rev: short, name: plain(by) })
+    : t('notes.merge.reviewed', { rev: short });
+  const title = t('notes.merge.title', { title: plain(manual && ask.title.startsWith(warning) ? ask.title.slice(warning.length) : ask.title) });
+  const route = ask.reason?.replace(/^proved_/, '');
   const yes = learned.length && keeping.length ? t(keeping.length === 1 ? 'notes.merge.keep.one' : 'notes.merge.keep.other', { n: keeping.length }) : t('notes.merge.merge');
   return (
     <div className="deccard hosted mcard" role="group" aria-label={title} data-item={d.id}>
@@ -81,11 +87,11 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
           </span>
         )}
         <b>{title}</b>
-        <span className="mc-meta">{who && `${plain(who)} · `}{by ? t('notes.merge.reviewedBy', { rev: short, name: plain(by) }) : t('notes.merge.reviewed', { rev: short })}</span>
+        <span className="mc-meta">{who && `${plain(who)} · `}{caption}</span>
       </div>
       {/* "Into main: ask me" is off, yet the card is here: the place has no judge, or it lost its host. The card says so. */}
-      {ask.reason === 'no_judge' && <p className="dc-hint">{t('notes.merge.noJudge')}</p>}
-      {ask.reason === 'host_gone' && <p className="dc-hint">{t('notes.merge.hostGone')}</p>}
+      {route === 'no_judge' && <p className="dc-hint">{t('notes.merge.noJudge')}</p>}
+      {route === 'host_gone' && <p className="dc-hint">{t('notes.merge.hostGone')}</p>}
       {learned.length > 0 && (
         <div className="mc-learned">
           <h4>{t('notes.merge.learned', { count: learned.length })}</h4>

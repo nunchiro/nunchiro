@@ -30,14 +30,14 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
   const sec = app.locator('.settings .place-sec');
   await expect(app.locator('.settings .sbody section.ssec').first()).toHaveClass(/place-sec/); // first on the page
   await expect(app.locator('.settings .sbar [data-scope-trigger]')).toContainText('nunchiro');
-  await expect(sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Build + review' })).toBeChecked();
-  await expect(sec).toContainText('A Builder builds each task; a fresh Reviewer checks it before the merge.');
+  await expect(sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Always' })).toBeChecked();
+  await expect(sec).toContainText('A fresh reviewer checks every change before the merge.');
   await expect(sec).toContainText('One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).');
   await expect(sec).toContainText('A stalled seat gets one nudge; if it stays stalled, you get asked.');
   await expect(sec).toContainText('Seats run in Auto mode, never Full access. Outward actions still ask you.');
-  await expect(app.locator('.settings')).toContainText('Bots 1 · nunchiro Build + review'); // the page summary
-  await sec.getByRole('radio', { name: 'Strict' }).click();
-  await expect.poll(() => place(core, project).way).toBe('strict');
+  await expect(app.locator('.settings')).toContainText('Bots 1 · nunchiro Always'); // the page summary
+  await sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Auto', exact: true }).click();
+  await expect.poll(() => place(core, project).way).toBe('auto');
   await sec.getByRole('radiogroup', { name: 'What seats may do' }).getByRole('radio', { name: 'Accept edits' }).click();
   await expect.poll(() => place(core, project).seats).toBe('edits');
   // Lead structure m5 F4: no seat number to set; the safety limit is a read-only line under Advanced.
@@ -56,10 +56,10 @@ test('panel_3_day_one_line: the day-one card says the way in one sentence; Chang
   const line = team.locator('[data-way-card] [data-way-line]');
   await expect(line).toHaveText('Reviewers check each task automatically · Change');
   await line.getByRole('button', { name: 'Change' }).click();
-  await app.locator('.settings .place-sec').getByRole('radio', { name: 'Build only' }).click();
+  await app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Manual' }).click();
   await expect.poll(() => place(core, project).way).toBe('solo');
   await app.keyboard.press('Escape');
-  await expect(line).toHaveText('This mode adds no review step; merging still needs an approved review · Change');
+  await expect(line).toHaveText('You decide on each merge card · Change');
 });
 
 test('panel_4_no_cap_card: the live-seat ask is gone (lead structure m5 F4): a lead\'s `task ask-cap` is refused and Decisions shows no card', async ({ app, core }) => {

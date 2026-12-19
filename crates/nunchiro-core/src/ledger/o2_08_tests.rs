@@ -1,5 +1,6 @@
 //! Red-first unit and integration tests for M2 O2-08 (SF-A, SF-B, K4 checkout key, K9 close guard,
 //! `task prove` + `proof = "claim"|"core"`, and stale ask refusal).
+use super::review::{Need, Reason, need, policy_worktree, require_proof};
 use super::*;
 use std::path::PathBuf;
 
@@ -1261,6 +1262,33 @@ fn prerequisite(dirty: bool) -> (PathBuf, Ledger, Task) {
 
 fn close_prerequisite(how: &str, is_owner: bool, dirty: bool) -> Task {
     let (home, ledger, task) = prerequisite(dirty);
+    if !is_owner && dirty {
+        // Warn mode may record open work when Manual permits an unreviewed close.
+        ledger
+            .set_place(&task.place, Some("solo"), None, None)
+            .unwrap();
+    } else if !is_owner {
+        // An empty diff still needs an exact pass under the default Always policy.
+        assert!(
+            agent_done(&ledger, &task)
+                .unwrap_err()
+                .contains("not approved")
+        );
+        ledger
+            .review(
+                &task.id,
+                Review {
+                    revision: revision_of(&task).unwrap(),
+                    pass: true,
+                    lead: false,
+                    by: "reviewer".into(),
+                    name: "Reviewer".into(),
+                    note: String::new(),
+                    at: 2,
+                },
+            )
+            .unwrap();
+    }
     let (_, open) = close::close_item_with_hooks(
         &ledger,
         close::CloseRequest {
@@ -1399,6 +1427,9 @@ fn owner_board_done_and_move_verify_worktrees_and_keep_undo() {
 fn repeated_done_or_last_merge_releases_once_after_all_work_lands() {
     for (retry, child) in [(true, false), (false, false), (false, true)] {
         let (home, ledger, task) = prerequisite(true);
+        ledger
+            .set_place(&task.place, Some("solo"), None, None)
+            .unwrap();
         let (waiter, _) = ledger
             .make(&task.place, Some("lead"), "next", &[], false, 2)
             .unwrap();
@@ -1480,7 +1511,20 @@ fn a_rename_out_of_a_protected_path_is_still_touched() {
     assert_eq!(
         diff,
         ops::Diff::Known {
-            files: vec![old.into(), new.into()]
+            files: vec![
+                FileChange {
+                    path: old.into(),
+                    status: 'D',
+                    lines: 1,
+                    binary: false
+                },
+                FileChange {
+                    path: new.into(),
+                    status: 'A',
+                    lines: 1,
+                    binary: false
+                },
+            ]
         }
     );
 }
@@ -1661,4 +1705,279 @@ fn an_old_pass_cannot_cover_new_or_unreadable_changes() {
             .contains("could not read the diff")
     );
     std::fs::remove_dir_all(home).unwrap();
+}
+
+fn check_landed_risk(expected: Reason, edit: impl FnOnce(&Path)) {
+    policy_worktree("auto", |home, ledger, task| {
+        let wt = &task.worktrees[0];
+        std::fs::write(wt.join("tests.rs"), "original\n").unwrap();
+        policy_git(wt, &["add", "tests.rs"]);
+        policy_git(wt, &["commit", "-qm", "baseline"]);
+        policy_git(
+            &task.place,
+            &["merge", "--ff-only", &revision_of(task).unwrap()],
+        );
+        ledger
+            .set_rule(&task.place, |p| {
+                p.judge = Some("test -f code".into());
+                Ok(())
+            })
+            .unwrap();
+        edit(wt);
+        policy_git(wt, &["add", "."]);
+        policy_git(wt, &["commit", "-qm", "change"]);
+        let pin = revision_of(task).unwrap();
+        let rules = ledger.place(&task.place);
+        let policy = |t: &Task, diff: &Diff| {
+            need(t, &rules, Some(&pin), diff, Some(0), rules.judge.as_deref())
+        };
+        let risk = Need::Review(vec![expected]);
+        assert_eq!(policy(task, &changed(task, Some(&pin))), risk);
+        policy_request(home, task, "prove").unwrap();
+        let proved = ledger.list().unwrap().remove(0);
+        require_proof(&proved, Some(&pin), rules.judge.as_deref()).unwrap();
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        let empty = changed(&proved, Some(&pin));
+        assert_eq!(empty.lines(), Some(0));
+        assert_eq!(policy(&proved, &empty), risk);
+        assert!(
+            policy_request(home, task, "merge")
+                .unwrap_err()
+                .contains("not approved")
+        );
+        assert!(
+            policy_done(ledger, task, &|_| Ok(Default::default()))
+                .unwrap_err()
+                .contains("not approved")
+        );
+        let (target, _) = ledger
+            .make(&task.place, Some("lead"), "another", &[], false, 4)
+            .unwrap();
+        let moved = ledger.attach(&target.id, wt, 5).unwrap();
+        assert_eq!(policy(&moved, &empty), risk);
+        assert!(
+            policy_done(ledger, task, &|_| Ok(Default::default()))
+                .unwrap_err()
+                .contains("not approved")
+        );
+        let verdict = |lead, pass| {
+            ledger
+                .review(
+                    &moved.id,
+                    Review {
+                        revision: pin.clone(),
+                        pass,
+                        lead,
+                        name: "Reviewer".into(),
+                        by: "review".into(),
+                        at: 6,
+                        note: String::new(),
+                    },
+                )
+                .unwrap()
+        };
+        assert_eq!(policy(&verdict(true, true), &empty), risk);
+        let failed = verdict(false, false);
+        let Need::Review(reasons) = policy(&failed, &empty) else {
+            panic!()
+        };
+        assert!(reasons.contains(&Reason::PriorChanges));
+        assert_eq!(failed.auto_risk, proved.auto_risk);
+        let reviewed = verdict(false, true);
+        assert_eq!(policy(&reviewed, &empty), Need::Proof);
+        assert!(
+            serde_json::to_value(&reviewed)
+                .unwrap()
+                .get("auto_risk")
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn landed_auto_risk_existing_test() {
+    check_landed_risk(Reason::TestsChanged("tests.rs".into()), |wt| {
+        std::fs::write(wt.join("tests.rs"), "changed\n").unwrap();
+    });
+}
+
+#[test]
+fn landed_auto_risk_judge_input() {
+    check_landed_risk(Reason::ProofInput("code".into()), |wt| {
+        std::fs::write(wt.join("code"), "changed\n").unwrap();
+    });
+}
+
+#[test]
+fn landed_auto_risk_many_small_files() {
+    check_landed_risk(Reason::Large { files: 6, lines: 6 }, |wt| {
+        for i in 0..6 {
+            std::fs::write(wt.join(format!("file-{i}")), "line\n").unwrap();
+        }
+    });
+}
+
+#[test]
+fn landed_auto_risk_binary() {
+    check_landed_risk(Reason::Large { files: 1, lines: 0 }, |wt| {
+        std::fs::write(wt.join("image"), [0, 1, 2]).unwrap();
+    });
+}
+
+#[test]
+fn attaching_a_dropped_worktree_keeps_unreviewed_evidence_after_landing() {
+    for named in [false, true] {
+        check_dropped_worktree(named, |ledger, task| {
+            let (next, _) = ledger
+                .make(&task.place, Some("lead"), "next", &[], false, 4)
+                .unwrap();
+            ledger.attach(&next.id, &task.worktrees[0], 5).unwrap()
+        });
+    }
+}
+
+#[test]
+fn observed_pr_keeps_dropped_worktree_evidence_after_landing() {
+    check_dropped_worktree(true, |ledger, task| {
+        let session = ObservedSession {
+            id: "lead".into(),
+            label: "Lead".into(),
+            project: task.place.clone(),
+            cwd: task.worktrees[0].clone(),
+            kind: crate::api::AgentKind::Shell,
+        };
+        let observed = ledger
+            .observe_pr_open(&session, "org/repo", 1, false, 5)
+            .unwrap();
+        assert!(observed.auto);
+        assert_ne!(observed.id, task.id);
+        observed
+    });
+}
+
+#[test]
+fn observed_worktree_keeps_dropped_evidence_after_landing() {
+    check_dropped_worktree(false, |ledger, task| {
+        ledger
+            .observe_worktree(
+                &task.place,
+                Some("lead"),
+                &task.worktrees[0],
+                "next",
+                None,
+                true,
+                5,
+            )
+            .unwrap()
+    });
+}
+
+#[test]
+fn legacy_drop_retains_automatic_task_with_review_evidence() {
+    policy_worktree("auto", |home, ledger, task| {
+        policy_request(home, task, "prove").unwrap();
+        let dropped = ledger.close(&task.id, "dropped", 3).unwrap();
+        assert_eq!(dropped.proof_lines, Some(1));
+        assert_eq!(ledger.list().unwrap(), [dropped]);
+    });
+}
+
+fn check_dropped_worktree(named: bool, reopen: impl FnOnce(&Ledger, &Task) -> Task) {
+    policy_worktree("auto", |home, ledger, task| {
+        let rules = ledger
+            .set_rule(&task.place, |p| {
+                p.judge = Some("test -f code".into());
+                p.review_paths.push("code".into());
+                Ok(())
+            })
+            .unwrap();
+        if named {
+            let (named, _) = ledger
+                .make(&task.place, Some("lead"), &task.title, &[], false, 2)
+                .unwrap();
+            assert_eq!(named.id, task.id);
+            assert!(!named.auto);
+            // The old task's review history belongs to that task alone.
+            ledger
+                .change_task_with_wakes(&task.id, |t, _| {
+                    t.fixes = 1;
+                    t.history.push(ItemEvent {
+                        kind: "review_requested".into(),
+                        at: 2,
+                        note: String::new(),
+                    });
+                    Ok(true)
+                })
+                .unwrap();
+        }
+        let pin = revision_of(task).unwrap();
+        policy_request(home, task, "prove").unwrap();
+        let proved = ledger.list().unwrap().remove(0);
+        require_proof(&proved, Some(&pin), rules.judge.as_deref()).unwrap();
+        assert_eq!(proved.proof_lines, Some(1));
+        assert!(proved.auto_risk.proof_inputs.contains("code"));
+        assert_eq!(proved.protected_seen.as_ref().unwrap().files, ["code"]);
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        close::close_item_with_hooks(
+            ledger,
+            close::CloseRequest {
+                task_id: &task.id,
+                how: "dropped",
+                is_owner: false,
+                enforce_close_guard: false,
+                caller_session: Some("lead"),
+                caller_name: "Lead",
+                receipt: None,
+                now: 3,
+            },
+            None,
+            &|_| Default::default(),
+            &|_| Ok(Default::default()),
+        )
+        .unwrap();
+        let dropped = ledger
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .expect("dropping unreviewed work must retain its evidence");
+        assert_eq!(dropped.closed.as_ref().unwrap().how, "dropped");
+        let attached = reopen(ledger, &dropped);
+        assert_eq!(attached.worktrees, dropped.worktrees);
+        let diff = changed(&attached, Some(&pin));
+        assert_eq!(diff.lines(), Some(0));
+        assert_eq!(
+            need(
+                &attached,
+                &rules,
+                Some(&pin),
+                &diff,
+                Some(0),
+                rules.judge.as_deref()
+            ),
+            Need::Review(vec![
+                Reason::ProofInput("code".into()),
+                Reason::ProtectedPath("code".into())
+            ])
+        );
+        assert_eq!(attached.protected_seen, proved.protected_seen);
+        assert_eq!(attached.proof_lines, proved.proof_lines);
+        assert_eq!(attached.auto_risk, proved.auto_risk);
+        assert!(attached.receipt.is_none());
+        policy_request(home, &attached, "prove").unwrap();
+        assert!(
+            policy_request(home, &attached, "merge")
+                .unwrap_err()
+                .contains("required review path")
+        );
+        assert!(
+            agent_done(ledger, &attached)
+                .unwrap_err()
+                .contains("required review path")
+        );
+        assert_eq!(
+            ledger.list().unwrap().iter().find(|t| t.id == dropped.id),
+            Some(&dropped)
+        );
+    });
 }

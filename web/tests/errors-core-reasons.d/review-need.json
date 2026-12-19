@@ -1,0 +1,4 @@
+{
+  "task {} is not approved for the files as they are now (state: {}): have it reviewed first (`nunchiro task pass` by its reviewer seat)": "agent: only a lead asking to merge while a seat is still active sees this refusal",
+  "task {} is not approved for the files as they are now (state: {}{}): have it reviewed first (`nunchiro task pass` by its reviewer seat)": "agent: a lead must obtain the required review before asking to merge or closing a worktree task"
+}

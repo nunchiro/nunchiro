@@ -150,10 +150,7 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
         p.auto = v;
     }
     if let Some(v) = r.way_of_working {
-        if !["solo", "team", "strict"].contains(&v.as_str()) {
-            return Err("way_of_working is solo, team or strict".into());
-        }
-        p.way = v;
+        p.way = crate::ledger::review::stored_way(&v)?.into();
     }
     // The file is the whole rule set for the policy too: no `[[policy]]` row is the profile's bundle.
     p.policy = r.policy.unwrap_or_default();

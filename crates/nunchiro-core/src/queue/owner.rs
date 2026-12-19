@@ -28,11 +28,13 @@ pub enum OwnerAsk {
         account: String,
         reason: String,
     },
-    /// Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and
-    /// the lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own
-    /// request (`note keep`) before the yes. `reason`: "Into main: ask me" is off, yet the card is asked, and the card
-    /// says why: `no_judge` (the place has no judge) or `host_gone` (the project had a remote on a host, and that
-    /// remote is gone or is a folder now).
+    /// A lead asks the owner to merge the exact commits in `revision`. The owner can keep up to two
+    /// proposed lessons (`learned`) as notes before approving. Older cards may omit `reason`.
+    /// On an ordinary card, `reviewed` means a reviewer passed the revision, `proved` means the core
+    /// verified it with the judge, and `manual` means it was neither reviewed nor verified.
+    /// A fallback card asks because the destination has no judge (`no_judge` after review or
+    /// `proved_no_judge` after core proof) or the hosted remote is gone (`host_gone` after review or
+    /// `proved_host_gone` after core proof).
     Merge {
         task: String,
         title: String,
@@ -381,6 +383,28 @@ pub(crate) enum AskedHow {
     Replaced(Vec<String>),
 }
 impl OwnerAsk {
+    pub(crate) fn merge_title<'a>(reason: Option<&str>, title: &'a str) -> &'a str {
+        if matches!(reason, None | Some("manual")) {
+            title
+                .strip_prefix("Not reviewed. Not verified. ")
+                .unwrap_or(title)
+        } else {
+            title
+        }
+    }
+
+    /// Older cards used the route reason alone, or a warning in the Manual title.
+    pub(crate) fn merge_evidence(reason: Option<&str>, title: &str) -> &'static str {
+        match reason {
+            Some("manual") => "not reviewed, not verified",
+            Some("proved" | "proved_host_gone" | "proved_no_judge") => "verified",
+            None if title.starts_with("Not reviewed. Not verified. ") => {
+                "not reviewed, not verified"
+            }
+            _ => "reviewed",
+        }
+    }
+
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
     /// line is all the user saw. Every kind not named here, and a kind added later, takes its yes only with
     /// `confirmed` (`Sessions::answer`): the card shows all of what the yes applies and its request says so.
@@ -504,11 +528,13 @@ fn owner_text(ask: &OwnerAsk) -> String {
             reason,
             ..
         } => format!(
-            "merge task {task} ({title}), reviewed at {}{}",
+            "merge task {task} ({}), {} at {}{}",
+            OwnerAsk::merge_title(reason.as_deref(), title),
+            OwnerAsk::merge_evidence(reason.as_deref(), title),
             revision.chars().take(7).collect::<String>(),
             match reason.as_deref() {
-                Some("no_judge") => MERGE_NO_JUDGE,
-                Some("host_gone") => MERGE_HOST_GONE,
+                Some("no_judge" | "proved_no_judge") => MERGE_NO_JUDGE,
+                Some("host_gone" | "proved_host_gone") => MERGE_HOST_GONE,
                 _ => "",
             }
         ),
@@ -1403,4 +1429,28 @@ fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) -> boo
         Ok(any_died)
     })
     .unwrap_or(true)
+}
+
+#[test]
+fn regression_merge_evidence_in_owner_text() {
+    for (reason, label) in [
+        (None, "reviewed"),
+        (Some("manual"), "not reviewed, not verified"),
+        (Some("proved"), "verified"),
+        (Some("proved_host_gone"), "verified"),
+    ] {
+        let ask = OwnerAsk::Merge {
+            task: "task".into(),
+            place: "project".into(),
+            title: "change".into(),
+            revision: "abcdef012".into(),
+            learned: vec![],
+            reason: reason.map(String::from),
+        };
+        assert!(
+            owner_text(&ask).contains(&format!(", {label} at abcdef0")),
+            "{}",
+            owner_text(&ask)
+        );
+    }
 }

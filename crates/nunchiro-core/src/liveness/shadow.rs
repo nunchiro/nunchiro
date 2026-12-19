@@ -10,7 +10,7 @@
 //! verdict), and `settled` (a `Signal` or a verdict at the revision; a clean turn end with `STATUS: done` in
 //! REPORT.md does not count yet, `O2-06` adds that shim).
 use super::*;
-use crate::ledger::{CustodyHolder, Ledger, Place, Task};
+use crate::ledger::{CustodyHolder, Ledger, Place, Task, review};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -169,14 +169,35 @@ fn journal(task: &Task, to: Option<String>, data: serde_json::Value) {
 /// read once per place, not once per task.
 pub(super) fn watched(all: Vec<Task>, place: &dyn Fn(&Path) -> Place) -> Vec<(Task, bool)> {
     let mut places: BTreeMap<PathBuf, Place> = BTreeMap::new();
-    all.into_iter()
+    all.iter()
         .filter(|t| t.closed.is_none() && !t.seats.is_empty())
         .filter_map(|t| {
             let p = places
                 .entry(t.place.clone())
                 .or_insert_with(|| place(&t.place));
-            let gate = matches!(p.way.as_str(), "team" | "strict") || !p.review_paths.is_empty();
-            p.auto.then_some((t, gate))
+            if !p.auto {
+                return None;
+            }
+            let gate = match review::effective_way(p) {
+                "team" => true,
+                _ if t.worktrees.is_empty() => !p.review_paths.is_empty(),
+                _ => {
+                    let rev = crate::ledger::revision_of(t);
+                    let diff = rev.as_deref().map_or(crate::ledger::Diff::Unknown, |r| {
+                        crate::ledger::changed(t, Some(r))
+                    });
+                    let judge = (p.way == "auto")
+                        .then(|| crate::ledger::judge_of(p, &t.place))
+                        .flatten();
+                    matches!(
+                        review::assess(t, p, rev.as_deref(), &diff, judge.as_deref(), || Some(
+                            &all
+                        )),
+                        review::Need::Review(_)
+                    )
+                }
+            };
+            Some((t.clone(), gate))
         })
         .collect()
 }

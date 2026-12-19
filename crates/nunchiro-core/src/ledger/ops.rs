@@ -3,7 +3,7 @@ use super::*;
 #[path = "route.rs"]
 mod route;
 pub(crate) use route::*;
-use route::{Ruled, branch_tip, check_merge_paths, head_of, route_here, route_line, ruled};
+use route::{Ruled, branch_tip, head_of, route_here, route_line, ruled};
 
 /// Who asks (`Sessions::task_caller`).
 pub(crate) struct Who {
@@ -1071,7 +1071,7 @@ pub(crate) fn serve(
                 place: Some(now_is),
             });
         }
-        // Slice i: the user's choices for this place (`text`): `way` solo|team|strict, `grant` ask|edits|auto. The
+        // Only the owner chooses the review policy and what seats may do. The
         // place's lead hears a new way in the room.
         op @ ("way" | "grant" | "auto" | "account" | "merge-ask") => {
             if who.session.is_some() && op == "account" {
@@ -1402,7 +1402,7 @@ pub(crate) fn serve(
             if task.worktrees.is_empty() {
                 return Err("this task uses no worktree: there is nothing to merge (close it with `task done`)".into());
             }
-            // Never a card for files no review saw: the state is read now, from the files as they are.
+            // Check the current worktrees and policy even when repeating a prior grant.
             let mut view = views(registry, &home, vec![task])?.remove(0);
             // A no-card yes is said again only while the user's rules still give that route here (the checkout may be on
             // another branch now): otherwise it goes, and the rules in force decide afresh.
@@ -1413,7 +1413,7 @@ pub(crate) fn serve(
                 ..
             }) = &view.task.merge
             {
-                let rules = ledger.place(&view.task.place);
+                let rules = ledger.try_place(&view.task.place)?;
                 let stored = if *pr {
                     Route::PullRequest(into.clone())
                 } else {
@@ -1421,41 +1421,36 @@ pub(crate) fn serve(
                 };
                 let (now, main, _) = route_here(&ledger, &rules, &view.task.place);
                 stored_into_main = main;
-                if now != stored {
+                if now != stored || rules.way == "solo" {
                     ledger.merge_no(&view.task.id, crate::queue::now_ms())?;
                     view = views(registry, &home, vec![named(&ask.id)?])?.remove(0);
                 }
             }
-            // Fresh approvals are checked in ruled. A stored yes names its exact commit.
-            if view.state != "approved" {
-                let required = ledger.try_place(&view.task.place)?.review_paths;
-                let pin = if view.state == "merge" {
-                    view.task.merge.as_ref().map(|m| m.revision.as_str())
-                } else {
-                    None
-                };
-                check_merge_paths(&view.task, &required, pin)?;
+            let rules = ledger.try_place(&view.task.place)?;
+            let task = &view.task;
+            let rev = revision_of(task);
+            let diff = rev
+                .as_deref()
+                .map_or(Diff::Unknown, |pin| changed(task, Some(pin)));
+            let command = if rules.way == "auto" {
+                judge_of(&rules, &task.place)
+            } else {
+                None
+            };
+            let judge = command.as_deref();
+            if let Some(updated) =
+                review::remember(&ledger, task, &rules, rev.as_deref(), &diff, judge)?
+            {
+                view.task = updated;
             }
-            // A passed review counts only when its reviewer did not lead the task when it passed (as recorded then).
-            if view.task.review.as_ref().is_some_and(|r| r.pass && r.lead) {
-                return Err(format!(
-                    "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it",
-                    view.task.id
-                ));
-            }
-            if !matches!(view.state.as_str(), "approved" | "merge") {
-                let why = if view.stale {
-                    ", the files changed after the review"
-                } else {
-                    ""
-                };
-                return Err(format!(
-                    "task {} is not approved for the files as they are now (state: {}{why}): have it reviewed \
-                     first (`nunchiro task pass` by its reviewer seat)",
-                    view.task.id, view.state
-                ));
-            }
-            if view.state == "merge" {
+            let task = &view.task;
+            let need = review::assess(task, &rules, rev.as_deref(), &diff, judge, || {
+                ledger.list().ok()
+            });
+            let revision = merge_revision(&view, &need, rev.as_deref(), judge)?;
+            if task.merge.as_ref().is_some_and(|m| {
+                m.revision == revision && (m.into.is_none() || need != review::Need::OwnerCard)
+            }) {
                 // A no-card yes of the user's rules says its route again (the pull request one included).
                 if let Some(MergeOk {
                     into: Some(into),
@@ -1478,12 +1473,6 @@ pub(crate) fn serve(
                     view.task.id
                 ));
             }
-            let revision = view
-                .task
-                .review
-                .as_ref()
-                .map(|r| r.revision.clone())
-                .unwrap_or_default();
             // The yes names commits: a reviewed worktree with uncommitted files has nothing exact to merge.
             if revision.contains('+') {
                 return Err(format!(
@@ -1492,8 +1481,7 @@ pub(crate) fn serve(
                     view.task.id
                 ));
             }
-            // The review passed above, whatever the way: so every required review path is reviewed too.
-            let reason = match ruled(&ledger, &home, &view.task, &revision, now)? {
+            let reason = match ruled(&ledger, &home, task, revision, &rules, &need, now)? {
                 Ruled::Line(text) => {
                     // The yes is stored. A card that was asked only for want of a judge or a host would now say what
                     // is no longer true: it goes. Not taken away (the registry or its store failed): the yes stands,
@@ -1507,8 +1495,14 @@ pub(crate) fn serve(
                 }
                 Ruled::Card { reason } => reason,
             };
-            let session = who.session.clone().unwrap_or_default();
-            lock()?.ask_merge(&session, &view.task, &revision, reason)?;
+            let session = who.session.as_deref().unwrap_or("owner");
+            let (card, reason) = merge_card(task, revision, &need, reason);
+            if !route::card_current(&ledger, task, &rules)?
+                || revision_of(task).as_deref() != Some(revision)
+            {
+                return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
+            }
+            lock()?.ask_merge(session, &card, revision, reason)?;
             return Ok(crate::api::Reply::Tasks {
                 tasks: vec![view],
                 place: None,
@@ -1716,4 +1710,234 @@ fn wake_lead_on_pass<G: std::ops::DerefMut<Target = crate::sessions::Sessions>>(
             let _ = sessions.core_line(&seat, line);
         }
     }
+}
+
+#[cfg(test)]
+use super::review::policy_worktree;
+
+#[cfg(test)]
+pub(super) fn policy_request(home: &Path, task: &Task, op: &str) -> crate::api::Response {
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(home).unwrap());
+    let request = serde_json::from_value(serde_json::json!({
+        "op":"task", "operation":op, "id":task.id, "project":task.place
+    }))
+    .unwrap();
+    dispatch(&registry, None, request)
+}
+
+#[cfg(test)]
+pub(super) fn policy_done(
+    ledger: &Ledger,
+    task: &Task,
+    hook: close::SeatStateHook<'_>,
+) -> Result<(), String> {
+    close::close_item_with_hooks(
+        ledger,
+        close::CloseRequest {
+            task_id: &task.id,
+            how: "done",
+            is_owner: false,
+            enforce_close_guard: false,
+            caller_session: Some("lead"),
+            caller_name: "Lead",
+            receipt: None,
+            now: 5,
+        },
+        None,
+        &|_| Default::default(),
+        hook,
+    )
+    .map(|_| ())
+}
+
+#[test]
+fn auto_small_change_merges_with_a_core_receipt_and_no_reviewer() {
+    policy_worktree("auto", |home, ledger, task| {
+        assert!(
+            policy_request(home, task, "merge")
+                .unwrap_err()
+                .contains("task prove")
+        );
+        policy_request(home, task, "prove").unwrap();
+        assert!(matches!(
+            policy_request(home, task, "merge").unwrap(),
+            crate::api::Reply::Text { .. }
+        ));
+        let granted = ledger.list().unwrap().remove(0);
+        assert!(granted.review.is_none());
+        assert_eq!(granted.merge.unwrap().revision, revision_of(task).unwrap());
+        policy_done(ledger, task, &|_| Ok(Default::default())).unwrap();
+    });
+}
+
+#[test]
+fn auto_refuses_a_seat_typed_receipt() {
+    policy_worktree("auto", |home, ledger, task| {
+        let pin = revision_of(task).unwrap();
+        for (by, sha, command) in [
+            (ReceiptBy::Seat, pin.as_str(), "test -d ."),
+            (ReceiptBy::Core, "stale", "test -d ."),
+            (ReceiptBy::Core, pin.as_str(), "true"),
+        ] {
+            ledger
+                .change_task_with_wakes(&task.id, |t, _| {
+                    t.receipt = Some(ItemReceipt::new(sha, command, "pass", by));
+                    Ok(true)
+                })
+                .unwrap();
+            assert!(
+                policy_request(home, task, "merge")
+                    .unwrap_err()
+                    .contains("task prove")
+            );
+            assert!(
+                policy_done(ledger, task, &|_| Ok(Default::default()))
+                    .unwrap_err()
+                    .starts_with("proof_required")
+            );
+        }
+    });
+}
+
+#[test]
+fn manual_non_protected_forces_owner_card_saying_not_reviewed() {
+    policy_worktree("manual", |home, ledger, task| {
+        assert!(matches!(
+            policy_request(home, task, "merge").unwrap(),
+            crate::api::Reply::Tasks { .. }
+        ));
+        let cards = crate::queue::Queue::open(home).unwrap().owner_items();
+        assert!(cards.iter().any(|card| matches!(
+            &card.owner,
+            Some(crate::queue::OwnerAsk::Merge { title, reason, .. })
+                if reason.as_deref() == Some("manual") && title.contains("Not reviewed. Not verified.")
+        )));
+        assert!(ledger.list().unwrap()[0].merge.is_none());
+    });
+}
+
+#[test]
+fn a_protected_path_needs_a_reviewer_in_manual() {
+    policy_worktree("manual", |home, ledger, task| {
+        ledger
+            .set_rule(&task.place, |p| {
+                p.review_paths.push("code".into());
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            policy_request(home, task, "merge")
+                .unwrap_err()
+                .contains("required review path")
+        );
+        assert!(ledger.list().unwrap()[0].protected_seen.is_some());
+    });
+}
+
+#[test]
+fn close_snapshot_refuses_if_way_changes_during_probe() {
+    policy_worktree("manual", |_, ledger, task| {
+        let err = policy_done(ledger, task, &|_| {
+            ledger.set_place(&task.place, Some("always"), None, None)?;
+            Ok(Default::default())
+        })
+        .unwrap_err();
+        assert!(err.starts_with("item_changed"));
+        assert!(policy_done(ledger, task, &|_| Ok(Default::default())).is_err());
+    });
+}
+
+#[test]
+fn protected_seen_blocks_post_merge_empty_diff_bypass() {
+    policy_worktree("manual", |home, ledger, task| {
+        ledger
+            .set_rule(&task.place, |p| {
+                p.review_paths.push("code".into());
+                Ok(())
+            })
+            .unwrap();
+        let done = || policy_done(ledger, task, &|_| Ok(Default::default()));
+        assert!(done().unwrap_err().contains("required review path"));
+        let pin = revision_of(task).unwrap();
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        assert_eq!(changed(task, Some(&pin)).lines(), Some(0));
+        assert!(done().unwrap_err().contains("required review path"));
+        assert!(
+            policy_request(home, task, "merge")
+                .unwrap_err()
+                .contains("required review path")
+        );
+        let reviewed = ledger
+            .review(
+                &task.id,
+                Review {
+                    revision: pin,
+                    pass: true,
+                    lead: false,
+                    name: "Reviewer".into(),
+                    by: "review".into(),
+                    at: 4,
+                    note: String::new(),
+                },
+            )
+            .unwrap();
+        assert!(reviewed.protected_seen.is_none());
+        done().unwrap();
+    });
+}
+
+fn merge_revision<'a>(
+    view: &'a View,
+    need: &review::Need,
+    rev: Option<&'a str>,
+    judge: Option<&str>,
+) -> Result<&'a str, String> {
+    let task = &view.task;
+    let revision = match need {
+        review::Need::Review(reasons) => {
+            review::require_pass(task, rev, reasons, &view.state)?;
+            rev
+        }
+        review::Need::Proof => {
+            let pin = review::require_proof(task, rev, judge)?;
+            review::require_proof(task, close::prove_revision(task).as_deref(), judge)?;
+            Some(pin)
+        }
+        review::Need::OwnerCard => rev,
+    };
+    let revision = revision.ok_or(
+        "the task's files cannot be read as one revision now; task prove requires a git checkout",
+    )?;
+    if task.closed.is_some()
+        || matches!(view.state.as_str(), "needs" | "working" | "asked")
+        || (view.state == "review" && !view.stale)
+    {
+        return Err(format!(
+            "task {} is not approved for the files as they are now (state: {}): have it reviewed first (`nunchiro task pass` by its reviewer seat)",
+            task.id, view.state
+        ));
+    }
+    Ok(revision)
+}
+
+fn merge_card(
+    task: &Task,
+    revision: &str,
+    need: &review::Need,
+    reason: Option<&'static str>,
+) -> (Task, Option<&'static str>) {
+    let mut card = task.clone();
+    let reason = if review::passed(task, Some(revision)) {
+        reason.filter(|r| *r != "manual").unwrap_or("reviewed")
+    } else if *need == review::Need::Proof {
+        match reason {
+            Some("host_gone") => "proved_host_gone",
+            Some("no_judge") => "proved_no_judge",
+            _ => "proved",
+        }
+    } else {
+        card.title = format!("Not reviewed. Not verified. {}", card.title);
+        "manual"
+    };
+    (card, Some(reason))
 }

@@ -435,6 +435,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     assert_eq!(package(&owner)["excerpt"].as_array().unwrap().len(), 2);
 
     // Done, then a core restart: the package is still there, in `show` and with the closed tasks.
+    user(&["way", "manual"]);
     ok(cli(&home, &lead, &["done", "t1"]));
     let closed = cli(&home, &lead, &["package", "t1", "see", "late"]);
     assert!(

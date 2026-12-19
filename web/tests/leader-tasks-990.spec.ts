@@ -337,11 +337,11 @@ test('lead_way (990 i, 1053, 1099): the day-one card says the way in one sentenc
   await expect(sec.getByRole('heading', { level: 2 })).toContainText('How this place works');
   const way = sec.getByRole('radiogroup', { name: 'Way of working' });
   await expect(way.getByRole('radio')).toHaveCount(3);
-  await expect(way.getByRole('radio', { name: 'Build + review' })).toBeChecked();
+  await expect(way.getByRole('radio', { name: 'Always' })).toBeChecked();
   await expect(sec.getByRole('radiogroup', { name: 'What seats may do' }).getByRole('radio', { name: 'Manual' })).toBeChecked();
   await expect(sec).toContainText('Seats ask you before each edit and command.'); // 1099: the mockup's sentence; who grants: "Only you change these."
   await expect(sec).toContainText('Only you change these.');
-  await way.getByRole('radio', { name: 'Build only' }).click();
+  await way.getByRole('radio', { name: 'Manual' }).click();
   await sec.getByRole('radiogroup', { name: 'What seats may do' }).getByRole('radio', { name: 'Accept edits' }).click();
   await expect.poll(() => asked.filter((r) => r.operation === 'way' || r.operation === 'grant').map((r) => [r.operation, r.text])).toEqual([['way', 'solo'], ['grant', 'edits']]);
   await app.keyboard.press('Escape');
@@ -376,7 +376,7 @@ test('lead_way_head (1060, 1099): with a task the Team view head has no way pill
   await gear.click();
   const sec = app.locator('.settings .place-sec');
   await expect(app.locator('.settings .sbar [data-scope-trigger]')).toBeVisible();
-  await sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Build only' }).click();
+  await sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Manual' }).click();
   await expect.poll(() => asked.find((r) => r.operation === 'way')?.text).toBe('solo');
 });
 

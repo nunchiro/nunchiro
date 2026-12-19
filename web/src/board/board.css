@@ -564,6 +564,16 @@ button.bproj:focus-visible,
   display: inline-flex;
   align-items: center;
 }
+.brc-proof {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-11);
+}
+.brc-proof[data-receipt-by='core'] {
+  color: var(--ok);
+}
 .bquiet {
   margin-top: 0;
   font-size: var(--fs-10);

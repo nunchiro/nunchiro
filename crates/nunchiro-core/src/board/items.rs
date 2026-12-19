@@ -41,7 +41,7 @@ pub(super) fn derive_code(
     let blks = blockers(task, all);
     let stale = seat_is_stale(task, sessions);
     let seat_needs_you = seat_needs_decision(task, sessions);
-    let (phase, any_working, writer_unsettled) = derive_phase(task, sessions, seen);
+    let (phase, any_working, writer_unsettled) = derive_phase(task, sessions);
     let core = derive_item_status(
         task,
         &DeriveFacts {
@@ -60,11 +60,12 @@ pub(super) fn derive_code(
         "needs_you" => State::NeedsDecision,
         _ => phase,
     };
+    let why = derive_reason(task, sessions, seen, core.status).map_or(core.why, String::from);
     Derived {
         status: core.status,
         phase,
         board_state,
-        why: core.why,
+        why,
         next_actor: core.next_actor,
         wait_note: core.wait_note,
         stale: task.closed.is_none() && stale,
@@ -105,37 +106,71 @@ fn status_board_state(status: &str) -> State {
     }
 }
 
-fn derive_phase(
+/// The newer of the writer's signal and the review verdict: whether it leaves the item ready for review or approved,
+/// and the words for it. `None` when neither is recorded.
+fn last_result(task: &Task) -> Option<(bool, &'static str)> {
+    let signal = task.signal.as_ref().map(|s| match s.outcome {
+        SignalOutcome::Done => (true, "settled as done"),
+        SignalOutcome::Failed => (false, "settled as failed"),
+        SignalOutcome::Blocked => (false, "settled as blocked"),
+    });
+    match (&task.signal, &task.review) {
+        (Some(s), Some(r)) if s.at > r.at => signal,
+        (_, Some(r)) if r.pass => Some((true, "approved")),
+        (_, Some(_)) => Some((false, "changes requested")),
+        _ => signal,
+    }
+}
+
+/// Words of the board's own where the shared derivation's do not fit: an open item whose work stopped short of review,
+/// and one settled again after changes were requested.
+fn derive_reason(
     task: &Task,
     sessions: &[Session],
     seen: &BTreeMap<String, u64>,
-) -> (State, bool, bool) {
+    status: &str,
+) -> Option<&'static str> {
+    let result = last_result(task);
+    match status {
+        "review" if task.review.as_ref().is_some_and(|r| !r.pass) => result.map(|(_, why)| why),
+        "planned" if task.custody.holder != CustodyHolder::Owner => match result {
+            Some((_, why)) => Some(why),
+            None => any_seat_worked(task, sessions, seen).then_some("stopped with no result"),
+        },
+        _ => None,
+    }
+}
+
+/// A seat no longer in the live registry counts as having worked.
+fn any_seat_worked(task: &Task, sessions: &[Session], seen: &BTreeMap<String, u64>) -> bool {
+    task.seats.iter().any(|seat| {
+        sessions
+            .iter()
+            .find(|s| s.id == seat.session)
+            .is_none_or(|s| {
+                let st = session_state(s, seen.get(&s.id).copied().unwrap_or(0));
+                s.completion_seq > 0 || st != State::Idle
+            })
+    })
+}
+
+/// The item's phase from its seats and its last result. A seat that stopped is no result: only a `done` signal or a
+/// passed review puts an item in Review.
+fn derive_phase(task: &Task, sessions: &[Session]) -> (State, bool, bool) {
     let mut any_working = false;
     let mut writer_live = false;
-    let mut any_seat_worked = false;
     for seat in &task.seats {
         if let Some(s) = sessions.iter().find(|s| s.id == seat.session) {
-            let st = session_state(s, seen.get(&s.id).copied().unwrap_or(0));
             let live = !s.agent_ended && s.state == SessionState::Running;
-            if live && (s.attention.working || s.attention.background > 0) {
-                any_working = true;
-            }
-            if live && seat.writes {
-                writer_live = true;
-            }
-            if s.completion_seq > 0 || st != State::Idle {
-                any_seat_worked = true;
-            }
-        } else {
-            // Historical seat no longer in the live registry counts as having worked.
-            any_seat_worked = true;
+            any_working |= live && (s.attention.working || s.attention.background > 0);
+            writer_live |= live && seat.writes;
         }
     }
-    let settled = task.signal.is_some() || task.review.is_some();
-    let writer_unsettled = writer_live && !settled;
+    let result = last_result(task);
+    let writer_unsettled = writer_live && result.is_none();
     if any_working || writer_unsettled {
         (State::Working, any_working, writer_unsettled)
-    } else if settled || any_seat_worked {
+    } else if result.is_some_and(|(ready, _)| ready) {
         (State::Review, false, false)
     } else {
         (State::Idle, false, false)

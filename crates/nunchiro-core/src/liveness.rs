@@ -151,8 +151,8 @@ pub enum SeatState {
 /// What the core observed about one seat, the input of `state`. `Default` is an observed, resting seat.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeatFacts {
-    /// False when the core cannot see the seat now (its machine is offline, the registry is unreadable, the core
-    /// has just restarted and not yet found it again).
+    /// True when the core cannot see the seat now (its machine is offline, the registry is unreadable, the core
+    /// has just restarted and not yet found it again) and has no record of its exit.
     pub unobserved: bool,
     pub ended: bool,
     pub starting: bool,

@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const EVERY_MS: u64 = 30_000;
+/// Passes further apart than this had time nobody watched between them (the Mac slept, the core was paused).
+const GAP_MS: u64 = 3 * EVERY_MS;
 
 /// Effective poll interval of `liveness::live::spawn` (`EVERY_MS` in release; overridable via
 /// `NUNCHIRO_ADVANCE_EVERY_MS` >= 500 ms in debug builds).
@@ -81,6 +83,8 @@ pub(crate) fn spawn(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LiveSeat {
     pub name: String,
+    /// The core has neither the session nor a record of its exit.
+    pub unobserved: bool,
     pub live: bool,
     pub working: bool,
     pub waits: bool,
@@ -92,6 +96,14 @@ pub(crate) struct LiveSeat {
 }
 
 impl LiveSeat {
+    /// A seat the core knows nothing of: `Unknown`, never `Ended`.
+    pub(crate) fn unseen() -> Self {
+        Self {
+            unobserved: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn hold_cause(&self) -> Option<HoldCause> {
         self.queued.as_ref()?;
         Some(if self.dialog {
@@ -109,7 +121,8 @@ impl LiveSeat {
 
     pub(crate) fn to_seat_facts(&self, children: bool) -> SeatFacts {
         SeatFacts {
-            ended: !self.live,
+            unobserved: self.unobserved,
+            ended: !self.live && !self.unobserved,
             working: self.working,
             last: self.last,
             needs_owner: self.waits || self.dialog,
@@ -126,6 +139,10 @@ impl LiveSeat {
 struct Memory {
     episodes: BTreeMap<String, Episode>,
     holds: BTreeSet<(String, u64)>,
+    /// When the last pass looked; 0 before the first one.
+    last_pass: u64,
+    /// Seats the registry no longer holds, each with whether the event journal records its end (read once per seat).
+    absent: BTreeMap<String, bool>,
 }
 
 impl Memory {
@@ -133,7 +150,35 @@ impl Memory {
         Self {
             episodes: BTreeMap::new(),
             holds: BTreeSet::new(),
+            last_pass: 0,
+            absent: BTreeMap::new(),
         }
+    }
+
+    /// Opens a pass at `now`. False on the first one and after a gap: that pass sends nothing. The time nobody watched
+    /// is not quiet time, so each episode's clock, and the seat activity it counts from, moves forward by the gap.
+    fn watched_since_last(&mut self, items: &[(&Task, ItemFacts)], now: u64) -> bool {
+        let last_pass = std::mem::replace(&mut self.last_pass, now);
+        let gap = now.saturating_sub(last_pass);
+        if last_pass != 0 && gap <= GAP_MS {
+            return true;
+        }
+        if last_pass != 0 {
+            for (_, item) in items {
+                let Some(ep) = self.episodes.get_mut(&item.id) else {
+                    continue;
+                };
+                let active = item
+                    .seats
+                    .iter()
+                    .chain(&item.coordinator)
+                    .map(|s| s.last)
+                    .fold(0, u64::max);
+                ep.since = (ep.since.max(active) + gap).min(now);
+                ep.last = (ep.last.max(active) + gap).min(now);
+            }
+        }
+        false
     }
 }
 
@@ -160,9 +205,10 @@ pub(crate) fn pass_in_mode(
         *mem = Memory::default();
         return;
     }
-    let Some((facts, leads)) = read_registry(registry, &tasks) else {
+    let Some((mut facts, leads)) = read_registry(registry, &tasks) else {
         return;
     };
+    settle_absent(home, &mut facts, &mut mem.absent);
     // Room and git reads happen strictly off the registry lock.
     let asks = read_open_asks(home, &tasks);
     let items: Vec<(&Task, ItemFacts)> = tasks
@@ -218,6 +264,46 @@ fn read_registry(
     Some((facts, leads))
 }
 
+/// A closed session's row leaves the registry, so a seat it does not hold is `Ended` when the event journal says so,
+/// and stays unobserved otherwise. Reads files: call it off the registry lock.
+fn settle_absent(
+    home: &Path,
+    facts: &mut BTreeMap<String, LiveSeat>,
+    absent: &mut BTreeMap<String, bool>,
+) {
+    absent.retain(|id, _| facts.get(id).is_some_and(|f| f.unobserved));
+    let new: BTreeSet<String> = facts
+        .iter()
+        .filter(|(id, f)| f.unobserved && !absent.contains_key(*id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !new.is_empty() {
+        absent.extend(new.into_iter().map(|id| (id, false)));
+        // Oldest first: a session's last line wins, so one that ran again after its exit is not ended.
+        for event in crate::events::history(home, crate::events::JOURNAL_DAYS) {
+            if let Some(ended) = event["session"].as_str().and_then(|id| absent.get_mut(id)) {
+                match event["type"].as_str() {
+                    Some("session_ended") => *ended = true,
+                    Some("session_started" | "state") => {
+                        *ended = event["state"].as_str().is_some_and(ended_word);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    for (id, _) in absent.iter().filter(|(_, ended)| **ended) {
+        if let Some(f) = facts.get_mut(id) {
+            f.unobserved = false;
+        }
+    }
+}
+
+/// A session state word (`events::state`) of an agent that no longer runs.
+pub(crate) fn ended_word(state: &str) -> bool {
+    matches!(state, "exited" | "failed" | "lost")
+}
+
 fn read_open_asks(
     home: &Path,
     tasks: &[(Task, bool)],
@@ -256,7 +342,10 @@ pub(crate) fn live_item_of(
         .seats
         .iter()
         .map(|s| {
-            let f = facts.get(&s.session).cloned().unwrap_or_default();
+            let f = facts
+                .get(&s.session)
+                .cloned()
+                .unwrap_or_else(LiveSeat::unseen);
             SeatView {
                 id: s.session.clone(),
                 // Carbon O2-05 note (b): never alert a coordinator as its own parent when seated as writer.
@@ -363,6 +452,9 @@ fn plan_live(
     memory: &mut Memory,
     now: u64,
 ) -> Vec<LiveAction> {
+    if !memory.watched_since_last(items, now) {
+        return vec![];
+    }
     let mut out = vec![];
     let mut held_now = BTreeSet::new();
     for (task, item) in items {

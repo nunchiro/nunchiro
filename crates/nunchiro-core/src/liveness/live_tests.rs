@@ -440,3 +440,142 @@ fn deliver_under_lock_classifies_core_may_toctou_skips_without_room_pollution() 
     drop(registry);
     let _ = fs::remove_dir_all(&home);
 }
+
+/// Alerts of one pass over `task` with writer `w` and an idle lead.
+fn look(task: &Task, w: LiveSeat, mem: &mut Memory, now: u64) -> Vec<LiveAction> {
+    let lead = resting("Lead", 0);
+    let facts = BTreeMap::from([("w".into(), w), ("L".into(), lead.clone())]);
+    let leads: LiveLeads = BTreeMap::from([("lead".into(), ("L".into(), lead))]);
+    let item = live_item_of(task, true, "r1", &facts, &leads, None, now);
+    plan_live(&[(task, item)], &facts, mem, now)
+}
+
+/// A worker busy for an hour, then eight hours with the lid closed: the time nobody watched is not quiet time, neither
+/// on the pass that wakes nor on the ones after it. A seat still quiet a full wait later is alerted as ever.
+#[test]
+fn a_pass_after_a_long_gap_sends_no_alert() {
+    let task = sample_task("gap", Path::new("/p"), Some("lead"), &[("w", true)]);
+    let working = |last| LiveSeat {
+        working: true,
+        ..resting("Builder", last)
+    };
+    for busy in [true, false] {
+        let mut mem = Memory::default();
+        let (t0, mut now) = (1_000 * M, 1_000 * M);
+        // Busy: an old episode whose seat moved just before the sleep. Resting: 10 quiet minutes before it.
+        let end = t0 + if busy { 60 * M } else { 10 * M };
+        while now <= end {
+            let w = if busy {
+                working(now)
+            } else {
+                resting("Builder", t0)
+            };
+            assert!(look(&task, w, &mut mem, now).is_empty());
+            now += EVERY_MS;
+        }
+        let w = if busy {
+            working(end)
+        } else {
+            resting("Builder", t0)
+        };
+        let wake = end + 8 * 60 * M;
+        let first = (0..=60)
+            .find(|pass| !look(&task, w.clone(), &mut mem, wake + pass * EVERY_MS).is_empty());
+        // 20 watched minutes are 40 passes; the resting seat's clock had run 19 of them before the gap (the first pass
+        // after a start only looks).
+        let due = if busy { 40 } else { 21 };
+        assert_eq!(first, Some(due), "busy {busy}: the first pass that alerts");
+    }
+}
+
+#[test]
+fn the_first_pass_after_a_restart_sends_no_alert() {
+    let mut task = sample_task("boot", Path::new("/p"), Some("lead"), &[("w", true)]);
+    task.watch.episode = "boot:r1:writing".into();
+    task.watch.alerts = 1;
+    let w = LiveSeat {
+        queued: Some(("row".into(), 10 * M)),
+        ..resting("Builder", 10 * M)
+    };
+    let acts = look(&task, w, &mut Memory::default(), 500 * M);
+    assert!(acts.is_empty(), "first pass after a restart: {acts:?}");
+}
+
+fn state_of(f: &LiveSeat) -> SeatState {
+    state(&f.to_seat_facts(false), crate::queue::now_ms())
+}
+
+#[test]
+fn seat_with_no_facts_is_unknown_not_ended() {
+    let home = scratch("no-facts");
+    let core = crate::sessions::Sessions::open(&home).unwrap();
+    assert_eq!(
+        state_of(&core.live_seat_facts("never-seen")),
+        SeatState::Unknown
+    );
+    let task = sample_task("t", Path::new("/p"), None, &[("w", true)]);
+    let none = BTreeMap::new();
+    let item = live_item_of(&task, true, "r1", &none, &BTreeMap::new(), None, M);
+    assert_eq!(item.seats[0].state, SeatState::Unknown);
+    assert_eq!(item.writer.as_deref(), Some("w"), "still holds its item");
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// A seat whose exit the core holds on record stays `Ended`: while its row is listed, while its close can be undone,
+/// and once the row is gone and only the event journal names it.
+#[test]
+fn a_seat_with_a_stored_exit_is_still_ended() {
+    let home = scratch("exited");
+    let script = home.join("idle.sh");
+    fs::write(&script, "#!/bin/sh\nexec sleep 20\n").unwrap();
+    fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let mut launch = core
+        .launch(crate::api::StartSession {
+            account: None,
+            kind: crate::api::AgentKind::Shell,
+            project: home.clone(),
+            worktree: false,
+            label: "Builder".into(),
+            args: vec![script.to_str().unwrap().into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let seat = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    assert_ne!(state_of(&core.live_seat_facts(&seat)), SeatState::Ended);
+    // The first close leaves a Closed row; closing that row takes it out of the registry while it can be undone.
+    for step in ["closed row", "pending close"] {
+        core.handle(crate::api::SessionReq::Close { id: seat.clone() }.into())
+            .unwrap();
+        let state = state_of(&core.live_seat_facts(&seat));
+        assert_eq!(state, SeatState::Ended, "{step}");
+    }
+    drop(core);
+
+    let dir = home.join("logs").join("events");
+    fs::create_dir_all(&dir).unwrap();
+    let (y, m, d) = crate::usage::civil_from_days((crate::queue::now_ms() / (24 * 60 * M)) as i64);
+    let line = |kind: &str, id: &str, state: Option<&str>| {
+        serde_json::json!({"type": kind, "session": id, "state": state}).to_string() + "\n"
+    };
+    fs::write(
+        dir.join(format!("events-{y:04}-{m:02}-{d:02}.ndjson")),
+        line("session_started", "closed", Some("working"))
+            + &line("session_ended", "closed", None)
+            + &line("state", "vanished", Some("exited"))
+            + &line("state", "vanished", Some("working")),
+    )
+    .unwrap();
+    let mut facts: BTreeMap<String, LiveSeat> = ["closed", "vanished", "never-seen"]
+        .map(|id| (id.to_string(), LiveSeat::unseen()))
+        .into();
+    settle_absent(&home, &mut facts, &mut BTreeMap::new());
+    assert_eq!(state_of(&facts["closed"]), SeatState::Ended);
+    assert_eq!(state_of(&facts["vanished"]), SeatState::Unknown);
+    assert_eq!(state_of(&facts["never-seen"]), SeatState::Unknown);
+    let _ = fs::remove_dir_all(&home);
+}

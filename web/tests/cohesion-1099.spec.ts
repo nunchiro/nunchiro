@@ -59,7 +59,7 @@ test('panel_3_day_one_line: the day-one card says the way in one sentence; Chang
   await app.locator('.settings .place-sec').getByRole('radio', { name: 'Build only' }).click();
   await expect.poll(() => place(core, project).way).toBe('solo');
   await app.keyboard.press('Escape');
-  await expect(line).toHaveText('No automatic review loop; merging still checks for an approved review · Change');
+  await expect(line).toHaveText('This mode adds no review step; merging still needs an approved review · Change');
 });
 
 test('panel_4_no_cap_card: the live-seat ask is gone (lead structure m5 F4): a lead\'s `task ask-cap` is refused and Decisions shows no card', async ({ app, core }) => {

@@ -1240,7 +1240,7 @@ fn o2_08_orch_seatbelt_switch_gates_readonly_sandbox_off_by_default() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-fn close_prerequisite(how: &str, is_owner: bool, dirty: bool) -> Task {
+fn prerequisite(dirty: bool) -> (PathBuf, Ledger, Task) {
     let home = scratch("close-prerequisite");
     let repo = home.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -1256,6 +1256,11 @@ fn close_prerequisite(how: &str, is_owner: bool, dirty: bool) -> Task {
     }
     let ledger = Ledger::open(&home);
     let task = ledger.worktree_made(&repo, "lead", &wt, "base", 1).unwrap();
+    (home, ledger, task)
+}
+
+fn close_prerequisite(how: &str, is_owner: bool, dirty: bool) -> Task {
+    let (home, ledger, task) = prerequisite(dirty);
     let (_, open) = close::close_item_with_hooks(
         &ledger,
         close::CloseRequest {
@@ -1347,4 +1352,105 @@ fn direct_done_checks_open_children() {
     assert_waiter_state(ledger.close(&child.id, "done", 4).unwrap(), false);
     assert_waiter_state(ledger.close(&parent.id, "done", 5).unwrap(), true);
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn owner_board_done_and_move_verify_worktrees_and_keep_undo() {
+    use crate::api::{BoardReq, Request};
+    use crate::board::{
+        Source,
+        rights::{Writer, serve},
+    };
+    for move_card in [false, true] {
+        for dirty in [false, true] {
+            let (home, ledger, task) = prerequisite(dirty);
+            let id = task.id.clone();
+            let request = Request::Board(if move_card {
+                BoardReq::BoardMove {
+                    id: id.clone(),
+                    source: Source::Item,
+                    column: "done".into(),
+                }
+            } else {
+                BoardReq::BoardDone {
+                    id: id.clone(),
+                    receipt: None,
+                }
+            });
+            {
+                let _probes = close::prepare_owner_board_close(&home, &request).unwrap();
+                serve(&home, &[], Writer::Owner, request).unwrap();
+            }
+            assert_waiter_state(ledger.list().unwrap().pop().unwrap(), dirty);
+            serve(
+                &home,
+                &[],
+                Writer::Owner,
+                Request::Board(BoardReq::BoardUndo { id }),
+            )
+            .unwrap();
+            assert!(ledger.list().unwrap()[0].closed.is_none());
+            std::fs::remove_dir_all(home).unwrap();
+        }
+    }
+}
+
+#[test]
+fn repeated_done_or_last_merge_releases_once_after_all_work_lands() {
+    for (retry, child) in [(true, false), (false, false), (false, true)] {
+        let (home, ledger, task) = prerequisite(true);
+        let (waiter, _) = ledger
+            .make(&task.place, Some("lead"), "next", &[], false, 2)
+            .unwrap();
+        ledger
+            .set_after(&waiter.id, std::slice::from_ref(&task.id), "lead", 3)
+            .unwrap();
+        if child {
+            ledger
+                .change_task_with_wakes(&waiter.id, |t, _| {
+                    t.parent = Some(task.id.clone());
+                    Ok(true)
+                })
+                .unwrap();
+        }
+        let done = || {
+            close::close_item_with_hooks(
+                &ledger,
+                close::CloseRequest {
+                    task_id: &task.id,
+                    how: "done",
+                    is_owner: false,
+                    enforce_close_guard: false,
+                    caller_session: Some("lead"),
+                    caller_name: "Lead",
+                    receipt: None,
+                    now: 4,
+                },
+                None,
+                &|_| Default::default(),
+                &|_| Ok(Default::default()),
+            )
+            .unwrap()
+            .0
+        };
+        assert_waiter_state(done(), true);
+        assert_waiter_state(done(), true);
+        let wt = &task.worktrees[0];
+        std::fs::remove_file(wt.join("pending")).unwrap();
+        if retry {
+            done();
+        } else {
+            ledger.worktree_gone(wt, Some(true), 5).unwrap();
+        }
+        let all = ledger.list().unwrap();
+        let notices = after::releases(&all);
+        assert_eq!(notices.len(), usize::from(!child));
+        assert_waiter_state(all.into_iter().find(|t| t.id == task.id).unwrap(), child);
+        if !child {
+            assert_eq!(notices[0].waiters, [waiter.id]);
+            ledger.mark_released(&task.id, &notices[0].waiters).unwrap();
+            assert!(after::releases(&ledger.list().unwrap()).is_empty());
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

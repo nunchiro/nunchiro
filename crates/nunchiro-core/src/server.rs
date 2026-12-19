@@ -167,6 +167,20 @@ fn dispatch_owner_tree_or_close<'a>(
     crate::sessions::close_request_off_lock(sessions, home, request, false, relock)
 }
 
+fn prepare_board_close(
+    registry: &Registry,
+    home: &Path,
+    caller: Option<&crate::grants::Caller>,
+    request: &Request,
+) -> Result<Option<crate::ledger::close::BoardProbeScope>, String> {
+    if let Some(agent) = caller {
+        crate::ledger::close::guard_board_close(registry, home, agent, request)?;
+        Ok(None)
+    } else {
+        crate::ledger::close::prepare_owner_board_close(home, request).map(Some)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
@@ -751,12 +765,12 @@ fn connection(
             drop(sessions);
             return crate::ledger::dispatch(registry, caller.as_ref(), env.request);
         }
-        // ORCH-2 K9 (§3.5): agent board closes run PR refresh and git unmerged checks off both locks.
-        if let Some(ref agent_caller) = caller
-            && crate::ledger::close::is_board_close(&env.request)
-        {
+        // Git and PR probes run off both locks. Owner writes still go through board Undo.
+        let _board_probes;
+        let request = &env.request;
+        if crate::ledger::close::is_board_close(request) {
             drop(sessions);
-            crate::ledger::close::guard_board_close(registry, home, agent_caller, &env.request)?;
+            _board_probes = prepare_board_close(registry, home, caller.as_ref(), request)?;
             sessions = registry
                 .lock()
                 .map_err(|_| "session registry unavailable")?;

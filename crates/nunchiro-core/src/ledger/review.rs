@@ -617,7 +617,6 @@ fn judge_inputs(command: &str) -> Vec<String> {
     );
     inputs
         .into_iter()
-        .filter(|v| !v.is_empty())
         .map(|v| {
             let mut parts = Vec::new();
             for part in v.split('/') {
@@ -631,6 +630,7 @@ fn judge_inputs(command: &str) -> Vec<String> {
             }
             parts.join("/").to_ascii_lowercase()
         })
+        .filter(|norm| !norm.is_empty())
         .collect()
 }
 
@@ -710,7 +710,11 @@ pub(crate) fn need(
             }
         }
         if auto {
-            let lines = diff.lines().unwrap_or_default();
+            // Landing can empty the live diff without a reviewer ever seeing the change.
+            let lines = diff
+                .lines()
+                .unwrap_or_default()
+                .max(task.proof_lines.unwrap_or(0));
             if files.len() > AUTO_MAX_FILES as usize
                 || lines > AUTO_MAX_LINES
                 || files.iter().any(|f| f.binary)
@@ -721,9 +725,7 @@ pub(crate) fn need(
                 });
             }
             if let Some(other) = sibling_lines {
-                let lines = lines
-                    .max(task.proof_lines.unwrap_or(0))
-                    .saturating_add(other);
+                let lines = lines.saturating_add(other);
                 if lines > AUTO_SIBLING_MAX_LINES {
                     reasons.push(SiblingLarge { lines });
                 }
@@ -861,7 +863,7 @@ pub(crate) fn remember(
         .filter(|f| under(&f.path, &rules.review_paths))
         .map(|f| f.path.clone())
         .collect();
-    let lines = diff.lines();
+    let lines = diff.lines().filter(|&lines| lines > 0);
     if files.is_empty() && lines <= task.proof_lines {
         return Ok(None);
     }
@@ -1229,6 +1231,7 @@ fn open_sibling_totals_exclude_reviewed_and_unrelated_work() {
 
 #[test]
 fn regression_judge_inputs_and_test_modules() {
+    assert!(judge_inputs(". ./ scripts/..").is_empty());
     let task = policy_task();
     let rules = Place {
         way: "auto".into(),
@@ -1463,4 +1466,63 @@ fn merge_card_distinguishes_proof_from_a_manual_pass() {
             )));
         });
     }
+}
+
+#[test]
+fn merge_policy_keeps_large_proved_changes_under_review_after_landing() {
+    policy_worktree("auto", |home, ledger, task| {
+        let wt = &task.worktrees[0];
+        std::fs::write(wt.join("code"), "line\n".repeat(100)).unwrap();
+        policy_git(wt, &["commit", "-qam", "expand change"]);
+        policy_request(home, task, "prove").unwrap();
+        let proved = ledger.list().unwrap().remove(0);
+        let rules = ledger.place(&task.place);
+        let pin = revision_of(&proved).unwrap();
+        assert_eq!(proved.proof_lines, Some(100));
+        require_proof(&proved, Some(&pin), rules.judge.as_deref()).unwrap();
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        let diff = changed(&proved, Some(&pin));
+        assert_eq!(diff.lines(), Some(0));
+        assert_eq!(
+            need(
+                &proved,
+                &rules,
+                Some(&pin),
+                &diff,
+                Some(0),
+                rules.judge.as_deref()
+            ),
+            Need::Review(vec![Reason::Large {
+                files: 0,
+                lines: 100
+            }])
+        );
+        assert!(
+            policy_request(home, task, "merge")
+                .unwrap_err()
+                .contains("not approved")
+        );
+        assert!(
+            policy_done(ledger, task, &|_| Ok(Default::default()))
+                .unwrap_err()
+                .contains("not approved")
+        );
+    });
+}
+
+#[test]
+fn merge_policy_empty_diff_does_not_create_a_line_count() {
+    policy_worktree("auto", |_, ledger, task| {
+        let pin = revision_of(task).unwrap();
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        let diff = changed(task, Some(&pin));
+        assert_eq!(diff.lines(), Some(0));
+        let rules = ledger.place(&task.place);
+        assert!(
+            remember(ledger, task, &rules, Some(&pin), &diff)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(ledger.list().unwrap()[0].proof_lines, None);
+    });
 }

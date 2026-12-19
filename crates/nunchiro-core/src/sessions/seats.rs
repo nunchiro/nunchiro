@@ -773,8 +773,7 @@ impl Sessions {
             ),
         }
     }
-    /// Ticket 990 slice h: the merge card for the owner, from the lead's seat. `reason`: why the card is asked though
-    /// the user's rules ask for none into main (`OwnerAsk::Merge`).
+    /// Ask the owner to approve this revision with its review evidence and any fallback reason.
     pub(crate) fn ask_merge(
         &mut self,
         session: &str,
@@ -808,7 +807,11 @@ impl Sessions {
         &mut self,
         task: &crate::ledger::Task,
     ) -> Result<(), String> {
-        let reasoned = |i: &queue::Decision| matches!(&i.owner, Some(queue::OwnerAsk::Merge { task: t, reason: Some(_), .. }) if *t == task.id);
+        let reasoned = |i: &queue::Decision| {
+            matches!(&i.owner, Some(queue::OwnerAsk::Merge { task: t, reason, .. })
+                if *t == task.id && matches!(reason.as_deref(),
+                    Some("no_judge" | "host_gone" | "proved_no_judge" | "proved_host_gone")))
+        };
         if !self.queue.owner_items().iter().any(reasoned) {
             return Ok(());
         }
@@ -1462,4 +1465,46 @@ pub(super) fn has_shift_tab_seq(text: &str) -> bool {
         }
     }
     false
+}
+
+#[test]
+fn merge_policy_retires_only_fallback_cards() {
+    let home = std::env::temp_dir().join(crate::store::new_id().unwrap());
+    std::fs::create_dir_all(&home).unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    let mut kept = Vec::new();
+    for reason in [
+        None,
+        Some("reviewed"),
+        Some("proved"),
+        Some("manual"),
+        Some("no_judge"),
+        Some("host_gone"),
+        Some("proved_no_judge"),
+        Some("proved_host_gone"),
+    ] {
+        let (task, _) = ledger
+            .make(
+                &home,
+                Some("lead"),
+                reason.unwrap_or("legacy"),
+                &[],
+                false,
+                1,
+            )
+            .unwrap();
+        let id = sessions
+            .ask_merge("lead", &task, "abcdef0123", reason)
+            .unwrap();
+        sessions.retire_reasoned_merge_card(&task).unwrap();
+        if sessions.queue.owner_decision(&id).is_some() {
+            kept.push(reason);
+        }
+    }
+    std::fs::remove_dir_all(home).unwrap();
+    assert_eq!(
+        kept,
+        [None, Some("reviewed"), Some("proved"), Some("manual")]
+    );
 }

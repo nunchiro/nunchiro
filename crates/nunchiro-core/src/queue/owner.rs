@@ -28,11 +28,13 @@ pub enum OwnerAsk {
         account: String,
         reason: String,
     },
-    /// Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and
-    /// the lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own
-    /// request (`note keep`) before the yes. `reason`: "Into main: ask me" is off, yet the card is asked, and the card
-    /// says why: `no_judge` (the place has no judge) or `host_gone` (the project had a remote on a host, and that
-    /// remote is gone or is a folder now).
+    /// A lead asks the owner to merge the exact commits in `revision`. The owner can keep up to two
+    /// proposed lessons (`learned`) as notes before approving. Older cards may omit `reason`.
+    /// On an ordinary card, `reviewed` means a reviewer passed the revision, `proved` means the core
+    /// verified it with the judge, and `manual` means it was neither reviewed nor verified.
+    /// A fallback card asks because the destination has no judge (`no_judge` after review or
+    /// `proved_no_judge` after core proof) or the hosted remote is gone (`host_gone` after review or
+    /// `proved_host_gone` after core proof).
     Merge {
         task: String,
         title: String,

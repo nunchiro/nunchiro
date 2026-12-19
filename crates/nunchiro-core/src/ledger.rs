@@ -864,6 +864,7 @@ impl Ledger {
                 t.closed = Some(Closed {
                     at: now,
                     how: how.into(),
+                    open_work: false,
                 });
                 self.stamp_skills(t);
             }
@@ -1335,6 +1336,7 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
         t.closed = Some(Closed {
             at: now,
             how: "dropped".into(),
+            open_work: false,
         });
         t.updated = now;
     }

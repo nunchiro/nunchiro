@@ -128,6 +128,32 @@ pub fn open_work(task: &Task, facts: &Facts) -> Vec<OpenWork> {
     out
 }
 
+/// Direct board edits can follow a guarded close. Preserve its verdict, including
+/// the caller-seat exemption. Without a guard, attached worktrees are unverified:
+/// these writes hold the ledger lock and cannot run Git probes.
+pub(crate) fn unverified_done(
+    task: &Task,
+    ledger: &Ledger,
+    state: impl Fn(&str) -> WorkerState,
+) -> bool {
+    if let Some(closed) = &task.closed {
+        return closed.open_work;
+    }
+    if !task.worktrees.is_empty() {
+        return true;
+    }
+    let facts = Facts {
+        workers: workers(task, state),
+        ..Default::default()
+    };
+    !open_work(task, &facts).is_empty()
+        || ledger.list().map_or(true, |tasks| {
+            tasks
+                .iter()
+                .any(|child| child.closed.is_none() && child.parent.as_deref() == Some(&task.id))
+        })
+}
+
 fn worker_state_word(state: WorkerState) -> &'static str {
     match state {
         WorkerState::Working => "working",
@@ -585,7 +611,7 @@ pub(super) fn apply_close_step3(
             ReceiptBy::Seat,
         ));
     }
-    finalize_closed_task(t, file, req, facts_in);
+    finalize_closed_task(t, file, req, facts_in, !blockers.is_empty());
     let closed = t.clone();
     if let Some(to) = &facts_in.wake_to {
         stored.owed.push(OwedWake {
@@ -607,10 +633,12 @@ fn finalize_closed_task(
     file: &Path,
     req: &CloseRequest<'_>,
     facts_in: &CloseStep2Facts,
+    has_open_work: bool,
 ) {
     t.closed = Some(Closed {
         at: req.now,
         how: req.how.into(),
+        open_work: req.how == "done" && has_open_work,
     });
     if t.skills.is_empty()
         && let Some(home) = file.parent()

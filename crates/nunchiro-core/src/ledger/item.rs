@@ -754,6 +754,9 @@ pub struct Closed {
     /// `done` (the lead or the user said so), `merged` (its last worktree went with nothing left outside the project),
     /// `removed` (an unnamed task's worktree went with its branch kept), `dropped`.
     pub how: String,
+    /// A done close left work open. Older closes retain their landing semantics.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_work: bool,
 }
 
 /// Slice i: what a place (a project, or Home) decided for the work done in it. A role carries neither: the same

@@ -1228,6 +1228,7 @@ fn policy_r2_mf1_commit_follows_seat_enforces_custody_closed_one_writer_and_seat
             t.closed = Some(crate::ledger::Closed {
                 at: 99,
                 how: "done".into(),
+                open_work: false,
             });
             Ok(true)
         })

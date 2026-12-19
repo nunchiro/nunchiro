@@ -42,6 +42,8 @@ impl Ledger {
             t.closed = Some(super::Closed {
                 at: now,
                 how: how.into(),
+                open_work: how == "done"
+                    && super::close::unverified_done(t, self, |_| super::WorkerState::Unknown),
             });
             if t.skills.is_empty()
                 && let Some(home) = self.file.parent()

@@ -327,6 +327,9 @@ pub(super) fn sync_manual_put(
             t.closed = Some(Closed {
                 at: updated_at,
                 how: "done".into(),
+                open_work: crate::ledger::close::unverified_done(t, &Ledger::open(home), |_| {
+                    crate::ledger::WorkerState::Unknown
+                }),
             });
         } else if !in_done {
             t.closed = None;
@@ -352,6 +355,9 @@ pub(super) fn sync_manual_move(
         t.closed = in_done.then(|| Closed {
             at: updated_at,
             how: "done".into(),
+            open_work: crate::ledger::close::unverified_done(t, &Ledger::open(home), |_| {
+                crate::ledger::WorkerState::Unknown
+            }),
         });
         t.updated = updated_at.max(t.updated);
     });
@@ -498,6 +504,9 @@ pub(super) fn sync_manual_undo(home: &Path, columns: &[Column], card: &persisten
         t.closed = in_done.then(|| Closed {
             at: card.updated_at,
             how: "done".into(),
+            open_work: crate::ledger::close::unverified_done(t, &Ledger::open(home), |_| {
+                crate::ledger::WorkerState::Unknown
+            }),
         });
         t.updated = card.updated_at.max(t.updated);
     });
@@ -985,6 +994,9 @@ fn apply_move_to_ledger(
                 t.closed = Some(Closed {
                     at: now,
                     how: "done".into(),
+                    open_work: crate::ledger::close::unverified_done(t, ledger, |sid| {
+                        worker_state_of(sessions, sid)
+                    }),
                 });
                 t.pin = None;
             } else {
@@ -1004,6 +1016,9 @@ fn apply_move_to_ledger(
             t.closed = target_done.then(|| Closed {
                 at: now,
                 how: "done".into(),
+                open_work: crate::ledger::close::unverified_done(t, ledger, |sid| {
+                    worker_state_of(sessions, sid)
+                }),
             });
         }
         t.updated = now.max(t.updated);
@@ -1062,6 +1077,9 @@ pub(super) fn done_item(
         t.closed = Some(Closed {
             at: now,
             how: "done".into(),
+            open_work: crate::ledger::close::unverified_done(t, &ledger, |sid| {
+                worker_state_of(sessions, sid)
+            }),
         });
         if is_code {
             t.pin = None;

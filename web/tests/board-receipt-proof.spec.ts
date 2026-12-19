@@ -1,5 +1,7 @@
 // Page-free checks of what the Board claims: a receipt says who vouches for it, and unfinished work is never under Done.
 import { expect, test } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Card } from '../src/board/model';
@@ -25,7 +27,14 @@ test('receipt_by_core_is_verified_and_by_seat_is_not', () => {
 
 test('a_receipt_of_no_known_origin_adds_no_proof_line', () => {
   expect(receipt(null)).toContain('make check · ok');
-  expect(receipt(undefined)).not.toContain('bproof');
+  expect(receipt(undefined)).not.toContain('brc-proof');
+});
+
+test('the_proof_line_shares_no_class_with_another_board_stylesheet', () => {
+  const name = receipt('core').match(/<span class="([\w-]+)" data-receipt-by/)![1];
+  const dir = path.resolve(import.meta.dirname, '../src/board');
+  const styled = fs.readdirSync(dir).filter((f) => f.endsWith('.css') && new RegExp(`\\.${name}(?![\\w-])`).test(fs.readFileSync(path.join(dir, f), 'utf8')));
+  expect(styled).toEqual(['board.css']);
 });
 
 test('unfinished_items_are_never_in_the_done_bucket', () => {

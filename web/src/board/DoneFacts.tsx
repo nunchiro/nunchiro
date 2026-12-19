@@ -55,7 +55,7 @@ export function ReceiptFacts({ t, receipt, by }: { t: T; receipt: Receipt; by: C
         {receipt.command} · {receipt.result}
       </span>
       {by && (
-        <span className="bproof" data-receipt-by={by}>
+        <span className="brc-proof" data-receipt-by={by}>
           {by === 'core' && <Icon name="check" size={12} />}
           {t(by === 'core' ? 'board.proof.core' : 'board.proof.claimed')}
         </span>

@@ -564,14 +564,14 @@ button.bproj:focus-visible,
   display: inline-flex;
   align-items: center;
 }
-.bproof {
+.brc-proof {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-4);
   color: var(--muted);
   font-size: var(--fs-11);
 }
-.bproof[data-receipt-by='core'] {
+.brc-proof[data-receipt-by='core'] {
   color: var(--ok);
 }
 .bquiet {

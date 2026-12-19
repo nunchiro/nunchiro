@@ -1229,21 +1229,25 @@ fn failed_or_blocked_signal_is_not_review() {
 
 #[test]
 fn the_newer_of_signal_and_verdict_decides_review() {
-    let status = |signal: Option<(SignalOutcome, u64)>, review: Option<(bool, u64)>| {
+    let card = |signal: Option<(SignalOutcome, u64)>, review: Option<(bool, u64)>| {
         card_of_writer("newer", &[ended_writer()], |t| {
             if let Some((outcome, at)) = signal {
                 t.set_signal(Signal::new("w1", outcome, None, "", at));
             }
             t.review = review.map(|(pass, at)| verdict(pass, at));
-        })["item_status"]
-            .clone()
+        })
     };
+    let status = |signal, review| card(signal, review)["item_status"].clone();
     use SignalOutcome::{Done, Failed};
     assert_eq!(status(Some((Done, 10)), None), "review");
     assert_eq!(status(None, Some((true, 10))), "review");
     assert_eq!(status(Some((Done, 10)), Some((true, 11))), "review");
     // Reworked after the changes were requested: ready for another look.
-    assert_eq!(status(Some((Done, 12)), Some((false, 11))), "review");
+    let reworked = card(Some((Done, 12)), Some((false, 11)));
+    assert_eq!(reworked["item_status"], "review");
+    assert_eq!(reworked["why"], "settled as done");
+    // At the same time, the verdict decides.
+    assert_eq!(status(Some((Done, 11)), Some((false, 11))), "planned");
     // An approval does not hide a later failure.
     assert_eq!(status(Some((Failed, 12)), Some((true, 11))), "planned");
 }

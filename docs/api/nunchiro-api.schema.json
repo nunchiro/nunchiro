@@ -3788,6 +3788,10 @@
         "how": {
           "description": "`done` (the lead or the user said so), `merged` (its last worktree went with nothing left outside the project),\n`removed` (an unnamed task's worktree went with its branch kept), `dropped`.",
           "type": "string"
+        },
+        "open_work": {
+          "description": "A done close left work open. Older closes retain their landing semantics.",
+          "type": "boolean"
         }
       },
       "required": [

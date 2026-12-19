@@ -530,8 +530,7 @@ impl Ledger {
                 "seats ask before each edit (ask), edit without asking (edits) or run in auto mode (auto)".into(),
             );
         }
-        self.change(|s| {
-            let p = s.places.entry(place.to_path_buf()).or_default();
+        self.set_rule(place, |p| {
             if let Some(way) = way {
                 p.way = way.into();
             }
@@ -541,7 +540,7 @@ impl Ledger {
             if let Some(auto) = auto {
                 p.auto = auto;
             }
-            Ok((p.clone(), true))
+            Ok(())
         })
     }
 
@@ -791,8 +790,10 @@ impl Ledger {
                 }
                 let mut seats = vec![];
                 let mut told = vec![];
+                let mut sources = Vec::new();
                 for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
                     if t.worktrees.iter().any(|w| w == path) {
+                        sources.push(t.clone());
                         t.worktrees.retain(|w| w != path);
                         let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut t.seats)
                             .into_iter()
@@ -817,6 +818,9 @@ impl Ledger {
                     .iter_mut()
                     .find(|t| t.id == target)
                     .ok_or("task lost")?;
+                for source in &sources {
+                    review::inherit(t, source, now);
+                }
                 t.worktrees.push(path.into());
                 t.seats.extend(seats);
                 t.told.extend(told);
@@ -1343,7 +1347,14 @@ fn in_project(t: &Task) -> bool {
 /// An automatic task left with nothing (no worktree, seat, word or review) goes, but `keep`; one an open task waits for
 /// closes as dropped instead, so its waiters ask rather than start as if it had landed.
 fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
-    let unused = |t: &Task| Some(t.id.as_str()) != keep && t.auto && t.closed.is_none() && empty(t);
+    let unused = |t: &Task| {
+        Some(t.id.as_str()) != keep
+            && t.auto
+            && t.closed.is_none()
+            && t.protected_seen.is_none()
+            && t.proof_lines.is_none()
+            && empty(t)
+    };
     let waited: Vec<String> = tasks
         .iter()
         .filter(|t| {
@@ -1535,6 +1546,7 @@ fn build_new_task(
         told: vec![],
         review: None,
         protected_seen: None,
+        proof_lines: None,
         learned: vec![],
         merge: None,
         granted: vec![],
@@ -1585,6 +1597,7 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
                     && task.review.as_ref().is_some_and(|r| r.pass && !r.lead)
                 {
                     task.protected_seen = None;
+                    task.proof_lines = None;
                 }
                 if prev.is_code_item() && !task.is_code_item() {
                     task.ever_code = true;

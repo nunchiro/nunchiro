@@ -1432,7 +1432,10 @@ pub(crate) fn serve(
             let diff = rev
                 .as_deref()
                 .map_or(Diff::Unknown, |pin| changed(task, Some(pin)));
-            review::remember(&ledger, task, &rules, rev.as_deref(), &diff)?;
+            if let Some(updated) = review::remember(&ledger, task, &rules, rev.as_deref(), &diff)? {
+                view.task = updated;
+            }
+            let task = &view.task;
             let judge = (rules.way == "auto")
                 .then(|| judge_of(&rules, &task.place))
                 .flatten();
@@ -1493,10 +1496,7 @@ pub(crate) fn serve(
                 Ruled::Card { reason } => reason,
             };
             let session = who.session.as_deref().unwrap_or("owner");
-            let mut card = task.clone();
-            if need == review::Need::OwnerCard {
-                card.title = format!("Not reviewed. Not verified. {}", card.title);
-            }
+            let (card, reason) = merge_card(task, revision, &need, reason);
             if !route::card_current(&ledger, task, &rules)?
                 || revision_of(task).as_deref() != Some(revision)
             {
@@ -1716,7 +1716,7 @@ fn wake_lead_on_pass<G: std::ops::DerefMut<Target = crate::sessions::Sessions>>(
 use super::review::policy_worktree;
 
 #[cfg(test)]
-fn policy_request(home: &Path, task: &Task, op: &str) -> crate::api::Response {
+pub(super) fn policy_request(home: &Path, task: &Task, op: &str) -> crate::api::Response {
     let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(home).unwrap());
     let request = serde_json::from_value(serde_json::json!({
         "op":"task", "operation":op, "id":task.id, "project":task.place
@@ -1726,7 +1726,11 @@ fn policy_request(home: &Path, task: &Task, op: &str) -> crate::api::Response {
 }
 
 #[cfg(test)]
-fn policy_done(ledger: &Ledger, task: &Task, hook: close::SeatStateHook<'_>) -> Result<(), String> {
+pub(super) fn policy_done(
+    ledger: &Ledger,
+    task: &Task,
+    hook: close::SeatStateHook<'_>,
+) -> Result<(), String> {
     close::close_item_with_hooks(
         ledger,
         close::CloseRequest {
@@ -1771,8 +1775,8 @@ fn auto_refuses_a_seat_typed_receipt() {
     policy_worktree("auto", |home, ledger, task| {
         let pin = revision_of(task).unwrap();
         for (by, sha, command) in [
-            (ReceiptBy::Seat, pin.as_str(), "test -f code"),
-            (ReceiptBy::Core, "stale", "test -f code"),
+            (ReceiptBy::Seat, pin.as_str(), "test -d ."),
+            (ReceiptBy::Core, "stale", "test -d ."),
             (ReceiptBy::Core, pin.as_str(), "true"),
         ] {
             ledger
@@ -1914,4 +1918,26 @@ fn merge_revision<'a>(
         ));
     }
     Ok(revision)
+}
+
+fn merge_card(
+    task: &Task,
+    revision: &str,
+    need: &review::Need,
+    reason: Option<&'static str>,
+) -> (Task, Option<&'static str>) {
+    let mut card = task.clone();
+    let reason = if review::passed(task, Some(revision)) {
+        reason.filter(|r| *r != "manual").unwrap_or("reviewed")
+    } else if *need == review::Need::Proof {
+        match reason {
+            Some("host_gone") => "proved_host_gone",
+            Some("no_judge") => "proved_no_judge",
+            _ => "proved",
+        }
+    } else {
+        card.title = format!("Not reviewed. Not verified. {}", card.title);
+        "manual"
+    };
+    (card, Some(reason))
 }

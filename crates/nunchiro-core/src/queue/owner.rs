@@ -381,6 +381,28 @@ pub(crate) enum AskedHow {
     Replaced(Vec<String>),
 }
 impl OwnerAsk {
+    pub(crate) fn merge_title<'a>(reason: Option<&str>, title: &'a str) -> &'a str {
+        if matches!(reason, None | Some("manual")) {
+            title
+                .strip_prefix("Not reviewed. Not verified. ")
+                .unwrap_or(title)
+        } else {
+            title
+        }
+    }
+
+    /// Older cards used the route reason alone, or a warning in the Manual title.
+    pub(crate) fn merge_evidence(reason: Option<&str>, title: &str) -> &'static str {
+        match reason {
+            Some("manual") => "not reviewed, not verified",
+            Some("proved" | "proved_host_gone" | "proved_no_judge") => "verified",
+            None if title.starts_with("Not reviewed. Not verified. ") => {
+                "not reviewed, not verified"
+            }
+            _ => "reviewed",
+        }
+    }
+
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
     /// line is all the user saw. Every kind not named here, and a kind added later, takes its yes only with
     /// `confirmed` (`Sessions::answer`): the card shows all of what the yes applies and its request says so.
@@ -504,11 +526,13 @@ fn owner_text(ask: &OwnerAsk) -> String {
             reason,
             ..
         } => format!(
-            "merge task {task} ({title}), reviewed at {}{}",
+            "merge task {task} ({}), {} at {}{}",
+            OwnerAsk::merge_title(reason.as_deref(), title),
+            OwnerAsk::merge_evidence(reason.as_deref(), title),
             revision.chars().take(7).collect::<String>(),
             match reason.as_deref() {
-                Some("no_judge") => MERGE_NO_JUDGE,
-                Some("host_gone") => MERGE_HOST_GONE,
+                Some("no_judge" | "proved_no_judge") => MERGE_NO_JUDGE,
+                Some("host_gone" | "proved_host_gone") => MERGE_HOST_GONE,
                 _ => "",
             }
         ),
@@ -1403,4 +1427,28 @@ fn sync_expired_outward_effects(home: &Path, gone: &[Decision], now: u64) -> boo
         Ok(any_died)
     })
     .unwrap_or(true)
+}
+
+#[test]
+fn regression_merge_evidence_in_owner_text() {
+    for (reason, label) in [
+        (None, "reviewed"),
+        (Some("manual"), "not reviewed, not verified"),
+        (Some("proved"), "verified"),
+        (Some("proved_host_gone"), "verified"),
+    ] {
+        let ask = OwnerAsk::Merge {
+            task: "task".into(),
+            place: "project".into(),
+            title: "change".into(),
+            revision: "abcdef012".into(),
+            learned: vec![],
+            reason: reason.map(String::from),
+        };
+        assert!(
+            owner_text(&ask).contains(&format!(", {label} at abcdef0")),
+            "{}",
+            owner_text(&ask)
+        );
+    }
 }

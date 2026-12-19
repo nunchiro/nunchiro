@@ -584,9 +584,68 @@ pub(crate) fn passed(task: &Task, revision: Option<&str>) -> bool {
         .is_some_and(|r| r.pass && !r.lead && Some(r.revision.as_str()) == revision)
 }
 
-fn proof_input(path: &str, name: &str) -> bool {
+/// Extract literal paths without evaluating the judge or expanding shell variables.
+/// Keep both quoted arguments and the words of nested commands such as sh -c.
+fn judge_inputs(command: &str) -> Vec<String> {
+    let mut inputs = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for ch in command.chars().chain([' ']) {
+        if escaped {
+            word.push(ch);
+            escaped = false;
+        } else if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if quote == Some(ch) {
+            quote = None;
+        } else if quote.is_none() && matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+        } else if quote.is_none() && (ch.is_whitespace() || ";&|<>()=".contains(ch)) {
+            if !word.is_empty() {
+                inputs.push(std::mem::take(&mut word));
+            }
+        } else {
+            word.push(ch);
+        }
+    }
+    inputs.push(word);
+    inputs.extend(
+        command
+            .split(|c: char| c.is_whitespace() || ";&|<>()=\"'".contains(c))
+            .map(str::to_owned),
+    );
+    inputs
+        .into_iter()
+        .filter(|v| !v.is_empty())
+        .map(|v| {
+            let mut parts = Vec::new();
+            for part in v.split('/') {
+                match part {
+                    "" | "." => (),
+                    ".." => {
+                        parts.pop();
+                    }
+                    _ => parts.push(part),
+                }
+            }
+            parts.join("/").to_ascii_lowercase()
+        })
+        .collect()
+}
+
+fn proof_input(path: &str, name: &str, inputs: &[String]) -> bool {
     path.split('/')
-        .any(|s| matches!(s, ".github" | ".githooks" | ".nunchiro"))
+        .any(|s| matches!(s, ".github" | ".githooks" | ".nunchiro" | ".cargo"))
+        || inputs.iter().any(|input| {
+            input == path
+                || input
+                    .strip_suffix(path)
+                    .is_some_and(|prefix| prefix.ends_with('/'))
+        })
+        || ["vitest.config.", "jest.config.", "playwright.config."]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
         || matches!(
             name,
             "cargo.toml"
@@ -599,11 +658,20 @@ fn proof_input(path: &str, name: &str) -> bool {
                 | "makefile"
                 | "justfile"
                 | "flake.nix"
+                | "build.rs"
+                | "rust-toolchain.toml"
+                | "rust-toolchain"
+                | ".gitmodules"
+                | "pytest.ini"
+                | "conftest.py"
         )
 }
 
 fn test_file(path: &str, name: &str) -> bool {
-    path.split('/').any(|part| part == "tests")
+    path.split('/')
+        .any(|part| matches!(part, "test" | "tests" | "__tests__" | "spec"))
+        || name.starts_with("tests.")
+        || name.starts_with("test.")
         || name.contains("_test.")
         || name.ends_with("_tests.rs")
         || name.contains(".spec.")
@@ -618,11 +686,12 @@ pub(crate) fn need(
     revision: Option<&str>,
     diff: &Diff,
     sibling_lines: Option<u32>,
-    has_judge: bool,
+    judge: Option<&str>,
 ) -> Need {
     use Reason::*;
     let way = effective_way(rules);
     let auto = way == "auto";
+    let inputs = judge.map(judge_inputs).unwrap_or_default();
     let mut reasons = Vec::new();
     if let Diff::Known { files } = diff {
         for file in files {
@@ -632,7 +701,7 @@ pub(crate) fn need(
             if auto {
                 let path = file.path.to_ascii_lowercase();
                 let name = path.rsplit('/').next().unwrap_or_default();
-                if proof_input(&path, name) {
+                if proof_input(&path, name, &inputs) {
                     reasons.push(ProofInput(file.path.clone()));
                 }
                 if file.status != 'A' && test_file(&path, name) {
@@ -651,10 +720,10 @@ pub(crate) fn need(
                     lines,
                 });
             }
-            if task.parent.is_some()
-                && let Some(other) = sibling_lines
-            {
-                let lines = lines.saturating_add(other);
+            if let Some(other) = sibling_lines {
+                let lines = lines
+                    .max(task.proof_lines.unwrap_or(0))
+                    .saturating_add(other);
                 if lines > AUTO_SIBLING_MAX_LINES {
                     reasons.push(SiblingLarge { lines });
                 }
@@ -678,19 +747,14 @@ pub(crate) fn need(
         if task.fixes > 0 || task.review.as_ref().is_some_and(|r| !r.pass) {
             reasons.push(PriorChanges);
         }
-        if task
-            .seats
-            .iter()
-            .any(|s| !s.writes && s.role.eq_ignore_ascii_case("reviewer"))
-            || task.history.iter().any(|e| e.kind == "review_requested")
-        {
+        if requested(task) {
             reasons.push(Requested);
         }
     }
     if way == "team" {
         reasons.push(Always);
     }
-    if auto && !has_judge {
+    if auto && judge.is_none() {
         reasons.push(NoJudge);
     }
     if !reasons.is_empty() {
@@ -704,16 +768,23 @@ pub(crate) fn need(
 
 fn siblings(task: &Task, all: &[Task]) -> Option<u32> {
     let mut sum = 0u32;
-    for other in all.iter().filter(|t| {
-        t.id != task.id
-            && t.place == task.place
-            && t.parent == task.parent
-            && t.closed.is_none()
-            && !t.worktrees.is_empty()
-    }) {
-        let pin = revision_of(other)?;
-        if !passed(other, Some(&pin)) {
-            sum = sum.saturating_add(changed(other, Some(&pin)).lines()?);
+    for other in all
+        .iter()
+        .filter(|t| t.id != task.id && t.place == task.place && t.parent == task.parent)
+    {
+        let recorded = other.proof_lines.unwrap_or(0);
+        if let Some(closed) = &other.closed {
+            // Top-level tasks share only the active project, not its entire history.
+            if task.parent.is_some() && closed.how != "dropped" {
+                sum = sum.saturating_add(recorded);
+            }
+        } else if other.worktrees.is_empty() {
+            sum = sum.saturating_add(recorded);
+        } else {
+            let pin = revision_of(other)?;
+            if !passed(other, Some(&pin)) {
+                sum = sum.saturating_add(recorded.max(changed(other, Some(&pin)).lines()?));
+            }
         }
     }
     Some(sum)
@@ -727,12 +798,48 @@ pub(crate) fn assess<T: AsRef<[Task]>>(
     judge: Option<&str>,
     items: impl FnOnce() -> Option<T>,
 ) -> Need {
-    let lines = if rules.way == "auto" && task.parent.is_some() {
+    let lines = if rules.way == "auto" {
         items().and_then(|all| siblings(task, all.as_ref()))
     } else {
         Some(0)
     };
-    need(task, rules, revision, diff, lines, judge.is_some())
+    need(task, rules, revision, diff, lines, judge)
+}
+
+fn requested(task: &Task) -> bool {
+    task.seats
+        .iter()
+        .any(|s| !s.writes && s.role.eq_ignore_ascii_case("reviewer"))
+        || task.history.iter().any(|e| e.kind == "review_requested")
+}
+
+fn union_seen(task: &mut Task, mut seen: ProtectedSeen) {
+    if let Some(prior) = task.protected_seen.take() {
+        seen.files.extend(prior.files);
+    }
+    seen.files.sort();
+    seen.files.dedup();
+    task.protected_seen = Some(seen);
+}
+
+/// A worktree can move, but its review requirements cannot be left behind.
+pub(super) fn inherit(target: &mut Task, source: &Task, now: u64) {
+    if let Some(seen) = source.protected_seen.clone() {
+        union_seen(target, seen);
+    }
+    target.fixes = target
+        .fixes
+        .max(source.fixes)
+        .max(u32::from(source.review.as_ref().is_some_and(|r| !r.pass)));
+    if requested(source) {
+        mark_requested(target, now);
+    }
+}
+
+pub(super) fn record_lines(task: &mut Task, pin: Option<&str>, lines: Option<u32>) {
+    if !task.worktrees.is_empty() && !passed(task, pin) {
+        task.proof_lines = task.proof_lines.max(lines);
+    }
 }
 
 /// Persist before returning a refusal, independently of the transaction that might roll back.
@@ -746,7 +853,7 @@ pub(crate) fn remember(
     let (Some(pin), Diff::Known { files }) = (revision, diff) else {
         return Ok(None);
     };
-    if rules.review_paths.is_empty() || passed(task, revision) {
+    if passed(task, revision) || task.worktrees.is_empty() {
         return Ok(None);
     }
     let files: Vec<_> = files
@@ -754,7 +861,8 @@ pub(crate) fn remember(
         .filter(|f| under(&f.path, &rules.review_paths))
         .map(|f| f.path.clone())
         .collect();
-    if files.is_empty() {
+    let lines = diff.lines();
+    if files.is_empty() && lines <= task.proof_lines {
         return Ok(None);
     }
     ledger
@@ -765,15 +873,17 @@ pub(crate) fn remember(
                     t.id
                 ));
             }
-            let seen = ProtectedSeen {
-                revision: pin.into(),
-                files,
-            };
-            if t.protected_seen.as_ref() == Some(&seen) {
-                return Ok(false);
+            record_lines(t, revision, lines);
+            if !files.is_empty() {
+                union_seen(
+                    t,
+                    ProtectedSeen {
+                        revision: pin.into(),
+                        files,
+                    },
+                );
             }
-            t.protected_seen = Some(seen);
-            Ok(true)
+            Ok(task.proof_lines != t.proof_lines || task.protected_seen != t.protected_seen)
         })
         .map(Some)
 }
@@ -862,11 +972,10 @@ fn review_policy_truth_table() {
             _ => Need::Review(vec![Always]),
         };
         assert_eq!(
-            need(&task, &rules, Some("tip"), &small, Some(0), true),
+            need(&task, &rules, Some("tip"), &small, Some(0), Some("true")),
             expected
         );
-        let Need::Review(reasons) = need(&task, &rules, None, &Diff::Unknown, Some(0), false)
-        else {
+        let Need::Review(reasons) = need(&task, &rules, None, &Diff::Unknown, Some(0), None) else {
             panic!()
         };
         assert_eq!(reasons.contains(&DiffUnknown), !always);
@@ -890,8 +999,14 @@ fn review_policy_truth_table() {
     rules.review_paths.push("secure".into());
     for way in ["solo", "auto", "strict", "team"] {
         rules.way = way.into();
-        let Need::Review(r) = need(&task, &rules, Some("tip"), &Diff::Unknown, Some(0), true)
-        else {
+        let Need::Review(r) = need(
+            &task,
+            &rules,
+            Some("tip"),
+            &Diff::Unknown,
+            Some(0),
+            Some("true"),
+        ) else {
             panic!()
         };
         assert!(r.contains(&PriorChanges) && r.contains(&Requested) && r.contains(&DiffUnknown));
@@ -903,7 +1018,8 @@ fn review_policy_truth_table() {
                 binary: false,
             }],
         };
-        let Need::Review(r) = need(&task, &rules, Some("tip"), &known, Some(0), true) else {
+        let Need::Review(r) = need(&task, &rules, Some("tip"), &known, Some(0), Some("true"))
+        else {
             panic!()
         };
         assert!(r.contains(&ProtectedPath("secure/file".into())));
@@ -912,11 +1028,11 @@ fn review_policy_truth_table() {
     task.review.as_mut().unwrap().pass = true;
     rules.way = "solo".into();
     assert_eq!(
-        need(&task, &rules, Some("tip"), &small, Some(0), true),
+        need(&task, &rules, Some("tip"), &small, Some(0), Some("true")),
         Need::OwnerCard
     );
     assert_eq!(
-        need(&task, &rules, Some("later"), &small, Some(0), true),
+        need(&task, &rules, Some("later"), &small, Some(0), Some("true")),
         Need::Review(vec![PriorChanges, Requested])
     );
 }
@@ -950,7 +1066,7 @@ fn auto_counts_files_lines_binary_and_existing_tests() {
             Some("tip"),
             &Diff::Known { files: changes },
             Some(0),
-            true,
+            Some("true"),
         )
     };
     assert_eq!(check("src/a", 'M', 5, 80, false), Need::Proof);
@@ -1015,7 +1131,7 @@ fn sibling_sum_over_limit_needs_a_reviewer() {
             binary: false,
         }],
     };
-    let check = |lines| need(&task, &rules, Some("tip"), &diff, lines, true);
+    let check = |lines| need(&task, &rules, Some("tip"), &diff, lines, Some("true"));
     assert_eq!(check(Some(80)), Need::Proof);
     assert_eq!(
         check(Some(81)),
@@ -1047,7 +1163,7 @@ pub(super) fn policy_worktree(way: &str, check: impl FnOnce(&Path, &Ledger, &Tas
     ledger
         .set_rule(&project, |p| {
             p.ask_main = false;
-            p.judge = Some("test -f code".into());
+            p.judge = Some("test -d .".into());
             Ok(())
         })
         .unwrap();
@@ -1058,24 +1174,28 @@ pub(super) fn policy_worktree(way: &str, check: impl FnOnce(&Path, &Ledger, &Tas
     std::fs::remove_dir_all(home).unwrap();
 }
 
+fn mark_requested(task: &mut Task, now: u64) -> bool {
+    if task.history.iter().any(|e| e.kind == "review_requested") {
+        return false;
+    }
+    task.history.push(ItemEvent {
+        at: now,
+        kind: "review_requested".into(),
+        note: String::new(),
+    });
+    if task.history.len() > close::HISTORY_MAX {
+        task.history.remove(0);
+    }
+    true
+}
+
 /// A request stays in force even if the reviewer cannot start or the seat is retired.
 fn request_review(ledger: &Ledger, task: &Task, now: u64) -> Result<(), String> {
     ledger.change_task_with_wakes(&task.id, |t, _| {
         if t.closed.is_some() {
             return Err(format!("task {} is closed", t.id));
         }
-        if t.history.iter().any(|e| e.kind == "review_requested") {
-            return Ok(false);
-        }
-        t.history.push(ItemEvent {
-            at: now,
-            kind: "review_requested".into(),
-            note: String::new(),
-        });
-        if t.history.len() > close::HISTORY_MAX {
-            t.history.remove(0);
-        }
-        Ok(true)
+        Ok(mark_requested(t, now))
     })?;
     Ok(())
 }
@@ -1105,4 +1225,242 @@ fn open_sibling_totals_exclude_reviewed_and_unrelated_work() {
         sibling.parent = Some("separate".into());
         assert_eq!(sum(&sibling), Some(0));
     });
+}
+
+#[test]
+fn regression_judge_inputs_and_test_modules() {
+    let task = policy_task();
+    let rules = Place {
+        way: "auto".into(),
+        ..Default::default()
+    };
+    let check = |path: &str, status| {
+        assess(
+            &task,
+            &rules,
+            Some("tip"),
+            &Diff::Known {
+                files: vec![FileChange {
+                    path: path.into(),
+                    status,
+                    lines: 1,
+                    binary: false,
+                }],
+            },
+            Some("sh check.sh && ./scripts/check-app.sh --config='custom config.yml'"),
+            || Some(Vec::<Task>::new()),
+        )
+    };
+    for path in [
+        "src/tests.rs",
+        "test.rs",
+        "test.py",
+        "tests.py",
+        "test/a",
+        "spec/a",
+        "__tests__/a",
+        "tests.ts",
+    ] {
+        assert_eq!(
+            check(path, 'M'),
+            Need::Review(vec![Reason::TestsChanged(path.into())])
+        );
+        assert_eq!(check(path, 'A'), Need::Proof);
+    }
+    for path in [
+        ".cargo/config.toml",
+        ".cargo/config",
+        "build.rs",
+        "rust-toolchain.toml",
+        ".gitmodules",
+        "vitest.config.ts",
+        "jest.config.js",
+        "playwright.config.mjs",
+        "pytest.ini",
+        "conftest.py",
+        "check.sh",
+        "scripts/check-app.sh",
+        "custom config.yml",
+    ] {
+        assert_eq!(
+            check(path, 'A'),
+            Need::Review(vec![Reason::ProofInput(path.into())])
+        );
+    }
+}
+
+#[test]
+fn regression_parentless_sibling_limit() {
+    let rules = Place {
+        way: "auto".into(),
+        ..Default::default()
+    };
+    let task = policy_task();
+    let diff = Diff::Known {
+        files: vec![FileChange {
+            path: "code".into(),
+            status: 'M',
+            lines: 80,
+            binary: false,
+        }],
+    };
+    assert_eq!(
+        need(&task, &rules, Some("tip"), &diff, Some(81), Some("true")),
+        Need::Review(vec![Reason::SiblingLarge { lines: 161 }])
+    );
+}
+
+#[test]
+fn regression_closed_sibling_retains_unreviewed_lines() {
+    policy_worktree("auto", |home, ledger, task| {
+        policy_request(home, task, "prove").unwrap();
+        let pin = revision_of(task).unwrap();
+        policy_git(&task.place, &["merge", "--ff-only", &pin]);
+        policy_done(ledger, task, &|_| Ok(Default::default())).unwrap();
+        let mut closed = ledger.list().unwrap().remove(0);
+        assert!(closed.closed.is_some());
+        assert_eq!(closed.proof_lines, Some(1));
+        closed.parent = Some("parent".into());
+        let mut item = closed.clone();
+        item.id = "next".into();
+        item.closed = None;
+        item.receipt = None;
+        let diff = Diff::Known {
+            files: vec![FileChange {
+                path: "code".into(),
+                status: 'M',
+                lines: 80,
+                binary: false,
+            }],
+        };
+        item.proof_lines = None;
+        let mut sibling = closed.clone();
+        sibling.closed = None;
+        assert_eq!(siblings(&item, &[sibling]), Some(1));
+        let mut dropped = closed.clone();
+        dropped.closed.as_mut().unwrap().how = "dropped".into();
+        assert_eq!(siblings(&item, &[dropped]), Some(0));
+        let all = (0..81)
+            .map(|i| {
+                let mut t = closed.clone();
+                t.id = i.to_string();
+                t
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            review::assess(
+                &item,
+                &ledger.place(&task.place),
+                Some("tip"),
+                &diff,
+                Some("true"),
+                || Some(all)
+            ),
+            review::Need::Review(vec![review::Reason::SiblingLarge { lines: 161 }])
+        );
+    });
+}
+
+#[test]
+fn regression_attach_preserves_review_requirements() {
+    policy_worktree("manual", |_, ledger, task| {
+        ledger
+            .set_rule(&task.place, |p| {
+                p.review_paths.push("code".into());
+                Ok(())
+            })
+            .unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.auto = false;
+                t.fixes = 1;
+                t.history.push(ItemEvent {
+                    kind: "review_requested".into(),
+                    at: 1,
+                    note: String::new(),
+                });
+                Ok(true)
+            })
+            .unwrap();
+        let done = || policy_done(ledger, task, &|_| Ok(Default::default()));
+        assert!(done().unwrap_err().contains("required review path"));
+        let (target, _) = ledger
+            .make(&task.place, Some("lead"), "another", &[], false, 3)
+            .unwrap();
+        ledger
+            .change_task_with_wakes(&target.id, |t, _| {
+                t.protected_seen = Some(ProtectedSeen {
+                    revision: "previous".into(),
+                    files: vec!["other".into()],
+                });
+                Ok(true)
+            })
+            .unwrap();
+        let moved = ledger.attach(&target.id, &task.worktrees[0], 4).unwrap();
+        assert!(done().unwrap_err().contains("required review path"));
+        assert_eq!(moved.protected_seen.unwrap().files, ["code", "other"]);
+        assert_eq!(moved.fixes, 1);
+        assert!(moved.history.iter().any(|e| e.kind == "review_requested"));
+    });
+}
+
+#[test]
+fn regression_tighter_rules_cancel_no_card_grants() {
+    for way in [true, false] {
+        policy_worktree("auto", |home, ledger, task| {
+            policy_request(home, task, "prove").unwrap();
+            policy_request(home, task, "merge").unwrap();
+            assert!(ledger.list().unwrap()[0].merge.is_some());
+            if way {
+                ledger
+                    .set_place(&task.place, Some("always"), None, None)
+                    .unwrap();
+            } else {
+                ledger
+                    .set_rule(&task.place, |p| {
+                        p.review_paths.push("code".into());
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            assert!(ledger.list().unwrap()[0].merge.is_none());
+        });
+    }
+}
+
+#[test]
+fn merge_card_distinguishes_proof_from_a_manual_pass() {
+    for (way, kind) in [("auto", "proved"), ("manual", "reviewed")] {
+        policy_worktree(way, |home, ledger, task| {
+            ledger
+                .set_rule(&task.place, |p| {
+                    p.ask_main = true;
+                    Ok(())
+                })
+                .unwrap();
+            if way == "auto" {
+                policy_request(home, task, "prove").unwrap();
+            } else {
+                ledger
+                    .review(
+                        &task.id,
+                        Review {
+                            revision: revision_of(task).unwrap(),
+                            pass: true,
+                            lead: false,
+                            name: "Reviewer".into(),
+                            by: "review".into(),
+                            at: 3,
+                            note: String::new(),
+                        },
+                    )
+                    .unwrap();
+            }
+            policy_request(home, task, "merge").unwrap();
+            let cards = crate::queue::Queue::open(home).unwrap().owner_items();
+            assert!(cards.iter().any(|card| matches!(&card.owner,
+                Some(crate::queue::OwnerAsk::Merge{reason,title,..}) if reason.as_deref()==Some(kind) && title==&task.title
+            )));
+        });
+    }
 }

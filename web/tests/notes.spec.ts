@@ -197,3 +197,18 @@ test('notes_empty: the palette opens Notes, and no notes says what a note is', a
   await expect(app.locator('.spage > .sbody')).toContainText('A note is a lesson you accepted on a merge card; agents never add one by themselves.');
 });
 
+
+for (const [reason, caption] of [
+  ['reviewed', 'reviewed at 9c1e04a'],
+  ['proved', 'verified at 9c1e04a'],
+  ['manual', 'Not reviewed. Not verified. 9c1e04a'],
+] as const) {
+  test(`merge evidence caption for ${reason}`, async ({ app, core }) => {
+    const item = MERGE(core.project('shop'));
+    const ask = { ...item.owner, learned: [], reason };
+    await mock(app, () => ({ type: 'tasks', tasks: [] }), () => [{ ...item, owner: ask }]);
+    const c = await openCard(app);
+    await expect(c.locator('.mc-meta')).toHaveText(caption);
+    await expect(c.locator('b').first()).toHaveText('Merge discount into the project?');
+  });
+}

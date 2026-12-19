@@ -50,6 +50,9 @@ pub struct Task {
     /// Unreviewed protected changes survive a merge that empties the worktree diff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protected_seen: Option<ProtectedSeen>,
+    /// Largest unreviewed diff observed before a merge can empty it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_lines: Option<u32>,
     /// Slice h: lessons its seats proposed, at most `LEARNED_KEPT`. They are no notes: the user's yes on the merge
     /// card copies one to `notes.json`; a dropped task's lessons go with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -7793,6 +7793,15 @@
           },
           "type": "array"
         },
+        "proof_lines": {
+          "description": "Largest unreviewed diff observed before a merge can empty it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "protected_seen": {
           "anyOf": [
             {

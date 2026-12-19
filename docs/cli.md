@@ -1084,12 +1084,24 @@ lines, up to 4,000 characters: `task list` shows its first line, `task show <id>
 `nunchiro task learn "<a lesson in one line>" [--cites <file>] [--task <id>]`. A seat of the task or its lead
 proposes a lesson for the merge card (the newest two are kept). It becomes a note only if the user keeps it there.
 
+### `nunchiro task way auto|always|manual`
+`nunchiro task way auto|always|manual --project DIR` sets the project's review policy. Only the owner can change it.
+Always is the default. A fresh reviewer must approve the current revision. The older words `team` and `strict` also mean Always.
+
+Auto requires review for risky changes, including edits to existing tests or files used by the judge, large changes,
+and work without a judge. For other changes, run `nunchiro task prove <id>`. The core must run the current judge
+on the exact commit. A receipt typed by a seat cannot replace that run.
+
+Manual (also `solo`) always shows a merge card. The owner decides whether to accept unreviewed work.
+In every mode, protected paths, requested reviews and outstanding changes from a review require a reviewer.
+
 ### `nunchiro task ask-merge`
-`nunchiro task ask-merge <id>` asks the user to merge on a card. Refused unless the review passed for the files as they
-are now and they are committed. The answer arrives as a room message; a yes names the exact commit to merge.
+`nunchiro task ask-merge <id>` checks the review policy for the current commits. Commit pending edits first.
+When a card is required, the lead receives the owner's answer in the room. Otherwise the command returns the
+route allowed by the project's merge rules. Approval covers only the exact commits named in the answer.
 
 ### `nunchiro task done`
-`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the three-step close guard (refreshing linked PRs off-lock, refusing concurrent `item_changed` and missing `proof = core` receipts, and warning in Phase 1 `orch.close_guard = "warn"` or refusing under `"enforce"` when open work remains); owner closes are never refused and surface any open work as one confirm line. `nunchiro task way solo|team|strict --project DIR` and `nunchiro task seats ask|edits|auto --project DIR` are the owner's choices for a place.
+`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the three-step close guard (refreshing linked PRs off-lock, refusing concurrent `item_changed` and missing `proof = core` receipts, and warning in Phase 1 `orch.close_guard = "warn"` or refusing under `"enforce"` when open work remains); owner closes are never refused and surface any open work as one confirm line. An agent marking work done must also satisfy the project's review policy.
 
 ### `nunchiro task seats ask|edits|auto`
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's
@@ -1134,11 +1146,10 @@ its room. With it set, a session of that place may start sessions on that accoun
 
 ### `nunchiro task merge-ask on|off`
 `nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's "Task work: ask me": a merge card before
-task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
+task work merges into the coordinator's working branch. With this off and the policy set to Always or Auto, `nunchiro task ask-merge <id>` on approved, committed work
 raises no card while the project's checkout is on a named branch that is not the default one (`task default-branch`,
-below): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
-refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me", the judge or the default
-branch clears every no-card
+below): it tells the coordinator to merge exactly the approved commit there. A detached HEAD always asks. A session is
+refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me", the judge, the default branch, the review policy or the protected paths clears every no-card
 yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
 while the rules in force still give that route (the checkout may be on another branch since).
 

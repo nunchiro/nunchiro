@@ -35,6 +35,8 @@ declare module '../index' {
     'notes.scope.me': true;
     'notes.merge.title': true;
     'notes.merge.reviewed': true;
+    'notes.merge.verified': true;
+    'notes.merge.manual': true;
     'notes.merge.reviewedBy': true;
     'notes.merge.learned': true;
     'notes.merge.from': true;
@@ -89,6 +91,8 @@ export const en = {
   "notes.scope.me": "About me",
   "notes.merge.title": "Merge {title} into the project?",
   "notes.merge.reviewed": "reviewed at {rev}",
+  "notes.merge.verified": "verified at {rev}",
+  "notes.merge.manual": "Not reviewed. Not verified. {rev}",
   "notes.merge.reviewedBy": "reviewed at {rev} by {name}",
   "notes.merge.learned": "Learned in this task · {count}",
   "notes.merge.from": "from {name}",
@@ -142,6 +146,8 @@ export const ko = {
   "notes.scope.me": "나에 대해",
   "notes.merge.title": "{title}을(를) 프로젝트에 병합하시겠습니까?",
   "notes.merge.reviewed": "{rev}에서 검토됨",
+  "notes.merge.verified": "{rev}에서 검증됨",
+  "notes.merge.manual": "검토 및 검증되지 않음. {rev}",
   "notes.merge.reviewedBy": "{rev}에서 {name}이(가) 검토함",
   "notes.merge.learned": "이 작업에서 배운 것 · {count}",
   "notes.merge.from": "{name}에게서",
@@ -195,6 +201,8 @@ export const ja = {
   "notes.scope.me": "自分について",
   "notes.merge.title": "{title} をプロジェクトにマージしますか？",
   "notes.merge.reviewed": "{rev} でレビュー済み",
+  "notes.merge.verified": "{rev} で検証済み",
+  "notes.merge.manual": "未レビュー、未検証。{rev}",
   "notes.merge.reviewedBy": "{rev} で {name} がレビュー",
   "notes.merge.learned": "このタスクで学んだこと · {count}",
   "notes.merge.from": "{name} から",
@@ -248,6 +256,8 @@ export const zhHans = {
   "notes.scope.me": "关于我",
   "notes.merge.title": "将 {title} 合并到项目中？",
   "notes.merge.reviewed": "已在 {rev} 审查",
+  "notes.merge.verified": "已在 {rev} 验证",
+  "notes.merge.manual": "未经审查，未经验证。{rev}",
   "notes.merge.reviewedBy": "{name} 已在 {rev} 审查",
   "notes.merge.learned": "在此任务中学到的 · {count}",
   "notes.merge.from": "来自 {name}",
@@ -301,6 +311,8 @@ export const zhHant = {
   "notes.scope.me": "關於我",
   "notes.merge.title": "要將 {title} 合併到專案中嗎？",
   "notes.merge.reviewed": "已在 {rev} 審查",
+  "notes.merge.verified": "已在 {rev} 驗證",
+  "notes.merge.manual": "未經審查，未經驗證。{rev}",
   "notes.merge.reviewedBy": "{name} 已在 {rev} 審查",
   "notes.merge.learned": "在此任務中學到的 · {count}",
   "notes.merge.from": "來自 {name}",
@@ -354,6 +366,8 @@ export const es = {
   "notes.scope.me": "Sobre mí",
   "notes.merge.title": "¿Fusionar {title} en el proyecto?",
   "notes.merge.reviewed": "revisado en {rev}",
+  "notes.merge.verified": "verificado en {rev}",
+  "notes.merge.manual": "Sin revisión ni verificación. {rev}",
   "notes.merge.reviewedBy": "revisado en {rev} por {name}",
   "notes.merge.learned": "Aprendido en esta tarea · {count}",
   "notes.merge.from": "de {name}",
@@ -407,6 +421,8 @@ export const fr = {
   "notes.scope.me": "À mon sujet",
   "notes.merge.title": "Fusionner {title} dans le projet ?",
   "notes.merge.reviewed": "relu à {rev}",
+  "notes.merge.verified": "vérifié à {rev}",
+  "notes.merge.manual": "Aucune relecture ni vérification. {rev}",
   "notes.merge.reviewedBy": "relu à {rev} par {name}",
   "notes.merge.learned": "Appris dans cette tâche · {count}",
   "notes.merge.from": "de {name}",
@@ -460,6 +476,8 @@ export const pt = {
   "notes.scope.me": "Sobre mim",
   "notes.merge.title": "Mesclar {title} no projeto?",
   "notes.merge.reviewed": "revisado em {rev}",
+  "notes.merge.verified": "verificado em {rev}",
+  "notes.merge.manual": "Sem revisão nem verificação. {rev}",
   "notes.merge.reviewedBy": "revisado em {rev} por {name}",
   "notes.merge.learned": "Aprendido nesta tarefa · {count}",
   "notes.merge.from": "de {name}",

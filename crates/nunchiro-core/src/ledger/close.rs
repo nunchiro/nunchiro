@@ -524,8 +524,11 @@ pub(crate) fn close_item_with_hooks(
     }
     // Step 2 (OUTSIDE both ledger and registry locks): refresh PRs, compute git unmerged & revision.
     let agent_done = !req.is_owner && req.how == "done";
-    let inspect = agent_done && !snap.task.worktrees.is_empty();
-    let review_rev = inspect.then(|| revision_of(&snap.task)).flatten();
+    let inspect =
+        agent_done && (!snap.task.worktrees.is_empty() || snap.task.protected_seen.is_some());
+    let review_rev = (!snap.task.worktrees.is_empty())
+        .then(|| revision_of(&snap.task))
+        .flatten();
     let pr_states = if snap.pr_links.is_empty() {
         BTreeMap::new()
     } else {
@@ -543,7 +546,7 @@ pub(crate) fn close_item_with_hooks(
     let judge = check_proof
         .then(|| judge_of(&snap.rules, &snap.task.place))
         .flatten();
-    let diff = if inspect && review_rev.is_none() {
+    let diff = if !snap.task.worktrees.is_empty() && review_rev.is_none() {
         Diff::Unknown
     } else {
         changed(&snap.task, review_rev.as_deref())
@@ -571,7 +574,7 @@ pub(crate) fn close_item_with_hooks(
     let kind = diff.kind();
     let now_map = seat_states(&snap.task)?;
     // The registry hook has released its lock. Re-read after all other probes, before the ledger write.
-    if (inspect && revision_of(&snap.task) != review_rev)
+    if (inspect && !snap.task.worktrees.is_empty() && revision_of(&snap.task) != review_rev)
         || (check_proof
             && (prove_revision(&snap.task) != current_rev
                 || judge_of(&snap.rules, &snap.task.place) != judge))
@@ -599,22 +602,26 @@ pub(crate) fn close_item_with_hooks(
         },
     )?;
     if !req.is_owner && !req.enforce_close_guard && !blockers.is_empty() {
-        let warning = format_warn_note(&closed.id, &blockers);
-        crate::events::push(crate::events::Event {
-            kind: "close_guard_warn".into(),
-            project: closed.place.clone(),
-            session: req.caller_session.map(str::to_string),
-            label: Some(req.caller_name.to_string()),
-            data: Some(serde_json::json!({
-                "task": closed.id,
-                "how": req.how,
-                "blockers": blockers,
-                "warning": warning,
-            })),
-            ..Default::default()
-        });
+        warn_open_work(&req, &closed, &blockers);
     }
     Ok((closed, blockers))
+}
+
+fn warn_open_work(req: &CloseRequest<'_>, closed: &Task, blockers: &[OpenWork]) {
+    let warning = format_warn_note(&closed.id, blockers);
+    crate::events::push(crate::events::Event {
+        kind: "close_guard_warn".into(),
+        project: closed.place.clone(),
+        session: req.caller_session.map(str::to_string),
+        label: Some(req.caller_name.to_string()),
+        data: Some(serde_json::json!({
+            "task": closed.id,
+            "how": req.how,
+            "blockers": blockers,
+            "warning": warning,
+        })),
+        ..Default::default()
+    });
 }
 
 pub(crate) struct CloseStep2Facts {
@@ -970,6 +977,8 @@ pub(crate) fn op_prove(
                 .into(),
         );
     }
+    let diff = changed(&task, Some(&rev));
+    review::remember(ledger, &task, &place, Some(&rev), &diff)?;
     let trees = prove_trees(&task, &rev)?;
     let log = home.join("judge").join(format!("prove-{}.log", task.id));
     crate::judge::run(&judge, &trees, home, crate::judge::LIMIT, &log)?;

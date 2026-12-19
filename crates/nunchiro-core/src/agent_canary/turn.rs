@@ -125,16 +125,8 @@ fn verdict(home: &Path, k: &str, limit: Duration) -> Option<Verdict> {
     })
 }
 
-fn claim_enabled(registry: &Mutex<Sessions>) -> Option<(std::path::PathBuf, AgentKind, String)> {
-    let home = {
-        let sessions = registry.lock().ok()?;
-        if sessions.feature::<bool>(SETTING) != Some(true) {
-            return None;
-        }
-        sessions.home().to_path_buf()
-    };
-    let (kind, version) = claim(&home)?;
-    Some((home, kind, version))
+fn is_enabled(sessions: &Sessions) -> bool {
+    sessions.feature::<bool>(SETTING) == Some(true)
 }
 
 /// The core's loop, every tick: a version that needs its turn gets it on a thread of its own.
@@ -147,7 +139,16 @@ pub(crate) fn watch(registry: &Arc<Mutex<Sessions>>) {
         }
         *last = Some(Instant::now());
     }
-    let Some((home, kind, version)) = claim_enabled(registry) else {
+    let Ok((home, on)) = registry
+        .lock()
+        .map(|s| (s.home().to_path_buf(), is_enabled(&s)))
+    else {
+        return;
+    };
+    if !on {
+        return;
+    }
+    let Some((kind, version)) = claim(&home) else {
         return;
     };
     let registry = registry.clone();
@@ -343,10 +344,12 @@ pub(crate) fn room(home: &Path) -> Vec<String> {
 }
 #[cfg(test)]
 pub(crate) fn turn_now(registry: &Mutex<Sessions>, home: &Path, limit: Duration) -> bool {
-    let Some((claimed_home, kind, version)) = claim_enabled(registry) else {
+    if !registry.lock().map(|s| is_enabled(&s)).unwrap_or(false) {
+        return false;
+    }
+    let Some((kind, version)) = claim(home) else {
         return false;
     };
-    assert_eq!(claimed_home, home);
     run(registry, home, kind, &version, limit);
     true
 }

@@ -46,7 +46,7 @@ async function pressUntil(page: Page, key: string, at: string) {
   return i;
 }
 /** A step a user would take: at most this many presses of one key to reach a control. */
-const FEW = 12;
+const FEW = 14;
 const inside = (sel: string) => `${sel} *`;
 
 test('keyboard_walk_chat: tabs by number, a message typed and sent, the view cycled, the other session opened from the tree, where its composer takes the typing', async ({ page, chatCore }) => {

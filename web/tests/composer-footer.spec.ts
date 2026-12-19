@@ -251,7 +251,11 @@ const cuts = (page: Page) =>
 for (const lang of ['en', 'es', 'ja', 'ko'] as const)
   test(`composer_chip_text_is_whole_gone_or_ends_in_an_ellipsis (${lang}): at every narrow width`, async ({ page, chatCore }) => {
     const f = await open(page, chatCore); // opened in English (the helpers' names), then the window's language changes
-    await page.evaluate((l) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: l })), lang);
+    // Apply on the reloaded page before boot so a late settings save from the outgoing page cannot overwrite it.
+    await page.addInitScript((l) => {
+      const raw = JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}');
+      localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...raw, language: l }));
+    }, lang);
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('lang', lang);
     await expect(f.model).toBeVisible();

@@ -18,6 +18,12 @@ export function cue(event: 'done' | 'waiting') {
   if (now - (lastCue.get(event) ?? -Infinity) < 1000) return;
   lastCue.set(event, now);
   // parse, not load(): load() notes migrations and resets pendingAnchor.
-  const s = parse(localStorage.getItem(KEY)).settings;
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(KEY);
+  } catch {
+    // Blocked site data: fall back to default sound settings.
+  }
+  const s = parse(raw).settings;
   play(event === 'done' ? s.soundDone : s.soundWaiting, s.soundVolume);
 }

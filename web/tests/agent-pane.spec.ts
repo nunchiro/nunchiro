@@ -347,10 +347,12 @@ test('pane_resize_and_maximize', async ({ app, core }) => {
   await openWindow(app, {}, core);
   await open(app, a.id);
   await termIcon(app).click();
+  await expect(pane(app)).toBeVisible();
   const width = async () => Math.round((await pane(app).boundingBox())!.width);
   const chatWidth = async () => Math.round((await app.locator(`.chat[data-session="${a.id}"]`).boundingBox())!.width);
   const w0 = await width();
   const div = app.locator('[data-pane-divider]');
+  await expect(div).toBeVisible();
   const d = (await div.boundingBox())!;
   await app.mouse.move(d.x + d.width / 2, d.y + 100);
   await app.mouse.down();
@@ -374,6 +376,8 @@ test('pane_resize_and_maximize', async ({ app, core }) => {
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await open(app, a.id);
+  await expect(pane(app)).toBeVisible();
+  await expect(app.locator('aside.sbar[data-side="right"]')).toBeVisible();
   expect(Math.abs((await width()) - w1)).toBeLessThanOrEqual(1);
   const full = Math.round((await app.locator('.layout').boundingBox())!.width + (await app.locator('aside.sbar[data-side="right"]').boundingBox())!.width);
   await maximisePane(app);

@@ -323,11 +323,11 @@ test('bang_bash_mode_sends_the_bang: a bash-mode send reaches the agent as "!com
   await expect(box(app)).not.toHaveAttribute('data-shell', '');
 });
 
-test('panel_command_opens_the_terminal: a sent /config opens the session terminal in the side slot', async ({ app, core }) => {
+test('panel_command_opens_the_terminal: a sent /rewind opens the session terminal in the side slot', async ({ app, core }) => {
   const s = claude(core, project(core, 'pc'), 'pc');
   await openWindow(app);
   await ta(app).click();
-  await ta(app).fill('/config');
+  await ta(app).fill('/rewind');
   await ta(app).press('Escape');
   await ta(app).press('Enter');
   await expect(app.locator(`[data-side-pane] .term[data-session="${s.id}"]`)).toBeVisible();

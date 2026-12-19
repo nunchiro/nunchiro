@@ -96,7 +96,7 @@ chatTest('pr_offer_answers_stay_visible_with_the_inspector_open_at_1440', async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await openChat(page, s.id);
   await page.getByRole('button', { name: 'Open command palette' }).click();
-  await page.getByRole('combobox').fill('Open Inspector');
+  await page.getByRole('dialog').getByRole('combobox').fill('Open Inspector');
   await page.getByRole('option', { name: /Open Inspector/ }).first().click();
   await expect(page.locator('.sbar[data-widget="inspector"] .insp')).toBeVisible();
   const chip = page.locator('.shead .prchip');

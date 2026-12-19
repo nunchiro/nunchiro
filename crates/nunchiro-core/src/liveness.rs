@@ -500,7 +500,10 @@ pub fn watch(
         _ => coordinator,
     };
     let to = match ep.lines {
-        0 => first.map(|s| To::Seat(s.id.clone())),
+        // Nothing can be typed into a seat the core cannot see: its A1 is counted and not sent, so A2 and A3 still go.
+        0 => first
+            .filter(|s| s.state != SeatState::Unknown)
+            .map(|s| To::Seat(s.id.clone())),
         // A2 goes to the parent seat; a root (or a coordinator seated as writer) has no distinct parent, so its A2 is
         // counted and not sent.
         1 => first

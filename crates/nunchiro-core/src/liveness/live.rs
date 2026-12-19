@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 const EVERY_MS: u64 = 30_000;
 /// Passes further apart than this had time nobody watched between them (the Mac slept, the core was paused).
-const GAP_MS: u64 = 3 * EVERY_MS;
+pub(crate) const GAP_MS: u64 = 3 * EVERY_MS;
 
 /// Effective poll interval of `liveness::live::spawn` (`EVERY_MS` in release; overridable via
 /// `NUNCHIRO_ADVANCE_EVERY_MS` >= 500 ms in debug builds).
@@ -174,8 +174,8 @@ impl Memory {
                     .chain(&item.coordinator)
                     .map(|s| s.last)
                     .fold(0, u64::max);
-                ep.since = (ep.since.max(active) + gap).min(now);
-                ep.last = (ep.last.max(active) + gap).min(now);
+                ep.since = ep.since.max(active).saturating_add(gap).min(now);
+                ep.last = ep.last.max(active).saturating_add(gap).min(now);
             }
         }
         false

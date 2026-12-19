@@ -579,3 +579,80 @@ fn a_seat_with_a_stored_exit_is_still_ended() {
     assert_eq!(state_of(&facts["never-seen"]), SeatState::Unknown);
     let _ = fs::remove_dir_all(&home);
 }
+
+/// Passes every 30 s from `from` to `to`; each line the core sends or counts, as (its pass, its number,
+/// its target). A line to an unobserved seat cannot be typed, so its episode goes back as `execute_alert` does.
+fn lines(w: &LiveSeat, mem: &mut Memory, from: u64, to: u64) -> Vec<(u64, u8, Option<To>)> {
+    let task = sample_task("walk", Path::new("/p"), Some("lead"), &[("w", true)]);
+    let mut out = vec![];
+    for pass in 0..=(to - from) / EVERY_MS {
+        for act in look(&task, w.clone(), mem, from + pass * EVERY_MS) {
+            match act {
+                LiveAction::Alert {
+                    alert,
+                    prev_episode,
+                    ..
+                } => {
+                    if w.unobserved && alert.to == To::Seat("w".into()) {
+                        let prev = prev_episode.expect("an episode began before its first line");
+                        mem.episodes.insert(task.id.clone(), prev);
+                    }
+                    out.push((pass, alert.line, Some(alert.to)));
+                }
+                LiveAction::PersistEpisode { episode, .. } => out.push((pass, episode.lines, None)),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+    out
+}
+
+/// Nothing can be typed into a seat the core cannot see: A1 is counted, the lead hears at A2, and A3 ends it.
+#[test]
+fn an_unknown_writer_counts_a1_and_reaches_the_lead_then_the_digest() {
+    let t0 = 1_000 * M;
+    let sent = lines(
+        &LiveSeat::unseen(),
+        &mut Memory::default(),
+        t0,
+        t0 + 180 * M,
+    );
+    assert_eq!(
+        sent,
+        [
+            (41, 1, None),
+            (61, 2, Some(To::Seat("L".into()))),
+            (81, 3, Some(To::Digest)),
+        ]
+    );
+}
+
+#[test]
+fn only_watched_time_counts_over_repeated_sleeps() {
+    let (t0, mut mem) = (1_000 * M, Memory::default());
+    let w = resting("Builder", t0);
+    let to_w = Some(To::Seat("w".into()));
+    // 7.5 minutes (the first pass only looks) and 8 more: 4.5 of the 20 are left.
+    assert_eq!(lines(&w, &mut mem, t0, t0 + 8 * M), []);
+    let wake = t0 + 500 * M;
+    assert_eq!(lines(&w, &mut mem, wake, wake + 8 * M), []);
+    let wake = wake + 500 * M;
+    assert_eq!(lines(&w, &mut mem, wake, wake + 9 * M), [(9, 1, to_w)]);
+    // A1 went 4.5 minutes before this sleep: A2 is due after the other 5.5.
+    let wake = wake + 500 * M;
+    assert_eq!(
+        lines(&w, &mut mem, wake, wake + 8 * M),
+        [(11, 2, Some(To::Seat("L".into())))]
+    );
+}
+
+#[test]
+fn a_clock_set_back_and_corrected_sends_no_early_alert() {
+    let (t0, mut mem) = (1_000 * M, Memory::default());
+    let w = resting("Builder", t0);
+    assert_eq!(lines(&w, &mut mem, t0, t0 + 10 * M), []);
+    assert_eq!(lines(&w, &mut mem, t0 - 60 * M, t0 - 55 * M), []);
+    let fixed = t0 + 15 * M;
+    let to_w = Some(To::Seat("w".into()));
+    assert_eq!(lines(&w, &mut mem, fixed, fixed + 25 * M), [(40, 1, to_w)]);
+}

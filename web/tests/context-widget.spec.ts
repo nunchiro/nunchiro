@@ -84,3 +84,15 @@ test('context_table_record_draws_no_chat_row', async ({ page, chatCore }) => {
   await expect(chat(page, s.id)).not.toContainText('Estimated usage by category');
   await expect(chat(page, s.id)).not.toContainText('Context Usage');
 });
+
+test('context_widget_and_inspector_percent_matches_used_over_window', async ({ page, chatCore }) => {
+  const s = chatCore.chat('consistent-pct');
+  await fake(page, { used: 45_600, window: 1_000_000, used_percentage: 11, model: 'claude-fable-5-2' });
+  await openChat(page, s.id);
+  const w = await addWidget(page);
+  const head = page.locator('.sbar[data-widget="inspector"] [data-sec="context"] .insp-acc');
+  await expect(head).toContainText('5% · 45.6K / 1M');
+  await expect(w.locator('.ctxw-head b')).toHaveText('5% used');
+  await expect(w.locator('.ctxw-n')).toHaveText('45.6K / 1M');
+  await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '5');
+});

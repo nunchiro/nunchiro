@@ -2,6 +2,7 @@
 // step's usual titles with a field for one's own.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { T } from '../i18n';
+import { Icon } from '../icons/Icon';
 import { imeKey } from '../keys';
 import { PLAIN } from '../plainText';
 import { setChiefTitle, TITLE_MAX, useChiefTitle } from './chiefTitle';
@@ -54,9 +55,11 @@ export function ChiefTitleChip({ t }: { t: T }) {
   const back = useRef(false);
   useEffect(() => void (!edit && back.current && ((back.current = false), chip.current?.focus())), [edit]);
   if (edit) return <TitleField t={t} title={title} className="sinp bot-role" autoFocus done={(byKey) => ((back.current = byKey), setEdit(false))} />;
+  const tip = t('bots.role.editTip');
   return (
-    <button type="button" ref={chip} className="bot-seat bot-role-chip" data-seat="chief" data-chief-title aria-label={`${t('bots.role.label')}: ${title}`} title={t('bots.role.label')} onClick={() => setEdit(true)} onBlur={() => (back.current = false)}>
+    <button type="button" ref={chip} className="bot-seat bot-role-chip" data-seat="chief" data-chief-title aria-label={`${t('bots.role.label')}: ${title}`} title={tip} data-tip={tip} onClick={() => setEdit(true)} onBlur={() => (back.current = false)}>
       {title}
+      <Icon name="pencil" size={11} />
     </button>
   );
 }

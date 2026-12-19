@@ -110,7 +110,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
         <span className="wtwrap home-setup">
           <button className="row wt2 idle" data-home-setup onClick={() => askNewBot('chief')}>
             <span className="n">
-              <span className="nm">{t('assistants.defaultName')}</span>
+              <span className="nm">{title}</span>
             </span>
             <span className="tm">{t('assistants.setUp')}</span>
             <span className="ic">

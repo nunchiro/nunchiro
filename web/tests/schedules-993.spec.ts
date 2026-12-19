@@ -841,3 +841,33 @@ test('schedule_held_run_now: Run now runs a held schedule once; that run reads a
   await expect(r.locator('.sched-next')).toHaveText('held'); // the new run's end is not the end the hold waits for
   await expect(r.locator('.sched-held')).toBeVisible();
 });
+
+test('schedule_form_narrow_options_not_clipped: Weekdays, Weekly, Sonnet, and Opus remain unclipped inside their segmented controls', async ({ app, core }) => {
+  const demo = core.project('demo');
+  core.shell(demo, 'main');
+  mates(core, [{ id: 'mate-inbox', name: 'Inbox' }]);
+  await openWindow(app);
+  const form = await addForm(app);
+  await form.getByRole('combobox', { name: 'Who' }).selectOption({ label: 'Inbox' });
+
+  const modeSeg = form.locator('.sseg:has(input[name="sched-mode"])');
+  const levelSeg = form.locator('.sseg:has(input[name="sched-level"])');
+  await expect(modeSeg).toBeVisible();
+  await expect(levelSeg).toBeVisible();
+
+  const checkNotClipped = async (seg: Locator, labels: string[]) => {
+    const segBox = await box(seg);
+    expect(segBox.height).toBeGreaterThan(0);
+    for (const text of labels) {
+      const lbl = seg.locator('label', { hasText: text });
+      await expect(lbl).toBeVisible();
+      const b = await box(lbl);
+      expect(b.height, `${text} label has non-zero height`).toBeGreaterThan(0);
+      expect(b.y, `${text} top fits inside .sseg`).toBeGreaterThanOrEqual(segBox.y - 1);
+      expect(b.y + b.height, `${text} bottom is not clipped by .sseg`).toBeLessThanOrEqual(segBox.y + segBox.height + 1);
+    }
+  };
+
+  await checkNotClipped(modeSeg, ['Once', 'Every day', 'Weekdays', 'Weekly']);
+  await checkNotClipped(levelSeg, ['Haiku', 'Sonnet', 'Opus']);
+});

@@ -356,10 +356,14 @@ button.sched-dot:hover {
 .schedv .sched-form .sched-c .sseg {
   display: flex;
   width: 100%;
+  height: auto;
+  min-height: var(--seg-h);
 }
 .schedv .sched-form .sched-c .sseg label {
   flex: 1 1 auto; /* each segment as wide as its word needs, the rest shared */
   justify-content: center;
+  height: auto;
+  min-height: 24px;
   padding: 2px var(--sp-6);
   text-align: center;
   white-space: normal;

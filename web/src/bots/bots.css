@@ -385,14 +385,23 @@
 }
 /* The chief's title, a badge that is also the way to change it (ChiefRole.tsx). */
 .bot-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
   min-height: var(--hit);
   background: none;
   font-family: inherit;
   cursor: pointer;
 }
+.bot-role-chip .oi {
+  opacity: 0.6;
+}
 .bot-role-chip:hover {
   color: var(--text);
   background: var(--tint-2);
+}
+.bot-role-chip:hover .oi {
+  opacity: 1;
 }
 .bot-head input.bot-role {
   width: 26ch;
@@ -705,6 +714,27 @@ button.bot-sched:hover {
   margin: 0;
   padding: 14px 18px 0;
   font-size: var(--fs-13);
+  font-weight: 600;
+}
+.newbot .nb-desc {
+  margin: var(--sp-4) 0 0;
+  padding: 0 18px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.newbot .nb-role {
+  padding: var(--sp-4) 18px 0;
+}
+.newbot .nb-role .nb-lab {
+  padding: 0 0 var(--sp-4);
+}
+.newbot .bot-role-pick .btn[aria-pressed='false'] {
+  background: var(--tint-1);
+  color: var(--muted);
+}
+.newbot .bot-role-pick .btn[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
   font-weight: 600;
 }
 .nb-id {

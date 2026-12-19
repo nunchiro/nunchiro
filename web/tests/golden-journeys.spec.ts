@@ -109,6 +109,9 @@ test('chief_title: the main bot is Chief until the user says otherwise, on its B
   await bots(app).locator('.bot-row[data-bot="mate-chief"]').click();
 
   const chip = bots(app).locator('[data-chief-title]');
+  await expect(chip).toHaveAttribute('title', 'Rename role title');
+  await expect(chip).toHaveAttribute('data-tip', 'Rename role title');
+  await expect(chip.locator('svg[data-icon="pencil"]')).toHaveCount(1);
   const field = bots(app).getByRole('textbox', { name: 'Role title' });
   await chip.click();
   await field.fill('  Partner  ');
@@ -336,4 +339,32 @@ test('set_up_keeps_the_chief_seat: edited starting notes still ask for the chief
   await made.locator('[data-new-create]').click();
   await expect.poll(() => asked.length).toBe(2);
   expect(asked[1]).not.toHaveProperty('seat');
+});
+
+test('chief_role_title_discoverable_in_setup_approvals_and_chip', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  await openWindow(app, {}, core);
+
+  // Sidebar Chief -> Set up opens a Chief-specific setup dialog with ChiefTitlePick.
+  await group(app).locator('[data-home-setup]').click();
+  const dlg = app.getByRole('dialog', { name: 'New bot' });
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('h2')).toHaveText('Set up Chief');
+  const setupPick = dlg.locator('[data-chief-pick]');
+  await expect(setupPick).toBeVisible();
+  await setupPick.getByRole('button', { name: 'Partner', exact: true }).click();
+  await expect(dlg.locator('h2')).toHaveText('Set up Partner');
+  await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(group(app).locator('[data-home-setup] .nm')).toHaveText('Partner');
+
+  // Settings > Permissions & Approvals surfaces ChiefTitlePick under the Chief section.
+  await openSettings(app);
+  await goPage(app, 'approvals');
+  const sec = app.locator('.settings section[aria-labelledby="h-home-chief"]');
+  const settingsPick = sec.locator('[data-chief-pick]');
+  await expect(settingsPick).toBeVisible();
+  await settingsPick.getByRole('button', { name: 'Manager', exact: true }).click();
+  await expect(app.locator('.settings #h-home-chief')).toHaveText('Manager');
+  await closeModal(app);
+  await expect(group(app).locator('[data-home-setup] .nm')).toHaveText('Manager');
 });

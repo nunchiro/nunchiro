@@ -50,9 +50,9 @@ pub use close::{
 use item::Stored;
 pub use item::{
     Advance, Ask, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemEvent, ItemReceipt, Lesson,
-    Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX,
-    STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
-    WAIT_NOTE_MAX, Wait, WaitOn, Watch,
+    Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ProtectedSeen, ReceiptBy, Review,
+    SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task,
+    Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
 pub(crate) use item_ops::{DeriveFacts, answer_item_ask, derive_item_status, enrich_views};
 pub use item_ops::{
@@ -436,6 +436,7 @@ impl Ledger {
         Ok(close::CloseSnapshot {
             seq: task.seq,
             pr_links: close::pr_targets(&task.links),
+            rules: stored.places.get(&task.place).cloned().unwrap_or_default(),
             task,
             place_proof,
             place_judge,
@@ -522,9 +523,7 @@ impl Ledger {
         seats: Option<&str>,
         auto: Option<bool>,
     ) -> Result<Place, String> {
-        if way.is_some_and(|w| !["solo", "team", "strict"].contains(&w)) {
-            return Err("the way of working is solo, team or strict".into());
-        }
+        let way = way.map(review::stored_way).transpose()?;
         // ORCH-2 decision 1 (Phase 3): `auto` is the default for new places; existing places keep their stored value.
         if seats.is_some_and(|s| !["ask", "edits", "auto"].contains(&s)) {
             return Err(
@@ -1535,6 +1534,7 @@ fn build_new_task(
         seats: vec![],
         told: vec![],
         review: None,
+        protected_seen: None,
         learned: vec![],
         merge: None,
         granted: vec![],
@@ -1581,6 +1581,11 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
         match before.get(&task.id) {
             None => task.redact_text(),
             Some(prev) if task != prev => {
+                if task.review != prev.review
+                    && task.review.as_ref().is_some_and(|r| r.pass && !r.lead)
+                {
+                    task.protected_seen = None;
+                }
                 if prev.is_code_item() && !task.is_code_item() {
                     task.ever_code = true;
                 }

@@ -7793,6 +7793,17 @@
           },
           "type": "array"
         },
+        "protected_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProtectedSeen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Unreviewed protected changes survive a merge that empties the worktree diff."
+        },
         "receipt": {
           "anyOf": [
             {
@@ -11839,7 +11850,7 @@
           "type": "string"
         },
         "way": {
-          "description": "The way of working: `solo` (build only), `team` (build, then a fresh review), `strict` (team plus a security\nreview). The guide's `levels.md`.",
+          "description": "Review policy: auto, team (Always, also legacy strict), or solo (Manual).",
           "type": "string"
         }
       },
@@ -12548,6 +12559,24 @@
         "text",
         "from",
         "at_ms"
+      ],
+      "type": "object"
+    },
+    "ProtectedSeen": {
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision",
+        "files"
       ],
       "type": "object"
     },

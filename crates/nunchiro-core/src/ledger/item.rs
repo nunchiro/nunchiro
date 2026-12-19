@@ -18,6 +18,13 @@ const ASK_OPTION_MAX: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ProtectedSeen {
+    pub revision: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Task {
     pub id: String,
     /// The project root, or the Home folder.
@@ -40,6 +47,9 @@ pub struct Task {
     pub told: Vec<Told>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
+    /// Unreviewed protected changes survive a merge that empties the worktree diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protected_seen: Option<ProtectedSeen>,
     /// Slice h: lessons its seats proposed, at most `LEARNED_KEPT`. They are no notes: the user's yes on the merge
     /// card copies one to `notes.json`; a dropped task's lessons go with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -764,8 +774,7 @@ pub struct Closed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Place {
-    /// The way of working: `solo` (build only), `team` (build, then a fresh review), `strict` (team plus a security
-    /// review). The guide's `levels.md`.
+    /// Review policy: auto, team (Always, also legacy strict), or solo (Manual).
     pub way: String,
     /// What a seat that writes may do without asking: `ask` (every edit and command asks the user), `edits` (it
     /// edits files in its worktree without asking; commands still ask), or `auto` (default for new places; safe

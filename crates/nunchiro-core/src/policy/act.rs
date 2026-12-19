@@ -79,7 +79,26 @@ fn act(
     rule: &Rule,
 ) -> Result<Did, String> {
     match rule.act {
-        Action::Review => review(registry, task, rev),
+        Action::Review => {
+            use crate::ledger::{Ledger, changed, judge_of, review, revision_of};
+            let ledger = Ledger::open(home);
+            let rules = ledger.try_place(&task.place)?;
+            if rules.way == "auto"
+                && !task.worktrees.is_empty()
+                && let Some(pin) = revision_of(task)
+            {
+                let diff = changed(task, Some(&pin));
+                review::remember(&ledger, task, &rules, Some(&pin), &diff)?;
+                let judge = judge_of(&rules, &task.place);
+                if review::assess(task, &rules, Some(&pin), &diff, judge.as_deref(), || {
+                    ledger.list().ok()
+                }) == review::Need::Proof
+                {
+                    return item_op(registry, task, "prove", String::new()).map(Did::Done);
+                }
+            }
+            review(registry, task, rev)
+        }
         Action::Forward => forward(registry, task, writer, rev),
         Action::CloseSeat => close_seats(registry, task),
         Action::Replace => replace(registry, home, task, writer),

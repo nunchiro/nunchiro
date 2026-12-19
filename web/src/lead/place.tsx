@@ -22,7 +22,7 @@ import { openInEditor } from '../files/open';
 import { PLAIN } from '../plainText';
 import { imeKey } from '../keys';
 
-const WAYS = ['solo', 'team', 'strict'] as const;
+const WAYS = ['auto', 'team', 'solo'] as const;
 const SEATS = ['ask', 'edits', 'auto'] as const;
 const TURN_BUDGET_DEFAULT = 150;
 const TURN_BUDGET_MIN = 1;
@@ -40,7 +40,7 @@ export function openPlace(project: string) {
 }
 
 /** The day-one card's one sentence for the place's way (mockup panel 3). */
-export const daySentence = (t: T, way: Place['way']) => t(`lead.day.${way}`);
+export const daySentence = (t: T, way: Place['way']) => t(`lead.day.${way === 'strict' ? 'team' : way}`);
 
 /** The Team view head's gear (mockup panel 2): opens this project's section. */
 export function PlaceGear({ t, project }: { t: T; project: string }) {
@@ -57,6 +57,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
   const { project: scopeProject, setProject } = useScope();
   const shown = scopeProject && projects.includes(scopeProject) ? scopeProject : '';
   const { place } = useTasks(core, shown || null, true, sessions);
+  const way = place?.way === 'strict' ? 'team' : place?.way;
   const [err, setErr] = useState<false | 'account' | 'other'>(false); // the row whose change failed
   const [typing, setTyping] = useState(false); // Judge's Custom…: a one-line field in place of the list
   // Ticket 1120: the registered accounts' labels (never the "Your own" rows); with none, the row is not drawn.
@@ -68,7 +69,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       live = false;
     };
   }, [core]);
-  // The page summary (mockup panel 1: "nunchiro Build + review") says the shown project's way.
+  // The page summary (mockup panel 1: "nunchiro Always") says the shown project's way.
   useEffect(() => onSummary?.(shown && place ? { project: shown, place } : null), [shown, place, onSummary]);
   if (projects.length === 0) {
     return (
@@ -128,9 +129,9 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       <Grp>{t('lead.rules.checks')}</Grp>
       <Row
         label={t('lead.way.group')}
-        desc={place && t(`lead.way.${place.way}Note`)}
-        reset={reset(t('lead.way.group'), place?.way !== 'team', 'way', 'team')}
-        control={<Seg name="place-way" setting={PLACE_FIELD} value={place?.way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
+        desc={way && t(`lead.way.${way}Note`)}
+        reset={reset(t('lead.way.group'), way !== 'team', 'way', 'team')}
+        control={<Seg name="place-way" setting={PLACE_FIELD} value={way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
       />
       <Row
         label={t('lead.rules.judge')}
@@ -154,7 +155,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       />
       <Row
         label={t('lead.rules.paths')}
-        desc={t('lead.rules.pathsNote')}
+        desc={t('lead.way.pathsNote')}
         reset={reset(t('lead.rules.paths'), paths.length > 0, 'review-paths', '')}
         control={<Paths t={t} paths={paths} disabled={!place} onChange={(next) => set('review-paths', next.join('\n'))} />}
       />

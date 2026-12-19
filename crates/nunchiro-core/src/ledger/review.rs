@@ -167,6 +167,7 @@ pub(crate) fn op_review(
         wt_branch.as_deref(),
         writer_note,
     );
+    request_review(&ledger, &task, now)?;
     let first = launch_review_seat(
         registry,
         home,
@@ -532,4 +533,571 @@ fn git_branch(dir: &Path) -> Option<String> {
     .ok()
     .and_then(|out| String::from_utf8(out).ok())
     .and_then(|s| s.trim().strip_prefix("refs/heads/").map(String::from))
+}
+
+pub const AUTO_MAX_FILES: u32 = 5;
+pub const AUTO_MAX_LINES: u32 = 80;
+/// Two full small changes may share a parent. Splitting more work needs a reviewer.
+pub const AUTO_SIBLING_MAX_LINES: u32 = 2 * AUTO_MAX_LINES;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Need {
+    Review(Vec<Reason>),
+    Proof,
+    OwnerCard,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reason {
+    Always,
+    ProtectedPath(String),
+    ProofInput(String),
+    TestsChanged(String),
+    Large { files: u32, lines: u32 },
+    SiblingLarge { lines: u32 },
+    NoJudge,
+    DiffUnknown,
+    PriorChanges,
+    Requested,
+}
+
+pub(crate) fn stored_way(way: &str) -> Result<&str, String> {
+    match way {
+        "auto" | "solo" | "team" | "strict" => Ok(way),
+        "manual" => Ok("solo"),
+        "always" => Ok("team"),
+        _ => Err("the way of working is auto, always or manual".into()),
+    }
+}
+
+pub(crate) fn effective_way(p: &Place) -> &'static str {
+    match p.way.as_str() {
+        "auto" => "auto",
+        "solo" => "solo",
+        _ => "team",
+    }
+}
+
+pub(crate) fn passed(task: &Task, revision: Option<&str>) -> bool {
+    task.review
+        .as_ref()
+        .is_some_and(|r| r.pass && !r.lead && Some(r.revision.as_str()) == revision)
+}
+
+fn proof_input(path: &str, name: &str) -> bool {
+    path.split('/')
+        .any(|s| matches!(s, ".github" | ".githooks" | ".nunchiro"))
+        || matches!(
+            name,
+            "cargo.toml"
+                | "cargo.lock"
+                | "package.json"
+                | "pnpm-lock.yaml"
+                | "package-lock.json"
+                | "yarn.lock"
+                | "pyproject.toml"
+                | "makefile"
+                | "justfile"
+                | "flake.nix"
+        )
+}
+
+fn test_file(path: &str, name: &str) -> bool {
+    path.split('/').any(|part| part == "tests")
+        || name.contains("_test.")
+        || name.ends_with("_tests.rs")
+        || name.contains(".spec.")
+        || name.contains(".test.")
+        || (name.starts_with("test_") && name.ends_with(".py"))
+}
+
+/// Pure policy over core observations. A missing sibling count means a probe failed.
+pub(crate) fn need(
+    task: &Task,
+    rules: &Place,
+    revision: Option<&str>,
+    diff: &Diff,
+    sibling_lines: Option<u32>,
+    has_judge: bool,
+) -> Need {
+    use Reason::*;
+    let way = effective_way(rules);
+    let auto = way == "auto";
+    let mut reasons = Vec::new();
+    if let Diff::Known { files } = diff {
+        for file in files {
+            if under(&file.path, &rules.review_paths) {
+                reasons.push(ProtectedPath(file.path.clone()));
+            }
+            if auto {
+                let path = file.path.to_ascii_lowercase();
+                let name = path.rsplit('/').next().unwrap_or_default();
+                if proof_input(&path, name) {
+                    reasons.push(ProofInput(file.path.clone()));
+                }
+                if file.status != 'A' && test_file(&path, name) {
+                    reasons.push(TestsChanged(file.path.clone()));
+                }
+            }
+        }
+        if auto {
+            let lines = diff.lines().unwrap_or_default();
+            if files.len() > AUTO_MAX_FILES as usize
+                || lines > AUTO_MAX_LINES
+                || files.iter().any(|f| f.binary)
+            {
+                reasons.push(Large {
+                    files: files.len() as u32,
+                    lines,
+                });
+            }
+            if task.parent.is_some()
+                && let Some(other) = sibling_lines
+            {
+                let lines = lines.saturating_add(other);
+                if lines > AUTO_SIBLING_MAX_LINES {
+                    reasons.push(SiblingLarge { lines });
+                }
+            }
+        }
+    }
+    if (matches!(diff, Diff::Unknown) && (way != "team" || !rules.review_paths.is_empty()))
+        || (auto && sibling_lines.is_none())
+    {
+        reasons.push(DiffUnknown);
+    }
+    if let Some(seen) = &task.protected_seen {
+        for path in &seen.files {
+            let reason = ProtectedPath(path.clone());
+            if !reasons.contains(&reason) {
+                reasons.push(reason);
+            }
+        }
+    }
+    if !passed(task, revision) {
+        if task.fixes > 0 || task.review.as_ref().is_some_and(|r| !r.pass) {
+            reasons.push(PriorChanges);
+        }
+        if task
+            .seats
+            .iter()
+            .any(|s| !s.writes && s.role.eq_ignore_ascii_case("reviewer"))
+            || task.history.iter().any(|e| e.kind == "review_requested")
+        {
+            reasons.push(Requested);
+        }
+    }
+    if way == "team" {
+        reasons.push(Always);
+    }
+    if auto && !has_judge {
+        reasons.push(NoJudge);
+    }
+    if !reasons.is_empty() {
+        Need::Review(reasons)
+    } else if auto {
+        Need::Proof
+    } else {
+        Need::OwnerCard
+    }
+}
+
+fn siblings(task: &Task, all: &[Task]) -> Option<u32> {
+    let mut sum = 0u32;
+    for other in all.iter().filter(|t| {
+        t.id != task.id
+            && t.place == task.place
+            && t.parent == task.parent
+            && t.closed.is_none()
+            && !t.worktrees.is_empty()
+    }) {
+        let pin = revision_of(other)?;
+        if !passed(other, Some(&pin)) {
+            sum = sum.saturating_add(changed(other, Some(&pin)).lines()?);
+        }
+    }
+    Some(sum)
+}
+
+pub(crate) fn assess<T: AsRef<[Task]>>(
+    task: &Task,
+    rules: &Place,
+    revision: Option<&str>,
+    diff: &Diff,
+    judge: Option<&str>,
+    items: impl FnOnce() -> Option<T>,
+) -> Need {
+    let lines = if rules.way == "auto" && task.parent.is_some() {
+        items().and_then(|all| siblings(task, all.as_ref()))
+    } else {
+        Some(0)
+    };
+    need(task, rules, revision, diff, lines, judge.is_some())
+}
+
+/// Persist before returning a refusal, independently of the transaction that might roll back.
+pub(crate) fn remember(
+    ledger: &Ledger,
+    task: &Task,
+    rules: &Place,
+    revision: Option<&str>,
+    diff: &Diff,
+) -> Result<Option<Task>, String> {
+    let (Some(pin), Diff::Known { files }) = (revision, diff) else {
+        return Ok(None);
+    };
+    if rules.review_paths.is_empty() || passed(task, revision) {
+        return Ok(None);
+    }
+    let files: Vec<_> = files
+        .iter()
+        .filter(|f| under(&f.path, &rules.review_paths))
+        .map(|f| f.path.clone())
+        .collect();
+    if files.is_empty() {
+        return Ok(None);
+    }
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            if t.seq != task.seq {
+                return Err(format!(
+                    "item_changed: task {} changed during close check; retry",
+                    t.id
+                ));
+            }
+            let seen = ProtectedSeen {
+                revision: pin.into(),
+                files,
+            };
+            if t.protected_seen.as_ref() == Some(&seen) {
+                return Ok(false);
+            }
+            t.protected_seen = Some(seen);
+            Ok(true)
+        })
+        .map(Some)
+}
+
+pub(crate) fn require_proof<'a>(
+    task: &'a Task,
+    rev: Option<&str>,
+    judge: Option<&str>,
+) -> Result<&'a str, String> {
+    task.receipt.as_ref().filter(|r| r.by == ReceiptBy::Core && Some(r.sha.as_str()) == rev
+        && !r.sha.contains('+') && judge.is_some_and(|j| j == r.command))
+        .map(|r| r.sha.as_str()).ok_or_else(|| format!(
+            "proof_required: task {} requires a core proof receipt at the current revision. Next: nunchiro task prove {}",
+            task.id, task.id))
+}
+
+pub(crate) fn require_pass(
+    task: &Task,
+    rev: Option<&str>,
+    reasons: &[Reason],
+    state: &str,
+) -> Result<(), String> {
+    if passed(task, rev) {
+        return Ok(());
+    }
+    if let Some(file) = reasons.iter().find_map(|r| match r {
+        Reason::ProtectedPath(p) => Some(p.as_str()),
+        Reason::DiffUnknown => Some("unknown files (could not read the diff)"),
+        _ => None,
+    }) {
+        return Err(format!(
+            "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
+            task.id
+        ));
+    }
+    if task.review.as_ref().is_some_and(|r| r.pass && r.lead) {
+        return Err(format!(
+            "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it",
+            task.id
+        ));
+    }
+    let why = if task
+        .review
+        .as_ref()
+        .is_some_and(|r| Some(r.revision.as_str()) != rev)
+    {
+        ", the files changed after the review"
+    } else {
+        ""
+    };
+    Err(format!(
+        "task {} is not approved for the files as they are now (state: {state}{why}): have it reviewed first (`nunchiro task pass` by its reviewer seat)",
+        task.id
+    ))
+}
+
+#[cfg(test)]
+fn policy_task() -> Task {
+    serde_json::from_value(serde_json::json!({
+        "id":"change", "place":"repo", "title":"change", "created":1, "updated":1
+    }))
+    .unwrap()
+}
+
+#[test]
+fn review_policy_truth_table() {
+    use Reason::*;
+    let mut task = policy_task();
+    let mut rules = Place::default();
+    assert_eq!(rules.way, "team");
+    let small = Diff::Known { files: vec![] };
+    for (way, stored) in [
+        ("always", "team"),
+        ("manual", "solo"),
+        ("strict", "strict"),
+        ("team", "team"),
+        ("solo", "solo"),
+        ("auto", "auto"),
+    ] {
+        rules.way = stored_way(way).unwrap().into();
+        assert_eq!(rules.way, stored);
+        let always = matches!(stored, "team" | "strict");
+        let expected = match stored {
+            "auto" => Need::Proof,
+            "solo" => Need::OwnerCard,
+            _ => Need::Review(vec![Always]),
+        };
+        assert_eq!(
+            need(&task, &rules, Some("tip"), &small, Some(0), true),
+            expected
+        );
+        let Need::Review(reasons) = need(&task, &rules, None, &Diff::Unknown, Some(0), false)
+        else {
+            panic!()
+        };
+        assert_eq!(reasons.contains(&DiffUnknown), !always);
+        assert_eq!(reasons.contains(&NoJudge), stored == "auto");
+    }
+    task.seats.push(
+        serde_json::from_value(serde_json::json!({
+            "name":"review","role":"Reviewer","session":"r","writes":false,"at":1
+        }))
+        .unwrap(),
+    );
+    task.review = Some(Review {
+        revision: "tip".into(),
+        pass: false,
+        lead: false,
+        name: "review".into(),
+        by: "r".into(),
+        at: 2,
+        note: String::new(),
+    });
+    rules.review_paths.push("secure".into());
+    for way in ["solo", "auto", "strict", "team"] {
+        rules.way = way.into();
+        let Need::Review(r) = need(&task, &rules, Some("tip"), &Diff::Unknown, Some(0), true)
+        else {
+            panic!()
+        };
+        assert!(r.contains(&PriorChanges) && r.contains(&Requested) && r.contains(&DiffUnknown));
+        let known = Diff::Known {
+            files: vec![FileChange::from("secure/file")],
+        };
+        let Need::Review(r) = need(&task, &rules, Some("tip"), &known, Some(0), true) else {
+            panic!()
+        };
+        assert!(r.contains(&ProtectedPath("secure/file".into())));
+    }
+    task.fixes = 1;
+    task.review.as_mut().unwrap().pass = true;
+    rules.way = "solo".into();
+    assert_eq!(
+        need(&task, &rules, Some("tip"), &small, Some(0), true),
+        Need::OwnerCard
+    );
+    assert_eq!(
+        need(&task, &rules, Some("later"), &small, Some(0), true),
+        Need::Review(vec![PriorChanges, Requested])
+    );
+}
+
+#[test]
+fn auto_counts_files_lines_binary_and_existing_tests() {
+    use Reason::*;
+    let rules = Place {
+        way: "auto".into(),
+        ..Default::default()
+    };
+    let task = policy_task();
+    let check = |path: &str, status, files: u32, lines, binary| {
+        let mut changes = (1..files)
+            .map(|i| FileChange {
+                path: format!("src/{i}"),
+                status: 'M',
+                lines: 0,
+                binary: false,
+            })
+            .collect::<Vec<_>>();
+        changes.push(FileChange {
+            path: path.into(),
+            status,
+            lines,
+            binary,
+        });
+        need(
+            &task,
+            &rules,
+            Some("tip"),
+            &Diff::Known { files: changes },
+            Some(0),
+            true,
+        )
+    };
+    assert_eq!(check("src/a", 'M', 5, 80, false), Need::Proof);
+    for (files, lines, binary) in [(6, 80, false), (5, 81, false), (1, 0, true)] {
+        assert_eq!(
+            check("src/a", 'M', files, lines, binary),
+            Need::Review(vec![Large { files, lines }])
+        );
+    }
+    for path in [
+        "tests/a",
+        "pkg/tests/x",
+        "a_test.go",
+        "a_tests.rs",
+        "a.spec.ts",
+        "a.test.js",
+        "test_a.py",
+    ] {
+        assert_eq!(check(path, 'A', 1, 1, false), Need::Proof);
+        for status in ['M', 'D', 'R', 'T'] {
+            assert_eq!(
+                check(path, status, 1, 1, false),
+                Need::Review(vec![TestsChanged(path.into())])
+            );
+        }
+    }
+    for path in [
+        ".github/workflows/job",
+        ".githooks/pre-push",
+        ".nunchiro/config",
+        "pkg/Cargo.toml",
+        "CARGO.LOCK",
+        "package.json",
+        "pnpm-lock.yaml",
+        "package-lock.json",
+        "yarn.lock",
+        "pyproject.toml",
+        "Makefile",
+        "justfile",
+        "flake.nix",
+    ] {
+        assert_eq!(
+            check(path, 'A', 1, 1, false),
+            Need::Review(vec![ProofInput(path.into())])
+        );
+    }
+}
+
+#[test]
+fn sibling_sum_over_limit_needs_a_reviewer() {
+    let mut task = policy_task();
+    task.parent = Some("parent".into());
+    let rules = Place {
+        way: "auto".into(),
+        ..Place::default()
+    };
+    let diff = Diff::Known {
+        files: vec![FileChange {
+            path: "code".into(),
+            status: 'M',
+            lines: 80,
+            binary: false,
+        }],
+    };
+    let check = |lines| need(&task, &rules, Some("tip"), &diff, lines, true);
+    assert_eq!(check(Some(80)), Need::Proof);
+    assert_eq!(
+        check(Some(81)),
+        Need::Review(vec![Reason::SiblingLarge { lines: 161 }])
+    );
+    assert_eq!(check(None), Need::Review(vec![Reason::DiffUnknown]));
+}
+
+#[cfg(test)]
+pub(super) fn policy_worktree(way: &str, check: impl FnOnce(&Path, &Ledger, &Task)) {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(crate::store::new_id().unwrap());
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    policy_git(&project, &["init", "-qb", "main"]);
+    policy_git(&project, &["commit", "--allow-empty", "-qm", "base"]);
+    let wt = home.join("work");
+    policy_git(
+        &project,
+        &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()],
+    );
+    std::fs::write(wt.join("code"), "ok\n").unwrap();
+    policy_git(&wt, &["add", "code"]);
+    policy_git(&wt, &["commit", "-qm", "change"]);
+    let ledger = Ledger::open(&home);
+    ledger.set_place(&project, Some(way), None, None).unwrap();
+    ledger
+        .set_rule(&project, |p| {
+            p.ask_main = false;
+            p.judge = Some("test -f code".into());
+            Ok(())
+        })
+        .unwrap();
+    let task = ledger
+        .worktree_made(&project, "lead", &wt, "change", 1)
+        .unwrap();
+    check(&home, &ledger, &task);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// A request stays in force even if the reviewer cannot start or the seat is retired.
+fn request_review(ledger: &Ledger, task: &Task, now: u64) -> Result<(), String> {
+    ledger.change_task_with_wakes(&task.id, |t, _| {
+        if t.closed.is_some() {
+            return Err(format!("task {} is closed", t.id));
+        }
+        if t.history.iter().any(|e| e.kind == "review_requested") {
+            return Ok(false);
+        }
+        t.history.push(ItemEvent {
+            at: now,
+            kind: "review_requested".into(),
+            note: String::new(),
+        });
+        if t.history.len() > close::HISTORY_MAX {
+            t.history.remove(0);
+        }
+        Ok(true)
+    })?;
+    Ok(())
+}
+
+#[test]
+fn open_sibling_totals_exclude_reviewed_and_unrelated_work() {
+    policy_worktree("auto", |home, _, task| {
+        let mut item = task.clone();
+        item.id = "another".into();
+        item.parent = Some("shared".into());
+        let mut sibling = task.clone();
+        sibling.parent = item.parent.clone();
+        let sum = |s: &Task| siblings(&item, std::slice::from_ref(s));
+        assert_eq!(sum(&sibling), Some(1));
+        sibling.review = Some(Review {
+            revision: revision_of(task).unwrap(),
+            pass: true,
+            lead: false,
+            by: "review".into(),
+            name: "Reviewer".into(),
+            note: String::new(),
+            at: 2,
+        });
+        assert_eq!(sum(&sibling), Some(0));
+        sibling.worktrees = vec![home.join("missing")];
+        assert_eq!(sum(&sibling), None);
+        sibling.parent = Some("separate".into());
+        assert_eq!(sum(&sibling), Some(0));
+    });
 }

@@ -89,20 +89,22 @@ pub(super) enum Ruled {
     Card { reason: Option<&'static str> },
 }
 
-/// The user's two merge rules for `task`, reviewed at `revision`: "Task work: ask me" for the coordinator's working
-/// branch, "Into main: ask me" for the default branch. With no card the review still had to pass (the caller's
-/// check), and into main the user's judge too.
+/// Route a revision after the policy gate. An owner-only change never inherits a no-card route.
+/// A proof must also match the destination judge before merging into the default branch.
 pub(super) fn ruled(
     ledger: &Ledger,
     home: &Path,
     task: &Task,
     revision: &str,
+    rules: &Place,
+    need: &review::Need,
     now: u64,
 ) -> Result<Ruled, String> {
-    let rules = ledger.try_place(&task.place)?;
-    check_merge_paths(task, &rules.review_paths, Some(revision))?;
+    if *need == review::Need::OwnerCard {
+        return Ok(Ruled::Card { reason: None });
+    }
     // One read of the checkout gives the route and whether it goes into the default branch.
-    let (route, into_main, reason) = route_here(ledger, &rules, &task.place);
+    let (route, into_main, reason) = route_here(ledger, rules, &task.place);
     let Some(line) = route_line(&route, into_main, task, revision) else {
         return Ok(Ruled::Card { reason });
     };
@@ -114,7 +116,7 @@ pub(super) fn ruled(
     if into_main {
         // Into main with no card only behind a check that depends on no model: with no judge (none set, and no test
         // command committed on the branch the work goes into) the user's card stays, on either route, and says why.
-        let Some(judge) = judge_on(&rules, &task.place, &into) else {
+        let Some(judge) = judge_on(rules, &task.place, &into) else {
             return Ok(Ruled::Card {
                 reason: Some("no_judge"),
             });
@@ -122,7 +124,11 @@ pub(super) fn ruled(
         // The core runs the user's judge on the reviewed files first: in each worktree at exactly its reviewed
         // commit, sandboxed, never as the owner (judge.rs); files that moved while it ran are no longer the ones the
         // review and the judge saw.
-        judge_task(home, task, &judge, revision)?;
+        if *need == review::Need::Proof {
+            review::require_proof(task, Some(revision), Some(&judge))?;
+        } else {
+            judge_task(home, task, &judge, revision)?;
+        }
         if revision_of(task).as_deref() != Some(revision) {
             // After the judge ran (only its log is written): no yes is stored and no note says it passed, so nothing
             // may merge. The files are not the reviewed ones any more: the next pass is a new review of them and a
@@ -136,15 +142,29 @@ pub(super) fn ruled(
     // The judge may have run for minutes: the rules and the checkout are read again, and only the route they still
     // give is stored. Changed to the card, the card is raised; changed to another route, the coordinator asks again.
     let rules_now = ledger.try_place(&task.place)?;
-    if rules_now.review_paths != rules.review_paths {
-        check_merge_paths(task, &rules_now.review_paths, Some(revision))?;
+    if rules_now.review_paths != rules.review_paths
+        || review::effective_way(&rules_now) != review::effective_way(rules)
+        || rules_now.default_branch != rules.default_branch
+        || revision_of(task).as_deref() != Some(revision)
+    {
+        return Err(
+            "the user's merge rules changed while this was decided: nothing was merged; ask again"
+                .into(),
+        );
+    }
+    if *need == review::Need::Proof {
+        review::require_proof(
+            task,
+            close::prove_revision(task).as_deref(),
+            judge_of(&rules_now, &task.place).as_deref(),
+        )?;
     }
     let (route_now, main_now, reason_now) = route_here(ledger, &rules_now, &task.place);
     // The same route means the same branch, the same default-branch flag and the same judge as the one that ran.
     if route_now == route && main_now == into_main && rules_now.judge == rules.judge {
         // After the judge ran (only its log is written). Failing, no yes is stored and no note says it passed, so
         // nothing may merge and the coordinator hears the error; its next ask runs the judge again.
-        ledger.merge_granted(&task.id, revision, &into, pr, &rules_now, now)?;
+        grant_checked(ledger, task, revision, &into, pr, &rules_now, now)?;
         // The note only once the yes is stored: "Judge passed" never stands for a pass that let nothing merge. The
         // note is best effort (project_notes logs a failed write); the yes does not depend on it.
         if into_main {
@@ -163,6 +183,32 @@ pub(super) fn ruled(
         ));
     }
     Ok(Ruled::Card { reason: reason_now })
+}
+
+/// Recheck the task and the policy in the same ledger transaction as the no-card grant.
+fn grant_checked(
+    ledger: &Ledger,
+    task: &Task,
+    revision: &str,
+    into: &str,
+    pr: bool,
+    rules: &Place,
+    now: u64,
+) -> Result<(), String> {
+    ledger.change(|stored| {
+        let current = stored.places.get(&task.place).cloned().unwrap_or_default();
+        let t = stored.tasks.iter_mut()
+            .find(|t| t.id == task.id && t.seq == task.seq && t.closed.is_none())
+            .filter(|_| current == *rules)
+            .ok_or("the user's merge rules changed while this was decided: nothing was merged; ask again")?;
+        for sha in revision.split_whitespace() {
+            let pair = (sha.to_owned(), into.to_owned());
+            if !t.granted_into.contains(&pair) {t.granted_into.push(pair);}
+        }
+        t.merge = Some(MergeOk {revision: revision.into(), at: now, into: Some(into.into()), pr});
+        t.updated = now;
+        Ok(((), true))
+    })
 }
 
 /// The no-card line of `route` for `task`. Into the default branch of a repository whose remotes are all folders on
@@ -213,75 +259,121 @@ impl Route {
         Some(match self {
             Route::Card => return None,
             Route::Merge(branch) => format!(
-                "No card needed: the user's rules here let reviewed task work merge into {branch}. Merge task {task} \
-                 ({title}) now into {branch}, exactly the reviewed commit as a merge commit (`git merge --no-ff {revision}`), with the message \
+                "No card needed: the user's rules here let approved task work merge into {branch}. Merge task {task} \
+                 ({title}) now into {branch}, exactly the approved commit as a merge commit (`git merge --no-ff {revision}`), with the message \
                  \"Merge task {task}: {title}\"."
             ),
             Route::PullRequest(branch) => format!(
-                "No card needed: the user's rules here let reviewed work go into {branch}, through a pull request. Open a \
-                 pull request of exactly the reviewed commit {revision} into {branch}, titled \"{title}\", and merge it \
+                "No card needed: the user's rules here let approved work go into {branch}, through a pull request. Open a \
+                 pull request of exactly the approved commit {revision} into {branch}, titled \"{title}\", and merge it \
                  only once its required checks are green. Never push to {branch} directly."
             ),
         })
     }
 }
 
-/// A partial listing cannot establish that protected files were untouched.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone)]
+pub(crate) struct FileChange {
+    pub path: String,
+    pub status: char,
+    pub lines: u32,
+    pub binary: bool,
+}
+
+// A path identifies an entry for callers comparing file lists.
+#[cfg(test)]
+impl From<&str> for FileChange {
+    fn from(path: &str) -> Self {
+        Self {
+            path: path.into(),
+            status: 'M',
+            lines: 0,
+            binary: false,
+        }
+    }
+}
+
+#[cfg(test)]
+impl PartialEq for FileChange {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+/// Both listings must be complete and agree on every literal path.
+#[derive(Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(crate) enum Diff {
-    Known { files: Vec<String> },
+    Known { files: Vec<FileChange> },
     Unknown,
 }
 
 impl Diff {
     pub(crate) fn kind(&self) -> Option<String> {
         match self {
-            Self::Known { files } => crate::team::track::kind_of(files),
+            Self::Known { files } => crate::team::track::kind_of(
+                &files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
+            ),
             Self::Unknown => None,
         }
     }
-
-    /// Only a pass for the revision being checked can cover protected or unreadable changes.
-    pub(crate) fn require_review(
-        &self,
-        task: &Task,
-        paths: &[String],
-        revision: Option<&str>,
-    ) -> Result<(), String> {
-        if let Some(file) = touched(self, paths)
-            && !task
-                .review
-                .as_ref()
-                .is_some_and(|r| r.pass && !r.lead && Some(r.revision.as_str()) == revision)
-        {
-            return Err(format!(
-                "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
-                task.id
-            ));
+    pub(crate) fn lines(&self) -> Option<u32> {
+        match self {
+            Self::Known { files } => {
+                Some(files.iter().fold(0u32, |n, f| n.saturating_add(f.lines)))
+            }
+            Self::Unknown => None,
         }
-        Ok(())
     }
 }
 
+#[cfg(test)]
 pub(crate) fn touched<'a>(diff: &'a Diff, paths: &[String]) -> Option<&'a str> {
-    if paths.is_empty() {
+    match diff {
+        Diff::Known { files } => files
+            .iter()
+            .find(|f| under(&f.path, paths))
+            .map(|f| f.path.as_str()),
+        Diff::Unknown => (!paths.is_empty()).then_some("unknown files (could not read the diff)"),
+    }
+}
+
+fn parse_changes(names: &str, stats: &str) -> Option<Vec<FileChange>> {
+    if [names, stats]
+        .iter()
+        .any(|s| !s.is_empty() && !s.ends_with('\0'))
+    {
         return None;
     }
-    match diff {
-        Diff::Known { files } => files.iter().find(|f| under(f, paths)).map(String::as_str),
-        Diff::Unknown => Some("unknown files (could not read the diff)"),
+    let mut names = names.split_terminator('\0');
+    let mut files = Vec::new();
+    for stat in stats.split_terminator('\0') {
+        let status = match names.next()?.as_bytes() {
+            [s @ (b'A' | b'M' | b'D' | b'T')] => char::from(*s),
+            _ => return None,
+        };
+        let mut parts = stat.splitn(3, '\t');
+        let (added, deleted, path) = (parts.next()?, parts.next()?, parts.next()?);
+        if path.is_empty() || names.next()? != path {
+            return None;
+        }
+        let binary = (added, deleted) == ("-", "-");
+        let lines = if binary {
+            0
+        } else {
+            added
+                .parse::<u32>()
+                .ok()?
+                .checked_add(deleted.parse().ok()?)?
+        };
+        files.push(FileChange {
+            path: path.into(),
+            status,
+            lines,
+            binary,
+        });
     }
-}
-
-pub(super) fn check_merge_paths(
-    task: &Task,
-    paths: &[String],
-    revision: Option<&str>,
-) -> Result<(), String> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    changed(task, revision).require_review(task, paths, revision)
+    names.next().is_none().then_some(files)
 }
 
 /// One commit per worktree in revision order. A missing or dirty pin must never fall back to HEAD.
@@ -292,7 +384,7 @@ pub(crate) fn changed(task: &Task, revision: Option<&str>) -> Diff {
     }
 }
 
-fn changed_files(task: &Task, revision: Option<&str>) -> Option<Vec<String>> {
+fn changed_files(task: &Task, revision: Option<&str>) -> Option<Vec<FileChange>> {
     let mut files = Vec::new();
     let mut pins = revision.unwrap_or_default().split_whitespace();
     let base = head_of(&task.place).filter(|s| crate::diff::valid_sha(s))?;
@@ -317,18 +409,22 @@ fn changed_files(task: &Task, revision: Option<&str>) -> Option<Vec<String>> {
         if !crate::diff::valid_sha(fork.trim()) {
             return None;
         }
-        let names = read(&[
-            "diff",
-            "--no-renames",
-            "-z",
-            "--name-only",
-            "--no-relative",
-            "--ignore-submodules=none",
-            fork.trim(),
-            &tip,
-            "--",
-        ])?;
-        files.extend(names.split_terminator('\0').map(String::from));
+        let diff = |format| {
+            read(&[
+                "diff",
+                "--no-renames",
+                "-z",
+                format,
+                "--no-relative",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=none",
+                fork.trim(),
+                &tip,
+                "--",
+            ])
+        };
+        files.extend(parse_changes(&diff("--name-status")?, &diff("--numstat")?)?);
     }
     pins.next().is_none().then_some(files)
 }
@@ -548,6 +644,10 @@ pub(crate) fn run_judge_of(p: &Place, project: &Path) -> Option<String> {
 pub(crate) fn judge_of(p: &Place, project: &Path) -> Option<String> {
     match &p.judge {
         Some(j) => Some(j.clone()).filter(|j| !j.trim().is_empty()),
+        None if p.default_branch.is_some() => {
+            let pin = branch_tip(project, p.default_branch.as_deref()?)?;
+            manifests_at(project, &pin)
+        }
         None => judge_default(project),
     }
 }
@@ -567,9 +667,6 @@ fn judge_on(p: &Place, project: &Path, branch: &str) -> Option<String> {
 /// when its name makes it the default one (what a merge ask would use, `judge_on`), else from the default branch found
 /// by name (`default_head`), else, when no branch has such a name, from the checked-out one (in doubt it is the
 /// default branch, as for the route).
-// ponytail: words only, so the named branch (`Place.default_branch`) is not asked: a place whose default branch
-// has another name reads the checked-out branch here also while that is a working branch. Pass the name down
-// (`judge_of`, `rule_sentences`) if these words must follow it; no merge is judged by this (`judge_on`).
 pub(crate) fn judge_default(project: &Path) -> Option<String> {
     let head = |branch: String| format!("refs/heads/{branch}");
     let at = match current_branch(project) {
@@ -660,4 +757,42 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     }
     out.push("Only the user changes these rules, your permissions or the judge, and only the user approves for the user.".into());
     out.join(" ")
+}
+
+#[cfg(test)]
+pub(crate) fn policy_git(repo: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .current_dir(repo)
+        .args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+}
+
+#[test]
+fn diff_stats_keep_literal_paths_and_reject_partial_results() {
+    let files = parse_changes("M\0a\tb\0D\0image\0", "2\t3\ta\tb\0-\t-\timage\0").unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        (files[0].path.as_str(), files[0].status, files[0].lines),
+        ("a\tb", 'M', 5)
+    );
+    assert!(files[1].binary);
+    assert_eq!(files[1].status, 'D');
+    for (names, stats) in [
+        ("A\0x\0", "1\t0\ty\0"),
+        ("A\0x\0", "1\t0\tx"),
+        ("A\0x\0", "-\t0\tx\0"),
+        ("M\0x\0", ""),
+        ("", "0\t1\tx\0"),
+        ("M\0x\0", "4294967295\t1\tx\0"),
+    ] {
+        assert!(parse_changes(names, stats).is_none());
+    }
 }

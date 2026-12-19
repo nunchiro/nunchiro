@@ -93,10 +93,10 @@ test('lead_header_team_chip (990 c5, owner 11-17): a lead\'s seat wears a Lead t
   await expect(card.locator('.way-roles li')).toHaveText([/^BBuilderBuild the task in its worktree.*Claude$/, /^RReviewer.*$/]);
   // The way is the user's to set (ticket 1099: in Settings > Team, from the card's Change); the card shows the stored value.
   await card.getByRole('button', { name: 'Change' }).click();
-  await app.locator('.settings .place-sec').getByRole('radio', { name: 'Strict' }).click();
+  await app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Auto', exact: true }).click();
   await app.keyboard.press('Escape');
-  await expect(card.locator('[data-way-line]')).toContainText('Reviewers and a security review check each task');
-  expect(owner(core, { op: 'task', operation: 'list', project }).Ok.place).toEqual({ way: 'strict', seats: 'auto' });
+  await expect(card.locator('[data-way-line]')).toContainText('Reviewers check risky changes. Nunchiro tests the rest.');
+  expect(owner(core, { op: 'task', operation: 'list', project }).Ok.place).toEqual({ way: 'auto', seats: 'auto' });
   made(core, await tokenOf(core, seat), project, 'ssh-retry');
   await expect(chip).toHaveAccessibleName('1 task');
   await expect(team.locator('[data-way-card]')).toHaveCount(0);

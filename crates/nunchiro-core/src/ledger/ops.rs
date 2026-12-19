@@ -3,7 +3,7 @@ use super::*;
 #[path = "route.rs"]
 mod route;
 pub(crate) use route::*;
-use route::{Ruled, branch_tip, head_of, route_here, route_line, ruled};
+use route::{Ruled, branch_tip, check_merge_paths, head_of, route_here, route_line, ruled};
 
 /// Who asks (`Sessions::task_caller`).
 pub(crate) struct Who {
@@ -1426,16 +1426,15 @@ pub(crate) fn serve(
                     view = views(registry, &home, vec![named(&ask.id)?])?.remove(0);
                 }
             }
-            // The user's required review paths, whatever the way: work that touches one merges only after a passed
-            // review of these very files, on every route.
-            let required = ledger.place(&view.task.place).review_paths;
-            if !matches!(view.state.as_str(), "approved" | "merge")
-                && let Some(file) = touched(&view.task, &required).into_iter().next()
-            {
-                return Err(format!(
-                    "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
-                    view.task.id
-                ));
+            // Fresh approvals are checked in ruled. A stored yes names its exact commit.
+            if view.state != "approved" {
+                let required = ledger.try_place(&view.task.place)?.review_paths;
+                let pin = if view.state == "merge" {
+                    view.task.merge.as_ref().map(|m| m.revision.as_str())
+                } else {
+                    None
+                };
+                check_merge_paths(&view.task, &required, pin)?;
             }
             // A passed review counts only when its reviewer did not lead the task when it passed (as recorded then).
             if view.task.review.as_ref().is_some_and(|r| r.pass && r.lead) {

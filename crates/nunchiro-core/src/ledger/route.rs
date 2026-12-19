@@ -99,7 +99,8 @@ pub(super) fn ruled(
     revision: &str,
     now: u64,
 ) -> Result<Ruled, String> {
-    let rules = ledger.place(&task.place);
+    let rules = ledger.try_place(&task.place)?;
+    check_merge_paths(task, &rules.review_paths, Some(revision))?;
     // One read of the checkout gives the route and whether it goes into the default branch.
     let (route, into_main, reason) = route_here(ledger, &rules, &task.place);
     let Some(line) = route_line(&route, into_main, task, revision) else {
@@ -134,7 +135,10 @@ pub(super) fn ruled(
     }
     // The judge may have run for minutes: the rules and the checkout are read again, and only the route they still
     // give is stored. Changed to the card, the card is raised; changed to another route, the coordinator asks again.
-    let rules_now = ledger.place(&task.place);
+    let rules_now = ledger.try_place(&task.place)?;
+    if rules_now.review_paths != rules.review_paths {
+        check_merge_paths(task, &rules_now.review_paths, Some(revision))?;
+    }
     let (route_now, main_now, reason_now) = route_here(ledger, &rules_now, &task.place);
     // The same route means the same branch, the same default-branch flag and the same judge as the one that ran.
     if route_now == route && main_now == into_main && rules_now.judge == rules.judge {
@@ -222,42 +226,132 @@ impl Route {
     }
 }
 
-/// The task's changed files (each worktree since where it left the project's checkout) that fall under `paths`.
-pub(crate) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
-    if paths.is_empty() {
-        return vec![];
+/// A partial listing cannot establish that protected files were untouched.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Diff {
+    Known { files: Vec<String> },
+    Unknown,
+}
+
+impl Diff {
+    pub(crate) fn kind(&self) -> Option<String> {
+        match self {
+            Self::Known { files } => crate::team::track::kind_of(files),
+            Self::Unknown => None,
+        }
     }
-    changed(task)
-        .into_iter()
-        .filter(|f| under(f, paths))
-        .collect()
+
+    /// Only a pass for the revision being checked can cover protected or unreadable changes.
+    pub(crate) fn require_review(
+        &self,
+        task: &Task,
+        paths: &[String],
+        revision: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(file) = touched(self, paths)
+            && !task
+                .review
+                .as_ref()
+                .is_some_and(|r| r.pass && !r.lead && Some(r.revision.as_str()) == revision)
+        {
+            return Err(format!(
+                "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
+                task.id
+            ));
+        }
+        Ok(())
+    }
 }
 
-/// The task's changed files: each worktree since where it left the project's checkout.
-pub(crate) fn changed(task: &Task) -> Vec<String> {
-    let read = |dir: &Path, args: &[&str]| {
-        crate::process::git_read(dir, args, std::time::Duration::from_secs(10))
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o).into_owned())
-    };
-    let Some(base) = read(&task.place, &["rev-parse", "HEAD"]).map(|b| b.trim().to_string()) else {
-        return vec![];
-    };
-    task.worktrees
-        .iter()
-        .filter_map(|w| read(w, &["diff", "--name-only", &format!("{base}...HEAD")]))
-        .flat_map(|out| out.lines().map(String::from).collect::<Vec<_>>())
-        .collect()
+pub(crate) fn touched<'a>(diff: &'a Diff, paths: &[String]) -> Option<&'a str> {
+    if paths.is_empty() {
+        return None;
+    }
+    match diff {
+        Diff::Known { files } => files.iter().find(|f| under(f, paths)).map(String::as_str),
+        Diff::Unknown => Some("unknown files (could not read the diff)"),
+    }
 }
 
-/// Whether `file` (repo-relative) is one of `paths` or inside one.
+pub(super) fn check_merge_paths(
+    task: &Task,
+    paths: &[String],
+    revision: Option<&str>,
+) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    changed(task, revision).require_review(task, paths, revision)
+}
+
+/// One commit per worktree in revision order. A missing or dirty pin must never fall back to HEAD.
+pub(crate) fn changed(task: &Task, revision: Option<&str>) -> Diff {
+    match changed_files(task, revision) {
+        Some(files) => Diff::Known { files },
+        None => Diff::Unknown,
+    }
+}
+
+fn changed_files(task: &Task, revision: Option<&str>) -> Option<Vec<String>> {
+    let mut files = Vec::new();
+    let mut pins = revision.unwrap_or_default().split_whitespace();
+    let base = head_of(&task.place).filter(|s| crate::diff::valid_sha(s))?;
+    for wt in &task.worktrees {
+        // Git would otherwise walk up from an empty replacement folder into a parent checkout.
+        if !wt.is_dir() || !wt.join(".git").exists() {
+            return None;
+        }
+        let read = |args: &[&str]| {
+            let bytes =
+                crate::process::git_read(wt, args, std::time::Duration::from_secs(10)).ok()?;
+            String::from_utf8(bytes).ok()
+        };
+        let tip = match revision {
+            Some(_) => pins.next()?.to_owned(),
+            None => head_of(wt)?,
+        };
+        if !crate::diff::valid_sha(&tip) {
+            return None;
+        }
+        let fork = read(&["merge-base", &base, &tip])?;
+        if !crate::diff::valid_sha(fork.trim()) {
+            return None;
+        }
+        let names = read(&[
+            "diff",
+            "--no-renames",
+            "-z",
+            "--name-only",
+            "--no-relative",
+            "--ignore-submodules=none",
+            fork.trim(),
+            &tip,
+            "--",
+        ])?;
+        files.extend(names.split_terminator('\0').map(String::from));
+    }
+    pins.next().is_none().then_some(files)
+}
+
+/// A changed parent can replace a protected subtree with a symlink or gitlink.
 pub(crate) fn under(file: &str, paths: &[String]) -> bool {
-    paths.iter().any(|p| {
-        let p = p.trim_end_matches('/');
-        file == p
-            || file
-                .strip_prefix(p)
-                .is_some_and(|rest| rest.starts_with('/'))
+    fn normalize(path: &str) -> String {
+        path.split(['/', '\\'])
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect::<Vec<_>>()
+            .join("/")
+            .to_lowercase()
+            .to_uppercase()
+    }
+    fn ancestor(parent: &str, child: &str) -> bool {
+        child
+            .strip_prefix(parent)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }
+    let file = normalize(file);
+    paths.iter().any(|path| {
+        let path = normalize(path);
+        path.is_empty() || file == path || ancestor(&path, &file) || ancestor(&file, &path)
     })
 }
 

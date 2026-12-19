@@ -128,6 +128,100 @@ pub fn open_work(task: &Task, facts: &Facts) -> Vec<OpenWork> {
     out
 }
 
+/// Only the synchronous board write on this request's thread may consume these
+/// off-lock probes. The normal board handler still takes the pre-close Undo snapshot.
+struct BoardProbes {
+    id: String,
+    seq: u64,
+    facts: Facts,
+}
+
+thread_local! {
+    static BOARD_PROBES: std::cell::Cell<Option<BoardProbes>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) struct BoardProbeScope(Option<BoardProbes>);
+
+impl Drop for BoardProbeScope {
+    fn drop(&mut self) {
+        BOARD_PROBES.set(self.0.take());
+    }
+}
+
+pub(crate) fn prepare_owner_board_close(
+    home: &Path,
+    request: &crate::api::Request,
+) -> Result<BoardProbeScope, String> {
+    use crate::api::{BoardReq, Request};
+    let id = match request {
+        Request::Board(
+            BoardReq::BoardMove {
+                source: crate::board::Source::Item,
+                id,
+                ..
+            }
+            | BoardReq::BoardDone { id, .. },
+        ) => Some(id),
+        _ => None,
+    };
+    let mut probes = None;
+    if let Some(id) = id
+        && let Some(task) = Ledger::open(home)
+            .list()?
+            .into_iter()
+            .find(|t| t.id == *id && t.is_code_item())
+    {
+        let links = pr_targets(&task.links);
+        let mut facts = Facts {
+            unmerged: compute_unmerged(&task),
+            ..Default::default()
+        };
+        if !links.is_empty() {
+            facts.pr_states = crate::pr_live::refresh_prs_for_close(&links);
+        }
+        probes = Some(BoardProbes {
+            id: task.id,
+            seq: task.seq,
+            facts,
+        });
+    }
+    Ok(BoardProbeScope(BOARD_PROBES.replace(probes)))
+}
+
+pub(super) fn pending_done(task: &Task) -> bool {
+    task.closed
+        .as_ref()
+        .is_some_and(|c| c.how == "done" && c.open_work)
+}
+
+/// Direct board edits can follow a guarded close. Preserve its verdict, including
+/// the caller-seat exemption. Without a guard, attached worktrees are unverified:
+/// these writes hold the ledger lock and cannot run Git probes.
+pub(crate) fn unverified_done(
+    task: &Task,
+    ledger: &Ledger,
+    state: impl Fn(&str) -> WorkerState,
+) -> bool {
+    if let Some(closed) = &task.closed
+        && matches!(closed.how.as_str(), "done" | "merged")
+    {
+        return closed.open_work;
+    }
+    let mut facts = match BOARD_PROBES.take() {
+        Some(p) if p.id == task.id && p.seq == task.seq => p.facts,
+        Some(_) => return true,
+        None if !task.worktrees.is_empty() => return true,
+        None => Facts::default(),
+    };
+    facts.workers = workers(task, state);
+    !open_work(task, &facts).is_empty()
+        || ledger.list().map_or(true, |tasks| {
+            tasks
+                .iter()
+                .any(|child| child.closed.is_none() && child.parent.as_deref() == Some(&task.id))
+        })
+}
+
 fn worker_state_word(state: WorkerState) -> &'static str {
     match state {
         WorkerState::Working => "working",
@@ -424,7 +518,7 @@ pub(crate) fn close_item_with_hooks(
     }
     // Step 1 (under ledger lock): capture `seq` and PR links.
     let snap = ledger.read_close_snapshot(req.task_id)?;
-    if snap.task.closed.is_some() {
+    if snap.task.closed.is_some() && !(req.how == "done" && pending_done(&snap.task)) {
         return Ok((snap.task, vec![]));
     }
     // Step 2 (OUTSIDE both ledger and registry locks): refresh PRs, compute git unmerged & revision.
@@ -497,6 +591,14 @@ pub(crate) struct CloseStep2Facts {
     pub wake_to: Option<String>,
 }
 
+fn open_child_ids(tasks: &[Task], id: &str) -> Vec<String> {
+    tasks
+        .iter()
+        .filter(|t| t.closed.is_none() && t.parent.as_deref() == Some(id))
+        .map(|t| t.id.clone())
+        .collect()
+}
+
 /// Validates and executes Step 3 inside `Ledger::change_then` under `CHANGE`.
 pub(super) fn apply_close_step3(
     stored: &mut item::Stored,
@@ -505,21 +607,15 @@ pub(super) fn apply_close_step3(
     req: &CloseRequest<'_>,
     facts_in: &CloseStep2Facts,
 ) -> Result<(Task, Vec<OpenWork>, bool), String> {
-    let open_children: Vec<String> = stored
-        .tasks
-        .iter()
-        .filter(|other| {
-            other.closed.is_none() && other.parent.as_deref() == Some(snap.task.id.as_str())
-        })
-        .map(|other| other.id.clone())
-        .collect();
+    let open_children = open_child_ids(&stored.tasks, &snap.task.id);
     let rules_now = place_rules(stored, &snap.task.place);
     let t = stored
         .tasks
         .iter_mut()
         .find(|t| t.id == snap.task.id)
         .ok_or_else(|| format!("no task {}", snap.task.id))?;
-    if t.closed.is_some() {
+    let retry = req.how == "done" && pending_done(&snap.task);
+    if t.closed.is_some() && !retry {
         if !req.is_owner {
             return Err(format!(
                 "item_changed: task {} was closed concurrently",
@@ -530,8 +626,9 @@ pub(super) fn apply_close_step3(
     }
     // MF-5: the owner may switch the place to `proof = "core"` or change its judge while Step 2 ran (neither bumps the
     // task's `seq`); an agent's close is judged by the rules as they are now.
-    if !req.is_owner
-        && (t.seq != snap.seq
+    if (retry || !req.is_owner)
+        && ((retry && !pending_done(t))
+            || t.seq != snap.seq
             || pr_targets(&t.links) != snap.pr_links
             || t.place != snap.task.place
             || rules_now != (snap.place_proof.clone(), snap.place_judge.clone()))
@@ -561,7 +658,7 @@ pub(super) fn apply_close_step3(
     let blockers = open_work(t, &facts);
     if !req.is_owner {
         verify_agent_close_gates(t, snap, req, facts_in, &blockers)?;
-        if !req.enforce_close_guard && !blockers.is_empty() {
+        if !retry && !req.enforce_close_guard && !blockers.is_empty() {
             t.history.push(ItemEvent {
                 at: req.now,
                 kind: "close_guard_warn".into(),
@@ -572,6 +669,16 @@ pub(super) fn apply_close_step3(
                 t.history.drain(..drop_n);
             }
         }
+    }
+    // Reverification is not a second close: preserve its receipt, timestamp and wake.
+    if retry {
+        if blockers.is_empty()
+            && let Some(closed) = &mut t.closed
+        {
+            closed.open_work = false;
+            t.updated = req.now;
+        }
+        return Ok((t.clone(), blockers, *t != snap.task));
     }
     if let Some(r) = &req.receipt
         && t.receipt
@@ -585,7 +692,7 @@ pub(super) fn apply_close_step3(
             ReceiptBy::Seat,
         ));
     }
-    finalize_closed_task(t, file, req, facts_in);
+    finalize_closed_task(t, file, req, facts_in, !blockers.is_empty());
     let closed = t.clone();
     if let Some(to) = &facts_in.wake_to {
         stored.owed.push(OwedWake {
@@ -607,10 +714,12 @@ fn finalize_closed_task(
     file: &Path,
     req: &CloseRequest<'_>,
     facts_in: &CloseStep2Facts,
+    has_open_work: bool,
 ) {
     t.closed = Some(Closed {
         at: req.now,
         how: req.how.into(),
+        open_work: req.how == "done" && has_open_work,
     });
     if t.skills.is_empty()
         && let Some(home) = file.parent()

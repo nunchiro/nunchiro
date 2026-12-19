@@ -841,17 +841,40 @@ impl Ledger {
         self.change(|s| {
             // Look 1117 v14 N14-S3-2: a task closed before its folder went (merged, closed by `task list`) lists it no more.
             let mut changed = false;
+            let mut landed = None;
+            let parents: std::collections::HashSet<_> = s
+                .tasks
+                .iter()
+                .filter(|t| t.closed.is_none())
+                .filter_map(|t| t.parent.clone())
+                .collect();
             for t in s.tasks.iter_mut().filter(|t| t.closed.is_some()) {
                 let before = t.worktrees.len();
                 t.worktrees.retain(|w| w != path);
-                changed |= t.worktrees.len() != before;
+                if t.worktrees.len() == before {
+                    continue;
+                }
+                changed = true;
+                // No registry snapshot here: a seat of unknown liveness needs a guarded retry.
+                if merged == Some(true)
+                    && t.worktrees.is_empty()
+                    && close::pending_done(t)
+                    && t.seats.is_empty()
+                    && !parents.contains(&t.id)
+                    && close::open_work(t, &close::Facts::default()).is_empty()
+                    && let Some(closed) = &mut t.closed
+                {
+                    closed.open_work = false;
+                    t.updated = now;
+                    landed = Some(t.id.clone());
+                }
             }
             let Some(t) = s
                 .tasks
                 .iter_mut()
                 .find(|t| t.closed.is_none() && t.worktrees.iter().any(|w| w == path))
             else {
-                return Ok((None, changed));
+                return Ok((landed, changed));
             };
             t.worktrees.retain(|w| w != path);
             t.updated = now;
@@ -864,6 +887,7 @@ impl Ledger {
                 t.closed = Some(Closed {
                     at: now,
                     how: how.into(),
+                    open_work: false,
                 });
                 self.stamp_skills(t);
             }
@@ -1335,6 +1359,7 @@ fn drop_unused(tasks: &mut Vec<Task>, keep: Option<&str>, now: u64) {
         t.closed = Some(Closed {
             at: now,
             how: "dropped".into(),
+            open_work: false,
         });
         t.updated = now;
     }

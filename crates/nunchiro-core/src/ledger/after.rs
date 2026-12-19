@@ -34,11 +34,11 @@ pub(crate) fn quoted<'a>(titles: impl Iterator<Item = &'a str>) -> String {
 /// A task waits for at most this many.
 pub const AFTER_MAX: usize = 8;
 
-/// It landed: closed as merged or done. A task waiting for it waits no more.
+/// A done close only lands if the close guard found no outstanding work.
 fn landed(t: &Task) -> bool {
     t.closed
         .as_ref()
-        .is_some_and(|c| c.how == "merged" || c.how == "done")
+        .is_some_and(|c| c.how == "merged" || (c.how == "done" && !c.open_work))
 }
 
 /// The board's stage of a task, from its record only (the CLI's word; the board works out its own).
@@ -65,7 +65,7 @@ pub fn blockers(t: &Task, all: &[Task]) -> Vec<Blocker> {
             id: b.id.clone(),
             title: b.title.clone(),
             stage: stage(b).into(),
-            dropped: b.closed.is_some(),
+            dropped: b.closed.as_ref().is_some_and(|c| c.how != "done"),
         })
         .collect()
 }
@@ -157,7 +157,12 @@ pub(crate) struct Release {
 /// closed task and lead, however many it frees. Every task is read: no cap on the scan. A task with no lead: nothing.
 pub(crate) fn releases(all: &[Task]) -> Vec<Release> {
     let mut out = vec![];
-    for a in all.iter().filter(|t| t.closed.is_some()) {
+    // A done close with open work warrants neither a landing nor a drop notice.
+    for a in all.iter().filter(|t| {
+        t.closed
+            .as_ref()
+            .is_some_and(|c| c.how != "done" || !c.open_work)
+    }) {
         let mut by_lead: std::collections::BTreeMap<&str, Vec<&Task>> =
             std::collections::BTreeMap::new();
         for w in all.iter().filter(|w| {

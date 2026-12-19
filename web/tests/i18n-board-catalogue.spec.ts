@@ -10,6 +10,8 @@ const EN: Record<string, string> = area.en;
 // The board strings main carried in the Own files before this slice (key -> text, `{name}` filled from args).
 const BEFORE: Record<string, string> = {
   'board.card.folderGone': " · its folder is gone", // added after the extraction (its own ticket); listed so the key set matches
+  'board.proof.core': 'Verified by Nunchiro', // added after the extraction, as is the next line
+  'board.proof.claimed': 'Claimed (not verified)',
   'board.region': 'Board',
   'board.project': 'Project',
   'board.projectFilter': 'Project filter',

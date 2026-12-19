@@ -1,0 +1,2 @@
+- The Board no longer shows a task under Done when its agent stopped without a result, reported a failure or a block, or was asked for changes. The card waits under Next and says why.
+- A task's receipt on the Board now says whether Nunchiro verified it or it was only claimed.

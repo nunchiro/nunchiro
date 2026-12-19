@@ -1141,3 +1141,109 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
 
     let _ = fs::remove_dir_all(&home);
 }
+
+/// One code item with writer `w1`, changed by `edit`, as the Board shows it beside `sessions`.
+fn card_of_writer(
+    tag: &str,
+    sessions: &[Session],
+    edit: impl FnMut(&mut crate::ledger::Task),
+) -> Value {
+    let home = temp_home(tag);
+    let mut edit = edit;
+    let ledger = Ledger::open(&home);
+    let (item, _) = ledger
+        .make(&home.join("proj"), None, "Item", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&item.id, "w1", "Builder", None, 2, &|_| true)
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&item.id, |t, _| {
+            edit(t);
+            Ok(true)
+        })
+        .unwrap();
+    let card = find_card(&snap(&home, sessions, &[]), &item.id).clone();
+    let _ = fs::remove_dir_all(&home);
+    card
+}
+
+/// Writer `w1` after its agent quit, with one finished turn.
+fn ended_writer() -> Session {
+    let mut s = make_session("w1", "codex-1", Path::new("/proj"), false, false);
+    s.agent_ended = true;
+    s.completion_seq = 1;
+    s
+}
+
+fn verdict(pass: bool, at: u64) -> crate::ledger::Review {
+    crate::ledger::Review {
+        revision: "r1".into(),
+        pass,
+        note: String::new(),
+        by: "rev".into(),
+        name: "Reviewer".into(),
+        at,
+        lead: false,
+    }
+}
+
+fn assert_not_ready(card: &Value, why: &str) {
+    assert_eq!(card["item_status"], "planned", "{card}");
+    assert_eq!(card["state"], "idle", "{card}");
+    assert_eq!(card["column"], "todo", "{card}");
+    assert_eq!(card["why"], why, "{card}");
+}
+
+#[test]
+fn ended_writer_without_result_is_not_review() {
+    for (tag, sessions) in [("ended", vec![ended_writer()]), ("missing", vec![])] {
+        let card = card_of_writer(tag, &sessions, |_| {});
+        assert_not_ready(&card, "stopped with no result");
+    }
+}
+
+#[test]
+fn changes_requested_is_not_done() {
+    for (tag, sessions) in [("rej-ended", vec![ended_writer()]), ("rej-missing", vec![])] {
+        let card = card_of_writer(tag, &sessions, |t| {
+            t.set_signal(Signal::new("w1", SignalOutcome::Done, None, "", 10));
+            t.review = Some(verdict(false, 11));
+        });
+        assert_not_ready(&card, "changes requested");
+    }
+}
+
+#[test]
+fn failed_or_blocked_signal_is_not_review() {
+    for (outcome, why) in [
+        (SignalOutcome::Failed, "settled as failed"),
+        (SignalOutcome::Blocked, "settled as blocked"),
+    ] {
+        let card = card_of_writer("unsuccessful", &[ended_writer()], |t| {
+            t.set_signal(Signal::new("w1", outcome, None, "", 10));
+        });
+        assert_not_ready(&card, why);
+    }
+}
+
+#[test]
+fn the_newer_of_signal_and_verdict_decides_review() {
+    let status = |signal: Option<(SignalOutcome, u64)>, review: Option<(bool, u64)>| {
+        card_of_writer("newer", &[ended_writer()], |t| {
+            if let Some((outcome, at)) = signal {
+                t.set_signal(Signal::new("w1", outcome, None, "", at));
+            }
+            t.review = review.map(|(pass, at)| verdict(pass, at));
+        })["item_status"]
+            .clone()
+    };
+    use SignalOutcome::{Done, Failed};
+    assert_eq!(status(Some((Done, 10)), None), "review");
+    assert_eq!(status(None, Some((true, 10))), "review");
+    assert_eq!(status(Some((Done, 10)), Some((true, 11))), "review");
+    // Reworked after the changes were requested: ready for another look.
+    assert_eq!(status(Some((Done, 12)), Some((false, 11))), "review");
+    // An approval does not hide a later failure.
+    assert_eq!(status(Some((Failed, 12)), Some((true, 11))), "planned");
+}

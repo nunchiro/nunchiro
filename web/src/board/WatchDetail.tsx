@@ -13,7 +13,7 @@ import { resizing } from '../layout/resizing';
 import type { T } from './Board';
 import { startCard } from './CardEditor';
 import { History, prLinkUrl } from './CardParts';
-import { DoneFacts } from './DoneFacts';
+import { DoneFacts, ReceiptFacts } from './DoneFacts';
 import { InlineTitle } from './InlineTitle';
 import { columnTitle, keyOf, type Card, type Column, type ItemLink } from './model';
 import { isTypingTarget } from './shortcuts';
@@ -254,12 +254,7 @@ function DetailBody({
         t('board.watch.row.outcome'),
         receipt || pr ? (
           <>
-            {receipt && (
-              <span className="wor" title={receipt.sha}>
-                {receipt.sha !== '-' && <><span className="mono">{receipt.sha.slice(0, 7)}</span> · </>}
-                {receipt.command} · {receipt.result}
-              </span>
-            )}
+            {receipt && <ReceiptFacts t={t} receipt={receipt} by={card.receipt_by} />}
             {pr && <DoneFacts t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
           </>
         ) : (

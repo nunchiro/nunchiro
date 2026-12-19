@@ -8,7 +8,7 @@ import { composing } from '../keys';
 import { openExternal, webUrl } from '../sandbox/link';
 import { ageText, type PrChipData } from '../chat/PrChip';
 import type { T } from './Board';
-import { hostOf } from './model';
+import { hostOf, type Card, type Receipt } from './model';
 import { CHECKS_WORD, STATE_PRESENTATION, kindOf, kindOfChip, loadPrView, peekPrView, type Checks, type PrKind } from './prFacts';
 
 const REVIEW = { APPROVED: 'chat.pr.approved', CHANGES_REQUESTED: 'board.done.review.changes', REVIEW_REQUIRED: 'board.done.review.required' } as const;
@@ -43,6 +43,24 @@ function StateMark({ kind }: { kind: PrKind }) {
         )}
       </g>
     </svg>
+  );
+}
+
+/** A card's receipt and who vouches for it: the core ran the proof itself, or it was only typed in. */
+export function ReceiptFacts({ t, receipt, by }: { t: T; receipt: Receipt; by: Card['receipt_by'] }) {
+  return (
+    <>
+      <span className="wor" title={receipt.sha}>
+        {receipt.sha !== '-' && <><span className="mono">{receipt.sha.slice(0, 7)}</span> · </>}
+        {receipt.command} · {receipt.result}
+      </span>
+      {by && (
+        <span className="bproof" data-receipt-by={by}>
+          {by === 'core' && <Icon name="check" size={12} />}
+          {t(by === 'core' ? 'board.proof.core' : 'board.proof.claimed')}
+        </span>
+      )}
+    </>
   );
 }
 

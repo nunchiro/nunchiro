@@ -160,6 +160,8 @@ declare module '../index' {
     "board.edit.newCards": true;
     "board.edit.rename": true;
     "board.edit.states": true;
+    "board.proof.core": true;
+    "board.proof.claimed": true;
   }
 }
 
@@ -322,6 +324,8 @@ export const en = {
   "board.edit.newCards": "new cards",
   "board.edit.rename": "Rename",
   "board.edit.states": "Claimed states…",
+  "board.proof.core": "Verified by Nunchiro",
+  "board.proof.claimed": "Claimed (not verified)",
 };
 
 export const ko = {

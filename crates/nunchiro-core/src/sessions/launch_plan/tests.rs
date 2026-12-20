@@ -649,3 +649,165 @@ fn an_unkeyed_ask_before_the_start_replaces_the_pending_plan() {
     assert_eq!(deep, (Some(Level::Deep), first.1));
     assert!(ask(None, Some("huge")).is_err());
 }
+
+pub(crate) fn check_plugins() {
+    let (home, _, task) = fixture("plugins");
+    let s = Sessions::open(&home).unwrap();
+    let path = home.join("seat-skills/test");
+    let runtime = Runtime {
+        plugin: Some(path.clone()),
+        ..Default::default()
+    };
+    let grants = crate::api::EffectiveGrants::default();
+    for g in [None, Some(&grants)] {
+        let args = super::super::spawn::claude_ext_flags(
+            &s,
+            false,
+            false,
+            &[],
+            &task.place,
+            &task.place,
+            g,
+            &runtime,
+        )
+        .unwrap();
+        let dirs: Vec<_> = args
+            .windows(2)
+            .filter(|w| w[0] == "--plugin-dir")
+            .map(|w| PathBuf::from(&w[1]))
+            .collect();
+        assert_eq!(dirs, [home.join("plugin"), path.clone()]);
+        assert!(!args.iter().any(|a| a == "--setting-sources"));
+    }
+}
+
+pub(crate) fn check_codex(project: &Path) {
+    use std::fs;
+    let (home, _, task) = fixture("codex-scope");
+    let source = home.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("config.toml"), "sandbox_mode='read-only'").unwrap();
+    let dir =
+        crate::sandbox::daily::prepare_seat_codex_home(&home, "first", Some(&source)).unwrap();
+    let plan = ProjectionPlan::new(
+        vec![],
+        [("old".into(), source.join("old/SKILL.md"))].into(),
+        vec![],
+    )
+    .unwrap();
+    project::codex(&dir, &plan).unwrap();
+    let clear = || {
+        super::super::codex_config::codex_hooks_exclusive(
+            project,
+            project,
+            Some(&source),
+            Some(&dir),
+        )
+    };
+    assert!(clear());
+    let file = dir.join("config.toml");
+    let cfg = fs::read_to_string(&file).unwrap();
+    assert!(cfg.contains("read-only"));
+    fs::write(&file, format!("{cfg}\nhooks = 'bad'")).unwrap();
+    assert!(!clear());
+    let row: Session = serde_json::from_value(json!({
+        "id":"second","kind":"codex","project":task.place,"cwd":task.place,
+        "label":"seat","state":"exited","untested":false,
+        "skill_seat":{"key":"first","reason":"skills","pins":{},"servers":[]}
+    }))
+    .unwrap();
+    let entry = super::super::persist::loaded_entry(&home, row);
+    assert_eq!(entry.meta.codex_home, Some(dir.clone()));
+    crate::sandbox::daily::prepare_seat_codex_home(&home, "first", Some(&source)).unwrap();
+    assert!(!dir.join("skills").exists());
+}
+
+pub(crate) fn check_hat() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let (home, _, task) = fixture("hat");
+    let team = crate::team::Team::open(&home);
+    let mate = serde_json::from_value(
+        json!({"id":"","kind":"claude","name":"Editor","job":"Edit","project":task.place}),
+    )
+    .unwrap();
+    let id = team.save(None, mate).unwrap()[0].id.clone();
+    let soul = team.soul(&id);
+    let bytes = fs::read(&soul).unwrap();
+    let ack = json!({"enabled":true,"project":task.place,"install":home,"soul_ack":crate::library::scan::sha256_hex(&bytes)});
+    fs::write(soul.with_file_name("delegation.json"), ack.to_string()).unwrap();
+    let s = Sessions::open(&home).unwrap();
+    let mut launch = s.launch(StartSession::empty(AgentKind::Claude, task.place.clone()));
+    launch.project = task.place;
+    launch.id = "worker".into();
+    launch.start.args.push(format!("--nunchiro-hat={id}"));
+    take_scope(&mut launch).unwrap();
+    prepare_scope(&mut launch).unwrap();
+    assert_eq!(launch.hat.as_ref().unwrap().bot, id);
+    assert!(launch.teammate.is_none());
+    let dir = hat::path(&home, "worker");
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o500
+    );
+    let file = dir.join("SOUL.md");
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+    fs::write(soul, "edited").unwrap();
+    assert_eq!(fs::read(file).unwrap(), bytes);
+    drop(launch);
+    assert!(!dir.exists());
+}
+
+#[test]
+fn refused_resume_does_not_scrub_active_skills_home() {
+    let (home, _, task) = fixture("active-skills");
+    let s = Sessions::open(&home).unwrap();
+    let mut launch = s.launch(StartSession::empty(AgentKind::Codex, task.place));
+    let dir = crate::sandbox::daily::prepare_seat_codex_home(&home, "active", None).unwrap();
+    let skill = dir.join("skills/example");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "active").unwrap();
+    launch.codex_seat_key = Some("active".into());
+    launch.conversation_running = true;
+    assert!(launch.prepare_isolated_codex_home().is_err());
+    assert_eq!(
+        std::fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+        "active"
+    );
+}
+
+#[test]
+fn catalog_grants_are_checked_before_materialization_and_cleaned_on_drop() {
+    let (home, _, task) = fixture("server-grants");
+    mcp::Catalog::save(
+        &home,
+        br#"{"edit":{"command":"/bin/false"},"docs":{"command":"/bin/true","read_only":true}}"#,
+    )
+    .unwrap();
+    let s = Sessions::open(&home).unwrap();
+    let request = |name: &str| {
+        let mut launch = s.launch(StartSession::empty(AgentKind::Claude, task.place.clone()));
+        launch.project = task.place.clone();
+        launch.cwd = task.place.clone();
+        launch.id = name.into();
+        launch.read_only = true;
+        launch.start.args.push(format!("--nunchiro-mcp={name}"));
+        take_scope(&mut launch).unwrap();
+        prepare_scope(&mut launch).unwrap();
+        launch
+    };
+    let mut denied = request("edit");
+    assert!(denied.resolve_launch_grants().is_err());
+    assert!(!mcp::file(&home, "edit").exists());
+    let mut allowed = request("docs");
+    allowed.resolve_launch_grants().unwrap();
+    apply_scope(&mut allowed).unwrap();
+    verify_scope(&allowed).unwrap();
+    let path = mcp::file(&home, "docs");
+    let content = std::fs::read_to_string(&path).unwrap();
+    assert!(content.contains("docs") && !content.contains("edit"));
+    drop(allowed);
+    assert!(!path.exists());
+}

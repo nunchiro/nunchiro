@@ -484,6 +484,7 @@ fn create_seat_dir(home: &Path, seat_id: &str) -> Result<(PathBuf, SeatProfile),
 /// For a managed Antigravity runtime running under `DailyLock` or `ReadOnlyCheckout`, redirects `--gemini-dir` and
 /// `GEMINI_HOME` to a fresh per-seat folder under core-owned `<home>/antigravity-seats/` seeded with auth/config files
 /// from `<home>/providers/antigravity/profile` (refusing symlinks), keeping `<home>/providers` strictly non-writable.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_confined_seat(
     home: &Path,
     entry: &Entry,
@@ -492,15 +493,21 @@ pub(super) fn prepare_confined_seat(
     env: &mut Vec<(String, String)>,
     readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
     daily_sandbox: Option<&crate::sandbox::DailyLock>,
+    plan: Option<&crate::library::ProjectionPlan>,
 ) -> Result<ConfinedSeat, String> {
+    let legacy = file_token_profile(home)
+        && env
+            .iter()
+            .any(|(k, v)| k == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && v == "1");
+    let native = plan.filter(|_| !legacy);
     if !applies(home, entry, command)
         || !is_runtime(command)
-        || (daily_sandbox.is_none() && readonly_sandbox.is_none())
+        || (daily_sandbox.is_none() && readonly_sandbox.is_none() && native.is_none())
     {
         return Ok(ConfinedSeat::default());
     }
     let seat_id = store::new_id()?;
-    prepare_confined_seat_with_id(
+    let seat = prepare_confined_seat_with_id(
         home,
         command,
         &seat_id,
@@ -508,7 +515,18 @@ pub(super) fn prepare_confined_seat(
         env,
         readonly_sandbox,
         daily_sandbox,
-    )
+    )?;
+    if let (Some(plan), Some(guard)) = (native, &seat.guard) {
+        crate::library::project::mount(&guard.0.join("config/skills"), plan)?;
+    }
+    Ok(seat)
+}
+
+pub(crate) fn file_token_profile(home: &Path) -> bool {
+    let profile = home.join("providers").join(NAME).join("profile");
+    ["acp_token.json", "antigravity-acp/acp_token.json"]
+        .iter()
+        .any(|p| profile.join(p).exists())
 }
 
 fn prepare_confined_seat_with_id(

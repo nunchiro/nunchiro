@@ -188,6 +188,9 @@ pub struct SkillBundleFile {
 pub struct SkillEntry {
     pub name: String,
     pub root_dir: PathBuf,
+    // Read-through catalogs may follow trusted directory links. Runtime copies may not.
+    #[serde(skip)]
+    pub(crate) linked: bool,
     pub skill_md_path: PathBuf,
     pub extra_files: Vec<SkillBundleFile>,
     pub sha256: String,
@@ -204,7 +207,7 @@ impl SkillEntry {
 }
 
 pub fn is_valid_skill_name(name: &str) -> bool {
-    if name.is_empty() || name.len() > 128 {
+    if super::plan::reserved(name) || name.is_empty() || name.len() > 128 {
         return false;
     }
     if name.starts_with('.') || name.starts_with('-') || name.contains("..") {
@@ -332,7 +335,7 @@ fn scan_single_root(root: &SkillRoot) -> Vec<SkillEntry> {
     out
 }
 
-fn scan_skill_bundle(
+pub(super) fn scan_skill_bundle(
     canon_root: &Path,
     candidate: &Path,
     name: &str,
@@ -358,6 +361,16 @@ fn scan_skill_bundle(
 
     let md_bytes = read_capped_file(&canon_md, MAX_SKILL_MD_BYTES).ok()?;
     let md_text = std::str::from_utf8(&md_bytes).ok()?;
+    if let Some(front) = md_text
+        .strip_prefix("---")
+        .and_then(|body| body.split_once("\n---").map(|p| p.0))
+        && front
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("name:"))
+            .any(|n| super::plan::reserved(unquote_yaml(n.trim())))
+    {
+        return None;
+    }
     let (description, tags) = parse_frontmatter_meta(md_text);
 
     let extra_files = collect_extra_files(&canon_dir, (!root.trusted).then_some(canon_root))?;
@@ -369,6 +382,7 @@ fn scan_skill_bundle(
 
     Some(SkillEntry {
         name: name.to_string(),
+        linked: candidate != canon_dir || root.path.is_symlink(),
         root_dir: canon_dir,
         skill_md_path: canon_md,
         extra_files,

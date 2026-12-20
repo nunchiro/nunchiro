@@ -40,9 +40,10 @@ fn codex_0_178_clean_config_allows_hooks_while_custom_keys_withhold() {
 
 #[test]
 fn codex_skills_config_denylist_preserves_codex_hooks_exclusive() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(format!("codex-skills-config-{}", std::process::id()));
+    // The hook check walks project ancestors. Keep the fixture outside a checkout
+    // that may inherit the developer's own Codex plugins or configuration.
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
     let codex_home = root.join("codex-home");
     let seat_home = root.join("seat-home");
     let project = root.join("project");
@@ -95,8 +96,6 @@ enabled = false
             "unsafe config must withhold hooks: {unsafe_block:?}"
         );
     }
-
-    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

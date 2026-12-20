@@ -2189,9 +2189,7 @@ fn handoff_pty_teammate_clamps_skills_monotonically() {
     )
     .unwrap();
 
-    let Ok(Reply::Switched {
-        session: target, ..
-    }) = handoff_send(
+    let response = handoff_send(
         &registry,
         None,
         &from,
@@ -2200,6 +2198,10 @@ fn handoff_pty_teammate_clamps_skills_monotonically() {
         "handoff teammate to codex",
         (None, None),
     )
+    .unwrap_or_else(|e| panic!("handoff failed: {e}"));
+    let Reply::Switched {
+        session: target, ..
+    } = response
     else {
         panic!("expected Switched for teammate PTY hand-off");
     };

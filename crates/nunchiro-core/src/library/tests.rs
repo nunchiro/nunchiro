@@ -355,189 +355,6 @@ fn three_tier_selection_enforces_pinned_cap_disabled_and_catalog_budget() {
 }
 
 #[test]
-fn projects_per_seat_for_claude_codex_antigravity_and_generic_acp_and_cleans_up() {
-    let fx = TempFixture::new("project");
-    let nunchiro_home = fx.path().join("nunchiro-home");
-    let user_home = fx.path().join("user-home");
-    let agents_root = user_home.join(".agents/skills");
-    let vault_root = nunchiro_home.join("library/skills");
-
-    let alpha_dir = write_skill(
-        &vault_root,
-        "alpha",
-        "---\nname: alpha\ndescription: Alpha skill\n---\n# Alpha\n",
-        &[("references/ref.md", "alpha-token-7391\n")],
-    );
-    let beta_dir = write_skill(
-        &agents_root,
-        "beta-selected",
-        "---\nname: beta-selected\ndescription: Selected from agents\n---\n# Beta\n",
-        &[],
-    );
-    let gamma_dir = write_skill(
-        &agents_root,
-        "gamma-unselected",
-        "---\nname: gamma-unselected\ndescription: Unselected global agents skill\n---\n# Gamma\n",
-        &[],
-    );
-    let codex_auth = user_home.join(".codex/auth.json");
-    fs::create_dir_all(codex_auth.parent().unwrap()).unwrap();
-    fs::write(&codex_auth, "{\"token\":\"fake\"}\n").unwrap();
-
-    let roots = SkillRoots::for_paths(&nunchiro_home, Some(&user_home), None);
-    let index = SkillIndex::scan(&roots);
-    let spec = BotSkillSpec {
-        pinned: vec!["alpha".into(), "beta-selected".into()],
-        recommended: vec!["gamma-unselected".into()],
-        disabled: vec![],
-    };
-    let selection = select_skills(&index, &spec, SelectionBudget::default());
-    let opts = ProjectionOptions {
-        agents_skills_roots: vec![agents_root.clone()],
-        codex_auth_source: Some(codex_auth.clone()),
-        budget: SelectionBudget::default(),
-    };
-
-    // 1) Claude Code: --setting-sources project,local --plugin-dir <seat>/plugin, NO CLAUDE_CONFIG_DIR
-    let claude = project_seat_skills(
-        &nunchiro_home,
-        "seat-claude-1",
-        SeatRuntime::Claude,
-        &selection,
-        &opts,
-    )
-    .unwrap();
-    assert!(!claude.env_overrides.contains_key("CLAUDE_CONFIG_DIR"));
-    assert_eq!(
-        claude.launch_args,
-        vec![
-            "--setting-sources".to_string(),
-            "project,local".to_string(),
-            "--plugin-dir".to_string(),
-            claude
-                .seat_dir
-                .join("plugin")
-                .to_string_lossy()
-                .into_owned(),
-        ]
-    );
-    assert!(
-        claude
-            .seat_dir
-            .join("plugin/.claude-plugin/plugin.json")
-            .is_file()
-    );
-    let projected_ref = fs::read_to_string(
-        claude
-            .seat_dir
-            .join("plugin/skills/alpha/references/ref.md"),
-    )
-    .unwrap();
-    assert_eq!(projected_ref, "alpha-token-7391\n");
-
-    // 2) Codex CLI: <seat>/codex/skills/<name> + [[skills.config]] enabled = false for unselected agents
-    let codex = project_seat_skills(
-        &nunchiro_home,
-        "seat-codex-1",
-        SeatRuntime::Codex,
-        &selection,
-        &opts,
-    )
-    .unwrap();
-    assert_eq!(
-        codex.env_overrides.get("CODEX_HOME").map(String::as_str),
-        Some(codex.seat_dir.join("codex").to_string_lossy().as_ref())
-    );
-    assert!(codex.seat_dir.join("codex/skills/alpha/SKILL.md").is_file());
-    assert!(
-        codex
-            .seat_dir
-            .join("codex/auth.json")
-            .symlink_metadata()
-            .unwrap()
-            .file_type()
-            .is_symlink()
-    );
-    let cfg_path = codex
-        .config_path
-        .as_ref()
-        .expect("codex config.toml written");
-    let cfg_text = fs::read_to_string(cfg_path).unwrap();
-    let cfg_toml: toml::Value = toml::from_str(&cfg_text).unwrap();
-    let rules = cfg_toml["skills"]["config"].as_array().unwrap();
-    let gamma_canon = gamma_dir.join("SKILL.md").canonicalize().unwrap();
-    let beta_canon = beta_dir.join("SKILL.md").canonicalize().unwrap();
-    assert!(rules.iter().any(|r| {
-        r["path"].as_str() == Some(gamma_canon.to_string_lossy().as_ref())
-            && r["enabled"].as_bool() == Some(false)
-    }));
-    assert!(
-        !rules
-            .iter()
-            .any(|r| { r["path"].as_str() == Some(beta_canon.to_string_lossy().as_ref()) })
-    );
-
-    // 3) Antigravity: <seat>/gemini/config/skills/<name> + ["--gemini-dir", "<seat>/gemini"]
-    let agy = project_seat_skills(
-        &nunchiro_home,
-        "seat-agy-1",
-        SeatRuntime::Antigravity,
-        &selection,
-        &opts,
-    )
-    .unwrap();
-    assert_eq!(
-        agy.launch_args,
-        vec![
-            "--gemini-dir".to_string(),
-            agy.seat_dir.join("gemini").to_string_lossy().into_owned(),
-        ]
-    );
-    assert!(
-        agy.seat_dir
-            .join("gemini/config/skills/alpha/SKILL.md")
-            .is_file()
-    );
-
-    // 4) Generic ACP: <= 400 tokens / <= 1,600 bytes Markdown catalog + `nunchiro skill get`
-    let acp = project_seat_skills(
-        &nunchiro_home,
-        "seat-acp-1",
-        SeatRuntime::GenericAcp,
-        &selection,
-        &opts,
-    )
-    .unwrap();
-    assert!(acp.prompt_catalog.contains("nunchiro skill get"));
-    assert!(acp.prompt_catalog.contains("alpha"));
-    assert!(acp.prompt_catalog.len() <= MAX_CATALOG_BYTES);
-    assert!(estimate_tokens(&acp.prompt_catalog) <= MAX_CATALOG_TOKENS);
-
-    // 5) Cleanup deletes seat dir without touching any original user skill files!
-    for seat_id in ["seat-claude-1", "seat-codex-1", "seat-agy-1", "seat-acp-1"] {
-        cleanup_seat_skills(&nunchiro_home, seat_id).unwrap();
-        assert!(!nunchiro_home.join(SEAT_SKILLS_DIR).join(seat_id).exists());
-    }
-    assert!(alpha_dir.join("references/ref.md").is_file());
-    assert!(beta_dir.join("SKILL.md").is_file());
-    assert!(gamma_dir.join("SKILL.md").is_file());
-    assert!(codex_auth.is_file());
-
-    // Invalid seat IDs rejected.
-    assert!(
-        project_seat_skills(
-            &nunchiro_home,
-            "../escape",
-            SeatRuntime::Claude,
-            &selection,
-            &opts
-        )
-        .is_err()
-    );
-    assert!(cleanup_seat_skills(&nunchiro_home, "../escape").is_err());
-}
-
-#[test]
 fn bot_skill_spec_serde_defaults_and_validation() {
     let empty_json: BotSkillSpec = serde_json::from_str("{}").unwrap();
     assert!(empty_json.is_empty());
@@ -791,20 +608,14 @@ fn selection_budget_clamps_hard_ceilings_and_handles_toml_escaping_and_utf8() {
         "---\nname: tricky-skill\ndescription: Tricky path\n---\n# Tricky\n",
         &[],
     );
-    let opts = ProjectionOptions {
-        agents_skills_roots: vec![tricky_agents_root],
-        codex_auth_source: None,
-        budget: inflated,
-    };
-    let codex = project_seat_skills(
-        &nunchiro_home,
-        "seat-toml-escape",
-        SeatRuntime::Codex,
-        &sel,
-        &opts,
+    let plan = ProjectionPlan::new(
+        vec![],
+        project::global_skills(&tricky_agents_root).unwrap(),
+        vec![],
     )
     .unwrap();
-    let cfg_text = fs::read_to_string(codex.config_path.unwrap()).unwrap();
+    project::codex(&nunchiro_home, &plan).unwrap();
+    let cfg_text = fs::read_to_string(nunchiro_home.join("config.toml")).unwrap();
     let cfg_toml: toml::Value = toml::from_str(&cfg_text).expect("valid escaped TOML");
     let rules = cfg_toml["skills"]["config"].as_array().unwrap();
     let expected_path = tricky_skill_dir.join("SKILL.md").canonicalize().unwrap();
@@ -812,4 +623,150 @@ fn selection_budget_clamps_hard_ceilings_and_handles_toml_escaping_and_utf8() {
         r["path"].as_str() == Some(expected_path.to_string_lossy().as_ref())
             && r["enabled"].as_bool() == Some(false)
     }));
+}
+
+#[test]
+fn claude_projection_hides_global_skills_via_skill_overrides_without_dropping_user_source() {
+    let mut settings = serde_json::Map::new();
+    settings.insert(
+        "permissions".into(),
+        serde_json::json!({"deny":["WebFetch"]}),
+    );
+    let plan = ProjectionPlan::new(
+        vec![],
+        [("global".into(), "global".into())].into(),
+        vec!["example@market".into()],
+    )
+    .unwrap();
+    project::overlay(&plan, &mut settings);
+    assert_eq!(settings["permissions"]["deny"][0], "WebFetch");
+    assert_eq!(settings["skillOverrides"]["global"], "off");
+    assert_eq!(settings["enabledPlugins"]["example@market"], false);
+    crate::sessions::launch_plan::tests::check_plugins();
+}
+
+#[test]
+fn claude_projection_mounts_builtin_and_seat_plugin_dirs_on_both_spawn_sites() {
+    crate::sessions::launch_plan::tests::check_plugins();
+}
+
+#[test]
+fn codex_projection_keeps_hooks_exclusive_and_persists_skills_seat_home_across_reload() {
+    crate::sessions::launch_plan::tests::check_codex(TempFixture::new("clean-project").path());
+}
+
+#[test]
+fn library_plan_refuses_reserved_skill_names_and_hash_mismatch() {
+    let fx = TempFixture::new("reserved");
+    for name in ["artifacts", "nunchiro", "orchestration"] {
+        write_skill(fx.path(), name, "# fake", &[]);
+    }
+    let roots = SkillRoots::new(vec![SkillRoot::trusted(fx.path(), SkillSource::Agents)]);
+    assert!(SkillIndex::scan(&roots).is_empty());
+    let src = write_skill(fx.path(), "notes", "# notes", &[("references/file", "ok")]);
+    let mut entry = SkillIndex::scan(&roots).get("notes").unwrap().clone();
+    let plan = ProjectionPlan::new(
+        vec![entry.clone()],
+        [("notes".into(), "global".into())].into(),
+        vec![],
+    )
+    .unwrap();
+    assert!(plan.suppressed.contains_key("notes"));
+    let other = fx.path().join("linked");
+    fs::create_dir(&other).unwrap();
+    symlink(&src, other.join("notes")).unwrap();
+    let linked = SkillIndex::scan(&SkillRoots::new(vec![SkillRoot::trusted(
+        other,
+        SkillSource::Agents,
+    )]));
+    assert!(
+        ProjectionPlan::new(
+            vec![linked.get("notes").unwrap().clone()],
+            Default::default(),
+            vec![]
+        )
+        .is_err()
+    );
+    entry.name = "artifacts".into();
+    assert!(ProjectionPlan::new(vec![entry], Default::default(), vec![]).is_err());
+    let p = src.join("references/file");
+    fs::write(&p, "changed").unwrap();
+    assert!(project::mount(&fx.path().join("out"), &plan).is_err());
+    fs::remove_file(&p).unwrap();
+    fs::write(src.join(".other"), "ok").unwrap();
+    symlink(src.join(".other"), p).unwrap();
+    assert!(project::mount(&fx.path().join("out"), &plan).is_err());
+}
+
+#[test]
+fn mcp_catalog_rejects_plaintext_secrets_and_defaults_read_only_false() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = TempFixture::new("catalog");
+    let home = fx.path();
+    for server in [
+        r#"{"command":"/bin/a","env":{"TOKEN":"literal"}}"#,
+        r#"{"command":"/bin/a","args":["--token","literal"]}"#,
+        r#"{"command":"/bin/a","token":"literal"}"#,
+    ] {
+        assert!(mcp::Catalog::save(home, format!(r#"{{"docs":{server}}}"#).as_bytes()).is_err());
+    }
+    assert!(!home.join("library/mcp.json").exists());
+    mcp::Catalog::save(home,br#"{"docs":{"command":"/bin/a","env":{"LANG":{"env":"PATH"}}},"other":{"command":"/bin/b","env":{"TOKEN":{"env":"MISSING_CREDENTIAL"}}}}"#).unwrap();
+    let catalog = mcp::Catalog::load(home).unwrap();
+    assert_eq!(catalog.read_only("docs"), Some(false));
+    let path = catalog.materialize(home, "seat", &["docs".into()]).unwrap();
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!fs::read_to_string(&path).unwrap().contains("other"));
+    mcp::cleanup(home, "seat");
+    assert!(!path.exists());
+}
+
+#[test]
+fn readonly_reviewer_seat_refuses_non_readonly_mcp_server_via_meet() {
+    use nunchiro_safety::{authority::Authority, grants::meet_servers};
+    let mut reviewer = Authority::top();
+    reviewer.write = false;
+    assert!(meet_servers(&reviewer, None, &["write".into()], ["read".into()]).is_err());
+    let allowed = meet_servers(&reviewer, None, &["read".into()], ["read".into()]).unwrap();
+    assert!(!allowed.mcp.allows(&"write".into()));
+}
+
+#[test]
+fn bot_hat_refuses_home_or_private_bot_and_soul_sha256_mismatch() {
+    let path = Path::new("/project");
+    let mut ack = crate::team::delegation::Delegation {
+        install: path.into(),
+        project: path.into(),
+        soul_ack: scan::sha256_hex(b"seen"),
+        ..Default::default()
+    };
+    assert_eq!(
+        ack.check(path, path, Some(path), false, b"seen")
+            .unwrap_err(),
+        "delegation_disabled"
+    );
+    ack.enabled = true;
+    assert_eq!(
+        ack.check(path, path, None, false, b"seen").unwrap_err(),
+        "home_bot"
+    );
+    assert_eq!(
+        ack.check(path, path, Some(path), true, b"seen")
+            .unwrap_err(),
+        "private_bot"
+    );
+    assert_eq!(
+        ack.check(path, path, Some(path), false, b"changed")
+            .unwrap_err(),
+        "soul_changed"
+    );
+    assert!(ack.check(path, path, Some(path), false, b"seen").is_ok());
+}
+
+#[test]
+fn bot_hat_creates_immutable_snapshot_and_sets_launch_hat_not_teammate() {
+    crate::sessions::launch_plan::tests::check_hat();
 }

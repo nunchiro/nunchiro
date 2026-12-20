@@ -2,7 +2,8 @@
 //! user's own installed `codex` only: with `settings.json` `features` `usage.codex_resets` on (off by default) the core
 //! starts `codex <ARGV>` once for one request, with the account's `CODEX_HOME`, sends `initialize`, `initialized` and
 //! one `account/rateLimits/read` or `account/rateLimitResetCredit/consume` (a fresh idempotency key each use), and kills
-//! it. Nunchiro never reads `auth.json` or a token and never calls a ChatGPT or OpenAI host itself; codex's stderr is
+//! it. Reset requests use no token files. The separate pre-copy refresh fingerprints local auth
+//! and asks the same CLI to refresh it. No direct provider HTTP calls are made. Codex stderr is
 //! dropped and its answers are reduced to a count, an expiry and an outcome word, held in memory for the reply only.
 //! The use log (`codex-resets.json`) keeps who, when, why, the policy rule and the outcome word: never a count, an
 //! expiry, a percentage, an account id or anything codex printed. There is no timer: a read is the owner's Refresh
@@ -1016,6 +1017,51 @@ pub(crate) fn answered(
     });
 }
 
+/// Check the source once per short fan-out, before any seat copies its auth.
+pub(crate) fn refresh_before_copy(source: Option<&Path>) -> Result<(), String> {
+    const REFUSAL: &str =
+        "Codex could not refresh the source account. Sign in again before starting workers.";
+    let Some(source) = source else { return Ok(()) };
+    let auth = source.join("auth.json");
+    if !auth.exists() {
+        return Ok(());
+    }
+    static LAST: std::sync::Mutex<Option<(PathBuf, String, Instant)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().map_err(|_| REFUSAL)?;
+    let bytes = crate::store::read_regular(&auth).map_err(|_| REFUSAL)?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| REFUSAL)?;
+    if !value["tokens"].is_object() {
+        return Ok(());
+    }
+    let digest = crate::library::scan::sha256_hex(&bytes);
+    if last.as_ref().is_some_and(|(dir, hash, at)| {
+        dir == source && hash == &digest && at.elapsed() < Duration::from_secs(30)
+    }) {
+        return Ok(());
+    }
+    let account = rpc(
+        Some(source),
+        "account/read",
+        json!({"refreshToken":true}),
+        Duration::from_secs(12),
+        &|| true,
+    )
+    .map_err(|_| REFUSAL)?;
+    if !account["account"].is_object() {
+        return Err(
+            "Codex could not refresh the source account. Sign in again before starting workers."
+                .into(),
+        );
+    }
+    let current = crate::store::read_regular(&auth).map_err(|_| REFUSAL)?;
+    *last = Some((
+        source.to_owned(),
+        crate::library::scan::sha256_hex(&current),
+        Instant::now(),
+    ));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1427,3 +1473,7 @@ read -r l
         assert!(p.weekly_only && p.keep_last && p.expiring && p.week_max == 2);
     }
 }
+
+#[cfg(test)]
+#[path = "codex_refresh_tests.rs"]
+mod refresh_tests;

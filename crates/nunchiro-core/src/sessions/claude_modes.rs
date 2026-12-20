@@ -847,14 +847,7 @@ impl Sessions {
             origin: meta.token_origin.clone(), // a switch keeps it (and `spawn` refuses it)
             home: self.home.clone(),
             settings: self.settings.clone(),
-            start: StartSession {
-                label: meta.label.clone(),
-                args: args.clone(),
-                model: model.clone(),
-                effort: effort.clone(),
-                resume: Some(resume),
-                ..StartSession::empty(meta.kind, meta.project.clone())
-            },
+            start: restart_start(&meta, args.clone(), model.clone(), effort.clone(), resume),
             id: store::new_id()?,
             project: meta.project.clone(),
             cwd,
@@ -879,6 +872,8 @@ impl Sessions {
             effective_grants: None, // re-resolved live below so revocations take effect immediately
             isolated_codex_home: None,
             session_preset_mcp: Vec::new(),
+            hat: None,
+            runtime: super::launch_plan::runtime_from_row(meta.skill_seat.clone()),
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
             // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
@@ -1085,7 +1080,9 @@ fn reresolve_restart_grants(
     meta: &Session,
 ) -> Result<(), String> {
     super::start::carry_grants_from_meta(sessions, launch, meta);
+    super::launch_plan::prepare_scope(launch)?;
     let (live_grants, _) = launch.resolve_launch_grants()?;
+    super::launch_plan::apply_scope(launch)?;
     if meta.kind == AgentKind::Claude {
         if home_lock {
             return Err("this session keeps the settings it started with".into());
@@ -1140,9 +1137,17 @@ fn refresh_seat_home(launch: &Launch) -> Result<(), String> {
         &launch.home,
         key,
         source.as_deref(),
-        true,
+        launch.home_lock
+            || launch.no_mcp
+            || launch
+                .effective_grants
+                .as_ref()
+                .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off),
     )
-    .map(drop);
+    .and_then(|dir| match &launch.runtime.plan {
+        Some(plan) => crate::library::project::codex(&dir, plan),
+        None => Ok(()),
+    });
     if launch.daily_sandbox.is_some() {
         res.map_err(super::launch::home_refusal)
     } else {
@@ -1181,6 +1186,23 @@ fn restart_args(command: Option<&crate::approval::CommandProof>, meta: &Session)
     command
         .filter(|_| meta.parent.is_none())
         .map_or(vec![], |c| c.args().to_vec())
+}
+
+fn restart_start(
+    meta: &Session,
+    args: Vec<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    resume: String,
+) -> StartSession {
+    StartSession {
+        label: meta.label.clone(),
+        args,
+        model,
+        effort,
+        resume: Some(resume),
+        ..StartSession::empty(meta.kind, meta.project.clone())
+    }
 }
 
 #[cfg(test)]

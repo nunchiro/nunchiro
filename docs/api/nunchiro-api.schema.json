@@ -24569,6 +24569,17 @@
             "null"
           ]
         },
+        "skill_seat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkillSeat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Scoped skills and the stable Codex home key, including skills-only launches."
+        },
         "start_commit": {
           "anyOf": [
             {
@@ -25063,6 +25074,41 @@
       "required": [
         "name",
         "content"
+      ],
+      "type": "object"
+    },
+    "SkillSeat": {
+      "properties": {
+        "hat": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "pins": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "servers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "reason",
+        "pins",
+        "servers"
       ],
       "type": "object"
     },

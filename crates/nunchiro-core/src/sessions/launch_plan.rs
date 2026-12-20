@@ -420,7 +420,12 @@ fn decide(
             .and_then(|id| s.seat_of(id))
             .and_then(|id| session_pool(&s.entries.get(&id)?.meta)),
     };
-    let slot = facts::slot_authority(&role, []);
+    let catalog = mcp::Catalog::load(&s.home).unwrap_or_default();
+    let mut slot = facts::slot_authority(&role, catalog.readers());
+    if role.verdict {
+        slot.mcp = Allow::only(catalog.readers());
+        slot.native_mcp = crate::api::NativeMcp::Off;
+    }
     let mut limits = facts::authority_of(&crate::caps::staffed(req.role.kind, role.writes, place));
     // staffed() has no reach request. The launch derives actual reach from the place and lineage.
     limits.reach = nunchiro_safety::authority::Reach::TOP;
@@ -447,7 +452,7 @@ fn decide(
         &Facts {
             pools: &world.pools,
             harnesses: &world.harnesses,
-            bots: &[],
+            bots: &hat::candidates(&s.home, &req.task.place, &role.name),
             machines: &machines(place),
             ads: &[],
             in_flight: &in_flight(s, req.prior),
@@ -798,6 +803,7 @@ pub(crate) fn attach(
         launch = launch
             .with_inherited_machine_cap(machine)
             .with_inherited_machine_cap(cap);
+        launch.runtime.bot = p.stamp.bot.clone();
         launch.routing = Some(r);
     }
     Ok(launch)
@@ -1235,4 +1241,348 @@ pub(super) fn observe_quota(
     if let Some(at) = cooldown::retry_at_ms(text, reset, now) {
         store.block(pool, at);
     }
+}
+
+use crate::library::{ProjectionPlan, SkillIndex, SkillRoots, mcp, plan::REFUSED, project};
+use crate::team::hat;
+use nunchiro_safety::authority::Allow;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct Runtime {
+    pub(super) row: Option<crate::api::SkillSeat>,
+    pub(super) plan: Option<ProjectionPlan>,
+    pub(super) plugin: Option<PathBuf>,
+    pub(super) mcp_file: Option<PathBuf>,
+    pub(super) soul: Option<PathBuf>,
+    wanted: Vec<String>,
+    bot: Option<String>,
+    catalog: mcp::Catalog,
+}
+pub(super) fn runtime_from_row(row: Option<crate::api::SkillSeat>) -> Runtime {
+    let mut runtime = Runtime::default();
+    if let Some(r) = &row {
+        runtime.wanted.extend(r.pins.keys().cloned());
+        runtime.bot = r.hat.clone();
+    }
+    runtime.row = row;
+    runtime
+}
+
+pub(super) fn take_scope(launch: &mut Launch) -> Result<(), String> {
+    let runtime = &mut launch.runtime;
+    for arg in std::mem::take(&mut launch.start.args) {
+        if let Some(name) = arg.strip_prefix("--nunchiro-skill=") {
+            if !crate::library::is_valid_skill_name(name) {
+                return Err(REFUSED.into());
+            }
+            runtime.wanted.push(name.into());
+        } else if let Some(name) = arg.strip_prefix("--nunchiro-hat=") {
+            if runtime.bot.is_some() || launch.start.resume.is_some() {
+                return Err("delegation_binding".into());
+            }
+            runtime.bot = Some(name.into());
+        } else if let Some(name) = arg.strip_prefix("--nunchiro-mcp=") {
+            if !crate::team::grants::valid_mcp_name(name) {
+                return Err(mcp::INVALID.into());
+            }
+            launch.session_preset_mcp.push(name.into());
+        } else {
+            launch.start.args.push(arg)
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn prepare_scope(launch: &mut Launch) -> Result<(), String> {
+    let runtime = &mut launch.runtime;
+    if let Some(row) = &runtime.row {
+        if launch.start.resume.is_none() {
+            launch.codex_seat_key = None;
+        }
+        launch.session_preset_mcp.extend(row.servers.clone());
+        if launch.start.resume.is_some() {
+            launch.codex_seat_key = Some(row.key.clone());
+        }
+    }
+    if let Some(bot) = &runtime.bot {
+        if launch.home_lock
+            || launch.teammate.is_some()
+            || launch.hands_requested
+            || launch.hands_carried
+            || launch.start.kind == AgentKind::Shell
+        {
+            return Err("delegation_binding".into());
+        }
+        let h = hat::load(&launch.home, &launch.project, bot)?;
+        if launch.grants_bot.as_ref().is_some_and(|id| id != bot) {
+            return Err("delegation_binding".into());
+        }
+        if let Some(r) = &launch.routing
+            && r.plan.stamp.bot_rev.as_deref() != Some(&hat::revision(&h))
+        {
+            return Err("soul_changed".into());
+        }
+        hat::snapshot(&launch.home, &launch.id, &h)?;
+        runtime.soul = Some(hat::path(&launch.home, &launch.id).join("SOUL.md"));
+        launch.hat = Some(h);
+    }
+    if !launch.session_preset_mcp.is_empty() {
+        launch.session_preset_mcp.sort();
+        launch.session_preset_mcp.dedup();
+        if launch.home_lock || launch.start.kind != AgentKind::Claude || launch.no_mcp {
+            return Err(mcp::DENIED.into());
+        }
+        runtime.catalog = mcp::Catalog::load(&launch.home)?;
+    }
+    if launch.start.kind == AgentKind::Shell && !runtime.wanted.is_empty() {
+        return Err(REFUSED.into());
+    }
+    Ok(())
+}
+
+pub(super) fn scope_inputs(
+    launch: &Launch,
+    mut skills: Vec<String>,
+    sealed: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
+    for name in &launch.session_preset_mcp {
+        if sealed.contains(name) || launch.runtime.catalog.read_only(name).is_none() {
+            return Err(mcp::DENIED.into());
+        }
+        sealed.push(name.clone());
+    }
+    if let Some(h) = &launch.hat {
+        skills = h.skills.iter().map(|(n, _)| n.clone()).collect()
+    }
+    if !launch.runtime.wanted.is_empty() || launch.runtime.row.is_some() {
+        if (launch.hat.is_some() || launch.effective_grants_bot().is_some())
+            && launch.runtime.wanted.iter().any(|n| !skills.contains(n))
+        {
+            return Err(REFUSED.into());
+        }
+        skills = launch.runtime.wanted.clone();
+    }
+    Ok(skills)
+}
+
+pub(super) fn limit_scope(
+    launch: &Launch,
+    grants: &mut crate::api::EffectiveGrants,
+) -> Result<(), String> {
+    let mut seat = launch
+        .routing
+        .as_ref()
+        .map_or_else(Authority::top, |r| r.plan.authority.clone());
+    seat.write &= !launch.read_only
+        && !crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+    let bot = launch.hat.as_ref().map(|h| &h.ceiling);
+    let native = grants.native_mcp;
+    let a = nunchiro_safety::grants::meet_servers(
+        &seat,
+        bot,
+        &launch.session_preset_mcp,
+        launch.runtime.catalog.readers(),
+    )
+    .map_err(|_| mcp::DENIED)?;
+    grants.mcp_servers.retain(|n| a.mcp.allows(n));
+    grants.skills.retain(|n| a.skills.allows(n));
+    if launch
+        .session_preset_mcp
+        .iter()
+        .any(|n| !grants.mcp_servers.contains(n))
+    {
+        return Err(mcp::DENIED.into());
+    }
+    if a.native_mcp == crate::api::NativeMcp::Off {
+        if launch.start.kind == AgentKind::Acp && native != a.native_mcp && bot.is_some() {
+            return Err(mcp::DENIED.into());
+        }
+        grants.native_mcp = a.native_mcp;
+    }
+    Ok(())
+}
+
+fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, String> {
+    let user = std::env::var_os("HOME").map(PathBuf::from);
+    let index = if launch.hat.is_some() {
+        project::index(&hat::path(&launch.home, &launch.id).join("skills"))
+    } else if let Some(bot) = launch.effective_grants_bot() {
+        project::index(&launch.home.join("team").join(bot).join("skills"))
+    } else {
+        SkillIndex::scan(&SkillRoots::for_paths(
+            &launch.home,
+            user.as_deref(),
+            Some(&launch.cwd),
+        ))
+    };
+    let mut mounts = vec![];
+    for name in names {
+        let entry = index.get(name).ok_or(REFUSED)?;
+        if entry.root_dir.file_name() != Some(std::ffi::OsStr::new(name)) {
+            return Err(REFUSED.into());
+        }
+        if let Some(old) = &launch.runtime.row
+            && old.pins.get(name) != Some(&entry.sha256)
+        {
+            return Err(REFUSED.into());
+        }
+        mounts.push(entry.clone());
+    }
+    let mut suppressed = BTreeMap::new();
+    let mut plugins = vec![];
+    if launch.start.kind == AgentKind::Claude {
+        let dir = accounts::config_home(
+            AgentKind::Claude,
+            launch.config.as_ref().map(|(_, p)| p.as_path()),
+        )
+        .ok_or(REFUSED)?;
+        suppressed = project::global_skills(&dir.join("skills"))?;
+        plugins = project::plugins(&dir)?;
+    } else if launch.start.kind == AgentKind::Codex {
+        suppressed = project::global_skills(&user.ok_or(REFUSED)?.join(".agents/skills"))?;
+    }
+    ProjectionPlan::new(mounts, suppressed, plugins)
+}
+
+pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
+    let grants = launch.effective_grants.as_ref().ok_or(REFUSED)?;
+    if launch.runtime.row.is_none()
+        && launch.hat.is_none()
+        && launch.effective_grants_bot().is_none()
+        && launch.runtime.wanted.is_empty()
+        && launch.session_preset_mcp.is_empty()
+        && !launch
+            .routing
+            .as_ref()
+            .is_some_and(|r| matches!(r.plan.authority.skills, Allow::Only(_)))
+    {
+        return Ok(());
+    }
+    if launch
+        .runtime
+        .wanted
+        .iter()
+        .any(|n| !grants.skills.contains(n))
+    {
+        return Err(REFUSED.into());
+    }
+    let plan = projection(launch, &grants.skills)?;
+    // Revalidation uses exactly the post-attenuation names, including on a first handoff.
+    launch.runtime.wanted.clone_from(&grants.skills);
+    let plugin = project::stage(&launch.home, &launch.id, &plan)?;
+    if launch.start.kind == AgentKind::Codex {
+        launch.prepare_isolated_codex_home()?;
+        project::codex(launch.effective_codex_home().ok_or(REFUSED)?, &plan)?;
+    }
+    if !launch.session_preset_mcp.is_empty() {
+        launch.runtime.mcp_file = Some(launch.runtime.catalog.materialize(
+            &launch.home,
+            &launch.id,
+            &launch.session_preset_mcp,
+        )?);
+    }
+    launch.runtime.row = Some(crate::api::SkillSeat {
+        key: launch
+            .codex_seat_key
+            .clone()
+            .unwrap_or_else(|| launch.id.clone()),
+        reason: if launch.start.kind == AgentKind::Acp
+            && (launch.start.args.first().is_none_or(|a| a != "antigravity")
+                || crate::acp::file_token_profile(&launch.home))
+        {
+            "Scoped: partly".into()
+        } else {
+            "skills".into()
+        },
+        hat: launch.hat.as_ref().map(|h| h.bot.clone()),
+        pins: plan
+            .mounts
+            .iter()
+            .map(|e| (e.name.clone(), e.sha256.clone()))
+            .collect(),
+        servers: launch.session_preset_mcp.clone(),
+    });
+    launch.runtime.plugin = Some(plugin);
+    launch.runtime.plan = Some(plan);
+    Ok(())
+}
+
+pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
+    if let Some(plan) = &launch.runtime.plan {
+        if launch
+            .start
+            .args
+            .iter()
+            .chain(&launch.approved_args)
+            .any(|arg| {
+                matches!(
+                    arg.split('=').next(),
+                    Some("--setting-sources" | "--settings" | "--plugin-dir" | "--mcp-config")
+                ) || arg.contains("skills.config")
+            })
+        {
+            return Err(REFUSED.into());
+        }
+        if let Some(h) = &launch.hat {
+            let live = hat::load(&launch.home, &launch.project, &h.bot)?;
+            if live.soul != h.soul || live.skills != h.skills || live.ceiling != h.ceiling {
+                return Err("soul_changed".into());
+            }
+        }
+        let grants = launch.effective_grants.as_ref().ok_or(REFUSED)?;
+        if !plan.mounts.iter().map(|e| &e.name).eq(grants.skills.iter())
+            || launch
+                .session_preset_mcp
+                .iter()
+                .any(|n| !grants.mcp_servers.contains(n))
+        {
+            return Err(REFUSED.into());
+        }
+        let dir = launch.runtime.plugin.as_ref().ok_or(REFUSED)?;
+        for entry in &plan.mounts {
+            project::verify(entry.root_dir.parent().ok_or(REFUSED)?, entry)?
+        }
+        if !launch.session_preset_mcp.is_empty() {
+            let current = mcp::Catalog::load(&launch.home)?;
+            if current != launch.runtime.catalog {
+                return Err(mcp::DENIED.into());
+            }
+        }
+        project::verify_mounts(&dir.join("skills"), plan)?;
+        if let Some(home) = launch.effective_codex_home() {
+            project::verify_mounts(&home.join("skills"), plan)?
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn cleanup(home: &Path, id: &str) {
+    if crate::store::valid_id(id) {
+        mcp::cleanup(home, id);
+        hat::remove(home, id);
+        if !home.join("seat-skills").is_symlink() {
+            let _ = std::fs::remove_dir_all(project::seat(home, id));
+        }
+    }
+}
+
+pub(super) fn refresh_source(
+    launch: &Launch,
+    grants: &crate::api::EffectiveGrants,
+) -> Result<(), String> {
+    if launch.start.kind == AgentKind::Codex
+        && (launch.home_lock
+            || launch.no_mcp
+            || launch.routing.is_some()
+            || launch.hat.is_some()
+            || launch.runtime.row.is_some()
+            || launch.effective_grants_bot().is_some()
+            || !launch.runtime.wanted.is_empty()
+            || grants.native_mcp == crate::api::NativeMcp::Off)
+    {
+        let source = launch.codex_source_home(launch.config.as_ref().map(|(_, d)| d.as_path()));
+        crate::codex_reset::refresh_before_copy(source.as_deref())?;
+    }
+    Ok(())
 }

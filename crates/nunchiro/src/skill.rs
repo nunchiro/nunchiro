@@ -176,19 +176,23 @@ fn format_entry_line(entry: &SkillEntry) -> String {
     }
 }
 
-fn seat_bot_id(home: &Path) -> Option<String> {
-    if !home.join("core.sock").exists() {
-        return None;
-    }
-    match super::call_local(
-        home,
-        Request::Session(nunchiro_core::api::SessionReq::AgentGet { id: "self".into() }),
-    )
-    .ok()?
+fn seat(home: &Path) -> Result<Option<nunchiro_core::api::Session>, String> {
+    if home.join("core.sock").exists()
+        && let Ok(Reply::Agent { session }) = super::call_local(
+            home,
+            Request::Session(nunchiro_core::api::SessionReq::AgentGet { id: "self".into() }),
+        )
     {
-        Reply::Agent { session } => session.teammate,
-        _ => None,
+        return Ok(Some(session));
     }
+    if env::var_os("NUNCHIRO_SESSION").is_some() || env::var_os("NUNCHIRO_TOKEN").is_some() {
+        return Err("skill_scope_invalid".into());
+    }
+    Ok(None)
+}
+
+fn seat_bot_id(home: &Path) -> Option<String> {
+    seat(home).ok()??.teammate
 }
 
 fn list(home: &Path, args: &[String]) -> Result<(), String> {
@@ -395,7 +399,25 @@ fn get(home: &Path, args: &[String]) -> Result<String, String> {
     if let Some(files) = builtin_files(name) {
         return get_builtin(home, name, files, &flags);
     }
-    if let Some(bot_id) = seat_bot_id(home)
+    let session = seat(home)?;
+    if let Some(s) = &session
+        && let Some(scope) = &s.skill_seat
+    {
+        use nunchiro_core::library::project;
+        let hash = scope.pins.get(name).ok_or("skill_scope_invalid")?;
+        let index = project::index(&project::seat(home, &s.id).join("skills"));
+        let entry = index
+            .get(name)
+            .filter(|e| &e.sha256 == hash)
+            .ok_or("skill_scope_invalid")?;
+        if flags.file.as_ref().is_some_and(|file| {
+            file != "SKILL.md" && !entry.extra_files.iter().any(|f| &f.rel_path == file)
+        }) {
+            return Err("skill_scope_invalid".into());
+        }
+        return get_indexed(&index, name, &flags);
+    }
+    if let Some(bot_id) = session.and_then(|s| s.teammate)
         && let Some((_, text)) =
             nunchiro_core::team::bot_skills::load_bot_skills(&home.join("team"), &bot_id)
                 .into_iter()
@@ -420,7 +442,10 @@ fn get_builtin(
 ) -> Result<String, String> {
     // Only `orchestration` and `classic` hold guides/templates the user edits. A seat follows the others as its brief,
     // so a file another session could plant never replaces them.
-    let dir = matches!(name, "orchestration" | "classic").then(|| home.join("skills").join(name));
+    let dir = (env::var_os("NUNCHIRO_SESSION").is_none()
+        && env::var_os("NUNCHIRO_TOKEN").is_none()
+        && matches!(name, "orchestration" | "classic"))
+    .then(|| home.join("skills").join(name));
     let dir = dir.as_deref();
     let (selected_file, content) = if flags.full {
         let mut out = String::new();
@@ -488,6 +513,9 @@ fn get_library(home: &Path, name: &str, flags: &GetFlags) -> Result<String, Stri
         return Err(format!("skill {name} does not support --full"));
     }
     let index = scan_library(home, flags.project.as_deref());
+    get_indexed(&index, name, flags)
+}
+fn get_indexed(index: &SkillIndex, name: &str, flags: &GetFlags) -> Result<String, String> {
     let Some(entry) = index.get(name) else {
         return Err(format!("unknown skill: {name}"));
     };

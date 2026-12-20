@@ -162,9 +162,7 @@ impl Sessions {
             sweep_rowless(home, |id| entries.contains_key(id)); // V2-6d
             crate::sandbox::daily::sweep_daily_profiles(home, &kept);
             crate::sandbox::daily::sweep_seat_codex_homes(home, |key| {
-                entries
-                    .values()
-                    .any(|e| e.meta.id == key || e.meta.artifacts.as_deref() == Some(key))
+                entries.values().any(|e| keeps_home(&e.meta, key))
             });
         }
         // v1b-38 (V1A-40 review): most recently active rows first, under one total.
@@ -670,7 +668,12 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
             );
             spec.read_only = read_only;
             if meta.kind == AgentKind::Codex {
-                let key = meta.artifacts.as_deref().unwrap_or(&meta.id);
+                let key = meta
+                    .skill_seat
+                    .as_ref()
+                    .map(|r| r.key.as_str())
+                    .or(meta.artifacts.as_deref())
+                    .unwrap_or(&meta.id);
                 spec.codex_home = crate::sandbox::daily::seat_codex_home(home, key);
             }
             spec
@@ -680,13 +683,19 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
         .and_then(|spec| spec.codex_home.clone())
         .or_else(|| {
             (meta.kind == AgentKind::Codex
-                && (meta.no_mcp
+                && (meta.skill_seat.is_some()
+                    || meta.no_mcp
                     || meta
                         .effective_grants
                         .as_ref()
                         .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off)))
             .then(|| {
-                let key = meta.artifacts.as_deref().unwrap_or(&meta.id);
+                let key = meta
+                    .skill_seat
+                    .as_ref()
+                    .map(|r| r.key.as_str())
+                    .or(meta.artifacts.as_deref())
+                    .unwrap_or(&meta.id);
                 crate::sandbox::daily::seat_codex_home(home, key)
             })
             .flatten()
@@ -957,4 +966,10 @@ fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
             eprintln!("files of closed session {id}: {e}");
         }
     }
+}
+
+fn keeps_home(meta: &Session, key: &str) -> bool {
+    meta.id == key
+        || meta.artifacts.as_deref() == Some(key)
+        || meta.skill_seat.as_ref().is_some_and(|r| r.key == key)
 }

@@ -1600,6 +1600,7 @@ impl Sessions {
             daily_run.as_ref().map(|(s, p)| (s, p.as_path())),
             &launch.permission,
             resolved_mcp.wire,
+            launch.runtime.plan.as_ref(),
         )?;
         if let Some(ceiling) = launch.strict_acp_mode_ceiling {
             acp.enforce_strict_mode_ceiling(ceiling);
@@ -1744,6 +1745,7 @@ impl Sessions {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
             codex_home: None,
+            skill_seat: None,
             send_waits: Default::default(),
             side_parent: side_parent(start),
             side_split: side_split(start),
@@ -1860,6 +1862,7 @@ fn failed_session_meta(
         side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
         stopped_sends: Vec::new(),
         codex_home: None,
+        skill_seat: None,
         send_waits: Default::default(),
         side_parent: side_parent(start),
         side_split: side_split(start),

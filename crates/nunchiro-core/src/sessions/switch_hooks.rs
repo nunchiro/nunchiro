@@ -84,6 +84,7 @@ fn prepare_switch_codex_home(
             .unwrap_or_default()
             .to_string();
         let source = super::launch::codex_source_home_for(snap.config.as_deref());
+        crate::codex_reset::refresh_before_copy(source.as_deref())?;
         // Locked Home Codex seat ALWAYS strips owner `[mcp_servers]`.
         let made = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
             &snap.home,
@@ -123,7 +124,7 @@ fn prepare_switch_codex_home(
         snap.effective_bot.as_deref(),
         snap.parent_grants.as_ref(),
     )?;
-    if !isolated {
+    if !isolated && snap.codex_home.is_none() {
         return Ok(SwitchCodexHome {
             isolated: None,
             trash: None,
@@ -137,11 +138,12 @@ fn prepare_switch_codex_home(
         .map(String::from)
         .unwrap_or_else(|| snap.artifacts.clone().unwrap_or_else(|| snap.id.clone()));
     let source = super::launch::codex_source_home_for(snap.config.as_deref());
+    crate::codex_reset::refresh_before_copy(source.as_deref())?;
     let made_home = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
         &snap.home,
         &key,
         source.as_deref(),
-        true,
+        isolated,
     )?;
     crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
     Ok(SwitchCodexHome {

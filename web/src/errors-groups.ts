@@ -19,6 +19,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.later': [
     'read-only sessions cannot claim board items', 'only the owner can claim this board item',
     'board item is not ready', 'board item already claimed; retry after the lease expires',
+    'Codex could not refresh the source account. Sign in again before starting workers.',
     'journal not open', '{} is busy: not closed', // events.rs; sessions.rs: Close idle on a session that is working or waiting
     'machine is already being forgotten', 'machine channel is still closing; retry removal', 'machine start in progress; retry removal', 'machine is being forgotten',
     'a new conversation is already being opened', // team.rs: a second New conversation (or its Undo) while the first one opens
@@ -88,8 +89,10 @@ export const GROUPS: Record<string, string[]> = {
     "skill folder unreadable: {}", "skill file unreadable: {}", "existing skill file is unsafe or oversized", "existing skill file unreadable: {}", // team/bot_skills.rs: bot-scoped skill I/O
     "local skill is not a readable directory", "local skill is not a readable directory: {}", "local skill entry is neither a directory nor a symlink", "skill file not found: {}", "disabled global backup metadata mismatch", "backup metadata missing symlink target", // team/bot_skills.rs: local skill and backup validation
     "unsupported bot reach version: {}", "bot reach folder is a symlink or file: {}", "bot reach folder unreadable: {}", "bot reach folder unsafe: {}", "bot reach sidecar is a symlink or non-regular file", "bot reach sidecar unreadable: {}", "bot reach sidecar exceeds size limit", "bot reach sidecar invalid: {}", "bot reach sidecar not removed: {}", // team/reach.rs: bot reach sidecar I/O
-    "skill {}: unreadable SKILL.md: {}", "skill {}: SKILL.md escapes bundle root", "skill {}: SKILL.md is not valid UTF-8", "skill {}: file {} unreadable: {}", "skill {}: file {} escapes bundle root", "skill {}: file {} is not valid UTF-8", "skill {}: unreadable root_dir: {}", "{}: exceeds max size ({} bytes > {} bytes)", "{}: exceeds max size ({} bytes)", // library/{index,project,scan}.rs: skill library bundle validation and scanning
+    "skill {}: unreadable SKILL.md: {}", "skill {}: SKILL.md escapes bundle root", "skill {}: SKILL.md is not valid UTF-8", "skill {}: file {} unreadable: {}", "skill {}: file {} escapes bundle root", "skill {}: file {} is not valid UTF-8", "{}: exceeds max size ({} bytes > {} bytes)", "{}: exceeds max size ({} bytes)", // library/{index,project,scan}.rs: skill library bundle validation and scanning
     "OpenRouter provider folder must not be a symlink", "known.toml: {}", "known.toml service \"{}\" must not define a command or args", "known.toml service \"{}\" must not set acp = true", "known.toml agent \"{}\" requires command", "known.toml agent \"{}\" requires acp",
+    'mcp_catalog_invalid', 'mcp_grant_denied',
+    'delegation_binding', 'soul_changed', 'delegation_disabled', 'home_bot', 'private_bot', 'skill_scope_invalid',
   ],
   'err.h.limit': [
     'start_breaker_open: staffing paused for this place; resume task {} as owner',
@@ -212,7 +215,6 @@ export const GROUPS: Record<string, string[]> = {
     'account folder: {}', 'could not make {}: {}', 'logout status: {}', 'account trash: {}', 'account remove: {}', 'agents.toml: {}', '{} could not be saved: {}', '{} is unreadable: {}', 'could not save the library: {}', 'worktree start failed: {}', 'worktree metadata failed: {}; inspect {}',
     'the home\'s path cannot be named to the keychain', 'secrets not encoded', 'could not run curl: {}',
     'could not resolve local skill directory: {}', 'could not inspect local skill directory: {}', 'could not read local skill directory', 'could not read local skill symlink: {}', 'could not disable global symlink: {}', 'could not move global skill to backup: {}', 'could not remove skill file: {}', 'could not recreate global skills folder: {}', 'could not restore global skill symlink: {}', 'could not restore global skill directory: {}', // team/bot_skills.rs: local skill filesystem I/O
-    'codex auth.json symlink failed: {}', // library/project.rs: projected Codex home auth symlink
     'could not bind loopback OpenRouter sign-in listener', 'could not read OpenRouter sign-in listener port',
     'could not create OpenRouter provider folder', 'could not inspect OpenRouter provider folder',
     'could not remove stray auth.json from OpenRouter Codex folder',

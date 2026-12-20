@@ -59,7 +59,8 @@ pub fn check_name(name: &str) -> Result<(), String> {
         ));
     }
     let bytes = name.as_bytes();
-    let ok = bytes[0].is_ascii_alphanumeric()
+    let ok = !crate::library::plan::reserved(name)
+        && bytes[0].is_ascii_alphanumeric()
         && bytes
             .iter()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'));

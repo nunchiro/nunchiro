@@ -43,7 +43,9 @@ fn op_lock() -> Result<MutexGuard<'static, ()>, String> {
 }
 
 pub fn valid_name(name: &str) -> bool {
-    !RESERVED_NAMES.contains(&name) && crate::approval::valid_name(name)
+    !crate::library::plan::reserved(name)
+        && !RESERVED_NAMES.contains(&name)
+        && crate::approval::valid_name(name)
 }
 
 fn open_dir_nofollow(parent: Option<&OwnedFd>, name: &Path) -> io::Result<OwnedFd> {

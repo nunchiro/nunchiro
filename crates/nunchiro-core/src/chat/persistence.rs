@@ -565,7 +565,11 @@ fn effective_cursors(
 /// Enforces the 200-record and `PAGE_BYTES` serialized `Page` wire-size ceilings after cursor
 /// shifting (decimal rollover `9 -> 10`, etc.), banner insertion, and page metadata framing.
 /// Stops at 1 event so a single oversized record cannot loop indefinitely.
-fn enforce_page_bounds(page: &mut Page, newest: bool, is_after: bool) -> Result<(), String> {
+pub(super) fn enforce_page_bounds(
+    page: &mut Page,
+    newest: bool,
+    is_after: bool,
+) -> Result<(), String> {
     let trim_one = |events: &mut Vec<Event>| {
         if newest {
             events.remove(0);

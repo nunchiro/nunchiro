@@ -308,7 +308,6 @@ pub struct MachineFacts {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FleetSnapshot {
     pub now_ms: u64,
-    pub expected_protocol: u32,
     pub allow_full_access: bool,
     pub routes: BTreeMap<String, MachineRef>,
     pub machines: Vec<MachineFacts>,

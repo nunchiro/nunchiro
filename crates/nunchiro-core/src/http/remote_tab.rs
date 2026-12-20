@@ -33,6 +33,13 @@ pub(super) const BUSY: &str = "too many requests wait for this machine";
 
 pub(super) type Registry = Arc<Mutex<Sessions>>;
 
+struct ChatMsg {
+    frame: u64,
+    id: String,
+    alias: String,
+    before: Option<u64>,
+    generation: Option<u64>,
+}
 enum Msg {
     Watch {
         id: String,
@@ -41,12 +48,7 @@ enum Msg {
     },
     Unwatch(String),
     UnwatchChat(String),
-    Chat {
-        frame: u64,
-        id: String,
-        alias: String,
-        before: Option<u64>,
-    },
+    Chat(ChatMsg),
     Call {
         frame: u64,
         alias: String,
@@ -79,7 +81,8 @@ fn weight(msg: &Msg) -> usize {
         Msg::Call { alias, request, .. } => {
             256 + alias.len() + crate::machines::chat_relay::request_weight(request)
         }
-        Msg::Watch { id, alias, .. } | Msg::Chat { id, alias, .. } => 256 + id.len() + alias.len(),
+        Msg::Watch { id, alias, .. } => 256 + id.len() + alias.len(),
+        Msg::Chat(c) => 256 + c.id.len() + c.alias.len(),
         Msg::Unwatch(id) | Msg::UnwatchChat(id) => 256 + id.len(),
     }
 }
@@ -143,13 +146,15 @@ impl RemoteTab {
         id: String,
         alias: String,
         before: Option<u64>,
+        generation: Option<u64>,
     ) -> Result<(), String> {
-        self.put(Msg::Chat {
+        self.put(Msg::Chat(ChatMsg {
             frame,
             id,
             alias,
             before,
-        })
+            generation,
+        }))
     }
     pub(super) fn call(&self, frame: u64, alias: String, request: Request) -> Result<(), String> {
         self.put(Msg::Call {
@@ -207,10 +212,7 @@ pub(super) fn try_chat_text_frame(
 ) -> Option<Option<serde_json::Value>> {
     if let Ok(frame) = serde_json::from_str::<super::ChatFrame>(text) {
         return Some(handle_chat_frame(
-            frame.id,
-            frame.chat,
-            frame.before,
-            frame.generation,
+            frame,
             env,
             remote,
             chat_watches,
@@ -240,17 +242,19 @@ pub(super) fn try_chat_text_frame(
     None
 }
 /// Handles a `ChatFrame` on the window loop (remote sessions relay via `RemoteTab` for owner windows only).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_chat_frame(
-    frame_id: u64,
-    chat: String,
-    before: Option<u64>,
-    generation: Option<u64>,
+    frame: super::ChatFrame,
     env: &TabEnv<'_>,
     remote: &mut Option<RemoteTab>,
     chat_watches: &mut BTreeMap<String, (u64, u64, u64)>,
     remote_chat_watches: &mut BTreeSet<String>,
 ) -> Option<serde_json::Value> {
+    let super::ChatFrame {
+        id: frame_id,
+        chat,
+        before,
+        generation,
+    } = frame;
     if env.owner
         && let Some(alias) = holder(env.registry, &chat)
     {
@@ -264,7 +268,7 @@ pub(super) fn handle_chat_frame(
         let tab = remote.get_or_insert_with(|| {
             RemoteTab::start(env.registry, env.home, env.stopping, env.lease.clone())
         });
-        return match tab.chat(frame_id, chat.clone(), alias, before) {
+        return match tab.chat(frame_id, chat.clone(), alias, before, generation) {
             Ok(()) => {
                 if before.is_none() {
                     remote_chat_watches.insert(chat);
@@ -404,23 +408,8 @@ fn run(
             Ok(Msg::UnwatchChat(id)) => {
                 chat_watches.remove(&id);
             }
-            Ok(Msg::Chat {
-                frame,
-                id,
-                alias,
-                before,
-            }) => {
-                if !handle_chat(
-                    registry,
-                    home,
-                    stopping,
-                    outbox,
-                    &mut chat_watches,
-                    frame,
-                    id,
-                    alias,
-                    before,
-                ) {
+            Ok(Msg::Chat(chat)) => {
+                if !handle_chat(registry, home, stopping, outbox, &mut chat_watches, chat) {
                     return;
                 }
                 next_chat_poll = Instant::now() + CHAT_POLL;
@@ -512,18 +501,21 @@ fn poll_due(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
 fn handle_chat(
     registry: &Registry,
     home: &Path,
     stopping: &Arc<AtomicBool>,
     outbox: &SyncSender<Out>,
     chat_watches: &mut BTreeMap<String, ChatWatch>,
-    frame: u64,
-    id: String,
-    alias: String,
-    before: Option<u64>,
+    chat: ChatMsg,
 ) -> bool {
+    let ChatMsg {
+        frame,
+        id,
+        alias,
+        before,
+        generation,
+    } = chat;
     let raw = crate::server::remote_from_owner(
         registry,
         home,
@@ -534,6 +526,7 @@ fn handle_chat(
             id: id.clone(),
             before,
             after: None,
+            generation,
         }),
         stopping,
     );

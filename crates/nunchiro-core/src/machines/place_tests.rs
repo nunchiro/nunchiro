@@ -130,7 +130,6 @@ fn ready_folder(path: &str) -> ProjectFolder {
 fn base_fleet(machines: Vec<MachineFacts>) -> FleetSnapshot {
     FleetSnapshot {
         now_ms: NOW_MS,
-        expected_protocol: PROTOCOL,
         allow_full_access: true,
         routes: BTreeMap::new(),
         machines,
@@ -2883,9 +2882,11 @@ fn protocol_two_peer_accepted_for_ordinary_placed_start_and_refused_for_typed_pe
     );
     let err = crate::machines::check_remote_start_permission_mode(&s, "studio")
         .expect_err("protocol-2 peer must still be refused for typed permission_mode");
-    assert!(
-        err.contains("permission_mode") || err.contains("protocol"),
-        "unexpected refusal for protocol-2 typed permission_mode: {err}"
+    assert_eq!(
+        err,
+        crate::api::RefusalCode::UnsupportedVersion.format(&format!(
+            "studio runs an older Nunchiro (protocol {prev_proto}) without typed start permission_mode support"
+        )),
     );
     let _ = std::fs::remove_dir_all(&home);
 }

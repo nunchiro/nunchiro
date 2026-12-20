@@ -63,7 +63,7 @@ fn remote_chat_requests_respect_inbox_count_and_byte_bounds() {
     for i in 0..INBOX_TEST {
         assert!(
             h.tab
-                .chat(i as u64, format!("s{i}"), "macbook".into(), None)
+                .chat(i as u64, format!("s{i}"), "macbook".into(), None, None)
                 .is_ok(),
             "chat {i} should fit within INBOX={INBOX_TEST}"
         );
@@ -71,7 +71,7 @@ fn remote_chat_requests_respect_inbox_count_and_byte_bounds() {
     let counted = h.queued.load(Ordering::SeqCst);
     assert_eq!(
         h.tab
-            .chat(999, "overflow".into(), "macbook".into(), None)
+            .chat(999, "overflow".into(), "macbook".into(), None, None)
             .unwrap_err(),
         BUSY
     );
@@ -95,7 +95,7 @@ fn remote_chat_requests_respect_inbox_count_and_byte_bounds() {
         assert!(h.tab.call(frame, "m".into(), big()).is_ok());
     }
     assert!(
-        h.tab.chat(10, "s1".into(), "m".into(), None).is_ok(),
+        h.tab.chat(10, "s1".into(), "m".into(), None, None).is_ok(),
         "small chat request fits under 4 MiB byte bound"
     );
 }
@@ -321,6 +321,47 @@ fn chat_frame_forwards_generation_so_stale_before_cursor_resets_cleanly() {
         ok_frame["response"]["Ok"]["page"]["generation"].as_u64(),
         Some(current_gen)
     );
+
+    // Remote owner-chat-read path (`ChatReq::ChatPage` -> `classify_owner_chat_read` -> `run_owner_chat_read`)
+    // also forwards `generation` so stale `before` on remote tabs resets cleanly, while `generation: None`
+    // is omitted on the wire for backward compatibility with protocol-2 peers.
+    let no_gen_req = Request::Chat(crate::api::ChatReq::ChatPage {
+        id: "s-gen".into(),
+        before: Some(9999),
+        after: None,
+        generation: None,
+    });
+    assert!(
+        !serde_json::to_string(&no_gen_req)
+            .unwrap()
+            .contains("generation"),
+        "generation: None must be omitted on the wire for protocol-2 compatibility"
+    );
+    let read_no_gen = crate::machines::chat_relay::classify_owner_chat_read(&no_gen_req)
+        .expect("classify ChatPage");
+    let err_remote =
+        crate::server::run_owner_chat_read(registry.lock().unwrap(), &home, &registry, read_no_gen);
+    assert_eq!(err_remote.unwrap_err(), "invalid chat cursor");
+
+    let with_gen_req = Request::Chat(crate::api::ChatReq::ChatPage {
+        id: "s-gen".into(),
+        before: Some(9999),
+        after: None,
+        generation: Some(stale_gen),
+    });
+    let read_with_gen = crate::machines::chat_relay::classify_owner_chat_read(&with_gen_req)
+        .expect("classify ChatPage with generation");
+    let ok_remote = crate::server::run_owner_chat_read(
+        registry.lock().unwrap(),
+        &home,
+        &registry,
+        read_with_gen,
+    )
+    .expect("remote read_chat with mismatched generation must reset stale before");
+    match ok_remote {
+        crate::api::Reply::ChatPage { page, .. } => assert_eq!(page.generation, current_gen),
+        other => panic!("expected Reply::ChatPage, got {other:?}"),
+    }
 
     let _ = std::fs::remove_dir_all(&home);
 }

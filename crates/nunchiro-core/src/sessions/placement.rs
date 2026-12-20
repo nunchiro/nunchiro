@@ -650,7 +650,6 @@ fn assemble_fleet<'a>(
     }
     let fleet = FleetSnapshot {
         now_ms: now,
-        expected_protocol: PROTOCOL,
         allow_full_access: policy::allow_full_access_unlocked(home),
         routes: extracted.routes,
         machines,

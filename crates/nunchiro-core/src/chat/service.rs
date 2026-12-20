@@ -175,7 +175,12 @@ impl ReadPlan {
             self.after,
             generation,
         )?;
-        page.no_transcript = missing.map(Into::into);
+        if let Some(reason) = missing {
+            page.no_transcript = Some(reason.into());
+            let stale = generation.is_some_and(|g| g != page.generation);
+            let is_after = self.after.is_some() && !stale;
+            super::persistence::enforce_page_bounds(&mut page, !is_after, is_after)?;
+        }
         Ok(page)
     }
 }

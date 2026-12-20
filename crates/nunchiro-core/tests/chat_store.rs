@@ -967,10 +967,11 @@ fn chat_untested_messages_page_enforces_exact_page_bytes_after_cursor_rollover()
     };
 
     // Build 10 messages (stored cursors 1..=10, each well under transcript line limits) so:
-    // - stored cursors 2..=10 (9 events) sum to EXACTLY PAGE_BYTES (fit in Log::range before +1).
+    // - stored cursors 2..=10 (9 events) sum to PAGE_BYTES - 1 (fit in Log::range before +1).
     // - stored cursor 1 pushes total over PAGE_BYTES so Log::range drops it (reached_start == false -> NO banner).
     // - after messages_page increments cursors (2..=10 -> 3..=11), cursor 9 -> 10 adds +1 byte,
-    //   making shifted total = PAGE_BYTES + 1 with NO banner prepended!
+    //   making shifted per-event sum == PAGE_BYTES (old per-event estimator keeps all 9 events and
+    //   exceeds PAGE_BYTES on the wire due to Page JSON framing, whereas wire-size enforcement trims).
     let mut lengths = [0usize; 11]; // 1-indexed
     let mut used = 0usize;
     for c in 2..=9u64 {
@@ -980,7 +981,7 @@ fn chat_untested_messages_page_enforces_exact_page_bytes_after_cursor_rollover()
         used += record_bytes(c, lengths[c as usize]);
     }
     let overhead_10 = record_bytes(10, 0);
-    lengths[10] = (PAGE_BYTES - used) - overhead_10;
+    lengths[10] = (PAGE_BYTES - used) - overhead_10 - 1;
     let stored_sum: usize = (2..=10u64)
         .map(|c| record_bytes(c, lengths[c as usize]))
         .sum();
@@ -988,13 +989,13 @@ fn chat_untested_messages_page_enforces_exact_page_bytes_after_cursor_rollover()
         .map(|c| record_bytes(c + 1, lengths[c as usize]))
         .sum();
     assert_eq!(
-        stored_sum, PAGE_BYTES,
-        "stored cursors 2..=10 must equal exact PAGE_BYTES"
+        stored_sum,
+        PAGE_BYTES - 1,
+        "stored cursors 2..=10 must equal PAGE_BYTES - 1"
     );
     assert_eq!(
-        shifted_sum,
-        PAGE_BYTES + 1,
-        "cursor 9 -> 10 rollover must push shifted page 1 byte over PAGE_BYTES"
+        shifted_sum, PAGE_BYTES,
+        "cursor 9 -> 10 rollover must bring shifted per-event sum to exact PAGE_BYTES"
     );
 
     let mut lines = vec![
@@ -1069,5 +1070,98 @@ fn chat_open_rejects_generation_at_or_above_untested_namespace_bit() {
         "stored generation >= (1 << 48) must be rejected on open"
     );
     assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn chat_read_live_enforces_page_bytes_with_no_transcript_notice() {
+    const PAGE_BYTES: usize = 2 * 1024 * 1024;
+    let home = home("no-transcript-page-bytes");
+    let rollout = home.join("rollout.jsonl");
+
+    // Populate a store with 9 events whose serialized Page WITHOUT `no_transcript` fits just under
+    // PAGE_BYTES (leaving < 20 bytes headroom), so adding `no_transcript` pushes it over PAGE_BYTES.
+    let mut lines = vec![
+        json!({"type":"session_meta","payload":{"id":"conv-notx","cwd":"/project","cli_version":"0.178.0","source":"cli"}})
+            .to_string(),
+    ];
+    let slice = (PAGE_BYTES - 1024) / 9;
+    for _ in 0..9 {
+        lines.push(
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"a".repeat(slice)}]}})
+                .to_string(),
+        );
+    }
+    fs::write(&rollout, lines.join("\n") + "\n").unwrap();
+
+    let mut store = Store::open(&home, "codex-s-notx").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let base_page = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.178.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    let base_len = serde_json::to_vec(&base_page).unwrap().len();
+    assert!(base_len <= PAGE_BYTES, "base page must fit: {base_len}");
+    let extra = PAGE_BYTES - base_len - 10;
+    drop(store);
+
+    // Rebuild with the last message extended so base_len == PAGE_BYTES - 10.
+    fs::remove_dir_all(home.join("chat")).unwrap();
+    let last_text = "a".repeat(slice + extra);
+    *lines.last_mut().unwrap() = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":last_text}]}})
+        .to_string();
+    fs::write(&rollout, lines.join("\n") + "\n").unwrap();
+
+    let mut store = Store::open(&home, "codex-s-notx").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let exact_page = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.178.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    let exact_len = serde_json::to_vec(&exact_page).unwrap().len();
+    assert!(
+        exact_len <= PAGE_BYTES && PAGE_BYTES - exact_len < 32,
+        "expected tight headroom before no_transcript, got {exact_len} / {PAGE_BYTES}"
+    );
+    drop(store);
+
+    // Remove transcript file so ReadPlan::read_live attaches `no_transcript`.
+    fs::remove_file(&rollout).unwrap();
+    let meta: nunchiro_core::api::Session = serde_json::from_value(json!({
+        "id": "s-notx",
+        "kind": "codex",
+        "project": "/project",
+        "cwd": "/project",
+        "label": "s-notx",
+        "state": "closed",
+        "agent_session_id": null,
+        "agent_version": "codex-cli 0.178.0",
+        "untested": false,
+        "pid": null,
+    }))
+    .unwrap();
+    let mut cache = nunchiro_core::chat::Cache::new(&home);
+    let page = cache
+        .plan_source(&meta, Some(rollout), None, None)
+        .unwrap()
+        .read_live(None)
+        .unwrap();
+    assert!(page.no_transcript.is_some());
+    let serialized = serde_json::to_vec(&page).unwrap().len();
+    assert!(
+        serialized <= PAGE_BYTES,
+        "read_live serialized Page with no_transcript exceeded PAGE_BYTES: {serialized} > {PAGE_BYTES}"
+    );
+    assert_eq!(page.events.len(), 8);
+    assert_eq!(page.before, Some(2));
+
     fs::remove_dir_all(home).unwrap();
 }

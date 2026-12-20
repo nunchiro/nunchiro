@@ -73,6 +73,7 @@ pub(crate) enum OwnerChatRead<'a> {
         id: &'a str,
         before: Option<u64>,
         after: Option<u64>,
+        generation: Option<u64>,
     },
     SessionContext {
         id: &'a str,
@@ -84,13 +85,17 @@ pub(crate) enum OwnerChatRead<'a> {
 
 pub(crate) fn classify_owner_chat_read(request: &Request) -> Option<OwnerChatRead<'_>> {
     match request {
-        Request::Chat(crate::api::ChatReq::ChatPage { id, before, after }) => {
-            Some(OwnerChatRead::ChatPage {
-                id,
-                before: *before,
-                after: *after,
-            })
-        }
+        Request::Chat(crate::api::ChatReq::ChatPage {
+            id,
+            before,
+            after,
+            generation,
+        }) => Some(OwnerChatRead::ChatPage {
+            id,
+            before: *before,
+            after: *after,
+            generation: *generation,
+        }),
         Request::Chat(crate::api::ChatReq::SessionContext { id, refresh: false }) => {
             Some(OwnerChatRead::SessionContext { id })
         }
@@ -218,6 +223,7 @@ pub(crate) fn read_chat_live_slot(
         id: id.into(),
         before: None,
         after,
+        generation: None,
     });
     match send_start(home, alias, request, Some(&master))? {
         Reply::ChatPage { page, .. } => {

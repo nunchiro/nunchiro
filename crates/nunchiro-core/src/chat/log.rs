@@ -9,7 +9,10 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
-const MAX_RECORD: usize = 2 * 1024 * 1024;
+/// Reserve headroom below `PAGE_BYTES` so any single stored event fits inside a serialized `Page`
+/// envelope (metadata, banner, optional `no_transcript` notice, and cursor digits) <= `PAGE_BYTES`.
+const PAGE_ENVELOPE_RESERVE: usize = 4 * 1024;
+const MAX_RECORD: usize = PAGE_BYTES - PAGE_ENVELOPE_RESERVE;
 const RECENT_BYTES: usize = 256 * 1024;
 pub(super) const PAGE_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Default, Serialize, Deserialize)]

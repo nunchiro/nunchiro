@@ -522,6 +522,7 @@ fn all_93_migrated_requests() -> Vec<(&'static str, Request)> {
                 id: "s1".into(),
                 before: None,
                 after: Some(1),
+                generation: None,
             }
             .into(),
         ),

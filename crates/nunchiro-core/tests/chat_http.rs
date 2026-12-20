@@ -463,6 +463,7 @@ fn chat_slow_stop_append_preserves_queue_order_without_blocking_requests() {
             id: session.id,
             before: None,
             after: None,
+            generation: None,
         }),
     )
     .unwrap() else {
@@ -653,6 +654,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             id: "recovery-session".into(),
             before: None,
             after: None,
+            generation: None,
         }),
     )
     .unwrap() else {

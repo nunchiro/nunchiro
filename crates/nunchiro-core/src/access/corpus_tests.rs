@@ -559,6 +559,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 id: "s1".into(),
                 before: None,
                 after: None,
+                generation: None,
             }),
         ),
         (

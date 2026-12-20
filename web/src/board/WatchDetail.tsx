@@ -11,6 +11,7 @@ import { sessionName } from '../Sidebar';
 import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
+import { Logo } from './CardView';
 import { startCard } from './CardEditor';
 import { History, prLinkUrl } from './CardParts';
 import { DoneFacts, ReceiptFacts } from './DoneFacts';
@@ -265,10 +266,11 @@ function DetailBody({
       {detailRow(
         t('board.watch.row.agent'),
         agent ? (
-          <>
+          <span className="wd-agent">
+            <Logo s={agent} />
             {sessionName(agent)} · {agent.kind}
             {role ? ` · ${role}` : ''}
-          </>
+          </span>
         ) : (
           <span className="dim">{t('board.watch.noAgent')}</span>
         ),

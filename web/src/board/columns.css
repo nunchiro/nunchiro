@@ -42,6 +42,11 @@
   display: block;
   color: var(--muted);
 }
+.bcol-ic svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
 .bcol-ic[data-col-icon='working'] { color: var(--light-run, var(--run)); }
 .bcol-ic[data-col-icon='needs_decision'] { color: var(--light-you, var(--you)); }
 .bcol-ic[data-col-icon='review'] { color: var(--ok); }

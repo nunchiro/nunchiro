@@ -433,6 +433,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     columns: shown?.columns ?? [],
     cards: live?.cards ?? [],
     now,
+    sessions: new Map(sessions.map((s) => [s.id, s])),
     openSession: onOpen,
     setPr,
     coordinator: coord?.session.id ?? null,

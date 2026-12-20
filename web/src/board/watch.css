@@ -156,6 +156,18 @@
   white-space: nowrap;
 }
 /* Ticket 407: the project tag's border keeps a gap from the age before it. */
+.wmeta .blogo {
+  margin-right: var(--sp-4);
+}
+.wd-agent .blogo {
+  margin-right: var(--sp-4);
+}
+.wkid .bdot,
+.wkid .blogo {
+  flex: none;
+  align-self: center;
+  margin: 0;
+}
 .wmeta .btag {
   margin-left: var(--sp-4);
 }

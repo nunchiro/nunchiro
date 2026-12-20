@@ -2,6 +2,7 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
+import { RowIcon } from '../tree/RowIcon';
 import { openExternal, webUrl } from '../sandbox/link';
 import { columnTitle, type Attachment, type Card, type Column, type ItemEvent, type ItemLink } from './model';
 import type { T } from './Board';
@@ -51,9 +52,9 @@ export function WaitsOn({ t, ids, cards }: { t: T; ids: string[]; cards: Card[] 
   ));
 }
 
-/** working ●, your turn ◆, idle ○: a shape and a word per state, never colour alone. */
-const DOT = { working: ['w', '●', 'board.task.working'], needs_decision: ['y', '◆', 'board.task.yourTurn'] } as const;
-const IDLE = ['o', '○', 'board.task.idle'] as const;
+/** The tree's RowIcon and a word per state, never colour alone. */
+const DOT = { working: ['w', 'work', 'board.task.working'], needs_decision: ['y', 'hand', 'board.task.yourTurn'] } as const;
+const IDLE = ['o', 'idle', 'board.task.idle'] as const;
 const GONE = 'gone'; // a data token, not a word
 
 export interface ChipItem {
@@ -103,14 +104,14 @@ export function prChipItem(t: T, link: Extract<ItemLink, { kind: 'pr' }>): ChipI
 export const MAX_CARD_CHIPS = 2;
 
 export function attachmentChip(t: T, a: Attachment, onOpen: (id: string) => void): ChipItem {
-  const [tone, shape, word] = a.label === null ? (['o', '○', 'board.task.gone'] as const) : a.state === 'working' || a.state === 'needs_decision' ? DOT[a.state] : IDLE;
+  const [tone, shape, word] = a.label === null ? (['o', 'rest', 'board.task.gone'] as const) : a.state === 'working' || a.state === 'needs_decision' ? DOT[a.state] : IDLE;
   const role = a.role || '—';
   const label = a.label === null ? `${role} · ${t(word)}` : `${role} · ${a.label} · ${t(word)}`;
   const inner = (
     <>
       <b>{role}</b>
       <span data-tone={tone}>
-        {a.label ?? ''} {shape} {t(word)}
+        {a.label ?? ''} <RowIcon kind={shape} /> {t(word)}
       </span>
     </>
   );

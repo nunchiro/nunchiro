@@ -1,0 +1,1 @@
+- **Board:** cards, watch cards, the list and the card detail now show each agent's logo, and working, needs you, failed, done and idle use the same icons everywhere on the Board.

@@ -5,7 +5,7 @@ import { useEffect, useState, type KeyboardEvent, type MouseEvent, type PointerE
 import type { CoreClient } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
 import { sessionName } from '../Sidebar';
-import { RowIcon, type IconKind } from '../tree/RowIcon';
+import { Provider, RowIcon, type IconKind } from '../tree/RowIcon';
 import { status, type Session } from '../types';
 import { actionable, columnTitle, hostOf, isTaskLike, keyOf, link, type Card, type Column } from './model';
 import type { T } from './Board';
@@ -15,8 +15,9 @@ import { attachmentChip, ChipRow, MAX_CARD_CHIPS, prChipItem, prLinkUrl, RefLink
 import { base, broken, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
 import type { Field } from './views';
 
-/** The task card's dot. Your turn and broken are the tree rows' hand and x-circle, not a colour alone (WCAG 1.4.1, ticket 293 round 3). */
-const GLYPH: Record<string, IconKind> = { you: 'hand', needs_decision: 'hand', bad: 'fail' };
+/** A live state is the tree's RowIcon, a shape and not a colour alone (WCAG 1.4.1); review, stale and wait stay a dot. */
+const GLYPH: Record<string, IconKind> = { you: 'hand', needs_decision: 'hand', waiting: 'hand', bad: 'fail', failed: 'fail', working: 'work', done: 'done', idle: 'idle', limited: 'limit' };
+export const hasGlyph = (s: string) => s in GLYPH;
 export function Bdot({ s }: { s: string }) {
   const g = GLYPH[s];
   return (
@@ -24,6 +25,21 @@ export function Bdot({ s }: { s: string }) {
       {g && <RowIcon kind={g} />}
     </i>
   );
+}
+
+/** The provider mark the tabs and the tree draw (a shell's is the terminal). */
+export function Logo({ s }: { s: Session }) {
+  return (
+    <span className="blogo" data-kind={s.kind} aria-hidden>
+      <Provider s={s} />
+    </span>
+  );
+}
+
+/** The session whose agent the card names: a task card's own `session_id` is the session that made it, not its agent. */
+export function agentSession(card: Card, sessions: ReadonlyMap<string, Session>) {
+  const id = card.source === 'manual' ? card.attachments?.find((a) => a.label)?.session_id : card.source === 'item' ? card.workers?.[0]?.current : card.session_id;
+  return id ? sessions.get(id) : undefined;
 }
 
 const DOT = { working: 'working', needs_decision: 'waiting', waiting: 'wait', review: 'idle', done: 'done', idle: 'idle' } as const;
@@ -36,6 +52,7 @@ export interface CardCtx {
   /** Every card on the board, for "waits on" ids and titles. */
   cards: Card[];
   now: number;
+  sessions: ReadonlyMap<string, Session>;
   /** Opens a session (the Done detail's "Open session"). */
   openSession: (id: string) => void;
   /** r7: the card's PR url as this card found it, for the card menu's "Open pull request". */
@@ -127,6 +144,7 @@ export function CardView({
   // broken keep the tree rows' hand and x-circle glyph instead of the dot, so neither is colour alone (WCAG 1.4.1).
   const dotState = isTaskLike(card) ? taskDot(card, session, column) : broken(card, session) ? MARK.bad : dot === 'waiting' ? MARK.you : (dot ?? MARK.idle);
   const firstWorker = card.workers?.[0];
+  const named = card.source === 'session' ? session : agentSession(card, ctx.sessions);
   const agent = item
     ? (firstWorker ? (firstWorker.label || shortId(firstWorker.current)) : card.is_code_item ? '' : t('board.word.manual'))
     : task
@@ -171,7 +189,7 @@ export function CardView({
     }
     if (f.project && card.project) chips.push(project(base(card.project)));
   } else if (card.source === 'session') {
-    const stateText = `${live === 'working' ? '●' : live === 'waiting' ? '◆' : '○'} ${word}${card.session_id && !session ? t('board.card.sessionClosed') : ''}${session?.folder_gone ? t('board.card.folderGone') : ''}`;
+    const stateText = `${word}${card.session_id && !session ? t('board.card.sessionClosed') : ''}${session?.folder_gone ? t('board.card.folderGone') : ''}`;
     chips.push({
       key: 'state',
       label: stateText,
@@ -179,7 +197,9 @@ export function CardView({
       node: (
         <span className="bra" data-state={live ?? card.state ?? undefined}>
           <b>—</b>
-          <span data-tone={live === 'working' ? 'w' : live === 'waiting' ? 'y' : 'o'}>{stateText}</span>
+          <span data-tone={live === 'working' ? 'w' : live === 'waiting' ? 'y' : 'o'}>
+            <RowIcon kind={GLYPH[live ?? ''] ?? GLYPH.idle} /> {stateText}
+          </span>
         </span>
       ),
     });
@@ -202,6 +222,7 @@ export function CardView({
         <span className="btop-l">
           <Bdot s={dotState} />
           {isTaskLike(card) && <span className="bid" title={card.id}>#{shortId(card.id)}</span>}
+          {named && <Logo s={named} />}
           {card.source === 'session' && session && <span className="bid">{session.kind}</span>}
           {agent && (
             <>

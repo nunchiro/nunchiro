@@ -6,10 +6,11 @@ import type { T } from './Board';
 import { Archive, DoneDays } from './Archive';
 import { useActiveDrag, type ActiveDrag } from './drag';
 import { isDone, type Lane } from './tasks';
+import { RowIcon, type IconKind } from '../tree/RowIcon';
 import { cardCount } from './WatchGrid';
 import './columns.css';
 
-/** Geometric 14px status icons for column headers (WCAG 1.4.1 non-color distinction across all states + idle). */
+/** 14px status icons for column headers (WCAG 1.4.1 non-color distinction across all states + idle). */
 export type ColIconKind = 'todo' | 'working' | 'needs_decision' | 'waiting' | 'review' | 'done' | 'idle';
 
 export function columnIconKind(col: Pick<Column, 'id' | 'states' | 'needs_decision' | 'proof'>): ColIconKind {
@@ -21,43 +22,22 @@ export function columnIconKind(col: Pick<Column, 'id' | 'states' | 'needs_decisi
   return 'todo';
 }
 
+/** The live states are the tree's RowIcon (a column that waits takes its clock); To do and Review are the Board's own. */
+const COL_GLYPH: Partial<Record<ColIconKind, IconKind>> = { working: 'work', needs_decision: 'hand', waiting: 'limit', done: 'done', idle: 'idle' };
+
 export function ColIcon({ kind }: { kind: ColIconKind }) {
+  const glyph = COL_GLYPH[kind];
   return (
-    <svg className="bcol-ic" data-col-icon={kind} width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" focusable="false">
-      {kind === 'todo' && <circle cx="7" cy="7" r="4.75" />}
-      {kind === 'working' && (
-        <>
-          <circle cx="7" cy="7" r="4.75" opacity="0.28" />
-          <path d="M7 2.25A4.75 4.75 0 0 1 11.75 7" strokeLinecap="round" />
-          <circle cx="7" cy="7" r="1.75" fill="currentColor" stroke="none" />
-        </>
-      )}
-      {kind === 'needs_decision' && (
-        <>
-          <path d="M7 1.75L12.25 7L7 12.25L1.75 7Z" strokeLinejoin="round" />
-          <circle cx="7" cy="7" r="1.35" fill="currentColor" stroke="none" />
-        </>
-      )}
-      {kind === 'waiting' && (
-        <>
+    <span className="bcol-ic" data-col-icon={kind} aria-hidden="true">
+      {glyph ? (
+        <RowIcon kind={glyph} />
+      ) : (
+        <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" focusable="false">
           <circle cx="7" cy="7" r="4.75" />
-          <path d="M7 4.25V7.25L9 8.5" strokeLinecap="round" strokeLinejoin="round" />
-        </>
+          {kind === 'review' && <circle cx="7" cy="7" r="2" fill="currentColor" stroke="none" />}
+        </svg>
       )}
-      {kind === 'review' && (
-        <>
-          <circle cx="7" cy="7" r="4.75" />
-          <circle cx="7" cy="7" r="2" fill="currentColor" stroke="none" />
-        </>
-      )}
-      {kind === 'done' && (
-        <>
-          <circle cx="7" cy="7" r="4.75" />
-          <path d="M4.75 7.25L6.3 8.8L9.5 5.4" strokeLinecap="round" strokeLinejoin="round" />
-        </>
-      )}
-      {kind === 'idle' && <circle cx="7" cy="7" r="4.75" strokeDasharray="2.2 2.2" />}
-    </svg>
+    </span>
   );
 }
 

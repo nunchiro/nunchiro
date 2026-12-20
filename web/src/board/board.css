@@ -383,16 +383,34 @@ button.bproj:focus-visible,
   flex: none;
   vertical-align: middle;
 }
-/* Your turn and broken keep their 12 px glyph in the meta row: the shape, not the 4 px colour dot, carries them. */
+/* A live state keeps its 12 px glyph in the meta row: the shape, not the 4 px colour dot, carries it. */
 .bcard .btop .bdot[data-g] {
   width: 12px;
   height: 12px;
 }
-/* The glyph replaces the disc for your turn and broken (hand, x-circle): a second cue besides the colour. */
-.bdot[data-g] { position: relative; background: none; border-radius: 0; }
+/* The glyph replaces the disc: a second cue besides the colour. */
+.bdot[data-g] { position: relative; width: 12px; height: 12px; background: none; border-radius: 0; color: var(--muted); }
 .bdot[data-g] svg { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%); }
 .bdot[data-g='hand'] { color: var(--you); }
 .bdot[data-g='fail'] { color: var(--bad); }
+.bdot[data-g='work'] { color: var(--light-run, var(--run)); }
+.bdot[data-g='done'] { color: var(--light-done, var(--done)); }
+.bdot[data-g='limit'] { color: var(--light-you, var(--you)); }
+.bra svg {
+  width: 10px;
+  height: 10px;
+  vertical-align: -1px;
+}
+.blogo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  vertical-align: middle;
+}
+.board .agent-logo.claude {
+  color: var(--you);
+}
 .bid {
   flex: none;
   color: var(--muted);

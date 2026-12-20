@@ -172,7 +172,7 @@ pub fn find(home: &Path, name: &str) -> Result<Entry, String> {
         .ok_or_else(|| format!("no agent {name:?} in agents.toml"))
 }
 
-/// Bundled default command name for a known agent (from `known.toml`), e.g. `"opencode"` for `"kimi"`.
+/// Bundled default command name for a known agent (from `known.toml`), e.g. `"opencode"` for `"openrouter"`.
 pub(crate) fn known_command(name: &str) -> Option<&'static str> {
     super::known()
         .iter()
@@ -265,9 +265,9 @@ mod tests {
             vec![("mine", "claude")],
             vec![("mine", "CODEX")],
             vec![("mine", "OpenRouter")],
-            vec![("mine", " opencode ")],
+            vec![("mine", " openrouter ")],
             vec![("mine", "hermes")],
-            vec![("hermes", "OpenCode")],
+            vec![("hermes", "OpenRouter")],
             vec![("a", "b"), ("b", "other")],
             vec![("a", "Same"), ("b", "same")],
         ] {

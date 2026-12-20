@@ -6,7 +6,6 @@ never runs it. Costs were read on each vendor's page on the date shown; prices c
 
 | Agent | ACP command | Install | Sign in | Cost | Checked |
 |---|---|---|---|---|---|
-| OpenCode | `opencode acp` | `curl -fsSL https://opencode.ai/install \| bash` | `opencode auth login` | Free models: Free models are offered for a limited time. Other models are paid per use. ([plans](https://opencode.ai/docs/zen/)) | 2026-11-27 |
 | Cursor | `agent acp` | `curl https://cursor.com/install -fsS \| bash` | `agent login` | Free plan, limited: The Free plan has limited agent requests. Whether it covers the CLI is not confirmed. ([plans](https://cursor.com/pricing)) | 2026-11-27 |
 | Grok | `grok agent stdio` |  |  | Cost not checked |  |
 | Antigravity | `agy acp` | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` |  | Free plan, limited: The Free tier has a weekly agent quota. Pro and Ultra come with Google AI plans. ([plans](https://antigravity.google/pricing)) | 2026-11-27 |

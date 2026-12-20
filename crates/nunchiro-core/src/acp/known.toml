@@ -6,24 +6,6 @@
 # run by Nunchiro; `sign_in` is the agent's own sign-in command; `cost`, `cost_line` and `pricing_url` were read on the
 # vendor's page on `checked`. Prices change: the link is the reference.
 # A short curated list: any other ACP agent is added with Custom command.
-[[known]]
-name = "opencode"
-label = "OpenCode"
-command = "opencode"
-args = ["acp"]
-env = []
-install_url = "https://opencode.ai"
-docs_url = "https://opencode.ai/docs"
-source_url = "https://github.com/anomalyco/opencode"
-acp = true
-install_script = "curl -fsSL https://opencode.ai/install | bash"
-sign_in = ["opencode", "auth", "login"]
-account = "OpenCode"
-cost = "free_models"
-cost_line = "Free models are offered for a limited time. Other models are paid per use."
-pricing_url = "https://opencode.ai/docs/zen/"
-checked = "2026-11-27"
-
 # Confirmed in Cursor docs: https://cursor.com/docs/cli/acp ("You can run agent acp").
 [[known]]
 name = "cursor"

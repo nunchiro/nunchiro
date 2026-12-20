@@ -1631,18 +1631,11 @@ mod tests {
 
     /// The bundled list is a short curated one; any other ACP agent is added as a custom command.
     #[test]
-    fn known_catalogue_has_only_curated_six() {
+    fn known_catalogue_has_only_curated_five() {
         let names: Vec<&str> = known().iter().map(|k| k.name.as_str()).collect();
         assert_eq!(
             names,
-            [
-                "opencode",
-                "cursor",
-                "grok",
-                "antigravity",
-                "hermes",
-                "openrouter"
-            ]
+            ["cursor", "grok", "antigravity", "hermes", "openrouter"]
         );
     }
 

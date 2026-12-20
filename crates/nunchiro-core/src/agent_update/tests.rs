@@ -350,14 +350,20 @@ fn tool_matches_live_session_kinds_and_shared_acp_binaries() {
         AgentKind::Acp,
         Some("hermes")
     ));
+    assert!(tool_matches_session(
+        &home,
+        Tool::Gemini,
+        AgentKind::Acp,
+        Some("gemini")
+    ));
     assert!(!tool_matches_session(
         &home,
         Tool::Claude,
         AgentKind::Shell,
         None
     ));
-    // known.toml fallback: openrouter runs opencode; cursor runs agent.
-    for svc in ["opencode", "openrouter"] {
+    // openrouter is bundled; opencode, kimi and glm are removed names a live session may still carry.
+    for svc in ["opencode", "kimi", "glm", "openrouter"] {
         assert!(
             tool_matches_session(&home, Tool::Opencode, AgentKind::Acp, Some(svc)),
             "{svc} should match Tool::Opencode"
@@ -506,6 +512,23 @@ fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
     );
     assert_eq!(calls, vec![Tool::Claude, Tool::Claude]);
     fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn kimi_session_blocks_opencode_auto_update() {
+    use crate::api::AgentKind;
+    let home = temp("kimi-blocks");
+    let mut opencode = sample_row(Tool::Opencode);
+    opencode.command = Some("npm i -g @opencode/cli@latest".into());
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&opencode),
+            |tool| tool_matches_session(&home, tool, AgentKind::Acp, Some("kimi")),
+            &HashMap::new()
+        ),
+        None
+    );
 }
 
 #[test]
@@ -721,6 +744,7 @@ fn check_not_updating_blocks_matching_session_starts_only() {
     let home = temp("block-start");
     set_test_running(Tool::Opencode, true);
     let _clear = Clear(Tool::Opencode);
+    assert!(check_not_updating(&home, AgentKind::Acp, Some("kimi")).is_err());
     assert_eq!(
         check_not_updating(&home, AgentKind::Acp, Some("openrouter")).unwrap_err(),
         "this tool is updating; wait until the update finishes"

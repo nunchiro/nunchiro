@@ -26,7 +26,7 @@
 129 crates/nunchiro-core/src/acp/add.rs
 648 crates/nunchiro-core/src/acp/client.rs
 190 crates/nunchiro-core/src/acp/config.rs
-342 crates/nunchiro-core/src/acp/mod.rs
+335 crates/nunchiro-core/src/acp/mod.rs
 412 crates/nunchiro-core/src/agent_canary.rs
 231 crates/nunchiro-core/src/agent_canary/delivery.rs
 87 crates/nunchiro-core/src/agent_models.rs

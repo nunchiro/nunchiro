@@ -191,8 +191,8 @@ test('tiles_route_by_what_each_tool_can_do', async ({ app, core }) => {
   await app.addInitScript(() => ((window as any).open = (u: string) => (((window as any).__opened = u), null)));
   await accounts(app);
   await openCatalogue(app);
-  // The short curated list: four agent tiles and one key tile; Antigravity is the pinned row, not a tile.
-  expect(await app.locator('#s-accounts .psplit-cat-row').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tile))).toEqual(['opencode', 'cursor', 'hermes', 'grok', 'openrouter']);
+  // The short curated list: three agent tiles and one key tile; Antigravity is the pinned row, not a tile.
+  expect(await app.locator('#s-accounts .psplit-cat-row').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tile))).toEqual(['cursor', 'hermes', 'grok', 'openrouter']);
   // A listed agent's row says what it costs, and every row says its action.
   await expect(tile(app, 'hermes')).toContainText('Your own model');
   for (const st of await app.locator('#s-accounts .psplit-cat-row .psplit-cat-act').allTextContents()) expect(st.trim()).not.toBe('');
@@ -227,11 +227,11 @@ test('terminal_login_that_ends_unsigned_says_so_on_its_row', async ({ app, core 
   await expect(row.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 });
 
-test('installed opencode shows Set up instead of Install', async ({ app, core }) => {
-  fakeAcp(core, 'opencode', 'opencode 1.2.4');
+test('installed grok shows Set up instead of Install', async ({ app, core }) => {
+  fakeAcp(core, 'grok', 'grok 0.2.1');
   await accounts(app);
   await openCatalogue(app);
-  await expect(tile(app, 'opencode').getByRole('button', { name: 'Set up OpenCode' })).toHaveText('Set up');
+  await expect(tile(app, 'grok').getByRole('button', { name: 'Set up Grok' })).toHaveText('Set up');
   // Not on this Mac: its first step is the install.
   await expect(tile(app, 'cursor').getByRole('button', { name: 'Install Cursor' })).toHaveText('Install');
 });

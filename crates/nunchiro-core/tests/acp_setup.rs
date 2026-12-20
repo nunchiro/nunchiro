@@ -274,9 +274,12 @@ fn acp_agents_list_rows() {
     assert!(grok["found_path"].as_str().unwrap().ends_with("/bin/grok"));
     assert_eq!(grok["version"], "grok 1.2.3");
     assert!(grok["state"].is_null(), "not in agents.toml yet: {grok}");
-    let opencode = row("opencode");
-    assert!(opencode["found_path"].is_null());
-    assert_eq!(opencode["install_url"], "https://opencode.ai");
+    let cursor = row("cursor");
+    assert!(cursor["found_path"].is_null());
+    assert_eq!(
+        cursor["install_url"],
+        "https://cursor.com/docs/cli/overview"
+    );
     assert_eq!(row("hermes")["args"], json!(["acp"]));
     assert_eq!(row("openrouter")["source"], "service");
     // The custom row, approved: its state and hash come from the approval.
@@ -1223,11 +1226,14 @@ fn acp_diagnostics_carry_no_value() {
 #[test]
 fn acp_links_come_from_the_bundled_table_only() {
     let core = Core::new("setup-links", FAKE);
-    let opencode = acp_row(&core, "opencode");
-    assert_eq!(opencode["docs_url"], "https://opencode.ai/docs");
+    let hermes = acp_row(&core, "hermes");
     assert_eq!(
-        opencode["source_url"],
-        "https://github.com/anomalyco/opencode"
+        hermes["docs_url"],
+        "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp"
+    );
+    assert_eq!(
+        hermes["source_url"],
+        "https://github.com/NousResearch/hermes-agent"
     );
     // A custom entry has no table row, so no link.
     let fake = acp_row(&core, "fake");
@@ -1312,7 +1318,7 @@ fn acp_display_cannot_relabel_an_approved_entry() {
     core.approve("mine");
     let before = core.file("agents.toml").unwrap();
     // Through the owner's op: refused, and the file stays as it was.
-    entry["display"] = json!("OpenCode");
+    entry["display"] = json!("OpenRouter");
     assert!(core.raw(json!({"op":"acp_agent_add","entry":entry}))["Err"].is_string());
     assert_eq!(core.file("agents.toml").unwrap(), before);
     // Written straight into the file, as an agent could: that row shows its real name, and nothing else is lost.

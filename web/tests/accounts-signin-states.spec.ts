@@ -113,7 +113,7 @@ test('signin states: the onboarding Providers step says "Couldn\'t check" for a 
   await expect(chip('claude')).toHaveText('Needs sign-in');
   // Done, and the panel says why: the approved ACP agent, not a signed-in Claude or Codex.
   await expect(panel.locator('.ob-pill')).toHaveText('Done');
-  await expect(panel.locator('.ob-why')).toHaveText('Done: OpenCode is approved.');
+  await expect(panel.locator('.ob-why')).toHaveText('Done: opencode is approved.');
 });
 
 test('signin states: with no agent signed in and none approved, the step is not done and says what to press', async ({ app, core }) => {

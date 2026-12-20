@@ -75,10 +75,10 @@ test('providers_brand_logos_in_list_detail_and_catalogue', async ({ app, core })
   await expect(acmeHead).toHaveText('A');
   await expect(acmeHead.locator('svg.agent-logo')).toHaveCount(0);
 
-  // "+ Add agent" catalogue keeps monograms for other providers (OpenCode, Cursor, Hermes).
+  // "+ Add agent" catalogue keeps monograms for other providers (Cursor, Hermes).
   await listbox.locator('[role="option"][data-agent="__add__"]').click();
   await expect(detail.locator('[data-agent-detail="__add__"]')).toBeVisible();
-  for (const [id, mono] of [['opencode', 'O'], ['cursor', 'Cu'], ['hermes', 'He']] as const) {
+  for (const [id, mono] of [['cursor', 'Cu'], ['hermes', 'He']] as const) {
     const mark = detail.locator(`[data-tile="${id}"] .prv-mark`);
     await expect(mark).toHaveText(mono);
     await expect(mark.locator('svg.agent-logo')).toHaveCount(0);

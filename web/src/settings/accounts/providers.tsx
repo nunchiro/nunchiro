@@ -20,7 +20,7 @@ const same = (a: AcpEntry, b: AcpEntry) => a.name === b.name && a.command === b.
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
 /** Brand vector mark for Claude, Codex and Antigravity; monochrome monogram tile for other entries (two letters where one would repeat). */
-const MONOGRAM: Record<string, string> = { opencode: 'O', cursor: 'Cu', grok: 'Gk', hermes: 'He' };
+const MONOGRAM: Record<string, string> = { cursor: 'Cu', grok: 'Gk', hermes: 'He' };
 export const Mark = ({ name, service, size = 'sm' }: { name: string; service?: boolean; size?: 'sm' | 'lg' }) => {
   const logoSize = size === 'lg' ? 16 : 14;
   const key = name.toLowerCase();
@@ -62,7 +62,7 @@ export const Ln = ({ k, children, sp, id, reset }: { k: ReactNode; children: Rea
 /** The ACP agent whose card is always shown, first among the ACP cards, also before it is added: it has no tile. */
 export const PINNED_ACP = 'antigravity';
 /** The short curated list (known.toml): any other ACP agent is added with the Custom command form. */
-export const AGENT_TILES = ['opencode', 'cursor', 'hermes', 'grok'];
+export const AGENT_TILES = ['cursor', 'hermes', 'grok'];
 export const KEY_TILES = ['openrouter'];
 
 /** The how-to is one true sentence: the core imports no shell environment (main.rs `core_command`; `login_path` only feeds the

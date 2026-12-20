@@ -116,7 +116,7 @@ test('tile_info: the mark sits beside the tile button and opens Docs and Source,
   // A sibling: the action button cannot hold another control.
   await expect(hermes.locator('> .psplit-cat-act > button').locator('summary, button')).toHaveCount(0);
   const marks = app.locator('#s-accounts .prv-info');
-  await expect.poll(() => marks.count()).toBe(5);
+  await expect.poll(() => marks.count()).toBe(4);
   await hermes.getByLabel('Links for Hermes').click();
   await hermes.getByRole('button', { name: 'Docs' }).click();
   await hermes.getByRole('button', { name: 'Source' }).click();
@@ -180,6 +180,6 @@ test('links_checked_at_the_button: an http link that reaches the window draws no
   await expect(r.getByRole('button', { name: 'Open docs' })).toHaveCount(0);
   await openCatalogue(app);
   await expect(tile(app, 'hermes')).toBeVisible();
-  await expect(tile(app, 'opencode').locator('.prv-info')).toBeVisible();
+  await expect(tile(app, 'cursor').locator('.prv-info')).toBeVisible();
   await expect(tile(app, 'hermes').locator('.prv-info')).toHaveCount(0);
 });

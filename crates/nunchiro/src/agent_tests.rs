@@ -507,15 +507,18 @@ fn orchestration_guide_start_commands_parse_cleanly() {
         Ok(())
     };
 
-    // Guardrail: `--parent` and `--after` are task-new flags, rejected by `agent start`.
     for flag in ["--parent", "--after"] {
-        let err = parse_agent_start_tail(&[flag, "item-1"])
-            .expect_err(&format!("agent start must reject {flag}"));
-        assert!(
-            err.contains("unknown option"),
-            "unexpected error for {flag}: {err}"
+        parse_agent_start_tail(&[flag, "item-1"]).unwrap();
+        assert_eq!(
+            parse_agent_start_tail(&[flag]).unwrap_err(),
+            format!("missing value for {flag}")
         );
     }
+    assert!(
+        parse_agent_start_tail(&["--unknown", "item-1"])
+            .unwrap_err()
+            .contains("unknown option")
+    );
 
     let guide = include_str!("../guides/orchestration/guide.md");
     let section = guide
@@ -592,4 +595,42 @@ fn orchestration_guide_start_commands_parse_cleanly() {
             );
         }
     }
+}
+
+#[test]
+fn fanout_bounds_parallelism_and_plan_input() {
+    let path = std::env::temp_dir().join(format!("fanout-{}.toml", new_receipt().unwrap()));
+    let preview = |n: &str, file: &Path| {
+        fanout(
+            Path::new("."),
+            &[
+                "--preview".into(),
+                "--max-parallel".into(),
+                n.into(),
+                "--plan".into(),
+                file.display().to_string(),
+            ],
+        )
+    };
+    std::fs::write(&path, "[[agent]]\nid='a'\nprompt='Build'").unwrap();
+    let valid = preview("32", &path);
+    let invalid = preview("33", &path);
+    std::fs::write(
+        &path,
+        format!(
+            "[[agent]]\nid='a'\nprompt='Build'\n#{}",
+            "x".repeat(256 * 1024)
+        ),
+    )
+    .unwrap();
+    let large = preview("1", &path);
+    std::fs::remove_file(&path).unwrap();
+    valid.unwrap();
+    assert!(invalid.is_err());
+    assert!(large.is_err());
+    assert!(
+        preview("1", Path::new("/dev/null"))
+            .unwrap_err()
+            .contains("regular file")
+    );
 }

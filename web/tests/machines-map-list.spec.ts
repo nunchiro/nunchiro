@@ -117,7 +117,7 @@ test('max_workers_has_no_presets: a number input with a stepper, empty = Automat
   // Zero presets: the only buttons are the stepper's two.
   await expect(cap.getByRole('button')).toHaveCount(2);
   await expect(cap.locator('select, [role="radio"]')).toHaveCount(0);
-  await expect(cap).toContainText('Automatic. Nunchiro does not refuse workers by count.');
+  await expect(cap).toContainText('Automatic. Room for about');
   await input.fill('3');
   await input.press('Enter');
   await expect.poll(() => sent.filter((r) => r.op === 'machine_policy').map((r) => r.action)).toContainEqual({ op: 'set', target: { kind: 'this_mac' }, max_workers: 3 });
@@ -135,18 +135,18 @@ test('start_pacing_row_gone: nothing slows a start, so Advanced has no pacing co
   await expect(panel).not.toContainText(/pacing|very fast/i);
 });
 
-test('own_sessions_sentence_only_on_this_mac: a capped This Mac says it, a capped linked machine does not; the interim 16 line on both', async ({ app, core }) => {
+test('own_sessions_sentence_only_on_this_mac: a capped This Mac says it, a capped linked machine does not; neither shows a fixed project cap', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await fleet(app, [{ alias: 'macbook', access: 'auto', max: 3 }], { localMax: 2 });
   await openMachines(app);
   await openNode(app, 'this-mac');
   await expect(detail(app, 'this-mac')).toContainText('New workers above 2 are refused. Your own sessions are never refused.');
-  await expect(detail(app, 'this-mac')).toContainText('A project can run up to 16 task sessions at once.');
+  await expect(detail(app, 'this-mac')).toContainText('Running workers stay open when the limit drops.');
   await openNode(app, 'macbook');
   await expect(detail(app, 'macbook')).toBeVisible();
   await expect(detail(app, 'macbook')).toContainText('New workers above 3 are refused.');
   await expect(detail(app, 'macbook')).not.toContainText('Your own sessions are never refused.');
-  await expect(detail(app, 'macbook')).toContainText('A project can run up to 16 task sessions at once.');
+  await expect(detail(app, 'macbook')).toContainText('Running workers stay open when the limit drops.');
 });
 
 test('own_sessions_sentence_only_with_a_cap: an Automatic This Mac has no such sentence (the capped help says it)', async ({ app, core }) => {
@@ -154,7 +154,7 @@ test('own_sessions_sentence_only_with_a_cap: an Automatic This Mac has no such s
   await fleet(app, TWO);
   await openMachines(app);
   await openNode(app, 'this-mac');
-  await expect(detail(app, 'this-mac')).toContainText('Automatic. Nunchiro does not refuse workers by count.');
+  await expect(detail(app, 'this-mac')).toContainText('Automatic. Room for about');
   await expect(detail(app, 'this-mac')).not.toContainText('Your own sessions are never refused.');
 });
 

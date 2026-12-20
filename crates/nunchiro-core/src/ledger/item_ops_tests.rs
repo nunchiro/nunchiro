@@ -1131,11 +1131,23 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
             Ok(true)
         })
         .unwrap();
+    // A replacement follows the old writer but remains at the same delegation depth.
+    let depth = {
+        let mut sessions = reg.lock().unwrap();
+        sessions.set_core_parent(old, &s_bare);
+        sessions.session_depth(old)
+    };
+    let starts = std::fs::read(home.join("place-starts.json")).unwrap();
     let replaced = first_view(hand_again());
+    assert_eq!(
+        std::fs::read(home.join("place-starts.json")).unwrap(),
+        starts
+    );
     let current = replaced.task.seats.last().unwrap();
     assert_eq!(current.follows.as_ref(), Some(old));
     let meta = reg.lock().unwrap().session_of(&current.session).unwrap();
-    assert_eq!(meta.parent.as_ref(), Some(old));
+    assert_eq!(meta.parent.as_ref(), Some(&s_bare));
+    assert_eq!(reg.lock().unwrap().session_depth(&current.session), depth);
     assert_eq!(meta.ran_mode.as_deref(), Some("manual"));
     assert!(!reg.lock().unwrap().seat_now(old).live);
     assert!(reg.lock().unwrap().seat_now(&current.session).live);

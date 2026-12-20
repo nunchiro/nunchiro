@@ -98,7 +98,7 @@ const FIRST_BYTES: Duration = Duration::from_millis(500);
 const EVICT_PAUSE: Duration = Duration::from_millis(1);
 /// A window that stops reading is dropped after this, freeing its slot.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_WATCHES: usize = 64;
+const MAX_WATCHES: usize = 128;
 const MAX_MESSAGE: usize = 1 << 20;
 /// The accept loop's longest wait; a connection ends it at once. It only bounds how late `stopping` is seen.
 const ACCEPT_WAIT: Duration = Duration::from_secs(1);

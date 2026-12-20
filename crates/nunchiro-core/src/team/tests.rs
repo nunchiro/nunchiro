@@ -2959,3 +2959,29 @@ fn template_installed_reach_sidecar_is_never_deleted_when_private_reach_toggled_
 
     let _ = fs::remove_dir_all(home);
 }
+
+#[test]
+fn owner_open_seat_bypasses_worker_cap() {
+    let s = Seats::new();
+    let mut config = crate::machines::meta::load(&s.home).unwrap();
+    config.this_mac.max_workers = Some(1);
+    crate::machines::meta::save(&s.home, &config).unwrap();
+    s.reg.lock().unwrap().reserve_worker_slot(Some(1)).unwrap();
+    let seat = ticking(&s.reg, || s.open(&s.helper));
+    assert!(seat.start_receipt.is_none());
+    assert!(!s.home.join("place-starts.json").exists());
+    s.end();
+}
+
+#[test]
+fn owner_tab_resumes_a_paused_place_without_tasks() {
+    let s = Seats::new();
+    let ledger = crate::ledger::Ledger::open(&s.home);
+    for _ in 0..24 {
+        ledger.admit_place_start(&s.proj, true, 1).unwrap();
+    }
+    assert!(ledger.admit_place_start(&s.proj, true, 1).is_err());
+    ticking(&s.reg, || s.open(&s.helper));
+    ledger.admit_place_start(&s.proj, true, 2).unwrap();
+    s.end();
+}

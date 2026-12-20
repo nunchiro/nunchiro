@@ -124,7 +124,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^answer the waiting decision first$/, 'err.decisionWaiting', 'err.decisionWaiting.todo'], // sessions.rs:6284
   [/^approve the agent first$/, 'err.agentNotApproved', 'err.agentNotApproved.todo'], // acp/add.rs:187,224
   [/^start a session in a project folder first$/, 'agents.sheet.startFirst'], // acp/add.rs:318
-  [/^maximum 32 retained PTYs; close an exited session first$/, 'err.sessionsMax', 'err.sessionsMax.todo'], // sessions.rs:4790
+  [/^maximum (?<limit>\d+) retained PTYs; close an exited session first$/, 'err.sessionsMax', 'err.sessionsMax.todo'],
   [/^off: the PR view uses your gh; turn on live PR status first$/, 'err.prLiveOff', 'err.prLiveOff.todo'], // pr/mod.rs:694
   [/^a pairing from this address is already waiting; answer it on the Mac first$/, 'err.pairWaiting', 'err.pairAnswer.todo'], // http/pair.rs:191
   [/^too many pairings waiting; answer them on the Mac first$/, 'err.pairsMax', 'err.pairAnswer.todo'], // http/pair.rs:195

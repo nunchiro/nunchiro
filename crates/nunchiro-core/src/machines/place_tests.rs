@@ -912,9 +912,9 @@ fn balanced_picks_largest_free_share_within_tier() {
     assert_eq!(dec.rule, "balanced");
     assert_eq!(dec.machine, MachineRef::alias("mini"));
 
-    // Automatic (owner_max = None) uses `suggested` as scale and NEVER refuses by count.
+    // Automatic balances by suggested capacity but admits up to the machine limit.
     let fleet_auto = base_fleet(vec![
-        facts_local(snap("local", 12, 0, 8, None)), // free_share = -0.5, still eligible!
+        facts_local(snap("local", 12, 0, 8, None)), // over budget
         facts_peer("studio", LinkAccess::Auto, snap("studio", 2, 0, 10, None)), // free_share = 0.8
     ]);
     let dec_auto = place(
@@ -925,15 +925,13 @@ fn balanced_picks_largest_free_share_within_tier() {
     )
     .unwrap();
     assert_eq!(dec_auto.machine, MachineRef::alias("studio"));
-    assert!(
-        dec_auto
-            .candidates
-            .iter()
-            .find(|c| c.machine == MachineRef::Local)
-            .unwrap()
-            .eligible,
-        "Automatic max_workers must never refuse by count"
-    );
+    let local = dec_auto
+        .candidates
+        .iter()
+        .find(|c| c.machine == MachineRef::Local)
+        .unwrap();
+    assert!(local.eligible);
+    assert_eq!(local.owner_max, Some(256));
 }
 
 #[test]
@@ -2517,7 +2515,7 @@ fn fix1_should_and_nit_guards_label_spoof_machine_limit_continues_access_and_tri
     .unwrap();
     assert_eq!(dec.machine, MachineRef::alias("mac-spoof"));
 
-    // 2. Pre-SCALE-01: default macOS capacity.limit=12 must NOT hard-block OwnerSession or workers.
+    // 2. A full machine still admits a local owner session.
     let mut local_low_limit = snap("local", 12, 0, 8, None);
     local_low_limit.capacity.limit = 12;
     let fleet_limit = base_fleet(vec![facts_local(local_low_limit)]);

@@ -1,7 +1,7 @@
 //! One window frame's answer on the frame loop: layout, watches, and the requests the loop runs itself.
 use super::*;
 use crate::api::{ApprovalReq, ChatReq, MachineReq, SessionReq};
-use crate::sessions::close_off_lock;
+use crate::sessions::{Admission, Admission::Tab, close_off_lock};
 
 type Reg = Mutex<Sessions>;
 
@@ -206,7 +206,7 @@ pub(super) fn answer(
                     crate::plugins::check_start(home, crate::plugins::Asker::Owner, &session)?;
                 }
                 crate::pressure::check_start(&session, who, anyway, "window start")?;
-                window_start(registry, &session, folder, env, None)
+                window_start(registry, &session, folder, env, None, Tab)
             }
             // The owner's held click waits and starts by itself; the status bar lists it with Start anyway and Cancel.
             Request::Session(SessionReq::StartOrWait { start }) => {
@@ -230,7 +230,7 @@ pub(super) fn answer(
                     let key = format!("window:{}", crate::queue::now_ms());
                     let go: crate::pressure::Go = Box::new(move |registry, _, done| match done {
                         crate::pressure::Done::Released | crate::pressure::Done::Anyway => {
-                            match window_start(registry, &session, folder, env, None)? {
+                            match window_start(registry, &session, folder, env, None, Tab)? {
                                 Reply::Started { session, .. } => Ok(session.id),
                                 _ => Err("the core started nothing".into()),
                             }
@@ -248,7 +248,7 @@ pub(super) fn answer(
                     );
                     return Ok(Reply::MemoryWaiting { text: held });
                 }
-                window_start(registry, &session, folder, env, None)
+                window_start(registry, &session, folder, env, None, Tab)
             }
             Request::Session(SessionReq::MemoryWaitGo { id }) => {
                 crate::pressure::answer(registry, stopping, &id, true)
@@ -329,10 +329,18 @@ pub(crate) fn start_like_window(
     home: &Path,
     session: &crate::api::StartSession,
     ran_mode: Option<String>,
+    admission: Admission<'_>,
 ) -> Response {
     crate::plugins::check_start(home, crate::plugins::Asker::Owner, session)?;
     crate::pressure::check_start(session, crate::pressure::Who::Window, false, "window start")?;
-    window_start(registry, session, None, Default::default(), ran_mode)
+    window_start(
+        registry,
+        session,
+        None,
+        Default::default(),
+        ran_mode,
+        admission,
+    )
 }
 
 fn window_start(
@@ -341,6 +349,7 @@ fn window_start(
     folder: Option<std::path::PathBuf>,
     env: std::collections::BTreeMap<String, String>,
     ran_mode: Option<String>,
+    admission: Admission<'_>,
 ) -> Response {
     let launch = registry
         .lock()
@@ -360,10 +369,12 @@ fn window_start(
                 .start_failed_at(session, folder.as_deref(), e);
         }
     };
-    let result = registry
-        .lock()
-        .map_err(|_| "session registry unavailable")?
-        .start(&launch);
+    let result = {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        launch.start_as(&mut sessions, None, admission)
+    };
     // F15: as the owner socket's Start, the refusal is named off the lock.
     let result = result.map_err(|e| {
         crate::sessions::refused_start(crate::sessions::probe_folder, session.kind, &launch.cwd, e)

@@ -296,6 +296,25 @@ fn ram_bytes() -> Option<u64> {
     }
 }
 
+/// The daemon only raises its own soft limit. Admission always probes the actual
+/// limit again, including when the kernel declined this best-effort request.
+pub(crate) fn raise_nofile() {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls receive a valid stack rlimit for this process.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 {
+            let target = lim.rlim_max.min(4096);
+            if target > lim.rlim_cur {
+                lim.rlim_cur = target;
+                libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+            }
+        }
+    }
+}
+
 /// Measured kernel seat ceiling (reported fact only; never enforces here).
 pub fn seat_ceiling() -> (u32, &'static str) {
     const PTY_RESERVE: u32 = 16;

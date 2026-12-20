@@ -35,12 +35,21 @@ impl By<'_> {
     pub(crate) fn who(
         self,
         sessions: &crate::sessions::Sessions,
-        project: Option<&std::path::Path>,
+        ask: &Ask,
     ) -> Result<Who, String> {
-        match self {
-            By::Caller(caller) => sessions.task_caller(caller, project),
-            By::Policy(who) => Ok(*who),
+        let who = match self {
+            By::Caller(caller) => sessions.task_caller(caller, ask.project.as_deref())?,
+            By::Policy(who) => *who,
+        };
+        if matches!(
+            ask.operation.as_str(),
+            "check_staff" | "staff" | "assign" | "attach" | "fanout"
+        ) && let Some(id) = &who.session
+        {
+            sessions.check_depth(id)?;
+            who.check_staffing(sessions.session_depth(id))?;
         }
+        Ok(who)
     }
 }
 
@@ -332,10 +341,8 @@ pub(crate) fn serve(
     let now = crate::queue::now_ms();
     let (home, who) = {
         let sessions = lock()?;
-        (
-            sessions.home().to_path_buf(),
-            caller.who(&sessions, ask.project.as_deref())?,
-        )
+        let who = caller.who(&sessions, &ask)?;
+        (sessions.home().to_path_buf(), who)
     };
     let ledger = Ledger::open(&home);
     let ctx = TaskContext {
@@ -352,10 +359,8 @@ pub(crate) fn serve(
             ))
         }
     };
-    let orderer = match &who.session {
-        None => "the user".to_string(),
-        Some(_) => who.name.clone(),
-    };
+    let name = who.name.as_str();
+    let orderer = who.session.as_ref().map_or("the user", |_| name);
     // A session reaches the tasks of its own place only.
     let mine = |t: &Task| who.place.as_ref().is_none_or(|p| *p == t.place);
     // Home view change 5: the Home lead's own seat reads every place's tasks, and nothing more.
@@ -1172,13 +1177,16 @@ pub(crate) fn serve(
                 place: Some(now_is),
             });
         }
-        "new" => super::item_ops::create_task(&ledger, &who, &ask, &orderer, now)?,
+        "claim" => writers::claim(ctx, &who, &ask, now)?,
+        "check_staff" => return Ok(crate::api::Reply::Ack),
+        "fanout" => ledger.fanout(&who, &ask.text, ask.all, now)?,
+        "new" => super::item_ops::create_task(&ledger, &who, &ask, orderer, now)?,
         // What a task waits for, set as a whole; none clears it. The lead of the place and the user.
         "after" => {
             decides("change the order of")?;
             let task = named(&ask.id)?;
             let was = blockers(&task, &ledger.list()?);
-            let set = ledger.set_after(&task.id, &ask.after, &orderer, now)?;
+            let set = ledger.set_after(&task.id, &ask.after, orderer, now)?;
             // The user's Start anyway or Stop waiting: the lead hears which wait the user ended.
             let ended: Vec<String> = was
                 .iter()
@@ -1244,6 +1252,7 @@ pub(crate) fn serve(
         "assign" => {
             decides("staff")?;
             let task = named(&ask.id)?;
+            task.check_claim(who.session.as_deref(), ask.session.as_deref(), now)?;
             if who.session.is_some() && task.watch.breaker_open {
                 return Err(breaker::open_refusal(&task.id));
             }
@@ -1297,24 +1306,21 @@ pub(crate) fn serve(
                 };
                 ledger.writer_free_checkout(&cwd, |s| live_all.contains(s), &seat_keys)?;
             }
-            // The running seats, and the bot and model family the core knows the session as (what the track record
-            // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
-            let (running, known) = super::record::seat_facts(&*lock()?, &task, session);
-            let seated = ledger.seat_with_write(
+            let seated = writers::assign_seat(
+                ctx,
+                &who,
                 &task.id,
                 session,
                 &label,
                 worktree.as_deref(),
-                now,
-                &|s| running.contains(s),
                 writes,
-                known,
+                now,
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level)?;
             let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
             // K7 (§2.3): owner explicit seat assignment resets an open start breaker and retires its card.
-            if who.session.is_none() && ledger.reset_breaker(&task.id).unwrap_or(false) {
+            if who.session.is_none() && ledger.resume_staffing(&task.id)? {
                 let _ = lock().map(|mut s| s.retire_item_ask(&task.id));
             }
             vec![super::item_ops::stamp_seat_meta(
@@ -1525,7 +1531,7 @@ pub(crate) fn serve(
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            return staff_asked(ctx, &named(&ask.id)?, &ask, who.session.as_deref());
+            return writers::staff_asked(ctx, &named(&ask.id)?, &ask, who.session.as_deref());
         }
         how @ ("done" | "drop") => {
             decides("close")?;
@@ -1634,27 +1640,6 @@ fn cap(word: &str) -> String {
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
         .unwrap_or_default()
-}
-
-/// `task staff`: the seat the caller asked for, on the role's own agent.
-fn staff_asked(
-    TaskContext { registry, home, .. }: TaskContext<'_>,
-    task: &Task,
-    ask: &Ask,
-    by: Option<&str>,
-) -> crate::api::Response {
-    staff_plan(
-        registry,
-        home,
-        task,
-        &ask.text,
-        ask.path.clone(),
-        ask.level,
-        ask.effort.clone(),
-        ask.account.clone(),
-        None,
-        StaffFor::Request(by),
-    )
 }
 
 /// The agent the seated session started as, kept on its seat (`Ledger::seat_kind`) and in the task returned.

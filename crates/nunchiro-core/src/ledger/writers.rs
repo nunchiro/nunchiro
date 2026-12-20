@@ -1,8 +1,42 @@
-//! One writer per task and per physical checkout (K4, §3.4), plus the hidden safety limit
-//! of live seats in a place.
+//! Writer exclusion, place start budgets and atomic work item admission.
 use super::*;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+
+impl Who {
+    /// Task staffing has a stricter depth limit than a plain child start.
+    pub(crate) fn check_staffing(&self, depth: u8) -> Result<(), String> {
+        if !self.decides || depth >= 2 {
+            return Err("only the place coordinator or core may staff, up to depth 2".into());
+        }
+        Ok(())
+    }
+}
+
+/// `task staff`: the seat the caller asked for, on the role's own agent.
+pub(super) fn staff_asked(
+    ctx: TaskContext<'_>,
+    task: &Task,
+    ask: &TaskAsk,
+    by: Option<&str>,
+) -> crate::api::Response {
+    task.check_claim(by, None, crate::queue::now_ms())?;
+    if by.is_some() {
+        ctx.ledger.check_place_start(&task.place)?;
+    }
+    staff_plan(
+        ctx.registry,
+        ctx.home,
+        task,
+        &ask.text,
+        ask.path.clone(),
+        ask.level,
+        ask.effort.clone(),
+        ask.account.clone(),
+        None,
+        StaffFor::Request(by),
+    )
+}
 
 /// Bounded timeout for computing a checkout's real git dir outside the ledger lock (§3.4).
 const CHECKOUT_KEY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -270,46 +304,456 @@ pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
     true
 }
 
-/// The live seats of `place` against the safety limit (`ledger::SAFETY_LIMIT`): the seats of every task
-/// there, open or closed, and the tasks' leads, each once.
-pub(crate) fn live_seats(
-    all: &[Task],
-    place: &Path,
-    live: &dyn Fn(&str) -> bool,
-    lead_seat: &dyn Fn(&str) -> Option<String>,
-) -> usize {
-    let here = || all.iter().filter(|t| t.place == place);
-    here()
-        .flat_map(|t| t.seats.iter().map(|s| s.session.clone()))
-        .chain(here().filter_map(|t| lead_seat(t.lead.as_deref()?)))
-        .filter(|s| live(s))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
-}
-
 /// A one-writer refusal (`one_writer`), however it reached the caller.
 pub(crate) fn writer_refusal(e: &str) -> bool {
     e.contains(ONE_WRITER)
 }
 const ONE_WRITER: &str = "One writer per task.";
 
-const LIMIT_WORDS: &str = "live task seats, its safety limit against runaway loops";
+#[allow(clippy::too_many_arguments)]
+pub(super) fn assign_seat(
+    ctx: ops::TaskContext<'_>,
+    who: &Who,
+    id: &str,
+    session: &str,
+    label: &str,
+    worktree: Option<&Path>,
+    writes: bool,
+    now: u64,
+) -> Result<Task, String> {
+    // The running seats, and the bot and model family the core knows the session as (what the track record
+    // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
+    // Claims also hold the registry through their ledger write. Recheck after the checkout probes.
+    let sessions = ctx
+        .registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let task = ctx
+        .ledger
+        .list()?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| format!("no open task {id}"))?;
+    task.check_claim(
+        who.session.as_deref(),
+        Some(session),
+        crate::queue::now_ms(),
+    )?;
+    let (running, known) = super::record::seat_facts(&sessions, &task, session);
+    ctx.ledger.seat_with_write(
+        &task.id,
+        session,
+        label,
+        worktree,
+        now,
+        &|s| running.contains(s),
+        writes,
+        known,
+    )
+}
 
-/// The hidden safety limit (`SAFETY_LIMIT`): refused while `place` already has that many live task seats (its tasks'
-/// seats and leads; a session started outside every task is not counted).
+pub(super) fn claim(
+    ctx: ops::TaskContext<'_>,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> Result<Vec<Task>, String> {
+    let sessions = ctx
+        .registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let id = ask.id.as_deref().ok_or("board item is not ready")?;
+    if who
+        .session
+        .as_deref()
+        .is_some_and(|sid| sessions.launched_read_only(sid) || sessions.is_core_review_seat(sid))
+    {
+        return Err("read-only sessions cannot claim board items".into());
+    }
+    let item = ctx.ledger.claim_board_item(
+        id,
+        who.place.as_deref(),
+        who.session.as_deref(),
+        now,
+        &|sid| sessions.seat_now(sid).live,
+    )?;
+    Ok(vec![item])
+}
+
+const PLACE_BREAKER: &str = "place-starts";
+fn already_claimed<T>() -> Result<T, String> {
+    Err("board item already claimed; retry after the lease expires".into())
+}
+
+impl Task {
+    fn active_claim(&self, now: u64) -> Option<&str> {
+        self.history
+            .iter()
+            .rev()
+            .find(|e| e.kind == "claim")
+            .filter(|e| now.saturating_sub(e.at) < CLAIM_TTL_MS)
+            .map(|e| e.note.as_str())
+    }
+
+    pub fn check_claim(
+        &self,
+        caller: Option<&str>,
+        assignee: Option<&str>,
+        now: u64,
+    ) -> Result<(), String> {
+        if let (Some(actor), Some(holder)) = (caller, self.active_claim(now))
+            && holder != actor
+            && Some(holder) != assignee
+        {
+            return already_claimed();
+        }
+        Ok(())
+    }
+}
+const CLAIM_TTL_MS: u64 = 120_000;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fanout {
+    agent: Vec<PlannedSeat>,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlannedSeat {
+    id: String,
+    prompt: String,
+    parent: Option<String>,
+    #[serde(default)]
+    after: Vec<String>,
+}
+
+impl Fanout {
+    fn parse(text: &str) -> Result<Self, String> {
+        let mut plan: Self = toml::from_str(text).map_err(|_| "invalid fanout plan")?;
+        if plan.agent.is_empty() || plan.agent.len() > OPEN_MAX {
+            return Err("invalid fanout plan".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for seat in &mut plan.agent {
+            let mut seen = std::collections::BTreeSet::new();
+            seat.after.retain(|id| seen.insert(id.clone()));
+            if seat.id.trim().is_empty()
+                || seat.id.trim() != seat.id
+                || !ids.insert(seat.id.clone())
+                || seat.prompt.trim().is_empty()
+                || seat.after.len() > AFTER_MAX
+            {
+                return Err("invalid fanout plan".into());
+            }
+            task_text(&seat.prompt, &[])?;
+        }
+        let mut sorted = std::collections::BTreeSet::new();
+        while sorted.len() < ids.len() {
+            let before = sorted.len();
+            for seat in &plan.agent {
+                if seat
+                    .after
+                    .iter()
+                    .chain(seat.parent.iter())
+                    .all(|id| sorted.contains(id))
+                {
+                    sorted.insert(seat.id.clone());
+                }
+            }
+            if sorted.len() == before {
+                return Err("fanout has a cycle or unknown dependency".into());
+            }
+        }
+        Ok(plan)
+    }
+}
+
+impl Ledger {
+    pub fn fanout_parallelism(n: usize) -> Result<usize, String> {
+        if !(1..=32).contains(&n) {
+            return Err("--max-parallel must be between 1 and 32".into());
+        }
+        Ok(n)
+    }
+
+    /// The CLI can preview without even opening a socket. The core repeats
+    /// validation for a real request before entering the write transaction.
+    pub fn validate_fanout(text: &str) -> Result<(), String> {
+        Fanout::parse(text).map(drop)
+    }
+
+    pub(super) fn fanout(
+        &self,
+        who: &Who,
+        text: &str,
+        preview: bool,
+        now: u64,
+    ) -> Result<Vec<Task>, String> {
+        if !who.decides {
+            return Err("only the coordinator of a place or the user may make a task".into());
+        }
+        let place = who
+            .place
+            .as_deref()
+            .ok_or("name the project with --project")?;
+        let plan = Fanout::parse(text)?;
+        if preview {
+            return Ok(vec![]);
+        }
+        self.change_then(
+            |s| {
+                if open_non_manual_count(&s.tasks) + plan.agent.len() > OPEN_MAX {
+                    return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
+                }
+                let ids: BTreeMap<_, _> = plan
+                    .agent
+                    .iter()
+                    .enumerate()
+                    .map(|(i, seat)| (&seat.id, format!("t{}", s.next + i as u32)))
+                    .collect();
+                let mut created = vec![];
+                for seat in &plan.agent {
+                    let (title, accept) = task_text(&seat.prompt, &[])?;
+                    let after = seat.after.iter().map(|id| ids[id].clone()).collect();
+                    let parent = seat.parent.as_ref().map(|id| ids[id].as_str());
+                    let mut task = build_new_task(
+                        ids[&seat.id].clone(),
+                        place,
+                        who.lead.as_deref(),
+                        title,
+                        accept,
+                        false,
+                        parent,
+                        None,
+                        None,
+                        after,
+                        &who.name,
+                        now,
+                    )?;
+                    self.stamp_skills(&mut task);
+                    created.push(task.id.clone());
+                    s.tasks.push(task);
+                    s.next += 1;
+                }
+                Ok((created, true))
+            },
+            |s, ids| ids.iter().map(|id| task_by_id(s, id)).collect(),
+        )
+    }
+}
+
+/// Compatibility check for older ledgers with a task-backed latch. New
+/// starts check and update the independent place state only at admission.
 pub(crate) fn under_limit(
     all: &[Task],
     place: &Path,
-    live: &dyn Fn(&str) -> bool,
-    lead_seat: &dyn Fn(&str) -> Option<String>,
+    _live: &dyn Fn(&str) -> bool,
+    _lead_seat: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
-    if live_seats(all, place, live, lead_seat) >= SAFETY_LIMIT {
+    if let Some(task) = all.iter().find(|t| {
+        t.place == place
+            && t.closed.is_none()
+            && t.watch.breaker_open
+            && t.watch.breaker_roots.contains_key(PLACE_BREAKER)
+    }) {
         return Err(format!(
-            "Refused: this place already has {SAFETY_LIMIT} {LIMIT_WORDS}. Wait for a seat to end, or close one you \
-             no longer need."
+            "start_breaker_open: staffing paused for this place; resume task {} as owner",
+            task.id
         ));
     }
     Ok(())
+}
+
+fn state_error<T>() -> Result<T, String> {
+    Err(
+        "start_state_unavailable: cannot read or save place starts; reset the breaker as owner"
+            .into(),
+    )
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlaceStarts {
+    starts: Vec<u64>,
+    breaker_open: bool,
+}
+type Windows = BTreeMap<PathBuf, PlaceStarts>;
+
+impl Ledger {
+    // The caller holds CHANGE. Old files contain just the timestamp arrays.
+    fn start_windows(&self) -> Result<Windows, String> {
+        let path = self.file.with_file_name("place-starts.json");
+        let file = match store::open_regular(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Windows::new()),
+            Err(_) => return state_error(),
+        };
+        let bytes = store::read_capped(file, FILE_MAX).or_else(|_| state_error())?;
+        serde_json::from_slice(&bytes).or_else(|_| {
+            let old: BTreeMap<PathBuf, Vec<u64>> =
+                serde_json::from_slice(&bytes).or_else(|_| state_error())?;
+            Ok(old
+                .into_iter()
+                .map(|(p, starts)| {
+                    (
+                        p,
+                        PlaceStarts {
+                            starts,
+                            breaker_open: false,
+                        },
+                    )
+                })
+                .collect())
+        })
+    }
+
+    fn save_start_windows(&self, windows: &Windows) -> Result<(), String> {
+        let bytes = serde_json::to_vec(windows).or_else(|_| state_error())?;
+        store::write_capped(
+            &self.file.with_file_name("place-starts.json"),
+            &bytes,
+            FILE_MAX,
+        )
+        .or_else(|_| state_error())
+    }
+
+    pub(super) fn check_place_start(&self, place: &Path) -> Result<(), String> {
+        if self
+            .start_windows()?
+            .get(place)
+            .is_some_and(|w| w.breaker_open)
+        {
+            return Err(
+                "start_breaker_open: staffing paused for this place; resume as owner".into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Explicit owner recovery also works in a place without tasks.
+    pub fn reset_place_breaker(&self, place: &Path) -> Result<bool, String> {
+        let _lock = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+        self.clear_place_starts(place, true)
+    }
+
+    pub(crate) fn resume_place_staffing(&self, place: &Path) -> Result<bool, String> {
+        let _lock = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+        self.clear_place_starts(place, false)
+    }
+
+    pub(super) fn clear_place_starts(&self, place: &Path, explicit: bool) -> Result<bool, String> {
+        let windows = match self.start_windows() {
+            Ok(mut windows) => {
+                if !windows
+                    .get(place)
+                    .is_some_and(|w| explicit || w.breaker_open)
+                {
+                    return Ok(false);
+                }
+                windows.remove(place);
+                windows
+            }
+            // A normal tab open cannot tell which place was paused in a damaged file.
+            Err(_) if explicit => Windows::new(),
+            Err(e) => return Err(e),
+        };
+        self.save_start_windows(&windows)?;
+        Ok(true)
+    }
+
+    /// Serialized with task changes, including owner reset. Failed authorization
+    /// never reaches the rate window. Expiry prunes timestamps, never a latch.
+    pub(crate) fn admit_place_start(
+        &self,
+        place: &Path,
+        depth_ok: bool,
+        now: u64,
+    ) -> Result<(), String> {
+        use defaults::{RATE_LIMIT_STARTS, RATE_LIMIT_WINDOW_MS};
+        if !depth_ok {
+            return Err("only the place coordinator or core may staff, up to depth 2".into());
+        }
+        let tripped = {
+            let _lock = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+            let mut windows = self.start_windows()?;
+            windows.retain(|_, w| {
+                w.starts
+                    .retain(|at| now.saturating_sub(*at) < RATE_LIMIT_WINDOW_MS);
+                w.breaker_open || !w.starts.is_empty()
+            });
+            let window = windows.entry(place.into()).or_default();
+            if window.breaker_open {
+                return Err(
+                    "start_breaker_open: staffing paused for this place; resume as owner".into(),
+                );
+            }
+            let full = window.starts.len() >= RATE_LIMIT_STARTS;
+            if full {
+                window.breaker_open = true;
+            } else {
+                window.starts.push(now);
+            }
+            self.save_start_windows(&windows)?;
+            full
+        };
+        if tripped {
+            crate::events::tasks(place);
+            return Err("start_breaker_open: this place reached 24 starts in 10 minutes".into());
+        }
+        Ok(())
+    }
+
+    /// Check the lease and record the authenticated actor in one ledger write.
+    pub(super) fn claim_board_item(
+        &self,
+        id: &str,
+        place: Option<&Path>,
+        actor: Option<&str>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Result<Task, String> {
+        self.change_then(
+            |s| {
+                let index = s
+                    .tasks
+                    .iter()
+                    .position(|t| {
+                        t.id == id && place.is_none_or(|p| t.place == p) && t.closed.is_none()
+                    })
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                let task = &s.tasks[index];
+                if actor.is_some() {
+                    self.check_place_start(&task.place)?;
+                    if task.custody.holder == CustodyHolder::Owner {
+                        return Err("only the owner can claim this board item".into());
+                    }
+                }
+                if task.seats.iter().any(|s| live(&s.session))
+                    || task.wait.is_some()
+                    || task.ask.is_some()
+                    || task.watch.breaker_open
+                    || !blockers(task, &s.tasks).is_empty()
+                {
+                    return Err("board item is not ready".into());
+                }
+                if task.active_claim(now).is_some() {
+                    return already_claimed();
+                }
+                let task = &mut s.tasks[index];
+                task.history.retain(|e| e.kind != "claim");
+                task.history.push(ItemEvent {
+                    at: now,
+                    kind: "claim".into(),
+                    note: actor.unwrap_or("owner").into(),
+                });
+                let excess = task.history.len().saturating_sub(close::HISTORY_MAX);
+                task.history.drain(..excess);
+                task.updated = now;
+                Ok(((), true))
+            },
+            |s, ()| task_by_id(s, id),
+        )
+    }
 }
 
 impl Ledger {
@@ -377,3 +821,6 @@ impl Ledger {
         Ok(())
     }
 }
+
+#[cfg(test)]
+pub(super) mod scale_tests;

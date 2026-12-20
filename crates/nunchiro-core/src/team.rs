@@ -9,6 +9,7 @@
 //! express these ops. Everything is under Nunchiro's own data folder; nothing here writes an agent's config folder.
 use crate::api::{AgentKind, ChatReq, Reply};
 use crate::hands::steer::Steer;
+use crate::machines::admission::Admission;
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -921,8 +922,8 @@ pub(crate) enum Opener<'a> {
     WindowAnyway,
     /// Ticket 1096: the window's "New Lead conversation": a new session, never the old conversation resumed.
     /// Ticket 1130 B-L3 round 2: with the session that started the old seat (a worker's Lead), which the new seat keeps.
-    /// The second field: a turnover's takeover text (`turnover::run`: the check's outcome and the quoted note).
-    Fresh(Option<String>, Option<&'a str>),
+    /// The second field: a turnover's takeover text and trigger (`turnover::run`: the check's outcome and the quoted note).
+    Fresh(Option<String>, Option<(&'a str, turnover::How)>),
     /// Ticket 1130 B-L3: the window's Undo of a new conversation: this ended seat's conversation is continued, in
     /// place of the seat the new conversation opened (the second id), which must still be the teammate's seat.
     Undo(&'a str, &'a str),
@@ -933,6 +934,16 @@ pub(crate) enum Opener<'a> {
 }
 
 impl Opener<'_> {
+    fn admission(&self) -> Admission<'static> {
+        match self {
+            Self::Fresh(_, Some((_, how))) => how.admission(),
+            Self::Window | Self::WindowAnyway | Self::Fresh(_, None) | Self::Undo(..) => {
+                Admission::Tab
+            }
+            Self::Schedule(..) | Self::Lead(_) => Admission::Worker,
+        }
+    }
+
     /// How a seat this opener starts is held under memory pressure, and its name in the hold's log line. A new
     /// conversation is checked before its handover (the window's `TeamOpen`), and an Undo resumes, so neither is held here.
     fn pressure(&self) -> Option<(crate::pressure::Who, &'static str)> {
@@ -1073,12 +1084,6 @@ fn shell_refuses(opener: &Opener, session: &crate::api::Session, name: &str) -> 
 /// keeps the task and its level. A task with no level never replaces a seat. A level the user picked on the seat's
 /// row (`next_level`) goes before the asked one, once.
 /// A schedule's level is not used for a teammate that leads its place (below).
-fn lead_worker_cap(home: &Path, opener: &Opener) -> Result<Option<u32>, String> {
-    match opener {
-        Opener::Lead(_) => crate::machines::admission::effective_cap(home, None),
-        _ => Ok(None),
-    }
-}
 pub(crate) fn open_seat(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     id: &str,
@@ -1100,7 +1105,7 @@ pub(crate) fn open_seat(
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         // A turnover's checked note goes to any bot that coordinates, a lead or not.
-        Opener::Fresh(_, Some(section)) => format!("{prompt}\n\n{section}"),
+        Opener::Fresh(_, Some((section, _))) => format!("{prompt}\n\n{section}"),
         Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
         _ => prompt,
     };
@@ -1310,7 +1315,6 @@ pub(crate) fn open_seat(
             return Err(e);
         }
     };
-    let lead_cap = lead_worker_cap(&home, &opener)?;
     let mut sessions = lock()?;
     // The preparation ran outside the lock (after one Codex look): a core the owner stopped meanwhile starts nothing,
     // a seat another open made meanwhile is the seat, and a lead that ended or lost its role meanwhile opens nobody.
@@ -1340,12 +1344,13 @@ pub(crate) fn open_seat(
         (None, _) => None,
     };
     // A start that fails has closed nothing: the seat stays live.
-    if matches!(&opener, Opener::Lead(_)) && old.is_none() {
-        crate::machines::admission::check_commit_slot(&mut sessions, lead_cap)?;
-    }
-    let started = match &opener {
-        Opener::Lead(caller) => sessions.start_granted(caller, &launch, false),
-        _ => sessions.start_with_parent(&launch, parent.as_deref().or(old.as_deref())),
+    let started = match (&opener, old.as_deref()) {
+        (Opener::Lead(caller), old) => {
+            let kind = Admission::teammate(old);
+            sessions.start_granted_as(caller, &launch, false, kind, |_| Ok(()))
+        }
+        (_, Some(old)) => launch.replace(&mut sessions, old),
+        _ => launch.start_as(&mut sessions, parent.as_deref(), opener.admission()),
     };
     let session = started.map_err(|e| if undo { undo_kept(e) } else { e })?;
     launch.committed = true;

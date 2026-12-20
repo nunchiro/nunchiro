@@ -452,6 +452,15 @@ fn acp_home_bot_default_deny_excludes_ungranted_home_servers() {
 
 #[test]
 fn problem_fix_restart_preserves_placed_by_even_without_resume_id() {
+    restart_owner_tab(false);
+}
+
+#[test]
+fn problem_fix_on_owner_tab_uses_tab_admission_and_is_never_refused_at_cap() {
+    restart_owner_tab(true);
+}
+
+fn restart_owner_tab(at_cap: bool) {
     let (home, proj_a, _) = acp_home("problem-fix-placed");
     let log = home.join("agent.log");
     approve_fake_acp(&home, "demo-acp", &log, &[]);
@@ -497,6 +506,12 @@ fn problem_fix_restart_preserves_placed_by_even_without_resume_id() {
     core.save().unwrap();
 
     let reg = std::sync::Mutex::new(core);
+    if at_cap {
+        let mut config = crate::machines::meta::load(&home).unwrap();
+        config.this_mac.max_workers = Some(1);
+        crate::machines::meta::save(&home, &config).unwrap();
+        reg.lock().unwrap().reserve_worker_slot(Some(1)).unwrap();
+    }
     let reply = crate::sessions::handoff_acp::problem_fix(
         &reg,
         None,
@@ -507,6 +522,8 @@ fn problem_fix_restart_preserves_placed_by_even_without_resume_id() {
     let Reply::Started { session, .. } = reply else {
         panic!("expected Reply::Started");
     };
+    assert!(session.start_receipt.is_none() && session.parent.is_none());
+    assert!(!home.join("place-starts.json").exists());
     assert_eq!(
         session.placed_by.as_ref(),
         Some(&expected),

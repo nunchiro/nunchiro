@@ -378,10 +378,8 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
     assert!(!l.seats_read_only(&["nobody".into()]));
 }
 
-/// Lead structure m5 F4: the old "live seats" setting reads and limits nothing; only the hidden safety limit stops a
-/// runaway place.
 #[test]
-fn the_old_seat_cap_is_gone_and_the_safety_limit_holds() {
+fn neither_the_legacy_place_cap_nor_the_start_budget_limits_live_seats() {
     let old: Place = serde_json::from_str(r#"{"way":"team","seats":"ask","cap":2}"#).unwrap();
     assert!(!serde_json::to_string(&old).unwrap().contains("cap"));
     let home = home("safety");
@@ -405,13 +403,9 @@ fn the_old_seat_cap_is_gone_and_the_safety_limit_holds() {
     let no_lead = |_: &str| None;
     // Past the old cap of 2, under the limit: no refusal.
     under_limit(&all, &place, &|_| true, &no_lead).unwrap();
-    // The lead's seat makes 16.
+    // A lead brings the live count to the start budget. Preflight still admits work.
     let lead = |_: &str| Some("lead-seat".to_string());
-    let no = under_limit(&all, &place, &|_| true, &lead).unwrap_err();
-    assert!(
-        no.contains("16 live task seats") && no.contains("safety limit"),
-        "{no}"
-    );
+    under_limit(&all, &place, &|_| true, &lead).unwrap();
     // Ended seats do not count.
     under_limit(&all, &place, &|s| s == "lead-seat", &lead).unwrap();
 }

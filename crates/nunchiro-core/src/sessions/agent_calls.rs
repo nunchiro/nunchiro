@@ -738,6 +738,17 @@ impl Sessions {
         launch: &Launch,
         remote: bool,
     ) -> Result<Session, String> {
+        self.start_granted_as(caller, launch, remote, Admission::PlainChild, |_| Ok(()))
+    }
+
+    pub(crate) fn start_granted_as(
+        &mut self,
+        caller: &crate::grants::Caller,
+        launch: &Launch,
+        remote: bool,
+        admission: Admission<'_>,
+        commit: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<Session, String> {
         // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` on all non-shell starts (including resume).
         if launch.start.kind != AgentKind::Shell {
             self.check_depth(&caller.id)?;
@@ -766,6 +777,10 @@ impl Sessions {
             .as_ref()
             .filter(|(t, _)| lead.is_some() && t.lead == lead)
             .map(|(_, cwd)| cwd.clone());
+        if seat_in.is_some() {
+            self.task_caller(Some(caller), None)?
+                .check_staffing(self.session_depth(&caller.id))?;
+        }
         if launch.start.kind != AgentKind::Shell {
             let in_task = ledger.of_worktree(&launch.cwd).map(|t| t.place);
             let project =
@@ -782,7 +797,15 @@ impl Sessions {
         if let Some(account) = &lead_line {
             self.lead_any_line(caller, launch, account)?;
         }
-        let mut child = self.start_with_parent(launch, Some(&caller.id))?;
+        let parent = match admission {
+            Admission::Replacement(old) => {
+                self.entries.get(old).and_then(|e| e.meta.parent.clone())
+            }
+            _ => Some(caller.id.clone()),
+        };
+        // A busy worktree retries the grant checks while the reservation is still held.
+        commit(self)?;
+        let mut child = launch.start_as(self, Some(&caller.id), admission)?;
         // The task is the caller's words, so what the caller read from outside comes with it.
         super::memory::pass_on(self, &caller.id, &child.id);
         if let Some(cwd) = &seat_in {
@@ -807,9 +830,9 @@ impl Sessions {
                 launch.worktree_created.is_created(),
             );
         }
-        self.grants
-            .parents
-            .insert(child.id.clone(), caller.id.clone());
+        if let Some(parent) = &parent {
+            self.grants.parents.insert(child.id.clone(), parent.clone());
+        }
         if worktree {
             self.grants
                 .worktrees
@@ -817,7 +840,7 @@ impl Sessions {
         }
         // V2.5-30: the parent link on the stored record outlives a core restart (the grants map does not). The child
         // already runs, so a failed save is logged, not returned; the next save writes it.
-        child.parent = Some(caller.id.clone());
+        child.parent = parent;
         // After one Codex look: a session's own start never takes a teammate's seat, also when it resumes a seat's
         // conversation (the resumed run would carry the mark, and a lead's mark opens its place's teammates). A seat
         // is marked only by `team::open_seat`, after this.

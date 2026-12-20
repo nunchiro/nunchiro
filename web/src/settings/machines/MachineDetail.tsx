@@ -357,7 +357,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
           <p className="mach-help" data-max-help="">
             {m.max == null ? t('machineUi.capAuto', { room: room ?? dash }) : t('machineUi.capSet', { n: m.max })}
             {m.local && m.max != null && ` ${t('machineUi.ownNever')}`}
-            {' '}{t('machineUi.capInterim')}
+            {' '}{t('machineUi.capRunning')}
           </p>
           {over && <p className="mach-help warn" role="status">{t('machineUi.capMax', { n: limit })}</p>}
           {m.max != null && <button type="button" className="mach-link" disabled={busy} onClick={() => void acts.set(m, { max_workers: null })}>{t('machineUi.capReset')}</button>}

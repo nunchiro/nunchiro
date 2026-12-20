@@ -964,8 +964,7 @@ impl Sessions {
         self.start_modes = modes;
         // The old agent has stopped: a confined seat's own Codex home is made clean again, since the seat could
         // plant files there after the switch's first refresh.
-        let mut result =
-            refresh_seat_home(&launch).and_then(|()| self.start_with_parent(&launch, Some(id)));
+        let mut result = refresh_seat_home(&launch).and_then(|()| launch.replace(self, id));
         self.start_modes = None;
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
         match &mut result {

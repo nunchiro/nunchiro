@@ -156,6 +156,15 @@ pub enum How {
     Keep,
 }
 
+impl How {
+    pub(super) fn admission(self) -> Admission<'static> {
+        match self {
+            Self::Now | Self::Finish | Self::Anyway | Self::Retry => Admission::Tab,
+            Self::Budget | Self::Context | Self::Keep => Admission::Turnover,
+        }
+    }
+}
+
 /// One core's file: the shown states, and the turns each kept session's budget was raised by.
 #[derive(Default, Serialize, Deserialize)]
 struct Disk {
@@ -969,15 +978,14 @@ fn turn_over(
     }
     let text = quote(&note);
     // The tasks carried over, counted before the takeover (nothing fails after it).
-    let ((starting, budget_text), carried) = (
-        takeover_lines(home, place, budget),
-        open_tasks(home, place)?.len(),
-    );
+    let (starting, budget_text) = takeover_lines(home, place, budget);
+    let carried = open_tasks(home, place)?.len();
     let started = match old.teammate.clone() {
         Some(bot) => bot_seat(
             registry,
             &old,
             &bot,
+            how,
             &takeover(true, &budget_text, &checked, &text, anyway),
             wait,
         ),
@@ -986,6 +994,7 @@ fn turn_over(
             home,
             &start,
             &old,
+            how,
             &takeover(false, &budget_text, &checked, &text, anyway),
         ),
     };
@@ -1112,6 +1121,7 @@ fn bot_seat(
     registry: &Mutex<crate::sessions::Sessions>,
     old: &crate::api::Session,
     bot: &str,
+    how: How,
     section: &str,
     wait: std::time::Duration,
 ) -> Result<Opened, String> {
@@ -1121,7 +1131,7 @@ fn bot_seat(
         bot,
         None,
         old.level,
-        Opener::Fresh(old.parent.clone(), Some(section)),
+        Opener::Fresh(old.parent.clone(), Some((section, how))),
     )
 }
 
@@ -1133,10 +1143,16 @@ fn named_session(
     home: &Path,
     start: &crate::api::StartSession,
     old: &crate::api::Session,
+    how: How,
     section: &str,
 ) -> Result<Opened, String> {
-    let session = match crate::http::start_like_window(registry, home, start, old.ran_mode.clone())?
-    {
+    let session = match crate::http::start_like_window(
+        registry,
+        home,
+        start,
+        old.ran_mode.clone(),
+        how.admission(),
+    )? {
         Reply::Started { session, .. } => session,
         _ => return Err("the fresh session did not start".into()),
     };

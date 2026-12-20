@@ -246,15 +246,27 @@ impl Ledger {
         Ok(changed)
     }
 
-    /// Explicitly resets the breaker on open `task_id` (owner action or failover to another account).
+    /// An explicit owner reset also clears the rolling window.
     pub fn reset_breaker(&self, task_id: &str) -> Result<bool, String> {
+        self.reset_starts(task_id, true)
+    }
+
+    /// An owner assignment resumes a paused place. Ordinary assignments
+    /// (including each seat of a plan) must not erase a healthy window.
+    pub(crate) fn resume_staffing(&self, task_id: &str) -> Result<bool, String> {
+        self.reset_starts(task_id, false)
+    }
+
+    fn reset_starts(&self, task_id: &str, explicit: bool) -> Result<bool, String> {
         let mut changed = false;
         let _ = self.change_task_with_wakes(task_id, |t, _| {
             if t.closed.is_some() {
                 return Ok(false);
             }
-            changed = reset(t);
-            Ok(changed)
+            let cleared = self.clear_place_starts(&t.place, explicit)?;
+            let task_changed = reset(t);
+            changed = task_changed || cleared;
+            Ok(task_changed)
         })?;
         Ok(changed)
     }

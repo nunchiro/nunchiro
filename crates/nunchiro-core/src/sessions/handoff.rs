@@ -813,14 +813,8 @@ pub(super) fn precheck_handoff_launch(
     if launch.start.kind == AgentKind::Acp {
         check_acp_handoff_permission_ceiling(sessions, all, from, launch)?;
         super::handoff_acp::precheck_acp_handoff(sessions, from, launch)?;
-    } else if sessions
-        .entries
-        .values()
-        .filter(|e| replacing != Some(e.meta.id.as_str()) && e.pty.is_some())
-        .count()
-        >= 32
-    {
-        return Err("maximum 32 retained PTYs; close an exited session first".into());
+    } else {
+        super::start::admit_pty(sessions, replacing)?;
     }
     if launch.start.resume.is_some() {
         precheck_handoff_resume(sessions, &launch.start, &launch.project, replacing)?;

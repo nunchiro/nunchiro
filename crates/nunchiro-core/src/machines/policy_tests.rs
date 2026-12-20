@@ -1206,13 +1206,20 @@ fn s2_s4_s1_narrow_widen_preserves_folders_caps_over_64_and_legacy_forget_read_o
         Some(&PathBuf::from("/remote/proj"))
     );
 
-    // Fable S4: v2 cap > 64 is preserved by admission::effective_cap!
+    // Preserve the configured maximum on disk, but admit within the machine budget.
     let mut v2 = load_v2(h.path()).unwrap();
     v2.this_machine.max_workers = Some(96);
     save_v2(h.path(), &v2).unwrap();
     assert_eq!(
-        machines::admission::effective_cap(h.path(), None).unwrap(),
+        load_v2(h.path()).unwrap().this_machine.max_workers,
         Some(96)
+    );
+    let limit = machines::health::collect_counts(h.path(), 0, 0)
+        .capacity
+        .limit;
+    assert_eq!(
+        machines::admission::effective_cap(h.path(), None).unwrap(),
+        Some(96.min(limit))
     );
 
     // Carbon N3 & C4: validate_role_note strips invisible Unicode Tag/BiDi/zero-width chars;

@@ -745,7 +745,7 @@ fn commit_failover(
     sessions.start_checks(prepared)?;
     sessions.derive_start_reach(prepared, Some(&plan.old_id))?;
     stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
-    let mut session = sessions.start_with_parent(prepared, Some(&plan.old_id))?;
+    let mut session = prepared.replace(&mut sessions, &plan.old_id)?;
     prepared.committed = true;
     restore_failover_meta(&mut sessions, &mut session, plan);
     let breaker_reset = match ledger.reseat_failover(

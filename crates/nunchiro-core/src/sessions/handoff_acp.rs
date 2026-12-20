@@ -507,7 +507,7 @@ fn finish_non_item_handoff(
                     crate::ledger::under_limit(all, &task.place, &live, &|l| sessions.seat_of(l))?;
                 }
             }
-            let session = match sessions.start_with_parent_preserving_breaker(launch, Some(from)) {
+            let session = match launch.replace(sessions, from) {
                 Ok(session) => session,
                 // V2-4b: an ACP agent that cannot start leaves a failed row with its card (none for an entry that
                 // is not approved or changed: the window opens the setup sheet).
@@ -674,9 +674,7 @@ fn resolve_commit_target(
             carry_source_readonly_sandbox(sessions, from, launch);
             super::handoff::precheck_handoff_launch(sessions, from, task_now, all, launch, None)
                 .map_err(|e| (e, false))?;
-            let session = sessions
-                .start_with_parent_preserving_breaker(launch, Some(from))
-                .map_err(|e| (e, true))?;
+            let session = launch.replace(sessions, from).map_err(|e| (e, true))?;
             launch.committed = true;
             carry_source_level_after_start(sessions, from, &session.id);
             Ok((session.id, true))
@@ -1236,11 +1234,13 @@ pub(crate) fn problem_fix(
     if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
         return Err("core is stopping".into());
     }
-    let prior_placed_by = sessions
-        .entries
-        .get(id)
-        .and_then(|e| e.meta.placed_by.clone());
-    let mut session = sessions.start_with_parent(&launch, Some(id))?;
+    let prior = &sessions.entries[id].meta;
+    let prior_placed_by = prior.placed_by.clone();
+    let mut session = if crate::machines::admission::is_worker_entry(prior, true) {
+        sessions.start_with_parent(&launch, Some(id))?
+    } else {
+        launch.start_as(&mut sessions, Some(id), Admission::Tab)?
+    };
     if session.placed_by.is_none()
         && let Some(pb) = prior_placed_by
         && let Some(entry) = sessions.entries.get_mut(&session.id)

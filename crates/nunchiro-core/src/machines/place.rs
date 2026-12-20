@@ -773,7 +773,7 @@ fn evaluate_candidate(
         push_unique(&mut blocked, "placement_off");
     }
 
-    let (active, starting, _limit, suggested, dest_owner_max) = match &facts.health {
+    let (active, starting, limit, suggested, dest_owner_max) = match &facts.health {
         Some(h) => (
             h.capacity.active,
             h.capacity.starting.max(facts.starting),
@@ -783,8 +783,13 @@ fn evaluate_candidate(
         ),
         None => (facts.active, facts.starting, None, 4, None),
     };
-    let effective_cap = super::admission::min_some(eff.max_workers, dest_owner_max);
+    let owner_cap = super::admission::min_some(eff.max_workers, dest_owner_max);
     let counts_as_worker = !(facts.machine.is_local() && ask.class == SeatClass::OwnerSession);
+    let effective_cap = if counts_as_worker {
+        super::admission::min_some(owner_cap, limit)
+    } else {
+        owner_cap
+    };
     let used = active.saturating_add(starting);
     if counts_as_worker
         && let Some(cap) = effective_cap
@@ -792,14 +797,15 @@ fn evaluate_candidate(
     {
         push_unique(&mut blocked, "full");
     }
-    // Pre-SCALE-01: `capacity.limit` is derived from default `rlim_cur` (often 256 -> limit 12 on macOS),
-    // so it stays advisory until SCALE-01 raises `RLIMIT_NOFILE` at core startup. Keep `machine_limit`
-    // in `REASON_CODES` and `check_explicit_target` ready for SCALE-01.
 
     let mut demoted = Vec::new();
     check_health_and_demotions(facts, fleet, &active_conds, &mut blocked, &mut demoted);
 
-    let scale = effective_cap.unwrap_or(suggested).max(1) as f32;
+    // The RAM suggestion guides balancing without refusing an otherwise eligible worker.
+    let scale = owner_cap
+        .unwrap_or(suggested)
+        .min(limit.unwrap_or(u32::MAX))
+        .max(1) as f32;
     let free_share = (scale - used as f32) / scale;
     Candidate {
         machine: facts.machine.clone(),

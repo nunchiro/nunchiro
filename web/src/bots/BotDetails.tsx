@@ -5,7 +5,7 @@ import { ErrorLine, rawError } from '../errors';
 import { draftOf, saveOp, type Draft } from '../features/team';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
-import { setTeam, type Team, type Teammate } from '../lead/lead';
+import { setTeam, useTeamNow, type Team, type Teammate } from '../lead/lead';
 import { PLAIN } from '../plainText';
 import type { Schedule } from '../schedule/schedules';
 import { Select } from '../settings/shell/Row';
@@ -23,12 +23,14 @@ function Info({ t, label, text }: { t: T; label: string; text: string }) {
 }
 
 export function BotDetails({ core, t, bot, mate, projects, home }: { core: CoreClient; t: T; bot: Bot; mate: Teammate; projects: string[]; home?: string }) {
-  const [draft, setDraft] = useState<Draft>(() => draftOf(mate));
+  const team = useTeamNow();
+  const savedPrivate = team.reaches?.[mate.id]?.private === true;
+  const [draft, setDraft] = useState<Draft>(() => draftOf(mate, savedPrivate));
   const [error, setError] = useState<unknown>('');
   const [busy, setBusy] = useState(false);
-  const saved = JSON.stringify(draftOf(mate));
+  const saved = JSON.stringify(draftOf(mate, savedPrivate));
   useEffect(() => {
-    setDraft(draftOf(mate));
+    setDraft(draftOf(mate, savedPrivate));
     setError('');
   }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = JSON.stringify(draft) !== saved;
@@ -41,10 +43,11 @@ export function BotDetails({ core, t, bot, mate, projects, home }: { core: CoreC
     setBusy(true);
     setError('');
     try {
-      const got = (await core.request(saveOp(draft))) as Team;
+      const op = saveOp({ ...draft, privateReach: draft.privateReach !== savedPrivate ? draft.privateReach : undefined });
+      const got = (await core.request(op)) as Team;
       setTeam(got);
       const now = got.teammates.find((m) => m.id === mate.id);
-      if (now) setDraft(draftOf(now));
+      if (now) setDraft(draftOf(now, got.reaches?.[mate.id]?.private === true));
     } catch (err) {
       setError(err);
     } finally {
@@ -98,13 +101,20 @@ export function BotDetails({ core, t, bot, mate, projects, home }: { core: CoreC
             </label>
             <Info t={t} label={t('lead.leads')} text={t('lead.leadsNote')} />
           </div>
+          <div className="team-leads">
+            <label className="team-lead">
+              <input type="checkbox" data-bot-private-reach checked={!!draft.privateReach} onChange={(e) => setDraft({ ...draft, privateReach: e.target.checked })} />
+              <span>{t('lead.privateReach')}</span>
+            </label>
+            <Info t={t} label={t('lead.privateReach')} text={t('lead.privateReachNote')} />
+          </div>
           <ErrorLine t={t} error={error ? rawError(error) : ''} />
           <div className="bot-acts">
             <button type="submit" className="btn p" disabled={busy || !dirty || !draft.name.trim() || !draft.job.trim()} aria-busy={busy || undefined}>
               {t('team.save')}
             </button>
             {dirty && (
-              <button type="button" className="btn" disabled={busy} onClick={() => (setDraft(draftOf(mate)), setError(''))}>
+              <button type="button" className="btn" disabled={busy} onClick={() => (setDraft(draftOf(mate, savedPrivate)), setError(''))}>
                 {t('team.cancel')}
               </button>
             )}

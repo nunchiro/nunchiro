@@ -353,9 +353,11 @@ fn shown(space: &str, tab: Option<u32>, tell: impl FnOnce()) -> Result<(), Strin
 /// A tab number outside the space is refused before anything is taken.
 fn drive(app: &AppHandle, space: &str, tab: Option<u32>) -> Result<tauri::Webview, String> {
     let label = agent::tab_of(space, tab)?;
+    let view = app
+        .get_webview(&label)
+        .ok_or_else(|| "The browser view is not open".to_string())?;
     owner_acts(space, &label, || control::take(app, space, None));
-    app.get_webview(&label)
-        .ok_or_else(|| "The browser view is not open".to_string())
+    Ok(view)
 }
 
 /// Ticket 328 part 2: places an agent's later tab in the slot. Only an open tab: the pane never creates an agent's tab.
@@ -893,7 +895,9 @@ mod tests {
         assert!(body("pubasyncfnbrowser_tabs(").contains("main_window_only(&webview)?"));
         assert!(!body("fnshow_tab(").contains("WebviewBuilder"));
         let drive = body("fndrive(");
-        assert!(drive.find("agent::tab_of(").unwrap() < drive.find("control::take(").unwrap());
+        let at = |s| drive.find(s).unwrap();
+        assert!(at("agent::tab_of(") < at("control::take("));
+        assert!(at("get_webview(") < at("control::take("));
         for cmd in [
             "browser_go(",
             "browser_back(",
@@ -904,10 +908,7 @@ mod tests {
         ] {
             let b = body(&format!("pubfn{cmd}"));
             assert!(b.contains("drive(&app,&space,tab)?"), "{cmd}");
-            assert!(
-                !b.contains("control::take("),
-                "{cmd} takes only through drive"
-            );
+            assert!(!b.contains("control::take("), "{cmd}");
         }
     }
 

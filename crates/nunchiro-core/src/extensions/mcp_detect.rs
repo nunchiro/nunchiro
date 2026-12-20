@@ -133,10 +133,32 @@ fn enabled_names(val: Option<&serde_json::Value>) -> Result<Vec<String>, ()> {
 fn first_private(list: Result<Vec<String>, ()>, path: &Path) -> Private {
     match list {
         Err(()) => Some(unreadable(path)),
-        Ok(list) => list
-            .iter()
-            .find(|name| name_is_private(name))
-            .map(|name| named(name, path)),
+        Ok(list) => {
+            let mut found: Vec<&str> = list
+                .iter()
+                .filter(|name| name_is_private(name))
+                .map(String::as_str)
+                .collect();
+            if found.is_empty() {
+                return None;
+            }
+            if found.len() == 1 {
+                return Some(named(found[0], path));
+            }
+            const MAX_SHOWN: usize = 4;
+            let extra = found.len().saturating_sub(MAX_SHOWN);
+            found.truncate(MAX_SHOWN);
+            let joined = found
+                .iter()
+                .map(|n| format!("\"{n}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if extra > 0 {
+                Some(format!("{joined} (+{extra} more) in {}", path.display()))
+            } else {
+                Some(format!("{joined} in {}", path.display()))
+            }
+        }
     }
 }
 

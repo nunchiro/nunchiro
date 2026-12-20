@@ -468,10 +468,7 @@ impl Sessions {
         let source = meta
             .filter(|_| on && entry_reach.is_some())
             .and_then(|m| self.private_source(&SeatSources::of_meta(m, &self.home)));
-        crate::browser::check_reach(true, reach).map_err(|e| match &source {
-            Some(src) => format!("{e} (private source: {src})"),
-            None => e,
-        })?;
+        crate::browser::check_reach_with_source(true, reach, source.clone())?;
         if let Some(src) = source.filter(|_| !reach.private) {
             return Err(format!(
                 "reach_denied: a private connector or server appeared since this seat started ({src}); start a new seat"
@@ -691,21 +688,28 @@ impl Sessions {
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
         let (private_src, private_mcp) = self.start_private(launch, in_home);
+        let (wants_bot_private, allow_private) =
+            resolve_private_bot_launch(launch, &lineage, bot_reach);
+        let effective_private = private_mcp || wants_bot_private;
         // The legacy shared store holds the owner's logins: an owner choice, recorded as that store, never as sealed.
         let shared =
-            !private_mcp && !crate::browser::agent_default_is_sealed(&self.settings.features);
-        let owner_pick = (!in_home && !private_mcp)
+            !effective_private && !crate::browser::agent_default_is_sealed(&self.settings.features);
+        let owner_pick = (!in_home && !effective_private)
             .then(|| {
                 crate::browser::owner_named_profile_pick(
                     &self.settings.features,
                     Some(&launch.id),
                     bot_id,
-                    private_mcp,
+                    effective_private,
                 )
             })
             .flatten();
-        let reach_ceiling =
-            build_reach_ceiling(in_home, owner_pick.is_some() || shared, allow_hands);
+        let reach_ceiling = build_reach_ceiling(
+            in_home,
+            allow_private,
+            owner_pick.is_some() || shared,
+            allow_hands,
+        );
         let parent_reach = crate::caps::meet_parent_reach(
             lineage
                 .iter()
@@ -716,32 +720,18 @@ impl Sessions {
             lineage.iter().all(|m| !m.no_mcp) && parent_reach.is_none_or(|r| r.private);
         // Under a sealed parent the shared store would be a step up, so the child keeps the sealed browser.
         let shared = shared && parent_reach.is_none_or(|r| r.web != crate::caps::WebReach::Sealed);
-        let parent_caps = match parent_reach {
-            Some(reach) => crate::caps::Caps {
-                depth: 1,
-                owner_mcp: parent_owner_mcp,
-                reach,
-                ..crate::caps::Caps::owner()
-            },
-            None if !lineage.is_empty() => crate::caps::Caps {
-                depth: 1,
-                owner_mcp: parent_owner_mcp,
-                reach: crate::caps::Reach::default(),
-                ..crate::caps::Caps::owner()
-            },
-            None => crate::caps::Caps::owner(),
-        };
+        let parent_caps = build_parent_caps(parent_reach, parent_owner_mcp, !lineage.is_empty());
         let binding = crate::caps::seat_profile_binding(
             &self.settings.features,
             Some(&launch.id),
             bot_id,
-            private_mcp,
+            effective_private,
         )
         .or_else(|| shared.then(crate::caps::shared_store_key));
         let ask = crate::caps::CapsAsk {
             owner_mcp: Some(private_mcp),
             reach: Some(crate::caps::ReachAsk {
-                private: None,
+                private: wants_bot_private.then_some(true),
                 web: None,
                 hands: Some(wants_hands),
                 binding,
@@ -1319,8 +1309,48 @@ fn resolve_hands_launch(
     (wants_hands, allow_hands)
 }
 
+fn build_parent_caps(
+    parent_reach: Option<crate::caps::Reach>,
+    parent_owner_mcp: bool,
+    has_lineage: bool,
+) -> crate::caps::Caps {
+    match parent_reach {
+        Some(reach) => crate::caps::Caps {
+            depth: 1,
+            owner_mcp: parent_owner_mcp,
+            reach,
+            ..crate::caps::Caps::owner()
+        },
+        None if has_lineage => crate::caps::Caps {
+            depth: 1,
+            owner_mcp: parent_owner_mcp,
+            reach: crate::caps::Reach::default(),
+            ..crate::caps::Caps::owner()
+        },
+        None => crate::caps::Caps::owner(),
+    }
+}
+
+fn resolve_private_bot_launch(
+    launch: &Launch,
+    lineage: &[&Session],
+    bot_reach: Option<crate::caps::Reach>,
+) -> (bool, bool) {
+    let is_shell = launch.start.kind == AgentKind::Shell;
+    let wants = !is_shell
+        && launch.teammate.is_some()
+        && !launch.no_mcp
+        && bot_reach.is_some_and(|r| r.private)
+        && lineage
+            .iter()
+            .all(|m| Sessions::inferred_parent_reach(m).is_none_or(|r| r.private));
+    let local_origin = launch.machine.is_none() && launch.inherited_machine_cap.is_none();
+    (wants, wants && local_origin)
+}
+
 fn build_reach_ceiling(
     in_home: bool,
+    allow_private: bool,
     allow_named_web: bool,
     allow_hands: bool,
 ) -> crate::caps::ReachCeiling {
@@ -1331,6 +1361,7 @@ fn build_reach_ceiling(
         }
     } else {
         crate::caps::ReachCeiling {
+            allow_private,
             allow_named_web,
             allow_hands,
             ..crate::caps::ReachCeiling::default()

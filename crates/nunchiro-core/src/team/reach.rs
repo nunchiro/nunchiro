@@ -164,6 +164,25 @@ pub fn load(home: &Path, bot_id: &str) -> Result<Option<Reach>, String> {
     Reach::try_from(stored).map(Some)
 }
 
+/// Updates only `private` on a bot's persisted `reach.json`, preserving other fields and enforcing
+/// the no-private-open-web invariant (`private == true` clears `WebReach::Sealed` to `WebReach::None`).
+pub fn set_private(home: &Path, bot_id: &str, private: bool) -> Result<Reach, String> {
+    let mut reach = load(home, bot_id)?.unwrap_or_default();
+    reach.private = private;
+    if private && reach.web == WebReach::Sealed {
+        reach.web = WebReach::None;
+    }
+    save(home, bot_id, reach)?;
+    Ok(reach)
+}
+
+/// Loads persisted `Reach` sidecars for all listed bots (absent or unreadable sidecars are omitted).
+pub fn read_all(home: &Path, bots: &[super::Bot]) -> std::collections::BTreeMap<String, Reach> {
+    bots.iter()
+        .filter_map(|b| load(home, &b.id).ok().flatten().map(|r| (b.id.clone(), r)))
+        .collect()
+}
+
 /// Applies the bot's persisted `reach.json` (if any) to a `Launch` before `prepare()`.
 /// Always tags `launch.teammate`, and drops owner MCP servers whenever `private == false`.
 pub(crate) fn apply_to_launch(

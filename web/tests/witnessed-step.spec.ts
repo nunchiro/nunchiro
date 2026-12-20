@@ -474,3 +474,44 @@ test('hands_step_remember: the box is there only when the core offers it, starts
   await app.mouse.up();
   expect(st.answers).toEqual([]); // one yes, not two
 });
+
+test('browser_pay_handoff_close_hands_back_control_without_affecting_hands_cards', async ({ app }) => {
+  await app.addInitScript(() => {
+    const w = window as unknown as { __calls: [string, Record<string, unknown>][]; __TAURI_INTERNALS__: unknown };
+    w.__calls = [];
+    w.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: (cmd: string, args: Record<string, unknown>) => {
+        w.__calls.push([cmd, args]);
+        return Promise.resolve(null);
+      },
+      metadata: {},
+    };
+  });
+  const browserPay = owner('bp1', {
+    type: 'handoff', space: 'sess-pay', reason: 'pay', label: 'Pay $19', host: 'shop.example.com',
+  }, 'pay by hand', 'web');
+  const handsPay = owner('hp2', {
+    type: 'handoff', space: 'sess-hands-pay', reason: 'pay', label: 'Pay $49', host: 'Shop (com.example.Shop)',
+    hands: { bundle_id: 'com.example.Shop', team_id: 'TEAM123456', app_name: 'Shop' },
+  }, 'pay by hand', 'web');
+  const st = await wire(app, [browserPay, handsPay]);
+  await openWindow(app);
+  await icon(app, 'right', 'Decisions').click();
+
+  const bCard = app.locator('[data-item="bp1"]');
+  await bCard.locator('[data-act="close"]').click();
+  await expect.poll(() => st.answers.length).toBe(1);
+  expect(st.answers[0]).toMatchObject({ item: 'bp1', answer: { type: 'deny' }, confirmed: false });
+  await expect.poll(() =>
+    app.evaluate(() => (window as unknown as { __calls: [string, Record<string, unknown>][] }).__calls.filter(([c]) => c === 'browser_hand_back')),
+  ).toEqual([['browser_hand_back', { space: 'sess-pay' }]]);
+
+  const hCard = app.locator('[data-item="hp2"]');
+  await hCard.locator('[data-act="close"]').click();
+  await expect.poll(() => st.answers.length).toBe(2);
+  const handBacks = await app.evaluate(() =>
+    (window as unknown as { __calls: [string, Record<string, unknown>][] }).__calls.filter(([c]) => c === 'browser_hand_back'),
+  );
+  expect(handBacks).toEqual([['browser_hand_back', { space: 'sess-pay' }]]);
+});

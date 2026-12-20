@@ -752,3 +752,27 @@ fn reach_off_codex_bot_with_unknown_project_server_starts_as_on_main() {
     launch.set_test_no_mcp(true);
     assert_eq!(core.derive_start_reach(&launch, None), Ok(Some(SEALED)));
 }
+
+#[test]
+fn reach_denied_names_multiple_private_servers_and_launch_mcp_config() {
+    let (home, proj, user) = (scratch("rd-home"), scratch("rd-proj"), scratch("rd-user"));
+    write_json(
+        &user.join(".claude.json"),
+        json!({"claudeAiMcpEverConnected": ["claude.ai Gmail", "claude.ai Google Calendar"]}),
+    );
+    let mut core = core_on(&home, &user);
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "seat-multi",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(PRIVATE),
+    ));
+    let err = core.resolve_browser_dispatch("seat-multi").unwrap_err();
+    assert!(err.contains("Gmail"), "missing first server: {err}");
+    assert!(
+        err.contains("Google Calendar"),
+        "missing second server: {err}"
+    );
+}

@@ -205,6 +205,9 @@ pub enum Op {
         /// Ticket 994: the ACP agent's name (`Teammate::agent`).
         #[serde(default)]
         agent: Option<String>,
+        /// Explicit owner opt-in for `private` Reach (`team::reach::set_private`). Absent: leave sidecar untouched.
+        #[serde(default)]
+        private_reach: Option<bool>,
     },
     /// The entry goes; its memory folder stays on disk (the owner's notes are not deleted by a click).
     TeamRemove {
@@ -1516,6 +1519,61 @@ pub(crate) fn fresh_lead(
     Ok(opened)
 }
 
+fn apply_private_reach_save(
+    home: &Path,
+    id: Option<&str>,
+    old_ids: &[String],
+    all: &[Teammate],
+    private_reach: Option<bool>,
+) -> Result<(), String> {
+    let Some(private) = private_reach else {
+        return Ok(());
+    };
+    let saved_id = id
+        .map(str::to_string)
+        .or_else(|| {
+            all.iter()
+                .find(|t| !old_ids.contains(&t.id))
+                .map(|t| t.id.clone())
+        })
+        .ok_or("saved bot not found for reach update")?;
+    reach::set_private(home, &saved_id, private)?;
+    Ok(())
+}
+
+fn window_team_save(
+    home: &Path,
+    team: &Team,
+    id: Option<String>,
+    mut mate: Teammate,
+    private_reach: Option<bool>,
+    on_rename: impl FnOnce(&str, &str, &str) -> Result<(), String>,
+) -> Result<Vec<Teammate>, String> {
+    let existing = team.list().ok().unwrap_or_default();
+    let old_ids: Vec<String> = existing.iter().map(|t| t.id.clone()).collect();
+    let old = id
+        .as_ref()
+        .and_then(|id| existing.into_iter().find(|t| &t.id == id));
+    // Ticket 1055 rule 1: a new lead (a new teammate, or one made the lead now) with no pin and no custom
+    // model opens at the top level. A stored lead's choice is never changed here, and neither is an upper
+    // limit the user set on the new lead (a pin would win over it).
+    mate.level = mate.level.or((mate.lead
+        && mate.model.is_none()
+        && mate.level_max.is_none()
+        && !old.as_ref().is_some_and(|o| o.lead))
+    .then_some(Level::Deep));
+    let all = team.save(id.clone(), mate)?;
+    apply_private_reach_save(home, id.as_deref(), &old_ids, &all, private_reach)?;
+    // Ticket 1034: a renamed teammate's seat takes the new name, so its tab and header follow the tree row.
+    if let Some(old) = old
+        && let Some(new) = all.iter().find(|t| t.id == old.id)
+        && new.name != old.name
+    {
+        on_rename(&old.id, &old.name, &new.name)?;
+    }
+    Ok(all)
+}
+
 /// The window's team ops.
 pub fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -1544,48 +1602,34 @@ pub fn window(
             level,
             level_max,
             agent,
-        } => {
-            let old = id
-                .as_ref()
-                .and_then(|id| team.list().ok()?.into_iter().find(|t| &t.id == id));
-            // Ticket 1055 rule 1: a new lead (a new teammate, or one made the lead now) with no pin and no custom
-            // model opens at the top level. A stored lead's choice is never changed here, and neither is an upper
-            // limit the user set on the new lead (a pin would win over it).
-            let level = level.or((lead
-                && model.is_none()
-                && level_max.is_none()
-                && !old.as_ref().is_some_and(|o| o.lead))
-            .then_some(Level::Deep));
-            let all = team.save(
-                id,
-                Teammate {
-                    id: String::new(),
-                    name,
-                    job,
-                    kind,
-                    model,
-                    effort,
-                    project,
-                    lead,
-                    level,
-                    level_max,
-                    // An edit of the rule drops a level picked on the row for the next task.
-                    next_level: None,
-                    agent,
-                },
-            )?;
-            // Ticket 1034: a renamed teammate's seat takes the new name, so its tab and header follow the tree row.
-            if let Some(old) = old
-                && let Some(new) = all.iter().find(|t| t.id == old.id)
-                && new.name != old.name
-            {
+            private_reach,
+        } => window_team_save(
+            home,
+            &team,
+            id,
+            Teammate {
+                id: String::new(),
+                name,
+                job,
+                kind,
+                model,
+                effort,
+                project,
+                lead,
+                level,
+                level_max,
+                next_level: None,
+                agent,
+            },
+            private_reach,
+            |tid, from, to| {
                 registry
                     .lock()
                     .map_err(|_| "session registry unavailable".to_string())?
-                    .teammate_renamed(&old.id, &old.name, &new.name)?;
-            }
-            listed(all)
-        }
+                    .teammate_renamed(tid, from, to)
+            },
+        )
+        .and_then(listed),
         Op::TeamRemove { id } => {
             let name = team
                 .list()?

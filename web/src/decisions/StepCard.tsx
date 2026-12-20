@@ -8,6 +8,7 @@ import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
 import { sendHands } from '../hands/send';
 import type { Key } from '../i18n';
+import { call as browserCall, inApp } from '../pane/browser/view/bridge';
 import type { Answer } from '../queue/answer';
 import { age } from '../tree';
 import type { OnAnswer, T } from '../tree/DecisionLine';
@@ -37,9 +38,11 @@ export function useSend(d: Decision, onAnswer: OnAnswer) {
     setBusy(true);
     try {
       await onAnswer(d, answer, confirmed);
+      return true;
     } catch (e) {
       setErr(rawError(e));
       setBusy(false);
+      return false;
     }
   };
   return { err, busy, send };
@@ -295,8 +298,12 @@ export function LeaseCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer;
 export function HandoffCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
   if (d.owner?.type !== 'handoff') return null;
-  const { host, label, link, hands } = d.owner;
+  const { space, host, label, link, hands } = d.owner;
   const title = t('handoff.title', { host: plain(host) });
+  const close = async () => {
+    const ok = await send({ type: 'deny' }, false);
+    if (ok && !hands && inApp()) void browserCall('browser_hand_back', { space }).catch(() => {});
+  };
   return (
     <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-handoff={d.owner.reason} data-hands={hands ? hands.bundle_id : undefined}>
       <div className="mc-head">
@@ -316,7 +323,7 @@ export function HandoffCard({ d, core, onAnswer, t }: { d: Decision; core: CoreC
       <ErrorLine t={t} error={err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
         {hands && !busy && <Preview core={core} card={d.id} t={t} />}
-        <button type="button" className="b" data-act="close" disabled={busy} onClick={() => void send({ type: 'deny' }, false)}>
+        <button type="button" className="b" data-act="close" disabled={busy} onClick={() => void close()}>
           {t('handoff.close')}
         </button>
       </div>

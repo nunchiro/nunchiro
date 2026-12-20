@@ -643,6 +643,7 @@ fn a_new_lead_opens_at_the_top_level_and_ignores_worker_models() {
             level: None,
             level_max,
             agent: Some("fake".into()),
+            private_reach: None,
         };
         let Reply::Team { teammates, .. } = window(&reg, &home, op).unwrap() else {
             panic!("no team reply")
@@ -793,6 +794,7 @@ fn a_renamed_teammates_open_seat_takes_the_new_name() {
             level: None,
             level_max: None,
             agent: Some("fake".into()),
+            private_reach: None,
         };
         window(&reg, &home, op).unwrap();
     };
@@ -2494,4 +2496,76 @@ fn every_brief_line_fits_a_terminal_line() {
         }
     }
     fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn team_save_private_reach_is_explicit_opt_in_and_clears_sealed_web() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-save-private-reach-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    fs::create_dir_all(&home).unwrap();
+    let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+
+    let mk_op = |id: Option<String>, private_reach: Option<bool>| Op::TeamSave {
+        id,
+        name: "Chief".into(),
+        job: "Helps in Home.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: None,
+        lead: true,
+        level: None,
+        level_max: None,
+        agent: None,
+        private_reach,
+    };
+
+    // 1. Default creation without private_reach writes no reach.json (fail-closed).
+    let Reply::Team {
+        teammates, reaches, ..
+    } = window(&reg, &home, mk_op(None, None)).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    let id = teammates[0].id.clone();
+    assert!(!reaches.contains_key(&id));
+    assert_eq!(reach::load(&home, &id).unwrap(), None);
+
+    // 2. Existing Sealed reach.json is clamped to WebReach::None when private_reach is enabled.
+    reach::save(
+        &home,
+        &id,
+        crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::Sealed,
+            hands: false,
+        },
+    )
+    .unwrap();
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(true))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert_eq!(
+        reaches.get(&id),
+        Some(&crate::caps::Reach {
+            private: true,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+
+    // 3. Explicit disable persists private=false.
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert_eq!(reaches.get(&id).map(|r| r.private), Some(false));
+
+    let _ = fs::remove_dir_all(home);
 }

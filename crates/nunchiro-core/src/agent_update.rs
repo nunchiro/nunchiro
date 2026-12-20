@@ -354,7 +354,7 @@ fn tool_matches_session_with_cmd(
 
 /// Whether a session of `(kind, acp_agent)` runs `tool` (so updating `tool` must wait until idle).
 /// Looks up live ACP agents in `agents.toml` (falling back to `known.toml`) and compares command
-/// basenames against `entry(tool).binary`, so `kimi`, `glm`, `openrouter`, or custom agents running
+/// basenames against `entry(tool).binary`, so `openrouter` or custom agents running
 /// a shared binary block updates of that tool.
 pub(crate) fn tool_matches_session(
     home: &Path,

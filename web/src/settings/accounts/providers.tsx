@@ -20,7 +20,7 @@ const same = (a: AcpEntry, b: AcpEntry) => a.name === b.name && a.command === b.
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
 /** Brand vector mark for Claude, Codex and Antigravity; monochrome monogram tile for other entries (two letters where one would repeat). */
-const MONOGRAM: Record<string, string> = { gemini: 'Gm', opencode: 'O', goose: 'Gs', aider: 'A', cursor: 'Cu', grok: 'Gk', muse: 'Mc', pi: 'Pi', copilot: 'Co', kiro: 'Ki', kilo: 'Kl', 'mistral-vibe': 'Mv', cline: 'Cl', hermes: 'He', qwen: 'Qw', droid: 'Dr', auggie: 'Au' };
+const MONOGRAM: Record<string, string> = { opencode: 'O', cursor: 'Cu', grok: 'Gk', hermes: 'He' };
 export const Mark = ({ name, service, size = 'sm' }: { name: string; service?: boolean; size?: 'sm' | 'lg' }) => {
   const logoSize = size === 'lg' ? 16 : 14;
   const key = name.toLowerCase();
@@ -59,15 +59,11 @@ export const Ln = ({ k, children, sp, id, reset }: { k: ReactNode; children: Rea
   </div>
 );
 
-/** The agents that have no confirmed ACP switch: the tile opens the tool's install page, when one is confirmed, and the form. */
-export const UNCONFIRMED: { name: string; label: string; url?: string; docs?: string; source?: string }[] = [
-  { name: 'muse', label: 'Muse Code' },
-  { name: 'pi', label: 'Pi', url: 'https://pi.dev', docs: 'https://pi.dev/docs/latest', source: 'https://github.com/earendil-works/pi' },
-];
 /** The ACP agent whose card is always shown, first among the ACP cards, also before it is added: it has no tile. */
 export const PINNED_ACP = 'antigravity';
-export const AGENT_TILES = ['opencode', 'copilot', 'kiro', 'kilo', 'mistral-vibe', 'cursor', 'cline', 'hermes', 'goose', 'gemini', 'qwen', 'droid', 'auggie', 'grok', 'aider', 'muse', 'pi'];
-export const KEY_TILES = ['openrouter', 'glm', 'kimi'];
+/** The short curated list (known.toml): any other ACP agent is added with the Custom command form. */
+export const AGENT_TILES = ['opencode', 'cursor', 'hermes', 'grok'];
+export const KEY_TILES = ['openrouter'];
 
 /** The how-to is one true sentence: the core imports no shell environment (main.rs `core_command`; `login_path` only feeds the
  *  CLI install hint) and keeps the environment it started with, so the variable needs launchd and a full quit. */
@@ -99,14 +95,14 @@ export function MissingVars({ t, names, primary }: { t: T; names: string[]; prim
 
 export const missingOf = (names: string[], set?: Record<string, boolean>) => names.filter((n) => set?.[n] === false);
 
-/** `row` null is 직접 입력; `start` fills a blank form (a tile with no known entry). An approved row is edited here and any
+/** `row` null is 직접 입력. An approved row is edited here and any
  *  change is added, checked and approved again; a row awaiting approval is shown as the file holds it and runs only on a click. */
-export function ProviderForm({ t, core, row, start, taken, onClose, onApproved }: { t: T; core: CoreClient; row: AcpRow | null; start?: { name: string; label: string }; taken: string[]; onClose: () => void; onApproved: (view: AgentView) => void }) {
+export function ProviderForm({ t, core, row, taken, onClose, onApproved }: { t: T; core: CoreClient; row: AcpRow | null; taken: string[]; onClose: () => void; onApproved: (view: AgentView) => void }) {
   const review = row?.state != null && row.state !== 'approved';
   const preset = row?.state == null && !!row;
-  const label = row?.label ?? start?.label ?? t('providers.custom');
-  const [name, setName] = useState(row?.name ?? start?.name ?? '');
-  const [display, setDisplay] = useState(row?.label ?? start?.label ?? '');
+  const label = row?.label ?? t('providers.custom');
+  const [name, setName] = useState(row?.name ?? '');
+  const [display, setDisplay] = useState(row?.label ?? '');
   const [line, setLine] = useState(() => (row ? joinWords([row.found_path && !row.command.includes('/') ? row.found_path : row.command, ...row.args]) : ''));
   const [env, setEnv] = useState<string[]>(row?.env ?? []);
   const [envText, setEnvText] = useState('');
@@ -124,7 +120,7 @@ export function ProviderForm({ t, core, row, start, taken, onClose, onApproved }
   const words = review ? null : splitWords(line);
   // Emptied, it is removed; left as the tool's own name, none is stored.
   const shownName = display.trim();
-  const named = shownName && (shownName !== (row?.label ?? start?.label) || row?.display) ? { display: shownName } : {};
+  const named = shownName && (shownName !== row?.label || row?.display) ? { display: shownName } : {};
   const entry: AcpEntry | null = review ? { name: row.name, command: row.command, args: row.args, env: row.env } : words?.length ? { name, command: words[0], args: words.slice(1), env, ...named } : null;
   const problem = (() => {
     if (review) return '';
@@ -276,6 +272,11 @@ export function ProviderForm({ t, core, row, start, taken, onClose, onApproved }
       <Ln k={<label htmlFor="pv-display">{t('providersFailed.displayName')}</label>}>
         <input {...PLAIN} id="pv-display" className="prv-inp w" value={display} readOnly={review} autoComplete="off" spellCheck={false} onChange={(e) => setDisplay(e.target.value)} />
       </Ln>
+      {row?.name === 'openrouter' && (
+        <p className="prv-note" data-field="service-note">
+          {t('providers.openrouterNote')}
+        </p>
+      )}
       <Ln k={<label htmlFor="pv-command">{t('providers.command')}</label>}>
         <textarea {...PLAIN}
           id="pv-command"

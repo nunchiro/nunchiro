@@ -322,6 +322,8 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     try {
       const picked = await pickFolder();
       if (picked) takeFolder(picked);
+      // Add project, cancelled with no folder yet: there is nothing to start in, so no empty popover stays behind.
+      else if (project === '' && !folder) return onClose();
     } catch {
       say('newtab.pickerFailed');
     }

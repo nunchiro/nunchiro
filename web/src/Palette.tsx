@@ -101,7 +101,7 @@ export function Palette({ commands, recent, bindings, onClose, t, early }: { com
   const shown = (c: Command) => commandTitle(t, c.id, c.title);
   const scope = SCOPES[q[0] as Prefix] as (typeof SCOPES)[Prefix] | undefined;
   const query = scope ? q.slice(1) : q;
-  const pool = commands.filter((c) => !MENU_ONLY.has(c.id) && (!scope || groupOf(c) === scope));
+  const pool = commands.filter((c) => !MENU_ONLY.has(c.id) && c.id !== 'palette.open' /* it is open */ && (!scope || groupOf(c) === scope));
   const ranked = rank(pool, query, recent, shown, (c) => commandWords(t, c.id), (c) => pageWord(t, c.id));
   const all = ranked.filter((c) => groupOf(c) === 'sessions');
   // The first view keeps room for commands: a few recent sessions, the rest one row away (the `@` scope).

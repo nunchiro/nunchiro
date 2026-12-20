@@ -42,23 +42,25 @@ test('theme_reaches_controls: with Catppuccin Mocha picked, the radio, selected 
   expect(accent).not.toBe(rgb('#4493f8')); // the theme's own blue, not the ko/ status hue
   const got = await app.evaluate(() => {
     const css = (sel: string) => getComputedStyle(document.querySelector(sel)!);
-    // Ticket 1041 lane 8 (owner 15.1 item 1, 11-22): Settings' controls are neutral, so the theme reaches them as its ink
-    // (the control colour) and its select step, no longer as its accent.
+    // The theme reaches the selected page as a wash of its accent, and the other controls as its select step.
     const probe = document.createElement('i');
-    probe.style.background = 'var(--select-bg)';
     document.querySelector('.settings[role="region"]')!.append(probe);
-    const select = getComputedStyle(probe).backgroundColor;
+    const painted = (v: string) => ((probe.style.background = v), getComputedStyle(probe).backgroundColor);
+    const select = painted('var(--select-bg)');
+    const wash = painted('color-mix(in srgb, var(--accent-fill) 14%, transparent)');
     probe.remove();
     return {
       radio: css('.settings[role="region"] input[type=radio]').accentColor,
       nav: css('.settings nav button[aria-current="page"]').backgroundColor,
       card: css('.tpick[aria-pressed="true"]').backgroundColor,
       select,
+      wash,
       focus: getComputedStyle(document.documentElement).getPropertyValue('--focus-ring').trim(),
     };
   });
   expect(got.radio).toBe(rgb(MOCHA['--accent-fill']));
-  expect(got.nav).toBe(got.select);
+  expect(got.nav).toBe(got.wash);
+  expect(got.wash).not.toBe(got.select);
   expect(got.card).toBe(got.select);
   expect(got.select).not.toBe('rgba(0, 0, 0, 0)');
   for (const v of Object.values(got)) for (const b of SYSTEM_BLUE) expect(v).not.toContain(b);

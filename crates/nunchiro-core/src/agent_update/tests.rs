@@ -348,13 +348,7 @@ fn tool_matches_live_session_kinds_and_shared_acp_binaries() {
         &home,
         Tool::AntigravityRuntime,
         AgentKind::Acp,
-        Some("gemini")
-    ));
-    assert!(tool_matches_session(
-        &home,
-        Tool::Gemini,
-        AgentKind::Acp,
-        Some("gemini")
+        Some("hermes")
     ));
     assert!(!tool_matches_session(
         &home,
@@ -362,8 +356,8 @@ fn tool_matches_live_session_kinds_and_shared_acp_binaries() {
         AgentKind::Shell,
         None
     ));
-    // known.toml fallback: kimi, glm, openrouter all run opencode; cursor runs agent.
-    for svc in ["opencode", "kimi", "glm", "openrouter"] {
+    // known.toml fallback: openrouter runs opencode; cursor runs agent.
+    for svc in ["opencode", "openrouter"] {
         assert!(
             tool_matches_session(&home, Tool::Opencode, AgentKind::Acp, Some(svc)),
             "{svc} should match Tool::Opencode"
@@ -515,12 +509,12 @@ fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
 }
 
 #[test]
-fn kimi_session_blocks_opencode_auto_update() {
+fn openrouter_session_blocks_opencode_auto_update() {
     use crate::api::AgentKind;
-    let home = temp("kimi-blocks");
+    let home = temp("openrouter-blocks");
     assert!(
-        tool_matches_session(&home, Tool::Opencode, AgentKind::Acp, Some("kimi")),
-        "kimi runs through opencode and must block Tool::Opencode updates"
+        tool_matches_session(&home, Tool::Opencode, AgentKind::Acp, Some("openrouter")),
+        "openrouter runs through opencode and must block Tool::Opencode updates"
     );
     let mut opencode = sample_row(Tool::Opencode);
     opencode.command = Some("npm i -g @opencode/cli@latest".into());
@@ -528,7 +522,7 @@ fn kimi_session_blocks_opencode_auto_update() {
         pick_idle_auto_update(
             &home,
             std::slice::from_ref(&opencode),
-            |tool| tool_matches_session(&home, tool, AgentKind::Acp, Some("kimi")),
+            |tool| tool_matches_session(&home, tool, AgentKind::Acp, Some("openrouter")),
             &HashMap::new()
         ),
         None
@@ -728,7 +722,7 @@ fn check_not_updating_blocks_matching_session_starts_only() {
     set_test_running(Tool::Opencode, true);
     let _clear = Clear(Tool::Opencode);
     assert_eq!(
-        check_not_updating(&home, AgentKind::Acp, Some("kimi")).unwrap_err(),
+        check_not_updating(&home, AgentKind::Acp, Some("openrouter")).unwrap_err(),
         "this tool is updating; wait until the update finishes"
     );
     assert_eq!(

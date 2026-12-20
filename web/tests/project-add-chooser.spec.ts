@@ -33,7 +33,6 @@ test('chooser_from_palette_with_sidebar_hidden: Browse folder has the focus and 
   await runAddProject(app);
   await expect(browse(app)).toBeFocused();
   await app.keyboard.press('Enter');
-  await expect(popover(app)).toBeVisible();
   await expect.poll(() => panels(app)).toBe(1);
   await expect(chooser(app)).toHaveCount(0);
 });
@@ -65,7 +64,7 @@ test('chooser_steps: three options in order, Esc closes, Create new and Clone co
   await expect(add).toBeFocused();
 });
 
-test('fresh_install_add_project: the centre button opens the chooser; a cancelled panel leaves a Choose folder row that works', async ({ app, core }) => {
+test('fresh_install_add_project: the centre button opens the chooser; a cancelled panel closes it, and the next pick works', async ({ app, core }) => {
   const picked = core.project('picked');
   await panel(app, null, picked);
   await openWindow(app);
@@ -73,14 +72,11 @@ test('fresh_install_add_project: the centre button opens the chooser; a cancelle
   await browse(app).press('Enter');
   await expect.poll(() => panels(app)).toBe(1);
 
-  // Cancelled: nothing was chosen for the user, and the popover still works.
-  await expect(folderRow(app)).toHaveAttribute('aria-selected', 'true');
-  await expect(popover(app).locator('.nt-in')).toHaveText('No folder yet. Choose one to start an agent.');
-  await expect(popover(app).getByRole('alert')).toHaveCount(0);
-  await expect(popover(app).getByRole('combobox')).toBeFocused();
-  await app.screenshot({ path: `../.scratch/shots-v28-proj-add/newfolder-${test.info().project.name}.png` });
+  // Cancelled: nothing was chosen, so nothing stays open.
+  await expect(popover(app)).toHaveCount(0);
 
-  await app.keyboard.press('Enter');
+  await app.locator('.landing').getByRole('button', { name: 'Add project' }).click();
+  await browse(app).press('Enter');
   await expect.poll(() => panels(app)).toBe(2);
   await expect(popover(app).locator('.nt-in')).toHaveAttribute('title', picked);
   await expect(folderRow(app)).toHaveCount(0);
@@ -116,8 +112,8 @@ test('chooser_over_an_open_popover: Browse folder still reaches the panel (askin
   await runAddProject(app);
   await expect(browse(app)).toBeFocused();
   await app.keyboard.press('Enter');
-  await expect(popover(app)).toBeVisible();
   await expect.poll(() => panels(app)).toBe(1);
+  await expect(popover(app)).toHaveCount(0); // cancelled: closed
 });
 
 test('typed_folder_is_added_like_a_pick: with no folder panel, a typed path adds the project although the popover is dismissed', async ({ app, core }) => {
@@ -150,4 +146,15 @@ test('typed_missing_folder_is_not_added: the core refuses a typed path that is n
   await expect(app.locator('.tree').getByText('no-such-folder', { exact: true })).toHaveCount(0);
   const tree = path.join(core.home, 'tree.toml');
   expect(fs.existsSync(tree) ? fs.readFileSync(tree, 'utf8') : '').not.toContain('no-such-folder');
+});
+
+test('Add project cancel closes popover: a cancelled folder panel leaves no empty popover behind', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await panel(app, null);
+  await openWindow(app);
+  await app.getByRole('button', { name: '+ Project' }).click();
+  await browse(app).press('Enter');
+  await expect.poll(() => panels(app)).toBe(1);
+  await expect(popover(app)).toHaveCount(0);
+  await expect(app.getByText('No folder yet. Choose one to start an agent.')).toHaveCount(0);
 });

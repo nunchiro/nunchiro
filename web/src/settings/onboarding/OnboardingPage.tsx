@@ -91,7 +91,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
       const agents = first.then((r) => r.agents, () => [] as Found[]);
       void agents.then(setFound);
       first.then((r) => setGit(r.git !== false), () => setGit(true));
-      // Ticket 391 follow-up K: agents only. OpenRouter, GLM and Kimi are API-key services run through another agent.
+      // Ticket 391 follow-up K: agents only. OpenRouter is an API-key service run through another agent.
       core.acpAgents().then((r) => setAcp(r.acp.filter((x) => x.acp && x.found_path && x.source !== 'service')), () => setAcp([]));
       core.request({ op: 'snapshot' }).then((r) => setSessions((r as { sessions: Session[] }).sessions), () => setSessions([]));
       // The list leaves "Your own" unprobed, so each found CLI's is checked too, unless the window checked it in the last minute.

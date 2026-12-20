@@ -17,6 +17,7 @@ declare module '../index' {
     'providers.envNames': true;
     'providers.envAdd': true;
     'providers.envNote': true;
+    'providers.openrouterNote': true;
     'providers.check': true;
     'providers.checkAgain': true;
     'providers.result': true;
@@ -83,6 +84,7 @@ export const en = {
   'providers.envNames': 'Variable names',
   'providers.envAdd': '+ Name',
   'providers.envNote': 'The key stays in your environment; only its name is saved here.',
+  'providers.openrouterNote': 'OpenRouter runs through OpenCode ACP here — install OpenCode and set OPENROUTER_API_KEY.',
   'providers.check': 'Check',
   'providers.checkAgain': 'Check again',
   'providers.result': 'Check',

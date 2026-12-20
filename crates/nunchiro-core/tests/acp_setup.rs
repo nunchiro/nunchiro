@@ -240,8 +240,7 @@ fn binary(dir: &Path, name: &str, version: &str) {
 fn acp_agents_list_rows() {
     let core = Core::with_path("setup-rows", FAKE, |project| {
         let bin = project.join("bin");
-        binary(&bin, "gemini", "gemini 1.2.3");
-        binary(&bin, "aider", "aider 0.9");
+        binary(&bin, "grok", "grok 1.2.3");
         binary(&bin, "claude", "claude 2.3.1");
         Some(format!("{}:/usr/bin:/bin", bin.display()))
     });
@@ -266,30 +265,20 @@ fn acp_agents_list_rows() {
             .find(|r| r["name"] == name)
             .unwrap_or_else(|| panic!("{name}: {reply}"))
     };
-    let gemini = row("gemini");
-    assert_eq!(gemini["source"], "known");
-    assert_eq!(gemini["label"], "Gemini CLI");
-    assert_eq!(gemini["acp"], true);
-    assert_eq!(gemini["args"], json!(["--acp"]));
-    assert_eq!(gemini["env"], json!(["GEMINI_API_KEY"]));
-    assert!(
-        gemini["found_path"]
-            .as_str()
-            .unwrap()
-            .ends_with("/bin/gemini")
-    );
-    assert_eq!(gemini["version"], "gemini 1.2.3");
-    assert!(
-        gemini["state"].is_null(),
-        "not in agents.toml yet: {gemini}"
-    );
+    let grok = row("grok");
+    assert_eq!(grok["source"], "known");
+    assert_eq!(grok["label"], "Grok");
+    assert_eq!(grok["acp"], true);
+    assert_eq!(grok["args"], json!(["agent", "stdio"]));
+    assert_eq!(grok["env"], json!(["XAI_API_KEY"]));
+    assert!(grok["found_path"].as_str().unwrap().ends_with("/bin/grok"));
+    assert_eq!(grok["version"], "grok 1.2.3");
+    assert!(grok["state"].is_null(), "not in agents.toml yet: {grok}");
     let opencode = row("opencode");
     assert!(opencode["found_path"].is_null());
     assert_eq!(opencode["install_url"], "https://opencode.ai");
-    assert_eq!(row("goose")["args"], json!(["acp"]));
-    let aider = row("aider");
-    assert_eq!(aider["acp"], false);
-    assert_eq!(aider["version"], "aider 0.9");
+    assert_eq!(row("hermes")["args"], json!(["acp"]));
+    assert_eq!(row("openrouter")["source"], "service");
     // The custom row, approved: its state and hash come from the approval.
     let fake = row("fake");
     assert_eq!(fake["source"], "custom");
@@ -358,17 +347,17 @@ fn acp_agents_listing_never_runs_an_unapproved_entry() {
 fn acp_agents_known_entry_takes_the_agents_toml_content() {
     let core = Core::new(
         "setup-known",
-        "[[agent]]\nname = \"gemini\"\ncommand = \"/opt/gemini/bin/gemini\"\nargs = [\"--acp-v1\"]\nenv = [\"MY_KEY\"]\n",
+        "[[agent]]\nname = \"hermes\"\ncommand = \"/opt/hermes/bin/hermes\"\nargs = [\"--acp-v1\"]\nenv = [\"MY_KEY\"]\n",
     );
     let reply = core.ok(json!({"op":"acp_agents"}));
     let rows = reply["acp"].as_array().unwrap();
-    let gemini = rows.iter().find(|r| r["name"] == "gemini").unwrap();
-    assert_eq!(gemini["command"], "/opt/gemini/bin/gemini");
-    assert_eq!(gemini["args"], json!(["--acp-v1"]));
-    assert_eq!(gemini["env"], json!(["MY_KEY"]));
-    assert_eq!(gemini["state"], "unapproved");
-    assert_eq!(gemini["source"], "known");
-    assert_eq!(rows.iter().filter(|r| r["name"] == "gemini").count(), 1);
+    let hermes = rows.iter().find(|r| r["name"] == "hermes").unwrap();
+    assert_eq!(hermes["command"], "/opt/hermes/bin/hermes");
+    assert_eq!(hermes["args"], json!(["--acp-v1"]));
+    assert_eq!(hermes["env"], json!(["MY_KEY"]));
+    assert_eq!(hermes["state"], "unapproved");
+    assert_eq!(hermes["source"], "known");
+    assert_eq!(rows.iter().filter(|r| r["name"] == "hermes").count(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1234,11 +1223,11 @@ fn acp_diagnostics_carry_no_value() {
 #[test]
 fn acp_links_come_from_the_bundled_table_only() {
     let core = Core::new("setup-links", FAKE);
-    let gemini = acp_row(&core, "gemini");
-    assert_eq!(gemini["docs_url"], "https://geminicli.com/docs/");
+    let opencode = acp_row(&core, "opencode");
+    assert_eq!(opencode["docs_url"], "https://opencode.ai/docs");
     assert_eq!(
-        gemini["source_url"],
-        "https://github.com/google-gemini/gemini-cli"
+        opencode["source_url"],
+        "https://github.com/anomalyco/opencode"
     );
     // A custom entry has no table row, so no link.
     let fake = acp_row(&core, "fake");
@@ -1323,7 +1312,7 @@ fn acp_display_cannot_relabel_an_approved_entry() {
     core.approve("mine");
     let before = core.file("agents.toml").unwrap();
     // Through the owner's op: refused, and the file stays as it was.
-    entry["display"] = json!("Gemini CLI");
+    entry["display"] = json!("OpenCode");
     assert!(core.raw(json!({"op":"acp_agent_add","entry":entry}))["Err"].is_string());
     assert_eq!(core.file("agents.toml").unwrap(), before);
     // Written straight into the file, as an agent could: that row shows its real name, and nothing else is lost.

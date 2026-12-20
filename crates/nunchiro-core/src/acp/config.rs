@@ -264,10 +264,10 @@ mod tests {
             vec![("mine", "Claude Code")],
             vec![("mine", "claude")],
             vec![("mine", "CODEX")],
-            vec![("mine", "Gemini CLI")],
-            vec![("mine", " gemini cli ")],
-            vec![("mine", "gemini")],
-            vec![("gemini", "OpenCode")],
+            vec![("mine", "OpenRouter")],
+            vec![("mine", " opencode ")],
+            vec![("mine", "hermes")],
+            vec![("hermes", "OpenCode")],
             vec![("a", "b"), ("b", "other")],
             vec![("a", "Same"), ("b", "same")],
         ] {
@@ -290,8 +290,8 @@ mod tests {
         parse_for_write(&text, "b").unwrap();
         parse_for_write(&text, "removed").unwrap();
         for rows in [
-            vec![("gemini", "Gemini CLI")],
-            vec![("gemini", "내 제미니")],
+            vec![("hermes", "Hermes")],
+            vec![("hermes", "내 헤르메스")],
             vec![("mine", "mine")],
             vec![("a", "one"), ("b", "two")],
         ] {

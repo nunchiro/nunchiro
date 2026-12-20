@@ -38,8 +38,11 @@ async function openPanels(app: Page, core: Core) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Files' }).click();
   const right = app.getByRole('navigation', { name: 'Right bar' });
   await right.getByRole('button', { name: 'Diff' }).click();
+  // Diff is drawn and measured before the board comes, so the board is the newest panel: the newest one never folds.
+  await expect(app.locator(PANELS.diff)).toBeVisible();
+  await app.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   edgeBoard(core);
-  await expect(right.getByRole('button', { name: 'Board' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(app.locator(PANELS.board)).toHaveCount(1);
 }
 const layoutFile = (core: Core) => fs.readFileSync(path.join(core.home, 'layout.toml'), 'utf8');
 
@@ -49,10 +52,14 @@ test('main-zone-min-width: at 1280 px with Diff, Board and Files open the termin
   await openWindow(app);
   await openPanels(app, core);
   await expect.poll(() => columns(app, s.id)).toBeGreaterThanOrEqual(80);
-  // Folding is view state: the icons stay pressed and nothing is closed.
-  await expect(app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Files' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff' })).toHaveAttribute('aria-pressed', 'true');
-  expect(Object.values(await panelBoxes(app))).toContain('folded');
+  // Folding is view state: nothing is closed. A folded panel's icon says "(folded)" and is not drawn as the open one.
+  const boxes = await panelBoxes(app);
+  expect(Object.values(boxes)).toContain('folded');
+  for (const [bar, name, key] of [['Left bar', 'Files', 'files'], ['Right bar', 'Diff', 'diff'], ['Right bar', 'Board', 'board']] as const) {
+    const folded = boxes[key] === 'folded';
+    const icon = app.getByRole('navigation', { name: bar }).getByRole('button', { name: folded ? `${name} (folded)` : name, exact: true });
+    await expect(icon).toHaveAttribute('aria-pressed', String(!folded));
+  }
 });
 
 test('side-panels-restore: widening the window restores the folded panels in place; layout.toml is not rewritten', async ({ app, core }) => {

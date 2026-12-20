@@ -358,17 +358,17 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
     fs::create_dir_all(&project).unwrap();
     let mut core = Sessions::open(&home).unwrap();
 
-    // Carbon #5: non-Antigravity ACP (`gemini`) with FullAccess NEVER receives `--dangerously-skip-permissions`.
-    core.set_agent_permission(AgentKind::Acp, PermissionChoice::FullAccess, Some("gemini"))
+    // Carbon #5: non-Antigravity ACP (`hermes`) with FullAccess NEVER receives `--dangerously-skip-permissions`.
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::FullAccess, Some("hermes"))
         .unwrap();
-    let gemini_launch = core
+    let hermes_launch = core
         .launch(StartSession {
             account: None,
             kind: AgentKind::Acp,
             project: project.clone(),
             worktree: false,
-            label: "gemini-full".into(),
-            args: vec!["gemini".into()],
+            label: "hermes-full".into(),
+            args: vec!["hermes".into()],
             model: None,
             effort: None,
             resume: None,
@@ -377,12 +377,12 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         .prepare()
         .unwrap();
     assert!(
-        gemini_launch.permission.is_empty(),
+        hermes_launch.permission.is_empty(),
         "non-Antigravity ACP must not receive --dangerously-skip-permissions: {:?}",
-        gemini_launch.permission
+        hermes_launch.permission
     );
     assert_eq!(
-        gemini_launch.ran_mode.as_deref(),
+        hermes_launch.ran_mode.as_deref(),
         Some("auto"),
         "non-skip ACP agent steps FullAccess down to Auto so ran_mode stays honest"
     );

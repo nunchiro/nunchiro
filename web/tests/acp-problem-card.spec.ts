@@ -24,17 +24,17 @@ async function show(app: import('@playwright/test').Page, core: Core, agent: str
 }
 
 test('not installed: a known agent offers its install page, a custom entry has no fix button', async ({ app, core }) => {
-  fs.writeFileSync(agentsToml(core), tomlEntry('gemini', '/nonexistent/gemini', ['--experimental-acp']) + '\n' + tomlEntry('mine', '/nonexistent/mine'));
-  approve(core, 'gemini');
+  fs.writeFileSync(agentsToml(core), tomlEntry('hermes', '/nonexistent/hermes', ['acp']) + '\n' + tomlEntry('mine', '/nonexistent/mine'));
+  approve(core, 'hermes');
   approve(core, 'mine');
-  expect(startAcp(core, 'gemini').Ok?.session.state).toBe('failed');
+  expect(startAcp(core, 'hermes').Ok?.session.state).toBe('failed');
   expect(startAcp(core, 'mine').Ok?.session.state).toBe('failed');
-  await show(app, core, 'gemini');
+  await show(app, core, 'hermes');
   await expect(band(app)).toHaveAttribute('data-problem', 'not_installed');
-  await expect(band(app)).toContainText('Gemini CLI is not installed.');
+  await expect(band(app)).toContainText('Hermes is not installed.');
   await app.evaluate(() => ((window as any).open = (u: string) => (((window as any).__opened = u), null)));
   await band(app).getByRole('button', { name: 'Install page ↗' }).click();
-  expect(await app.evaluate(() => (window as any).__opened)).toBe('https://github.com/google-gemini/gemini-cli');
+  expect(await app.evaluate(() => (window as any).__opened)).toBe('https://hermes-agent.nousresearch.com/docs/getting-started/installation');
   const mine = snapshot(core).find((s) => s.acp_agent === 'mine')!;
   await app.locator(`button.row.wt2[data-menu-session="${mine.id}"]`).click();
   await expect(band(app)).toContainText('mine is not installed.');

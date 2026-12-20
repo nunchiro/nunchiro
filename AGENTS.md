@@ -11,3 +11,5 @@ Nunchiro is a macOS desktop app for running coding agents in parallel. See `CONT
 - **Changelog & ratchets:** add user-visible entries as `changelog.d/<slug>.md` (never edit `CHANGELOG.md`); never raise ratchet baselines under `scripts/` to pass a check.
 - **Protected measurement files:** do not modify `scripts/measure/scorecard.py`, `scripts/measure/paint.py`, or `web/measure/paint.spec.ts` (including `stream8` and paint harnesses under `scripts/measure/` and `web/measure/`) unless explicitly tasked with measurement work.
 - **Tests:** fix root causes rather than loosening timeouts; use `wait_until` or `wait_for` in `crates/nunchiro-core/tests/fixtures/home.rs` for Rust waits.
+- **Layout requirements:** when a UI layout or hierarchy requirement changes, update the reference spec or mockup and add a mechanical layout or Playwright guard in the same change.
+- **Visual checks:** verify that the reference mockup matches the current requirements, and measure parent-to-child column alignment on tree and list views.

@@ -29,6 +29,13 @@ const usePreview = () =>
     () => preview,
   );
 
+/** The palette's light/dark switch, from what the window shows now. Where the system already asks for the other one, the window
+ *  follows the system again; else it keeps that scheme's own pick. */
+export const toggleTheme = (s: Settings): Settings => {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  return dark === matchMedia(DARK).matches ? { ...s, themeMode: 'system' } : { ...s, themeMode: 'fixed', themeFixed: dark ? s.themeDark : s.themeLight };
+};
+
 export function useTheme(s: Settings) {
   const osDark = useOsDark();
   const pick = usePreview() ?? (s.themeMode === 'fixed' ? s.themeFixed : osDark ? s.themeDark : s.themeLight);

@@ -1,0 +1,7 @@
+- Settings > Providers now lists a short set of agents: Antigravity, OpenCode, Cursor, Hermes, Grok and OpenRouter. Any other ACP agent is added with Custom command, and agents you already added stay as they are.
+- In the agent catalogue, an agent already on your Mac now says "Set up" instead of "Install", and the OpenRouter form says that it runs through OpenCode.
+- The selected Settings page, the selected provider and the "New version" badge now take your theme's accent colour, and provider marks keep the same colour in Settings as in the tree and the tabs.
+- Cancelling the folder picker of Add project no longer leaves an empty popover open.
+- Edit > Find in Files now always searches files, and an old "Search sessions" no longer comes back when you reopen Search.
+- The command palette gains "Open the Room" in a project without a lead and "Switch between light and dark", and no longer lists itself.
+- Team and Schedules now open on the side of their icon, and the icon of a panel folded away in a narrow window is no longer drawn as open.

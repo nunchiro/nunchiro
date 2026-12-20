@@ -579,7 +579,7 @@ test('schedule_proposal_card: a lead proposes; the card says who, when and the l
   // A change is asked the same way: the title and the positive button name it, and the card shows which schedule it is.
   lead('change', s.id, 'pause');
   expect(listed(core)[0].paused).toBeUndefined();
-  await app.locator('#icon-decisions').click();
+  // Schedules is on the left bar beside a lead's Team icon, so the Decisions on the right stayed open.
   const pause = app.locator('.dw').getByRole('group', { name: /^Pause schedule: / });
   await expect(pause.locator('.mc-head b')).toHaveText('Pause schedule');
   await expect(pause.locator('.sched-line')).toHaveText('Inbox · Mondays 9:00 AM · Opus');
@@ -870,4 +870,36 @@ test('schedule_form_narrow_options_not_clipped: Weekdays, Weekly, Sonnet, and Op
 
   await checkNotClipped(modeSeg, ['Once', 'Every day', 'Weekdays', 'Weekly']);
   await checkNotClipped(levelSeg, ['Haiku', 'Sonnet', 'Opus']);
+});
+
+test('overflow rail widget opens on its side and clears pressed when folded', async ({ app, core }) => {
+  // With a lead, Team takes the right bar's last free slot and Schedules joins the left bar.
+  const demo = core.project('demo');
+  core.shell(demo, 'main');
+  mates(core, [{ id: 'mate-lead', name: 'Lead', project: demo, lead: true }]);
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await openWindow(app);
+  const icon = app.locator('nav[data-bar="left"] #icon-schedules');
+  await expect(app.locator('nav[data-bar="right"] #icon-team')).toBeVisible();
+  await icon.click();
+  await expect(app.locator('.sbar.l[data-widget="schedules"] .schedv')).toBeVisible();
+  await expect(app.locator('.sbar.r')).toHaveCount(0);
+  await expect(icon).toHaveAttribute('aria-pressed', 'true');
+  // The Tree is under it: its icon brings it back.
+  await app.locator('#icon-tree').click();
+  await expect(app.locator('.sbar.l[data-widget="tree"]')).toBeVisible();
+  await expect(icon).toHaveAttribute('aria-pressed', 'false');
+  // A narrow window folds the older side away: its icon is not drawn as open, and a press shows the widget again.
+  await icon.click();
+  await app.setViewportSize({ width: 1000, height: 800 });
+  await app.locator('#icon-diff').click();
+  await expect(app.locator('.sbar.l')).toHaveAttribute('data-folded', '');
+  await expect(icon).toHaveAttribute('aria-pressed', 'false');
+  await expect(icon).toHaveAccessibleName('Schedules (folded)');
+  const ground = (l: Locator) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+  await app.mouse.move(500, 400);
+  await expect.poll(() => ground(icon)).toBe(await ground(app.locator('#icon-files')));
+  await icon.click();
+  await expect(app.locator('.sbar.l[data-widget="schedules"] .schedv')).toBeVisible();
+  await expect(icon).toHaveAttribute('aria-pressed', 'true');
 });

@@ -11,6 +11,8 @@ import { CARD_OPS, cardCan, runCard } from '../board/cardMenu';
 import { editScrollback } from '../terminal/editor';
 import { insertPaths } from '../images/nativeDrop'; // ticket 375
 import { sessionPath } from '../chat/pending';
+import type { SearchAsk } from '../search/Search';
+import { toggleTheme } from '../themes/apply';
 import type { Command } from '../keys';
 import { splitSessions } from '../split/store'; // ticket 1069
 import { DEFAULTS, FIELDS, settingsCommandTitle } from '../settings';
@@ -135,8 +137,7 @@ type Deps = Pick<ReturnType<typeof useTabs>, 'open' | 'resume' | 'cycle' | 'setR
     bars: Bars;
     paneSession: Session | null;
     paneState: ReturnType<typeof usePane>;
-    setSearchFocus: Set<number>;
-    setSessionsAsk: Set<{ n: number; only?: string }>;
+    setSessionsAsk: Set<SearchAsk>;
     core: CoreClient;
     setPaneNote: (note: Note) => void;
     arrange: ReturnType<typeof useArrange>;
@@ -150,7 +151,7 @@ type Deps = Pick<ReturnType<typeof useTabs>, 'open' | 'resume' | 'cycle' | 'setR
   };
 
 /** The palette's and the keys' command list (each command's id, title, enabled state and run). App memoises it. */
-export function buildCommands({ resume, ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs, selectProject, selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, bars, paneSession, paneState, foldKey, toggleBoard, setSearchFocus, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage, splitRef, setSettingsFocus, pt, wt, projectList, team, notify }: Deps): Command[] {
+export function buildCommands({ resume, ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs, selectProject, selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage, splitRef, setSettingsFocus, pt, wt, projectList, team, notify }: Deps): Command[] {
   const waiting = () => waitingOrder(ordered, board, ownerList); // V1A-60b: board and owner items too, in the strip's order
   // Why Restart or Close is off for a session: said in the palette's row (for the current one) and under the item in a row's menu.
   // Look 1117 v13 (A NEW-S3-B): an agent with a conversation resumes it (the composer's button says Resume); a shell restarts.
@@ -328,7 +329,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // needs 171 (board r7): the card menu's items. Only a card or list row carries the key (data-menu-arg), so the palette greys them;
     // the placed Board says which ones the card can take and runs them (board/cardMenu.ts).
     ...CARD_OPS.map((op) => ({ id: `board.card.${op}`, title: t(`board.menu.${op}`), enabled: false, enabledFor: ({ arg }: { arg?: string }) => cardCan(arg, op), why: op === 'next' ? t('board.watch.move.nextWhy') : op === 'prev' ? t('board.watch.move.prevWhy') : undefined, run: runCard(op) })),
-    { id: 'search.open', title: 'Search the focused session’s folder', run: () => (openCmd('search')(), setSearchFocus((n) => n + 1)) }, // v1b-10; v1a-60 unfolds
+    { id: 'search.open', title: 'Search the focused session’s folder', run: () => (openCmd('search')(), setSessionsAsk((a) => ({ n: a.n + 1, files: true }))) }, // v1b-10; v1a-60 unfolds
     { id: 'search.sessions', title: 'Search sessions (the chats of every session started in Nunchiro)', run: () => (openCmd('search')(), setSessionsAsk((a) => ({ n: a.n + 1 }))) }, // v2-7
     // Q7 point 15: the same Sessions search, scoped to the current chat; and the whole chat as text on the clipboard.
     { id: 'chat.find', title: 'Find in this chat', enabled: !!current && hasTranscript(current), run: () => current && (openCmd('search')(), setSessionsAsk((a) => ({ n: a.n + 1, only: current.id }))) },
@@ -391,6 +392,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'file.mention', title: t('files.addToChat'), enabled: false, enabledFor: ({ arg }) => !!arg && !!current, run: (arg) => { if (!arg || !current) return; setComposerHidden(false); if (!hasTranscript(current)) setTermComposer((m) => ({ ...m, [current.id]: true })); setTimeout(() => { const box = composer.current?.closest<HTMLElement>('.cbox'); if (box) insertPaths(box, [sessionPath(arg, current.cwd) ?? arg]); }, 0); } },
     { id: 'message.copy', title: t('shell.menu.messageCopy'), enabled: false, enabledFor: ({ arg }) => !!arg, run: (arg) => arg && void copyText(arg) },
     { id: 'layout.edit', title: 'Edit layout', run: () => arrange.begin() },
+    { id: 'theme.toggle', title: 'Switch between light and dark', run: () => setSettings(toggleTheme) },
     { id: 'titlebar.show', title: 'Show title bar', run: () => update({ titleBar: 'always' }) }, // D5b A33
     { id: 'layout.done', title: 'Finish editing the layout (Done)', enabled: editing, why: t('palette.why.notEditing'), run: () => void finish() },
     { id: 'layout.cancel', title: 'Cancel layout edit', enabled: editing, why: t('palette.why.notEditing'), run: () => arrange.cancel() },

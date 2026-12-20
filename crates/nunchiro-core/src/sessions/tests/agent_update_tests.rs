@@ -3,7 +3,7 @@ use super::*;
 use crate::agent_update::Tool;
 
 #[test]
-fn sessions_live_entries_and_tidy_block_matching_tools_including_kimi() {
+fn sessions_live_entries_and_tidy_block_matching_tools_including_openrouter() {
     let mut f = unobserved("agent-upd-live", b"$ ");
     // Initial running Claude session blocks Tool::Claude and not other tools.
     assert!(settings::has_live_session_for_tool(&f.core, Tool::Claude));
@@ -20,11 +20,11 @@ fn sessions_live_entries_and_tidy_block_matching_tools_including_kimi() {
         Tool::Opencode
     ));
 
-    // Running `kimi` ACP session (resolved via known.toml -> opencode) blocks Tool::Opencode, not Claude/Codex.
+    // Running `openrouter` ACP session (resolved via known.toml -> opencode) blocks Tool::Opencode, not Claude/Codex.
     {
         let entry = f.core.entries.get_mut(&f.id).unwrap();
         entry.meta.kind = AgentKind::Acp;
-        entry.meta.acp_agent = Some("kimi".into());
+        entry.meta.acp_agent = Some("openrouter".into());
         entry.meta.state = SessionState::Running;
     }
     assert!(settings::has_live_session_for_tool(&f.core, Tool::Opencode));
@@ -84,11 +84,11 @@ fn sessions_tick_and_agents_off_respect_idle_auto_update_guards() {
         })
         .unwrap();
 
-    // Put a live `kimi` session in entries.
+    // Put a live `openrouter` session in entries.
     {
         let entry = f.core.entries.get_mut(&f.id).unwrap();
         entry.meta.kind = AgentKind::Acp;
-        entry.meta.acp_agent = Some("kimi".into());
+        entry.meta.acp_agent = Some("openrouter".into());
         entry.meta.state = SessionState::Running;
     }
 
@@ -105,7 +105,7 @@ fn sessions_tick_and_agents_off_respect_idle_auto_update_guards() {
         Tool::Codex
     ));
 
-    // Running main tick invokes the idle auto-update hook cleanly without disturbing the live kimi session.
+    // Running main tick invokes the idle auto-update hook cleanly without disturbing the live openrouter session.
     f.core.tick().unwrap();
     assert!(!crate::agent_update::is_running(Tool::Opencode));
     assert!(!crate::agent_update::is_running(Tool::Claude));
@@ -164,50 +164,50 @@ fn sessions_launch_and_start_refuse_tool_while_updating() {
     drop(shell_launch);
     drop(_clear_claude);
 
-    // While Tool::Opencode is updating, preparing a `kimi` ACP launch is refused.
+    // While Tool::Opencode is updating, preparing a `openrouter` ACP launch is refused.
     crate::agent_update::set_test_running(Tool::Opencode, true);
     let _clear_oc = ClearRun(Tool::Opencode);
-    let kimi_err = core
+    let openrouter_err = core
         .launch(StartSession {
             account: None,
             kind: AgentKind::Acp,
             project: project.clone(),
             worktree: false,
             label: String::new(),
-            args: vec!["kimi".into()],
+            args: vec!["openrouter".into()],
             model: None,
             effort: None,
             resume: None,
         })
         .prepare()
         .err()
-        .expect("kimi launch must fail while Tool::Opencode is updating");
+        .expect("openrouter launch must fail while Tool::Opencode is updating");
     assert_eq!(
-        kimi_err,
+        openrouter_err,
         "this tool is updating; wait until the update finishes"
     );
     drop(_clear_oc);
 
     // Even if `prepare` ran before the update began, `start` re-checks under the lock and refuses.
-    let prepared_kimi = core
+    let prepared_openrouter = core
         .launch(StartSession {
             account: None,
             kind: AgentKind::Acp,
             project: project.clone(),
             worktree: false,
             label: String::new(),
-            args: vec!["kimi".into()],
+            args: vec!["openrouter".into()],
             model: None,
             effort: None,
             resume: None,
         })
         .prepare()
-        .expect("kimi prepare succeeds when opencode is idle");
+        .expect("openrouter prepare succeeds when opencode is idle");
     crate::agent_update::set_test_running(Tool::Opencode, true);
     let _clear_oc2 = ClearRun(Tool::Opencode);
     let start_err = core
-        .start(&prepared_kimi)
-        .expect_err("kimi start must fail if Tool::Opencode began updating after prepare");
+        .start(&prepared_openrouter)
+        .expect_err("openrouter start must fail if Tool::Opencode began updating after prepare");
     assert_eq!(
         start_err,
         "this tool is updating; wait until the update finishes"

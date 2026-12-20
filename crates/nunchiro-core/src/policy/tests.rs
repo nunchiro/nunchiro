@@ -509,6 +509,14 @@ fn task_at(place: &str) -> crate::ledger::Task {
     task
 }
 
+fn delivered_reviewer() -> crate::ledger::Seat {
+    serde_json::from_value(serde_json::json!({
+        "session":"r1","name":"Reviewer","role":"reviewer","writes":false,"verdict":true,
+        "at":2,"brief_delivery":{"revision":"abc","acked":true,"send":"brief"}
+    }))
+    .unwrap()
+}
+
 fn writer(now: u64) -> WriterView {
     WriterView {
         session: "w1".into(),
@@ -593,6 +601,12 @@ fn policy_item_facts_derive_the_triggers_from_what_the_core_saw() {
         at: 5,
         lead: false,
     });
+    assert!(
+        item_facts(&reviewed, None, Some("abc"), now)
+            .verdict
+            .is_none()
+    );
+    reviewed.seats.push(delivered_reviewer());
     let f = item_facts(&reviewed, Some(&writer(now)), Some("abc"), now);
     assert_eq!(f.turn_end_clean, None);
     assert_eq!(f.verdict, Some((5, true)));
@@ -680,7 +694,8 @@ fn policy_classic_migration_marks_only_auto_team_or_strict_places_without_a_prof
             })
             .unwrap();
     };
-    set("/team", &|_| {});
+    set("/team", &|p| p.way = "team".into());
+    set("/auto", &|_| {});
     set("/strict", &|p| p.way = "strict".into());
     set("/solo", &|p| p.way = "solo".into());
     set("/off", &|p| p.auto = false);
@@ -701,6 +716,7 @@ fn policy_classic_migration_marks_only_auto_team_or_strict_places_without_a_prof
     assert_eq!(profile("/team").as_deref(), Some("classic"));
     assert_eq!(profile("/strict").as_deref(), Some("classic"));
     assert_eq!(profile("/solo"), None);
+    assert_eq!(profile("/auto"), None);
     assert_eq!(profile("/off"), None, "auto off: no policy");
     assert_eq!(profile("/chosen").as_deref(), Some("unattended"));
     assert_eq!(std::fs::read(&file).unwrap(), old, "a read writes nothing");
@@ -1194,6 +1210,7 @@ fn policy_r2_mf1_commit_follows_seat_enforces_custody_closed_one_writer_and_seat
         family: None,
         kind: None,
         follows: Some("w0".into()),
+        brief_delivery: None,
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
         caps: None,
@@ -1279,6 +1296,7 @@ fn policy_verdict_complete_reviewer_does_not_block_next_review_round() {
         family: None,
         kind: None,
         follows: None,
+        brief_delivery: None,
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
         caps: None,
@@ -1467,6 +1485,7 @@ fn policy_settled_pass_and_transport_held_writer_never_trigger_stalled() {
         at: now - 2 * crate::liveness::STALL_MS,
         lead: false,
     });
+    task.seats.push(delivered_reviewer());
     // Passed review at current revision with no explicit `task settle` signal: writer must never read stalled.
     let resting_after_pass = WriterView {
         last: now - crate::liveness::STALL_MS - 1_000,
@@ -1491,4 +1510,17 @@ fn policy_settled_pass_and_transport_held_writer_never_trigger_stalled() {
         item_facts(&open_task, Some(&held_writer), Some("abc"), now).stalled,
         None
     );
+}
+
+#[test]
+fn board_review_failed_delivery_prevents_duplicate() {
+    let mut task = task_at("/p");
+    task.seats.push(
+        serde_json::from_value(serde_json::json!({
+            "session":"reader","name":"Reader","role":"reviewer","writes":false,"verdict":true,
+            "at":2,"brief_delivery":{"revision":"current","acked":false}
+        }))
+        .unwrap(),
+    );
+    assert!(act::reviewer_active(&task, |_| false));
 }

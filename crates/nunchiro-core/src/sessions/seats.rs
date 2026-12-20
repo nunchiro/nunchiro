@@ -660,7 +660,7 @@ impl Sessions {
         &mut self,
         id: &str,
         text: String,
-    ) -> Result<(), crate::liveness::CoreLineErr> {
+    ) -> Result<Option<crate::delivery::Send>, crate::liveness::CoreLineErr> {
         use crate::liveness::CoreLineErr;
         self.core_may(id)?;
         let older: Vec<String> = self
@@ -677,19 +677,21 @@ impl Sessions {
                     .collect()
             })
             .unwrap_or_default();
-        if let Reply::Delivery { send } = self
+        let Reply::Delivery { send } = self
             .send_line(CORE, id, text)
             .map_err(CoreLineErr::Failed)?
-            && send.status == "queued"
-        {
+        else {
+            return Ok(None);
+        };
+        if send.status == "queued" {
             self.wake_rows.insert(send.id.clone());
-            self.core_rows.insert(send.id);
+            self.core_rows.insert(send.id.clone());
             for old in older {
                 self.finish_send(id, &old, "canceled")
                     .map_err(CoreLineErr::Failed)?;
             }
         }
-        Ok(())
+        Ok(Some(send))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
     /// A seat recorded on a ledger task: the level `task staff` opened it at, when it named one.

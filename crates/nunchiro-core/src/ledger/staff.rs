@@ -33,6 +33,13 @@ pub(crate) fn staff_plan(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
+    let asked_kind = asked_kind.or_else(|| {
+        ledger
+            .place(&task.place)
+            .pins
+            .get(&role.to_lowercase())
+            .copied()
+    });
     let role = staff_role(home, role, asked_kind, None)?;
     if let StaffFor::Keyed(_, key) = purpose
         && let Some(reply) = launch_plan::recover(registry, task, &role, key)?

@@ -948,3 +948,33 @@ fn r2_nit3_an_inferred_judge_binds_the_core_receipt() {
     agent_close(&ledger, &task.id, 3, &|| {}).unwrap();
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn board_review_protected_checkout_commit_blocks_close() {
+    let home = scratch("checkout");
+    let project = home.join("repo");
+    std::fs::create_dir_all(&project).unwrap();
+    git(&project, &["init", "-qb", "main"]);
+    git(&project, &["commit", "--allow-empty", "-qm", "base"]);
+    let ledger = Ledger::open(&home);
+    ledger
+        .set_rule(&project, |p| {
+            p.way = "solo".into();
+            p.review_paths.push("private".into());
+            Ok(())
+        })
+        .unwrap();
+    let (t, _) = ledger
+        .make(&project, Some("lead-1"), "direct", &[], false, 1)
+        .unwrap();
+    std::fs::write(project.join("PRIVATE"), "x").unwrap();
+    git(&project, &["add", "PRIVATE"]);
+    git(&project, &["commit", "-qm", "direct"]);
+    git(&project, &["commit", "--allow-empty", "-qm", "later"]);
+    assert!(
+        agent_close(&ledger, &t.id, 2, &|| {})
+            .unwrap_err()
+            .contains("touches PRIVATE")
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}

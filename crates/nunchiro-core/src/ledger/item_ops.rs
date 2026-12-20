@@ -1151,6 +1151,7 @@ fn build_hand_target(
         family: known.map(|k| k.1),
         kind: Some(session.kind),
         follows,
+        brief_delivery: None,
         briefed_by: Some(BriefBy::Owner),
         keep_open: false,
         caps: None,
@@ -1369,7 +1370,11 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
     if facts.in_review {
         return DerivedStatus {
             status: "review",
-            why: review_why(task),
+            why: if facts.review_stale {
+                "review out of date".into()
+            } else {
+                review_why(task)
+            },
             next_actor: if owner_held { "owner" } else { "coordinator" },
             wait_note: None,
         };
@@ -1395,7 +1400,15 @@ fn needs_you_why(task: &Task, facts: &DeriveFacts<'_>) -> Option<String> {
     } else if facts.merging {
         Some("merge approval pending".into())
     } else if let Some(b) = dropped {
-        Some(format!("blocker {} was dropped", b.id))
+        Some(format!(
+            "blocker {} {}",
+            b.id,
+            if b.stage == "missing" {
+                "is missing"
+            } else {
+                "was dropped"
+            }
+        ))
     } else if facts.seat_needs_you {
         Some("seat needs decision".into())
     } else {

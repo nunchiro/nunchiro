@@ -2,6 +2,8 @@
 // M2 BRD-3: a task card shows its #id, ref link, role + assignee chips, "waits on", the stale badge, the receipt line,
 // and supports in-place title rename; History and Undo live in the right-docked 2-tab detail panel (WatchDetail).
 import { useEffect, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { readChip } from './prFacts';
+import { Route } from './Route';
 import type { CoreClient } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
 import { sessionName } from '../Sidebar';
@@ -120,8 +122,8 @@ export function CardView({
     setPr(null);
     if (!prSession) return;
     let active = true;
-    void core.request({ op: 'pr_chip', id: prSession }).then((reply) => {
-      if (active) setPr((reply as { chip: PrChipData | null }).chip);
+    void readChip(core, prSession).then((value) => {
+      if (active) setPr(value);
     }, () => {});
     return () => { active = false; };
   }, [core, prSession, card.updated_at]);
@@ -284,20 +286,21 @@ export function CardView({
     'data-dragging': dragging || undefined,
     // needs 172: a card with nothing to do on click is no button (no tab stop, no pointer).
     'data-inert': !actionable(card) || undefined,
-    onClick,
+    onClick: (e: MouseEvent) => { if (!(e.target as Element).closest('.boardRoute')) onClick(e); },
     onKeyDown,
     onPointerDown,
   };
   // V2.5-34h: a card with buttons or links inside (PR facts, a task card's ref and chips) cannot be one
   // role=button (the accessibility tree drops the inner controls). So the card is a plain container; the title, note
   // and state are the one button (the tab stop), the rest are its siblings, and a click anywhere still opens the card.
-  if (facts || hasChipControls) {
+  if (facts || hasChipControls || card.source === 'item') {
     // tabIndex -1: the menu hands focus back to the card (its data-menu row) when it closes.
     // Omit role="button"/tabIndex while inline rename is active so the rename input is never nested inside an interactive role.
     return (
       <div {...props} tabIndex={-1}>
         <div className="bmain" {...(isRenaming ? {} : { role: 'button', tabIndex: 0, 'aria-label': label })}>{body}</div>
         {extras}
+        <Route t={t} core={core} card={card} sessions={ctx.sessions} />
       </div>
     );
   }

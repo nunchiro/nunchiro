@@ -184,7 +184,8 @@ pub(crate) fn op_review(
     super::goal::seat_gate(&ledger.place(&task.place), now)?;
     check_safety_limit(registry, &ledger, &task)?;
     let explicit = ask.item.as_ref().and_then(|p| p.kind);
-    let role = review_role(registry, home, &task, ask)?;
+    let pin = ledger.try_place(&task.place)?.pins.get("reviewer").copied();
+    let role = review_role(registry, home, &task, ask, explicit.or(pin))?;
     let key = ask
         .item
         .as_ref()
@@ -194,9 +195,7 @@ pub(crate) fn op_review(
         return Ok(reply);
     }
     let folder = task.worktrees.first().cloned();
-    let rev = (!task.worktrees.is_empty())
-        .then(|| revision_of(&task))
-        .flatten();
+    let rev = round::current(&task);
     let base = git_branch(&task.place).unwrap_or_else(|| "main".into());
     let wt_branch = folder.as_deref().and_then(git_branch);
     let writer_note = (!ask.text.trim().is_empty())
@@ -229,7 +228,7 @@ pub(crate) fn op_review(
             level: ask.level,
             effort: ask.effort.clone(),
             account: ask.account.clone(),
-            pin: explicit.is_some(),
+            pin: explicit.or(pin).is_some(),
             key,
         },
     )?;
@@ -253,6 +252,7 @@ pub(crate) fn op_review(
             level,
             folder,
             brief,
+            revision: rev,
             now,
             caller,
         },
@@ -270,6 +270,7 @@ struct ReviewLaunch {
     level: Option<crate::team::Level>,
     folder: Option<PathBuf>,
     brief: String,
+    revision: Option<String>,
     now: u64,
     /// The session the review is started for (`Who::session`): the reviewer starts as that session's own start would.
     caller: Option<String>,
@@ -349,7 +350,7 @@ fn launch_review_seat(
             .with_folder(spec.folder.clone())
     };
     let mut prepared = launch_plan::attach(launch, reservation)?.prepare()?;
-    let (session, known) = {
+    let session = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
@@ -367,6 +368,9 @@ fn launch_review_seat(
         {
             sessions.check_depth(parent)?;
         }
+        if round::pending(cur) && spec.caller.is_some() {
+            return Err("review brief delivery is pending".into());
+        }
         let live = |s: &str| sessions.seat_now(s).live;
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
         let session = sessions.start_with_parent(&prepared, coord.as_deref())?;
@@ -376,24 +380,27 @@ fn launch_review_seat(
             sessions.set_core_parent(&session.id, parent);
         }
         let known = sessions.seat_bot(&session.id);
-        (session, known)
-    };
-    if let Err(e) = record_review_seat(
-        ledger,
-        task,
-        &session,
-        spec.folder.as_deref(),
-        known,
-        spec.now,
-    ) {
-        if let Ok(mut sessions) = registry.lock() {
+        // Publish the pending round before another start can inspect the registry.
+        if let Err(e) = record_review_seat(
+            ledger,
+            task,
+            &session,
+            spec.folder.as_deref(),
+            known,
+            spec.now,
+            spec.revision,
+        ) {
             let _ = sessions.close(&session.id, false, false);
             ledger.retire_unassigned(&task.id, &session.id);
+            return Err(e);
         }
-        return Err(e);
-    }
-    if let Ok(mut sessions) = registry.lock() {
-        let _ = sessions.core_line(&session.id, spec.brief);
+        session
+    };
+    // A skipped, failed or unknown send leaves the durable pending receipt in place.
+    if let Ok(mut sessions) = registry.lock()
+        && let Ok(Some(send)) = sessions.core_line(&session.id, spec.brief)
+    {
+        round::record(ledger, &task.id, &session.id, &send)?;
     }
     Ok(session)
 }
@@ -439,24 +446,34 @@ fn record_review_seat(
     worktree: Option<&Path>,
     known: Option<(Option<String>, String)>,
     now: u64,
+    revision: Option<String>,
 ) -> Result<(), String> {
     ledger.change_task_with_wakes(&task.id, |t, _| {
+        if t.closed.is_some() || t.worktrees != task.worktrees {
+            return Err("card changed".into());
+        }
+        t.merge = None;
         t.seats.push(Seat {
             session: session.id.clone(),
             name: session.label.clone(),
             role: "reviewer".into(),
             writes: false,
-            briefed: true,
+            briefed: false,
             worktree: worktree.map(Into::into),
             at: now,
             bot: known.as_ref().and_then(|k| k.0.clone()),
             family: known.clone().map(|k| k.1),
             kind: Some(session.kind),
             follows: None,
+            brief_delivery: Some(BriefDelivery {
+                revision,
+                send: None,
+                acked: false,
+            }),
             briefed_by: Some(BriefBy::Core),
             keep_open: false,
             caps: None,
-            route: None,
+            route: session.route.clone(),
             verdict: Some(true),
         });
         t.updated = now;
@@ -550,9 +567,9 @@ pub(crate) fn effective_way(p: &Place) -> &'static str {
 }
 
 pub(crate) fn passed(task: &Task, revision: Option<&str>) -> bool {
-    task.review
-        .as_ref()
-        .is_some_and(|r| r.pass && !r.lead && Some(r.revision.as_str()) == revision)
+    task.review.as_ref().is_some_and(|r| {
+        r.pass && !r.lead && round::valid(task, r) && Some(r.revision.as_str()) == revision
+    })
 }
 
 /// Extract literal paths without evaluating the judge or expanding shell variables.
@@ -738,6 +755,10 @@ pub(crate) fn need(
     }
     if auto {
         auto_reasons(task, diff, sibling_lines, judge, &mut reasons);
+    } else {
+        let mut floor = Vec::new();
+        auto_reasons(task, diff, None, None, &mut floor);
+        reasons.extend(floor.into_iter().filter(|r| matches!(r, Large { .. })));
     }
     if (matches!(diff, Diff::Unknown) && (way != "team" || !rules.review_paths.is_empty()))
         || (auto && sibling_lines.is_none())
@@ -865,7 +886,7 @@ pub(crate) fn remember(
     let (Some(pin), Diff::Known { files }) = (revision, diff) else {
         return Ok(None);
     };
-    if passed(task, revision) || task.worktrees.is_empty() {
+    if passed(task, revision) {
         return Ok(None);
     }
     let mut risk = task.auto_risk.clone();
@@ -974,7 +995,7 @@ fn review_policy_truth_table() {
     use Reason::*;
     let mut task = policy_task();
     let mut rules = Place::default();
-    assert_eq!(rules.way, "team");
+    assert_eq!(rules.way, "auto");
     let small = Diff::Known { files: vec![] };
     for (way, stored) in [
         ("always", "team"),
@@ -1004,7 +1025,7 @@ fn review_policy_truth_table() {
     }
     task.seats.push(
         serde_json::from_value(serde_json::json!({
-            "name":"review","role":"Reviewer","session":"r","writes":false,"at":1
+            "name":"review","role":"Reviewer","session":"r","writes":false,"at":1,"verdict":true,"brief_delivery":{"revision":"tip","acked":true}
         }))
         .unwrap(),
     );
@@ -1235,8 +1256,8 @@ fn open_sibling_totals_exclude_reviewed_and_unrelated_work() {
             revision: revision_of(task).unwrap(),
             pass: true,
             lead: false,
-            by: "review".into(),
-            name: "Reviewer".into(),
+            by: "user".into(),
+            name: "Owner".into(),
             note: String::new(),
             at: 2,
         });
@@ -1464,14 +1485,14 @@ fn merge_card_distinguishes_proof_from_a_manual_pass() {
                 policy_request(home, task, "prove").unwrap();
             } else {
                 ledger
-                    .review(
+                    .fixture_review(
                         &task.id,
                         Review {
                             revision: revision_of(task).unwrap(),
                             pass: true,
                             lead: false,
                             name: "Reviewer".into(),
-                            by: "review".into(),
+                            by: "reviewer".into(),
                             at: 3,
                             note: String::new(),
                         },
@@ -1558,6 +1579,7 @@ fn review_role(
     home: &Path,
     task: &Task,
     ask: &TaskAsk,
+    pin: Option<crate::api::AgentKind>,
 ) -> Result<crate::roles::Role, String> {
     if ask
         .item
@@ -1569,10 +1591,11 @@ fn review_role(
     let mut role = super::staff::staff_role(
         home,
         &verdict_role_name(home),
-        ask.item.as_ref().and_then(|p| p.kind),
+        pin,
         ask.item.as_ref().and_then(|p| p.acp_agent.as_deref()),
     )?;
-    if role.route == nunchiro_vocab::RouteRule::Follow
+    if pin.is_none()
+        && role.route == nunchiro_vocab::RouteRule::Follow
         && role.model.is_none()
         && role.kind != crate::api::AgentKind::Acp
     {

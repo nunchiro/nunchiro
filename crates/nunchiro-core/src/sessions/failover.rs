@@ -842,6 +842,27 @@ fn send_continuation_line(
     task: &Task,
     target_account: &str,
 ) {
+    let ledger = Ledger::open(&sessions.home);
+    if let Some(moved) = ledger.of_seat(&session.id)
+        && let Some(d) = moved
+            .seats
+            .iter()
+            .find(|seat| seat.session == session.id && seat.counts_as_verdict())
+            .and_then(|seat| seat.brief_delivery.as_ref())
+    {
+        let brief = crate::ledger::compose_review_brief(
+            &sessions.home,
+            &moved,
+            d.revision.as_deref(),
+            "HEAD",
+            None,
+            None,
+        );
+        if let Ok(Some(send)) = sessions.core_line(&session.id, brief) {
+            let _ = crate::ledger::round::record(&ledger, &moved.id, &session.id, &send);
+        }
+        return;
+    }
     let acct = if target_account.is_empty() {
         "default"
     } else {

@@ -15,6 +15,7 @@ import { LaneGrid } from './Columns';
 import { CliLine, ColourKey, Coordinator, SearchField, Strip } from './Strip';
 import { ViewOptions } from './ViewOptions';
 import { cardCount, WatchCard, WatchGrid } from './WatchGrid';
+import { MissionStrip, missionLanes } from './Missions';
 import { WatchDetail } from './WatchDetail';
 import { BUCKETS, bucketOf, byRecent, watchLaneKey, type Bucket } from './watch';
 import { aged, archivedIn, coordinator, isDone, lanes as laneList, matchesQuery, passes } from './tasks';
@@ -28,7 +29,7 @@ import { push as pushUndo } from '../undo/store';
 import { makeT, type Key } from '../i18n';
 import { openLink } from '../terminal/links';
 import { openExternal, webUrl } from '../sandbox/link';
-import { shareBoard } from './useBoardRail';
+import { shareBoard, snapshotRequest, requestedCard, clearRequest } from './useBoardRail';
 import { CARD_EVENT, registerBoard, type CardEvent, type CardOp } from './cardMenu';
 import { lineError, rawError } from '../errors';
 
@@ -52,7 +53,8 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [message, setMessage] = useState('');
   // V2.5-69 + M2 BRD-3: the card whose right-docked Details/History panel is open, by key.
-  const [detail, setDetail] = useState<string | null>(null);
+  const [detail, setDetail] = useState<string | null>(() => zone === CENTRE ? requestedCard() : null);
+  useEffect(() => { if (zone === CENTRE) clearRequest(); }, [zone]);
   const [cli, setCli] = useState(false);
   // C7b: the search query is this window's, not part of the saved view.
   const [query, setQuery] = useState('');
@@ -95,7 +97,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
         const text = rawError(e);
         setMessage(lineError(t, e));
         // A refused write shows the board as it is now.
-        await request({ op: 'board_snapshot' }).then(latest, () => {});
+        await request(snapshotRequest).then(latest, () => {});
         throw new Error(text);
       }
     },
@@ -108,7 +110,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
       if (document.visibilityState !== 'visible' || !root.current?.offsetParent) return;
       // A poll sent before this window's own action must not undo it on screen.
       const at = gen.current;
-      request({ op: 'board_snapshot' }).then((s) => at === gen.current && setLive(s), () => {});
+      request(snapshotRequest).then((s) => at === gen.current && setLive(s), () => {});
     };
     tick();
     const t = setInterval(tick, 1000);
@@ -183,8 +185,9 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const watchLanes = useMemo(() => {
     const cards = watchAll.filter((c) => !watchOld.has(c));
     const projects = new Set(cards.map((c) => c.project).filter(Boolean)).size;
-    return laneList(cards, watchLaneKey(view.watchLanes, projects));
-  }, [watchAll, watchOld, view.watchLanes]);
+    const fallback = watchLaneKey(view.watchLanes, projects);
+    return view.watchLanes === 'auto' ? missionLanes(cards, shown?.cards ?? [], fallback) : laneList(cards, fallback);
+  }, [watchAll, watchOld, view.watchLanes, shown]);
   const watchCounts = useMemo(() => {
     const n = new Map<Bucket, number>();
     for (const lane of watchLanes) for (const c of lane.cards) n.set(bucketFor(c), (n.get(bucketFor(c)) ?? 0) + 1);
@@ -479,7 +482,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
       }, 0);
     },
   };
-  if (view.density === 'list') {
+  if (view.density === 'list' && !detail) {
     // Draft B's right-bar widget: a one-line header (Board, the active filters, the pencil), the list, the saved view.
     const on = [view.filters.you && t('board.filter.you'), view.filters.role.length > 0 && t('board.filter.roleIs', { role: view.filters.role.join(', ') }), view.filters.stale && t('board.filter.stale'), view.filters.missing && t('board.filter.missing'), view.filters.hideIdle && t('board.filter.hideIdle')].filter((x): x is string => !!x);
     return (
@@ -544,6 +547,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
         <ViewOptions t={t} mode={view.mode} lanes={view.watchLanes} showIdle={view.showIdle} filters={view.filters} onMode={(mode) => (setDetail(null), setView({ ...view, mode }))} onLanes={(watchLanes) => setView({ ...view, watchLanes })} onIdle={(showIdle) => setView({ ...view, showIdle })} onFilters={(filters) => setView({ ...view, filters })} />
         {!watching && pencil}
       </div>
+      <MissionStrip t={t} cards={[...lists.values()].flat()} all={shown?.cards ?? []} select={setDetail} />
       {!watching && coord && cli && <CliLine t={t} id={cliId} />}
       {!watching && <Strip t={t} first={shown?.columns[0] ? columnTitle(t, shown.columns[0]) : ''} threshold={threshold} lane={view.lane} filters={view.filters} roles={roles} onLane={(lane) => setView({ ...view, lane })} onFilters={(filters) => setView({ ...view, filters })} onAddCard={addCard} />}
       <div className="bsplit">
@@ -637,6 +641,10 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
           onRename={detailCard.source === 'manual' ? (c, next) => renameCard(c, next).catch(() => {}) : undefined}
           onClose={closeDetail}
           onOpenSession={onOpen}
+          onItem={id => {
+            const item = live?.cards.find(c => c.source === 'item' && c.id === id);
+            if (item) setDetail(keyOf(item));
+          }}
           onEdit={detailCard.source === 'manual' ? () => setEditor({ card: detailCard, column: detailCard.column }) : undefined}
         />
       )}

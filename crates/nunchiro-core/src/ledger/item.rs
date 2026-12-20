@@ -62,8 +62,11 @@ pub struct Task {
     pub told: Vec<Told>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
-    /// Unreviewed protected changes survive a merge that empties the worktree diff.
+    /// Project HEAD at creation for tasks that use the checkout directly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Unreviewed protected changes survive a merge that empties the worktree diff.
     pub protected_seen: Option<ProtectedSeen>,
     /// Largest unreviewed diff observed before a merge can empty it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -743,8 +746,11 @@ pub struct Seat {
     /// Prior session id this seat continues/replaces for retry/failover lineage (§2.1, §3.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
-    /// Who authored this seat's brief; absent on pre-M2 seats (strictly read as briefed by a session; §2.1, §5.3).
+    /// Receipt for a revision-specific independent review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_delivery: Option<BriefDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Who authored this seat's brief.
     pub briefed_by: Option<BriefBy>,
     /// Opt-out of auto-close when the seat was started with `--keep-open` (§2.4, §3.7).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -759,6 +765,15 @@ pub struct Seat {
     pub verdict: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<nunchiro_vocab::RouteStamp>,
+}
+
+/// Delivery is credited only for this exact send on this reviewer session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct BriefDelivery {
+    pub revision: Option<String>,
+    pub send: Option<String>,
+    pub acked: bool,
 }
 
 impl Seat {
@@ -817,7 +832,10 @@ pub struct Closed {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Place {
     /// Review policy: auto, team (Always, also legacy strict), or solo (Manual).
+    #[serde(default = "super::defaults::auto_way")]
     pub way: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pins: std::collections::BTreeMap<String, crate::api::AgentKind>,
     /// What a seat that writes may do without asking: `ask` (every edit and command asks the user), `edits` (it
     /// edits files in its worktree without asking; commands still ask), or `auto` (default for new places; safe
     /// auto mode, never full access).

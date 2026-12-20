@@ -39,19 +39,73 @@ fn output(home: &Path, id: &str) -> String {
     }
 }
 fn staff_reviewer(home: &Path, token: &str, id: &str) -> (String, String) {
-    let staff = raw(
-        home,
-        token,
-        json!({"op":"task","operation":"staff","id":id,"text":"Reviewer"}),
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let fake = home.join("bin/claude");
+    let script = fs::read_to_string(&fake).unwrap();
+    let status = include_str!("fixtures/accounts/claude-2.1.311-signed-in.stdout");
+    let auth = format!(
+        "if [ \"$1 $2\" = 'auth login' ]; then exit 0; fi\nif [ \"$1 $2\" = 'auth status' ]; then cat <<'EOF'\n{status}\nEOF\nexit 0; fi\n"
     );
+    fs::write(
+        &fake,
+        script.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{auth}"), 1),
+    )
+    .unwrap();
+    let added = raw(
+        home,
+        owner.trim(),
+        json!({"op":"account_add","agent":"claude","label":"reader"}),
+    );
+    let account = &added["Ok"]["account"];
+    let config = Path::new(
+        account["folder"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{added}")),
+    );
+
+    let task = nunchiro_core::ledger::Ledger::open(home)
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == id)
+        .unwrap();
+    let trusted = task
+        .worktrees
+        .first()
+        .unwrap_or(&task.place)
+        .canonicalize()
+        .unwrap();
+    fs::write(
+        config.join(".claude.json"),
+        json!({"projects":{(trusted.display().to_string()):{"hasTrustDialogAccepted":true}}})
+            .to_string(),
+    )
+    .unwrap();
+    let pool = format!("claude:{}", account["id"].as_str().unwrap());
+    let settings = raw(
+        home,
+        owner.trim(),
+        json!({"op":"quit_settings","patch":{"features":{"accounts.auto":[pool]}}}),
+    );
+    assert!(settings["Ok"].is_object(), "{settings}");
+    let probe = raw(home, owner.trim(), json!({"op":"account_list"}));
+    assert!(
+        probe["Ok"]["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == account["id"] && a["signed_in"] == "yes"),
+        "{probe}"
+    );
+
     let started = raw(
         home,
         token,
-        json!({"op":"start","session":staff["Ok"]["session"],"folder":staff["Ok"]["folder"]}),
+        json!({"op":"task","operation":"review","id":id}),
     );
     let sid = started["Ok"]["session"]["id"]
         .as_str()
-        .unwrap_or_else(|| panic!("staff: {staff}\nstart: {started}"))
+        .unwrap_or_else(|| panic!("review: {started}"))
         .to_string();
     let mut seat_token = String::new();
     wait("no token printed", || {
@@ -62,6 +116,15 @@ fn staff_reviewer(home: &Path, token: &str, id: &str) -> (String, String) {
             .filter(|t| !t.is_empty())
             .map(|t| seat_token = t.to_string())
             .is_some()
+    });
+    wait("review brief was not delivered", || {
+        nunchiro_core::ledger::Ledger::open(home)
+            .of_seat(&sid)
+            .is_some_and(|t| {
+                t.seats
+                    .iter()
+                    .any(|s| s.session == sid && s.brief_delivery.as_ref().is_some_and(|d| d.acked))
+            })
     });
     (sid, seat_token)
 }

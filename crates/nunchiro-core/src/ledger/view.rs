@@ -40,8 +40,11 @@ pub fn view(
         .map(|(s, _)| s.session.clone())
         .collect();
     // A closed task's files are not read: its review is history, never "changed after the review".
-    let stale =
-        task.closed.is_none() && task.review.as_ref().is_some_and(|r| r.revision != revision);
+    let stale = task.closed.is_none()
+        && task
+            .review
+            .as_ref()
+            .is_some_and(|r| r.revision != revision || !round::valid(&task, r));
     let needs = now
         .iter()
         .any(|(_, n)| n.live && matches!(n.state, "question" | "permission"));
@@ -258,7 +261,7 @@ pub(crate) fn views(
     let revisions: Vec<String> = tasks
         .iter()
         .map(|t| match (&t.closed, &t.review) {
-            (None, Some(_)) => revision_of(t).unwrap_or_else(|| "unreadable".into()),
+            (None, Some(_)) => round::current(t).unwrap_or_else(|| "unreadable".into()),
             _ => String::new(),
         })
         .collect();

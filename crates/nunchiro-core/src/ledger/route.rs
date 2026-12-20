@@ -21,7 +21,7 @@ pub(crate) fn granted_of(ledger: &Ledger, place: &Path, tip: &str) -> Result<Vec
 }
 
 /// The project checkout's HEAD commit; `None` when it has none or does not read.
-pub(super) fn head_of(project: &Path) -> Option<String> {
+pub(crate) fn head_of(project: &Path) -> Option<String> {
     crate::process::git_read(
         project,
         &["rev-parse", "HEAD"],
@@ -793,4 +793,70 @@ fn diff_stats_keep_literal_paths_and_reject_partial_results() {
     ] {
         assert!(parse_changes(names, stats).is_none());
     }
+}
+
+/// Read the whole first-parent range. A later edit or revert must not erase a protected touch.
+pub(crate) fn checkout_changes(task: &Task, pin: Option<&str>) -> Diff {
+    checkout_files(task, pin).map_or(Diff::Unknown, |files| Diff::Known { files })
+}
+
+fn checkout_files(task: &Task, pin: Option<&str>) -> Option<Vec<FileChange>> {
+    let tip = pin.filter(|p| crate::diff::valid_sha(p))?;
+    let base = task
+        .checkout_base
+        .as_deref()
+        .filter(|p| crate::diff::valid_sha(p))?;
+    if !task.place.join(".git").exists() {
+        return None;
+    }
+    let read = |args: &[&str]| {
+        let bytes =
+            crate::process::git_read(&task.place, args, std::time::Duration::from_secs(10)).ok()?;
+        String::from_utf8(bytes).ok()
+    };
+    read(&["merge-base", "--is-ancestor", base, tip])?;
+    let diff = |format| {
+        read(&[
+            "diff",
+            "--no-renames",
+            "-z",
+            format,
+            "--no-relative",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            base,
+            tip,
+            "--",
+        ])
+    };
+    let mut files = parse_changes(&diff("--name-status")?, &diff("--numstat")?)?;
+    let range = format!("{base}..{tip}");
+    let touched = read(&[
+        "log",
+        "--first-parent",
+        "--diff-merges=first-parent",
+        "--format=",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        "--no-relative",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        &range,
+        "--",
+    ])?;
+    let mut seen: std::collections::BTreeSet<_> = files.iter().map(|f| f.path.clone()).collect();
+    for path in touched.split_terminator('\0').filter(|s| !s.is_empty()) {
+        if seen.insert(path.to_owned()) {
+            files.push(FileChange {
+                path: path.into(),
+                status: 'M',
+                lines: 0,
+                binary: false,
+            });
+        }
+    }
+    Some(files)
 }

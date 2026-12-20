@@ -15,6 +15,12 @@ use std::path::PathBuf;
 fn board_corpus() -> Vec<BoardReq> {
     vec![
         BoardReq::BoardSnapshot,
+        BoardReq::BoardBrief { id: "t1".into() },
+        BoardReq::BoardPin {
+            id: "t1".into(),
+            kind: Some(AgentKind::Codex),
+            expected: None,
+        },
         BoardReq::BoardSeen {
             id: "s1".into(),
             completion_seq: 42,

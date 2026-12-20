@@ -13,15 +13,13 @@ pub(super) const HISTORY_MAX: usize = 50;
 /// Bounded git timeout for close-guard unmerged/dirty probes (computed off-lock).
 const GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// `settings.json` feature key for K9 close-guard enforcement (§5.1, §7 Decision 5).
-/// Phase 1 defaults to `"warn"` (logs telemetry + records history warning without refusing);
-/// set to `"enforce"` to refuse agent closes with open work.
 pub const CLOSE_GUARD_FEATURE: &str = "orch.close_guard";
 
-/// Returns true only when `orch.close_guard` is explicitly set to `"enforce"` (§7 Decision 5).
+/// Only an explicit warn setting opts out of enforcement.
 pub fn close_guard_enforced(
     features: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> bool {
-    features.get(CLOSE_GUARD_FEATURE).and_then(|v| v.as_str()) == Some("enforce")
+    features.get(CLOSE_GUARD_FEATURE).and_then(|v| v.as_str()) != Some("warn")
 }
 
 /// One open-work blocker checked by the fail-closed close guard (K9, §3.5).
@@ -548,6 +546,15 @@ fn seat_states_from_registry(
 pub(crate) type PrRefreshHook<'a> = &'a dyn Fn(&[(String, u32)]) -> BTreeMap<(String, u32), PrSeen>;
 pub(crate) type SeatStateHook<'a> = &'a dyn Fn(&Task) -> Result<BTreeMap<String, SeatNow>, String>;
 
+fn outstanding(snap: &CloseSnapshot, how: &str) -> Vec<UnmergedWorktree> {
+    if how == "dropped" {
+        return vec![];
+    }
+    let mut open = compute_unmerged(&snap.task);
+    open.extend(pending_commits(snap));
+    open
+}
+
 /// Core 3-step K9 implementation with injectable PR refresh and seat-state hooks for deterministic testing.
 pub(crate) fn close_item_with_hooks(
     ledger: &Ledger,
@@ -566,35 +573,35 @@ pub(crate) fn close_item_with_hooks(
     }
     // Step 2 (OUTSIDE both ledger and registry locks): refresh PRs, compute git unmerged & revision.
     let agent_done = !req.is_owner && req.how == "done";
-    let inspect = agent_done
-        && (!snap.task.worktrees.is_empty()
-            || snap.task.protected_seen.is_some()
-            || (snap.rules.way == "auto"
-                && (!snap.task.auto_risk.is_empty()
-                    || snap.task.proof_lines.unwrap_or(0) > review::AUTO_MAX_LINES)));
-    let review_rev = (!snap.task.worktrees.is_empty())
-        .then(|| revision_of(&snap.task))
+    let direct = snap.task.worktrees.is_empty()
+        && (snap.task.checkout_base.is_some() || !snap.rules.review_paths.is_empty());
+    let review_rev = (direct || !snap.task.worktrees.is_empty())
+        .then(|| round::current(&snap.task))
         .flatten();
+    let checkout_changed =
+        direct && (review_rev.is_none() || review_rev != snap.task.checkout_base);
+    let inspect = agent_done
+        && (checkout_changed
+            || round::pending(&snap.task)
+            || !snap.task.worktrees.is_empty()
+            || snap.task.protected_seen.is_some()
+            || !snap.task.auto_risk.is_empty()
+            || snap.task.proof_lines.unwrap_or(0) > review::AUTO_MAX_LINES);
     let pr_states = if snap.pr_links.is_empty() {
         BTreeMap::new()
     } else {
         refresh_prs(&snap.pr_links)
     };
-    let ignore_unmerged = req.how == "dropped";
-    let unmerged = if ignore_unmerged {
-        vec![]
-    } else {
-        let mut open = compute_unmerged(&snap.task);
-        open.extend(pending_commits(&snap));
-        open
-    };
+    let unmerged = outstanding(&snap, req.how);
     let check_proof =
         agent_done && (snap.place_proof == "core" || (inspect && snap.rules.way == "auto"));
     let current_rev = check_proof.then(|| prove_revision(&snap.task)).flatten();
     let judge = check_proof
         .then(|| judge_of(&snap.rules, &snap.task.place))
         .flatten();
-    let diff = if !snap.task.worktrees.is_empty() && review_rev.is_none() {
+    let diff = if direct {
+        checkout_changes(&snap.task, review_rev.as_deref())
+    } else if !snap.task.worktrees.is_empty() && review_rev.is_none() {
         Diff::Unknown
     } else {
         changed(&snap.task, review_rev.as_deref())
@@ -623,7 +630,9 @@ pub(crate) fn close_item_with_hooks(
     let kind = diff.kind();
     let now_map = seat_states(&snap.task)?;
     // The registry hook has released its lock. Re-read after all other probes, before the ledger write.
-    if (inspect && !snap.task.worktrees.is_empty() && revision_of(&snap.task) != review_rev)
+    if (agent_done
+        && (direct || !snap.task.worktrees.is_empty())
+        && round::current(&snap.task) != review_rev)
         || (check_proof
             && (prove_revision(&snap.task) != current_rev
                 || judge_of(&snap.rules, &snap.task.place) != judge))
@@ -642,7 +651,7 @@ pub(crate) fn close_item_with_hooks(
             review_rev,
             pr_states,
             unmerged,
-            ignore_unmerged,
+            ignore_unmerged: req.how == "dropped",
             current_rev,
             judge,
             kind,

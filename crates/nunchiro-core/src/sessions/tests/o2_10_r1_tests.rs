@@ -79,6 +79,7 @@ fn mk_seat(id: &str, writes: bool, wt: Option<PathBuf>, at: u64) -> crate::ledge
         family: None,
         kind: Some(AgentKind::Claude),
         follows: None,
+        brief_delivery: None,
         briefed_by: None,
         keep_open: false,
         caps: None,
@@ -1083,7 +1084,7 @@ fn o2_10_u_mf_10_phase2_classic_default_keeps_open_builder_and_honors_mode_off()
     assert_eq!(default_place.profile, None);
     assert_eq!(default_place.seats, "auto");
     assert!(default_place.auto);
-    assert_eq!(default_place.way, "team");
+    assert_eq!(default_place.way, "auto");
     assert!(
         crate::policy::live_rules(&default_place).is_empty(),
         "fresh Phase 3 default place must default to interactive in Mode::Live"

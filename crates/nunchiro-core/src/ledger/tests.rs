@@ -486,7 +486,7 @@ fn a_review_holds_for_one_revision_only() {
     assert_eq!(at.len(), 40, "a clean folder is its commit: {at}");
     assert_eq!(view(t.clone(), &idle, vec![], &at).state, "idle");
     let t = l
-        .review(
+        .fixture_review(
             &t.id,
             Review {
                 revision: at.clone(),
@@ -733,13 +733,13 @@ fn a_task_is_in_the_project_once_its_approved_commit_is() {
     let review = |revision: &str| Review {
         pass: true,
         revision: revision.into(),
-        by: "s2".into(),
-        name: "review-tax".into(),
+        by: "user".into(),
+        name: "Owner".into(),
         note: String::new(),
         at: 2,
         lead: false,
     };
-    let t = l.review(&t.id, review(&at)).unwrap();
+    let t = l.fixture_review(&t.id, review(&at)).unwrap();
     assert!(!in_project(&t), "no yes from the user yet");
     let t = l.merge_ok(&t.id, &at, 3).unwrap();
     assert!(!in_project(&t), "approved, not merged yet");
@@ -939,6 +939,7 @@ fn a_task_with_no_package_prints_as_before() {
             family: None,
             kind: None,
             follows: None,
+            brief_delivery: None,
             briefed_by: None,
             keep_open: false,
             caps: None,
@@ -946,6 +947,7 @@ fn a_task_with_no_package_prints_as_before() {
             verdict: None,
         }],
         told: vec![],
+        checkout_base: None,
         protected_seen: None,
         proof_lines: None,
         auto_risk: Default::default(),
@@ -953,7 +955,7 @@ fn a_task_with_no_package_prints_as_before() {
             revision: "r".into(),
             pass: true,
             note: "fine\nsecond".into(),
-            by: "s2".into(),
+            by: "user".into(),
             name: "Reviewer · tax".into(),
             at: 2,
             lead: false,
@@ -1884,6 +1886,7 @@ fn a_bot_never_reviews_its_own_task() {
         family: None,
         kind: None,
         follows: None,
+        brief_delivery: None,
         briefed_by: None,
         keep_open: false,
         caps: None,

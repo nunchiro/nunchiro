@@ -76,19 +76,20 @@ pub(crate) fn worktree(
     plan.name_branches(sessions.take_branch_titles());
     drop(sessions);
     // Nothing left that the project does not have: read before the folder goes.
-    let merged = before
+    let (merged, pending_head) = before
         .as_ref()
-        .filter(|w| operation == "remove" && w.team.is_some() && !w.missing)
-        .and_then(|w| crate::worktree_clean::loss(&w.path, &w.project).ok())
-        .map(|l| l.uncommitted_total == 0 && l.unpushed_total == 0);
+        .filter(|w| operation == "remove" && !w.missing)
+        .map(|w| crate::ledger::close::removal_status(&w.project, &w.path))
+        .map_or((None, None), |(ok, head)| (Some(ok), head));
     let result = plan.run();
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
     // Ticket 991 A2: a remove that went ahead (no loss to confirm) takes the folder's ended sessions with it.
     // Only a remove reserves a folder (`reserve_worktree`), so this is a remove.
+    let mut ended = Vec::new();
     if let (Some(path), Ok((_, _, None))) = (reservation.as_deref(), &result) {
-        sessions.close_ended_in(path, caller.as_ref());
+        ended = sessions.close_ended_in(path, caller.as_ref());
         // A setup ask of a removed worktree could never be approved (its script is gone with the folder).
         if let Err(e) = sessions.queue.answer_owner(|i| {
             matches!(&i.owner, Some(crate::queue::OwnerAsk::Setup { path: p, .. }) if p == path)
@@ -108,16 +109,9 @@ pub(crate) fn worktree(
             &operation,
             &before,
             &worktrees,
-            merged,
+            (merged, pending_head.as_deref(), &ended),
             handed.as_deref(),
         )?;
-        let name = |w: &Worktree| {
-            if w.label.is_empty() {
-                w.branch.clone()
-            } else {
-                w.label.clone()
-            }
-        };
         let note = |what: &str, w: &Worktree, merged: Option<bool>| crate::room::TeamNote {
             what: what.into(),
             worktree: Some(w.path.clone()),
@@ -283,16 +277,9 @@ fn update_ledger_for_worktree(
     operation: &str,
     before: &Option<Worktree>,
     worktrees: &[Worktree],
-    merged: Option<bool>,
+    (merged, pending_head, ended): (Option<bool>, Option<&str>, &[String]),
     handed: Option<&str>,
 ) -> Result<(), String> {
-    let name = |w: &Worktree| {
-        if w.label.is_empty() {
-            w.branch.clone()
-        } else {
-            w.label.clone()
-        }
-    };
     let (home, creator_obs) = {
         let s = registry
             .lock()
@@ -335,18 +322,16 @@ fn update_ledger_for_worktree(
             None => None,
         },
         ("remove" | "forget", Some(w), _) => Some(
-            ledger
-                .worktree_gone(&w.path, merged, now)
-                .and_then(|closed| {
-                    if let Some(id) = closed {
-                        registry
-                            .lock()
-                            .map_err(|_| "session registry unavailable")?
-                            .retire_merge_card(&id)?;
-                        crate::team::skills::check_all_regressions_off_lock(registry, &home);
-                    }
-                    Ok(w.project.clone())
-                }),
+            crate::ledger::worktree_removed(
+                registry,
+                &home,
+                &w.path,
+                merged,
+                pending_head,
+                ended,
+                now,
+            )
+            .map(|()| w.project.clone()),
         ),
         ("team", Some(w), _) => Some(
             match handed.filter(|l| !l.is_empty()) {
@@ -365,4 +350,12 @@ fn update_ledger_for_worktree(
         None => {}
     }
     Ok(())
+}
+
+fn name(w: &Worktree) -> String {
+    if w.label.is_empty() {
+        w.branch.clone()
+    } else {
+        w.label.clone()
+    }
 }

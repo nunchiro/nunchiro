@@ -199,7 +199,7 @@ pub(super) fn card_current(ledger: &Ledger, task: &Task, rules: &Place) -> Resul
             && stored
                 .tasks
                 .iter()
-                .any(|t| t.id == task.id && t.seq == task.seq && t.closed.is_none()),
+                .any(|t| t.id == task.id && t.seq == task.seq && close::mergeable(t)),
     )
 }
 
@@ -216,7 +216,7 @@ fn grant_checked(
     ledger.change(|stored| {
         let current = stored.places.get(&task.place).cloned().unwrap_or_default();
         let t = stored.tasks.iter_mut()
-            .find(|t| t.id == task.id && t.seq == task.seq && t.closed.is_none())
+            .find(|t| t.id == task.id && t.seq == task.seq && close::mergeable(t))
             .filter(|_| current == *rules)
             .ok_or("the user's merge rules changed while this was decided: nothing was merged; ask again")?;
         for sha in revision.split_whitespace() {

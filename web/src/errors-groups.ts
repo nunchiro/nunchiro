@@ -96,6 +96,7 @@ export const GROUPS: Record<string, string[]> = {
     "too many pending template install cards for this place; answer existing cards first", "too many scheduled runs (limit {})", "too many triggers (limit {})", // templates: install caps
   ],
   'err.h.value': [
+    'a task title takes at most {} characters', 'each acceptance condition takes at most {} characters',
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
     "a role note names its role", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a SOUL needs at least one line", "a SOUL has at most 16 KB and no control characters", // team/bots.rs (ticket 1168)
@@ -122,6 +123,7 @@ export const GROUPS: Record<string, string[]> = {
     "the repository is owner/name", "a labeled trigger needs the label", "template reach refused: {}", "routines require the bot part to be checked or already installed", "routines require an installed bot", "skills require the bot part to be checked or already installed", "skills require an installed bot", "template bot.seat chief is only allowed in Home", "connect a GitHub origin remote before installing a GitHub trigger", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
   ],
   'err.h.notFor': [
+    'a sandboxed writer must stay in its checkout', "the replacement exceeds the writer's permissions",
     'not a repository of a PR an agent created or you watch', 'no project here has this GitLab project as its origin', "no config folder for the agent's own account", 'only Claude and Codex have a command to approve', 'this service has no sign-in command', 'this service has no sign-out command', 'merge is only for a PR an agent made or you pinned', 'a shell session has no model picker', "an ACP agent has no model picker here", "an ACP agent's effort is set in the agent",
     'only Claude, Codex, and ACP agents have a permission setting', 'only Claude sessions have a live permission-mode cycle', 'this agent does not support that mode', 'launch-only mode changes are only available on local owner sessions', 'skip permissions is not in this session\'s mode cycle: {}', 'this session\'s mode cycle has no {}', 'Side chat requires Claude, Codex, or an ACP agent', 'ACP Side chat requires macOS Seatbelt read-only enforcement', 'ACP Side chat cannot run read-only when Nunchiro home is inside the project folder', 'an account is only for claude or codex sessions', 'an account is only for claude or codex seats',
     'an ACP agent has no PTY', 'an ACP session takes its agent name only (acp:<name>)', 'an ACP agent has no account; it signs in on its own', 'an ACP agent takes a text prompt or Esc', 'this agent does not offer sign-out',
@@ -173,7 +175,10 @@ export const GROUPS: Record<string, string[]> = {
     'the home\'s path cannot be named to the keychain', 'secrets not encoded', 'could not run curl: {}',
     'could not resolve local skill directory: {}', 'could not inspect local skill directory: {}', 'could not read local skill directory', 'could not read local skill symlink: {}', 'could not disable global symlink: {}', 'could not move global skill to backup: {}', 'could not remove skill file: {}', 'could not recreate global skills folder: {}', 'could not restore global skill symlink: {}', 'could not restore global skill directory: {}', // team/bot_skills.rs: local skill filesystem I/O
   ],
+  'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [
+    'task closed during hand-off', 'task changed during hand-off; try again', 'seat permissions tightened during hand-off; try again',
+    'writer disappeared', 'the task or writer changed; try again',
     "nothing to undo: this bot's first chat is over", // team/bots/first.rs: Undo on the SOUL card after the first chat ended
     "Codex was not asked whether it runs Nunchiro's outward-action check before this restart; switch again", "this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again", // sessions/claude_modes.rs, sessions/spawn.rs: a Codex start or switch whose hook answer is stale
     "{} has another leader or none now: the goal was not sent", // sessions.rs: the goal card (Home view)

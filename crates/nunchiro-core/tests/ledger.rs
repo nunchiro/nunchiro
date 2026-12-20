@@ -222,7 +222,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert_eq!(t["lead"], main.id.as_str());
     let again = task(
         &lead,
-        json!({"operation":"new","text":"tax in integer cents"}),
+        json!({"operation":"new","text":"tax in integer cents","accept":["tax(100) returns 110","tests pass"]}),
     );
     assert_eq!(tasks(&again)[0]["id"], "t1");
     assert_eq!(tasks(&task(&lead, json!({"operation":"list"}))).len(), 1);

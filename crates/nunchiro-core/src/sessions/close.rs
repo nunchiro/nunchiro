@@ -471,7 +471,11 @@ impl Sessions {
     /// in a folder that is gone). No Undo window: the folder they would come back to is gone.
     /// After one Codex look: `caller` (a session that asked for the remove) closes only what it may close anyway,
     /// itself and the sessions it started; another session's ended row stays for the owner. The owner closes all.
-    pub(crate) fn close_ended_in(&mut self, path: &Path, caller: Option<&crate::grants::Caller>) {
+    pub(crate) fn close_ended_in(
+        &mut self,
+        path: &Path,
+        caller: Option<&crate::grants::Caller>,
+    ) -> Vec<String> {
         let ended: Vec<String> = self
             .entries
             .values()
@@ -490,27 +494,28 @@ impl Sessions {
             .map(|e| e.meta.id.clone())
             .collect();
         if ended.is_empty() {
-            return;
+            return ended;
         }
-        for id in ended {
+        for id in &ended {
             // A row the remove dialog's own "Stop N sessions and remove" closed a moment ago is Closed already (seen
             // in the real app: such rows and tabs stayed and offered a Restart): it goes as an ended one does. A
             // token-started row stays Closed, as in `close_and_drop` (ticket 621).
-            if self.entries[&id].meta.state == SessionState::Closed {
-                if self.token_origin(&self.entries[&id].meta).is_none() {
-                    self.entries.remove(&id);
-                    self.close_hold.closed_views.retain(|other| other != &id);
-                    if let Err(e) = self.queue.retain_sessions(|other| other != id) {
+            if self.entries[id].meta.state == SessionState::Closed {
+                if self.token_origin(&self.entries[id].meta).is_none() {
+                    self.entries.remove(id);
+                    self.close_hold.closed_views.retain(|other| other != id);
+                    if let Err(e) = self.queue.retain_sessions(|other| other != id.as_str()) {
                         eprintln!("close {id}: queue state not dropped: {e}");
                     }
                 }
                 continue;
             }
-            self.close_and_drop(&id, true);
+            self.close_and_drop(id, true);
         }
         if let Err(e) = self.save() {
             eprintln!("close after worktree remove: record not saved: {e}");
         }
+        ended
     }
 }
 

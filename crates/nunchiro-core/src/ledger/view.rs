@@ -100,7 +100,7 @@ pub fn view(
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct DigestRow {
     pub project: PathBuf,
-    /// The project's lead (a teammate id); none: the row is never counted for that.
+    /// The project's lead (a coordinator session or teammate id); none: the row is never counted for that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
     /// Look 11-17 v5 item 4: "failed" when the lead's seat session failed and none of its sessions runs; look 11-17 v9
@@ -143,6 +143,25 @@ pub(crate) fn working_now(live: bool, attention: &crate::queue::Attention, asks:
     live && attention.working && !attention.waiting && asks == 0
 }
 
+pub(crate) fn live_project_leader(
+    sessions: &crate::sessions::Sessions,
+    team: &crate::team::Team,
+    project: &Path,
+) -> Option<String> {
+    let coordinator = Ledger::open(sessions.home())
+        .coordinator(project)
+        .filter(|id| sessions.seat_now(id).live);
+    project_leader(team, project, coordinator)
+}
+
+fn project_leader(
+    team: &crate::team::Team,
+    project: &Path,
+    coordinator: Option<String>,
+) -> Option<String> {
+    coordinator.or_else(|| team.lead_of(Some(project)).map(|lead| lead.id))
+}
+
 /// Every registered project's row, needs-you first, then working, then quiet, each newest first. The Home folder is
 /// no project.
 pub(crate) fn digest(
@@ -156,9 +175,13 @@ pub(crate) fn digest(
     let mut rows: Vec<DigestRow> = roots
         .into_iter()
         // Look 11-17 v9 (Home S2-3): a project whose folder was removed while it has a lead stays, as needing the user.
-        .filter(|p| *p != home && (p.is_dir() || team.lead_of(Some(p.as_path())).is_some()))
-        .map(|project| {
-            let f = facts.remove(&project).unwrap_or_default();
+        .filter(|p| *p != home)
+        .filter_map(|project| {
+            let mut f = facts.remove(&project).unwrap_or_default();
+            let lead = project_leader(team, &project, f.coordinator.take());
+            (project.is_dir() || lead.is_some()).then_some((project, f, lead))
+        })
+        .map(|(project, f, lead)| {
             let mine: Vec<&Task> = tasks.iter().filter(|t| t.place == project).collect();
             let open = mine.iter().filter(|t| t.closed.is_none()).count();
             let newest = mine.iter().max_by_key(|t| t.updated);
@@ -167,7 +190,6 @@ pub(crate) fn digest(
                 _ => f.last.clone(),
             };
             let oldest = f.pending.iter().min_by_key(|p| p.1).map(|p| p.0.clone());
-            let lead = team.lead_of(Some(&project)).map(|t| t.id);
             let lead_state = if !project.is_dir() {
                 Some("missing".to_string())
             } else {

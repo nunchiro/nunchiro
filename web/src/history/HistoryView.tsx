@@ -125,7 +125,7 @@ function Row({ core, s, t, open, ask, places }: { core: CoreClient; s: Session; 
   );
   return (
     // The tree row's own menu (Restart, Close, Rename, ...), as the session's row had before it left the tree.
-    <li className="hr" data-history={s.id} data-end={end} data-menu="treerow" data-menu-session={s.id} data-menu-title={name} onClick={(e) => !(e.target as HTMLElement).closest('button, .hr-acts') && open(s.id)}>
+    <li className="hr" data-history={s.id} data-end={end} data-menu="treerow" data-menu-session={s.id} data-menu-title={name}>
       <i className="hr-rail" aria-hidden />
       <span className="hr-ag" role="img" aria-label={agent}>
         <Logo kind={s.kind} name={s.acp_agent ?? undefined} />

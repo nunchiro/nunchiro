@@ -1,13 +1,21 @@
-//! `nunchiro skill`: reads built-in/overridden guides (`get`), proposes validated `SKILL.md` diffs (`propose`),
+//! `nunchiro skill`: lists/searches/reads skills from the read-through multi-file Skill Library,
+//! serves built-in/overridden guides (`get`), proposes validated `SKILL.md` diffs (`propose`),
 //! and restores saved skill backups (`undo`, owner-only).
 //! `team` and `nunchiro` are built in only: no file replaces them. For `orchestration`, a file of the same name in
 //! `<home>/skills/orchestration/` replaces the built-in one. That folder is the user's: `get` only reads it, and
 //! only the listed names, never through a link, and never more than `MAX_BYTES`.
 use nunchiro_core::api::{Reply, Request};
-use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
+use nunchiro_core::library::{SkillEntry, SkillIndex, SkillRoots};
+use std::{
+    env, fs,
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
 
 const MAX_BYTES: u64 = 256 * 1024;
 const MAX_PROPOSAL_BYTES: u64 = 64 * 1024;
+const DEFAULT_FIND_LIMIT: usize = 20;
 const ORCHESTRATION: [(&str, &str); 2] = [
     ("guide.md", include_str!("../guides/orchestration/guide.md")),
     (
@@ -47,13 +55,48 @@ const TEAM: [(&str, &str); 4] = [
 pub(crate) fn run(home: &Path, args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("list") => list(home, &args[1..]),
+        Some("find") => find(home, &args[1..]),
         Some("get") => {
             print!("{}", get(home, args)?);
             Ok(())
         }
         Some("propose") => propose(home, &args[1..]),
         Some("undo") => undo(home, &args[1..]),
-        _ => Err("usage: nunchiro skill list|get|propose|undo ...".into()),
+        _ => Err("usage: nunchiro skill list|find|get|propose|undo ...".into()),
+    }
+}
+
+fn scan_library(home: &Path, project: Option<&Path>) -> SkillIndex {
+    let user_home = env::var_os("HOME").map(PathBuf::from);
+    let roots = SkillRoots::for_paths(home, user_home.as_deref(), project);
+    SkillIndex::scan(&roots)
+}
+
+fn entry_to_json(entry: &SkillEntry) -> serde_json::Value {
+    serde_json::json!({
+        "name": entry.name,
+        "source": entry.source_origin.as_str(),
+        "description": entry.description,
+        "tags": entry.tags,
+        "root_dir": entry.root_dir,
+        "skill_md_path": entry.skill_md_path,
+        "file_count": entry.file_count(),
+        "extra_files": entry.extra_files.iter().map(|f| &f.rel_path).collect::<Vec<_>>(),
+        "size_bytes": entry.size_bytes,
+        "sha256": entry.sha256,
+    })
+}
+
+fn format_entry_line(entry: &SkillEntry) -> String {
+    let count = entry.file_count();
+    let unit = if count == 1 { "file" } else { "files" };
+    if entry.description.is_empty() {
+        format!("{}\t{}\t{count} {unit}", entry.name, entry.source_origin)
+    } else {
+        format!(
+            "{}\t{}\t{count} {unit}\t{}",
+            entry.name, entry.source_origin, entry.description
+        )
     }
 }
 
@@ -73,8 +116,26 @@ fn seat_bot_id(home: &Path) -> Option<String> {
 }
 
 fn list(home: &Path, args: &[String]) -> Result<(), String> {
-    if !args.is_empty() {
-        return Err("usage: nunchiro skill list".into());
+    let usage = "usage: nunchiro skill list [--project DIR] [--json]";
+    let mut project: Option<PathBuf> = None;
+    let mut json = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--project" => project = Some(PathBuf::from(it.next().ok_or(usage)?)),
+            "--json" => json = true,
+            _ => return Err(usage.into()),
+        }
+    }
+    let index = scan_library(home, project.as_deref());
+    if json {
+        let skills: Vec<serde_json::Value> = index.list().into_iter().map(entry_to_json).collect();
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({ "skills": skills }))
+                .map_err(|e| e.to_string())?
+        );
+        return Ok(());
     }
     for builtin in ["orchestration", "classic", "nunchiro", "team"] {
         println!("{builtin}");
@@ -88,6 +149,55 @@ fn list(home: &Path, args: &[String]) -> Result<(), String> {
     }
     for (name, h8) in nunchiro_core::team::skills::active_stamps(home) {
         println!("{name}\tmanaged\t{h8}");
+    }
+    for entry in index.list() {
+        println!("{}", format_entry_line(entry));
+    }
+    Ok(())
+}
+
+fn find(home: &Path, args: &[String]) -> Result<(), String> {
+    let usage = "usage: nunchiro skill find <query> [--project DIR] [--limit N] [--json]";
+    let mut query_parts: Vec<String> = Vec::new();
+    let mut project: Option<PathBuf> = None;
+    let mut limit = DEFAULT_FIND_LIMIT;
+    let mut json = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--project" => project = Some(PathBuf::from(it.next().ok_or(usage)?)),
+            "--limit" => {
+                let raw = it.next().ok_or(usage)?;
+                limit = raw
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --limit: {raw}"))?;
+            }
+            "--json" => json = true,
+            s if !s.starts_with("--") => query_parts.push(s.to_string()),
+            _ => return Err(usage.into()),
+        }
+    }
+    let query = query_parts.join(" ");
+    if query.trim().is_empty() {
+        return Err(usage.into());
+    }
+    let index = scan_library(home, project.as_deref());
+    let matches = index.find(&query, limit);
+    if json {
+        let skills: Vec<serde_json::Value> = matches.into_iter().map(entry_to_json).collect();
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({ "query": query, "skills": skills }))
+                .map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    if matches.is_empty() {
+        println!("No matching skills.");
+        return Ok(());
+    }
+    for entry in matches {
+        println!("{}", format_entry_line(entry));
     }
     Ok(())
 }
@@ -173,7 +283,7 @@ fn undo(home: &Path, args: &[String]) -> Result<(), String> {
 fn get(home: &Path, args: &[String]) -> Result<String, String> {
     let skills = home.join("skills");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let usage = "usage: nunchiro skill get <name> [--file NAME] [--full]";
+    let usage = "usage: nunchiro skill get <name> [--file NAME] [--full] [--project DIR] [--json]";
     let (name, rest) = match args.as_slice() {
         ["get", name, rest @ ..] => (*name, rest),
         _ => return Err(usage.into()),
@@ -183,26 +293,7 @@ fn get(home: &Path, args: &[String]) -> Result<String, String> {
         "classic" => &CLASSIC[..],
         "nunchiro" => &NUNCHIRO[..],
         "team" => &TEAM[..],
-        _ => {
-            if !rest.is_empty() {
-                return Err(usage.into());
-            }
-            if let Some(bot_id) = seat_bot_id(home)
-                && let Some(text) = nunchiro_core::team::bot_skills::load_bot_skill(
-                    &home.join("team"),
-                    &bot_id,
-                    name,
-                )
-            {
-                return Ok(text);
-            }
-            if nunchiro_core::team::skills::check_name(name).is_ok()
-                && let Some(text) = nunchiro_core::team::skills::read_live(home, name)?
-            {
-                return Ok(text);
-            }
-            return Err(format!("unknown skill: {name}"));
-        }
+        _ => return get_dynamic(home, name, rest, usage),
     };
     // Only `orchestration` and `classic` hold guides/templates the user edits. A seat follows the others as its brief,
     // so a file another session could plant never replaces them.
@@ -224,6 +315,80 @@ fn get(home: &Path, args: &[String]) -> Result<String, String> {
         }
         _ => Err(usage.into()),
     }
+}
+
+fn get_dynamic(home: &Path, name: &str, rest: &[&str], usage: &str) -> Result<String, String> {
+    let mut file_arg: Option<String> = None;
+    let mut project: Option<PathBuf> = None;
+    let mut json = false;
+    let mut it = rest.iter().copied();
+    while let Some(arg) = it.next() {
+        match arg {
+            "--file" => file_arg = Some(it.next().ok_or(usage)?.to_string()),
+            "--project" => project = Some(PathBuf::from(it.next().ok_or(usage)?)),
+            "--json" => json = true,
+            _ => return Err(usage.into()),
+        }
+    }
+    if file_arg.is_none() && project.is_none() && !json {
+        if let Some(bot_id) = seat_bot_id(home)
+            && let Some(text) =
+                nunchiro_core::team::bot_skills::load_bot_skill(&home.join("team"), &bot_id, name)
+        {
+            return Ok(text);
+        }
+        if nunchiro_core::team::skills::check_name(name).is_ok()
+            && let Some(text) = nunchiro_core::team::skills::read_live(home, name)?
+        {
+            return Ok(text);
+        }
+    }
+    let index = scan_library(home, project.as_deref());
+    let Some(entry) = index.get(name) else {
+        return Err(format!("unknown skill: {name}"));
+    };
+    if let Some(rel_path) = file_arg {
+        let content = index.read_bundle_file(name, &rel_path)?;
+        if json {
+            let payload = serde_json::json!({
+                "name": entry.name,
+                "source": entry.source_origin.as_str(),
+                "root_dir": entry.root_dir,
+                "file": rel_path,
+                "content": content,
+            });
+            return serde_json::to_string(&payload)
+                .map(|s| format!("{s}\n"))
+                .map_err(|e| e.to_string());
+        }
+        return Ok(content);
+    }
+    let content = index.read_skill_md(name)?;
+    if json {
+        let mut payload = entry_to_json(entry);
+        payload["content"] = serde_json::Value::String(content);
+        return serde_json::to_string(&payload)
+            .map(|s| format!("{s}\n"))
+            .map_err(|e| e.to_string());
+    }
+    Ok(format_library_skill_text(entry, &content))
+}
+
+fn format_library_skill_text(entry: &SkillEntry, content: &str) -> String {
+    let mut out = content.to_string();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("\n---\n");
+    out.push_str(&format!("bundle_dir: {}\n", entry.root_dir.display()));
+    out.push_str(&format!("source: {}\n", entry.source_origin));
+    if !entry.extra_files.is_empty() {
+        out.push_str("files:\n");
+        for f in &entry.extra_files {
+            out.push_str(&format!("- {}\n", f.rel_path));
+        }
+    }
+    out
 }
 
 /// The user's copy of `name` when one is there, else the built-in; `name` must be one of the listed files.

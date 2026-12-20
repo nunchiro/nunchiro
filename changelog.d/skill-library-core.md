@@ -1,0 +1,1 @@
+- Added the read-through multi-file Skill Library core (`nunchiro_core::library`), 3-tier token-budget selector, per-seat non-destructive symlink/config projection engine for Claude Code, Codex CLI, Antigravity, and generic ACP runtimes, and `nunchiro skill list|find|get` CLI commands.

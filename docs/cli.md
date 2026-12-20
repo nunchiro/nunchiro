@@ -1975,10 +1975,14 @@ live skill before approval: stages the proposed bytes and raises a Skill Diff ca
 Applying uses compare-and-swap on the live file's SHA-256 hash and saves a 30-day rollback backup before replacing
 the live skill.
 
-### `nunchiro skill list`
-Lists built-in skills (`orchestration`, `classic`, `nunchiro`, `team`) and active managed skills under
-`$NUNCHIRO_HOME/skills/<name>/SKILL.md` with their 8-character content hash. Any active managed skill can be read
-with `nunchiro skill get <name>` (built-in names are never shadowed). Needs no core.
+### `nunchiro skill get <name> [--file <path>] [--project <dir>] [--json]`
+Resolves a skill by name across built-ins, the current seat's bot skills, managed skills, and the read-through multi-file Skill Library (precedence: project-local `.claude/skills`, `.agents/skills`, `.codex/skills` > `$NUNCHIRO_HOME/library/skills` > `~/.agents/skills` > `~/.claude/skills` > `~/.codex/skills` > `~/.gemini/*/skills`). Prints the resolved `SKILL.md` content together with its bundle directory path and sibling files (`references/`, `scripts/`, `templates/`). Pass `--file <relpath>` to read a single sibling file inside the bundle (path traversal and symlinks escaping the bundle are refused), or `--json` for structured metadata and content. Needs no core.
+
+### `nunchiro skill list [--project <dir>] [--json]`
+Lists built-in skills (`orchestration`, `classic`, `nunchiro`, `team`), active managed skills under `$NUNCHIRO_HOME/skills/<name>/SKILL.md` with their 8-character content hash, and read-through Skill Library bundles with their source origin, bundle file count, and description. Pass `--project <dir>` to include project-local skill folders, or `--json` for machine-readable output. Needs no core.
+
+### `nunchiro skill find <query> [--project <dir>] [--limit <n>] [--json]`
+Searches discovered Skill Library bundles by name, description, and YAML frontmatter tags (case-insensitive multi-term match, deterministic relevance ranking). Defaults to 20 results; pass `--limit <n>` to cap results, `--project <dir>` to include project-local skills, or `--json` for structured output. Needs no core.
 
 ### `nunchiro skill undo <name>`
 Restores the latest saved backup of `$NUNCHIRO_HOME/skills/<name>/SKILL.md` (or removes a newly created skill whose

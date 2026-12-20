@@ -396,7 +396,8 @@ test('card_fidelity_cut_narrowed: a schedule card whose task fitted has its yes 
 test('card_fidelity_library: the window shows the reviewed hash and the exact style change', async ({ app, core }) => {
   const source = path.join(core.home, 'inspect');
   fs.mkdirSync(source);
-  fs.writeFileSync(path.join(source, 'SKILL.md'), 'Inspect this folder.');
+  const contents = '---\nname: inspect\n---\nInspect this folder.';
+  fs.writeFileSync(path.join(source, 'SKILL.md'), contents);
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'extensions');
@@ -417,7 +418,7 @@ test('card_fidelity_library: the window shows the reviewed hash and the exact st
   await expect(app.locator('.dw')).toContainText('Balanced → One plan');
   await card.getByRole('button', { name: 'Approve & install' }).click();
   await expect(card).toHaveCount(0);
-  expect(fs.readFileSync(path.join(core.home, 'library/vault/inspect/SKILL.md'), 'utf8')).toBe('Inspect this folder.');
+  expect(fs.readFileSync(path.join(core.home, 'library/vault/inspect/SKILL.md'), 'utf8')).toBe(contents);
   await app.locator('.dw').getByRole('button', { name: 'Apply', exact: true }).click();
   await expect.poll(() => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features['team.style']).toBe('one-plan');
 });

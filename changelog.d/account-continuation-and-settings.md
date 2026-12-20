@@ -1,0 +1,3 @@
+- Continuing a Claude session on another account keeps the same conversation, including when Nunchiro has to reopen it on the original account.
+- Opening Providers avoids duplicate sign-in checks. In Approvals, a checkmark identifies the current role title.
+- Use the arrow keys to move between Profile and Memory on a bot’s page. A finished bot tab stays readable until you switch away to another tab.

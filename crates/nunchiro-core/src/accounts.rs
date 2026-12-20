@@ -576,12 +576,18 @@ fn rename_own(
 /// unchecked row is `No`. The core's checks keep their own record and take no probe slot: the window's checks
 /// (`check_own`) answer and wait exactly as before.
 pub(crate) fn own_state_now(home: &Path, agent: Agent) -> SignedIn {
+    own_or_soon(last_own_state(agent), probes_on(home), || {
+        check_own_soon(home, agent)
+    })
+}
+
+/// Health reports only observe sign-in. A report while Providers is checking must not launch a second probe.
+pub(crate) fn last_own_state(agent: Agent) -> Option<SignedIn> {
     let window = own_checked(agent).map(|e| e.state);
-    let last = match window {
+    match window {
         Some(SignedIn::Yes | SignedIn::No) => window,
         _ => CORE_CHECKS.lock().ok().and_then(|c| c[agent as usize]),
-    };
-    own_or_soon(last, probes_on(home), || check_own_soon(home, agent))
+    }
 }
 /// The core's own "Your own" answers (`check_own_soon`), apart from the window's (`OWN_CHECKS`).
 static CORE_CHECKS: Mutex<[Option<SignedIn>; 2]> = Mutex::new([None, None]);

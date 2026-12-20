@@ -111,8 +111,8 @@ test('restart_agent_session_sends_resume_id: Restart session on an ended Claude 
   const link = await proxy(app, ['start']); // the request is recorded, not run: the id below is not a real conversation
   await openWindow(app);
   core.windowClose(s.id); // ticket 1013 F6: the window's own Close keeps the done tab
-  // No finished turn yet: restartStart alone would start fresh, so only restartRequest's agent branch carries the id.
-  link.st.view = (l) => l.map((x) => (x.id === s.id ? { ...x, agent_session_id: 'conv-from-snapshot', completion_seq: 0 } : x));
+  // Claude allocates an id before writing a conversation. Resume requires a completed turn.
+  link.st.view = (l) => l.map((x) => (x.id === s.id ? { ...x, agent_session_id: 'conv-from-snapshot', completion_seq: 1 } : x));
   const tab = app.locator(`.tab[data-tab="${s.id}"]`);
   await expect(tab.locator('.tdot')).toHaveAttribute('data-s', 'done');
   link.show();

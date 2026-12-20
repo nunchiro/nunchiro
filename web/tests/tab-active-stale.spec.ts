@@ -1,10 +1,7 @@
-// A shown session whose tab leaves the strip by a path that does not move the shown tab (here a teammate's ended seat,
-// dropped once a new seat of the same teammate has a tab) must not stay shown: the strip then had no selected tab while
-// the centre still drew the closed seat read only. The tab before it shows, as a close does. The core has no teammate
-// seat for a plain shell, so the window's socket is proxied and the two seats are marked by label.
+// An ended bot seat stays readable while selected. Once the user leaves it, only the live seat remains.
 import { expect, openWindow, test } from './fixtures';
 
-test('tab_active_not_stale: the shown seat dropped from the strip hands the shown tab to its strip neighbour', async ({ app, core }) => {
+test('tab_active_not_stale: a replacement keeps the selected seat readable until the user leaves it', async ({ app, core }) => {
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => server.send(m));
@@ -26,11 +23,25 @@ test('tab_active_not_stale: the shown seat dropped from the strip hands the show
   core.windowClose(old.id);
   await expect(tab(old.id).locator('.tdot')).toHaveAttribute('data-s', 'done');
   await expect(tab(old.id)).toHaveAttribute('aria-selected', 'true');
-  // A new seat of the same teammate opens as a tab; the ended seat's tab goes (useTabs, one tab per seat).
+  // A replacement must not take focus away from the conversation being read.
   const next = core.shell(dir, 'seat-new');
   await expect(tab(next.id)).toBeVisible();
-  await expect(tab(old.id)).toHaveCount(0);
+  await expect(tab(old.id)).toHaveAttribute('aria-selected', 'true');
   await expect(app.locator('.tab[aria-selected="true"]')).toHaveCount(1);
+  await expect(app.locator('.composer .why')).toHaveText('seat-old is closed: read only');
+  await tab(a1.id).click();
+  await expect(tab(old.id)).toHaveCount(0);
+  await expect(tab(next.id)).toBeVisible();
+  await expect(app.locator('.tab[aria-selected="true"]')).toHaveCount(1);
+  await expect(tab(a1.id)).toHaveAttribute('aria-selected', 'true');
+  await expect(app.getByText(/is closed: read only/)).toHaveCount(0);
+
+  // Explicitly closing the selected tab still falls back to its neighbour.
+  await tab(next.id).click();
+  core.windowClose(next.id);
+  await expect(app.locator('.composer .why')).toHaveText('seat-new is closed: read only');
+  await app.keyboard.press('Meta+KeyW');
+  await expect(tab(next.id)).toHaveCount(0);
   await expect(tab(a1.id)).toHaveAttribute('aria-selected', 'true');
   await expect(app.getByText(/is closed: read only/)).toHaveCount(0);
 });

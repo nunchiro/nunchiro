@@ -65,14 +65,14 @@ export function ChiefTitleChip({ t }: { t: T }) {
 }
 
 /** First-run naming step: the usual titles, or one's own. */
-export function ChiefTitlePick({ t }: { t: T }) {
+export function ChiefTitlePick({ t, titled = false }: { t: T; titled?: boolean }) {
   const title = useChiefTitle(t);
   const usual = [t('bots.seat.chief'), t('bots.role.lead'), t('bots.role.partner'), t('bots.role.manager')];
   return (
     <span className="bot-role-pick" data-chief-pick role="group" aria-label={t('bots.role.label')}>
       {usual.map((word) => (
-        <button type="button" key={word} className="btn sm" aria-pressed={title === word} onClick={() => setChiefTitle(t, word)}>
-          {word}
+        <button type="button" key={word} className="btn sm" aria-label={word} aria-pressed={title === word} onClick={() => setChiefTitle(t, word)}>
+          {titled && title === word ? <Icon name="check" size={14} /> : word}
         </button>
       ))}
       <TitleField t={t} title={title} className="sinp bot-role" />

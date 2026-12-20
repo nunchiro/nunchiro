@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { ENTRIES } from '../src/layout/registry';
-import { expect, openWindow, test, type Core } from './fixtures';
+import { expect, openSessionFromPalette, openWindow, test, type Core } from './fixtures';
 import { drag, icon, names, pageErrors, readLayout, startEdit, stored, unapproved } from './d5b';
 import { goPage } from './settings-nav';
 
@@ -479,7 +479,7 @@ test('split_agent_keeps_running_when_its_split_closes', async ({ app, core }) =>
   await app.waitForTimeout(500); // a close request would have reached the core by now
   expect(snap(core).find((s) => s.id === b)?.state).toBe('running');
   await expect(app.locator(`.tab[data-tab="${b}"]`)).toHaveCount(0); // hidden, as a closed tab is
-  await app.locator(`.tree [data-menu-session="${b}"]`).first().click();
+  await openSessionFromPalette(app, b);
   await expect(app.locator(`.chat[data-session="${b}"]`)).toBeVisible();
 });
 

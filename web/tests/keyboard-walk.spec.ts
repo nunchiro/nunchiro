@@ -232,9 +232,18 @@ test('keyboard_walk_bots: the Bots view opens from the palette, Tab reaches a bo
   await expect(bot.locator('h2')).toContainText('Inbox');
   await expect(bot.locator('h2')).toBeFocused();
 
+  // The tablist takes one Tab stop. Arrows reach both views and move focus with selection.
+  const toProfile = await pressUntil(app, tab, '[data-bot-tab="profile"]');
+  for (const [key, target] of [['ArrowRight', 'memory'], ['ArrowLeft', 'profile']] as const) {
+    await app.keyboard.press(key);
+    const selected = bot.locator(`[data-bot-tab="${target}"]`);
+    await expect(selected).toBeFocused();
+    await expect(selected).toHaveAttribute('aria-selected', 'true');
+  }
+
   // T4: its SOUL, the page's own field: Tab to Edit, Enter, the field takes the typing, Tab to Save, Enter.
   await expect(bot.locator('[data-soul-edit]')).toBeVisible(); // it shows once the page has read the SOUL
-  expect(await pressUntil(app, tab, '[data-soul-edit]')).toBeLessThanOrEqual(FEW);
+  expect(toProfile + (await pressUntil(app, tab, '[data-soul-edit]'))).toBeLessThanOrEqual(FEW);
   await app.keyboard.press('Enter');
   const soul = bot.locator('[data-bot-soul] textarea');
   await expect(soul).toBeFocused();

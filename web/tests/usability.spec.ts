@@ -199,7 +199,9 @@ test('board-header-state-agree: the board card and the session header show the s
   const card = app.locator('.board .bcard').filter({ hasText: 'same' });
   await expect(card).toBeVisible();
   // Board draft B (needs 155): a session card says it is automatic and carries its state as a chip; the project is its lane.
-  await expect(card.locator('.bmeta')).toHaveText(new RegExp(`^—○ ${word}auto · session card$`));
+  await expect(card.locator('.bra .smark')).toHaveAttribute('data-mark', 'idle');
+  await expect(card.locator('.bra [data-tone]')).toHaveText(word);
+  await expect(card.locator('.bmeta .bauto')).toHaveText('auto · session card');
   await expect(card.locator('.bra[data-state]')).toHaveAttribute('data-state', headerState!);
   await expect(card).toHaveAttribute('aria-label', new RegExp(`^same, ${word}, demo`));
   await shot(app, 'board');

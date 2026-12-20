@@ -33,6 +33,18 @@ impl Default for SelectionBudget {
     }
 }
 
+impl SelectionBudget {
+    /// Returns a copy whose catalog token and byte limits are clamped to the hard ceilings
+    /// (`MAX_CATALOG_TOKENS` and `MAX_CATALOG_BYTES`) so callers cannot bypass the budget.
+    pub fn clamped(self) -> Self {
+        Self {
+            max_catalog_tokens: self.max_catalog_tokens.min(MAX_CATALOG_TOKENS),
+            max_catalog_bytes: self.max_catalog_bytes.min(MAX_CATALOG_BYTES),
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogItem {
     pub name: String,
@@ -69,6 +81,7 @@ pub fn select_skills(
     spec: &BotSkillSpec,
     budget: SelectionBudget,
 ) -> SkillSelection {
+    let budget = budget.clamped();
     let norm = spec.normalized();
     let disabled: HashSet<&str> = norm.disabled.iter().map(String::as_str).collect();
 
@@ -150,6 +163,7 @@ fn render_budgeted_catalog(
     candidates: &[&SkillEntry],
     budget: SelectionBudget,
 ) -> (Vec<CatalogItem>, String, usize) {
+    let budget = budget.clamped();
     if candidates.is_empty() || budget.max_catalog_entries == 0 {
         return (Vec::new(), String::new(), candidates.len());
     }
@@ -195,6 +209,7 @@ fn render_budgeted_catalog(
 /// Renders a compact `<= budget` Markdown catalog snippet for generic/ACP runtimes, listing
 /// pinned skills first followed by catalog skills with `nunchiro skill get <name>` instructions.
 pub fn render_generic_acp_catalog(selection: &SkillSelection, budget: SelectionBudget) -> String {
+    let budget = budget.clamped();
     let mut lines: Vec<String> = Vec::new();
     for entry in &selection.pinned {
         lines.push(format_catalog_line(&entry.name, &entry.description));

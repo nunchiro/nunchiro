@@ -58,6 +58,10 @@ pub struct SkillRoot {
     /// When `true` (user-managed external roots), top-level skill directories may symlink
     /// outside `path`, while inner bundle files remain confined to the resolved skill directory.
     pub trusted: bool,
+    /// Optional parent boundary: when set, the canonicalized `path` itself must remain strictly
+    /// inside the canonicalized `confine_parent` directory (rejects symlinked `.claude/skills`
+    /// or `.claude` roots escaping a project directory).
+    pub confine_parent: Option<PathBuf>,
 }
 
 impl SkillRoot {
@@ -66,6 +70,7 @@ impl SkillRoot {
             path: path.into(),
             source,
             trusted: true,
+            confine_parent: None,
         }
     }
 
@@ -74,6 +79,20 @@ impl SkillRoot {
             path: path.into(),
             source,
             trusted: false,
+            confine_parent: None,
+        }
+    }
+
+    pub fn untrusted_within(
+        path: impl Into<PathBuf>,
+        source: SkillSource,
+        parent: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            source,
+            trusted: false,
+            confine_parent: Some(parent.into()),
         }
     }
 }
@@ -98,17 +117,20 @@ impl SkillRoots {
     ) -> Self {
         let mut roots = Vec::new();
         if let Some(proj) = project {
-            roots.push(SkillRoot::untrusted(
+            roots.push(SkillRoot::untrusted_within(
                 proj.join(".claude/skills"),
                 SkillSource::Project,
+                proj,
             ));
-            roots.push(SkillRoot::untrusted(
+            roots.push(SkillRoot::untrusted_within(
                 proj.join(".agents/skills"),
                 SkillSource::Project,
+                proj,
             ));
-            roots.push(SkillRoot::untrusted(
+            roots.push(SkillRoot::untrusted_within(
                 proj.join(".codex/skills"),
                 SkillSource::Project,
+                proj,
             ));
         }
         roots.push(SkillRoot::untrusted(
@@ -196,7 +218,8 @@ pub fn is_valid_skill_name(name: &str) -> bool {
 }
 
 pub fn is_safe_rel_path(rel: &str) -> bool {
-    if rel.is_empty() || rel.len() > 512 || rel.contains('\0') || rel.contains('\\') {
+    if rel.is_empty() || rel.len() > 512 || rel.contains('\\') || rel.chars().any(char::is_control)
+    {
         return false;
     }
     let path = Path::new(rel);
@@ -273,6 +296,14 @@ fn scan_single_root(root: &SkillRoot) -> Vec<SkillEntry> {
     let Ok(canon_root) = fs::canonicalize(&root.path) else {
         return Vec::new();
     };
+    if let Some(parent) = &root.confine_parent {
+        let Ok(canon_parent) = fs::canonicalize(parent) else {
+            return Vec::new();
+        };
+        if !canon_root.starts_with(&canon_parent) || canon_root == canon_parent {
+            return Vec::new();
+        }
+    }
     let Ok(root_meta) = fs::metadata(&canon_root) else {
         return Vec::new();
     };
@@ -329,7 +360,7 @@ fn scan_skill_bundle(
     let md_text = std::str::from_utf8(&md_bytes).ok()?;
     let (description, tags) = parse_frontmatter_meta(md_text);
 
-    let extra_files = collect_extra_files(&canon_dir, (!root.trusted).then_some(canon_root));
+    let extra_files = collect_extra_files(&canon_dir, (!root.trusted).then_some(canon_root))?;
     let size_bytes = md_bytes.len() as u64
         + extra_files
             .iter()
@@ -349,65 +380,67 @@ fn scan_skill_bundle(
     })
 }
 
-fn collect_extra_files(canon_dir: &Path, confine_root: Option<&Path>) -> Vec<SkillBundleFile> {
-    let Ok(root_meta) = fs::metadata(canon_dir) else {
-        return Vec::new();
-    };
+fn collect_extra_files(
+    canon_dir: &Path,
+    confine_root: Option<&Path>,
+) -> Option<Vec<SkillBundleFile>> {
+    let root_meta = fs::metadata(canon_dir).ok()?;
     let mut visited_dirs: HashSet<(u64, u64)> = HashSet::new();
     visited_dirs.insert((root_meta.dev(), root_meta.ino()));
     let mut stack: Vec<(PathBuf, usize)> = vec![(canon_dir.to_path_buf(), 0)];
     let mut files = Vec::new();
 
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut child_paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        let entries = fs::read_dir(&dir).ok()?;
+        let mut child_paths = Vec::new();
+        for entry in entries {
+            child_paths.push(entry.ok()?.path());
+        }
         child_paths.sort();
 
         for path in child_paths {
-            if files.len() >= MAX_BUNDLE_FILES {
-                break;
-            }
-            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
+            let fname = path.file_name().and_then(|s| s.to_str())?;
             if fname.starts_with('.') || JUNK_NAMES.contains(&fname) {
                 continue;
             }
             if depth == 0 && fname == SKILL_MD_NAME {
                 continue;
             }
-            let Ok(canon) = fs::canonicalize(&path) else {
-                continue;
-            };
+            let canon = fs::canonicalize(&path).ok()?;
             if !canon.starts_with(canon_dir) || confine_root.is_some_and(|r| !canon.starts_with(r))
             {
-                continue;
+                return None;
             }
-            let Ok(meta) = fs::metadata(&canon) else {
-                continue;
-            };
+            let meta = fs::metadata(&canon).ok()?;
             if meta.is_dir() {
-                if depth < MAX_BUNDLE_DEPTH && visited_dirs.insert((meta.dev(), meta.ino())) {
+                if visited_dirs.insert((meta.dev(), meta.ino())) {
+                    if depth >= MAX_BUNDLE_DEPTH {
+                        return None;
+                    }
                     stack.push((canon, depth + 1));
                 }
-            } else if meta.is_file()
-                && let Ok(rel) = path.strip_prefix(canon_dir)
-                && let Some(rel_str) = rel_path_to_posix(rel)
-                && is_safe_rel_path(&rel_str)
-                && let Ok(bytes) = read_capped_file(&canon, MAX_BUNDLE_FILE_BYTES)
-            {
+            } else if meta.is_file() {
+                if files.len() >= MAX_BUNDLE_FILES {
+                    return None;
+                }
+                let rel = path.strip_prefix(canon_dir).ok()?;
+                let rel_str = rel_path_to_posix(rel)?;
+                if !is_safe_rel_path(&rel_str) {
+                    return None;
+                }
+                let bytes = read_capped_file(&canon, MAX_BUNDLE_FILE_BYTES).ok()?;
                 files.push(SkillBundleFile {
                     rel_path: rel_str,
                     size_bytes: bytes.len() as u64,
                     sha256: sha256_hex(&bytes),
                 });
+            } else {
+                return None;
             }
         }
     }
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-    files
+    Some(files)
 }
 
 fn rel_path_to_posix(rel: &Path) -> Option<String> {

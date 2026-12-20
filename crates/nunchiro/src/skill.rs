@@ -7,11 +7,14 @@
 use nunchiro_core::api::{Reply, Request};
 use nunchiro_core::library::{SkillEntry, SkillIndex, SkillRoots};
 use std::{
+    collections::HashSet,
     env, fs,
     io::Read,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
+
+const BUILTINS: [&str; 4] = ["orchestration", "classic", "nunchiro", "team"];
 
 const MAX_BYTES: u64 = 256 * 1024;
 const MAX_PROPOSAL_BYTES: u64 = 64 * 1024;
@@ -66,10 +69,83 @@ pub(crate) fn run(home: &Path, args: &[String]) -> Result<(), String> {
     }
 }
 
+fn effective_project(project: Option<&Path>) -> Option<PathBuf> {
+    project
+        .map(Path::to_path_buf)
+        .or_else(|| env::current_dir().ok())
+}
+
 fn scan_library(home: &Path, project: Option<&Path>) -> SkillIndex {
-    let user_home = env::var_os("HOME").map(PathBuf::from);
-    let roots = SkillRoots::for_paths(home, user_home.as_deref(), project);
+    let user_home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty() && p.is_absolute());
+    let proj = effective_project(project);
+    let roots = SkillRoots::for_paths(home, user_home.as_deref(), proj.as_deref());
     SkillIndex::scan(&roots)
+}
+
+enum ListedSkill<'a> {
+    BuiltIn(&'static str),
+    Bot(String),
+    Managed { name: String, hash8: String },
+    Library(&'a SkillEntry),
+}
+
+fn collect_listed_skills<'a>(home: &Path, index: &'a SkillIndex) -> Vec<ListedSkill<'a>> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for builtin in BUILTINS {
+        seen.insert(builtin.to_string());
+        out.push(ListedSkill::BuiltIn(builtin));
+    }
+    if let Some(bot_id) = seat_bot_id(home) {
+        for name in
+            nunchiro_core::team::bot_skills::list_bot_skill_names(&home.join("team"), &bot_id)
+        {
+            if seen.insert(name.clone()) {
+                out.push(ListedSkill::Bot(name));
+            }
+        }
+    }
+    for (name, hash8) in nunchiro_core::team::skills::active_stamps(home) {
+        if seen.insert(name.clone()) {
+            out.push(ListedSkill::Managed { name, hash8 });
+        }
+    }
+    for entry in index.list() {
+        if seen.insert(entry.name.clone()) {
+            out.push(ListedSkill::Library(entry));
+        }
+    }
+    out
+}
+
+fn listed_skill_to_json(item: &ListedSkill<'_>) -> serde_json::Value {
+    match item {
+        ListedSkill::BuiltIn(name) => serde_json::json!({
+            "name": name,
+            "source": "built-in",
+        }),
+        ListedSkill::Bot(name) => serde_json::json!({
+            "name": name,
+            "source": "bot",
+        }),
+        ListedSkill::Managed { name, hash8 } => serde_json::json!({
+            "name": name,
+            "source": "managed",
+            "hash8": hash8,
+        }),
+        ListedSkill::Library(entry) => entry_to_json(entry),
+    }
+}
+
+fn format_listed_skill_line(item: &ListedSkill<'_>) -> String {
+    match item {
+        ListedSkill::BuiltIn(name) => (*name).to_string(),
+        ListedSkill::Bot(name) => format!("{name}\tbot"),
+        ListedSkill::Managed { name, hash8 } => format!("{name}\tmanaged\t{hash8}"),
+        ListedSkill::Library(entry) => format_entry_line(entry),
+    }
 }
 
 fn entry_to_json(entry: &SkillEntry) -> serde_json::Value {
@@ -128,8 +204,9 @@ fn list(home: &Path, args: &[String]) -> Result<(), String> {
         }
     }
     let index = scan_library(home, project.as_deref());
+    let listed = collect_listed_skills(home, &index);
     if json {
-        let skills: Vec<serde_json::Value> = index.list().into_iter().map(entry_to_json).collect();
+        let skills: Vec<serde_json::Value> = listed.iter().map(listed_skill_to_json).collect();
         println!(
             "{}",
             serde_json::to_string(&serde_json::json!({ "skills": skills }))
@@ -137,21 +214,8 @@ fn list(home: &Path, args: &[String]) -> Result<(), String> {
         );
         return Ok(());
     }
-    for builtin in ["orchestration", "classic", "nunchiro", "team"] {
-        println!("{builtin}");
-    }
-    if let Some(bot_id) = seat_bot_id(home) {
-        for name in
-            nunchiro_core::team::bot_skills::list_bot_skill_names(&home.join("team"), &bot_id)
-        {
-            println!("{name}\tbot");
-        }
-    }
-    for (name, h8) in nunchiro_core::team::skills::active_stamps(home) {
-        println!("{name}\tmanaged\t{h8}");
-    }
-    for entry in index.list() {
-        println!("{}", format_entry_line(entry));
+    for item in &listed {
+        println!("{}", format_listed_skill_line(item));
     }
     Ok(())
 }
@@ -280,76 +344,154 @@ fn undo(home: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+struct GetFlags {
+    file: Option<String>,
+    full: bool,
+    project: Option<PathBuf>,
+    json: bool,
+}
+
+fn parse_get_flags(rest: &[&str], usage: &str) -> Result<GetFlags, String> {
+    let mut flags = GetFlags {
+        file: None,
+        full: false,
+        project: None,
+        json: false,
+    };
+    let mut it = rest.iter().copied();
+    while let Some(arg) = it.next() {
+        match arg {
+            "--file" => flags.file = Some(it.next().ok_or(usage)?.to_string()),
+            "--full" => flags.full = true,
+            "--project" => flags.project = Some(PathBuf::from(it.next().ok_or(usage)?)),
+            "--json" => flags.json = true,
+            _ => return Err(usage.into()),
+        }
+    }
+    if flags.full && flags.file.is_some() {
+        return Err(usage.into());
+    }
+    Ok(flags)
+}
+
+fn builtin_files(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match name {
+        "orchestration" => Some(&ORCHESTRATION[..]),
+        "classic" => Some(&CLASSIC[..]),
+        "nunchiro" => Some(&NUNCHIRO[..]),
+        "team" => Some(&TEAM[..]),
+        _ => None,
+    }
+}
+
 fn get(home: &Path, args: &[String]) -> Result<String, String> {
-    let skills = home.join("skills");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let usage = "usage: nunchiro skill get <name> [--file NAME] [--full] [--project DIR] [--json]";
     let (name, rest) = match args.as_slice() {
         ["get", name, rest @ ..] => (*name, rest),
         _ => return Err(usage.into()),
     };
-    let files = match name {
-        "orchestration" => &ORCHESTRATION[..],
-        "classic" => &CLASSIC[..],
-        "nunchiro" => &NUNCHIRO[..],
-        "team" => &TEAM[..],
-        _ => return get_dynamic(home, name, rest, usage),
-    };
-    // Only `orchestration` and `classic` hold guides/templates the user edits. A seat follows the others as its brief,
-    // so a file another session could plant never replaces them.
-    let dir = matches!(name, "orchestration" | "classic").then(|| skills.join(name));
-    let dir = dir.as_deref();
-    match rest {
-        [] => file(dir, files, files[0].0),
-        ["--file", f] => file(dir, files, f),
-        ["--full"] => {
-            let mut out = String::new();
-            for (f, _) in files {
-                out.push_str(&format!("<!-- file: {f} -->\n"));
-                out.push_str(&file(dir, files, f)?);
-                if !out.ends_with('\n') {
-                    out.push('\n');
-                }
-            }
-            Ok(out)
-        }
-        _ => Err(usage.into()),
+    let flags = parse_get_flags(rest, usage)?;
+    if let Some(files) = builtin_files(name) {
+        return get_builtin(home, name, files, &flags);
     }
+    if let Some(bot_id) = seat_bot_id(home)
+        && let Some(text) =
+            nunchiro_core::team::bot_skills::load_bot_skill(&home.join("team"), &bot_id, name)
+    {
+        return format_single_skill_get(name, "bot", text, None, &flags);
+    }
+    if nunchiro_core::team::skills::check_name(name).is_ok()
+        && let Some(text) = nunchiro_core::team::skills::read_live(home, name)?
+    {
+        let h8 = nunchiro_core::team::skills::hash8(&text);
+        return format_single_skill_get(name, "managed", text, Some(h8), &flags);
+    }
+    get_library(home, name, &flags)
 }
 
-fn get_dynamic(home: &Path, name: &str, rest: &[&str], usage: &str) -> Result<String, String> {
-    let mut file_arg: Option<String> = None;
-    let mut project: Option<PathBuf> = None;
-    let mut json = false;
-    let mut it = rest.iter().copied();
-    while let Some(arg) = it.next() {
-        match arg {
-            "--file" => file_arg = Some(it.next().ok_or(usage)?.to_string()),
-            "--project" => project = Some(PathBuf::from(it.next().ok_or(usage)?)),
-            "--json" => json = true,
-            _ => return Err(usage.into()),
+fn get_builtin(
+    home: &Path,
+    name: &str,
+    files: &[(&str, &str)],
+    flags: &GetFlags,
+) -> Result<String, String> {
+    // Only `orchestration` and `classic` hold guides/templates the user edits. A seat follows the others as its brief,
+    // so a file another session could plant never replaces them.
+    let dir = matches!(name, "orchestration" | "classic").then(|| home.join("skills").join(name));
+    let dir = dir.as_deref();
+    let (selected_file, content) = if flags.full {
+        let mut out = String::new();
+        for (f, _) in files {
+            out.push_str(&format!("<!-- file: {f} -->\n"));
+            out.push_str(&file(dir, files, f)?);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
         }
+        (None, out)
+    } else {
+        let target = flags.file.as_deref().unwrap_or(files[0].0);
+        (Some(target), file(dir, files, target)?)
+    };
+    if !flags.json {
+        return Ok(content);
     }
-    if file_arg.is_none() && project.is_none() && !json {
-        if let Some(bot_id) = seat_bot_id(home)
-            && let Some(text) =
-                nunchiro_core::team::bot_skills::load_bot_skill(&home.join("team"), &bot_id, name)
-        {
-            return Ok(text);
-        }
-        if nunchiro_core::team::skills::check_name(name).is_ok()
-            && let Some(text) = nunchiro_core::team::skills::read_live(home, name)?
-        {
-            return Ok(text);
-        }
+    let file_names: Vec<&str> = files.iter().map(|(f, _)| *f).collect();
+    let mut payload = serde_json::json!({
+        "name": name,
+        "source": "built-in",
+        "files": file_names,
+        "content": content,
+    });
+    if let Some(f) = selected_file {
+        payload["file"] = serde_json::Value::String(f.to_string());
     }
-    let index = scan_library(home, project.as_deref());
+    serde_json::to_string(&payload)
+        .map(|s| format!("{s}\n"))
+        .map_err(|e| e.to_string())
+}
+
+fn format_single_skill_get(
+    name: &str,
+    source: &str,
+    content: String,
+    hash8: Option<String>,
+    flags: &GetFlags,
+) -> Result<String, String> {
+    if flags.file.is_some() {
+        return Err(format!("skill {name} ({source}) does not support --file"));
+    }
+    if flags.full {
+        return Err(format!("skill {name} ({source}) does not support --full"));
+    }
+    if !flags.json {
+        return Ok(content);
+    }
+    let mut payload = serde_json::json!({
+        "name": name,
+        "source": source,
+        "content": content,
+    });
+    if let Some(h8) = hash8 {
+        payload["hash8"] = serde_json::Value::String(h8);
+    }
+    serde_json::to_string(&payload)
+        .map(|s| format!("{s}\n"))
+        .map_err(|e| e.to_string())
+}
+
+fn get_library(home: &Path, name: &str, flags: &GetFlags) -> Result<String, String> {
+    if flags.full {
+        return Err(format!("skill {name} does not support --full"));
+    }
+    let index = scan_library(home, flags.project.as_deref());
     let Some(entry) = index.get(name) else {
         return Err(format!("unknown skill: {name}"));
     };
-    if let Some(rel_path) = file_arg {
-        let content = index.read_bundle_file(name, &rel_path)?;
-        if json {
+    if let Some(rel_path) = &flags.file {
+        let content = index.read_bundle_file(name, rel_path)?;
+        if flags.json {
             let payload = serde_json::json!({
                 "name": entry.name,
                 "source": entry.source_origin.as_str(),
@@ -364,7 +506,7 @@ fn get_dynamic(home: &Path, name: &str, rest: &[&str], usage: &str) -> Result<St
         return Ok(content);
     }
     let content = index.read_skill_md(name)?;
-    if json {
+    if flags.json {
         let mut payload = entry_to_json(entry);
         payload["content"] = serde_json::Value::String(content);
         return serde_json::to_string(&payload)

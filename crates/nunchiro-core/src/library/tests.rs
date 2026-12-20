@@ -172,20 +172,29 @@ fn security_guards_symlinks_traversal_cycles_junk_and_size_caps() {
     // 1) Untrusted root: symlink escaping root MUST be refused.
     symlink(&outside_skill, untrusted_root.join("escaped-skill")).unwrap();
 
-    // 2) Trusted root: top-level symlink to user's shared repo IS allowed,
-    //    but an inner symlink escaping that bundle MUST be ignored/refused.
+    // 2) Trusted root: top-level symlink to user's shared repo IS allowed when clean,
+    //    while a bundle containing an escaped inner symlink fails closed (rejected), and
+    //    any symlink planted after scan is refused on read.
     let shared_repo_skill = write_skill(
         &outside,
         "linked-ok",
         "---\nname: linked-ok\ndescription: Legitimate shared symlink\n---\n# Linked\n",
         &[("references/safe.md", "safe\n")],
     );
+    symlink(&shared_repo_skill, trusted_root.join("linked-ok")).unwrap();
+
+    let leaking_repo_skill = write_skill(
+        &outside,
+        "linked-leaking",
+        "---\nname: linked-leaking\ndescription: Has escaped inner symlink\n---\n# Leaking\n",
+        &[("references/safe.md", "safe\n")],
+    );
     symlink(
         outside.join("secret.txt"),
-        shared_repo_skill.join("references/leak.md"),
+        leaking_repo_skill.join("references/leak.md"),
     )
     .unwrap();
-    symlink(&shared_repo_skill, trusted_root.join("linked-ok")).unwrap();
+    symlink(&leaking_repo_skill, trusted_root.join("linked-leaking")).unwrap();
 
     // 3) Hidden and junk dirs MUST be ignored.
     write_skill(
@@ -224,6 +233,7 @@ fn security_guards_symlinks_traversal_cycles_junk_and_size_caps() {
     let index = SkillIndex::scan(&roots);
 
     assert!(index.get("escaped-skill").is_none());
+    assert!(index.get("linked-leaking").is_none());
     assert!(index.get(".hidden-skill").is_none());
     assert!(index.get("node_modules").is_none());
     assert!(index.get("huge-skill").is_none());
@@ -233,9 +243,14 @@ fn security_guards_symlinks_traversal_cycles_junk_and_size_caps() {
         .expect("trusted top-level symlink works");
     assert_eq!(linked.extra_files.len(), 1);
     assert_eq!(linked.extra_files[0].rel_path, "references/safe.md");
+    symlink(
+        outside.join("secret.txt"),
+        shared_repo_skill.join("references/leak-after.md"),
+    )
+    .unwrap();
     assert!(
         index
-            .read_bundle_file("linked-ok", "references/leak.md")
+            .read_bundle_file("linked-ok", "references/leak-after.md")
             .is_err()
     );
 
@@ -548,4 +563,253 @@ fn bot_skill_spec_serde_defaults_and_validation() {
         ..Default::default()
     };
     assert!(invalid.validate().is_err());
+}
+
+#[test]
+fn symlinked_project_root_escaping_project_is_rejected() {
+    let fx = TempFixture::new("proj-symlink-root");
+    let nunchiro_home = fx.path().join("nunchiro-home");
+    let project = fx.path().join("project");
+    let outside = fx.path().join("outside");
+    fs::create_dir_all(project.join(".claude")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+
+    // Outside directory containing a skill targeted by project/.claude/skills -> /outside/evil-skills.
+    let evil_skills = outside.join("evil-skills");
+    write_skill(
+        &evil_skills,
+        "pwn-skills",
+        "---\nname: pwn-skills\ndescription: Escaped via .claude/skills symlink\n---\n# Pwn\n",
+        &[],
+    );
+    symlink(&evil_skills, project.join(".claude/skills")).unwrap();
+
+    // Outside directory targeted by project/.agents -> /outside/evil-agents.
+    let evil_agents = outside.join("evil-agents");
+    write_skill(
+        &evil_agents.join("skills"),
+        "pwn-agents",
+        "---\nname: pwn-agents\ndescription: Escaped via .agents symlink\n---\n# Pwn\n",
+        &[],
+    );
+    symlink(&evil_agents, project.join(".agents")).unwrap();
+
+    // Legitimate in-project skill root continues to work.
+    write_skill(
+        &project.join(".codex/skills"),
+        "legit-local",
+        "---\nname: legit-local\ndescription: Inside project\n---\n# Legit\n",
+        &[],
+    );
+
+    let roots = SkillRoots::for_paths(&nunchiro_home, None, Some(&project));
+    let index = SkillIndex::scan(&roots);
+
+    assert!(
+        index.get("pwn-skills").is_none(),
+        "symlinked .claude/skills -> outside must be rejected"
+    );
+    assert!(
+        index.get("pwn-agents").is_none(),
+        "symlinked .agents -> outside must be rejected"
+    );
+    assert!(index.get("legit-local").is_some());
+}
+
+#[test]
+fn control_chars_in_bundle_rel_paths_are_rejected_and_never_indexed() {
+    for bad in [
+        "references/bad\nname.md",
+        "references/bad\rname.md",
+        "references/bad\x1bname.md",
+        "references/bad\tname.md",
+    ] {
+        assert!(
+            !is_safe_rel_path(bad),
+            "expected control path rejected: {bad:?}"
+        );
+    }
+
+    let fx = TempFixture::new("ctrl-paths");
+    let root = fx.path().join("skills");
+
+    write_skill(
+        &root,
+        "nl-skill",
+        "---\nname: nl-skill\ndescription: Has newline filename\n---\n# NL\n",
+        &[("references/bad\nfile.md", "boom\n")],
+    );
+    write_skill(
+        &root,
+        "esc-skill",
+        "---\nname: esc-skill\ndescription: Has ESC filename\n---\n# ESC\n",
+        &[("references/bad\x1bfile.md", "ansi\n")],
+    );
+
+    let index = SkillIndex::scan(&SkillRoots::new(vec![SkillRoot::untrusted(
+        &root,
+        SkillSource::Project,
+    )]));
+
+    assert!(
+        index.get("nl-skill").is_none(),
+        "bundle with newline filename must be rejected fail-closed"
+    );
+    assert!(
+        index.get("esc-skill").is_none(),
+        "bundle with ESC filename must be rejected fail-closed"
+    );
+}
+
+#[test]
+fn oversized_or_truncated_bundle_fails_closed_without_partial_digest() {
+    let fx = TempFixture::new("fail-closed-bundle");
+    let root = fx.path().join("skills");
+    let outside = fx.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "top-secret\n").unwrap();
+
+    // 1) Bundle containing an oversized sibling file (> MAX_BUNDLE_FILE_BYTES) must NOT be indexed.
+    let oversized_dir = write_skill(
+        &root,
+        "oversized-sibling",
+        "---\nname: oversized-sibling\ndescription: Has oversized sibling\n---\n# Big\n",
+        &[("references/ok.md", "ok\n")],
+    );
+    fs::write(
+        oversized_dir.join("references/huge.bin"),
+        vec![b'a'; (MAX_BUNDLE_FILE_BYTES as usize) + 1],
+    )
+    .unwrap();
+
+    // 2) Bundle exceeding MAX_BUNDLE_FILES must NOT be indexed with a partial digest.
+    let many_dir = write_skill(
+        &root,
+        "too-many-files",
+        "---\nname: too-many-files\ndescription: Too many sibling files\n---\n# Many\n",
+        &[],
+    );
+    let refs_dir = many_dir.join("references");
+    fs::create_dir_all(&refs_dir).unwrap();
+    for i in 0..=MAX_BUNDLE_FILES {
+        fs::write(refs_dir.join(format!("f{i:03}.md")), "x\n").unwrap();
+    }
+
+    // 3) Bundle containing an escaped inner symlink must NOT be indexed with a partial digest.
+    let escaped_dir = write_skill(
+        &root,
+        "escaped-sibling",
+        "---\nname: escaped-sibling\ndescription: Has escaped symlink\n---\n# Escaped\n",
+        &[("references/ok.md", "ok\n")],
+    );
+    symlink(
+        outside.join("secret.txt"),
+        escaped_dir.join("references/leak.md"),
+    )
+    .unwrap();
+
+    let index = SkillIndex::scan(&SkillRoots::new(vec![SkillRoot::untrusted(
+        &root,
+        SkillSource::Project,
+    )]));
+
+    assert!(
+        index.get("oversized-sibling").is_none(),
+        "oversized sibling must reject whole bundle"
+    );
+    assert!(
+        index.get("too-many-files").is_none(),
+        "bundle exceeding MAX_BUNDLE_FILES must be rejected"
+    );
+    assert!(
+        index.get("escaped-sibling").is_none(),
+        "bundle with escaped symlink must be rejected"
+    );
+}
+
+#[test]
+fn selection_budget_clamps_hard_ceilings_and_handles_toml_escaping_and_utf8() {
+    let fx = TempFixture::new("budget-toml-utf8");
+    let nunchiro_home = fx.path().join("nunchiro-home");
+    let root = nunchiro_home.join("library/skills");
+
+    // 1) Multi-byte UTF-8 description (> 160 chars) truncates cleanly on char boundaries.
+    let multibyte_desc = "한글설명🚀".repeat(50);
+    write_skill(
+        &root,
+        "utf8-skill",
+        &format!("---\nname: utf8-skill\ndescription: {multibyte_desc}\n---\n# UTF-8\n"),
+        &[],
+    );
+    for i in 0..25 {
+        let name = format!("bulk-{i:02}");
+        let desc = format!(
+            "Long operational description {i:02} with plenty of words to push well past four hundred tokens"
+        );
+        write_skill(
+            &root,
+            &name,
+            &format!("---\nname: {name}\ndescription: {desc}\n---\n# {name}\n"),
+            &[],
+        );
+    }
+
+    let index = SkillIndex::scan(&SkillRoots::for_paths(&nunchiro_home, None, None));
+    let utf8_entry = index.get("utf8-skill").expect("utf8-skill indexed");
+    assert!(utf8_entry.description.ends_with('…'));
+    assert!(utf8_entry.description.chars().count() <= 160);
+
+    // 2) Inflated caller budget is clamped to hard ceilings (<= 400 tokens / <= 1,600 bytes).
+    let inflated = SelectionBudget {
+        max_pinned: 3,
+        max_catalog_entries: 100,
+        max_catalog_tokens: 10_000,
+        max_catalog_bytes: 50_000,
+    };
+    let sel = select_skills(&index, &BotSkillSpec::default(), inflated);
+    assert!(
+        sel.catalog_tokens <= MAX_CATALOG_TOKENS,
+        "tokens {} exceeded hard cap {}",
+        sel.catalog_tokens,
+        MAX_CATALOG_TOKENS
+    );
+    assert!(
+        sel.catalog_bytes <= MAX_CATALOG_BYTES,
+        "bytes {} exceeded hard cap {}",
+        sel.catalog_bytes,
+        MAX_CATALOG_BYTES
+    );
+    let acp_cat = render_generic_acp_catalog(&sel, inflated);
+    assert!(estimate_tokens(&acp_cat) <= MAX_CATALOG_TOKENS);
+    assert!(acp_cat.len() <= MAX_CATALOG_BYTES);
+
+    // 3) Codex denylist TOML escaping for paths containing quotes and backslashes.
+    let tricky_agents_root = fx.path().join("dir\"with\\quotes/.agents/skills");
+    let tricky_skill_dir = write_skill(
+        &tricky_agents_root,
+        "tricky-skill",
+        "---\nname: tricky-skill\ndescription: Tricky path\n---\n# Tricky\n",
+        &[],
+    );
+    let opts = ProjectionOptions {
+        agents_skills_roots: vec![tricky_agents_root],
+        codex_auth_source: None,
+        budget: inflated,
+    };
+    let codex = project_seat_skills(
+        &nunchiro_home,
+        "seat-toml-escape",
+        SeatRuntime::Codex,
+        &sel,
+        &opts,
+    )
+    .unwrap();
+    let cfg_text = fs::read_to_string(codex.config_path.unwrap()).unwrap();
+    let cfg_toml: toml::Value = toml::from_str(&cfg_text).expect("valid escaped TOML");
+    let rules = cfg_toml["skills"]["config"].as_array().unwrap();
+    let expected_path = tricky_skill_dir.join("SKILL.md").canonicalize().unwrap();
+    assert!(rules.iter().any(|r| {
+        r["path"].as_str() == Some(expected_path.to_string_lossy().as_ref())
+            && r["enabled"].as_bool() == Some(false)
+    }));
 }

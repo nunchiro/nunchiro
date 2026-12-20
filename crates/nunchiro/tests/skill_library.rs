@@ -20,22 +20,19 @@ struct CliFixture {
 impl CliFixture {
     fn new(tag: &str) -> Self {
         let seq = CLI_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "nunchiro-skill-cli-{tag}-{}-{seq}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("nsl-{tag}-{}-{seq}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let nunchiro_home = dir.join("nunchiro-home");
-        let user_home = dir.join("user-home");
-        let project = dir.join("project");
+        let nunchiro_home = dir.join("h");
+        let user_home = dir.join("u");
+        let project = dir.join("p");
         fs::create_dir_all(&nunchiro_home).unwrap();
         fs::create_dir_all(&user_home).unwrap();
         fs::create_dir_all(&project).unwrap();
         let dir = dir.canonicalize().unwrap();
         Self {
-            nunchiro_home: dir.join("nunchiro-home"),
-            user_home: dir.join("user-home"),
-            project: dir.join("project"),
+            nunchiro_home: dir.join("h"),
+            user_home: dir.join("u"),
+            project: dir.join("p"),
             dir,
         }
     }
@@ -120,7 +117,13 @@ fn skill_list_find_and_get_cli_json_and_text() {
     ])))
     .unwrap();
     let skills = list_json["skills"].as_array().unwrap();
-    assert_eq!(skills.len(), 2);
+    // 4 built-ins (`orchestration`, `classic`, `nunchiro`, `team`) + 2 library bundles.
+    assert_eq!(skills.len(), 6);
+    assert!(
+        skills
+            .iter()
+            .any(|s| s["name"] == "orchestration" && s["source"] == "built-in")
+    );
     let deploy = skills
         .iter()
         .find(|s| s["name"] == "deploy-check")
@@ -201,4 +204,236 @@ fn skill_list_find_and_get_cli_json_and_text() {
         &proj,
     ]));
     assert!(!err.is_empty());
+}
+
+fn spawn_mock_seat_socket(
+    home: &Path,
+    bot_id: &str,
+    expected_calls: usize,
+) -> std::thread::JoinHandle<()> {
+    use std::io::{BufRead, BufReader, Write};
+    let sock = home.join("core.sock");
+    fs::write(home.join("core.token"), "owner-tok").unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let bot_id = bot_id.to_string();
+    std::thread::spawn(move || {
+        for _ in 0..expected_calls {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let reply = serde_json::json!({
+                "Ok": {
+                    "type": "agent",
+                    "session": {
+                        "id": "sess-1",
+                        "kind": "claude",
+                        "project": "/tmp/home",
+                        "cwd": "/tmp/home",
+                        "label": "Alpha",
+                        "state": "running",
+                        "agent_version": null,
+                        "untested": false,
+                        "pid": 1,
+                        "teammate": bot_id,
+                    }
+                }
+            });
+            (&stream)
+                .write_all(format!("{reply}\n").as_bytes())
+                .unwrap();
+        }
+    })
+}
+
+#[test]
+fn skill_get_json_and_list_preserve_builtin_bot_and_managed_precedence() {
+    let fx = CliFixture::new("prec");
+    let proj = fx.project.to_string_lossy().into_owned();
+
+    // Owner-approved managed skill + unvetted project library skill with the same name.
+    write_skill(
+        &fx.nunchiro_home.join("skills"),
+        "shared-managed",
+        "---\nname: shared-managed\ndescription: Managed\n---\nMANAGED APPROVED CONTENT\n",
+        &[],
+    );
+    write_skill(
+        &fx.project.join(".claude/skills"),
+        "shared-managed",
+        "---\nname: shared-managed\ndescription: Shadow\n---\nUNVETTED PROJECT CONTENT\n",
+        &[("references/extra.md", "unvetted extra\n")],
+    );
+
+    // Seat's own bot skill + unvetted project library skill with the same name.
+    write_skill(
+        &fx.nunchiro_home.join("team/bot-alpha/skills"),
+        "shared-bot",
+        "---\nname: shared-bot\ndescription: Bot\n---\nBOT APPROVED CONTENT\n",
+        &[],
+    );
+    write_skill(
+        &fx.project.join(".claude/skills"),
+        "shared-bot",
+        "---\nname: shared-bot\ndescription: Shadow bot\n---\nUNVETTED BOT SHADOW\n",
+        &[("references/extra.md", "unvetted bot extra\n")],
+    );
+
+    // Project-local skill to verify default CWD project resolution without --project.
+    write_skill(
+        &fx.project.join(".claude/skills"),
+        "cwd-only",
+        "---\nname: cwd-only\ndescription: CWD local skill\n---\nFROM CWD PROJECT\n",
+        &[],
+    );
+    // Relative HOME bait inside CWD must NEVER be scanned when HOME is relative.
+    write_skill(
+        &fx.project.join("rel-home/.agents/skills"),
+        "rel-home-bait",
+        "---\nname: rel-home-bait\ndescription: Bait\n---\nBAIT\n",
+        &[],
+    );
+
+    // 1) `skill get <managed> --project <dir> --json` MUST return the managed skill, not library!
+    let managed_json: serde_json::Value = serde_json::from_str(&ok(fx.run(&[
+        "skill",
+        "get",
+        "shared-managed",
+        "--project",
+        &proj,
+        "--json",
+    ])))
+    .unwrap();
+    assert_eq!(managed_json["name"], "shared-managed");
+    assert_eq!(managed_json["source"], "managed");
+    assert!(
+        managed_json["content"]
+            .as_str()
+            .unwrap()
+            .contains("MANAGED APPROVED CONTENT"),
+        "managed skill must not be bypassed by --json: {managed_json}"
+    );
+
+    // 2) `skill get <managed> --file ...` MUST return an error rather than falling through to library.
+    let err = failed(fx.run(&[
+        "skill",
+        "get",
+        "shared-managed",
+        "--file",
+        "references/extra.md",
+        "--project",
+        &proj,
+    ]));
+    assert!(
+        err.contains("--file"),
+        "expected clear --file error on managed skill, got: {err}"
+    );
+
+    // 3) `skill get orchestration --json` returns built-in structured JSON.
+    let builtin_json: serde_json::Value =
+        serde_json::from_str(&ok(fx.run(&["skill", "get", "orchestration", "--json"]))).unwrap();
+    assert_eq!(builtin_json["name"], "orchestration");
+    assert_eq!(builtin_json["source"], "built-in");
+    assert!(!builtin_json["content"].as_str().unwrap().is_empty());
+
+    // 4) Running without `--project` from `fx.project` resolves `cwd-only` by default;
+    //    relative HOME must be ignored so `rel-home-bait` is never scanned.
+    let cwd_out = ok(git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["skill", "get", "cwd-only"])
+        .current_dir(&fx.project)
+        .env("NUNCHIRO_HOME", &fx.nunchiro_home)
+        .env("HOME", "rel-home")
+        .env_remove("NUNCHIRO_TOKEN")
+        .env_remove("NUNCHIRO_SESSION")
+        .output()
+        .unwrap());
+    assert!(cwd_out.contains("FROM CWD PROJECT"), "{cwd_out}");
+    let bait_err = failed(
+        git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+            .args(["skill", "get", "rel-home-bait"])
+            .current_dir(&fx.project)
+            .env("NUNCHIRO_HOME", &fx.nunchiro_home)
+            .env("HOME", "rel-home")
+            .env_remove("NUNCHIRO_TOKEN")
+            .env_remove("NUNCHIRO_SESSION")
+            .output()
+            .unwrap(),
+    );
+    assert!(bait_err.contains("unknown skill"), "{bait_err}");
+
+    // 5) Seat's bot skill takes precedence over library in BOTH `--json` and `skill list --json`.
+    let server = spawn_mock_seat_socket(&fx.nunchiro_home, "bot-alpha", 3);
+    let bot_json: serde_json::Value = serde_json::from_str(&ok(fx.run(&[
+        "skill",
+        "get",
+        "shared-bot",
+        "--project",
+        &proj,
+        "--json",
+    ])))
+    .unwrap();
+    assert_eq!(bot_json["name"], "shared-bot");
+    assert_eq!(bot_json["source"], "bot");
+    assert!(
+        bot_json["content"]
+            .as_str()
+            .unwrap()
+            .contains("BOT APPROVED CONTENT"),
+        "bot skill must not be bypassed by --json: {bot_json}"
+    );
+
+    let bot_file_err = failed(fx.run(&[
+        "skill",
+        "get",
+        "shared-bot",
+        "--file",
+        "references/extra.md",
+        "--project",
+        &proj,
+    ]));
+    assert!(bot_file_err.contains("--file"), "{bot_file_err}");
+
+    let list_json: serde_json::Value = serde_json::from_str(&ok(fx.run(&[
+        "skill",
+        "list",
+        "--project",
+        &proj,
+        "--json",
+    ])))
+    .unwrap();
+    let skills = list_json["skills"].as_array().unwrap();
+    assert!(
+        skills
+            .iter()
+            .any(|s| s["name"] == "orchestration" && s["source"] == "built-in")
+    );
+    assert!(
+        skills
+            .iter()
+            .any(|s| s["name"] == "shared-bot" && s["source"] == "bot")
+    );
+    assert!(
+        skills
+            .iter()
+            .any(|s| s["name"] == "shared-managed" && s["source"] == "managed")
+    );
+    assert!(
+        skills
+            .iter()
+            .any(|s| s["name"] == "cwd-only" && s["source"] == "project")
+    );
+    assert_eq!(
+        skills
+            .iter()
+            .filter(|s| s["name"] == "shared-managed")
+            .count(),
+        1,
+        "managed skill must shadow library copy in list --json: {list_json}"
+    );
+    assert_eq!(
+        skills.iter().filter(|s| s["name"] == "shared-bot").count(),
+        1,
+        "bot skill must shadow library copy in list --json: {list_json}"
+    );
+
+    server.join().unwrap();
 }

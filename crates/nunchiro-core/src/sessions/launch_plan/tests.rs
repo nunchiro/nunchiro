@@ -579,3 +579,73 @@ label = "claude-only""#
     let launch = planned(&core, &home, request(&task, &role, ""));
     assert_eq!(launch.start.kind, AgentKind::Codex);
 }
+
+#[test]
+fn first_staff_after_core_start_asks_an_unanswered_account_and_keeps_only_its_own_answer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    static SAYS: Mutex<billing::SignIn> = Mutex::new(billing::SignIn::Unknown);
+    fn status(agent: Agent, id: &str) {
+        // Only this test's account: "own" is every test's.
+        if id != accounts::OWN {
+            RUNS.fetch_add(1, Ordering::SeqCst);
+            billing::record(agent, id.into(), SignedIn::Yes, *SAYS.lock().unwrap());
+        }
+    }
+    let (home, _ledger, task) = fixture("cold-start");
+    verified(&home, &task.place, Agent::Codex);
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(home.join("settings.json")).unwrap()).unwrap();
+    let id = settings["features"]["accounts.default.codex"]
+        .as_str()
+        .unwrap();
+    // A core that just started: the account is signed in on a plan, and no status check has answered yet.
+    accounts::clear_fingerprint(Agent::Codex, id);
+    accounts::STATUS_FAKE.set(Some(status));
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let winner = || explain(&core, &home, &task, "Builder", None).unwrap()["winner"].clone();
+
+    // The status command says nothing: no seat, and it is not asked again on the next try.
+    assert!(winner().is_null());
+    assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+    assert!(winner().is_null());
+    assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+
+    // A new sign-in is asked at once. An API key is an answer, and never a plan.
+    accounts::clear_fingerprint(Agent::Codex, id);
+    *SAYS.lock().unwrap() = billing::SignIn::ApiKey;
+    assert!(winner().is_null());
+    assert!(winner().is_null());
+    assert_eq!(RUNS.load(Ordering::SeqCst), 2);
+
+    // A subscription sign-in staffs the seat on the first try, with nobody having opened Accounts.
+    accounts::clear_fingerprint(Agent::Codex, id);
+    *SAYS.lock().unwrap() = billing::SignIn::Subscription;
+    let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    assert_eq!(winner()["harness"], "codex");
+    let launch = planned(&core, &home, request(&task, &role, ""));
+    assert_eq!(launch.start.kind, AgentKind::Codex);
+    assert_eq!(RUNS.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn an_unkeyed_ask_before_the_start_replaces_the_pending_plan() {
+    let (home, _ledger, task) = fixture("new-ask");
+    verified(&home, &task.place, Agent::Codex);
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let role = reviewer(&home);
+    let ask = |level: Option<Level>, effort: Option<&str>| {
+        let mut req = request(&task, &role, "");
+        (req.level, req.effort) = (level, effort.map(String::from));
+        plan(&core, &home, req).map(|reply| match reply {
+            Reply::Staff { level, receipt, .. } => (level, receipt),
+            _ => panic!(),
+        })
+    };
+    let first = ask(None, None).unwrap();
+    assert_eq!(ask(None, None).unwrap(), first);
+    // Another level is a new plan under the same receipt, and an effort the agent does not have is refused.
+    let deep = ask(Some(Level::Deep), None).unwrap();
+    assert_eq!(deep, (Some(Level::Deep), first.1));
+    assert!(ask(None, Some("huge")).is_err());
+}

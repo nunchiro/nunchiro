@@ -126,6 +126,9 @@ pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>
         (s.home.clone(), pools::seat_folders(&s.home, &live))
     };
     let mut rows = load_rows(&home)?;
+    // A core that just started has no sign-in answer yet. Ask before the chooser reads them, with no lock held.
+    let unanswered: Vec<_> = rows.iter().map(|r| (r.agent, r.id.clone())).collect();
+    accounts::check_unknown(&home, &unanswered);
     let limits = pools::seat_limits(&folders, (crate::queue::now_ms() / 1000) as i64);
     pools::with_seat_limits(&mut rows, &limits);
     Ok(rows)
@@ -350,6 +353,19 @@ fn ceiling(s: &Sessions, task: &Task, place: &Place, id: Option<&str>) -> Author
     }
     cap
 }
+/// The level Settings > Team gives the seat, and the line that says why an asked level was not used.
+fn level_rule(s: &Sessions, req: &Request) -> (Level, Option<String>) {
+    let workers = s
+        .feature::<crate::team::Workers>(crate::team::WORKERS_KEY)
+        .unwrap_or_default();
+    let role = RoleFacts::of(req.role);
+    crate::team::rule_level(
+        &role.name,
+        workers.level,
+        workers.level_max,
+        req.level.or(role.level),
+    )
+}
 fn decide(
     s: &Sessions,
     req: &Request,
@@ -359,15 +375,7 @@ fn decide(
     owner_move: bool,
 ) -> Result<RouteDecision, RouteRefusal> {
     let role = RoleFacts::of(req.role);
-    let workers = s
-        .feature::<crate::team::Workers>(crate::team::WORKERS_KEY)
-        .unwrap_or_default();
-    let (level, _) = crate::team::rule_level(
-        &role.name,
-        workers.level,
-        workers.level_max,
-        req.level.or(role.level),
-    );
+    let (level, _) = level_rule(s, req);
     let task = task_facts(s, req.task);
     let cross = role.verdict && place.reviewer_family;
     let mut asked = Asked {
@@ -597,7 +605,12 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
         if p.caller.as_deref() != req.caller || p.folder != req.folder {
             return Err("operation not granted".into());
         }
-        return reply(p, &receipt);
+        if !req.key.is_empty() {
+            return reply(p, &receipt);
+        }
+        // Only a keyed request is a retry. An ask without a key is a new one: its level, effort, account or the
+        // owner's settings may differ, so the plan made before is not its answer, and that plan's lease goes.
+        s.worker_slots.pending.remove(&receipt);
     }
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
@@ -615,7 +628,13 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
             return Err(e.message);
         }
     };
-    let stamp = d.stamp;
+    let mut stamp = d.stamp;
+    // A pin or a limit that set the asked level aside is said before the route's own line.
+    if req.role.model.is_none()
+        && let (_, Some(note)) = level_rule(&s, &req)
+    {
+        stamp.why = format!("{note} · {}", stamp.why);
+    }
     let mut role = req.role.clone();
     role.kind = match stamp.harness.as_str() {
         "claude" => AgentKind::Claude,

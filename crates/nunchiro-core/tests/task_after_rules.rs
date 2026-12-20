@@ -80,7 +80,9 @@ fn a_waiting_task_starts_no_writer_and_its_lead_hears_once_when_it_is_free() {
     let claude = home.join("bin/claude");
     fs::write(
         &claude,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -90,10 +92,13 @@ fn a_waiting_task_starts_no_writer_and_its_lead_hears_once_when_it_is_free() {
     let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
     let config = home.join("claude-home").to_string_lossy().into_owned();
     let serve = || {
-        home::spawn_serve(
+        let core = home::spawn_serve(
             &home,
             &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
-        )
+        );
+        home::claude_lists(&home.join("claude-home"), &proj);
+        home::own_plans(&home);
+        core
     };
     // The project's lead, opened by a schedule as in the app.
     let main = Team::open(&home)

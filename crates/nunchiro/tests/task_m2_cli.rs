@@ -44,7 +44,9 @@ fn spawn_core_with_fake_claude(tag: &str) -> (home::ServeGuard, std::path::PathB
     let fake_claude = bin_dir.join("claude");
     fs::write(
         &fake_claude,
-        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.76 (Claude Code)\"; exit 0; fi\nstty raw -echo 2>/dev/null || true\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+        home::signed_in_fake(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.76 (Claude Code)\"; exit 0; fi\nstty raw -echo 2>/dev/null || true\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+        ),
     )
     .unwrap();
     #[cfg(unix)]
@@ -58,6 +60,9 @@ fn spawn_core_with_fake_claude(tag: &str) -> (home::ServeGuard, std::path::PathB
         std::env::var("PATH").unwrap_or_default()
     );
     let guard = home::spawn_serve(&h, &[("PATH", &path_env)]);
+    // `task staff` and `task review` pick a signed-in plan account that trusts the folder.
+    home::claude_lists(&h.join("user/.claude"), &proj);
+    home::own_plans(&h);
     (guard, proj)
 }
 
@@ -683,7 +688,9 @@ fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
     let fake_claude = bin_dir.join("claude");
     fs::write(
         &fake_claude,
-        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.76 (Claude Code)\"; exit 0; fi\nstty raw -echo 2>/dev/null || true\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+        home::signed_in_fake(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.76 (Claude Code)\"; exit 0; fi\nstty raw -echo 2>/dev/null || true\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+        ),
     )
     .unwrap();
     #[cfg(unix)]
@@ -697,6 +704,9 @@ fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
         std::env::var("PATH").unwrap_or_default()
     );
     let guard = home::spawn_serve(&h, &[("PATH", &path_env)]);
+    // `task staff` and `task review` pick a signed-in plan account that trusts the folder.
+    home::claude_lists(&h.join("user/.claude"), &proj);
+    home::own_plans(&h);
     let p = proj.to_str().unwrap();
 
     ok_cli(
@@ -729,6 +739,12 @@ fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
     .unwrap();
     let writer_id = started["session"]["id"].as_str().unwrap().to_string();
 
+    // The writer is a Claude, and "a reviewer from another model family" (on by default) starts no Claude to
+    // review its work: the owner turns that rule off for this place.
+    ok_cli(
+        &guard.home,
+        &["task", "reviewer-family", "off", "--project", p],
+    );
     // Request `task review t1 --kind claude --level standard` (core-authored read-only reviewer).
     let rev_started: Value = serde_json::from_str(&ok_cli(
         &guard.home,

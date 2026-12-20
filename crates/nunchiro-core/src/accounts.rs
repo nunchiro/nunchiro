@@ -628,6 +628,9 @@ pub(crate) fn clear_fingerprint(agent: Agent, id: &str) {
     if let Ok(mut map) = FINGERPRINTS.lock() {
         map.remove(&(agent_name(agent), id.to_string()));
     }
+    if let Ok(mut asked) = ASKED.lock() {
+        asked.remove(&(agent_name(agent), id.to_string()));
+    }
     billing::clear(agent, id);
 }
 
@@ -683,6 +686,70 @@ pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
             }
         }
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+/// When `check_unknown` last asked each account's status command, by (agent, account id).
+static ASKED: Mutex<BTreeMap<(&'static str, String), Instant>> = Mutex::new(BTreeMap::new());
+#[cfg(test)]
+type StatusFake = fn(Agent, &str);
+#[cfg(test)]
+thread_local! {
+    /// A test's stand-in for the status command `check_unknown` runs.
+    pub(crate) static STATUS_FAKE: std::cell::Cell<Option<StatusFake>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// A start reads each account's sign-in method from its last status check, and a core that just started has none
+/// until the owner opens Accounts. Runs the status command of each of `accounts` that has no answer yet, so the
+/// first start after a core start sees a signed-in plan as one. Only the command's own answer is kept: an account
+/// that is signed out, or whose command says nothing, stays unknown and is asked again at most once per
+/// `OWN_CHECK_EVERY`. Call it with no lock held: one check is up to `PROBE_RUNS` runs of `PROBE_TIMEOUT`.
+pub(crate) fn check_unknown(home: &Path, accounts: &[(Agent, String)]) {
+    #[cfg(test)]
+    if let Some(fake) = STATUS_FAKE.get() {
+        return check_unknown_with(accounts, &fake);
+    }
+    let Ok(home) = fs::canonicalize(home) else {
+        return;
+    };
+    if probes_on(&home) {
+        check_unknown_with(accounts, &|agent, id| {
+            if id == OWN {
+                probe(agent, None);
+            } else if let Ok(folder) = real_folder(&home, agent, id, false) {
+                // A link or a missing folder is never handed to the agent.
+                probe(agent, Some(&folder));
+            }
+        });
+    }
+}
+fn check_unknown_with(accounts: &[(Agent, String)], check: &(dyn Fn(Agent, &str) + Sync)) {
+    // One pass at a time: a caller that arrives during a pass waits for its answers and does not ask again.
+    static PASS: Mutex<()> = Mutex::new(());
+    let _pass = PASS.lock().unwrap_or_else(|e| e.into_inner());
+    let due: Vec<&(Agent, String)> = {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.len() >= MAX_FINGERPRINTS {
+            asked.clear();
+        }
+        let mut due = vec![];
+        for account in accounts {
+            let key = (agent_name(account.0), account.1.clone());
+            if billing::sign_in_of(account.0, &account.1) == billing::SignIn::Unknown
+                && asked
+                    .get(&key)
+                    .is_none_or(|at| at.elapsed() >= OWN_CHECK_EVERY)
+            {
+                asked.insert(key, Instant::now());
+                due.push(account);
+            }
+        }
+        due
+    };
+    std::thread::scope(|scope| {
+        for (agent, id) in due {
+            scope.spawn(move || check(*agent, id));
+        }
     });
 }
 fn own_checked(agent: Agent) -> Option<OwnEntry> {

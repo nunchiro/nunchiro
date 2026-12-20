@@ -138,8 +138,7 @@ impl Sessions {
                 .get(id)
                 .is_some_and(|e| e.meta.state != SessionState::Closed)
         };
-        let (mut settings, existing_install) =
-            load_settings_and_detect_install(home, !entries.is_empty())?;
+        let (mut settings, existing) = load_settings_and_detect_install(home, !entries.is_empty())?;
         settings.user_home = worktree_user_home(home, std::env::var_os("HOME").map(PathBuf::from));
         // v1a-74: with history off no scrollback file stays, a set-aside sessions.json's included.
         if settings.history().is_none() {
@@ -159,6 +158,8 @@ impl Sessions {
         } else {
             crate::scrollback::sweep(home, open_row);
             crate::scrollback_edit::sweep(home, open_row); // v1a-38b
+            // A saved row can outlive its holder. Recover charges before sweeping seat files.
+            crate::providers::openrouter::meter::finish_orphans(home, |id| kept.contains(id));
             sweep_rowless(home, |id| entries.contains_key(id)); // V2-6d
             crate::sandbox::daily::sweep_daily_profiles(home, &kept);
             crate::sandbox::daily::sweep_seat_codex_homes(home, |key| {
@@ -377,7 +378,7 @@ impl Sessions {
                 tree.prune(&known);
             }
         }
-        sessions.post_open_cleanup(existing_install);
+        sessions.post_open_cleanup(existing);
         Ok(sessions)
     }
     fn post_open_cleanup(&mut self, existing_install: bool) {
@@ -940,8 +941,6 @@ pub(super) fn read_replay(home: &Path, entry: &Entry, after: u64) -> Response {
 }
 /// V2-6d: a close the last core left pending dropped its row first; the hooks file and holder log it kept go now.
 fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
-    // Recover charges before removing evidence that a seat was prepared.
-    crate::providers::openrouter::meter::finish_orphans(home, &row);
     let names = |dir: PathBuf| {
         (!dir.is_symlink())
             .then(|| fs::read_dir(dir).ok())

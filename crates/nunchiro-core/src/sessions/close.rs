@@ -356,6 +356,9 @@ impl Sessions {
             // V2-4a: no holder keeps an ACP agent; the next core restores its row stopped.
             if let Some(mut acp) = entry.acp.take() {
                 acp.stop();
+            } else if entry.stale.is_some() || entry.agent_live() {
+                // A detached holder still needs its paid seat and reservation.
+                continue;
             }
             super::launch_plan::metered::cleanup(&self.home, &entry.meta.id);
         }

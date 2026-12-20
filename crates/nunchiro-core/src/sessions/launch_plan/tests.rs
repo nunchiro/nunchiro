@@ -1357,3 +1357,103 @@ fn openrouter_regression_default_off_and_hermes() {
         1
     );
 }
+
+fn running_codex(name: &str, project: &Path) -> (PathBuf, Sessions, String, PathBuf) {
+    let (home, core, mut task) = paid(name, "codex");
+    task.place = project.canonicalize().unwrap();
+    let mut launch = paid_launch(&home, &core, &task, name).prepare().unwrap();
+    let seat = launch.effective_codex_home().unwrap().to_owned();
+    let mut s = core.into_inner().unwrap();
+    let id = s.start(&launch).unwrap().id;
+    launch.committed = true;
+    assert!(s.entries[&id].pty.is_some());
+    (home, s, id, seat)
+}
+
+#[test]
+fn openrouter_restart_leave() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, core, task) = paid("leave-hermes", "hermes");
+    let agent = home.join("hermes");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+    std::fs::write(
+        &agent,
+        format!("#!/bin/sh\nexec /usr/bin/python3 {fixture:?} /dev/null\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        home.join("agents.toml"),
+        format!("[[agent]]\nname='hermes'\ncommand={agent:?}\nargs=['acp']\n"),
+    )
+    .unwrap();
+    let view = crate::approval::agent_status(&home, "hermes").unwrap();
+    crate::approval::grant_agent(&home, "hermes", &view.hash).unwrap();
+    let mut launch = paid_launch(&home, &core, &task, "hermes")
+        .prepare()
+        .unwrap();
+    let mut s = core.into_inner().unwrap();
+    let id = s.start(&launch).unwrap().id;
+    launch.committed = true;
+    assert!(s.entries[&id].acp.is_some());
+    s.leave().unwrap();
+    assert_eq!(spend(&home)["holds"][&id]["ended"], true);
+    assert!(!home.join("openrouter-seats").join(id).exists());
+
+    let project = tempfile::tempdir().unwrap();
+    let (home, mut s, id, seat) = running_codex("leave-codex", project.path());
+    s.leave().unwrap();
+    let ended = spend(&home)["holds"][&id]["ended"].clone();
+    let intact =
+        home.join("openrouter-seats").join(&id).is_dir() && seat.join("config.toml").is_file();
+    let mut reopened = Sessions::open(&home).unwrap();
+    assert!(reopened.entries[&id].pty.is_some());
+    reopened.stop().unwrap();
+    assert_eq!(ended, false);
+    assert!(intact);
+}
+
+#[test]
+fn openrouter_restart_persisted_crash() {
+    let project = tempfile::tempdir().unwrap();
+    let (home, mut s, live, _) = running_codex("persisted", project.path());
+    let mut start = StartSession::empty(AgentKind::Shell, home.clone());
+    start.args = vec!["/bin/cat".into()];
+    let mut launch = s.launch(start).prepare().unwrap();
+    let dead = s.start(&launch).unwrap().id;
+    launch.committed = true;
+    // Model a second prepared seat whose holder dies after the running row was saved.
+    std::fs::create_dir(home.join("openrouter-seats").join(&dead)).unwrap();
+    let mut ledger = spend(&home);
+    ledger["holds"][&dead] = ledger["holds"][&live].clone();
+    ledger["holds"][&dead]["day"] = json!(0);
+    std::fs::write(home.join("openrouter-spend.json"), ledger.to_string()).unwrap();
+    s.save().unwrap();
+    s.entries
+        .get_mut(&dead)
+        .unwrap()
+        .pty
+        .take()
+        .unwrap()
+        .stop()
+        .unwrap();
+    s.entries
+        .get_mut(&live)
+        .unwrap()
+        .pty
+        .take()
+        .unwrap()
+        .leave();
+    s.left = true;
+    drop(s);
+    let mut reopened = Sessions::open(&home).unwrap();
+    assert!(reopened.entries[&live].pty.is_some());
+    assert!(reopened.entries[&dead].pty.is_none());
+    let ledger = spend(&home);
+    reopened.stop().unwrap();
+    assert_eq!(ledger["holds"][&live]["ended"], false);
+    assert_eq!(ledger["holds"][&dead]["ended"], true);
+    assert_eq!(ledger["holds"][&dead]["day"], ledger["day"]);
+    openrouter::test_balance(&home, 98, false);
+    assert!(spend(&home)["holds"].get(dead).is_none());
+}

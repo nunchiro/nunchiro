@@ -221,11 +221,9 @@ impl Ledger {
     pub fn rekey(&self, place: &Path, to: &str) -> Result<usize, String> {
         self.change(|s| {
             let mut n = 0;
-            for t in s
-                .tasks
-                .iter_mut()
-                .filter(|t| t.place == place && t.closed.is_none() && t.lead.as_deref() != Some(to))
-            {
+            for t in s.tasks.iter_mut().filter(|t| {
+                t.place == place && close::mergeable(t) && t.lead.as_deref() != Some(to)
+            }) {
                 t.lead = Some(to.into());
                 n += 1;
             }

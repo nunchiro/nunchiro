@@ -560,7 +560,7 @@ fn apply_handoff_clamped_permission(
     }
 }
 
-fn handoff_launch_from_meta(
+pub(super) fn handoff_launch_from_meta(
     sessions: &Sessions,
     mut start: StartSession,
     meta: &Session,
@@ -1247,7 +1247,7 @@ pub(super) fn prepare_planned_handoff(
     }
 }
 
-pub(super) fn record_handoff_failure(
+pub(crate) fn record_handoff_failure(
     ledger: &crate::ledger::Ledger,
     task_id: &str,
     place: &Path,

@@ -612,8 +612,7 @@ fn start_follows(
         None,
         None,
         p.kind,
-        lead.as_deref(),
-        None,
+        crate::ledger::StaffFor::Request(lead.as_deref()),
     )?;
     let crate::api::Reply::Staff {
         folder,

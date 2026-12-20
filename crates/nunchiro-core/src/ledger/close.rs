@@ -1,6 +1,6 @@
 //! Fail-closed close guard (K9, §3.5), `task prove`, PR-reopened history/wake handling, and
 //! board-close guarding.
-use super::links::{Worker, WorkerState, workers};
+use super::links::{Worker, WorkerState, blocking_workers};
 use super::ops::{Ask as TaskAsk, Diff, Who};
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -218,7 +218,7 @@ pub(crate) fn unverified_done(
         None if !task.worktrees.is_empty() => return true,
         None => Facts::default(),
     };
-    facts.workers = workers(task, state);
+    facts.workers = blocking_workers(task, state);
     !open_work(task, &facts).is_empty()
         || ledger.list().map_or(true, |tasks| {
             tasks
@@ -347,17 +347,66 @@ pub(crate) fn pr_targets(links: &[Link]) -> Vec<(String, u32)> {
     out
 }
 
+fn project_head(project: &Path) -> Option<String> {
+    crate::process::git_read(project, &["rev-parse", "HEAD"], GIT_PROBE_TIMEOUT)
+        .ok()
+        .and_then(|o| String::from_utf8(o).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn worktree_status(wt: &Path, base: Option<&str>) -> (u32, bool) {
+    let dirty = crate::auto_pull::dirty_at(wt).unwrap_or(true);
+    let ahead = match base {
+        Some(base) => crate::process::git_read(
+            wt,
+            &["rev-list", "--count", &format!("{base}..HEAD")],
+            GIT_PROBE_TIMEOUT,
+        )
+        .ok()
+        .and_then(|o| String::from_utf8(o).ok())
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(1),
+        // Fail closed when base HEAD is unreadable or unborn for a real git worktree.
+        None => 1,
+    };
+    (ahead, dirty)
+}
+
+/// A pushed branch can be removed safely without being merged. Keep its tip
+/// for later guarded retries, even after the folder and tracking ref disappear.
+pub(crate) fn removal_status(project: &Path, wt: &Path) -> (bool, Option<String>) {
+    let (ahead, dirty) = worktree_status(wt, project_head(project).as_deref());
+    (
+        ahead == 0 && !dirty,
+        if ahead > 0 { project_head(wt) } else { None },
+    )
+}
+
+fn pending_commits(snap: &CloseSnapshot) -> impl Iterator<Item = UnmergedWorktree> + '_ {
+    snap.pending_heads.iter().filter_map(|(worktree, head)| {
+        let landed = matches!(head.len(), 40 | 64)
+            && head.bytes().all(|b| b.is_ascii_hexdigit())
+            && crate::process::git_read(
+                &snap.task.place,
+                &["merge-base", "--is-ancestor", head, "HEAD"],
+                GIT_PROBE_TIMEOUT,
+            )
+            .is_ok();
+        (!landed).then(|| UnmergedWorktree {
+            worktree: worktree.clone(),
+            ahead: 1,
+            dirty: false,
+        })
+    })
+}
+
 /// Computes unmerged/ahead/dirty worktree facts outside the ledger and registry locks (§3.5).
 pub(crate) fn compute_unmerged(task: &Task) -> Vec<UnmergedWorktree> {
     if task.worktrees.is_empty() {
         return vec![];
     }
-    let place_head =
-        crate::process::git_read(&task.place, &["rev-parse", "HEAD"], GIT_PROBE_TIMEOUT)
-            .ok()
-            .and_then(|o| String::from_utf8(o).ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+    let place_head = project_head(&task.place);
     let mut out = Vec::new();
     for wt in &task.worktrees {
         if !wt.is_dir() {
@@ -367,20 +416,7 @@ pub(crate) fn compute_unmerged(task: &Task) -> Vec<UnmergedWorktree> {
         if crate::process::git_read(wt, &["rev-parse", "--git-dir"], GIT_PROBE_TIMEOUT).is_err() {
             continue;
         }
-        let dirty = crate::auto_pull::dirty_at(wt).unwrap_or(true);
-        let ahead = match &place_head {
-            Some(base) => crate::process::git_read(
-                wt,
-                &["rev-list", "--count", &format!("{base}..HEAD")],
-                GIT_PROBE_TIMEOUT,
-            )
-            .ok()
-            .and_then(|o| String::from_utf8(o).ok())
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .unwrap_or(1),
-            // Fail closed when base HEAD is unreadable or unborn for a real git worktree.
-            None => 1,
-        };
+        let (ahead, dirty) = worktree_status(wt, place_head.as_deref());
         if ahead > 0 || dirty {
             out.push(UnmergedWorktree {
                 worktree: wt.clone(),
@@ -435,6 +471,7 @@ pub(super) fn place_rules(stored: &item::Stored, place: &Path) -> (String, Optio
 
 /// Snapshot captured in Step 1 under the ledger lock before off-lock PR/git probes.
 pub(crate) struct CloseSnapshot {
+    pub pending_heads: Vec<(PathBuf, String)>,
     pub task: Task,
     pub seq: u64,
     pub pr_links: Vec<(String, u32)>,
@@ -547,7 +584,9 @@ pub(crate) fn close_item_with_hooks(
     let unmerged = if ignore_unmerged {
         vec![]
     } else {
-        compute_unmerged(&snap.task)
+        let mut open = compute_unmerged(&snap.task);
+        open.extend(pending_commits(&snap));
+        open
     };
     let check_proof =
         agent_done && (snap.place_proof == "core" || (inspect && snap.rules.way == "auto"));
@@ -711,7 +750,7 @@ pub(super) fn apply_close_step3(
     apply_pr_updates(t, &facts_in.pr_states, req.now);
     // MF-3: only the caller's own seat never blocks its close; any other live seat does, in its lineage or not (a
     // grafted `follows` must not hide a live worker behind the caller's root).
-    let collapsed = workers(t, |sid| {
+    let collapsed = blocking_workers(t, |sid| {
         if Some(sid) == req.caller_session {
             WorkerState::Completed
         } else {
@@ -1128,8 +1167,10 @@ pub(crate) fn guard_board_close(
         },
     );
     match res {
-        Ok((closed, _)) => {
-            if let Ok(mut s) = registry.lock() {
+        Ok((closed, blockers)) => {
+            if blockers.is_empty()
+                && let Ok(mut s) = registry.lock()
+            {
                 let _ = s.retire_merge_card(&closed.id);
             }
             crate::events::tasks(&closed.place);

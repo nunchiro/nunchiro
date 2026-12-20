@@ -1,6 +1,12 @@
 //! Staffing a task: what to start for a seat, the account it runs on, and the steps that seat it.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(crate) enum StaffFor<'a> {
+    Request(Option<&'a str>),
+    Hand { replacing: Option<&'a String> },
+}
+
 /// Slice i: what to start for a seat of `role` on `task` (`Reply::Staff`); `seat_up` then starts it. The lead's
 /// `task staff` and the core's auto-advance (ticket 1081 part B) both ask here, so the level floor of ticket 1055
 /// holds for both.
@@ -15,8 +21,7 @@ pub(crate) fn staff_plan(
     asked_effort: Option<String>,
     asked_account: Option<String>,
     asked_kind: Option<crate::api::AgentKind>,
-    by: Option<&str>,
-    replacing: Option<&String>,
+    purpose: StaffFor<'_>,
 ) -> crate::api::Response {
     // Every seat for a goal run's work passes the run's gate: none while its direction waits, none after its stop
     // (the user's `task staff` and the core's own Reviewers alike).
@@ -48,10 +53,11 @@ pub(crate) fn staff_plan(
         home,
         &ledger,
         task,
-        &role,
-        folder.as_deref(),
-        by,
-        replacing,
+        SeatGates {
+            role: &role,
+            folder: folder.as_deref(),
+            purpose,
+        },
     )?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
@@ -127,7 +133,12 @@ pub(crate) fn staff_plan(
     if asked_effort.is_some() {
         crate::sessions::check_model(role.kind, model.as_deref(), effort.as_deref())?;
     }
-    let receipt = ledger.ensure_staff_receipt(&task.id, &role.name).ok();
+    // A direct hand starts its own seat. An unused receipt would change
+    // the task sequence between planning and the stop/start checks.
+    let receipt = match purpose {
+        StaffFor::Request(_) => ledger.ensure_staff_receipt(&task.id, &role.name).ok(),
+        StaffFor::Hand { .. } => None,
+    };
     Ok(crate::api::Reply::Staff {
         task: task.id.clone(),
         folder,
@@ -427,21 +438,31 @@ pub(crate) fn family_pick(
     }
 }
 
+struct SeatGates<'a> {
+    role: &'a crate::roles::Role,
+    folder: Option<&'a Path>,
+    purpose: StaffFor<'a>,
+}
+
 /// Before anything starts: one writer per task (the user's own `task staff` starts with no lead check, and a seat on a
 /// task with no worktree is seated only after it starts, `seat_up`) and the hidden safety limit, for the lead's staffing
 /// and the core's alike. A Codex role that does not write is noted as staffed: its seat counts as read-only by the role
 /// when it starts with the planned args (`take_staffed`); a Claude one is read-only by its launch.
-#[allow(clippy::too_many_arguments)]
 fn seat_gates(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     ledger: &Ledger,
     task: &Task,
-    role: &crate::roles::Role,
-    folder: Option<&Path>,
-    by: Option<&str>,
-    replacing: Option<&String>,
+    SeatGates {
+        role,
+        folder,
+        purpose,
+    }: SeatGates<'_>,
 ) -> Result<(), String> {
+    let (by, replacing) = match purpose {
+        StaffFor::Request(by) => (by, None),
+        StaffFor::Hand { replacing } => (None, replacing),
+    };
     if by.is_some() && task.watch.breaker_open {
         return Err(breaker::open_refusal(&task.id));
     }

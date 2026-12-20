@@ -67,7 +67,7 @@ pub use review::{
     BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
 };
 pub use staff::seat_up;
-pub(crate) use staff::{reviewer_kind_prefer_other, seat_args, staff_plan};
+pub(crate) use staff::{StaffFor, reviewer_kind_prefer_other, seat_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
 pub(crate) use view::{digest, live_project_leader, views, working_now};
 
@@ -130,11 +130,37 @@ fn trimmed_opt(s: Option<&str>) -> Option<&str> {
     s.map(str::trim).filter(|s| !s.is_empty())
 }
 
-fn line(text: &str, max: usize) -> String {
+fn normalized_line(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // The ledger is read by every session of the place: a secret typed into a title or a review note is masked, as in notes.
-    let flat = String::from_utf8_lossy(&crate::logs::mask(flat.as_bytes())).into_owned();
-    flat.chars().take(max).collect()
+    String::from_utf8_lossy(&crate::logs::mask(flat.as_bytes())).into_owned()
+}
+
+fn task_text(title: &str, accept: &[String]) -> Result<(String, Vec<String>), String> {
+    let title = normalized_line(title);
+    if title.chars().count() > TITLE_MAX {
+        return Err(format!("a task title takes at most {TITLE_MAX} characters"));
+    }
+    if accept.len() > ACCEPT_MAX {
+        return Err(format!(
+            "a task takes at most {ACCEPT_MAX} acceptance conditions"
+        ));
+    }
+    let accept: Vec<String> = accept
+        .iter()
+        .map(|a| normalized_line(a))
+        .filter(|a| !a.is_empty())
+        .collect();
+    if accept.iter().any(|a| a.chars().count() > LINE_MAX) {
+        return Err(format!(
+            "each acceptance condition takes at most {LINE_MAX} characters"
+        ));
+    }
+    Ok((title, accept))
+}
+
+fn line(text: &str, max: usize) -> String {
+    normalized_line(text).chars().take(max).collect()
 }
 
 /// A review note: masked as `line`, its lines kept (each trimmed at the end), at most `NOTE_MAX` chars.
@@ -178,6 +204,7 @@ impl Ledger {
                     version: 1,
                     next: 1,
                     tasks: vec![],
+                    pending_heads: Default::default(),
                     places: Default::default(),
                     hosted: Default::default(),
                     owed: vec![],
@@ -343,6 +370,12 @@ impl Ledger {
                 over -= drop as usize;
                 !drop
             });
+            stored.pending_heads.retain(|id, _| {
+                stored
+                    .tasks
+                    .iter()
+                    .any(|t| t.id == *id && close::pending_done(t))
+            });
             // ORCH-2 Phase 2 / Phase 3: the markers go with the first place, task or hosted mark (SF-5: a task's
             // place is a place too), so an empty file stays as it was written and no file this build wrote is
             // migrated again.
@@ -361,7 +394,7 @@ impl Ledger {
                 else {
                     return Err("the ledger is full: close or drop tasks first".into());
                 };
-                stored.tasks.remove(at);
+                stored.pending_heads.remove(&stored.tasks.remove(at).id);
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             }
             self.ensure_pre_m2_backup()?;
@@ -435,6 +468,7 @@ impl Ledger {
         let (place_proof, place_judge) = close::place_rules(&stored, &task.place);
         Ok(close::CloseSnapshot {
             seq: task.seq,
+            pending_heads: stored.pending_heads.get(id).cloned().unwrap_or_default(),
             pr_links: close::pr_targets(&task.links),
             rules: stored.places.get(&task.place).cloned().unwrap_or_default(),
             task,
@@ -602,28 +636,7 @@ impl Ledger {
         let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
         let after = item.as_ref().map_or(&[][..], |i| i.after);
         let orderer = item.as_ref().map_or("", |i| i.orderer);
-        if title.chars().count() > TITLE_MAX {
-            return Err(format!("a task title takes at most {TITLE_MAX} characters"));
-        }
-        if accept.iter().any(|a| a.chars().count() > LINE_MAX) {
-            return Err(format!(
-                "each acceptance condition takes at most {LINE_MAX} characters"
-            ));
-        }
-        let title = line(title, TITLE_MAX);
-        if title.is_empty() && req_id.is_none() {
-            return Err("a task needs its outcome in one line".into());
-        }
-        if accept.len() > ACCEPT_MAX {
-            return Err(format!(
-                "a task takes at most {ACCEPT_MAX} acceptance conditions"
-            ));
-        }
-        let accept: Vec<String> = accept
-            .iter()
-            .map(|a| line(a, LINE_MAX))
-            .filter(|a| !a.is_empty())
-            .collect();
+        let (title, accept) = task_text(title, accept)?;
         self.change_then(
             |s| {
                 if let Some(rid) = req_id
@@ -651,21 +664,35 @@ impl Ledger {
                     check_after(&s.tasks, None, place, after)?
                 };
                 let lower = title.to_lowercase();
-                if let Some(t) = s.tasks.iter_mut().find(|t| {
-                    t.closed.is_none()
-                        && t.place == place
-                        && t.title.to_lowercase() == lower
-                        && (auto
-                            || (req_id.is_none()
-                                && t.request_id.is_none()
-                                && t.after == after_ids
-                                && t.accept == accept
-                                && t.parent.as_deref() == parent
-                                && ref_link.as_ref().is_none_or(|link| t.links.contains(link))))
-                }) {
-                    let promote = t.auto && !auto;
+                if req_id.is_none()
+                    && let Some(index) = s.tasks.iter().position(|t| {
+                        t.closed.is_none()
+                            && t.place == place
+                            && t.title.to_lowercase() == lower
+                            && (auto
+                                || (t.request_id.is_none()
+                                    && (t.after == after_ids
+                                        || t.auto && (after_ids.is_empty() || t.after.is_empty()))
+                                    && (t.accept == accept || t.auto && t.accept.is_empty())
+                                    && t.parent.as_deref() == parent
+                                    && ref_link.as_ref().is_none_or(|link| t.links.contains(link))))
+                    })
+                {
+                    let promote = s.tasks[index].auto && !auto;
+                    if promote && !after_ids.is_empty() {
+                        check_after(&s.tasks, Some(&s.tasks[index].id), place, &after_ids)?;
+                    }
+                    let t = &mut s.tasks[index];
                     if promote {
                         t.auto = false;
+                        t.accept = accept;
+                        if t.after.is_empty() && !after_ids.is_empty() {
+                            t.after = after_ids;
+                            t.ordered = Some(Ordered {
+                                by: orderer.into(),
+                                at: now,
+                            });
+                        }
                         t.updated = now;
                     }
                     return Ok(((t.id.clone(), false), promote));
@@ -845,13 +872,14 @@ impl Ledger {
         merged: Option<bool>,
         now: u64,
     ) -> Result<Option<String>, String> {
-        self.worktree_gone_with_seats(path, merged, now, |_| false)
+        self.worktree_gone_with_seats(path, merged, None, now, |_| false)
     }
 
     pub(crate) fn worktree_gone_with_seats(
         &self,
         path: &Path,
         merged: Option<bool>,
+        pending_head: Option<&str>,
         now: u64,
         ended: impl Fn(&str) -> bool,
     ) -> Result<Option<String>, String> {
@@ -872,8 +900,17 @@ impl Ledger {
                     continue;
                 }
                 changed = true;
+                if close::pending_done(t)
+                    && let Some(head) = pending_head
+                {
+                    s.pending_heads
+                        .entry(t.id.clone())
+                        .or_default()
+                        .push((path.to_owned(), head.to_owned()));
+                }
                 // A missing or uncertain seat still needs a guarded retry.
                 if merged == Some(true)
+                    && !s.pending_heads.contains_key(&t.id)
                     && t.worktrees.is_empty()
                     && close::pending_done(t)
                     && t.seats.iter().all(|seat| ended(&seat.session))
@@ -908,7 +945,7 @@ impl Ledger {
                 });
                 self.stamp_skills(t);
             }
-            Ok((t.closed.as_ref().map(|_| t.id.clone()), true))
+            Ok((t.closed.as_ref().map(|_| t.id.clone()).or(landed), true))
         })
     }
 

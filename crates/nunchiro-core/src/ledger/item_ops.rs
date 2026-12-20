@@ -2,9 +2,10 @@
 //! `take`, `hand`, `profile`, `review`), `may_verdict` (K5), `View` enrichment, and the `REPORT.md`
 //! `STATUS: done|failed|blocked` shim (§5.1).
 use super::links::{WorkerState, lineage_root, workers};
-use super::ops::{Ask as TaskAsk, Who};
+use super::ops::{Ask as TaskAsk, TaskContext, Who};
 use super::redact;
 use super::*;
+use crate::sessions::writer;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -253,6 +254,11 @@ pub(crate) fn serve_item_op(
         )
     };
     let ledger = Ledger::open(&home);
+    let ctx = TaskContext {
+        registry,
+        home: &home,
+        ledger: &ledger,
+    };
     match ask.operation.as_str() {
         "settle" => op_settle(registry, &home, &ledger, &who, &ask, now),
         "wait" => op_wait(registry, &home, &ledger, &who, &ask, now),
@@ -261,8 +267,8 @@ pub(crate) fn serve_item_op(
         "answer" => op_answer(registry, &home, &ledger, &who, &ask, now),
         "link" => op_link(registry, &home, &ledger, &who, &ask, now),
         "unlink" => op_unlink(registry, &home, &ledger, &who, &ask, now),
-        "take" => op_take(registry, &home, &ledger, &who, &ask, now),
-        "hand" => op_hand(registry, &home, &ledger, &who, &ask, now),
+        "take" => op_take(ctx, &who, &ask, now),
+        "hand" => op_hand(ctx, &who, &ask, now),
         "profile" => op_profile(&ledger, &who, &ask),
         "policy" => op_policy(&ledger, &who, &ask),
         "review" => super::review::op_review(registry, &home, &who, &ask, now),
@@ -850,9 +856,11 @@ fn op_unlink(
 }
 
 fn op_take(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    ledger: &Ledger,
+    TaskContext {
+        registry,
+        home,
+        ledger,
+    }: TaskContext<'_>,
     who: &Who,
     ask: &TaskAsk,
     now: u64,
@@ -907,14 +915,12 @@ struct HandTarget {
     new_seat: Option<Seat>,
 }
 
-fn op_hand(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    ledger: &Ledger,
-    who: &Who,
-    ask: &TaskAsk,
-    now: u64,
-) -> crate::api::Response {
+fn op_hand(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    let TaskContext {
+        registry,
+        home,
+        ledger,
+    } = ctx;
     if who.session.is_some() {
         return Err("only the user may take or hand custody of a task".into());
     }
@@ -928,51 +934,61 @@ fn op_hand(
         .and_then(|p| p.to.as_deref())
         .or_else(|| (!ask.text.trim().is_empty()).then_some(ask.text.trim()))
         .ok_or("hand requires --to <seat>|<teammate>|new")?;
-    let resolved = resolve_hand_target(registry, home, &task, target, ask, now)?;
+    let resolved = resolve_hand_target(ctx, &task, target, ask, now)?;
     let links_summary = format_links_brief(&task.links);
-    let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
-        if let Some(seat) = &resolved.new_seat {
-            t.seats.push(seat.clone());
-        }
-        t.custody = Custody {
-            holder: CustodyHolder::Agent,
-            since: now,
-            by: resolved.by_label.clone(),
-        };
-        if let Some(lead) = &resolved.new_lead {
-            t.lead = Some(lead.clone());
-        }
-        t.updated = now;
-        t.bump_seq();
-        let line = if links_summary.is_empty() {
-            format!("The owner handed task {} ({}) to you.", t.id, t.title)
-        } else {
-            format!(
-                "The owner handed task {} ({}) to you. Links: {links_summary}",
-                t.id, t.title
-            )
-        };
-        owed.push(OwedWake {
-            id: format!("hand-{}-{}", t.id, t.seq),
-            to: resolved.wake_to.clone(),
-            line: redact::redact_secrets(&line),
-            at: now,
-        });
-        Ok(true)
-    })?;
+    let updated = ledger
+        .change_task_with_wakes(&task.id, |t, owed| {
+            if let Some(seat) = &resolved.new_seat {
+                if t.closed.is_some() || t.seq != task.seq {
+                    return Err("task changed during hand-off; try again".into());
+                }
+                t.seats.push(seat.clone());
+            }
+            t.custody = Custody {
+                holder: CustodyHolder::Agent,
+                since: now,
+                by: resolved.by_label.clone(),
+            };
+            if let Some(lead) = &resolved.new_lead {
+                t.lead = Some(lead.clone());
+            }
+            t.updated = now;
+            t.bump_seq();
+            let line = if links_summary.is_empty() {
+                format!("The owner handed task {} ({}) to you.", t.id, t.title)
+            } else {
+                format!(
+                    "The owner handed task {} ({}) to you. Links: {links_summary}",
+                    t.id, t.title
+                )
+            };
+            owed.push(OwedWake {
+                id: format!("hand-{}-{}", t.id, t.seq),
+                to: resolved.wake_to.clone(),
+                line: redact::redact_secrets(&line),
+                at: now,
+            });
+            Ok(true)
+        })
+        .inspect_err(|err| {
+            if let Some(seat) = &resolved.new_seat {
+                hand_failure(ctx, &task, seat.follows.as_deref(), err);
+                writer::rollback(|| registry.lock().ok(), &seat.session);
+            }
+        })?;
     reply_task(registry, home, updated)
 }
 
 fn resolve_hand_target(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
+    ctx: TaskContext<'_>,
     task: &Task,
     target: &str,
     ask: &TaskAsk,
     now: u64,
 ) -> Result<HandTarget, String> {
+    let TaskContext { registry, home, .. } = ctx;
     if target == "new" {
-        return start_hand_seat(registry, home, task, ask, now);
+        return start_hand_seat(ctx, task, ask, now);
     }
     let team = crate::team::Team::open(home);
     let place_proj = team.place(&task.place);
@@ -1011,24 +1027,28 @@ fn resolve_hand_target(
     ))
 }
 
+fn hand_failure(ctx: TaskContext<'_>, task: &Task, from: Option<&str>, reason: &str) {
+    if let Some(from) = from {
+        writer::record_handoff_failure(ctx.ledger, &task.id, &task.place, from, reason);
+    }
+}
+
 /// Starts a fresh writing Builder seat in the item's place/worktree for `task hand --to new` (§3.6),
 /// using the Builder role's default kind (or `--kind` if specified) and place seat permissions.
 fn start_hand_seat(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
+    ctx: TaskContext<'_>,
     task: &Task,
     ask: &TaskAsk,
     now: u64,
 ) -> Result<HandTarget, String> {
-    let follows = {
-        let sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable")?;
-        task.seats
-            .iter()
-            .find(|seat| seat.writes && sessions.seat_now(&seat.session).live)
-            .map(|seat| seat.session.clone())
-    };
+    let TaskContext {
+        registry,
+        home,
+        ledger,
+    } = ctx;
+    let lock = || registry.lock().map_err(|_| "session registry unavailable");
+    let follows = writer::hand_writer(&*lock()?, task)?;
+    let seats = ledger.try_place(&task.place)?.seats;
     let reply = staff_plan(
         registry,
         home,
@@ -1039,8 +1059,9 @@ fn start_hand_seat(
         ask.effort.clone(),
         ask.account.clone(),
         ask.item.as_ref().and_then(|p| p.kind),
-        None,
-        follows.as_ref(),
+        StaffFor::Hand {
+            replacing: follows.as_ref(),
+        },
     )?;
     let crate::api::Reply::Staff {
         folder,
@@ -1051,36 +1072,40 @@ fn start_hand_seat(
     else {
         return Err("no seat to start".into());
     };
-    let launch = {
-        let sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())?;
-        sessions.launch(start).with_folder(folder.clone())
-    };
+    let launch =
+        writer::hand_launch(&*lock()?, start, follows.as_deref())?.with_folder(folder.clone());
     let mut prepared = launch.prepare()?;
     if let Some(from) = &follows {
-        crate::sessions::stop_hand_writer(registry, task, from)?;
+        writer::check_hand_launch(&mut *lock()?, task, Some(from), &seats, &mut prepared, true)?;
+        writer::stop_hand_writer(registry, task, from)?;
     }
-    let (session, known) = {
-        let mut sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())?;
-        let current = Ledger::open(home)
-            .list()?
-            .into_iter()
-            .find(|t| t.id == task.id && t.closed.is_none())
-            .ok_or("task closed during hand-off")?;
-        one_writer(&current, &|id| sessions.seat_now(id).live)?;
-        if current.seats != task.seats || current.worktrees != task.worktrees {
-            return Err("task changed during hand-off; try again".into());
-        }
+    let mut start = || -> Result<_, String> {
+        let mut sessions = lock()?;
+        writer::check_hand_launch(
+            &mut sessions,
+            task,
+            follows.as_deref(),
+            &seats,
+            &mut prepared,
+            false,
+        )?;
         let parent = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
-        let session = sessions.start_with_parent(&prepared, parent.as_deref())?;
+        let parent = parent.as_deref().or(follows.as_deref());
+        let session = sessions.start_with_parent(&prepared, parent)?;
         prepared.committed = true;
-        let _ = sessions.seated(&session.id, level);
+        if let Some(parent) = parent {
+            sessions.set_core_parent(&session.id, parent);
+        }
+        if let Err(err) = sessions.seated(&session.id, level) {
+            drop(sessions);
+            writer::rollback(|| registry.lock().ok(), &session.id);
+            return Err(err);
+        }
         let known = sessions.seat_bot(&session.id);
-        (session, known)
+        Ok((session, known))
     };
+    let (session, known) =
+        start().inspect_err(|err| hand_failure(ctx, task, follows.as_deref(), err))?;
     let seat = Seat {
         session: session.id.clone(),
         name: session.label.clone(),

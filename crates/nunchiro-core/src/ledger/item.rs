@@ -903,6 +903,9 @@ pub(super) struct Stored {
     pub(super) version: u32,
     pub(super) next: u32,
     pub(super) tasks: Vec<Task>,
+    /// Removed checkouts whose commits still need verification on a done retry.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) pending_heads: std::collections::BTreeMap<String, Vec<(PathBuf, String)>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(super) places: std::collections::BTreeMap<PathBuf, Place>,
     /// The places the core has seen with a remote on a host (`Ledger::see_host`). The core's own memory, in its home:

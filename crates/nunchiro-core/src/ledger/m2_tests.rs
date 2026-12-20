@@ -300,6 +300,7 @@ fn populated_m2_stored() -> Stored {
         version: 1,
         next: 11,
         tasks: vec![task],
+        pending_heads: Default::default(),
         places,
         hosted,
         owed: vec![OwedWake {

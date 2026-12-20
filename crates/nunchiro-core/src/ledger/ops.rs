@@ -1,10 +1,17 @@
 //! The ledger's requests: who asks and what they ask, and each operation, for the socket and the window alike.
 use super::*;
-type Registry = std::sync::Mutex<crate::sessions::Sessions>;
 #[path = "route.rs"]
 mod route;
 pub(crate) use route::*;
 use route::{Ruled, branch_tip, head_of, route_here, route_line, ruled};
+
+/// Resources shared by the operations on a single task request.
+#[derive(Clone, Copy)]
+pub(super) struct TaskContext<'a> {
+    pub registry: &'a std::sync::Mutex<crate::sessions::Sessions>,
+    pub home: &'a Path,
+    pub ledger: &'a Ledger,
+}
 
 /// Who asks (`Sessions::task_caller`).
 pub(crate) struct Who {
@@ -155,7 +162,7 @@ fn validate_loop_text(ask: &Ask) -> Result<(), String> {
 /// `digest-group` and `digest-shows` are the user's alone: a session is refused, so no agent moves a kind out of the
 /// cards.
 fn daily(
-    registry: &Registry,
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
     caller: Option<&crate::grants::Caller>,
     operation: &str,
     text: &str,
@@ -205,7 +212,7 @@ fn daily(
 
 /// The three requests of slices g to i, for the socket and the window alike.
 pub(crate) fn dispatch(
-    registry: &Registry,
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
     caller: Option<&crate::grants::Caller>,
     request: crate::api::Request,
 ) -> crate::api::Response {
@@ -312,7 +319,11 @@ pub(crate) fn dispatch(
 
 /// One ledger request. Git is read with no lock held; the registry is locked only to ask who the caller is and what
 /// each seat does now.
-pub(crate) fn serve(registry: &Registry, caller: By<'_>, ask: Ask) -> crate::api::Response {
+pub(crate) fn serve(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    caller: By<'_>,
+    ask: Ask,
+) -> crate::api::Response {
     let lock = || {
         registry
             .lock()
@@ -327,6 +338,11 @@ pub(crate) fn serve(registry: &Registry, caller: By<'_>, ask: Ask) -> crate::api
         )
     };
     let ledger = Ledger::open(&home);
+    let ctx = TaskContext {
+        registry,
+        home: &home,
+        ledger: &ledger,
+    };
     let decides = |what: &str| {
         if who.decides {
             Ok(())
@@ -1400,7 +1416,7 @@ pub(crate) fn serve(registry: &Registry, caller: By<'_>, ask: Ask) -> crate::api
                 return Err("this task uses no worktree: there is nothing to merge (close it with `task done`)".into());
             }
             // Check the current worktrees and policy even when repeating a prior grant.
-            let mut view = merge_view(registry, &home, task)?;
+            let mut view = merge_view(ctx, task)?;
             // A no-card yes is said again only while the user's rules still give that route here (the checkout may be on
             // another branch now): otherwise it goes, and the rules in force decide afresh.
             let mut stored_into_main = false; // as that same read saw it, for the words of the line said again
@@ -1420,7 +1436,7 @@ pub(crate) fn serve(registry: &Registry, caller: By<'_>, ask: Ask) -> crate::api
                 stored_into_main = main;
                 if now != stored || rules.way == "solo" {
                     ledger.merge_no(&view.task.id, crate::queue::now_ms())?;
-                    view = merge_view(registry, &home, named(&ask.id)?)?;
+                    view = merge_view(ctx, named(&ask.id)?)?;
                 }
             }
             let rules = ledger.try_place(&view.task.place)?;
@@ -1509,18 +1525,12 @@ pub(crate) fn serve(registry: &Registry, caller: By<'_>, ask: Ask) -> crate::api
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            return staff_asked(
-                registry,
-                &home,
-                &named(&ask.id)?,
-                &ask,
-                who.session.as_deref(),
-            );
+            return staff_asked(ctx, &named(&ask.id)?, &ask, who.session.as_deref());
         }
         how @ ("done" | "drop") => {
             decides("close")?;
             let task = named(&ask.id)?;
-            return close_task_op(registry, &home, &ledger, &who, &task, &ask, how, now);
+            return close_task_op(ctx, &who, &task, &ask, how, now);
         }
         _ => return Err("unknown task operation".into()),
     };
@@ -1536,19 +1546,22 @@ pub(crate) fn serve(registry: &Registry, caller: By<'_>, ask: Ask) -> crate::api
 /// Session cleanup can already have removed the ended rows under this folder.
 /// Keep the registry stable through the ledger update, then release waiters off-lock.
 pub(crate) fn worktree_removed(
-    registry: &Registry,
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     path: &Path,
     merged: Option<bool>,
+    pending_head: Option<&str>,
     ended: &[String],
     now: u64,
 ) -> Result<(), String> {
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let sessions = lock()?;
-    let closed = Ledger::open(home).worktree_gone_with_seats(path, merged, now, |id| {
-        let seat = sessions.seat_now(id);
-        !seat.live && (matches!(seat.state, "exited" | "failed") || ended.iter().any(|s| s == id))
-    })?;
+    let closed =
+        Ledger::open(home).worktree_gone_with_seats(path, merged, pending_head, now, |id| {
+            let seat = sessions.seat_now(id);
+            !seat.live
+                && (matches!(seat.state, "exited" | "failed") || ended.iter().any(|s| s == id))
+        })?;
     drop(sessions);
     if let Some(id) = closed {
         super::after::release(registry, home);
@@ -1558,11 +1571,12 @@ pub(crate) fn worktree_removed(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn close_task_op(
-    registry: &Registry,
-    home: &Path,
-    ledger: &Ledger,
+    TaskContext {
+        registry,
+        home,
+        ledger,
+    }: TaskContext<'_>,
     who: &Who,
     task: &Task,
     ask: &Ask,
@@ -1624,8 +1638,7 @@ fn cap(word: &str) -> String {
 
 /// `task staff`: the seat the caller asked for, on the role's own agent.
 fn staff_asked(
-    registry: &Registry,
-    home: &Path,
+    TaskContext { registry, home, .. }: TaskContext<'_>,
     task: &Task,
     ask: &Ask,
     by: Option<&str>,
@@ -1640,8 +1653,7 @@ fn staff_asked(
         ask.effort.clone(),
         ask.account.clone(),
         None,
-        by,
-        None,
+        StaffFor::Request(by),
     )
 }
 
@@ -1912,7 +1924,10 @@ fn protected_seen_blocks_post_merge_empty_diff_bypass() {
 }
 
 // A pending close is still subject to the live worker, ask and review gates.
-fn merge_view(registry: &Registry, home: &Path, mut task: Task) -> Result<View, String> {
+fn merge_view(
+    TaskContext { registry, home, .. }: TaskContext<'_>,
+    mut task: Task,
+) -> Result<View, String> {
     let pending = if close::pending_done(&task) {
         task.closed.take()
     } else {

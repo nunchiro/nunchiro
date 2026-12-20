@@ -6,8 +6,7 @@ use super::handoff::{
     record_handoff_failure, same_start, wait_group_exited, wait_pid_exited,
 };
 use super::*;
-mod writer;
-pub(crate) use writer::stop_hand_writer;
+pub(crate) mod writer;
 
 /// Bounded wait for proving a stopped writer's process or group has exited off the registry lock.
 const HANDOFF_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(1);

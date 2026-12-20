@@ -2,6 +2,32 @@
 use super::*;
 pub(super) const ON_ITS_CARD: &str =
     "answer it on its card: the card shows all of what the yes applies";
+pub(super) fn merge_recipient(
+    sessions: &Sessions,
+    current: Option<&crate::ledger::Task>,
+    place: &Path,
+    task: &str,
+    yes: bool,
+) -> Result<Option<String>, String> {
+    let team = crate::team::Team::open(sessions.home());
+    let recipient = current
+        .and_then(|t| t.lead.as_ref())
+        .filter(|id| {
+            sessions.seat_now(id).live
+                || team
+                    .list()
+                    .is_ok_and(|mates| mates.iter().any(|m| m.id == **id))
+        })
+        .cloned()
+        .or_else(|| crate::ledger::live_project_leader(sessions, &team, place));
+    if yes && recipient.is_none() {
+        return Err(format!(
+            "No lead or live coordinator can merge task {task}. Choose Lead from this session in the project, then approve again."
+        ));
+    }
+    Ok(recipient)
+}
+
 impl Sessions {
     pub(super) fn answer(&mut self, id: &str, answer: queue::Answer, confirmed: bool) -> Response {
         // A card kind's yes is given on its card, which shows all of what the yes applies; its request says so
@@ -148,26 +174,6 @@ impl Sessions {
         }
         Ok(Some(Reply::Ack))
     }
-    fn merge_recipient(
-        &self,
-        current: Option<&crate::ledger::Task>,
-        place: &Path,
-        task: &str,
-        yes: bool,
-    ) -> Result<Option<String>, String> {
-        let recipient = current.and_then(|t| t.lead.clone()).or_else(|| {
-            crate::ledger::Ledger::open(&self.home)
-                .coordinator(place)
-                .filter(|id| self.seat_now(id).live)
-        });
-        if yes && recipient.is_none() {
-            return Err(format!(
-                "No lead or live coordinator can merge task {task}. Choose Lead from this session in the project, then approve again."
-            ));
-        }
-        Ok(recipient)
-    }
-
     pub(super) fn answer_inner(
         &mut self,
         id: &str,
@@ -226,7 +232,7 @@ impl Sessions {
                     crate::events::tasks(place);
                     return Err(format!("task {task} is closed; there is nothing to merge"));
                 }
-                let recipient = self.merge_recipient(current, place, task, yes)?;
+                let recipient = merge_recipient(self, current, place, task, yes)?;
                 // Q9 tt-J4-1: the yes is recorded before the card goes, so a failed write leaves Yes to press again.
                 // Codex round 2: a no clears a yes an earlier failed attempt left, so a resumed lead never hears it.
                 let recorded = if yes {

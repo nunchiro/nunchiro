@@ -76,11 +76,11 @@ pub(crate) fn worktree(
     plan.name_branches(sessions.take_branch_titles());
     drop(sessions);
     // Nothing left that the project does not have: read before the folder goes.
-    let merged = before
+    let (merged, pending_head) = before
         .as_ref()
         .filter(|w| operation == "remove" && !w.missing)
-        .and_then(|w| crate::worktree_clean::loss(&w.path, &w.project).ok())
-        .map(|l| l.uncommitted_total == 0 && l.unpushed_total == 0);
+        .map(|w| crate::ledger::close::removal_status(&w.project, &w.path))
+        .map_or((None, None), |(ok, head)| (Some(ok), head));
     let result = plan.run();
     let mut sessions = registry
         .lock()
@@ -109,7 +109,7 @@ pub(crate) fn worktree(
             &operation,
             &before,
             &worktrees,
-            (merged, &ended),
+            (merged, pending_head.as_deref(), &ended),
             handed.as_deref(),
         )?;
         let note = |what: &str, w: &Worktree, merged: Option<bool>| crate::room::TeamNote {
@@ -277,7 +277,7 @@ fn update_ledger_for_worktree(
     operation: &str,
     before: &Option<Worktree>,
     worktrees: &[Worktree],
-    (merged, ended): (Option<bool>, &[String]),
+    (merged, pending_head, ended): (Option<bool>, Option<&str>, &[String]),
     handed: Option<&str>,
 ) -> Result<(), String> {
     let (home, creator_obs) = {
@@ -322,8 +322,16 @@ fn update_ledger_for_worktree(
             None => None,
         },
         ("remove" | "forget", Some(w), _) => Some(
-            crate::ledger::worktree_removed(registry, &home, &w.path, merged, ended, now)
-                .map(|()| w.project.clone()),
+            crate::ledger::worktree_removed(
+                registry,
+                &home,
+                &w.path,
+                merged,
+                pending_head,
+                ended,
+                now,
+            )
+            .map(|()| w.project.clone()),
         ),
         ("team", Some(w), _) => Some(
             match handed.filter(|l| !l.is_empty()) {

@@ -1992,3 +1992,54 @@ fn create_regression_accept301_is_rejected() {
         .make(&home, None, "accept300", &["검".repeat(300)], false, 2)
         .unwrap();
 }
+
+#[test]
+fn creation_limits_apply_to_masked_normalized_text() {
+    let home = home("masked-length");
+    let ledger = Ledger::open(&home);
+    let padded = format!("  {}  test   ", " ".repeat(LINE_MAX));
+    let (task, _) = ledger
+        .make(
+            &home,
+            None,
+            &padded,
+            std::slice::from_ref(&padded),
+            false,
+            1,
+        )
+        .unwrap();
+    assert_eq!(task.title, "test");
+    assert_eq!(task.accept, ["test"]);
+    let expands = |max| format!("{} password=x", "a".repeat(max - 11));
+    assert!(
+        ledger
+            .make(&home, None, &expands(TITLE_MAX), &[], false, 2)
+            .is_err()
+    );
+    assert!(
+        ledger
+            .make(&home, None, "new", &[expands(LINE_MAX)], false, 2)
+            .is_err()
+    );
+}
+
+#[test]
+fn unkeyed_acceptance_promotes_auto_task_without_losing_prerequisites() {
+    let home = home("promote");
+    let ledger = Ledger::open(&home);
+    let (first, _) = ledger.make(&home, None, "first", &[], false, 1).unwrap();
+    let auto = ledger
+        .worktree_made(&home, "lead", &home.join("wt"), "feature", 2)
+        .unwrap();
+    ledger
+        .set_after(&auto.id, std::slice::from_ref(&first.id), "lead", 3)
+        .unwrap();
+    let (task, made) = ledger
+        .make(&home, None, "feature", &["tested".into()], false, 4)
+        .unwrap();
+    assert!(!made && !task.auto);
+    assert_eq!(task.id, auto.id);
+    assert_eq!(task.worktrees, auto.worktrees);
+    assert_eq!(task.after, [first.id]);
+    assert_eq!(task.accept, ["tested"]);
+}

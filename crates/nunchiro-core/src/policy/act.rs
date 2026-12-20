@@ -9,6 +9,10 @@ use std::sync::Mutex;
 
 type Registry = Mutex<crate::sessions::Sessions>;
 
+#[cfg(test)]
+#[path = "act_tests.rs"]
+mod act_tests;
+
 /// How long `replace` waits for its stop's exit proof before it escalates (K8: silence never proves exit).
 pub const STOP_PROOF_MS: u64 = 2 * 60_000;
 
@@ -197,10 +201,12 @@ fn say(registry: &Registry, home: &Path, task: &Task, line: &str) {
     }
 }
 
-/// True when a live read-only reviewer seat has not yet recorded its verdict for a prior round.
+/// True when a live verdict-capable reviewer seat has not yet recorded its verdict for a prior round.
+/// Keys on recorded `Seat.verdict` (`counts_as_verdict`) so a live read-only Scout never blocks review.
 pub(super) fn reviewer_active(task: &Task, live: impl Fn(&str) -> bool) -> bool {
     task.seats.iter().any(|s| {
         !s.writes
+            && s.counts_as_verdict()
             && !task.review.as_ref().is_some_and(|r| r.by == s.session)
             && !task.fixers.iter().any(|id| id == &s.session)
             && live(&s.session)
@@ -596,17 +602,16 @@ fn start_follows(
             .and_then(|l| s.seat_of(l))
             .or_else(|| s.coordinator_key(&task.place).and_then(|k| s.seat_of(&k)))
     };
-    let worktree = task
-        .seats
-        .iter()
-        .rfind(|s| s.session == p.old)
+    let prev_seat = task.seats.iter().rfind(|s| s.session == p.old);
+    let worktree = prev_seat
         .and_then(|s| s.worktree.clone())
         .or_else(|| task.worktrees.first().cloned());
+    let writer_role = replacement_writer_role(home, prev_seat);
     let reply = crate::ledger::staff_plan(
         registry,
         home,
         task,
-        "Builder",
+        &writer_role,
         worktree,
         None,
         None,
@@ -651,6 +656,7 @@ fn start_follows(
         task,
         FollowsSpec {
             p,
+            role: &writer_role,
             lead: lead.as_deref(),
             level,
             folder,
@@ -668,6 +674,7 @@ fn start_follows(
 
 struct FollowsSpec<'a> {
     p: &'a PendingReplace,
+    role: &'a str,
     lead: Option<&'a str>,
     level: Option<crate::team::Level>,
     folder: Option<PathBuf>,
@@ -715,22 +722,7 @@ fn start_follows_locked(
         sessions.set_core_parent(&session.id, parent);
     }
     let known = sessions.seat_bot(&session.id);
-    let seat = crate::ledger::Seat {
-        session: session.id.clone(),
-        name: session.label.clone(),
-        role: "builder".into(),
-        writes: true,
-        briefed: true,
-        worktree: spec.folder,
-        at: crate::queue::now_ms(),
-        bot: known.as_ref().and_then(|k| k.0.clone()),
-        family: known.map(|k| k.1),
-        kind: Some(session.kind),
-        follows: Some(spec.p.old.clone()),
-        briefed_by: Some(crate::ledger::BriefBy::Core),
-        keep_open: false,
-        caps: None,
-    };
+    let seat = follows_seat(&session, known, &spec, crate::queue::now_ms());
     if let Err(e) = commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
         id != session.id && sessions.seat_now(id).live
     }) {
@@ -738,6 +730,38 @@ fn start_follows_locked(
         return Err(e);
     }
     Ok(session)
+}
+
+fn replacement_writer_role(home: &Path, prev_seat: Option<&crate::ledger::Seat>) -> String {
+    prev_seat
+        .and_then(|s| crate::roles::Roles::open(home).get(&s.role))
+        .filter(|r| r.writes && !r.coordinates)
+        .map_or_else(|| "Builder".to_string(), |r| r.name)
+}
+
+fn follows_seat(
+    session: &crate::api::Session,
+    known: Option<(Option<String>, String)>,
+    spec: &FollowsSpec<'_>,
+    at: u64,
+) -> crate::ledger::Seat {
+    crate::ledger::Seat {
+        session: session.id.clone(),
+        name: session.label.clone(),
+        role: spec.role.to_lowercase(),
+        writes: true,
+        briefed: true,
+        worktree: spec.folder.clone(),
+        at,
+        bot: known.as_ref().and_then(|k| k.0.clone()),
+        family: known.map(|k| k.1),
+        kind: Some(session.kind),
+        follows: Some(spec.p.old.clone()),
+        briefed_by: Some(crate::ledger::BriefBy::Core),
+        keep_open: false,
+        caps: None,
+        verdict: None,
+    }
 }
 
 pub(super) fn commit_follows_seat_with_live(

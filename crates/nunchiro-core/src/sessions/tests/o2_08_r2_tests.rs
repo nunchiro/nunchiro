@@ -340,6 +340,7 @@ fn r2_mf2_a_seated_reader_is_no_unseated_writer() {
         briefed_by: None,
         keep_open: false,
         caps: None,
+        verdict: None,
     });
     let all = vec![task];
     let worktrees = BTreeMap::from([(repo.clone(), key.clone())]);

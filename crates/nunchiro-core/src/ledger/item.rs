@@ -748,6 +748,22 @@ pub struct Seat {
     /// Recorded capabilities for this seat; absent on older seats, and older `Caps` without `reach` default cleanly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caps: Option<crate::caps::Caps>,
+    /// Whether this seat may record a review verdict (`Some(true)` only for `!writes && role.verdict` or core
+    /// `task review`; `Some(false)` for Scout and non-verdict read-only seats; `None` only on legacy pre-upgrade
+    /// seats, which fall back to `!writes && role.eq_ignore_ascii_case("reviewer")` via `counts_as_verdict`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<bool>,
+}
+
+impl Seat {
+    /// True when this seat holds review verdict authority: never a writer, and either explicitly marked
+    /// `verdict: Some(true)` or a legacy persisted `reviewer` seat without the `verdict` field.
+    pub fn counts_as_verdict(&self) -> bool {
+        !self.writes
+            && self
+                .verdict
+                .unwrap_or_else(|| self.role.eq_ignore_ascii_case("reviewer"))
+    }
 }
 
 /// What the user said to a seat directly, in the user's words (masked and cut by the caller).

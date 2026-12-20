@@ -8,6 +8,7 @@ pub mod access;
 pub mod host;
 pub mod place;
 pub mod refusal;
+pub mod route;
 pub mod types;
 pub mod vault;
 
@@ -19,6 +20,9 @@ pub use access::{
 pub use host::{HOST_MAX, normalize_host};
 pub use place::{OriginState, Site, VerifiedPlace, WebPlace};
 pub use refusal::Refusal;
+pub use route::{
+    Billing, Freshness, Harness, Maker, PoolId, ROUTE_LINE_MAX, RouteLine, RouteRule, RouteStamp,
+};
 pub use types::{
     AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HandsProfile, HolderStatus, Lifetime,
     NativeMcp, PermissionChoice, RemoveStep, SeatClass, SessionState, SkipPermissions,

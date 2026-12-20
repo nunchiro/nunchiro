@@ -85,7 +85,7 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.h.limit': [
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
-    "the ledger is full: close or drop tasks first", "the list holds at most {} notes; remove some first", "at most {} roles", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
+    "the ledger is full: close or drop tasks first", "the list holds at most {} notes; remove some first", "at most {} roles", "a role has at most {} tags", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a team holds at most {} teammates", // team.rs (ticket 970)
    
     'this conversation\'s record is too large to copy', 'deeper than {} folders; left in place', 'board seen marker limit exceeded', 'board manual card limit exceeded', 'board held drag limit exceeded',
@@ -101,7 +101,7 @@ export const GROUPS: Record<string, string[]> = {
     'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
     'a task title takes at most {} characters', 'each acceptance condition takes at most {} characters',
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
-    "a role note names its role", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
+    "a role note names its role", "a writing role cannot record a review verdict", "a coordinating role cannot record a review verdict", "an ACP role names its agent in agents.toml", "{} is an ACP role with no agent; pick its agent in Settings", "only an ACP role names an agent", "a role id is 1 to 64 of a-z, 0-9, - and _", "a role with id {} already exists", "role tags are lowercase words of at most {} characters", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a SOUL needs at least one line", "a SOUL has at most 16 KB and no control characters", // team/bots.rs (ticket 1168)
     'the index has at most {} KB', 'the index is plain text', 'saved copies are kept 7, 30 or 90 days', 'memory settings: {}', 'no memory line holds "{}"', '{} lines hold "{}"; say more of the one to forget: {}', // team/memory.rs: a bot's Memory tab and the Bots view's Memory group
     "a worktree to hand over must be a real folder, not through a symlink", "what to do with a worktree has at most {} characters and no control characters", // team/bots/first.rs: Hand to a bot
@@ -139,6 +139,7 @@ export const GROUPS: Record<string, string[]> = {
     "ultracode is Claude's only", "fast mode is Claude's only", "only Claude and Codex restart", "this session keeps the settings it started with", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'your own prompt does not wait for you', 'only a message with words can be attached', 'only one line of words goes back into the box', // sessions/deliver.rs knock, sessions/home.rs ⌘Z put back
     "only a plugin part has a trial run", // approval/mod.rs: Trial run
+    "{} coordinates a place; open it with `nunchiro team open`", // ledger/staff.rs: coordinating roles are opened via team open, not staffed on tasks
   ],
   'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect
   'err.h.ownModel': ['{} already runs in this conversation on its own model; change it there, or hand off without picking one'], // sessions/handoff.rs

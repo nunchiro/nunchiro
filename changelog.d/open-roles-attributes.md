@@ -1,0 +1,1 @@
+- Support open role attributes (review verdict, coordinating, ACP agent, routing rule, default level, tags, and up to 200 roles) with removable `Lead` and `Scout` presets, attribute-keyed review checks, and ACP level lookup by agent name.

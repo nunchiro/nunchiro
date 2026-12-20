@@ -141,7 +141,14 @@ fn a_task_asked_twice_is_one_task_and_survives_a_reopen() {
     assert_eq!((a.id.as_str(), a.title.as_str()), ("t1", "Add tax()"));
     // A new conversation asks again, in other letter case: the same task, nothing new.
     let (b, made) = Ledger::open(&home)
-        .make(&place, Some("lead"), "add tax()", &[], false, 2)
+        .make(
+            &place,
+            Some("lead"),
+            "add tax()",
+            &["tests pass".into()],
+            false,
+            2,
+        )
         .unwrap();
     assert!(!made);
     assert_eq!(b, a);
@@ -1906,4 +1913,82 @@ fn a_bot_never_reviews_its_own_task() {
         &core
     ));
     let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn create_regression_distinct_requests_keep_their_prerequisites() {
+    let home = home("distinct-requests");
+    let ledger = Ledger::open(&home);
+    ledger
+        .change(|s| {
+            s.next = 34;
+            Ok(((), true))
+        })
+        .unwrap();
+    for title in ["first", "second"] {
+        ledger.make(&home, None, title, &[], false, 1).unwrap();
+    }
+    let create = |request: &str, after: &str, accept: &str| {
+        ledger
+            .make_item(
+                &home,
+                None,
+                "review gate",
+                &[accept.into()],
+                false,
+                Some(NewItem {
+                    parent: None,
+                    ref_link: None,
+                    request_id: Some(request),
+                    after: &[after.into()],
+                    orderer: "owner",
+                }),
+                2,
+            )
+            .unwrap()
+            .0
+    };
+    let a = create("qa-A", "t34", "A done");
+    let b = create("qa-B", "t35", "B done");
+    assert_ne!(a.id, b.id);
+    assert_eq!(
+        ledger
+            .list()
+            .unwrap()
+            .iter()
+            .find(|t| t.id == a.id)
+            .unwrap()
+            .after,
+        ["t34"]
+    );
+    assert_eq!(b.after, ["t35"]);
+    assert_eq!(create("qa-A", "t34", "A done"), a);
+}
+
+#[test]
+fn create_regression_distinct_long_titles_are_rejected() {
+    let home = home("long-titles");
+    let ledger = Ledger::open(&home);
+    let prefix = "검".repeat(200);
+    let results = ["가", "나"]
+        .map(|suffix| ledger.make(&home, None, &format!("{prefix}{suffix}"), &[], false, 1));
+    assert!(
+        results
+            .iter()
+            .all(|r| matches!(r, Err(e) if e.contains("200")))
+    );
+    assert!(ledger.list().unwrap().is_empty());
+    ledger.make(&home, None, &prefix, &[], false, 2).unwrap();
+}
+
+#[test]
+fn create_regression_accept301_is_rejected() {
+    let home = home("long-accept");
+    let ledger = Ledger::open(&home);
+    let result = ledger.make(&home, None, "accept301", &["검".repeat(301)], false, 1);
+    assert!(matches!(result, Err(e) if e.contains("300")));
+    assert!(ledger.list().unwrap().is_empty());
+    ledger
+        .make(&home, None, "accept300", &["검".repeat(300)], false, 2)
+        .unwrap();
 }

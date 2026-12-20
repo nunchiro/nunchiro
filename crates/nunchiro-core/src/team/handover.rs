@@ -188,11 +188,22 @@ pub(crate) fn wake_goals(registry: &std::sync::Mutex<crate::sessions::Sessions>)
         Err(_) => return,
     };
     for (lead, prompt) in wakes {
-        let sent = open_seat(registry, &lead, None, None, Opener::Window).and_then(|opened| {
+        // A project coordinator is already a session, with no teammate to open.
+        let coordinator = registry
+            .lock()
+            .ok()
+            .and_then(|s| s.seat_of(&lead))
+            .filter(|id| id == &lead);
+        let target = match coordinator {
+            Some(id) => Ok(id),
+            None => open_seat(registry, &lead, None, None, Opener::Window)
+                .map(|opened| opened.session.id),
+        };
+        let sent = target.and_then(|id| {
             registry
                 .lock()
                 .map_err(|_| "session registry unavailable".to_string())?
-                .prompt_as_user(&opened.session.id, prompt)
+                .prompt_as_user(&id, prompt)
         });
         if let Err(e) = sent {
             eprintln!("goal for lead {lead} not delivered: {e}");

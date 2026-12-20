@@ -40,7 +40,7 @@ fn plan(
     kind: Option<AgentKind>,
 ) -> Response {
     crate::ledger::staff_plan(
-        registry, home, task, role, None, None, None, None, kind, None,
+        registry, home, task, role, None, None, None, None, kind, None, None,
     )
 }
 

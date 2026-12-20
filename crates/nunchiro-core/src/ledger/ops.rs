@@ -1,5 +1,6 @@
 //! The ledger's requests: who asks and what they ask, and each operation, for the socket and the window alike.
 use super::*;
+type Registry = std::sync::Mutex<crate::sessions::Sessions>;
 #[path = "route.rs"]
 mod route;
 pub(crate) use route::*;
@@ -154,7 +155,7 @@ fn validate_loop_text(ask: &Ask) -> Result<(), String> {
 /// `digest-group` and `digest-shows` are the user's alone: a session is refused, so no agent moves a kind out of the
 /// cards.
 fn daily(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &Registry,
     caller: Option<&crate::grants::Caller>,
     operation: &str,
     text: &str,
@@ -204,7 +205,7 @@ fn daily(
 
 /// The three requests of slices g to i, for the socket and the window alike.
 pub(crate) fn dispatch(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &Registry,
     caller: Option<&crate::grants::Caller>,
     request: crate::api::Request,
 ) -> crate::api::Response {
@@ -311,11 +312,7 @@ pub(crate) fn dispatch(
 
 /// One ledger request. Git is read with no lock held; the registry is locked only to ask who the caller is and what
 /// each seat does now.
-pub(crate) fn serve(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    caller: By<'_>,
-    ask: Ask,
-) -> crate::api::Response {
+pub(crate) fn serve(registry: &Registry, caller: By<'_>, ask: Ask) -> crate::api::Response {
     let lock = || {
         registry
             .lock()
@@ -549,7 +546,7 @@ pub(crate) fn serve(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let lead = team.lead_of(Some(&project)).ok_or_else(|| {
+            let lead = live_project_leader(&*lock()?, &team, &project).ok_or_else(|| {
                 format!(
                     "{name} has no leader: a goal goes to a project's leader, and only the user adds one (the tree or Settings > Team)"
                 )
@@ -561,7 +558,7 @@ pub(crate) fn serve(
                 return Err("say the goal in a line".into());
             }
             let session = who.session.clone().unwrap_or_default();
-            lock()?.ask_goal(&session, project, lead.id, who.name.clone(), text)?;
+            lock()?.ask_goal(&session, project, lead, who.name.clone(), text)?;
             return Ok(crate::api::Reply::Tasks {
                 tasks: vec![],
                 place: None,
@@ -1403,7 +1400,7 @@ pub(crate) fn serve(
                 return Err("this task uses no worktree: there is nothing to merge (close it with `task done`)".into());
             }
             // Check the current worktrees and policy even when repeating a prior grant.
-            let mut view = views(registry, &home, vec![task])?.remove(0);
+            let mut view = merge_view(registry, &home, task)?;
             // A no-card yes is said again only while the user's rules still give that route here (the checkout may be on
             // another branch now): otherwise it goes, and the rules in force decide afresh.
             let mut stored_into_main = false; // as that same read saw it, for the words of the line said again
@@ -1423,7 +1420,7 @@ pub(crate) fn serve(
                 stored_into_main = main;
                 if now != stored || rules.way == "solo" {
                     ledger.merge_no(&view.task.id, crate::queue::now_ms())?;
-                    view = views(registry, &home, vec![named(&ask.id)?])?.remove(0);
+                    view = merge_view(registry, &home, named(&ask.id)?)?;
                 }
             }
             let rules = ledger.try_place(&view.task.place)?;
@@ -1536,9 +1533,34 @@ pub(crate) fn serve(
     })
 }
 
+/// Session cleanup can already have removed the ended rows under this folder.
+/// Keep the registry stable through the ledger update, then release waiters off-lock.
+pub(crate) fn worktree_removed(
+    registry: &Registry,
+    home: &Path,
+    path: &Path,
+    merged: Option<bool>,
+    ended: &[String],
+    now: u64,
+) -> Result<(), String> {
+    let lock = || registry.lock().map_err(|_| "session registry unavailable");
+    let sessions = lock()?;
+    let closed = Ledger::open(home).worktree_gone_with_seats(path, merged, now, |id| {
+        let seat = sessions.seat_now(id);
+        !seat.live && (matches!(seat.state, "exited" | "failed") || ended.iter().any(|s| s == id))
+    })?;
+    drop(sessions);
+    if let Some(id) = closed {
+        super::after::release(registry, home);
+        lock()?.retire_merge_card(&id)?;
+        crate::team::skills::check_all_regressions_off_lock(registry, home);
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn close_task_op(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &Registry,
     home: &Path,
     ledger: &Ledger,
     who: &Who,
@@ -1568,7 +1590,9 @@ fn close_task_op(
             now,
         },
     )?;
-    if let Ok(mut s) = registry.lock() {
+    if (blockers.is_empty() || how == "drop")
+        && let Ok(mut s) = registry.lock()
+    {
         let _ = s.retire_merge_card(&closed.id);
     }
     crate::team::skills::check_all_regressions_off_lock(registry, home);
@@ -1600,7 +1624,7 @@ fn cap(word: &str) -> String {
 
 /// `task staff`: the seat the caller asked for, on the role's own agent.
 fn staff_asked(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &Registry,
     home: &Path,
     task: &Task,
     ask: &Ask,
@@ -1617,6 +1641,7 @@ fn staff_asked(
         ask.account.clone(),
         None,
         by,
+        None,
     )
 }
 
@@ -1886,6 +1911,20 @@ fn protected_seen_blocks_post_merge_empty_diff_bypass() {
     });
 }
 
+// A pending close is still subject to the live worker, ask and review gates.
+fn merge_view(registry: &Registry, home: &Path, mut task: Task) -> Result<View, String> {
+    let pending = if close::pending_done(&task) {
+        task.closed.take()
+    } else {
+        None
+    };
+    let mut view = views(registry, home, vec![task])?.remove(0);
+    if pending.is_some() {
+        view.task.closed = pending;
+    }
+    Ok(view)
+}
+
 fn merge_revision<'a>(
     view: &'a View,
     need: &review::Need,
@@ -1908,7 +1947,7 @@ fn merge_revision<'a>(
     let revision = revision.ok_or(
         "the task's files cannot be read as one revision now; task prove requires a git checkout",
     )?;
-    if task.closed.is_some()
+    if !close::mergeable(task)
         || matches!(view.state.as_str(), "needs" | "working" | "asked")
         || (view.state == "review" && !view.stale)
     {

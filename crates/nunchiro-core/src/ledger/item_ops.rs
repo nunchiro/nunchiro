@@ -1020,6 +1020,15 @@ fn start_hand_seat(
     ask: &TaskAsk,
     now: u64,
 ) -> Result<HandTarget, String> {
+    let follows = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        task.seats
+            .iter()
+            .find(|seat| seat.writes && sessions.seat_now(&seat.session).live)
+            .map(|seat| seat.session.clone())
+    };
     let reply = staff_plan(
         registry,
         home,
@@ -1031,6 +1040,7 @@ fn start_hand_seat(
         ask.account.clone(),
         ask.item.as_ref().and_then(|p| p.kind),
         None,
+        follows.as_ref(),
     )?;
     let crate::api::Reply::Staff {
         folder,
@@ -1048,10 +1058,22 @@ fn start_hand_seat(
         sessions.launch(start).with_folder(folder.clone())
     };
     let mut prepared = launch.prepare()?;
+    if let Some(from) = &follows {
+        crate::sessions::stop_hand_writer(registry, task, from)?;
+    }
     let (session, known) = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
+        let current = Ledger::open(home)
+            .list()?
+            .into_iter()
+            .find(|t| t.id == task.id && t.closed.is_none())
+            .ok_or("task closed during hand-off")?;
+        one_writer(&current, &|id| sessions.seat_now(id).live)?;
+        if current.seats != task.seats || current.worktrees != task.worktrees {
+            return Err("task changed during hand-off; try again".into());
+        }
         let parent = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
         let session = sessions.start_with_parent(&prepared, parent.as_deref())?;
         prepared.committed = true;
@@ -1070,7 +1092,7 @@ fn start_hand_seat(
         bot: known.as_ref().and_then(|k| k.0.clone()),
         family: known.map(|k| k.1),
         kind: Some(session.kind),
-        follows: None,
+        follows,
         briefed_by: Some(BriefBy::Owner),
         keep_open: false,
         caps: None,

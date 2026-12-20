@@ -1,0 +1,3 @@
+- Tasks with the same title keep separate prerequisites and acceptance criteria. Overlong titles and criteria now show an error.
+- Merge requests stay available until work lands. A session leading the project receives goals and merge decisions, and removing a merged worktree releases waiting tasks.
+- Handing a task to a new writer stops the idle writer first. Close warnings identify the current writer.

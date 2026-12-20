@@ -69,7 +69,7 @@ pub use review::{
 pub use staff::seat_up;
 pub(crate) use staff::{reviewer_kind_prefer_other, seat_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
-pub(crate) use view::{digest, views, working_now};
+pub(crate) use view::{digest, live_project_leader, views, working_now};
 
 const FILE_MAX: u64 = 4 << 20;
 const OPEN_MAX: usize = 200;
@@ -571,8 +571,7 @@ impl Ledger {
         })
     }
 
-    /// A new open task, or the open one of this place that already has this title (a lead that asks twice, after a
-    /// restart or in a new conversation, gets the same task back): `false` then.
+    /// Returns the task and whether this call created it. Worktree discovery matches by title.
     pub fn make(
         &self,
         place: &Path,
@@ -603,6 +602,14 @@ impl Ledger {
         let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
         let after = item.as_ref().map_or(&[][..], |i| i.after);
         let orderer = item.as_ref().map_or("", |i| i.orderer);
+        if title.chars().count() > TITLE_MAX {
+            return Err(format!("a task title takes at most {TITLE_MAX} characters"));
+        }
+        if accept.iter().any(|a| a.chars().count() > LINE_MAX) {
+            return Err(format!(
+                "each acceptance condition takes at most {LINE_MAX} characters"
+            ));
+        }
         let title = line(title, TITLE_MAX);
         if title.is_empty() && req_id.is_none() {
             return Err("a task needs its outcome in one line".into());
@@ -630,27 +637,6 @@ impl Ledger {
                 if title.is_empty() {
                     return Err("a task needs its outcome in one line".into());
                 }
-                let lower = title.to_lowercase();
-                if let Some(existing_id) = s
-                    .tasks
-                    .iter()
-                    .find(|t| {
-                        t.closed.is_none() && t.place == place && t.title.to_lowercase() == lower
-                    })
-                    .map(|t| t.id.clone())
-                {
-                    let changed = reuse_existing_task(
-                        &mut s.tasks,
-                        &existing_id,
-                        place,
-                        auto,
-                        accept,
-                        after,
-                        orderer,
-                        now,
-                    )?;
-                    return Ok(((existing_id, false), changed));
-                }
                 if let Some(pid) = parent
                     && !s
                         .tasks
@@ -664,6 +650,26 @@ impl Ledger {
                 } else {
                     check_after(&s.tasks, None, place, after)?
                 };
+                let lower = title.to_lowercase();
+                if let Some(t) = s.tasks.iter_mut().find(|t| {
+                    t.closed.is_none()
+                        && t.place == place
+                        && t.title.to_lowercase() == lower
+                        && (auto
+                            || (req_id.is_none()
+                                && t.request_id.is_none()
+                                && t.after == after_ids
+                                && t.accept == accept
+                                && t.parent.as_deref() == parent
+                                && ref_link.as_ref().is_none_or(|link| t.links.contains(link))))
+                }) {
+                    let promote = t.auto && !auto;
+                    if promote {
+                        t.auto = false;
+                        t.updated = now;
+                    }
+                    return Ok(((t.id.clone(), false), promote));
+                }
                 if open_non_manual_count(&s.tasks) >= OPEN_MAX {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
                 }
@@ -839,6 +845,16 @@ impl Ledger {
         merged: Option<bool>,
         now: u64,
     ) -> Result<Option<String>, String> {
+        self.worktree_gone_with_seats(path, merged, now, |_| false)
+    }
+
+    pub(crate) fn worktree_gone_with_seats(
+        &self,
+        path: &Path,
+        merged: Option<bool>,
+        now: u64,
+        ended: impl Fn(&str) -> bool,
+    ) -> Result<Option<String>, String> {
         self.change(|s| {
             // Look 1117 v14 N14-S3-2: a task closed before its folder went (merged, closed by `task list`) lists it no more.
             let mut changed = false;
@@ -856,11 +872,11 @@ impl Ledger {
                     continue;
                 }
                 changed = true;
-                // No registry snapshot here: a seat of unknown liveness needs a guarded retry.
+                // A missing or uncertain seat still needs a guarded retry.
                 if merged == Some(true)
                     && t.worktrees.is_empty()
                     && close::pending_done(t)
-                    && t.seats.is_empty()
+                    && t.seats.iter().all(|seat| ended(&seat.session))
                     && !parents.contains(&t.id)
                     && close::open_work(t, &close::Facts::default()).is_empty()
                     && let Some(closed) = &mut t.closed
@@ -1504,47 +1520,6 @@ pub(crate) struct NewItem<'a> {
     pub request_id: Option<&'a str>,
     pub after: &'a [String],
     pub orderer: &'a str,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn reuse_existing_task(
-    tasks: &mut [Task],
-    existing_id: &str,
-    place: &Path,
-    auto: bool,
-    accept: Vec<String>,
-    after: &[String],
-    orderer: &str,
-    now: u64,
-) -> Result<bool, String> {
-    let after_ids = if after.is_empty() {
-        vec![]
-    } else {
-        check_after(tasks, Some(existing_id), place, after)?
-    };
-    let t = tasks
-        .iter_mut()
-        .find(|t| t.id == existing_id)
-        .ok_or("task lost")?;
-    let mut changed = false;
-    if t.auto && !auto {
-        t.auto = false;
-        if t.accept.is_empty() {
-            t.accept = accept;
-        }
-        t.updated = now;
-        changed = true;
-    }
-    if !after_ids.is_empty() && t.after != after_ids {
-        t.after = after_ids;
-        t.ordered = Some(Ordered {
-            by: orderer.into(),
-            at: now,
-        });
-        t.updated = now;
-        changed = true;
-    }
-    Ok(changed)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -79,7 +79,8 @@ pub fn open_work(task: &Task, facts: &Facts) -> Vec<OpenWork> {
     for worker in &facts.workers {
         if worker.state.is_live() {
             out.push(OpenWork::Worker {
-                root: worker.root.clone(),
+                // Keep the wire field name, but identify the seat the user can stop.
+                root: worker.current.clone(),
                 state: worker.state,
             });
         }
@@ -186,6 +187,10 @@ pub(crate) fn prepare_owner_board_close(
         });
     }
     Ok(BoardProbeScope(BOARD_PROBES.replace(probes)))
+}
+
+pub(crate) fn mergeable(task: &Task) -> bool {
+    task.closed.is_none() || pending_done(task)
 }
 
 pub(super) fn pending_done(task: &Task) -> bool {

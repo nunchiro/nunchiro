@@ -613,6 +613,7 @@ fn start_follows(
         None,
         p.kind,
         lead.as_deref(),
+        None,
     )?;
     let crate::api::Reply::Staff {
         folder,

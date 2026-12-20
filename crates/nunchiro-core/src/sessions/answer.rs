@@ -148,6 +148,26 @@ impl Sessions {
         }
         Ok(Some(Reply::Ack))
     }
+    fn merge_recipient(
+        &self,
+        current: Option<&crate::ledger::Task>,
+        place: &Path,
+        task: &str,
+        yes: bool,
+    ) -> Result<Option<String>, String> {
+        let recipient = current.and_then(|t| t.lead.clone()).or_else(|| {
+            crate::ledger::Ledger::open(&self.home)
+                .coordinator(place)
+                .filter(|id| self.seat_now(id).live)
+        });
+        if yes && recipient.is_none() {
+            return Err(format!(
+                "No lead or live coordinator can merge task {task}. Choose Lead from this session in the project, then approve again."
+            ));
+        }
+        Ok(recipient)
+    }
+
     pub(super) fn answer_inner(
         &mut self,
         id: &str,
@@ -199,16 +219,14 @@ impl Sessions {
                     _ => return Err("a merge card takes allow_once or deny".into()),
                 };
                 let ledger = crate::ledger::Ledger::open(&self.home);
-                // The task closed while its card was open (its worktree was removed): the card goes, nothing is merged.
-                if ledger
-                    .list()?
-                    .iter()
-                    .any(|t| t.id == *task && t.closed.is_some())
-                {
+                let tasks = ledger.list()?;
+                let current = tasks.iter().find(|t| t.id == *task);
+                if current.is_some_and(|t| !crate::ledger::close::mergeable(t)) {
                     self.queue.answer_owner(|i| i.id == id)?;
                     crate::events::tasks(place);
                     return Err(format!("task {task} is closed; there is nothing to merge"));
                 }
+                let recipient = self.merge_recipient(current, place, task, yes)?;
                 // Q9 tt-J4-1: the yes is recorded before the card goes, so a failed write leaves Yes to press again.
                 // Codex round 2: a no clears a yes an earlier failed attempt left, so a resumed lead never hears it.
                 let recorded = if yes {
@@ -248,7 +266,7 @@ impl Sessions {
                         format!("The user said not yet to merging task {task} ({title}): \"{why}\"")
                     }
                 };
-                if let Some(lead) = current.and_then(|t| t.lead.as_deref()) {
+                if let Some(lead) = recipient.as_deref() {
                     self.team_note(
                         place,
                         lead,
@@ -698,7 +716,7 @@ impl Sessions {
                 // The card goes only once the goal is in the room: a refusal here (another lead, a full room, a write
                 // that failed) leaves it waiting, so the user can try again or say Not now (security look 11-17).
                 // The lead it was asked for, still the place's lead: a lead changed meanwhile gets no goal unasked.
-                if team.lead_of(Some(place)).is_none_or(|l| l.id != *lead) {
+                if crate::ledger::live_project_leader(self, &team, place).as_ref() != Some(lead) {
                     return Err(format!(
                         "{name} has another leader or none now: the goal was not sent"
                     ));

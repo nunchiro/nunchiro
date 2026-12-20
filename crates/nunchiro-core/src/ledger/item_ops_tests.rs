@@ -1094,6 +1094,45 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
         "hand --to new must queue wake to the started seat with item links"
     );
 
+    let hand_again = || {
+        dispatch(
+            &reg,
+            None,
+            task_req(
+                "hand",
+                Some(&tid),
+                "",
+                &proj,
+                Some(ItemParams {
+                    to: Some("new".into()),
+                    ..Default::default()
+                }),
+            ),
+        )
+    };
+    let old = &new_seat.session;
+    reg.lock().unwrap().queue.acp_turn(old, true).unwrap();
+    assert!(hand_again().unwrap_err().contains("working"));
+    assert!(reg.lock().unwrap().seat_now(old).live);
+    reg.lock().unwrap().queue.acp_turn(old, false).unwrap();
+    let replaced = first_view(hand_again());
+    let current = replaced.task.seats.last().unwrap();
+    assert_eq!(current.follows.as_ref(), Some(old));
+    assert!(!reg.lock().unwrap().seat_now(old).live);
+    assert!(reg.lock().unwrap().seat_now(&current.session).live);
+    let facts = CloseFacts {
+        workers: links::workers(&replaced.task, |id| {
+            item_ops::worker_state(Some(&reg.lock().unwrap().seat_now(id)))
+        }),
+        ..Default::default()
+    };
+    let worker = &open_work(&replaced.task, &facts)[0];
+    assert!(blocker_summary(worker).contains(&current.session));
+    assert_eq!(
+        next_command(&tid, worker),
+        format!("nunchiro agent stop {}", current.session)
+    );
+
     let _ = std::fs::write(home.join("stop"), "");
     let _ = reg.lock().unwrap().handle(Request::Stop);
     let _ = std::fs::remove_dir_all(&home);
@@ -1146,4 +1185,254 @@ fn policy_sf9_a_review_starts_as_its_callers_own_start() {
     let _ = core.handle(Request::Stop);
     drop(core);
     let _ = std::fs::remove_dir_all(home);
+}
+
+fn answer_card(
+    reg: &Mutex<Sessions>,
+    item: &str,
+    answer: crate::queue::Answer,
+) -> crate::api::Response {
+    reg.lock().unwrap().handle(
+        crate::api::ApprovalReq::Answer {
+            item: item.into(),
+            answer,
+            confirmed: true,
+        }
+        .into(),
+    )
+}
+
+#[test]
+fn pending_done_keeps_merge_card_and_can_request_again() {
+    review::policy_worktree("manual", |home, ledger, task| {
+        let reg = Mutex::new(Sessions::open(home).unwrap());
+        let run = |op| {
+            dispatch(
+                &reg,
+                None,
+                task_req(op, Some(&task.id), "", &task.place, None),
+            )
+        };
+        let card = || {
+            reg.lock().unwrap().queue.owner_items().into_iter()
+            .find(|c| matches!(&c.owner, Some(crate::queue::OwnerAsk::Merge {task: id,..}) if id == &task.id))
+            .unwrap().id
+        };
+        run("merge").unwrap();
+        let first = card();
+        let closed = first_view(run("done"));
+        assert!(close::pending_done(&closed.task));
+        assert_eq!(card(), first);
+        answer_card(&reg, &first, crate::queue::Answer::Deny).unwrap();
+        run("merge").unwrap();
+        answer_card(&reg, &card(), crate::queue::Answer::AllowOnce).unwrap();
+        let current = ledger.list().unwrap().remove(0);
+        assert!(close::pending_done(&current));
+        assert_eq!(current.merge.unwrap().revision, revision_of(task).unwrap());
+    });
+}
+
+#[test]
+fn merge_approval_needs_a_recipient_and_retries_with_live_coordinator() {
+    let home = scratch("merge-coordinator");
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger.make(&home, None, "land", &[], false, 1).unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+    let card = sessions.ask_merge("owner", &task, "abc123", None).unwrap();
+    let reg = Mutex::new(sessions);
+    let approve = || answer_card(&reg, &card, crate::queue::Answer::AllowOnce);
+    assert!(approve().unwrap_err().contains("coordinator"));
+    assert!(ledger.list().unwrap()[0].merge.is_none());
+    assert!(reg.lock().unwrap().queue.owner_decision(&card).is_some());
+    let id = start_shell(&mut reg.lock().unwrap(), &home, &home, "coordinator");
+    ledger
+        .set_rule(&home, |p| {
+            p.coordinator = Some(id.clone());
+            Ok(())
+        })
+        .unwrap();
+    approve().unwrap();
+    let messages = crate::room::Log::open(&home, &home).read().unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.to == id && m.body.contains("abc123"))
+    );
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn live_coordinator_leads_the_digest_and_receives_the_home_goal() {
+    let home = scratch("goal-coordinator");
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+    let id = start_shell(&mut sessions, &home, &project, "coordinator");
+    let team = crate::team::Team::open(&home);
+    let lead = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "Home lead".into(),
+                job: "Lead".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: None,
+                lead: true,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap()[0]
+        .id
+        .clone();
+    Ledger::open(&home)
+        .set_rule(&project, |p| {
+            p.coordinator = Some(id.clone());
+            Ok(())
+        })
+        .unwrap();
+    let reg = Mutex::new(sessions);
+    let Reply::Digest { projects, .. } =
+        dispatch(&reg, None, task_req("digest", None, "", &project, None)).unwrap()
+    else {
+        panic!()
+    };
+    assert!(
+        projects
+            .iter()
+            .any(|p| p.project == project && p.lead.as_ref() == Some(&id))
+    );
+    let who = Who {
+        place: Some(team.home()),
+        lead: Some(lead),
+        decides: true,
+        session: Some("home-seat".into()),
+        name: "Home lead".into(),
+    };
+    serve(
+        &reg,
+        By::Policy(Box::new(who)),
+        TaskAsk {
+            operation: "goal".into(),
+            id: None,
+            text: "Finish the guide".into(),
+            project: Some(project.clone()),
+            accept: vec![],
+            path: None,
+            session: None,
+            cites: None,
+            all: false,
+            level: None,
+            who: None,
+            due: None,
+            effort: None,
+            package: None,
+            why: None,
+            account: None,
+            after: vec![],
+            item: None,
+        },
+    )
+    .unwrap();
+    let card = reg
+        .lock()
+        .unwrap()
+        .queue
+        .owner_items()
+        .into_iter()
+        .find(|c| {
+            matches!(&c.owner,
+        Some(crate::queue::OwnerAsk::Goal {lead,..}) if lead == &id)
+        })
+        .unwrap();
+    answer_card(&reg, &card.id, crate::queue::Answer::AllowOnce).unwrap();
+    assert!(
+        reg.lock()
+            .unwrap()
+            .goal_wakes
+            .iter()
+            .any(|(to, text)| to == &id && text.contains("Finish the guide"))
+    );
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn merged_worktree_releases_the_waiter_only_after_the_writer_ends() {
+    let home = scratch("worktree-release");
+    let ledger = Ledger::open(&home);
+    let mut sessions = Sessions::open(&home).unwrap();
+    let lead = start_shell(&mut sessions, &home, &home, "lead");
+    let writer = start_shell(&mut sessions, &home, &home, "writer");
+    let reg = Mutex::new(sessions);
+    for (index, seat, removed, blocked) in [
+        (1, "ended", vec!["ended".into()], false),
+        (2, writer.as_str(), vec![], true),
+        (3, "unknown", vec![], true),
+    ] {
+        let path = home.join(format!("work-{index}"));
+        let first = ledger
+            .worktree_made(&home, &lead, &path, &format!("first-{index}"), 1)
+            .unwrap();
+        ledger.seat(&path, seat, "Builder", 2, &|_| false).unwrap();
+        let (next, _) = ledger
+            .make(&home, Some(&lead), &format!("next-{index}"), &[], false, 3)
+            .unwrap();
+        ledger
+            .set_after(&next.id, std::slice::from_ref(&first.id), &lead, 4)
+            .unwrap();
+        ledger
+            .change_task_with_wakes(&first.id, |t, _| {
+                t.closed = Some(Closed {
+                    how: "done".into(),
+                    at: 5,
+                    open_work: true,
+                });
+                Ok(true)
+            })
+            .unwrap();
+        let before = ledger.list().unwrap();
+        let waiter = before.iter().find(|t| t.id == next.id).unwrap();
+        assert_eq!(blockers(waiter, &before).len(), 1);
+        worktree_removed(&reg, &home, &path, Some(true), &removed, 6).unwrap();
+        let all = ledger.list().unwrap();
+        let waiter = all.iter().find(|t| t.id == next.id).unwrap();
+        assert_eq!(!blockers(waiter, &all).is_empty(), blocked);
+        assert_eq!(waiter.released.contains(&first.id), !blocked);
+    }
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn unkeyed_creation_only_reuses_matching_conditions_and_prerequisites() {
+    let home = scratch("unkeyed-retry");
+    let ledger = Ledger::open(&home);
+    for title in ["first", "second"] {
+        ledger.make(&home, None, title, &[], false, 1).unwrap();
+    }
+    let reg = Mutex::new(Sessions::open(&home).unwrap());
+    let create = |condition: &str, prerequisite: &str| {
+        let mut req = task_req("new", None, "gate", &home, None);
+        if let Request::Task { accept, after, .. } = &mut req {
+            accept.push(condition.into());
+            after.push(prerequisite.into());
+        }
+        first_view(dispatch(&reg, None, req)).task
+    };
+    let a = create("checked", "t1");
+    assert_eq!(a, create("checked", "t1"));
+    assert_ne!(a.id, create("checked", "t2").id);
+    assert_ne!(a.id, create("tested", "t1").id);
+    ledger.close("t2", "done", 3).unwrap();
+    let all = ledger.list().unwrap();
+    let original = all.iter().find(|t| t.id == a.id).unwrap();
+    assert_eq!(blockers(original, &all)[0].id, "t1");
+    std::fs::remove_dir_all(home).unwrap();
 }

@@ -193,6 +193,8 @@ pub struct PlaceFacts {
 /// What this one start asks for, beside the role.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asked {
+    /// Only for a failover whose target the owner explicitly named.
+    pub owner_move: bool,
     pub level: Option<Level>,
     pub effort: Option<String>,
     pub pin: Pin,

@@ -119,3 +119,62 @@ fn owner_move_retries_a_dead_replacement_without_auto_or_cooldown() {
     let saved = ledger.of_seat(&session.id).unwrap();
     assert!(!saved.staffing.iter().any(|r| r.receipt == old));
 }
+
+fn move_to_paid_account(standalone: bool) {
+    use crate::accounts::{Agent, SignedIn, billing};
+    let (core, ledger, id) = if standalone {
+        super::super::tests::fake_agents();
+        let (home, ledger, task) = fixture("standalone");
+        verified(&home, &task.place, Agent::Codex);
+        let mut s = Sessions::open(&home).unwrap();
+        let id = super::super::tests::cat_as(&mut s, &task.place, AgentKind::Codex);
+        s.entries.get_mut(&id).unwrap().args = Some(vec![]);
+        (Mutex::new(s), ledger, id)
+    } else {
+        running("paid")
+    };
+    {
+        let mut s = core.lock().unwrap();
+        let account = s.settings.features["accounts.default.codex"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if standalone {
+            billing::clear(Agent::Codex, &account);
+        } else {
+            billing::record(
+                Agent::Codex,
+                account,
+                SignedIn::Yes,
+                billing::SignIn::ApiKey,
+            );
+        }
+        s.settings
+            .features
+            .insert(billing::AUTO_KEY.into(), serde_json::json!([]));
+        ledger
+            .set_rule(&s.entries[&id].meta.project, |p| {
+                p.failover = vec!["plan".into()];
+                Ok(())
+            })
+            .unwrap();
+    }
+    let automatic = serve(&core, None, &id, None, None);
+    let moved = serve(&core, None, &id, Some("plan".into()), None);
+    let _ = core.lock().unwrap().handle(Request::Stop);
+    assert!(automatic.is_err(), "{automatic:?}");
+    let Reply::Started { session, .. } = moved.unwrap() else {
+        panic!()
+    };
+    assert_eq!(session.account.as_deref(), Some("plan"));
+}
+
+#[test]
+fn explicit_owner_move_accepts_metered_task_account() {
+    move_to_paid_account(false);
+}
+
+#[test]
+fn explicit_owner_move_accepts_unprobed_standalone_account() {
+    move_to_paid_account(true);
+}

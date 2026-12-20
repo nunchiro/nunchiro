@@ -302,8 +302,8 @@ fn provider<'a>(ctx: &Ctx<'a>, row: &Row<'a>, codes: &mut Vec<String>) -> Provid
     out
 }
 
-/// A pool that is not a verified plan costs money per use. It runs only on this Mac, only as the one pool and
-/// harness the owner allowed ahead of time, and only while the day's cap has room. Unknown billing counts as paid.
+/// Unknown billing counts as paid. Paid capacity requires a local owner-directed move
+/// or the preselected local overflow account with room in its cap.
 fn money_codes(ctx: &Ctx, row: &Row, billing: Billing, codes: &mut Vec<String>) {
     // A named local adapter uses no managed account. Never infer this from Auto membership.
     let h = &row.harness.harness;
@@ -313,6 +313,13 @@ fn money_codes(ctx: &Ctx, row: &Row, billing: Billing, codes: &mut Vec<String>) 
         && row.pool.id.as_str() == h.as_str()
         && ctx.ask.asked.pin.harness.as_ref() == Some(h)
         && ctx.ask.asked.pin.pool.as_ref() == Some(&row.pool.id)
+    {
+        return;
+    }
+    if ctx.ask.asked.owner_move
+        && row.local()
+        && ctx.ask.asked.pin.pool.as_ref() == Some(&row.pool.id)
+        && ctx.ask.asked.pin.harness.as_ref() == Some(h)
     {
         return;
     }
@@ -591,7 +598,9 @@ fn why(ctx: &Ctx, row: &Row, room: &Room, cand: &Cand) -> String {
         }
         None => parts.push("quota not seen yet".into()),
     }
-    if cand.billing != Billing::Plan {
+    if ctx.ask.asked.owner_move {
+        parts.push("owner-selected account".into());
+    } else if cand.billing != Billing::Plan {
         parts.push("paid capacity within your cap".into());
     }
     parts.push(if row.local() {

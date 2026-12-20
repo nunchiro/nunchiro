@@ -206,11 +206,9 @@ fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> 
                 (Some(dir), Some(label))
             };
             let bill = billing::of(features, agent, &row.id, config.as_deref(), Some(folder));
-            let signed_in = if billing::sign_in_of(agent, &row.id) == billing::SignIn::Subscription
-            {
-                SignedIn::Yes
-            } else {
-                SignedIn::No
+            let signed_in = match billing::sign_in_of(agent, &row.id) {
+                billing::SignIn::Subscription | billing::SignIn::ApiKey => SignedIn::Yes,
+                billing::SignIn::Unknown => SignedIn::Unknown,
             };
             let auto = billing::auto_pools(features, &|_| {
                 bill == Billing::Plan && signed_in == SignedIn::Yes
@@ -358,6 +356,7 @@ fn decide(
     place: &Place,
     world: &Supply,
     now: u64,
+    owner_move: bool,
 ) -> Result<RouteDecision, RouteRefusal> {
     let role = RoleFacts::of(req.role);
     let workers = s
@@ -369,7 +368,10 @@ fn decide(
         workers.level_max,
         req.level.or(role.level),
     );
+    let task = task_facts(s, req.task);
+    let cross = role.verdict && place.reviewer_family;
     let mut asked = Asked {
+        owner_move,
         level: Some(level),
         effort: req.effort.clone(),
         ..Default::default()
@@ -387,12 +389,18 @@ fn decide(
             .find(|(p, l)| {
                 p.as_str().starts_with(&prefix) && l.as_deref().unwrap_or_default() == label
             })
+            .filter(|(pool, _)| {
+                if req.account.is_some() {
+                    return true;
+                }
+                let maker = maker_of(&role.harness, role.model.as_deref(), pool, None);
+                asked.pin.harness.is_some()
+                    && (!cross || task.writers.iter().all(|w| maker.differs_from(&w.maker)))
+            })
             .map(|(p, _)| p.clone())
             .or_else(|| req.account.as_ref().map(|_| PoolId(String::new())));
     }
     asked.follows.extend(req.prior.map(String::from));
-    let task = task_facts(s, req.task);
-    let cross = role.verdict && place.reviewer_family;
     let place_facts = PlaceFacts {
         cross_maker: cross,
         different_maker: cross,
@@ -486,7 +494,7 @@ pub(crate) fn explain(
     let now = crate::queue::now_ms();
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
-    Ok(match decide(&s, &req, &place, &world, now) {
+    Ok(match decide(&s, &req, &place, &world, now, false) {
         Ok(d) => {
             let ranked = d
                 .ranked
@@ -593,7 +601,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     }
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
-    let d = match decide(&s, &req, &place, &world, now) {
+    let d = match decide(&s, &req, &place, &world, now, false) {
         Ok(d) => d,
         Err(e) => {
             if let Some(retry) = e.retry_at_ms {
@@ -775,8 +783,8 @@ pub(crate) fn attach(
     }
     Ok(launch)
 }
-/// A standalone account switch carries no task permit. Still require a verified plan
-/// before stopping the existing process.
+/// Recheck automatic eligibility before stopping the old process. An explicit owner
+/// move can use paid capacity but still respects cooldowns.
 pub(super) fn standalone_plan(
     s: &Sessions,
     launch: &Launch,
@@ -790,14 +798,15 @@ pub(super) fn standalone_plan(
         .split_once(':')
         .ok_or("operation not granted")?;
     let folder = accounts::config_home(launch.start.kind, config);
-    if !owner_move && !billing::auto_pools(&s.settings.features, &|_| true).contains(&pool)
-        || billing::of(
-            &s.settings.features,
-            agent,
-            id,
-            folder.as_deref(),
-            Some(&launch.cwd),
-        ) != Billing::Plan
+    if !owner_move
+        && (!billing::auto_pools(&s.settings.features, &|_| true).contains(&pool)
+            || billing::of(
+                &s.settings.features,
+                agent,
+                id,
+                folder.as_deref(),
+                Some(&launch.cwd),
+            ) != Billing::Plan)
         || s.worker_slots
             .cooldowns
             .active(crate::queue::now_ms())
@@ -984,7 +993,7 @@ pub(super) fn replacement(
     }
     let mut limits = place.clone();
     limits.account = None;
-    let d = decide(s, &req, &limits, &world, now).map_err(|e| {
+    let d = decide(s, &req, &limits, &world, now, owner_move).map_err(|e| {
         if let Some(at) = e.retry_at_ms {
             let to = caller
                 .or(meta.parent.as_deref())

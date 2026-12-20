@@ -47,6 +47,12 @@ fn one_use_account_permit_allows_core_staffed_plan_seat_once_and_refuses_replay_
     assert!(!permit.consume("task", "seat", &PoolId("claude:own".into())));
     assert!(permit.consume("task", "seat", &pool.id));
     assert!(!permit.consume("task", "seat", &pool.id));
+    pool.auto = false;
+    assert!(AccountPermit::mint("task", "seat", &pool, false).is_none());
+    pool.auto = true;
+    pool.signed_in = SignedIn::Unknown;
+    assert!(AccountPermit::mint("task", "seat", &pool, false).is_none());
+    pool.signed_in = SignedIn::Yes;
     for billing in [Billing::Unknown, Billing::Metered] {
         pool.billing = billing;
         assert!(AccountPermit::mint("task", "seat", &pool, false).is_none());
@@ -512,4 +518,64 @@ pub(crate) fn wait_for_acp_model(s: &mut Sessions, id: &str, expected: &str) {
         s.refresh().unwrap();
         s.entries[id].meta.model.as_deref() == Some(expected)
     });
+}
+
+#[test]
+fn default_reviewer_can_leave_the_place_account_for_cross_maker_review() {
+    use std::io::Write;
+    let (home, ledger, task) = fixture("default-review");
+    verified(&home, &task.place, Agent::Codex);
+    let id = crate::store::new_id().unwrap();
+    accounts::real_folder(&home, Agent::Claude, &id, true).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(home.join("accounts.toml"))
+        .unwrap();
+    writeln!(
+        file,
+        r#"[[accounts]]
+agent = "claude"
+id = "{id}"
+label = "claude-only""#
+    )
+    .unwrap();
+    billing::record(
+        Agent::Claude,
+        id,
+        SignedIn::Yes,
+        billing::SignIn::Subscription,
+    );
+    ledger
+        .seat_as(
+            &task.id,
+            "writer",
+            "Builder · Implement",
+            None,
+            2,
+            &|_| false,
+            false,
+            None,
+        )
+        .unwrap();
+    ledger.seat_kind("writer", AgentKind::Claude).unwrap();
+    ledger
+        .set_rule(&task.place, |p| {
+            p.account = Some("claude-only".into());
+            p.reviewer_family = true;
+            Ok(())
+        })
+        .unwrap();
+    let task = ledger.of_seat("writer").unwrap();
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let role = crate::roles::Roles::open(&home)
+        .preview("Reviewer")
+        .unwrap();
+    assert_eq!(role.kind, AgentKind::Claude);
+    let explanation = explain(&core, &home, &task, "Reviewer", None).unwrap();
+    assert_eq!(explanation["winner"]["harness"], "codex", "{explanation}");
+    let mut explicit = request(&task, &role, "");
+    explicit.account = Some("claude-only".into());
+    assert!(plan(&core, &home, explicit).is_err());
+    let launch = planned(&core, &home, request(&task, &role, ""));
+    assert_eq!(launch.start.kind, AgentKind::Codex);
 }

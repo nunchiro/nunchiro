@@ -227,9 +227,10 @@ impl AccountPermit {
         pool: &crate::staffing::PoolFacts,
         owner_move: bool,
     ) -> Option<Self> {
-        ((pool.auto || owner_move)
-            && pool.billing == nunchiro_vocab::Billing::Plan
-            && pool.signed_in == crate::accounts::SignedIn::Yes
+        ((owner_move
+            || (pool.auto
+                && pool.billing == nunchiro_vocab::Billing::Plan
+                && pool.signed_in == crate::accounts::SignedIn::Yes))
             && !task.is_empty()
             && !receipt.is_empty())
         .then(|| Self {

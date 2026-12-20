@@ -15,6 +15,7 @@ pub mod flat;
 pub mod hands;
 pub mod page;
 pub mod permission;
+pub mod providers;
 pub mod refusal;
 pub mod schedule;
 pub mod session;
@@ -50,6 +51,10 @@ pub use nunchiro_vocab::{
 };
 pub use page::{PAGE_ALL_OPS, PageChanges, PageData, PageItem, PageMeta, PageReq, PageTemplate};
 pub use permission::{PERMISSION_ALL_OPS, PermissionReq};
+pub use providers::{
+    OpenrouterAuthPhase, OpenrouterHarness, OpenrouterOverflowCap, OpenrouterStatus,
+    PROVIDER_ALL_OPS, ProviderReply, ProviderReq,
+};
 pub use refusal::{
     CoreRefusalCode, RefusalCode, WireRefusalCode, WsRefusal, is_unknown_variant_error,
     is_unknown_variant_of, is_unsupported_version_error, ws_refusal_frame, ws_reply_frame,

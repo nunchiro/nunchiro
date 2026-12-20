@@ -1,0 +1,1 @@
+- Add native OpenRouter support with one-click OAuth PKCE sign-in, Keychain key storage, live credits and key-limit checks, isolated Claude Code, Codex, and Hermes harnesses, and pre-authorized overflow spend caps.

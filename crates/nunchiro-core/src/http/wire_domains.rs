@@ -5,7 +5,8 @@ use crate::api::{Reply, Response};
 use nunchiro_safety::authorize::{CallerClass, authorize};
 use nunchiro_wire::{
     BOT_SKILL_ALL_OPS, BROWSER_ALL_OPS, BotSkillReq, BrowserReq, HANDS_ALL_OPS, HandsReply,
-    HandsReq, PAGE_ALL_OPS, PageReq, STEP_ALL_OPS, StepReq, WireResponse,
+    HandsReq, PAGE_ALL_OPS, PROVIDER_ALL_OPS, PageReq, ProviderReply, ProviderReq, STEP_ALL_OPS,
+    StepReq, WireResponse,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -27,6 +28,7 @@ enum Domain {
     Page,
     Hands,
     BotSkills,
+    Providers,
 }
 
 fn peek_frame_domain(text: &str) -> Option<Domain> {
@@ -49,6 +51,8 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
         Some(Domain::Hands)
     } else if BOT_SKILL_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::BotSkills)
+    } else if PROVIDER_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::Providers)
     } else {
         None
     }
@@ -61,6 +65,8 @@ enum WindowFrame {
     AsyncHands { id: u64, req: HandsReq },
     /// Owner-window local bot-skills I/O frame that runs off-loop via `jobs.spawn_result`.
     AsyncBotSkills { id: u64, req: BotSkillReq },
+    /// Owner-window native provider frame (OpenRouter PKCE, Keychain, credits) that runs off-loop via `jobs.spawn_result`.
+    AsyncProviders { id: u64, req: ProviderReq },
 }
 
 fn run_owner_window_hands(
@@ -184,6 +190,13 @@ fn try_route_window_frame(
                 req: frame.request,
             })
         }
+        Domain::Providers => {
+            let frame = serde_json::from_str::<WindowWireFrame<ProviderReq>>(text).ok()?;
+            Some(WindowFrame::AsyncProviders {
+                id: frame.id,
+                req: frame.request,
+            })
+        }
     }
 }
 
@@ -195,11 +208,16 @@ fn run_owner_window_bot_skills(
     crate::team::bot_skills::handle_owner_request(home, authed.into_request())
 }
 
+fn run_owner_window_providers(home: &Path, req: ProviderReq) -> WireResponse<ProviderReply> {
+    let authed = authorize(req, CallerClass::OwnerWindow).map_err(|e| e.to_string())?;
+    crate::providers::openrouter::handle_request(home, authed.into_request())
+}
+
 /// Dispatches an owner-window WebSocket frame (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`,
-/// `HandsReq`, `BotSkillReq`). A Hands or bot-skills request runs off-loop via `jobs.spawn_result`
-/// so `hands_kill_switch` and session output never stall behind disk or helper I/O. Returns `None`
-/// when `text` belongs to legacy `Frame`, `Some(None)` when spawned off-loop, or `Some(Some(out))`
-/// for an immediate reply.
+/// `HandsReq`, `BotSkillReq`, `ProviderReq`). A Hands, bot-skills, or provider request runs
+/// off-loop via `jobs.spawn_result` so `hands_kill_switch` and session output never stall behind
+/// disk or helper I/O. Returns `None` when `text` belongs to legacy `Frame`, `Some(None)` when
+/// spawned off-loop, or `Some(Some(out))` for an immediate reply.
 pub(super) fn try_dispatch(
     text: &str,
     registry: &Registry,
@@ -220,6 +238,10 @@ pub(super) fn try_dispatch(
             let home = home.to_path_buf();
             Some(jobs.spawn_result(id, move || run_owner_window_bot_skills(&home, req)))
         }
+        WindowFrame::AsyncProviders { id, req } => {
+            let home = home.to_path_buf();
+            Some(jobs.spawn_result(id, move || run_owner_window_providers(&home, req)))
+        }
     }
 }
 
@@ -239,6 +261,10 @@ pub(crate) fn try_handle_window_frame(
         }
         WindowFrame::AsyncBotSkills { id, req } => {
             let response = run_owner_window_bot_skills(home, req);
+            Some(super::refusal::reply_frame(id, &response))
+        }
+        WindowFrame::AsyncProviders { id, req } => {
+            let response = run_owner_window_providers(home, req);
             Some(super::refusal::reply_frame(id, &response))
         }
     }

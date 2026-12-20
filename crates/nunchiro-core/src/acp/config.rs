@@ -123,8 +123,8 @@ fn display_taken(entries: &[Entry], e: &Entry) -> bool {
         .any(|n| same(display, n))
         || super::known()
             .iter()
-            .filter(|k| k.name != e.name)
-            .any(|k| same(display, &k.name) || same(display, &k.label))
+            .filter(|k| k.name() != e.name)
+            .any(|k| same(display, k.name()) || same(display, k.label()))
         || entries.iter().filter(|o| o.name != e.name).any(|o| {
             same(display, &o.name) || o.display.as_deref().is_some_and(|d| same(display, d))
         })
@@ -172,12 +172,12 @@ pub fn find(home: &Path, name: &str) -> Result<Entry, String> {
         .ok_or_else(|| format!("no agent {name:?} in agents.toml"))
 }
 
-/// Bundled default command name for a known agent (from `known.toml`), e.g. `"opencode"` for `"openrouter"`.
+/// Bundled default command name for a known executable agent (from `known.toml`); `None` for service entries.
 pub(crate) fn known_command(name: &str) -> Option<&'static str> {
     super::known()
         .iter()
-        .find(|k| k.name == name)
-        .map(|k| k.command.as_str())
+        .find(|k| k.name() == name)
+        .and_then(|k| k.command())
 }
 
 /// Whether `s` names Claude: for each whitespace token (a shell string holds several) and the value after its first

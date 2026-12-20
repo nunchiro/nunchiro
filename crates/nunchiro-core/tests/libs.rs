@@ -1344,6 +1344,23 @@ fn core_makes_no_other_network_call() {
         "acp/antigravity_runtime.rs names another URL"
     );
     assert!(agy.contains("\"https://storage.googleapis.com/antigravity-public/antigravity-cli/\""));
+    // OpenRouter native provider builds one production `Client` (plus a `#[cfg(test)]` override),
+    // and `openrouter.ai` is the only origin in the file (PRIVACY.md).
+    let openrouter = fs::read_to_string(root.join("providers/openrouter.rs")).unwrap();
+    assert_eq!(openrouter.matches("Client::new(").count(), 2);
+    assert_eq!(
+        openrouter.matches("://").count(),
+        2,
+        "providers/openrouter.rs names another URL"
+    );
+    assert!(
+        openrouter.contains("const OPENROUTER_API_ORIGIN: &str = \"https://openrouter.ai/\";")
+            && openrouter
+                .contains("const OPENROUTER_AUTH_URL: &str = \"https://openrouter.ai/auth\";")
+            && openrouter.contains("const KEY_PATH: &str = \"api/v1/key\";")
+            && openrouter.contains("const CREDITS_PATH: &str = \"api/v1/credits\";")
+            && openrouter.contains("const EXCHANGE_PATH: &str = \"api/v1/auth/keys\";")
+    );
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
         for e in fs::read_dir(dir).unwrap() {
@@ -1369,6 +1386,7 @@ fn core_makes_no_other_network_call() {
                     | "plugins_online.rs"
                     | "acp/antigravity_runtime.rs"
                     | "claude_quota.rs"
+                    | "providers/openrouter.rs"
             ) {
                 assert!(
                     !text.contains("Client::new("),

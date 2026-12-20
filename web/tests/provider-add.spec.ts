@@ -43,17 +43,20 @@ function sent(app: Page) {
   return frames;
 }
 
-test('check_before_approve: an API key tile fills the form, approve appears only after the check, a missing key is reported', async ({ app, core }) => {
+test('check_before_approve: a custom ACP entry with an API key var waits for Check before Approve and reports a missing key', async ({ app, core }) => {
   const cmd = fakeAcp(core, 'opencode', 'opencode 1.2.4', [], 1.5);
   const frames = sent(app);
   await accounts(app);
   await openCatalogue(app);
-  await tile(app, 'openrouter').getByRole('button').click();
-  const f = form(app, 'OpenRouter');
-  await expect(f.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('openrouter');
-  await expect(f.getByRole('textbox', { name: 'Command' })).toHaveValue(`${cmd} acp`);
-  await expect(f.locator('.prv-tag')).toHaveText(['OPENROUTER_API_KEY×']);
-  // Opening a tile runs nothing: the check waits for the owner's click, and until it finished there is no approval to give.
+  await app.getByRole('button', { name: 'Custom command…' }).click();
+  const f = form(app, 'Enter manually');
+  await f.getByRole('textbox', { name: 'Name', exact: true }).fill('opencode');
+  await f.getByRole('textbox', { name: 'Command' }).fill(`${cmd} acp`);
+  const envField = f.getByRole('textbox', { name: 'Variable names' });
+  await envField.fill('MY_API_KEY');
+  await envField.press('Enter');
+  await expect(f.locator('.prv-tag')).toHaveText(['MY_API_KEY×']);
+  // Filling the form runs nothing: the check waits for the owner's click, and until it finished there is no approval to give.
   await app.waitForTimeout(800);
   expect(frames.filter((x) => x.op === 'acp_agent_check')).toHaveLength(0);
   await expect(f.locator('[data-field="check-result"]')).toHaveText('Not checked');
@@ -63,21 +66,19 @@ test('check_before_approve: an API key tile fills the form, approve appears only
   await expect(approveOf(f)).toBeVisible({ timeout: 20_000 });
   await expect(f.locator('[data-field="check-result"]')).toHaveText('Variable missing');
   await expect(f).toContainText('opencode 1.2.4 · ACP v1');
-  await expect(f.locator('[data-field="env-missing"]')).toContainText('OPENROUTER_API_KEY missing');
+  await expect(f.locator('[data-field="env-missing"]')).toContainText('MY_API_KEY missing');
   await approveOf(f).click();
   // Only the name is stored, the grant is the hash of what was shown, and the row says the key is missing.
-  const shown = { name: 'openrouter', command: cmd, args: ['acp'], env: ['OPENROUTER_API_KEY'] };
+  const shown = { name: 'opencode', command: cmd, args: ['acp'], env: ['MY_API_KEY'] };
   expect(frames.find((x) => x.op === 'acp_agent_add').entry).toEqual(shown);
   await expect.poll(() => frames.find((x) => x.op === 'acp_agent_grant')?.hash).toBe(entryHash(shown));
-  const row = app.locator('#s-accounts .acct-agent[data-agent="openrouter"]');
-  await expect(row.locator('.psplit-dname')).toHaveText('OpenRouter');
-  await expect(row.locator('.psplit-dsub')).toContainText('openrouter · ACP');
+  const row = app.locator('#s-accounts .acct-agent[data-agent="opencode"]');
+  await expect(row.locator('.psplit-dname')).toHaveText('opencode');
+  await expect(row.locator('.psplit-dsub')).toContainText('opencode · ACP');
   await expect(row).toContainText('Failed');
-  await expect(row.locator('[data-field="env-missing"]')).toContainText('OPENROUTER_API_KEY missing');
+  await expect(row.locator('[data-field="env-missing"]')).toContainText('MY_API_KEY missing');
   await row.getByRole('button', { name: 'How to set it' }).click();
-  await expect(row.locator('[data-field="env-howto"]')).toContainText('launchctl setenv OPENROUTER_API_KEY');
-  await openCatalogue(app);
-  await expect(tile(app, 'openrouter').locator('.tl-check')).toBeVisible();
+  await expect(row.locator('[data-field="env-howto"]')).toContainText('launchctl setenv MY_API_KEY');
 });
 
 test('variable_field_refuses_a_value: a pasted key is cleared, never shown again and never stored', async ({ app, core }) => {
@@ -205,10 +206,12 @@ test('tiles_route_by_what_each_tool_can_do', async ({ app, core }) => {
   await openCatalogue(app);
   await tile(app, 'grok').getByRole('button', { name: 'Set up Grok' }).click();
   await expect(app.locator('[data-field="acp-steps"]')).toContainText('grok agent stdio');
-  // A key service runs through another agent: the form, filled with its command and variable.
+  // Native OpenRouter tile opens the OAuth PKCE card, not an ACP form or external page.
   await openCatalogue(app);
   await tile(app, 'openrouter').getByRole('button', { name: 'Set up OpenRouter' }).click();
-  await expect(form(app, 'OpenRouter').locator('.prv-tag')).toHaveText(['OPENROUTER_API_KEY×']);
+  const orCard = form(app, 'OpenRouter');
+  await expect(orCard).toHaveAttribute('data-openrouter-card', '');
+  await expect(orCard.getByRole('button', { name: 'Sign in with OpenRouter' })).toBeVisible();
   expect(await app.evaluate(() => (window as any).__opened)).toBeUndefined();
 });
 
@@ -236,19 +239,19 @@ test('installed grok shows Set up instead of Install', async ({ app, core }) => 
   await expect(tile(app, 'cursor').getByRole('button', { name: 'Install Cursor' })).toHaveText('Install');
 });
 
-test('OpenRouter form shows OpenCode ACP helper note', async ({ app }) => {
+test('OpenRouter tile opens native PKCE card with harness and cap controls', async ({ app }) => {
   await accounts(app);
   await openCatalogue(app);
   await tile(app, 'openrouter').getByRole('button').click();
-  const note = form(app, 'OpenRouter').locator('[data-field="service-note"]');
-  await expect(note).toHaveText('OpenRouter runs through OpenCode ACP here — install OpenCode and set OPENROUTER_API_KEY.');
-  // One short sentence (two lines at most in this pane), right above the Command field.
-  const box = (await note.boundingBox())!;
-  const command = (await form(app, 'OpenRouter').getByRole('textbox', { name: 'Command' }).boundingBox())!;
-  expect(box.height).toBeLessThan(40);
-  expect(box.y + box.height).toBeLessThanOrEqual(command.y);
-  expect(command.y - (box.y + box.height)).toBeLessThan(24);
-  // A custom command has no such service to explain.
+  const card = form(app, 'OpenRouter');
+  await expect(card).toHaveAttribute('data-openrouter-card', '');
+  await expect(card).toContainText('Metered model router · OAuth PKCE');
+  await expect(card.locator('[data-field="openrouter-status"]')).toHaveText('Not connected');
+  await expect(card.getByRole('button', { name: 'Sign in with OpenRouter' })).toBeVisible();
+  await expect(card.getByRole('radiogroup', { name: 'Harness' }).getByRole('radio', { name: 'Claude Code' })).toHaveAttribute('aria-checked', 'true');
+  await expect(card.getByRole('radiogroup', { name: 'Overflow cap' }).getByRole('radio', { name: 'Off' })).toHaveAttribute('aria-checked', 'true');
+  await expect(card.getByRole('textbox', { name: 'Command' })).toHaveCount(0);
+  // A custom command has no service-note helper either.
   await openCatalogue(app);
   await app.getByRole('button', { name: 'Custom command…' }).click();
   await expect(app.locator('#s-accounts [data-field="service-note"]')).toHaveCount(0);

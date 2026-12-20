@@ -1238,7 +1238,74 @@ export class CoreClient {
   layoutDone(seq: number, result: { text: string } | { error: string }) {
     return this.send({ layout_done: seq, ...result });
   }
+  /** Native OpenRouter provider management (local owner window only; never exposes the API key). */
+  private callOpenrouter<T>(op: (typeof OPENROUTER_OP)[keyof typeof OPENROUTER_OP], body: Record<string, unknown> = {}) {
+    return this.request({ op, ...body }) as Promise<T>;
+  }
+  openrouterStatus(refresh = false) {
+    return this.callOpenrouter<{ status: OpenrouterStatus }>(OPENROUTER_OP.status, refresh ? { refresh: true } : {});
+  }
+  openrouterConnect(limitMicroUsd?: number) {
+    return this.callOpenrouter<{ attempt_id: string; auth_url: string }>(
+      OPENROUTER_OP.connect,
+      limitMicroUsd && limitMicroUsd > 0 ? { limit_micro_usd: limitMicroUsd } : {},
+    );
+  }
+  openrouterConnectState(attemptId: string) {
+    return this.callOpenrouter<{ attempt_id: string; phase: OpenrouterAuthPhase; error?: string }>(
+      OPENROUTER_OP.connectState,
+      { attempt_id: attemptId },
+    );
+  }
+  openrouterConnectCancel(attemptId: string) {
+    return this.callOpenrouter<{ attempt_id: string; phase: OpenrouterAuthPhase; error?: string }>(
+      OPENROUTER_OP.connectCancel,
+      { attempt_id: attemptId },
+    );
+  }
+  openrouterDisconnect() {
+    return this.callOpenrouter<{ status: OpenrouterStatus }>(OPENROUTER_OP.disconnect);
+  }
+  openrouterConfigure(patch: { harness?: OpenrouterHarness; overflow_cap?: OpenrouterOverflowCap }) {
+    return this.callOpenrouter<{ status: OpenrouterStatus }>(OPENROUTER_OP.configure, {
+      ...(patch.harness !== undefined ? { harness: patch.harness } : {}),
+      ...(patch.overflow_cap !== undefined ? { overflow_cap: patch.overflow_cap } : {}),
+    });
+  }
 }
+
+const OPENROUTER_OP = {
+  status: 'provider_openrouter_status',
+  connect: 'provider_openrouter_connect',
+  connectState: 'provider_openrouter_connect_state',
+  connectCancel: 'provider_openrouter_connect_cancel',
+  disconnect: 'provider_openrouter_disconnect',
+  configure: 'provider_openrouter_configure',
+} as const;
+
+export type OpenrouterHarness = 'claude' | 'codex' | 'hermes';
+export type OpenrouterOverflowCap =
+  | { mode: 'off' }
+  | { mode: 'per_run'; micro_usd: number }
+  | { mode: 'per_day'; micro_usd: number };
+export type OpenrouterAuthPhase = 'waiting' | 'exchanging' | 'connected' | 'cancelled' | 'timed_out' | 'failed';
+export type OpenrouterStatus = {
+  connected: boolean;
+  key_label?: string;
+  key_limit_micro_usd?: number;
+  key_limit_remaining_micro_usd?: number;
+  key_usage_micro_usd?: number;
+  key_usage_daily_micro_usd?: number;
+  credits_total_micro_usd?: number;
+  credits_usage_micro_usd?: number;
+  credits_remaining_micro_usd?: number;
+  fresh: boolean;
+  checked_at_ms?: number;
+  credits_error?: string;
+  harness: OpenrouterHarness;
+  overflow_cap: OpenrouterOverflowCap;
+  hermes_installed: boolean;
+};
 
 /** Waits for the launch hand-off; the app shell may deliver it just after the page loads. */
 export function waitForBoot(): Promise<Boot> {

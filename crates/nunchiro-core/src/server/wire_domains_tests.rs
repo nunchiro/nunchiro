@@ -981,3 +981,70 @@ fn bot_skill_rpcs_are_strictly_owner_only_and_refuse_agents_tokens_and_browsers(
 
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn provider_openrouter_key_denies_ungranted_and_home_locked_seats() {
+    use nunchiro_wire::{ProviderReply, ProviderReq};
+
+    let home = scratch_home("provider-key-auth");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let (local_id, local_tok, home_id, home_tok) = {
+        let mut reg = sessions.lock().unwrap();
+        let (local_sess, lt) = start_live_shell(&mut reg, &home, "or-local");
+        let (home_sess, ht) = start_live_shell(&mut reg, &home, "or-home");
+        reg.set_home_lock_for_test(&home_sess.id, true);
+        (local_sess.id, lt, home_sess.id, ht)
+    };
+    let stopping = Arc::new(AtomicBool::new(false));
+    let quitting = AtomicBool::new(false);
+    let owner_token = "owner-tok";
+
+    let call = |presented: &str| -> WireResponse<ProviderReply> {
+        let mut line = serde_json::to_string(&WireEnvelope {
+            token: presented.into(),
+            request: ProviderReq::ProviderOpenrouterKey,
+        })
+        .unwrap();
+        line.push('\n');
+        let out = send_raw(
+            &home,
+            &sessions,
+            &stopping,
+            &quitting,
+            None,
+            owner_token,
+            &line,
+        );
+        serde_json::from_str(&out).unwrap()
+    };
+
+    // 1. Ungranted local seat must be refused.
+    assert_eq!(call(&local_tok).unwrap_err(), "operation not granted");
+
+    // 2. Home-locked seat must be refused even if granted key access.
+    crate::providers::openrouter::grant_seat_key_access(&home, &home_id);
+    assert_eq!(call(&home_tok).unwrap_err(), "operation not granted");
+    crate::providers::openrouter::revoke_seat_key_access(&home, &home_id);
+
+    // 3. Granted non-Home-locked local seat passes authorization (reaches Keychain lookup).
+    crate::providers::openrouter::grant_seat_key_access(&home, &local_id);
+    assert_eq!(call(&local_tok).unwrap_err(), "OpenRouter is not connected");
+    crate::providers::openrouter::revoke_seat_key_access(&home, &local_id);
+
+    // 4. Local owner socket passes authorization (reaches Keychain lookup).
+    assert_eq!(
+        call(owner_token).unwrap_err(),
+        "OpenRouter is not connected"
+    );
+
+    {
+        let mut reg = sessions.lock().unwrap();
+        let _ = reg.handle(Request::Session(crate::api::SessionReq::Close {
+            id: local_id,
+        }));
+        let _ = reg.handle(Request::Session(crate::api::SessionReq::Close {
+            id: home_id,
+        }));
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}

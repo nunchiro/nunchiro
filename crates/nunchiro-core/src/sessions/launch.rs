@@ -1804,31 +1804,82 @@ fn home_deny_servers_for_grants(home: &Path, grants: &crate::api::EffectiveGrant
 }
 
 /// True when `args` carry permission-widening flags above `Auto` (matching `machines::admission::mode_from_start`),
-/// while still permitting explicit read-only Codex `--sandbox read-only` / `-s read-only` flags.
+/// while permitting explicit Codex read-only (`--sandbox read-only` / `-s read-only`) and paired Ask
+/// (`-a on-request` with `-s workspace-write` or read-only) flags that stay at or below `Auto`.
 pub(super) fn widens_above_auto(kind: AgentKind, args: &[String]) -> bool {
     if args.is_empty() {
         return false;
     }
-    if kind == AgentKind::Codex && crate::caps::codex_sandbox_stays_read_only(args) {
-        let mut stripped = Vec::with_capacity(args.len());
-        let mut i = 0;
-        while i < args.len() {
+    if crate::caps::names_bypass(args).is_some() {
+        return true;
+    }
+    if kind == AgentKind::Codex {
+        let match_flag = |args: &[String], i: usize, long: &str, short: &str, val: &str| -> usize {
             let low = args[i].trim().to_ascii_lowercase();
-            let next_ro = args
+            let next_val = args
                 .get(i + 1)
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("read-only"));
-            if (low == "--sandbox" || low == "-s") && next_ro {
-                i += 2;
-                continue;
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case(val));
+            if (low == long || low == short) && next_val {
+                2
+            } else if low == format!("{long}={val}")
+                || low == format!("{short}={val}")
+                || low == format!("{short}{val}")
+            {
+                1
+            } else {
+                0
             }
-            if low == "--sandbox=read-only" || low == "-s=read-only" || low == "-sread-only" {
+        };
+        let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        let mut has_ro = false;
+        let mut has_ww = false;
+        let mut has_on_req = false;
+        let mut i = 0;
+        while i < end {
+            if let n @ 1.. = match_flag(args, i, "--sandbox", "-s", "read-only") {
+                has_ro = true;
+                i += n;
+            } else if let n @ 1.. = match_flag(args, i, "--sandbox", "-s", "workspace-write") {
+                has_ww = true;
+                i += n;
+            } else if let n @ 1.. = match_flag(args, i, "--ask-for-approval", "-a", "on-request") {
+                has_on_req = true;
+                i += n;
+            } else {
                 i += 1;
-                continue;
             }
-            stripped.push(args[i].clone());
-            i += 1;
         }
-        return crate::caps::names_widening(kind, PermissionChoice::Auto, &stripped).is_some();
+        let allow_ro = has_ro && crate::caps::codex_sandbox_stays_read_only(args);
+        let allow_ask = has_ww && has_on_req;
+        if allow_ro || allow_ask {
+            let mut stripped = Vec::with_capacity(args.len());
+            let mut j = 0;
+            while j < args.len() {
+                if j < end {
+                    if allow_ro && let n @ 1.. = match_flag(args, j, "--sandbox", "-s", "read-only")
+                    {
+                        j += n;
+                        continue;
+                    }
+                    if allow_ask
+                        && let n @ 1.. = match_flag(args, j, "--sandbox", "-s", "workspace-write")
+                    {
+                        j += n;
+                        continue;
+                    }
+                    if (allow_ro || allow_ask)
+                        && let n @ 1.. =
+                            match_flag(args, j, "--ask-for-approval", "-a", "on-request")
+                    {
+                        j += n;
+                        continue;
+                    }
+                }
+                stripped.push(args[j].clone());
+                j += 1;
+            }
+            return crate::caps::names_widening(kind, PermissionChoice::Auto, &stripped).is_some();
+        }
     }
     crate::caps::names_widening(kind, PermissionChoice::Auto, args).is_some()
 }

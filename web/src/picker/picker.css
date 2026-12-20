@@ -262,27 +262,28 @@
   /* B8 (ticket 991): a popover above the chip row, never a flex item that squeezes the chips */
   position: absolute;
   bottom: calc(100% + 4px);
-  left: 0;
+  right: 0;
+  left: auto;
   z-index: 5;
   padding: 2px 8px;
   border-radius: var(--r-8);
   font-size: var(--fs-11);
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 360px;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-/* A held start's line: the words shorten, Start anyway stays whole. */
+/* A held start's line: the words wrap cleanly while Start anyway stays whole. */
 .pk-msg:has(.btn) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-4);
-  max-width: 480px;
+  max-width: min(480px, calc(100vw - 32px));
 }
 .pk-msg-t {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .pk-msg .btn {
   flex: none;

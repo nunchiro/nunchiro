@@ -167,7 +167,12 @@ impl ReadPlan {
                 });
             }
         }
-        let after = if generation.is_some_and(|g| g != chat.generation()) {
+        let expected_gen = chat.query_generation(
+            self.meta.kind,
+            self.meta.agent_version.as_deref(),
+            TESTED_VERSIONS,
+        );
+        let after = if generation.is_some_and(|g| g != expected_gen) {
             None
         } else {
             self.after

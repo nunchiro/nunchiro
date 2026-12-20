@@ -12,6 +12,13 @@ export const MODE_ARGS: Record<Mode, string[]> = {
   auto: ['--permission-mode', 'auto'],
   'bypass permissions': ['--dangerously-skip-permissions'],
 };
+/** Codex's start arguments when keeping a canonical mode stricter than its stored choice (core `agent_permission::codex_args`). */
+export const CODEX_MODE_ARGS: Record<Exclude<CanonicalMode, 'full-access'>, string[]> = {
+  plan: ['--sandbox', 'read-only', '-a', 'on-request', '-c', 'approvals_reviewer=user'],
+  manual: ['-a', 'on-request', '-s', 'workspace-write', '-c', 'approvals_reviewer=user'],
+  'accept-edits': ['-a', 'on-request', '-s', 'workspace-write', '-c', 'approvals_reviewer=user'],
+  auto: ['--approve-for-me'],
+};
 const CLAUDE_MODE: Record<CanonicalMode, Mode> = { manual: 'manual', 'accept-edits': 'accept edits', plan: 'plan', auto: 'auto', 'full-access': 'bypass permissions' };
 /** Strictest first. Plan is ahead of Manual: it changes nothing at all. */
 const STRICT: CanonicalMode[] = ['plan', 'manual', 'accept-edits', 'auto', 'full-access'];
@@ -45,9 +52,13 @@ export function keepMode(s: Session, agent: string, perms: AgentPermissions | nu
   const stored = acp ? (perms.acp_agents?.[acp] ?? perms.acp ?? 'own') : perms[agent as 'codex'];
   // The core starts a Codex left to its own setting in Auto while Full access is locked: maybe looser than its own.
   if (!stored || (!acp && stored === 'own' && perms.allow_full_access === false)) return null;
-  // Codex has no Accept edits: the core starts it in Ask.
-  const starts = !acp && stored === 'accept-edits' ? 'manual' : CHOICE[stored];
+  // Codex has no Accept edits: the core starts it in Ask. Locked Full access steps down to Auto, as the core does.
+  let starts: CanonicalMode | null = !acp && stored === 'accept-edits' ? 'manual' : CHOICE[stored];
+  if (!acp && starts === 'full-access' && perms.allow_full_access === false) starts = 'auto';
   // The same Codex choice starts the same way, known or not (`own`).
   const same = !acp && s.kind === 'codex' && s.permission_mode === (stored === 'accept-edits' ? 'ask' : stored);
-  return same || now === 'full-access' || (now && starts && !looser(starts, now)) ? {} : null;
+  const knownNow = !!now && STRICT.includes(now);
+  if (same || now === 'full-access' || (knownNow && starts && !looser(starts, now))) return {};
+  if (!acp && knownNow && starts && looser(starts, now)) return { args: CODEX_MODE_ARGS[now] };
+  return null;
 }

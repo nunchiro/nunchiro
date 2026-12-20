@@ -470,3 +470,148 @@ fn chat_old_claude_cache_rereads_once_for_command_rows() {
     assert_eq!(store.generation(), before + 1, "once");
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn codex_0_178_is_tested_and_zero_skipped() {
+    let home = home("codex-178");
+    let rollout = home.join("rollout.jsonl");
+    fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/chat/codex-0.178.0/transcript.jsonl"),
+        &rollout,
+    )
+    .unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let page = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.178.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    assert!(page.banner.is_none(), "codex-cli 0.178.0 must be tested");
+    assert_eq!(
+        page.skipped, 0,
+        "0.178 bookkeeping records must not be skipped"
+    );
+    let texts: Vec<_> = page
+        .events
+        .iter()
+        .filter(|e| e.data["kind"] == "message")
+        .map(|e| {
+            (
+                e.data["role"].as_str().unwrap(),
+                e.data["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            ("user", "Say hello please"),
+            ("assistant", "Hello from codex 0.178."),
+        ]
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn chat_untested_version_without_stops_projects_transcript_messages_with_banner() {
+    let home = home("codex-untested-fallback");
+    let rollout = home.join("rollout.jsonl");
+    // Turn 1: standard user + assistant messages.
+    // Turn 2: user message + task_complete.last_agent_message with no assistant response_item.message.
+    let lines = [
+        json!({"type":"session_meta","payload":{"id":"conv-199","cwd":"/project","cli_version":"0.199.0","source":"cli"}}),
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t-1"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"First prompt"}]}}),
+        json!({"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c-1","name":"shell","input":"echo hi"}}),
+        json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c-1","output":"hi"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"First reply"}]}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"t-1","last_agent_message":"First reply"}}),
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t-2"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Second prompt"}]}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"t-2","last_agent_message":"Fallback reply from task_complete"}}),
+    ];
+    fs::write(
+        &rollout,
+        lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let page = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        page.banner.as_ref().map(|b| b.data["kind"].as_str()),
+        Some(Some("version_banner")),
+        "untested version keeps its version banner"
+    );
+    assert_eq!(page.events[0].data["kind"], "version_banner");
+    let msgs: Vec<_> = page
+        .events
+        .iter()
+        .skip(1)
+        .map(|e| {
+            (
+                e.data["kind"].as_str(),
+                e.data["role"].as_str(),
+                e.data["text"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        msgs,
+        vec![
+            (Some("message"), Some("user"), Some("First prompt")),
+            (Some("message"), Some("assistant"), Some("First reply")),
+            (Some("message"), Some("user"), Some("Second prompt")),
+            (
+                Some("message"),
+                Some("assistant"),
+                Some("Fallback reply from task_complete"),
+            ),
+        ]
+    );
+    // Live tailing via since(page.end) picks up turn 3 cleanly.
+    let mut f = fs::OpenOptions::new().append(true).open(&rollout).unwrap();
+    use std::io::Write;
+    writeln!(
+        f,
+        "{}",
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t-3"}})
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "{}",
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Third prompt"}]}})
+    )
+    .unwrap();
+    drop(f);
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let live = store
+        .since(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            page.end,
+        )
+        .unwrap();
+    assert_eq!(live.events.len(), 1);
+    assert_eq!(live.events[0].data["text"], "Third prompt");
+    fs::remove_dir_all(home).unwrap();
+}

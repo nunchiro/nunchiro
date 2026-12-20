@@ -60,6 +60,9 @@ pub struct Tracker {
     /// The open turn ran a tool outside WRITERS and QUIET. Old saved states have none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     partial: bool,
+    /// Whether this turn already emitted an assistant message (so `task_complete.last_agent_message` fills in only when none was parsed).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    saw_assistant: bool,
 }
 
 impl Tracker {
@@ -79,8 +82,12 @@ impl Tracker {
             self.root = Some(cwd.to_string());
         }
         let mut events = project(kind, record);
+        let mut fallback_reply = None;
         for event in &mut events {
             match event["kind"].as_str() {
+                Some("message") if event["role"] == "assistant" => {
+                    self.saw_assistant = true;
+                }
                 Some("tool_use")
                     if WRITERS.contains(&event["name"].as_str().unwrap_or_default()) =>
                 {
@@ -101,6 +108,22 @@ impl Tracker {
                 }
                 Some("turn") => match event["state"].as_str() {
                     Some("completed" | "interrupted") => {
+                        if kind == AgentKind::Codex
+                            && event["state"] == "completed"
+                            && !self.saw_assistant
+                            && record["type"] == "event_msg"
+                            && record["payload"]["type"] == "task_complete"
+                            && let Some(text) = record["payload"]["last_agent_message"]
+                                .as_str()
+                                .filter(|t| !t.trim().is_empty())
+                        {
+                            fallback_reply = Some(serde_json::json!({
+                                "kind": "message",
+                                "role": "assistant",
+                                "text": text,
+                            }));
+                        }
+                        self.saw_assistant = false;
                         event["files"] = std::mem::take(&mut self.files).into();
                         if std::mem::take(&mut self.partial) {
                             event["files_partial"] = true.into();
@@ -109,12 +132,20 @@ impl Tracker {
                     _ => {
                         self.files.clear();
                         self.partial = false;
+                        self.saw_assistant = false;
                         self.exec_calls.clear();
                         self.exec_order.clear();
                     }
                 },
                 _ => {}
             }
+        }
+        if let Some(reply) = fallback_reply {
+            let pos = events
+                .iter()
+                .position(|e| e["kind"] == "turn" && e["state"] == "completed")
+                .unwrap_or(events.len());
+            events.insert(pos, reply);
         }
         if kind == AgentKind::Codex {
             events.retain(|e| self.keeps(e));

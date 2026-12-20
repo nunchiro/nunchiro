@@ -476,3 +476,89 @@ fn locked_non_owner_codex_failover_stays_ask_not_auto() {
         ro_r.permission
     );
 }
+
+#[test]
+fn live_claude_preserves_canonical_mode_when_footer_transiently_absent() {
+    let mut f = footer_session("claude-canon-transient", "");
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.meta.ran_mode = Some("bypass permissions".into());
+        entry.observer.footer_seen = true;
+    }
+    let meta = f.core.entries[&f.id].meta.clone();
+    let snap = f.core.snapshot_session(&meta);
+    assert_eq!(
+        snap.permission_mode, None,
+        "transiently missing footer keeps permission_mode None"
+    );
+    assert_eq!(
+        snap.canonical_mode,
+        Some(crate::api::CanonicalMode::FullAccess),
+        "live Claude with footer_seen and no active walk preserves ran_mode for canonical_mode"
+    );
+
+    // While a mode walk is actively changing the mode, canonical_mode must not report the stale ran_mode.
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.walk = Some(Walk {
+            target: "manual".into(),
+            start: "bypass permissions".into(),
+            before: "bypass permissions".into(),
+            chosen: false,
+            failure: None,
+            sent: std::time::Instant::now(),
+            keys: 0,
+        });
+    }
+    let snap_walking = f.core.snapshot_session(&meta);
+    assert_eq!(
+        snap_walking.canonical_mode, None,
+        "active mode walk must not expose stale ran_mode as canonical_mode"
+    );
+}
+
+#[test]
+fn widens_above_auto_allows_explicit_codex_ask_and_readonly_but_rejects_widening() {
+    let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+    assert!(
+        !super::launch::widens_above_auto(
+            AgentKind::Codex,
+            &s(&[
+                "-a",
+                "on-request",
+                "-s",
+                "workspace-write",
+                "-c",
+                "approvals_reviewer=user",
+            ])
+        ),
+        "explicit Codex Ask args must not be treated as widening above Auto"
+    );
+    assert!(
+        !super::launch::widens_above_auto(
+            AgentKind::Codex,
+            &s(&[
+                "--sandbox",
+                "read-only",
+                "-a",
+                "on-request",
+                "-c",
+                "approvals_reviewer=user",
+            ])
+        ),
+        "explicit Codex read-only Ask args must not be treated as widening above Auto"
+    );
+    for unsafe_args in [
+        &["-a", "on-request"][..],
+        &["-s", "workspace-write"][..],
+        &["-a", "never", "-s", "workspace-write"][..],
+        &["-a", "on-request", "-s", "danger-full-access"][..],
+        &["-a", "on-request", "-s", "workspace-write", "--yolo"][..],
+        &["-a", "on-request", "-s", "workspace-write", "-p", "fast"][..],
+    ] {
+        assert!(
+            super::launch::widens_above_auto(AgentKind::Codex, &s(unsafe_args)),
+            "unsafe Codex args {unsafe_args:?} must still be refused when Allow Full access is off"
+        );
+    }
+}

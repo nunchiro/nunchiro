@@ -626,7 +626,11 @@ impl Sessions {
                     .clone()
                     .filter(|_| live && meta.kind == AgentKind::Codex)
             });
-        meta.canonical_mode = canonical_mode_of(meta, live);
+        let preserve_claude_ran = self
+            .entries
+            .get(&meta.id)
+            .is_some_and(|e| e.observer.footer_seen && e.walk.is_none());
+        meta.canonical_mode = canonical_mode_of(meta, live, preserve_claude_ran);
         meta.modes = self.shown_modes(meta, live); // W35
         meta.mode_state = self.snapshot_mode_state(meta, live, allow); // CHAT-MODELIST
     }
@@ -949,9 +953,15 @@ fn effective_acp_mode(
     (None, None)
 }
 
-fn canonical_mode_of(meta: &Session, live: bool) -> Option<crate::api::CanonicalMode> {
+fn canonical_mode_of(
+    meta: &Session,
+    live: bool,
+    preserve_claude_ran: bool,
+) -> Option<crate::api::CanonicalMode> {
     let raw = meta.permission_mode.as_deref().or_else(|| {
-        (live && meta.kind == AgentKind::Acp)
+        (live
+            && (meta.kind == AgentKind::Acp
+                || (meta.kind == AgentKind::Claude && preserve_claude_ran)))
             .then_some(meta.ran_mode.as_deref())
             .flatten()
     })?;

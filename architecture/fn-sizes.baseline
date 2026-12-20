@@ -9,7 +9,7 @@
 340 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
-266 crates/nunchiro-core/src/chat/mod.rs::project_record
+258 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
 241 crates/nunchiro-core/src/http/answer.rs::answer
 212 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver

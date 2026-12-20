@@ -229,7 +229,10 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
       const next = await startInstead(core, sessions, s, pick, anyway);
       setBusy(null);
       if (next === 'kept') return usual(pick, 'pk.notMoved');
-      if (next === 'mode') return usual(pick, kind === 'acp' ? 'pk.modeKept' : 'pk.modeHandoff');
+      if (next === 'mode') {
+        setMsg({ text: docT()('pk.modeKept', { who: agentAt(pick.agent).name }), error: true });
+        return;
+      }
       if (!next) return;
       onReplaced(s.id, next);
       await core.request({ op: 'close', id: s.id });

@@ -306,7 +306,9 @@ impl Store {
                 // CMD-CHAT-01: a Claude cache indexed before command and boundary rows.
                 || (kind == AgentKind::Claude && !has("cmd_rows"))
                 // Ticket 409: a cache that counted bookkeeping records as skipped re-reads once without them.
-                || (self.state.skipped > 0 && !has("skip_409")))
+                || (self.state.skipped > 0 && !has("skip_409"))
+                // Re-read Codex caches that counted 0.178 bookkeeping response items as skipped.
+                || (kind == AgentKind::Codex && self.state.skipped > 0 && !has("codex_bookkeeping")))
     }
     // v1b-06: with a context, artifact events follow the events that confirm them. A cache indexed without
     // artifacts (no `artifacts` key, as main wrote it) starts a new generation once, so its history backfills.
@@ -413,6 +415,7 @@ impl Store {
             }
             if kind == AgentKind::Codex {
                 state.extra.insert("codex_injected".into(), json!(1)); // ticket 383
+                state.extra.insert("codex_bookkeeping".into(), json!(1));
             }
             state.extra.insert("skip_409".into(), json!(1));
             if kind == AgentKind::Claude {
@@ -450,14 +453,18 @@ impl Store {
     ) -> Result<Page, String> {
         if !tested(kind, version, versions) {
             return self.with_stops(|s| {
-                s.page(
-                    kind,
-                    version,
-                    before,
-                    after,
-                    self.state.generation,
-                    self.state.skipped,
-                )
+                if s.log.position.count > 0 || self.events.position.count == 0 {
+                    s.page(
+                        kind,
+                        version,
+                        before,
+                        after,
+                        self.state.generation,
+                        self.state.skipped,
+                    )
+                } else {
+                    self.untested_page(kind, version, before, after)
+                }
             });
         }
         let end = self.events.position.count;
@@ -477,8 +484,78 @@ impl Store {
             skipped: self.state.skipped,
         })
     }
+    fn untested_page(
+        &self,
+        kind: AgentKind,
+        version: Option<&str>,
+        before: Option<u64>,
+        after: Option<u64>,
+    ) -> Result<Page, String> {
+        let mut messages = Vec::new();
+        self.events.each(|e| {
+            if matches!(e.data["kind"].as_str(), Some("message" | "final_text")) {
+                messages.push(Event {
+                    schema_version: 1,
+                    cursor: messages.len() as u64 + 2,
+                    data: e.data,
+                });
+            }
+            Ok(())
+        })?;
+        let end = messages.len() as u64 + 1;
+        let banner = Event {
+            schema_version: 1,
+            cursor: 1,
+            data: json!({"kind":"version_banner","agent":kind,"version":version.unwrap_or("unknown")}),
+        };
+        let (start, stop, newest) = bounds(end, before, after)?;
+        let from = start.saturating_sub(1) as usize;
+        let to = stop.saturating_sub(1) as usize;
+        let mut events = messages[from..to].to_vec();
+        if start == 0 {
+            events.insert(0, banner.clone());
+            if events.len() > 200 {
+                if newest {
+                    events.remove(0);
+                } else {
+                    events.pop();
+                }
+            }
+        }
+        let before = events
+            .first()
+            .and_then(|e| (e.cursor > 1).then_some(e.cursor));
+        Ok(Page {
+            schema_version: 1,
+            generation: self.state.generation.saturating_add(1),
+            events,
+            before: if after.is_some() { None } else { before },
+            end,
+            banner: Some(banner),
+            no_transcript: None,
+            skipped: self.state.skipped,
+        })
+    }
     pub fn generation(&self) -> u64 {
         self.state.generation
+    }
+    pub(super) fn query_generation(
+        &self,
+        kind: AgentKind,
+        version: Option<&str>,
+        versions: &[(AgentKind, &str)],
+    ) -> u64 {
+        if tested(kind, version, versions) || self.events.position.count == 0 {
+            return self.state.generation;
+        }
+        let has_stops = self
+            .with_stops(|s| Ok(s.log.position.count > 0))
+            .unwrap_or(false);
+        if has_stops {
+            self.state.generation
+        } else {
+            self.state.generation.saturating_add(1)
+        }
     }
 }
 // v1b-06: the call of a tool result, in this batch or among the last 200 indexed events.

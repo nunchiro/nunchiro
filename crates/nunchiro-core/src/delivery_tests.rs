@@ -162,3 +162,17 @@ pub(crate) fn vim_screen(mode: &str) -> String {
         "{rule}\n> Try \"create a util logging.py that...\"\n{rule}\n  🤖Ready [🔥] | 📁example-repo 🌿main*\n  📊ctx ○ 0%/1M | 🟢7d 18% ⏳d7h\n  -- {mode} -- ⏵⏵ bypass permissions on (shift+tab to cycle)"
     )
 }
+
+#[test]
+fn restricted_vim_submit_checks_the_live_composer() {
+    let screen = "❯ old\n──\n> /permissions\n──\n  -- INSERT --";
+    let enter = Send {
+        keys: vec!["enter".into()],
+        ..send_row("", false)
+    };
+    for send in [enter, send_row(" extra", true)] {
+        let result = Input::default().prepare(screen, &send, true, false);
+        assert!(result.is_err_and(|e| e.contains("slash command refused")));
+    }
+    assert!(prepare_restricted("❯ ok\n> /permissions", "", false).is_ok());
+}

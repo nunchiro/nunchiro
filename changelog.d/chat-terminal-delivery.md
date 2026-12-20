@@ -1,2 +1,3 @@
 - Chat recognizes Vim prompts and custom status lines, hides internal skill instructions and agent hand-backs, and shows when subagents finish.
 - Queued messages wait for leftover text to clear after a missed Enter. The composer explains when a terminal draft is holding a message.
+- Skill turns stay active through compaction. The permission menu leaves every mode unchecked when the current mode is unknown.

@@ -474,7 +474,7 @@ fn skill_prompt_record_with_real_times_survives_compaction() {
     let skill = json!({"type":"user","uuid":"k1","timestamp":"2026-12-01T00:00:00.000Z","message":{"role":"user",
         "content":"<command-message>x is running…</command-message>\n<command-name>/x</command-name>"}});
     let body = json!({"type":"user","uuid":"k2","isMeta":true,"timestamp":"2026-12-01T00:00:00.001Z",
-        "message":{"role":"user","content":[{"type":"text","text":"Do the skill"}]}});
+        "message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: example\nDo the skill"}]}});
     let boundary = json!({"type":"system","subtype":"compact_boundary","timestamp":"2026-12-01T00:00:05.000Z",
         "content":"Conversation compacted"});
     read(&mut q, &[skill, body], t + 500);

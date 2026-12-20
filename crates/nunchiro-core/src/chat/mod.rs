@@ -243,10 +243,7 @@ fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
     // wholly injected records and compaction summaries are omitted here. Mixed prompts keep their visible blocks.
     if kind == AgentKind::Claude {
         match record::classify(kind, record) {
-            Record::CompactSummary => return out,
-            Record::Injected => {
-                return out;
-            }
+            Record::CompactSummary | Record::Injected | Record::SkillPrompt => return out,
             Record::Interrupt => {
                 return vec![json!({"kind":"turn","turn_id":record["uuid"],"state":"interrupted"})];
             }

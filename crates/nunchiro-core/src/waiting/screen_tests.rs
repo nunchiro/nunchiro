@@ -109,3 +109,41 @@ fn claude_external_imports_cut_off_and_diff_boundaries() {
     let text2 = s2.text();
     assert!(s2.detect_in(AgentKind::Claude, &text2).is_none());
 }
+
+#[test]
+fn stale_vim_box_yields_to_a_live_prompt() {
+    let text = "──\n> old\n  -- INSERT --\n──\n❯ live\n  footer";
+    let kind = AgentKind::Claude;
+    assert!(!vim_box(text));
+    assert_eq!(under_box(kind, text), "  footer");
+    assert!(Screen::new(80, 12).note_box(kind, text));
+    assert!(crate::delivery::ready(kind, &Default::default(), &[], text));
+}
+
+#[test]
+fn stale_vim_box_yields_to_dialog_choices() {
+    let kind = AgentKind::Claude;
+    for choice in ["❯ 1. Yes", "  2. No", " ● 1) Accept"] {
+        let text = format!("──\n> old\n  -- INSERT --\n{choice}");
+        assert!(!vim_box(&text), "{choice}");
+        assert_eq!(under_box(kind, &text), text);
+        assert!(!Screen::new(80, 12).note_box(kind, &text));
+        assert!(!crate::delivery::ready(
+            kind,
+            &Default::default(),
+            &[],
+            &text
+        ));
+    }
+}
+
+#[test]
+fn vim_start_requires_a_framed_prompt_and_mode() {
+    let mut screen = Screen::new(80, 12);
+    screen.feed("──\r\n> draft".as_bytes());
+    assert_eq!(screen.composer_row(), None);
+    assert!(!past_start(&screen.text()));
+    screen.feed(b"\r\n  -- NORMAL --");
+    assert_eq!(screen.composer_row(), Some(1));
+    assert!(past_start(&screen.text()));
+}

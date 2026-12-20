@@ -371,28 +371,33 @@ pub(super) fn permission_mode(screen: &str, kind: AgentKind) -> Option<String> {
     }
 }
 
-#[test]
-fn vim_prompt_with_custom_status() {
-    let kind = AgentKind::Claude;
-    for mode in ["INSERT", "NORMAL", "VISUAL"] {
-        let screen = crate::delivery::vim_screen(mode);
-        assert_eq!(composer(&screen, kind).as_deref(), Some(""));
-        assert_eq!(box_text(&screen, kind).as_deref(), Some(""));
-        assert_eq!(
-            footer_mode(&screen, kind),
-            FooterMode::Known("bypass permissions".into())
-        );
-        assert_eq!(
-            permission_mode(&screen, kind).as_deref(),
-            Some("bypass permissions")
-        );
-        let unknown = screen.replace("bypass permissions", "something new");
-        assert_eq!(footer_mode(&unknown, kind), FooterMode::Unknown);
-        assert_eq!(permission_mode(&unknown, kind), None);
-        for menu in [" ❯ 1. Yes", " › Option"] {
-            assert_eq!(composer(&format!("{screen}\n{menu}"), kind), None);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vim_prompt_with_custom_status() {
+        let kind = AgentKind::Claude;
+        for mode in ["INSERT", "NORMAL", "VISUAL"] {
+            let screen = crate::delivery::vim_screen(mode);
+            assert_eq!(composer(&screen, kind).as_deref(), Some(""));
+            assert_eq!(box_text(&screen, kind).as_deref(), Some(""));
+            assert_eq!(
+                footer_mode(&screen, kind),
+                FooterMode::Known("bypass permissions".into())
+            );
+            assert_eq!(
+                permission_mode(&screen, kind).as_deref(),
+                Some("bypass permissions")
+            );
+            let unknown = screen.replace("bypass permissions", "something new");
+            assert_eq!(footer_mode(&unknown, kind), FooterMode::Unknown);
+            assert_eq!(permission_mode(&unknown, kind), None);
+            for menu in [" ❯ 1. Yes", " › Option"] {
+                assert_eq!(composer(&format!("{screen}\n{menu}"), kind), None);
+            }
         }
+        let lost = "──── name ─\n> draft\n  -- INSERT -- ▸▸ auto mode on (shift+tab to cycle)";
+        assert_eq!(permission_mode(lost, kind).as_deref(), Some("auto"));
     }
-    let lost = "──── name ─\n> draft\n  -- INSERT -- ▸▸ auto mode on (shift+tab to cycle)";
-    assert_eq!(permission_mode(lost, kind).as_deref(), Some("auto"));
 }

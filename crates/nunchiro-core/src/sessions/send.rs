@@ -998,19 +998,17 @@ pub(super) fn retire_send(
     log.push(send);
 }
 /// `screen` (a `Screen::text`) with line `at`, the input box row, cut to its mark: the box read as empty. Only when that
-/// row is also the one `Input::prepare` reads (the last line led by a mark at any indent); else `screen` as it is.
+/// row is also the one `Input::prepare` reads. An indented mark below it can still hold a command.
 pub(super) fn suggestion_cleared(screen: &str, at: usize) -> String {
-    let marked = |l: &&str| l.trim_start().starts_with(['❯', '›']);
     let mut lines: Vec<&str> = screen.lines().collect();
-    match lines.get(at).copied() {
-        Some(row) if lines.iter().rposition(marked) == Some(at) && row.starts_with(['❯', '›']) =>
-        {
-            let mark = &row[..row.chars().next().map_or(0, char::len_utf8)];
-            lines[at] = mark;
-            lines.join("\n")
-        }
-        _ => screen.into(),
+    if let Some((row, text)) = crate::delivery::input_row(screen)
+        && row == at
+        && lines[at].starts_with(['❯', '›', '>'])
+    {
+        lines[at] = &lines[at][..lines[at].len() - text.len()];
+        return lines.join("\n");
     }
+    screen.into()
 }
 
 pub(super) fn handle_chat_knock(sessions: &mut Sessions, chat: ChatReq) -> Response {

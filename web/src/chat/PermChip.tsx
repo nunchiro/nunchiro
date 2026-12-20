@@ -81,7 +81,7 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
   }
   if (session && acpChipShown(session)) return <AcpPermChip core={core} session={session} connected={connected} t={t} typed={typed} />;
   if (!chipShown(session)) return null;
-  const rows = modeRows(session, mode);
+  const rows = modeRows(session);
   const walking = !!wait || (!!walk && !walk.error);
   const close = (back = true) => {
     setOpen(false);

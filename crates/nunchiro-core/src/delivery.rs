@@ -187,9 +187,8 @@ pub fn ready(
                                     && crate::waiting::screen::vim_box(screen))
                     })))
 }
-/// The input box's mark row: `❯` or `›` in the first column. Ticket 991 (C1): a dialog's cursor row is indented
-/// (` ❯ No, exit` of Claude's folder trust) or leads a numbered option (`❯ 1. Yes`); read as the input box, a first
-/// prompt was pasted into the dialog and marked failed.
+/// A column-zero input mark, excluding numbered dialog choices. For > the caller
+/// must also confirm a Vim box before allowing a send.
 fn composer_mark(line: &str) -> bool {
     line.starts_with(['❯', '›', '>']) && crate::waiting::screen::choice_row(line).is_none()
 }
@@ -266,6 +265,23 @@ pub(crate) fn validate_queue(queue: &[Send], log: &[Send]) -> Result<(), String>
     Ok(())
 }
 
+/// Row and text checked on submit. Keep indented marks in the guard, but only read
+/// a column-zero > with the Vim frame and indicator.
+pub(crate) fn input_row(screen: &str) -> Option<(usize, &str)> {
+    let vim = crate::waiting::screen::vim_box(screen);
+    screen
+        .lines()
+        .enumerate()
+        .filter_map(|(at, row)| {
+            let text = row
+                .trim_start()
+                .strip_prefix(['❯', '›'])
+                .or_else(|| row.strip_prefix('>').filter(|_| vim))?;
+            Some((at, text))
+        })
+        .last()
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Input {
     line: Option<String>,
@@ -282,12 +298,7 @@ impl Input {
     ) -> Result<Self, String> {
         let bracketed_paste = bracketed_paste && send.keys.is_empty();
         let mut input = self.clone();
-        let mut composer = screen.lines().rev().find_map(|line| {
-            line.trim_start()
-                .strip_prefix('❯')
-                .or_else(|| line.trim_start().strip_prefix('›'))
-                .map(str::to_string)
-        });
+        let mut composer = input_row(screen).map(|(_, text)| text.to_owned());
         if input.line.is_none() {
             input.line = Some(composer.clone().unwrap_or_default());
         }

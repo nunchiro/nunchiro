@@ -42,18 +42,22 @@ export interface ModeRow {
 }
 
 /** The live footer wins. Core preserves the canonical mode while the footer is absent.
- * A busy session or dialog can also obscure the footer on older cores. */
-export function displayedMode(s: Session, cached?: string) {
+ * With neither source available the menu has no checkmark. */
+function currentMode(s: Session) {
   if (s.permission_mode) return s.permission_mode;
   if (s.canonical_mode) return MODES.find((m) => `mode.${m}` === CANONICAL_KEYS[s.canonical_mode!]);
-  return s.attention.working || s.pending.length ? cached : undefined;
+}
+
+/** Only the label can fall back to the last mode while a turn or dialog obscures the footer. */
+export function displayedMode(s: Session, cached?: string) {
+  return currentMode(s) ?? (s.attention.working || s.pending.length ? cached : undefined);
 }
 
 /** Every mode of a Claude session, current marked. Full access goes last and is disabled when this session's
  *  Shift+Tab cycle does not contain it, Claude's settings turn it off, or synced `Allow Full access` is off. */
-export function modeRows(s: Session, cached?: string): ModeRow[] {
+export function modeRows(s: Session): ModeRow[] {
   const skip = s.mode_state?.skip ?? 'unavailable';
-  const current = displayedMode(s, cached);
+  const current = currentMode(s);
   return MODES.map((mode) => ({
     mode,
     current: current === mode,

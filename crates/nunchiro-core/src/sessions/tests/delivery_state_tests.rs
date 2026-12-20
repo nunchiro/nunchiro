@@ -733,3 +733,31 @@ fn failed_automatic_clear_waits_for_an_empty_box_before_owner_send() {
     });
     assert!(!f.core.entries[&id].delivery.left_typed);
 }
+
+#[test]
+fn composer_waits_for_a_stalled_or_changed_owner_copy() {
+    for (name, shown) in [("stalled-owner", "hi"), ("changed-owner", "hi there")] {
+        let mut f = unobserved(name, &composer_bytes(shown, false));
+        catch_up(&mut f);
+        let id = f.id.clone();
+        let row = f
+            .core
+            .begin_send("user", &id, "hi".into(), vec![], true, "queued")
+            .unwrap();
+        let delivery = &mut f.core.entries.get_mut(&id).unwrap().delivery;
+        delivery.left_typed = true;
+        delivery.set_dropped_copy(row.id.clone());
+        if shown == "hi" {
+            let now = Instant::now();
+            f.core.send_meta.clean_wait.insert(row.id, (now, now));
+        }
+        f.core.handle(text_request(&f, "fresh", true, &[])).unwrap();
+        composer_keys(&mut f, &["enter"], &[]).unwrap();
+        assert!(got(&f).is_empty(), "{name}");
+        assert!(
+            rows(&f)
+                .iter()
+                .any(|s| s.content == "fresh" && s.status == "queued")
+        );
+    }
+}

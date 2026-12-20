@@ -1103,6 +1103,32 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
     Ok(Reply::Ack)
 }
 
+/// Only an intact queued paste can be cleared inline. Take Back covers other senders,
+/// while a dropped owner paste must match the specific row we still track.
+fn replaceable_copy(sessions: &Sessions, id: &str) -> bool {
+    let entry = &sessions.entries[id];
+    let Some(copy) = &entry.delivery.dropped_copy else {
+        return sessions
+            .taken_back_row(id)
+            .is_some_and(|row| !sessions.send_meta.clean_wait.contains_key(&row));
+    };
+    if !entry.delivery.left_typed
+        || entry.observer.behind
+        || entry.delivery.input.edited()
+        || copy.hand_typed.as_deref() != Some("")
+        || sessions.send_meta.clean_wait.contains_key(&copy.send_id)
+    {
+        return false;
+    }
+    let shown = box_text(&entry.observer.screen.text(), entry.meta.kind);
+    entry.meta.send_queue.iter().any(|row| {
+        row.id == copy.send_id
+            && row.sender == "user"
+            && row.status == "queued"
+            && shown.as_deref() == Some(row.content.as_str())
+    })
+}
+
 /// Composer-mode gate for `SendText`: handles ACP, dialogs, pending Enters, and gap-rule queuing.
 /// Returns `Ok(Some(reply))` when the text was handled or queued without writing raw PTY bytes.
 fn composer_send_text(
@@ -1155,10 +1181,7 @@ fn composer_send_text(
     let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
     if !words.trim().is_empty()
         && (sessions.owner_text(id)
-            // The owner can replace an intact queued automatic line before its first clear.
-            // Once a clear has stalled or the row failed, wait for proof of an empty box.
-            || sessions.unread_copy(id) && sessions.taken_back_row(id)
-                .is_none_or(|row| sessions.send_meta.clean_wait.contains_key(&row))
+            || sessions.unread_copy(id) && !replaceable_copy(sessions, id)
             || joinable(&words) && sessions.has_attached(id))
     {
         crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;

@@ -96,3 +96,15 @@ test('context_widget_and_inspector_percent_matches_used_over_window', async ({ p
   await expect(w.locator('.ctxw-n')).toHaveText('45.6K / 1M');
   await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '5');
 });
+
+test('context_widget_keeps_warning_tone_from_used_percentage', async ({ page, chatCore }) => {
+  const s = chatCore.chat('warn-tone-pct');
+  await fake(page, { used: 400_000, window: 1_000_000, used_percentage: 90, model: 'claude-fable-5-2' });
+  await openChat(page, s.id);
+  const w = await addWidget(page);
+  await expect(w.locator('.ctxw-head b')).toHaveText('40% used');
+  await expect(w.locator('.ctxw-n')).toHaveText('400K / 1M');
+  await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '40');
+  await expect(w.locator('.ctxw-bar i')).toHaveAttribute('style', /width:\s*40%/);
+  await expect(w.locator('.ctxw-bar')).toHaveClass(/\bbad\b/);
+});

@@ -6,7 +6,7 @@
 // writes to its transcript and sends it with the context read.
 import { useState } from 'react';
 import type { ContextBreakdown, CoreClient } from '../api';
-import { contextWindowPercent, forgetContext, useSessionContext } from '../chat/ContextRing';
+import { contextFillPercent, contextWindowPercent, forgetContext, useSessionContext } from '../chat/ContextRing';
 import { useOlderRemoteChat } from '../chat/remoteFallback';
 import { lineError } from '../errors';
 import type { T } from '../i18n';
@@ -75,7 +75,7 @@ export function ContextWidget({ core, session, t }: { core: CoreClient; session:
               {count(known.used)} / {count(known.window)}
             </span>
           </div>
-          <div className={`ctxw-bar${tone(pct)}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t('chat.context', { used: count(known.used), window: count(known.window) })}>
+          <div className={`ctxw-bar${tone(contextFillPercent(known))}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t('chat.context', { used: count(known.used), window: count(known.window) })}>
             <i style={{ width: `${pct}%` }} />
           </div>
           {known.model && <span className="ctxw-model">{known.model}</span>}

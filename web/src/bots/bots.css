@@ -726,7 +726,7 @@ button.bot-sched:hover {
   padding: var(--sp-4) 18px 0;
 }
 .newbot .nb-role .nb-lab {
-  padding: 0 0 var(--sp-4);
+  margin: 0 0 var(--sp-6);
 }
 .newbot .bot-role-pick .btn[aria-pressed='false'] {
   background: var(--tint-1);

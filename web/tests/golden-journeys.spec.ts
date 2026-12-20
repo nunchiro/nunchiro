@@ -92,7 +92,7 @@ test('set_up_makes_the_chief: with no bot, Set up opens New bot with the office 
   core.shell(core.project('alpha'), 'a1');
   await openWindow(app, {}, core);
   await group(app).locator('[data-home-setup]').click();
-  const made = app.getByRole('dialog', { name: 'New bot' });
+  const made = app.getByRole('dialog', { name: 'Set up Chief' });
   await expect(made.locator('[data-template="chief"]')).toHaveAttribute('aria-pressed', 'true');
   // A project session is in front, and the main bot still works in Home.
   await expect(made.locator('[data-new-runs] span')).toHaveText('Runs on Claude Code · follows its newest model');
@@ -320,21 +320,23 @@ test('set_up_keeps_the_chief_seat: edited starting notes still ask for the chief
   core.shell(core.project('alpha'), 'a1');
   const asked = await botsAsked(app);
   await openWindow(app, {}, core);
-  const made = app.getByRole('dialog', { name: 'New bot' });
-  const notes = made.locator('textarea');
+  const chiefDlg = app.getByRole('dialog', { name: 'Set up Chief' });
   await group(app).locator('[data-home-setup]').click();
-  await made.getByRole('textbox', { name: 'Name', exact: true }).fill('Kuvis');
-  await notes.fill(`${await notes.inputValue()} Include Friday planning.`);
-  await made.locator('[data-new-create]').click();
+  await chiefDlg.getByRole('textbox', { name: 'Name', exact: true }).fill('Kuvis');
+  const chiefNotes = chiefDlg.locator('textarea');
+  await chiefNotes.fill(`${await chiefNotes.inputValue()} Include Friday planning.`);
+  await chiefDlg.locator('[data-new-create]').click();
   await expect.poll(() => asked.length).toBe(1);
   expect(asked[0]).toMatchObject({ name: 'Kuvis', seat: 'chief' });
 
-  await expect(made).toHaveCount(0);
+  await expect(chiefDlg).toHaveCount(0);
   await group(app).locator('.row.head').hover();
   await group(app).getByRole('button', { name: 'New bot', exact: true }).click();
+  const made = app.getByRole('dialog', { name: 'New bot' });
   await made.locator('[data-template="chief"]').click();
-  await made.locator('[data-template="docs"]').click();
+  await app.getByRole('dialog', { name: 'Set up Chief' }).locator('[data-template="docs"]').click();
   await made.getByRole('textbox', { name: 'Name', exact: true }).fill('Dori');
+  const notes = made.locator('textarea');
   await notes.fill(`${await notes.inputValue()} Weekly.`);
   await made.locator('[data-new-create]').click();
   await expect.poll(() => asked.length).toBe(2);
@@ -347,14 +349,23 @@ test('chief_role_title_discoverable_in_setup_approvals_and_chip', async ({ app, 
 
   // Sidebar Chief -> Set up opens a Chief-specific setup dialog with ChiefTitlePick.
   await group(app).locator('[data-home-setup]').click();
-  const dlg = app.getByRole('dialog', { name: 'New bot' });
+  const dlg = app.getByRole('dialog', { name: 'Set up Chief' });
   await expect(dlg).toBeVisible();
   await expect(dlg.locator('h2')).toHaveText('Set up Chief');
   const setupPick = dlg.locator('[data-chief-pick]');
   await expect(setupPick).toBeVisible();
+  const labBox = (await dlg.locator('.nb-role .nb-lab').boundingBox())!;
+  const pickBox = (await setupPick.boundingBox())!;
+  expect(Math.abs(labBox.x - pickBox.x), 'Role title label aligns with buttons').toBeLessThanOrEqual(1);
   await setupPick.getByRole('button', { name: 'Partner', exact: true }).click();
-  await expect(dlg.locator('h2')).toHaveText('Set up Partner');
-  await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const partnerDlg = app.getByRole('dialog', { name: 'Set up Partner' });
+  await expect(partnerDlg.locator('h2')).toHaveText('Set up Partner');
+  // Switching to another template leaves Chief setup mode and returns to normal New bot.
+  await partnerDlg.locator('[data-template="docs"]').click();
+  const normalDlg = app.getByRole('dialog', { name: 'New bot' });
+  await expect(normalDlg.locator('h2')).toHaveText('New bot');
+  await expect(normalDlg.locator('[data-chief-pick]')).toHaveCount(0);
+  await normalDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(group(app).locator('[data-home-setup] .nm')).toHaveText('Partner');
 
   // Settings > Permissions & Approvals surfaces ChiefTitlePick under the Chief section.

@@ -1024,14 +1024,10 @@ fn chat_untested_messages_page_enforces_exact_page_bytes_after_cursor_rollover()
             None,
         )
         .unwrap();
-    let serialized: usize = page
-        .events
-        .iter()
-        .map(|e| serde_json::to_vec(e).unwrap().len() + 8)
-        .sum();
+    let serialized = serde_json::to_vec(&page).unwrap().len();
     assert!(
         serialized <= PAGE_BYTES,
-        "messages_page exceeded PAGE_BYTES after cursor rollover: {serialized} > {PAGE_BYTES}"
+        "messages_page serialized ChatPage exceeded PAGE_BYTES: {serialized} > {PAGE_BYTES}"
     );
     // Oldest event (stored cursor 2 -> shifted cursor 3) had to be trimmed so shifted cursors 4..=11
     // (8 events) remain, and `before` must accurately point to 4 so backward pagination retrieves cursor 3.

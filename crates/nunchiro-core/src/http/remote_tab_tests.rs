@@ -239,3 +239,88 @@ fn chat_poll_cadence_is_decoupled_and_unwatch_chat_is_bounded() {
     let h = test_tab_pair();
     assert!(h.tab.unwatch_chat("remote-1".into()).is_ok());
 }
+
+#[test]
+fn chat_frame_forwards_generation_so_stale_before_cursor_resets_cleanly() {
+    use super::remote_tab::{TabEnv, try_chat_text_frame};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::{Arc, Mutex, atomic::AtomicBool},
+    };
+
+    let home = std::env::temp_dir().join(format!("nunchiro-remote-tab-gen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let project = home.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut sessions = crate::sessions::Sessions::open(&home).unwrap();
+    let mut store = crate::chat::Store::open(&home, "s-gen").unwrap();
+    store.stop("t1", "done").unwrap();
+    let current_gen = store.generation();
+    drop(store);
+
+    let meta: crate::api::Session = serde_json::from_value(serde_json::json!({
+        "id": "s-gen",
+        "kind": "claude",
+        "project": project,
+        "cwd": project,
+        "label": "s-gen",
+        "state": "closed",
+        "agent_session_id": null,
+        "agent_version": null,
+        "untested": false,
+        "pid": null,
+    }))
+    .unwrap();
+    sessions.insert_test_entry(meta);
+
+    let registry = Arc::new(Mutex::new(sessions));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let lease = super::Lease::new(|| {});
+    let env = TabEnv {
+        owner: true,
+        registry: &registry,
+        home: &home,
+        stopping: &stopping,
+        lease: &lease,
+    };
+    let mut remote = None;
+    let mut watches = BTreeMap::new();
+    let mut remote_watches = BTreeSet::new();
+
+    // Without generation, a stale out-of-range `before` cursor returns "invalid chat cursor".
+    let err_frame = try_chat_text_frame(
+        r#"{"id":1,"chat":"s-gen","before":9999}"#,
+        &env,
+        &mut remote,
+        &mut watches,
+        &mut remote_watches,
+    )
+    .flatten()
+    .expect("chat frame reply");
+    assert_eq!(
+        err_frame["response"]["Err"].as_str(),
+        Some("invalid chat cursor")
+    );
+
+    // With mismatched generation, `handle_chat_frame` forwards `generation` so stale `before` is filtered cleanly.
+    let stale_gen = current_gen + 99;
+    let ok_frame = try_chat_text_frame(
+        &format!(r#"{{"id":2,"chat":"s-gen","before":9999,"generation":{stale_gen}}}"#),
+        &env,
+        &mut remote,
+        &mut watches,
+        &mut remote_watches,
+    )
+    .flatten()
+    .expect("chat frame reply with generation");
+    assert!(
+        ok_frame["response"]["Ok"]["page"].is_object(),
+        "stale before with mismatched generation must return a fresh page, got: {ok_frame}"
+    );
+    assert_eq!(
+        ok_frame["response"]["Ok"]["page"]["generation"].as_u64(),
+        Some(current_gen)
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}

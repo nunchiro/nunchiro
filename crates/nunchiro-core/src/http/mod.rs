@@ -1947,6 +1947,8 @@ struct ChatFrame {
     id: u64,
     chat: String,
     before: Option<u64>,
+    #[serde(default)]
+    generation: Option<u64>,
 }
 
 // V2.5-15: web access control and the pairing sheet's Allow / Deny; window only, never an `api::Request`.

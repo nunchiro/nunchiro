@@ -166,20 +166,18 @@ impl Stops {
         if start == 0 && reached_start {
             events.insert(0, banner.clone());
         }
-        enforce_page_bounds(&mut events, newest)?;
-        let before = events
-            .first()
-            .and_then(|e| (e.cursor > 1).then_some(e.cursor));
-        Ok(Page {
+        let mut page = Page {
             schema_version: 1,
             generation,
             events,
-            before: if after.is_some() { None } else { before },
+            before: None,
             end,
             banner: Some(banner),
             no_transcript: None,
             skipped,
-        })
+        };
+        enforce_page_bounds(&mut page, newest, after.is_some())?;
+        Ok(page)
     }
 }
 pub(super) struct StopSlot {
@@ -495,19 +493,18 @@ impl Store {
         let end = self.events.position.count;
         let (start, stop, newest) = bounds(end, eff_before, eff_after)?;
         let events = self.events.range(start, stop, newest)?;
-        let before = events
-            .first()
-            .and_then(|e| (e.cursor > 1).then_some(e.cursor));
-        Ok(Page {
+        let mut page = Page {
             schema_version: 1,
             generation,
             events,
-            before: if eff_after.is_some() { None } else { before },
+            before: None,
             end,
             banner: None,
             no_transcript: None,
             skipped: self.state.skipped,
-        })
+        };
+        enforce_page_bounds(&mut page, newest, eff_after.is_some())?;
+        Ok(page)
     }
     fn messages_page(
         &self,
@@ -537,20 +534,18 @@ impl Store {
         if start == 0 && reached_start {
             events.insert(0, banner.clone());
         }
-        enforce_page_bounds(&mut events, newest)?;
-        let before = events
-            .first()
-            .and_then(|e| (e.cursor > 1).then_some(e.cursor));
-        Ok(Page {
+        let mut page = Page {
             schema_version: 1,
             generation,
             events,
-            before: if eff_after.is_some() { None } else { before },
+            before: None,
             end,
             banner: Some(banner),
             no_transcript: None,
             skipped: self.state.skipped,
-        })
+        };
+        enforce_page_bounds(&mut page, newest, eff_after.is_some())?;
+        Ok(page)
     }
     pub fn generation(&self) -> u64 {
         self.state.generation
@@ -567,26 +562,35 @@ fn effective_cursors(
     let eff_before = before.filter(|_| !stale && eff_after.is_none());
     (eff_before, eff_after)
 }
-/// Enforces the 200-record and `PAGE_BYTES` serialized byte ceilings after cursor shifting
-/// (decimal rollover `9 -> 10`, etc.) and optional banner insertion.
-fn enforce_page_bounds(events: &mut Vec<Event>, newest: bool) -> Result<(), String> {
-    let mut sizes: std::collections::VecDeque<usize> = events
-        .iter()
-        .map(|e| {
-            serde_json::to_vec(e)
-                .map(|b| b.len() + 8)
-                .map_err(|e| e.to_string())
-        })
-        .collect::<Result<_, _>>()?;
-    let mut total: usize = sizes.iter().sum();
-    while events.len() > 200 || (total > super::log::PAGE_BYTES && events.len() > 1) {
+/// Enforces the 200-record and `PAGE_BYTES` serialized `Page` wire-size ceilings after cursor
+/// shifting (decimal rollover `9 -> 10`, etc.), banner insertion, and page metadata framing.
+/// Stops at 1 event so a single oversized record cannot loop indefinitely.
+fn enforce_page_bounds(page: &mut Page, newest: bool, is_after: bool) -> Result<(), String> {
+    let trim_one = |events: &mut Vec<Event>| {
         if newest {
             events.remove(0);
-            total = total.saturating_sub(sizes.pop_front().unwrap_or(0));
         } else {
             events.pop();
-            total = total.saturating_sub(sizes.pop_back().unwrap_or(0));
         }
+    };
+    while page.events.len() > 200 {
+        trim_one(&mut page.events);
+    }
+    let recompute_before = |page: &mut Page| {
+        page.before = if is_after {
+            None
+        } else {
+            page.events
+                .first()
+                .and_then(|e| (e.cursor > 1).then_some(e.cursor))
+        };
+    };
+    recompute_before(page);
+    while page.events.len() > 1
+        && serde_json::to_vec(page).map_err(|e| e.to_string())?.len() > super::log::PAGE_BYTES
+    {
+        trim_one(&mut page.events);
+        recompute_before(page);
     }
     Ok(())
 }

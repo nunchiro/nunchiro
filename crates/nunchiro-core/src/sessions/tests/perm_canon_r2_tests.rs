@@ -716,9 +716,12 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
         })
         .owner_start()
         .prepare();
-    assert!(
-        claude_home.is_err(),
-        "Claude Home-locked seat must refuse typed permission_mode instead of silently ignoring it"
+    assert_eq!(
+        claude_home.err().as_deref(),
+        Some(
+            "permission_mode: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken"
+        ),
+        "Claude Home-locked seat must refuse typed permission_mode with the typed guard message"
     );
 
     // 2. Codex Home-locked seat must refuse typed permission_mode instead of overwriting it with Ask.
@@ -731,9 +734,12 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
         })
         .owner_start()
         .prepare();
-    assert!(
-        codex_home.is_err(),
-        "Codex Home-locked seat must refuse typed permission_mode instead of silently dropping it"
+    assert_eq!(
+        codex_home.err().as_deref(),
+        Some(
+            "permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken"
+        ),
+        "Codex Home-locked seat must refuse typed permission_mode with the typed guard message"
     );
 
     // 3. Internal no-MCP Codex start must refuse typed permission_mode instead of silently dropping it.
@@ -747,10 +753,68 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
         })
         .owner_start()
         .prepare();
-    assert!(
-        no_mcp_codex.is_err(),
-        "internal no-MCP Codex start must refuse typed permission_mode instead of silently dropping it"
+    assert_eq!(
+        no_mcp_codex.err().as_deref(),
+        Some(
+            "permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken"
+        ),
+        "internal no-MCP Codex start must refuse typed permission_mode with the typed guard message"
     );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it() {
+    use crate::api::CanonicalMode;
+    let home = r2_home("acp-home-lock-non-owner");
+    let user = home.join("user");
+    fs::create_dir_all(home.join("team/home")).unwrap();
+    let seat = crate::team::Team::open(&home).home();
+    let _env = IsolatedHome::new(&user);
+    let _seatbelt = crate::sandbox::daily::override_seatbelt_available(true);
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Auto, Some("opencode"))
+        .unwrap();
+
+    // Non-owner ACP start in the Home seat with typed permission_mode must be refused.
+    let caller = crate::grants::Caller {
+        id: "worker-seat".into(),
+        project: seat.clone(),
+    };
+    let non_owner_err = core
+        .launch_as(
+            Some(&caller),
+            StartSession {
+                kind: AgentKind::Acp,
+                project: seat.clone(),
+                args: vec!["opencode".into()],
+                permission_mode: Some(CanonicalMode::Manual),
+                ..StartSession::empty(AgentKind::Acp, seat.clone())
+            },
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .err()
+        .expect("non-owner ACP Home-locked start with typed permission_mode must fail");
+    assert_eq!(non_owner_err, "operation not granted");
+
+    // Owner contrast: ACP in the Home seat with typed permission_mode succeeds with Home lock & narrowed mode.
+    let owner_acp = core
+        .launch(StartSession {
+            kind: AgentKind::Acp,
+            project: seat.clone(),
+            args: vec!["opencode".into()],
+            permission_mode: Some(CanonicalMode::Manual),
+            ..StartSession::empty(AgentKind::Acp, seat.clone())
+        })
+        .owner_start()
+        .prepare()
+        .expect("owner ACP Home-locked start with typed permission_mode should succeed");
+    assert!(owner_acp.home_lock);
+    assert!(owner_acp.daily_sandbox.is_some());
+    assert_eq!(owner_acp.ran_mode.as_deref(), Some("manual"));
 
     let _ = fs::remove_dir_all(&home);
 }

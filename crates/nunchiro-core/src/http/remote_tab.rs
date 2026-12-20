@@ -210,6 +210,7 @@ pub(super) fn try_chat_text_frame(
             frame.id,
             frame.chat,
             frame.before,
+            frame.generation,
             env,
             remote,
             chat_watches,
@@ -239,10 +240,12 @@ pub(super) fn try_chat_text_frame(
     None
 }
 /// Handles a `ChatFrame` on the window loop (remote sessions relay via `RemoteTab` for owner windows only).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_chat_frame(
     frame_id: u64,
     chat: String,
     before: Option<u64>,
+    generation: Option<u64>,
     env: &TabEnv<'_>,
     remote: &mut Option<RemoteTab>,
     chat_watches: &mut BTreeMap<String, (u64, u64, u64)>,
@@ -278,7 +281,7 @@ pub(super) fn handle_chat_frame(
         {
             return Err("too many watched chat sessions".into());
         }
-        let reply = super::read_chat(env.registry, &chat, before, None, None)?;
+        let reply = super::read_chat(env.registry, &chat, before, None, generation)?;
         if before.is_none()
             && let Reply::ChatPage { page, .. } = &reply
         {

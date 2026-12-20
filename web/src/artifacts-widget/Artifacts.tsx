@@ -33,11 +33,11 @@ function useEvents(boot: Boot, session: string | null) {
     let alive = true;
     let run = 0; // a newer first page (reconnect, reset) ends the older loop
     // Ticket 1058: the newest page alone misses an artifact written earlier in a long session; page back (bounded) without drawing the chat.
-    const back = async (from: number | null) => {
+    const back = async (from: number | null, generation: number) => {
       const mine = ++run;
       for (let n = 0; alive && mine === run && from !== null && n < MAX_BACK; n++) {
-        const p = await chatFeed(boot).older(session!, from).catch(() => null);
-        if (!alive || mine !== run || !p) return;
+        const p = await chatFeed(boot).older(session!, from, generation).catch(() => null);
+        if (!alive || mine !== run || !p || p.generation !== generation) return;
         // Only what entries() reads, so a long session does not hold its whole chat here.
         const kept = p.events.filter((e) => e.data.kind === 'artifact' || e.data.kind === 'image' || e.data.kind === 'message');
         setHeld((h) => ({ ...h, events: mergeEvents(h.events, kept) }));
@@ -55,7 +55,7 @@ function useEvents(boot: Boot, session: string | null) {
         if (kind === 'reset') at.current = new Map();
         if (kind === 'live') for (const e of p.events) if (!at.current.has(e.cursor)) at.current.set(e.cursor, Date.now());
         setHeld((h) => (fresh(h) ? { session, generation: p.generation, events: p.events } : { ...h, events: mergeEvents(h.events, p.events), error: undefined }));
-        if (kind !== 'live') void back(p.before);
+        if (kind !== 'live') void back(p.before, p.generation);
       },
       error: (error) => setHeld((h) => ({ ...h, error })),
     });

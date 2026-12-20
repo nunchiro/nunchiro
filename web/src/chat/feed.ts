@@ -137,8 +137,9 @@ export class ChatFeed {
     c?.ws.close();
   }
 
-  private request(session: string, before: number | null): Promise<Page> {
-    return this.ask(before === null ? { chat: session } : { chat: session, before });
+  private request(session: string, before: number | null, generation?: number | null): Promise<Page> {
+    if (before === null) return this.ask({ chat: session });
+    return this.ask(generation == null ? { chat: session, before } : { chat: session, before, generation });
   }
 
   /** v2-8b: the PR badge for a session (window-only op; reads the local transcript, no network). */
@@ -199,8 +200,8 @@ export class ChatFeed {
     if (this.listeners.has(session)) this.subscribe(session);
   }
 
-  older(session: string, before: number): Promise<Page> {
-    return this.request(session, before);
+  older(session: string, before: number, generation?: number | null): Promise<Page> {
+    return this.request(session, before, generation);
   }
 
   close() {

@@ -603,7 +603,7 @@ fn assemble_fleet<'a>(
                 Request::Machine(crate::api::MachineReq::Health),
             ) {
                 Ok(Reply::Health { health: snap }) => {
-                    peer.reachability = if snap.machine.protocol != PROTOCOL {
+                    peer.reachability = if !crate::machines::accepts(snap.machine.protocol) {
                         Reachability::UpdateNeeded
                     } else {
                         Reachability::Online

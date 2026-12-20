@@ -107,12 +107,12 @@ function useChat(feed: ChatFeed, session: string, catchUp: () => void) {
     if (loading.current || state.before === null) return;
     loading.current = true;
     feed
-      .older(session, state.before)
+      .older(session, state.before, state.generation)
       .then((page) => dispatch({ type: 'older', page }))
       // Retry resubscribes and clears it; the next scroll asks for the page again.
       .catch((e: Error) => dispatch({ type: 'error', error: rawError(e), older: true }))
       .finally(() => (loading.current = false));
-  }, [feed, session, state.before, dispatch]);
+  }, [feed, session, state.before, state.generation, dispatch]);
   return { state, older };
 }
 

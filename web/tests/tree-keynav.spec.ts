@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { leadShell } from './leader-990';
 
 const repo = (core: Core, name: string) => {
   const p = core.project(name);
@@ -16,15 +17,15 @@ const grp = (app: Page, name: string) => app.locator(`.grp[data-project="${name}
 const head = (app: Page, name: string) => grp(app, name).locator('.row.head > button.n');
 const chev = (app: Page, name: string) => grp(app, name).locator('.row.head > button.chev');
 const wtRow = (app: Page, name: string) => app.locator('.row.wt2').filter({ hasText: name }).first();
-// v25-new-tab (needs 213): alpha's idle main-folder shell has a row of its own, first under the head (a `treerow`).
+// alpha's Lead in the main folder has a row of its own, first under the head (a `treerow`).
 const mainRow = (app: Page) => grp(app, 'alpha').locator('button.row.wt2[data-menu="treerow"]');
 const focused = (l: Locator) => expect(l).toBeFocused();
 
-/** alpha: a main shell and two worktrees (a-one has a session, a-two none); beta: a main shell and one worktree. */
+/** alpha: a Lead and two worktrees (a-one has a session, a-two none); beta: an ordinary shell (a tab only) and one worktree. */
 async function setup(app: Page, core: Core) {
   const a = repo(core, 'alpha');
   const b = repo(core, 'beta');
-  core.shell(a, 'alpha-main');
+  await leadShell(core, a, 'alpha-main');
   core.shell(b, 'beta-main');
   const one = create(core, a, 'a-one');
   core.cli('worktree', 'open', '--path', one.path, '--label', 'a-one', '--no-focus');

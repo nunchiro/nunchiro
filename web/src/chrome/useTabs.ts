@@ -74,7 +74,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
     const live = new Set(tabs.flatMap((id) => (byId.get(id)?.teammate && byId.get(id)?.state === 'running' ? [byId.get(id)!.teammate!] : [])));
     const gone = tabs.filter((id) => {
       const s = byId.get(id);
-      return !!s?.teammate && s.state !== 'running' && live.has(s.teammate);
+      return id !== active && !!s?.teammate && s.state !== 'running' && live.has(s.teammate); // the one on screen stays
     });
     if (gone.length) setTabs((t) => t.filter((id) => !gone.includes(id)));
   }, [tabs, byId]); // eslint-disable-line react-hooks/exhaustive-deps

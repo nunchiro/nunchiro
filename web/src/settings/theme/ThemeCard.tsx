@@ -3,11 +3,12 @@
 // diff + and - line). Colours are validated #rrggbb only,
 // through deriveTokens for the window and the palette as is for the terminal. An online card not fetched yet is a
 // neutral skeleton with its name. The mini window's words are sample code, not window text, so they stay literal.
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from '../../i18n';
 import { deriveTokens } from '../../themes/derive';
 import type { ThemeColors } from '../../themes/ghostty';
 import type { ThemePick } from '../../themes/nunchiro';
+import { imeKey } from '../../keys';
 import { Why, WhyFix } from '../shell/Row';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -73,22 +74,45 @@ function Menu({ t, name, items }: { t: T; name: string; items: [string, () => vo
     setOpen(false);
     toggle.current?.focus();
   };
+  // Esc closes the menu wherever the focus is (WebKit gives a clicked button none), never Settings behind it.
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || imeKey(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
+    window.addEventListener('keydown', esc, true);
+    return () => window.removeEventListener('keydown', esc, true);
+  }, [open]);
+  // It opens up over its own card; flip down only when top overflows and below has more room, and recalculate on resize.
+  const list = useRef<HTMLSpanElement>(null);
+  const [down, setDown] = useState(false);
+  useLayoutEffect(() => {
+    const el = list.current;
+    const btn = toggle.current;
+    if (!open || !el || !btn) return setDown(false);
+    const place = () => {
+      const r = btn.getBoundingClientRect();
+      const box = el.closest('.tscroll')?.getBoundingClientRect();
+      const top = Math.max(0, box?.top ?? 0);
+      const bottom = Math.min(window.innerHeight, box?.bottom ?? window.innerHeight);
+      const above = r.top - top;
+      const below = bottom - r.bottom;
+      setDown(above < el.getBoundingClientRect().height + 2 && below > above);
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
   return (
-    <span
-      className="tmenu"
-      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && open) {
-          e.stopPropagation();
-          close();
-        }
-      }}
-    >
+    <span className="tmenu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
       <button ref={toggle} className="btn tmore" aria-label={t('settings.theme.options', { name })} aria-expanded={open} onClick={() => setOpen(!open)}>
         ⋯
       </button>
       {open && (
-        <span className="tmenu-list" role="group" aria-label={t('settings.theme.options', { name })}>
+        <span ref={list} className="tmenu-list" data-down={down || undefined} role="group" aria-label={t('settings.theme.options', { name })}>
           {items.map(([label, act]) => (
             <button
               key={label}

@@ -7718,8 +7718,12 @@ fn merge_card_yes_with_card_kept_does_not_outlive_a_no() {
     let home = scratch("merge-yes-then-no");
     let mut core = Sessions::open(&home).unwrap();
     let ledger = crate::ledger::Ledger::open(&home);
+    let mate = crate::team::offered("Lead".into(), "Coordinate".into(), None);
+    let lead = crate::team::Team::open(&home).save(None, mate).unwrap()[0]
+        .id
+        .clone();
     let (task, _) = ledger
-        .make(&home, Some("lead"), "fig", &[], false, 1)
+        .make(&home, Some(&lead), "fig", &[], false, 1)
         .unwrap();
     let ask = queue::OwnerAsk::Merge {
         task: task.id.clone(),
@@ -11848,20 +11852,44 @@ fn parent_kept_on_resume() {
 #[test]
 fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
     let (mut core, mut launches, [lead, _, _, _]) = family("merge-yes-resume");
+    let mate = crate::team::offered("Lead".into(), "Coordinate".into(), None);
+    let bot = crate::team::Team::open(&core.home)
+        .save(None, mate)
+        .unwrap()[0]
+        .id
+        .clone();
     let conversation = store::new_id().unwrap();
     let meta = &mut core.entries.get_mut(&lead.id).unwrap().meta;
-    meta.teammate = Some("main".into());
+    meta.teammate = Some(bot.clone());
     meta.agent_session_id = Some(conversation.clone());
     let ledger = crate::ledger::Ledger::open(&core.home);
     let (task, _) = ledger
-        .make(&core.home, Some("main"), "Tax in cents", &[], false, 1)
+        .make(
+            &core.home,
+            Some(bot.as_str()),
+            "Tax in cents",
+            &[],
+            false,
+            1,
+        )
         .unwrap();
+    ledger
+        .attach(&task.id, &core.home.join("pending"), 2)
+        .unwrap();
+    assert!(
+        ledger
+            .close(&task.id, "done", 3)
+            .unwrap()
+            .closed
+            .unwrap()
+            .open_work
+    );
     let card = core.ask_merge(&lead.id, &task, "abcdef0123", None).unwrap();
     core.handle(Request::Session(crate::api::SessionReq::Close {
         id: lead.id.clone(),
     }))
     .unwrap();
-    assert_eq!(core.seat_of("main"), None, "the lead is down");
+    assert_eq!(core.seat_of(&bot), None, "the lead is down");
     core.answer(&card, queue::Answer::AllowOnce, true).unwrap();
     let mut launch = core
         .launch(StartSession {
@@ -11882,7 +11910,7 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
     launch.committed = true;
     launches.push(launch);
     let meta = &core.entries[&resumed.id].meta;
-    assert_eq!(meta.teammate.as_deref(), Some("main"));
+    assert_eq!(meta.teammate.as_deref(), Some(bot.as_str()));
     let sent: Vec<_> = meta
         .send_queue
         .iter()

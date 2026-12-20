@@ -28,8 +28,8 @@ const ownerScreen = (core: Core) => {
   const b = core.project('macmini');
   core.agent(a, 'one', 'go1');
   core.agent(a, 'two', 'go2');
-  core.agent(b, 'three', 'go3');
-  core.shell(b, 'four');
+  core.agent(b, 'three', 'go3', true);
+  core.wtShell(b, 'four');
 };
 
 test('owner_screen_labels_match_the_table (shots)', async ({ app, core }) => {
@@ -44,9 +44,9 @@ test('owner_screen_labels_match_the_table (shots)', async ({ app, core }) => {
   expect(got.filter((g) => g.kind === 'left').map((g) => g.label)).toEqual(['a', 'd', 'f', 'g']); // Tree Files Search Settings
   expect(by(/^\+ Project|Add a project/)).toEqual(['q']);
   expect(got.filter((g) => g.kind === 'project').map((g) => g.label)).toEqual(['p1', 'p2']);
-  // Ticket 570 (265cd9cde): the strip shows only the selected project's tabs (nunchiro: one, two); the tree still lists all four.
+  // Ticket 570 (265cd9cde): the strip shows only the selected project's tabs (nunchiro: one, two); an ordinary session has no tree row, so the tree adds a session label for the two that run in worktrees.
   expect(got.filter((g) => g.kind === 'tab').map((g) => g.label)).toEqual(['s1', 's2']);
-  expect(got.filter((g) => g.kind === 'session').map((g) => g.label).sort()).toEqual(['s1', 's2', 's3', 's4']);
+  expect(got.filter((g) => g.kind === 'session').map((g) => g.label).sort()).toEqual(['s3', 's4']);
   expect(by('Side chat')).toEqual(['e']);
   expect(by(/^Notifications for/)).toEqual(['r']);
   expect(by(/^Transcript view/)).toEqual([]); // ticket 473: an empty session has no view control

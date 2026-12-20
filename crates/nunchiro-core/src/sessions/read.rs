@@ -401,6 +401,11 @@ impl Sessions {
                 }
             }
         }
+        for (place, id) in crate::ledger::Ledger::open(&self.home).coordinator_map() {
+            if self.seat_now(&id).live {
+                by.entry(place).or_default().coordinator = Some(id);
+            }
+        }
         let roots = self
             .project_roots()
             .into_iter()
@@ -894,6 +899,7 @@ impl Sessions {
 /// Home view change 1: one project's registry facts for the digest (`Sessions::digest_facts`).
 #[derive(Default)]
 pub(crate) struct DigestFacts {
+    pub coordinator: Option<String>,
     pub working: usize,
     /// (decision id, observed at ms, session id).
     pub pending: Vec<(String, u64, String)>,

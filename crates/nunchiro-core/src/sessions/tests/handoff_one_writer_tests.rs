@@ -1,6 +1,6 @@
 //! Stop-first one-writer invariant for owner hand-off of a live Work Item writer seat.
 use super::*;
-
+mod task_hand;
 /// Starts a fake agent session running `/bin/cat` in `cwd`, tagged as `kind` with a valid checkout key.
 fn live_writer_in(core: &mut Sessions, project: &Path, cwd: &Path, kind: AgentKind) -> String {
     let mut launch = core

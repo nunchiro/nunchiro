@@ -1,4 +1,4 @@
-// Needs you tray content: always-reserved one-line slot directly above the composer.
+// Needs you tray content: a fixed one-line slot where the user placed it (the default window has none).
 // Shows a calm muted state line when 0 items wait (never 0 px, never layout jump).
 // Arrivals never take focus. While the pointer, focus, IME composition, or a recent scroll
 // is on the tray its order is frozen: new items append at the tail behind "new N" and retired
@@ -31,6 +31,7 @@ const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 export function trayWho(s: Session | undefined, d: Decision, byId: ReadonlyMap<string, Session>): string {
   if (d.board) return boardWho(d.board); // v1b-18: board
   if (d.owner?.type === 'effect_unknown') return words()('outbox.card.kindHelper'); // the core's own card: no session asked
+  if (d.owner?.type === 'install') return d.owner.name; // a bot template's card: no session asked
   if (!s) return words()('decisions.someSession');
   const child = sessionName(s);
   if (s.parent) {
@@ -267,6 +268,8 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
     });
     setWant((w) => ({ id: first.id, n: (w?.n ?? 0) + 1, at: Date.now() }));
   };
+  // When Open was last clicked: the second click of a double-click there answers nothing.
+  const openedAt = useRef(0);
   const send = (d: Decision, a: Act) => {
     if (busy) return;
     // V2-8e: one answer per item across the tray, the tree rows, the peek and the card.
@@ -353,13 +356,13 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
             {error}
           </span>
         )}
-        {/* Acts on press, before the card takes focus and swaps this for the answer buttons. */}
-        <button type="button" className="btn qopen" onMouseDown={(e) => (e.preventDefault(), onOpen(d))} onClick={(e) => e.detail === 0 && onOpen(d)}>
+        {/* No focus on press, so the card does not swap this for the answer buttons under the pointer. */}
+        <button type="button" className="btn qopen" onMouseDown={(e) => e.preventDefault()} onClick={() => ((openedAt.current = Date.now()), onOpen(d))}>
           {late ? t('rest.shell.strip.openTerminal') : t('rest.shell.strip.open')}
         </button>
         <span className="qacts">
           {p.acts.map((a) => (
-            <button type="button" key={a.label} className="btn" disabled={busy === id} onClick={() => send(d, a)}>
+            <button type="button" key={a.label} className="btn" disabled={busy === id} onClick={(e) => (e.detail > 0 && Date.now() - openedAt.current < 500 ? undefined : send(d, a))}>
               {a.label}
             </button>
           ))}

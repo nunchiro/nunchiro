@@ -23,13 +23,12 @@ async function scene(app: Page, core: Core) {
   git('commit', '-q', '-m', 'manifests');
   const a = core.agent(project, 'Settings search', 'never');
   const b = core.agent(project, 'Search index', 'never');
-  // Working rows: a main-folder session has its own tree row while it works or waits.
   core.hook(a.id, 'UserPromptSubmit');
   core.hook(b.id, 'UserPromptSubmit');
   await openWindow(app, {}, core);
   return { project, a, b };
 }
-const openSession = async (app: Page, id: string) => app.locator(`.tree button.row.wt2[data-menu-session="${id}"]`).click();
+const openSession = async (app: Page, id: string) => app.locator(`.tab[data-tab="${id}"]`).click();
 const headMenu = async (app: Page) => {
   await app.locator('.shead .hmore').click();
   const menu = app.getByRole('menu');
@@ -61,8 +60,9 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-flag`)).toHaveCount(0);
   await app.locator('.coord-line').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
-  // The tree row's own menu has the command too.
-  await app.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`).click({ button: 'right' });
+  // The lead has a row in the tree (the other session is a tab only); the row's own menu has the command too.
+  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`)).toHaveCount(0);
+  await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click({ button: 'right' });
   await expect(app.getByRole('menu').locator('[data-command="session.coordinate"]')).toBeVisible();
 });
 
@@ -70,7 +70,7 @@ test('coordinator_nudge_and_time: with no coordinator the tree offers one; with 
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
   const nudge = app.locator('[data-lead-suggest]');
-  await expect(nudge.getByRole('button')).toHaveText(['Lead from a session', 'Add a leader', '']);
+  await expect(nudge.getByRole('button')).toHaveText(['Lead from a session', 'Add a Lead', '']);
   await nudge.getByRole('button', { name: 'Lead from a session' }).click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
   await expect(nudge).toHaveCount(0);
@@ -317,4 +317,16 @@ test('ime_place_rules: a composing Enter or Escape keeps the path and judge fiel
   expect(place(core, project).judge).not.toBe('make 검사');
   await judge.press('Enter');
   await expect.poll(() => place(core, project).judge).toBe('make 검사');
+});
+
+test('stop_leading: after the Undo toast is gone the menu still takes the role back', async ({ app, core }) => {
+  const { project, a } = await scene(app, core);
+  await openSession(app, a.id);
+  await (await headMenu(app)).locator('[data-command="session.coordinate"]').click();
+  await expect.poll(() => place(core, project).coordinator).toBe(a.id);
+  const item = (await headMenu(app)).locator('[data-command="session.stop-coordinate"]');
+  await expect(item.locator('.mt')).toHaveText('Stop leading');
+  await item.click();
+  await expect.poll(() => place(core, project).coordinator ?? '').toBe('');
+  await expect(app.locator('.shead [data-coordinator]')).toHaveCount(0);
 });

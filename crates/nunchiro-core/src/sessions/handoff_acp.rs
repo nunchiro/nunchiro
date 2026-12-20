@@ -6,6 +6,7 @@ use super::handoff::{
     record_handoff_failure, same_start, wait_group_exited, wait_pid_exited,
 };
 use super::*;
+pub(crate) mod writer;
 
 /// Bounded wait for proving a stopped writer's process or group has exited off the registry lock.
 const HANDOFF_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -618,26 +619,19 @@ fn finish_item_handoff(
     prepared_handoff: PreparedHandoff,
     stop_res: StopHandlesResult,
 ) -> (Response, Option<OffLockStop>) {
-    let scrollback = match stop_res {
-        Ok(bytes) => bytes,
-        Err(failed) => {
-            let (err, unstopped, unproved) = *failed;
-            let orphan = sessions.restore_handoff_source(from, unstopped);
-            if orphan.is_none() {
-                super::exit_proof::record_hold(sessions, from, unproved, false, false);
-            }
-            return (Err(err), orphan.map(OffLockStop::Orphan));
+    let stopped = stop_res.is_ok();
+    if let Err(failure) = writer::finish_stop(sessions, from, stop_res) {
+        let (err, orphan) = *failure;
+        if stopped {
+            record_handoff_failure(
+                &crate::ledger::Ledger::open(home),
+                &task.id,
+                &task.place,
+                from,
+                &err,
+            );
         }
-    };
-    if let Err(e) = sessions.finalize_stopped_source(from, scrollback) {
-        record_handoff_failure(
-            &crate::ledger::Ledger::open(home),
-            &task.id,
-            &task.place,
-            from,
-            &e,
-        );
-        return (Err(e), None);
+        return (Err(err), orphan);
     }
     commit_item_handoff(
         sessions,

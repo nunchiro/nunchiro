@@ -20,7 +20,7 @@ test('walk10_korean_window_names: split shell, About version, tab dot and tree g
   await app.getByRole('dialog').getByRole('combobox').fill('오른쪽으로 나누기');
   await app.keyboard.press('Enter');
   await app.getByText('이 폴더에서 새 셸').click();
-  await expect(app.locator('.tree')).toContainText('새 터미널');
+  await expect(app.getByRole('region', { name: /^새 터미널/ })).toBeVisible();
   await expect(app.locator('body')).not.toContainText('split shell');
   // D3: About's version line has no English "unknown" (the web build has no app version).
   await app.getByRole('button', { name: '설정', exact: true }).click();

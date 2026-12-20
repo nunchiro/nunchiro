@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { chat, openChat, rec, append, test as chatTest } from './fixtures/chat/harness';
 
-type Row = { id: string; kind: string; project: string; label: string; state: string; agent_session_id: string | null };
+type Row = { id: string; kind: string; project: string; label: string; state: string; agent_session_id: string | null; completion_seq: number };
 const snap = (core: Core) => core.cli('snapshot', '--json').sessions as Row[];
 const tabIds = (p: Page) => p.locator('.tab[data-tab]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tab));
 const tab = (p: Page, id: string) => p.locator(`.tab[data-tab="${id}"]`);
@@ -29,6 +29,8 @@ chatTest('reopen_closed_chat_resumes_conversation: a closed chat tab whose sessi
   const s = chatCore.chat();
   append(s.file, rec.user('닫기 전 질문'), rec.assistant('닫기 전 답'));
   await openChat(page, s.id);
+  chatCore.turn(s.id); // a finished turn: a session with none restarts fresh
+  await expect.poll(() => snap(chatCore).find((x) => x.id === s.id)?.completion_seq).toBeGreaterThanOrEqual(1);
   await closeTab(page, s.id);
   await expect(tab(page, s.id)).toHaveCount(0);
   chatCore.cli('session', 'close', s.id); // the conversation is over; only its saved session id is left

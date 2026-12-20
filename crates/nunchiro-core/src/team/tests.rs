@@ -666,7 +666,12 @@ fn a_new_lead_opens_at_the_top_level_and_ignores_worker_models() {
         save(Some(chief.id.clone()), "Chief", true, None).level,
         None
     );
-    assert_eq!(save(None, "Helper", false, None).level, None);
+    let helper = save(None, "Helper", false, None);
+    assert_eq!(helper.level, None);
+    // Ticking and unticking "Leads this place" on a bot that exists picks no model for it.
+    let id = Some(helper.id.clone());
+    assert_eq!(save(id.clone(), "Helper", true, None).level, None);
+    assert_eq!(save(id, "Helper", false, None).level, None);
     assert_eq!(save(None, "Own", true, Some("smart")).level, None);
     // A new lead with an upper limit keeps Auto under it: a pin at deep would run above the user's limit.
     let capped = save_max(None, "Capped", true, None, Some(Level::Standard));

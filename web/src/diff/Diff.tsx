@@ -137,6 +137,12 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
   const [got, setGot] = useState<{ session: string | null; ask: 'session' | 'branch'; list: DiffList | null; error: string }>({ session: null, ask: 'session', list: null, error: '' });
   const [selected, setSelected] = useState<string | null>(null);
   const [jump, setJump] = useState(0); // ticket 374: a choice in the list (or openDiff) scrolls the stack to that file
+  const picked = useRef<string | null>(null); // the file a person chose; what the panel chose itself may change under it
+  const choose = (path: string) => {
+    picked.current = path;
+    setSelected(path);
+    setJump((n) => n + 1);
+  };
   const [force, setForce] = useState(0); // the refresh button re-reads the patches too (diff/Stack.tsx)
   const fresh = useRef(true); // ticket 463: Diff opened or Refresh pressed: the core reads git now, not its kept list
   const [pinned, setPinned] = useState<{ session: string | null; files: string[] } | null>(null); // an old turn row's files
@@ -209,6 +215,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
   const wantGit = !!owner && !machine;
 
   useEffect(() => {
+    picked.current = focus.path ?? null;
     setPinned(null);
     setViewed(new Map());
     setPopOpen(false);
@@ -249,6 +256,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     };
   }, [popOpen]);
   useEffect(() => {
+    picked.current = focus.path ?? null;
     setSelected(focus.path ?? null);
     setJump((n) => n + 1);
     setPinned(focus.files ? { session, files: focus.files } : null);
@@ -288,8 +296,10 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
         const next = r as DiffList;
         setGot({ session, ask, list: next, error: '' });
         // A refresh keeps the file being read; the first list opens at the asked path, else the first tracked file.
-        const firstPrimary = partitionFiles(next.files).primary[0]?.path ?? next.files[0]?.path ?? null;
-        setSelected((path) => (next.files.some((f) => f.path === path) ? path : focus.path ?? firstPrimary));
+        // An untracked file nobody picked (all there was to show) gives way to the first tracked change.
+        const parts = partitionFiles(next.files);
+        const firstPrimary = parts.primary[0]?.path ?? null;
+        setSelected((path) => (path !== picked.current && parts.local.some((f) => f.path === path) ? firstPrimary : next.files.some((f) => f.path === path) ? path : focus.path ?? firstPrimary));
       })
       .catch((e: Error) => live && setGot({ session, ask, list: null, error: rawError(e) }));
     return () => {
@@ -355,8 +365,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     if (!primary.length) return;
     const baseIdx = primaryIdx < 0 ? 0 : primaryIdx;
     const nextIdx = Math.max(0, Math.min(primary.length - 1, baseIdx + delta));
-    setSelected(primary[nextIdx].path);
-    setJump((n) => n + 1);
+    choose(primary[nextIdx].path);
   };
   const base = list?.base;
   // An SSH session (`machine`) has no button: its prompt would go to this Mac's core, which does not have it.
@@ -449,7 +458,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
           aria-pressed={current === f.path}
           data-path={f.path}
           tabIndex={f.path === stop ? 0 : -1}
-          onClick={() => (setSelected(f.path), setJump((n) => n + 1), setPopOpen(false))}
+          onClick={() => (choose(f.path), setPopOpen(false))}
         >
           <FileIcon name={f.path} />
           <span className="dname">
@@ -518,7 +527,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     <div className="dnote" role="note">
       {t('diffview.untrackedNotice')}{' '}
       {primary[0] && (
-        <button type="button" className="dlink" onClick={() => (setSelected(primary[0].path), setJump((n) => n + 1))}>
+        <button type="button" className="dlink" onClick={() => choose(primary[0].path)}>
           {t('diffview.backToTracked')}
         </button>
       )}

@@ -8,16 +8,18 @@ import type { Session } from '../types';
 import { moveProject } from './dragProject';
 import { enT, type ProjectTree, type T } from './state';
 
+// A project head's own actions: nothing here acts on the session in front (its row, its tab and its header do).
+const PROJECT = ['session.new', 'worktree.tidy', 'tree.clear-finished', 'worktree.create'];
 // The menu offers a surface's commands in the palette's order: the order here is the menu's order.
 Object.assign(SURFACES, {
   // Ticket 990: 'lead.add' (Add a leader…) is listed only while the project has no lead (LeaderDialog.leaderCommands);
   // ticket 1096: 'lead.fresh' (New Lead conversation) only while it has one; 'notes.on' only while its project notes are off.
-  project: [...SURFACES.tree, 'worktree.create', 'lead.add', 'lead.fresh', 'notes.on', ...FILING, 'group.remove', ...FOLDER, 'project.remove'],
+  project: [...PROJECT, 'lead.add', 'lead.fresh', 'notes.on', ...FILING, 'group.remove', ...FOLDER, 'project.remove'],
   // An ungrouped project's row has nothing to remove it from: the menu does not offer it (it cannot show an item disabled).
-  'project-loose': [...SURFACES.tree, 'worktree.create', 'lead.add', 'lead.fresh', 'notes.on', ...FILING, ...FOLDER, 'project.remove'],
+  'project-loose': [...PROJECT, 'lead.add', 'lead.fresh', 'notes.on', ...FILING, ...FOLDER, 'project.remove'],
   // 370: Remove was never checked against another machine's sessions, so those heads do not offer it.
-  'project-remote': [...SURFACES.tree, 'worktree.create', ...FILING, 'group.remove', ...FOLDER],
-  'project-remote-loose': [...SURFACES.tree, 'worktree.create', ...FILING, ...FOLDER],
+  'project-remote': [...PROJECT, ...FILING, 'group.remove', ...FOLDER],
+  'project-remote-loose': [...PROJECT, ...FILING, ...FOLDER],
   // 370: a project with no session. session.* and worktree.create would act on the active session's project, so they are not here.
   'project-empty': ['lead.add', 'lead.fresh', 'notes.on', ...FILING, 'group.remove', ...FOLDER],
   'project-empty-loose': ['lead.add', 'lead.fresh', 'notes.on', ...FILING, ...FOLDER],

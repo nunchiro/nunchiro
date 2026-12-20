@@ -2,11 +2,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { boxes, expect, openWindow, test, unmoved, type Core, stripOnTop } from './fixtures';
-import { openQuiet } from './tree-seed';
+import { arrive, openQuiet } from './tree-seed';
 
 test.beforeEach(({ core }) => stripOnTop(core, { below: true })); // D5b: the default window has no AGENTS rows; ticket 180: strip under the composer (needs 107)
 
-const arrive = (dir: string, trigger: string) => fs.writeFileSync(path.join(dir, trigger), '');
 /** The default fake leaves its dialog on screen after an answer; this one clears it, so the item really resolves. */
 const clearing = (core: Core) => {
   const file = path.join(core.home, 'bin/claude');
@@ -45,9 +44,9 @@ path = ${JSON.stringify(path.join(core.home, 'cards.json'))}
   write([]);
   return () => write([{ id: 'c1', title: 'Card c1', updated_at: 1, project, needs_decision: { question: 'Ship it?' } }]);
 }
-// v25-new-tab (ticket 294 item 4, needs 213): an expanded project draws its idle main-folder sessions as rows of their own
-// (before, the head was their row). Specs below that counted rows follow that.
-test('tree C: a project with one idle session shows its head row and that session\'s row', async ({ app, core }) => {
+// An expanded project draws its Lead, its bots and its worktrees. An ordinary session of the main folder is a tab, so the
+// specs below that are about a session's row start it in a worktree.
+test('tree C: a project with one ordinary session shows its head row alone; the session is a tab', async ({ app, core }) => {
   core.shell(core.project('nunchiro'), 'shell');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
@@ -55,14 +54,14 @@ test('tree C: a project with one idle session shows its head row and that sessio
   await expect(grp.locator('.head')).toBeVisible();
   await expect(grp.locator('.q')).toHaveCount(0);
   await expect(grp.locator('.more')).toHaveCount(0);
-  await expect(grp.locator('.row')).toHaveCount(2);
-  await expect(grp.locator('.row.wt2')).toHaveText(/shell/);
+  await expect(grp.locator('.row')).toHaveCount(1);
+  await expect(app.locator('.tab').filter({ hasText: 'shell' })).toHaveCount(1);
   await expect(grp).not.toContainText('+N');
 });
 
 test('tree C: one waiting item marks its row and no +N', async ({ app, core }) => {
   const p = core.project('nunchiro');
-  core.agent(p, 'agent-a', 'go-a');
+  core.agent(p, 'agent-a', 'go-a', true);
   await openWindow(app);
   const grp = grpOf(app, 'nunchiro');
   await expect(asks(grp)).toHaveCount(0);
@@ -77,7 +76,7 @@ test('tree C: a collapsed project hides its worktree rows, shows a waiting sessi
   const git = (...args: string[]) => execFileSync('git', ['-C', p, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
   git('init', '-q');
   git('commit', '-q', '--allow-empty', '-m', 'init');
-  const ui = core.agent(p, 'ui-02', 'go');
+  const ui = core.agent(p, 'ui-02', 'go', true);
   core.cli('session', 'start', '--kind', 'shell', '--project', p, '--label', 'wt', '--worktree', '--', '/bin/cat'); // a worktree row to hide
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
@@ -103,9 +102,9 @@ test('tree C: a collapsed project hides its worktree rows, shows a waiting sessi
 test('tree C: two projects, pointer on one while the other receives items: neither moves, arrivals wait as "new N"', async ({ app, core }) => {
   const a = core.project('alpha');
   const b = core.project('beta');
-  core.agent(a, 'a1', 'go-1');
-  core.agent(a, 'a2', 'go-2');
-  core.agent(a, 'a3', 'go-3');
+  core.agent(a, 'a1', 'go-1', true);
+  core.agent(a, 'a2', 'go-2', true);
+  core.agent(a, 'a3', 'go-3', true);
   core.shell(b, 'b1');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
@@ -132,7 +131,7 @@ test('tree C: two projects, pointer on one while the other receives items: neith
 
 test('tree C: keyboard focus freezes rows and chip the same way', async ({ app, core }) => {
   const a = core.project('alpha');
-  core.agent(a, 'a1', 'go-1');
+  core.agent(a, 'a1', 'go-1', true);
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
   await app.locator('.grp[data-project="alpha"] .head .n').focus();
@@ -155,7 +154,7 @@ test('tree C: a worktree shows as its own row (rail and icon) whenever the proje
   await openWindow(app);
   const grp = app.locator('.grp[data-project="repo"]');
   await expect(grp.getByRole('button', { name: /worktree 1/ })).toHaveCount(0);
-  await expect(grp.locator('.row.wt2:not([data-menu="treerow"])')).toHaveCount(1); // the main folder's idle session has its own `treerow`
+  await expect(grp.locator('.row.wt2:not([data-menu="treerow"])')).toHaveCount(1); // the main folder's idle session has none
   await expect(grp.locator('.row.wt2:not([data-menu="treerow"]) .ic svg')).toHaveCount(0); // ticket 1041: an idle row is bare (owner 11-22)
   await grp.getByRole('button', { name: 'Collapse repo' }).click(); // a user-folded project hides its rows
   await expect(grp.locator('.row.wt2')).toHaveCount(0);
@@ -163,8 +162,8 @@ test('tree C: a worktree shows as its own row (rail and icon) whenever the proje
 
 test('tree C: an item arriving while hovered changes no row and shows the new chip, then applies after leave', async ({ app, core }) => {
   const p = core.project('alpha');
-  core.agent(p, 'a1', 'go-1');
-  core.agent(p, 'a2', 'go-2');
+  core.agent(p, 'a1', 'go-1', true);
+  core.agent(p, 'a2', 'go-2', true);
   core.shell(core.project('beta'), 'b1');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
@@ -202,7 +201,7 @@ test('tree C: a worktree line that appears while hovered shows only after leave'
 
 test('tree C: collapsed during a freeze, the head counts follow and the rows come back expanded after leave', async ({ app, core }) => {
   const p = core.project('alpha');
-  core.agent(p, 'a1', 'go-1');
+  core.agent(p, 'a1', 'go-1', true);
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
   const alpha = grpOf(app, 'alpha');
@@ -216,7 +215,7 @@ test('tree C: collapsed during a freeze, the head counts follow and the rows com
 test('tree C: answering while hovered keeps the head count until the pointer leaves', async ({ app, core }) => {
   clearing(core);
   const p = core.project('alpha');
-  const a = core.agent(p, 'a1', 'go-1');
+  const a = core.agent(p, 'a1', 'go-1', true);
   core.shell(core.project('beta'), 'b1');
   // V1A-46: the hover hold also ends after 5 s idle (Sidebar IDLE_MS), and the answer's Enter alone may wait 3 s (core
   // SETTLE): on a loaded host the real clock released the row before the checks below.
@@ -248,7 +247,7 @@ test('tree C: answering while hovered keeps the head count until the pointer lea
 
 test('tree C: the head count matches the rows that ask; a board item counts on neither', async ({ app, core }) => {
   const p = core.project('alpha');
-  for (const t of ['a', 'b', 'c']) core.agent(p, `agent-${t}`, `go-${t}`);
+  for (const t of ['a', 'b', 'c']) core.agent(p, `agent-${t}`, `go-${t}`, true);
   const q = core.project('beta');
   core.shell(q, 'beta shell');
   const flag = boardCard(core, q);
@@ -268,8 +267,8 @@ test('tree C: the head count matches the rows that ask; a board item counts on n
 
 test('tree C: the chip has an accessible name', async ({ app, core }) => {
   const p = core.project('alpha');
-  core.agent(p, 'a1', 'go-1');
-  core.agent(p, 'a2', 'go-2');
+  core.agent(p, 'a1', 'go-1', true);
+  core.agent(p, 'a2', 'go-2', true);
   await openWindow(app);
   const alpha = grpOf(app, 'alpha');
   arrive(p, 'go-1');
@@ -296,7 +295,7 @@ const RELEASES: [string, (app: import('@playwright/test').Page) => Promise<void>
 for (const [name, release] of RELEASES) {
   test(`tree C: the freeze releases on ${name}`, async ({ app, core }) => {
     const p = core.project('alpha');
-    core.agent(p, 'a1', 'go-1');
+    core.agent(p, 'a1', 'go-1', true);
     core.shell(core.project('beta'), 'b1');
     openQuiet(core); // V2-9a: quiet projects start folded
     await openWindow(app);
@@ -312,8 +311,8 @@ for (const [name, release] of RELEASES) {
 
 test('tree C: a parked pointer releases after 5 s idle and a pointer move freezes again', async ({ app, core }) => {
   const p = core.project('alpha');
-  core.agent(p, 'a1', 'go-1');
-  core.agent(p, 'a2', 'go-2');
+  core.agent(p, 'a1', 'go-1', true);
+  core.agent(p, 'a2', 'go-2', true);
   core.shell(core.project('beta'), 'b1');
   await app.clock.install();
   openQuiet(core); // V2-9a: quiet projects start folded
@@ -338,7 +337,7 @@ test('tree C: a parked pointer releases after 5 s idle and a pointer move freeze
 
 test('tree C: the chip is one persistent live region: empty first, then holding the text', async ({ app, core }) => {
   const p = core.project('alpha');
-  core.agent(p, 'a1', 'go-1');
+  core.agent(p, 'a1', 'go-1', true);
   core.shell(core.project('beta'), 'b1');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);

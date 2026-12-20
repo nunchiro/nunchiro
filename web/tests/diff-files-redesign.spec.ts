@@ -152,37 +152,54 @@ test('diff_all_files_default_one_file_viewed_fold_and_full_file_toggle', async (
   await expect(dock.locator('.dtree')).toHaveCount(0);
 });
 
-test('diff_dark_highlights_softened_while_light_unchanged', async ({ page, chatCore }) => {
+test('diff_rows_read_green_and_red_in_the_default_themes', async ({ page, chatCore }) => {
   const { s } = gitSession(chatCore, { 'a.ts': 'const x = 1;\n' }, { 'a.ts': 'const x = 2;\n' });
   await openChat(page, s.id);
   await openDiffDock(page);
   const dock = diffDock(page);
-  const addRow = dock.locator('tr.add').first();
-  const delRow = dock.locator('tr.del').first();
-  await expect(addRow).toBeVisible();
-  await expect(delRow).toBeVisible();
+  await expect(dock.locator('tr.add').first()).toBeVisible();
+  const panels = new Set<string>();
+  for (const scheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator('html')).toHaveCSS('color-scheme', new RegExp(scheme));
+    // What the eye gets: the row's tint painted over the panel behind it, as sRGB bytes.
+    const [panel, add, del] = await dock.evaluate((el) => {
+      const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const panel = getComputedStyle(document.documentElement).getPropertyValue('--panel');
+      const over = (paint: string) => {
+        for (const p of [panel, paint]) (c.fillStyle = p), c.fillRect(0, 0, 1, 1);
+        return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const bg = (row: string) => getComputedStyle(el.querySelector(row)!).backgroundColor;
+      return [over(panel), over(bg('tr.add')), over(bg('tr.del'))];
+    });
+    panels.add(String(panel));
+    expect.soft(add[1] - Math.max(add[0], add[2]), `${scheme} added row ${add}`).toBeGreaterThanOrEqual(10);
+    expect.soft(del[0] - Math.max(del[1], del[2]), `${scheme} removed row ${del}`).toBeGreaterThanOrEqual(10);
+  }
+  expect(panels.size, 'both themes were measured').toBe(2);
+});
 
-  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
-  const [addBg, delBg, wantAdd, wantDel] = await dock.evaluate((el) => {
-    const probe = (expr: string) => {
-      const span = document.createElement('span');
-      span.style.background = expr;
-      el.append(span);
-      const v = getComputedStyle(span).backgroundColor;
-      span.remove();
-      return v;
-    };
-    const addEl = el.querySelector('tr.add')!;
-    const delEl = el.querySelector('tr.del')!;
-    return [
-      getComputedStyle(addEl).backgroundColor,
-      getComputedStyle(delEl).backgroundColor,
-      probe('color-mix(in srgb, var(--ok) 9%, transparent)'),
-      probe('color-mix(in srgb, var(--bad) 8%, transparent)'),
-    ];
-  });
-  expect(addBg).toBe(wantAdd);
-  expect(delBg).toBe(wantDel);
+test('diff_leaves_an_untracked_file_for_the_first_tracked_change', async ({ page, chatCore }) => {
+  const { dir, s } = gitSession(chatCore, { 'src/a.ts': 'const a = 1;\n', 'src/b.ts': 'const b = 1;\n' }, { 'notes.txt': 'mine\n' });
+  await openChat(page, s.id);
+  await openDiffDock(page);
+  const dock = diffDock(page);
+  await expect(dock.locator('.dpick-nm')).toHaveText('notes.txt');
+  // Nobody picked the untracked file: the first tracked change takes the view.
+  fs.writeFileSync(path.join(dir, 'src/b.ts'), 'const b = 2;\n');
+  await dock.getByRole('button', { name: 'Refresh Diff' }).click();
+  await expect(dock.locator('.dpick-nm')).toHaveText('b.ts');
+  await expect(dock.getByRole('region', { name: 'Diff of src/b.ts' })).toBeVisible();
+  // A file the person picked stays.
+  await dock.locator('.dpick').click();
+  await dock.locator('.dpop button[data-local-toggle]').click();
+  await dock.locator('.dpop [data-path="notes.txt"]').click();
+  await expect(dock.locator('.dpick-nm')).toHaveText('notes.txt');
+  fs.writeFileSync(path.join(dir, 'src/a.ts'), 'const a = 2;\n');
+  await dock.getByRole('button', { name: 'Refresh Diff' }).click();
+  await expect(dock.locator('[data-viewed-count]')).toContainText('0/2');
+  await expect(dock.locator('.dpick-nm')).toHaveText('notes.txt');
 });
 
 test('files_three_tier_folder_colors_tinted_default_and_search', async ({ page, chatCore }) => {

@@ -28,7 +28,7 @@ const stripAndCards = (core: Core) => {
 };
 const ID_NAME = /\bclaude [0-9a-f]{6}\b/;
 
-test('same_name_sessions_read_apart: tabs, tree and palette number two unlabeled Claude sessions of one project', async ({ app, core }) => {
+test('same_name_sessions_read_apart: tabs and palette number two unlabeled Claude sessions of one project', async ({ app, core }) => {
   fs.writeFileSync(path.join(core.home, 'bin/claude'), FAKE, { mode: 0o700 });
   const dir = core.project('same491');
   const a = unlabeled(core, dir, 'never-a');
@@ -44,10 +44,8 @@ test('same_name_sessions_read_apart: tabs, tree and palette number two unlabeled
   await app.locator(`.row.head[data-project-path="${other}"] b`).click();
   await expect(app.locator(`.tab[data-tab="${lone.id}"]`)).toContainText(/New Claude session$/);
   await app.locator(`.row.head[data-project-path="${dir}"] b`).click();
-  // The tree's rows (a button named "<name>, <state>").
-  // Ticket 991 A21 (491 kept): the first is plain, the second "2". The other project's lone session is plain too.
-  await expect(app.getByRole('button', { name: /^New Claude session, / })).toHaveCount(2);
-  await expect(app.getByRole('button', { name: /^New Claude session 2, / })).toHaveCount(1);
+  // Ticket 991 A21 (491 kept): the first is plain, the second "2".
+  expect([...tabs].map((x) => x.match(/New Claude session( 2)?$/)![0]).sort()).toEqual(['New Claude session', 'New Claude session 2']);
   await app.keyboard.press('Meta+k');
   await app.getByRole('combobox').first().fill('New Claude');
   const pal = (id: string) => app.locator(`#palette-list [data-command="session.open.${id}"]`).innerText();

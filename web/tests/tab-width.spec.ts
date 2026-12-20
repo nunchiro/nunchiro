@@ -62,17 +62,15 @@ test('tab_menu_stops_session: a shell at work offers Stop this session in its ta
   await expect(tab.locator('.tdot')).toHaveAttribute('data-s', 'done');
 });
 
-// Ticket 996 (owner 11-19, draft A; mockup docs/design/tabs-sizing-1119.html): tabs share the strip and shrink together from
-// 180 px to 68 px, where the icon, the dot and a few letters still show; the shown tab keeps its whole name; only below that
-// floor does the strip scroll (with the active tab in view).
-test('full_strip_shrinks_then_scrolls: tabs shrink to 68-180 px with a few letters each, the shown one keeps its name; a strip scrolls only at the floor', async ({ app, core }) => {
+// A session tab is 112 to 200 px wide (docs/design/design-book/tokens.css) and never shrinks to fit: the strip scrolls
+// sideways, with the active tab in view. The shown tab may be wider, for its whole name.
+test('full_strip_scrolls: every tab keeps 112-200 px and the letters of its name, the shown one keeps its name whole; a full strip scrolls', async ({ app, core }) => {
   const p = core.project('demo');
   for (let i = 1; i <= 8; i++) core.shell(p, `a-long-session-name-${i}`);
   for (const width of [1000, 2400]) {
     await app.setViewportSize({ width, height: 700 });
     if (width === 1000) {
       await openWindow(app);
-      for (let i = 1; i <= 8; i++) await app.locator('.tree .row.wt2').filter({ hasText: `a-long-session-name-${i}` }).first().click();
     }
     const m = await app.locator('.tabs').first().evaluate((e) => {
       // Seen letters: how many of a name's first characters lie on its one drawn line, inside its box (.wordcut wraps the rest).
@@ -100,11 +98,11 @@ test('full_strip_shrinks_then_scrolls: tabs shrink to 68-180 px with a few lette
       };
     });
     expect(m.tabs.length).toBe(8);
+    expect(m.scroll).toBe(width === 1000); // eight long names fit the wide window only
     for (const t of m.tabs.filter((t) => !t.on)) {
-      expect(t.width).toBeGreaterThanOrEqual(68);
-      expect(t.width).toBeLessThanOrEqual(180);
-      expect(t.seen).toBeGreaterThanOrEqual(2); // a few letters at the floor, not an icon and a dot only (look 1117 v4f)
-      if (m.scroll) expect(t.width).toBeLessThanOrEqual(69); // the strip scrolls only once every other tab is at the floor
+      expect(t.width).toBeGreaterThanOrEqual(112);
+      expect(t.width).toBeLessThanOrEqual(200);
+      expect(t.seen).toBeGreaterThanOrEqual(10); // the name can be read, not an icon and a dot only
     }
     const on = m.tabs.find((t) => t.on)!;
     expect(on.seen).toBe(on.length); // the shown tab keeps its whole name

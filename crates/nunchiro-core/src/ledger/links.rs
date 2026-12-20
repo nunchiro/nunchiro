@@ -77,6 +77,16 @@ pub fn dedup_links(links: &mut Vec<Link>) {
 /// resolve deterministically to their own canonical root without infinite looping) and produces one
 /// collapsed `Worker` per chain in first-seen root order (§3.1).
 pub fn workers(task: &Task, state_of: impl Fn(&str) -> WorkerState) -> Vec<Worker> {
+    collapse(task, state_of, false)
+}
+
+/// Close warnings must point to a seat that can still be stopped. Other views
+/// retain the latest attempt, including a stopped follower.
+pub(super) fn blocking_workers(task: &Task, state_of: impl Fn(&str) -> WorkerState) -> Vec<Worker> {
+    collapse(task, state_of, true)
+}
+
+fn collapse(task: &Task, state_of: impl Fn(&str) -> WorkerState, prefer_live: bool) -> Vec<Worker> {
     let index: HashMap<&str, (usize, &Seat)> = task
         .seats
         .iter()
@@ -100,8 +110,19 @@ pub fn workers(task: &Task, state_of: impl Fn(&str) -> WorkerState) -> Vec<Worke
         let state = state_of(seat.session.as_str());
         if let Some(entry) = groups.get_mut(&root) {
             entry.2 = entry.2.saturating_add(1);
+            let priority = |s| match s {
+                Some(WorkerState::Working) => 2,
+                Some(WorkerState::Unknown) => 1,
+                _ => 0,
+            };
+            let newer = seat.at >= entry.1;
+            let choose = if prefer_live {
+                (priority(Some(state)), seat.at) >= (priority(entry.3), entry.1)
+            } else {
+                newer
+            };
             entry.3 = live(state, entry.3);
-            if seat.at >= entry.1 {
+            if choose {
                 entry.0 = seat.session.as_str();
                 entry.1 = seat.at;
             }

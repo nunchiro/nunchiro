@@ -126,7 +126,7 @@ impl Ledger {
                 let t = s
                     .tasks
                     .iter_mut()
-                    .find(|t| t.id == id && t.closed.is_none())
+                    .find(|t| t.id == id && close::mergeable(t))
                     .ok_or_else(|| format!("no open task {id}"))?;
                 grant(t, revision);
                 t.merge = Some(MergeOk {
@@ -149,7 +149,7 @@ impl Ledger {
             match s
                 .tasks
                 .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none() && t.merge.is_some())
+                .find(|t| t.id == id && close::mergeable(t) && t.merge.is_some())
             {
                 Some(t) => {
                     if let Some(no) = t.merge.take() {
@@ -182,7 +182,7 @@ impl Ledger {
                 let place = s
                     .tasks
                     .iter()
-                    .find(|t| t.id == id && t.closed.is_none())
+                    .find(|t| t.id == id && close::mergeable(t))
                     .map(|t| t.place.clone())
                     .ok_or_else(|| format!("no open task {id}"))?;
                 let rules = s.places.get(&place).cloned().unwrap_or_default();
@@ -192,7 +192,7 @@ impl Ledger {
                 let t = s
                     .tasks
                     .iter_mut()
-                    .find(|t| t.id == id && t.closed.is_none())
+                    .find(|t| t.id == id && close::mergeable(t))
                     .ok_or_else(|| format!("no open task {id}"))?;
                 // Kept with the branch this yes names: its commits are reviewed work there and nowhere else.
                 for c in revision.split_whitespace() {
@@ -221,11 +221,9 @@ impl Ledger {
     pub fn rekey(&self, place: &Path, to: &str) -> Result<usize, String> {
         self.change(|s| {
             let mut n = 0;
-            for t in s
-                .tasks
-                .iter_mut()
-                .filter(|t| t.place == place && t.closed.is_none() && t.lead.as_deref() != Some(to))
-            {
+            for t in s.tasks.iter_mut().filter(|t| {
+                t.place == place && close::mergeable(t) && t.lead.as_deref() != Some(to)
+            }) {
                 t.lead = Some(to.into());
                 n += 1;
             }
@@ -273,7 +271,7 @@ pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now
             t.granted_into
                 .retain(|(_, into)| now.default_branch.as_ref() != Some(into));
         }
-        if t.closed.is_none() && t.merge.as_ref().is_some_and(|m| m.into.is_some()) {
+        if close::mergeable(t) && t.merge.as_ref().is_some_and(|m| m.into.is_some()) {
             t.merge = None;
         }
     }

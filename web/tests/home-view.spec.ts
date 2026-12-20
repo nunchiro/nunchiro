@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { expect, nunchiro, openWindow, test } from './fixtures';
+import { openSessionFromPalette, expect, nunchiro, openWindow, test } from './fixtures';
 import { asSeat, mates, openSeat, openTeam, owner, sessions, tokenClaude, tokenOf } from './leader-990';
 import { cardsInThisFile } from './digest-cards';
 
@@ -42,9 +42,9 @@ test('home_view (Home change 1, 2, 4): three parts, the chip and the rows come f
   await expect(a).toHaveAttribute('data-word', 'needs');
   await expect(a.locator('.lead-who')).toContainText('0 tasks · 1 needs you');
   await expect(b).toHaveAttribute('data-word', 'quiet');
-  await expect(b.locator('.lead-who')).toContainText('no leader');
+  await expect(b.locator('.lead-who')).toContainText('no Lead');
   await expect(b.locator('.lead-answer')).toHaveCount(0);
-  await expect(b.locator('.home-add')).toHaveText('Add a leader');
+  await expect(b.locator('.home-add')).toHaveText('Add a Lead');
 
   // Bots: one row per Home bot with its job's first line, and the way to add one.
   await view.getByRole('tab', { name: 'Bots' }).click();
@@ -109,7 +109,7 @@ test('home_tree (Home change 3): the Home lead first; an assistant only while it
   const inbox = await openSeat(app, core, 'Inbox');
   await expect(group.locator('.home-mate[data-mate="mate-inbox"]')).toHaveCount(1);
   await expect(group.locator('.home-rest')).toContainText('1 resting');
-  await app.locator(`.tree .row.wt2[data-menu-session="${a1.id}"]`).click();
+  await openSessionFromPalette(app, a1.id); // another project's ordinary session: no tab in this strip, no row
   await expect(group.locator('.home-mate[data-mate="mate-inbox"]')).toHaveCount(0);
   core.hook(inbox, 'UserPromptSubmit');
   await expect(group.locator('.home-mate[data-mate="mate-inbox"]')).toHaveCount(1);
@@ -169,8 +169,8 @@ test('home_counts (look 1117 v3 N1, N2): no leader is never counted; a pending d
   await expect(chip).not.toContainText(/needs? you/);
   for (const row of [shopRow, toolRow]) {
     await expect(row).toHaveAttribute('data-word', 'quiet');
-    await expect(row.locator('.lead-who')).toContainText('no leader');
-    await expect(row.locator('.home-add')).toHaveText('Add a leader');
+    await expect(row.locator('.lead-who')).toContainText('no Lead');
+    await expect(row.locator('.home-add')).toHaveText('Add a Lead');
   }
   // A turn starts: working.
   core.hook(perm.id, 'UserPromptSubmit');
@@ -184,7 +184,7 @@ test('home_counts (look 1117 v3 N1, N2): no leader is never counted; a pending d
   await expect(shopRow.locator('.lead-who')).toContainText('perm-1: ');
   await expect(shopRow.locator('.lead-who')).not.toContainText('{'); // v4 N2: the ask's words, never the hook's raw JSON
   await expect(shopRow.locator('.lead-who')).not.toContainText('working');
-  await expect(shopRow.locator('.lead-who')).not.toContainText('no leader');
+  await expect(shopRow.locator('.lead-who')).not.toContainText('no Lead');
   await expect(shopRow.locator('.lead-answer')).toHaveText('Answer');
   await expect(toolRow).toHaveAttribute('data-word', 'quiet');
   await expect(chip).toContainText('2 projects · 1 needs you');
@@ -221,7 +221,7 @@ test('home_chip_is_decisions_count (seventh look, Home S2): the lead\'s own ques
   await app.locator('#icon-decisions').click();
   await expect(app.locator('.dw .dw-count')).toHaveText('1 waiting');
   // Behind another tab the request is in Decisions again: 2 there and on the Team icon.
-  await app.locator(`button.row.wt2[data-menu-session="${a1.id}"]`).click(); // its tree row: the tab strip is the shown project's
+  await openSessionFromPalette(app, a1.id); // the tab strip is the shown project's
   await expect(app.locator('.dw .dw-count')).toHaveText('2 waiting');
   await expect(app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: /^Team/ })).toHaveAccessibleName('Team · 2 needs you');
 });
@@ -570,7 +570,7 @@ test('home_failed_lead_needs_you (H-2, v11 S2-1): a failed lead is its own group
   await expect(needs).toHaveCount(0);
   await expect(app.locator('.shead [data-team-chip]')).not.toContainText('needs you');
   // Behind another tab it is counted, and listed with its Answer.
-  await app.locator(`button.row.wt2[data-menu-session="${free.id}"]`).click(); // its tree row: the tab strip is the shown project's
+  await openSessionFromPalette(app, free.id); // the tab strip is the shown project's
   await expect(needs.locator('.lead-gh')).toHaveText('Needs you · 1');
   await expect(app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: /^Team/ })).toHaveAccessibleName('Team · 1 needs you');
   await expect(needs.locator('.lead-row')).toHaveCount(1);

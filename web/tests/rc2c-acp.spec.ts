@@ -48,7 +48,7 @@ test.describe('acp_list_survives_busy_core', () => {
     const busy = await busyOnce(app);
     await openWindow(app);
     busy.armed = true;
-    await app.locator('button.row.wt2[data-menu-session]').first().click();
+    await app.locator('.tree .row.head .hb[data-tone="fail"]').click(); // it never ran, so it has no tab: its project's red bar opens it
     const band = app.locator('.problem-band');
     await expect(band).toHaveAttribute('data-problem', 'not_installed');
     await expect(band.getByRole('button', { name: 'Install page ↗' })).toBeVisible();

@@ -236,12 +236,12 @@ body:has(#vL:checked) .th[data-th="nd"], body:has(#vL:checked) .th[data-th="cm"]
 
 /* tabs */
 .n-tabs { display: flex; align-items: flex-end; height: 36px; gap: 2px; padding: 0 8px; background: var(--page); overflow: hidden; position: relative; }
-.n-tab { flex: 0 1 180px; min-width: 68px; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border-radius: 8px 8px 0 0; color: var(--muted); font-size: var(--fs-ui); white-space: nowrap; overflow: hidden; position: relative; }
+.n-tab { flex: none; min-width: 112px; max-width: 200px; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border-radius: 8px 8px 0 0; color: var(--muted); font-size: var(--fs-ui); white-space: nowrap; overflow: hidden; position: relative; }
 .n-tab .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .n-tab .x { display: none; width: 18px; height: 18px; place-items: center; border-radius: 5px; color: var(--muted); flex: none; }
 .n-tab:hover, .n-tab.is-hover { background: var(--tint-1); }
 .n-tab:hover .x, .n-tab.is-hover .x, .n-tab.on .x { display: grid; }
-.n-tab.on { background: var(--panel); color: var(--text); flex: 0 0 auto; max-width: 180px; }
+.n-tab.on { background: var(--panel); color: var(--text); max-width: 260px; }
 .n-tab .n-kbd { display: none; }
 .held .n-tab .n-kbd { display: inline-grid; }
 .held .n-tab .x { display: none; }
@@ -908,16 +908,16 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
 <!-- ================= TABS ================= -->
 <section class="sec" id="tabs">
   <div class="sh"><span class="eyebrow">Surfaces</span><h2>Tabs</h2>
-  <p class="rule">Tabs share the strip: each is at most 180 and shrinks with the others down to 68, and only then does the strip scroll. The open tab is shown whole, is the reading surface and joins the sheet under it. No kind prefix; the ⌘ numbers show only while ⌘ is held.</p></div>
+  <p class="rule">A tab is as wide as its name, from 112 to 200, and never shrinks to fit: the strip scrolls. The open tab is shown whole, is the reading surface and joins the sheet under it. The agent's mark (a shell's terminal) sits beside the state dot; the ⌘ numbers show only while ⌘ is held.</p></div>
   <div class="spec" data-tpl="t-tabs"></div>
   <div class="vals"><table><tbody>
     <tr><td>Strip</td><td class="v">36 on --page, padding 0 8, gap 2, tabs sit on the bottom edge</td></tr>
-    <tr><td>Tab</td><td class="v">30 high, flex 0 1 180, min 68, radius 8 8 0 0, padding 0 6 0 10, gap 8 · dot 8 · name 13 --muted, cut with an ellipsis (the tooltip shows it whole)</td></tr>
-    <tr><td>Open tab</td><td class="v">--panel fill, --text, never shrinks below its name up to 180, close button always shown</td></tr>
+    <tr><td>Tab</td><td class="v">30 high, as wide as its name, min 112, max 200, radius 8 8 0 0, padding 0 6 0 10, gap 8 · agent mark 12 · dot 8 · name 13 --muted, cut with an ellipsis (the tooltip shows it whole)</td></tr>
+    <tr><td>Open tab</td><td class="v">--panel fill, --text, its whole name up to 260, close button always shown</td></tr>
     <tr><td>Hover</td><td class="v">--tint-1, close button 18 square, radius 5, x 12</td></tr>
     <tr><td>State</td><td class="v">the same dot as the tree row; a needs-you tab's dot glows and holds still; no lines under tabs</td></tr>
     <tr><td>⌘ held</td><td class="v">a key chip ⌘1 to ⌘9 takes the close button's place on the first nine tabs</td></tr>
-    <tr><td>Overflow</td><td class="v">below 68 each, the strip scrolls; a 36 fade marks the cut edge; the open tab is scrolled into view</td></tr>
+    <tr><td>Overflow</td><td class="v">the strip scrolls, never a tab under 112; a 36 fade marks the cut edge; the open tab is scrolled into view</td></tr>
   </tbody></table></div>
 </section>
 
@@ -1296,7 +1296,7 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
 
 <template id="t-tabs">
   <div><div class="n-tabs"><div class="n-tab on you"><i class="st"></i><span class="n">Fix login test</span><span class="x"><svg class="i s" viewBox="0 0 16 16"><use href="#o-x"/></svg></span></div><div class="n-tab run is-hover"><i class="st"></i><span class="n">Docs pass</span><span class="x"><svg class="i s" viewBox="0 0 16 16"><use href="#o-x"/></svg></span></div><div class="n-tab bad"><i class="st"></i><span class="n">Bump deps</span></div><div class="n-tab done"><i class="st"></i><span class="n">Tidy imports</span></div></div><div class="sheet"></div></div>
-  <span class="lbl">Twelve tabs: each has shrunk to 68, the strip scrolls, a fade marks the cut edge.</span>
+  <span class="lbl">Twelve tabs: each keeps its width, the strip scrolls, a fade marks the cut edge.</span>
   <div><div class="n-tabs" data-fill="tabs12"></div><div class="sheet"></div></div>
   <span class="lbl">⌘ held:</span>
   <div class="held"><div class="n-tabs"><div class="n-tab on you"><i class="st"></i><span class="n">Fix login test</span><span class="n-kbd">⌘1</span></div><div class="n-tab run"><i class="st"></i><span class="n">Docs pass</span><span class="n-kbd">⌘2</span></div><div class="n-tab idle"><i class="st"></i><span class="n">Explore cache</span><span class="n-kbd">⌘3</span></div></div><div class="sheet"></div></div>

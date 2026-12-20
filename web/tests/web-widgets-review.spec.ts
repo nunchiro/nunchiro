@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { textError } from '../src/webwidgets/bridge';
 import { frameId } from '../src/webwidgets/api';
-import { expect, test } from './fixtures';
+import { openSessionFromPalette, expect, test } from './fixtures';
 import { coreCall, installWidgetHost } from './fixtures/web-widgets/host';
 import { allow, BRIDGE, call, confirmLine, enable, frameAt, open, replies, replyTo, sendLog, target, webWidget } from './fixtures/web-widgets/review/helpers';
 
@@ -144,7 +144,7 @@ test.describe('web widgets review (v1b-23)', () => {
     await expect(line).toHaveAttribute('data-confirm', 'open');
     // The placement follows a session in another project, which has its own session labelled "target".
     const other = core.shell(core.project('other'), 'target');
-    await app.locator(`button.row.wt2[data-menu-session="${other.id}"]`).click(); // ticket 570: another project's tab is not in the strip
+    await openSessionFromPalette(app, other.id); // ticket 570: another project's tab is not in the strip
     await app.waitForTimeout(700);
     await line.getByRole('button', { name: 'Send' }).click();
     expect((await replyTo(f, id)).ok).toEqual({ status: 'delivered' });

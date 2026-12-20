@@ -7,11 +7,12 @@ import type { CoreClient } from '../api';
 import { notePlain } from '../errors';
 import { clean } from '../widgets/output'; // controls, escapes and bidi marks out of every text the room draws
 import { sessionName } from '../Sidebar';
-import { restartRequest } from '../chrome/restart';
+import { restartable, restartRequest } from '../chrome/restart';
+import { continueSession } from '../history/history';
 import { askNew } from '../NewSession';
 import { status, withResumed, type Session } from '../types';
 import { basename, rowState, type ListedWorktree, type WorktreeFact } from '../tree';
-import type { T } from '../i18n';
+import { EN, type Key, type T } from '../i18n';
 import { PERSON, endedSeats, num, reachedText, seatNames, seatsOf, stamp, type RoomMessage } from './room';
 import { useTasks } from '../lead/tasks';
 import { leadOf, useTeam } from '../lead/lead';
@@ -86,7 +87,8 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
     if (n.what === 'removed') return t(n.merged ? 'lead.note.removedMerged' : 'lead.note.removedKept', { name });
     // A goal the user sent from Home: where it came from, then the goal itself (the body after its fixed English head).
     if (n.what === 'goal') return `${t('lead.note.goal', { name })}: ${clean(m.body.slice(m.body.indexOf(': ') + 2))}`;
-    return t(`lead.note.${n.what}` as const, { name });
+    const key = `lead.note.${n.what}`;
+    return Object.hasOwn(EN, key) ? t(key as Key, { name }) : clean(m.body); // never a raw key
   };
   // The narrow room is a chat: it opens at its newest line and stays there while the reader is at the end (seen in the
   // real app: it opened at the oldest line, and new lines arrived out of sight).
@@ -142,6 +144,9 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
     });
   const shown = threads.filter(([name, list]) => filter === ALL || (filter === MINE ? list.some((m) => m.to === PERSON || m.created_by === 'person') : filter === name));
   const target = to && seats.some((s) => s.id === to) ? to : (lead?.id ?? '');
+
+  const noSeatText = t(team.home && project === team.home ? 'home.room.noLead' : leadMate ? 'room.leadAway' : 'room.noLead');
+  const resumable = gone.find(restartable);
 
   const send = async () => {
     const body = text.trim();
@@ -297,6 +302,14 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
             ),
           )}
         </div>
+        {!target && (
+          <div className="room-noseat">
+            <p>{noSeatText}</p>
+            <button type="button" className="btn" onClick={() => (resumable ? continueSession(resumable) : askNew(project))}>
+              {t(resumable ? 'room.continueAgent' : 'room.startAgent')}
+            </button>
+          </div>
+        )}
         <div className="room-composer">
           <select aria-label={t('room.to')} value={target} onChange={(e) => setTo(e.target.value)} disabled={!seats.length}>
             {lead ? <option value={lead.id}>{t('room.lead', { name: nameOf(lead.id) })}</option> : <option value="">{t('room.noLeadShort')}</option>}
@@ -318,7 +331,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
             {...PLAIN}
             ref={input}
             aria-label={t('room.input')}
-            placeholder={lead ? t('home.room.to', { name: nameOf(lead.id) }) : t(team.home && project === team.home ? 'home.room.noLead' : leadMate ? 'room.leadAway' : 'room.noLead')} // look 1117 v5 H-3: Home is no project, and its sentence stays Home's when its assistant is away (v11-A-S3-11 is a project's)
+            placeholder={lead ? t('home.room.to', { name: nameOf(lead.id) }) : noSeatText} // look 1117 v5 H-3: Home is no project, and its sentence stays Home's when its assistant is away (v11-A-S3-11 is a project's)
             title={lead ? t('room.placeholder') : undefined}
             value={text}
             disabled={!target}
@@ -346,7 +359,7 @@ export function RoomView({ core, t, project, sessions, byId: rows, messages, pin
           return (
             <div className="room-seat" key={s.id} data-seat={s.id}>
               <div className="room-seat-top">
-                <i className="st" data-s={status(s)} />
+                <i className="st" data-s={status(s)} data-gone={gone.includes(s) || undefined} />
                 <button className="room-seat-name" onClick={() => open(s.id)}>
                   {nameOf(s.id)}
                 </button>

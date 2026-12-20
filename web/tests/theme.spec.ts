@@ -162,3 +162,15 @@ test('catalog licences: each theme author\'s notice ships in the built chunk and
   await expect(mocha).toContainText('https://github.com/catppuccin/palette');
   await expect(app.locator('.tlic li')).toHaveCount(2);
 });
+
+test('one theme keeps the theme on screen instead of jumping to another', async ({ app }) => {
+  await app.emulateMedia({ colorScheme: 'dark' });
+  await openWindow(app);
+  await expect(app.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const bg = await token(app, '--bg');
+  await openTheme(app);
+  await app.getByRole('radio', { name: 'One theme' }).check();
+  await expect(app.getByRole('radio', { name: 'One theme' })).toBeChecked();
+  await expect(app.locator('html')).toHaveAttribute('data-theme', 'dark');
+  expect(await token(app, '--bg')).toBe(bg);
+});

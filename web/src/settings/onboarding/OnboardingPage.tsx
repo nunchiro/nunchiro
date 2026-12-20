@@ -206,12 +206,15 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
   // notifications once, and goes on to the one thing only the user can give: a project folder.
   const [defaultAgent, setDefaultAgent] = useFeatureSetting(DEFAULT_AGENT);
   const [, setAutoPull] = useCoreFeature<boolean>('git.auto_pull', false);
+  const storePermission = (choice: string) => Promise.all(['claude', 'codex'].map((agent) => core.request({ op: 'agent_permission_set', agent, choice })));
   const accept = async () => {
     setMarks([...new Set<Done>([...marks, 'appearance', 'keys', 'skills'])]);
     const agent = (signedAgent ?? firstFound)?.agent;
     if (!defaultAgent && agent) setDefaultAgent(agent);
     // Owner 2026-11-16: the two Git helpers are off for an existing setup and on for one that takes the recommended settings.
     void setAutoPull(true);
+    // Full access is never taken unasked: untouched, the card's Manual is what gets stored, before any session starts.
+    if (preselected) await storePermission('ask');
     void core.request({ op: 'quit_settings', patch: { auto_clean_worktrees: true } }).catch(() => {});
     if (notify === 'default') await askPermission().then(readPermission).then(setNotify, () => {});
   };
@@ -286,12 +289,20 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
   // The one choice on the card (owner 11-16): what a new Claude or Codex session may do without asking. The value shown is
   // Claude's; a pick sets both. Any other stored value (auto, accept edits) shows as it is in Providers, not here.
   const [mode, setMode] = useState('');
-  const readMode = () => readPermissions<{ claude: string }>(core).then((r) => setMode(['ask', 'own'].includes(r.claude) ? r.claude : 'full-access'), () => {});
+  // The core's value is Full access until someone picks: the card shows Manual instead, and `accept` stores it.
+  const [preselected, setPreselected] = useState(false);
+  const readMode = () =>
+    readPermissions<{ claude: string }>(core).then((r) => {
+      const kept = ['ask', 'own'].includes(r.claude);
+      setPreselected(!kept);
+      setMode(kept ? r.claude : 'ask');
+    }, () => {});
   useEffect(() => void readMode(), [core]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPermission = (choice: string) => {
+    setPreselected(false);
     setMode(choice);
     // A refused pick must not stay on screen as if it held: read what the core has.
-    void Promise.all(['claude', 'codex'].map((agent) => core.request({ op: 'agent_permission_set', agent, choice }))).catch(readMode);
+    void storePermission(choice).catch(readMode);
   };
   const prefix = merge(settings.bindings).prefix ?? [];
   const hintLetters = settings.hintKeys.alphabet.join('');

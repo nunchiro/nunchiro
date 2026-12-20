@@ -7,7 +7,7 @@ import type { DragSource } from '../layout/DragLayer';
 import { useArrange } from '../layout/useArrange';
 import type { Dir } from '../layout/model';
 import { pageFocus } from '../pane/browser/view/bridge';
-import { drop as dropUndo, onKey as undoKey, push as pushUndo, type Entry } from '../undo/store';
+import { drop as dropUndo, fromMenu as undoFromMenu, onKey as undoKey, push as pushUndo, type Entry } from '../undo/store';
 import type { Session } from '../types';
 import type { Settings } from '../settings';
 
@@ -76,11 +76,13 @@ export function useGlobalKeys({ editing, palette, finish, arrange, setMessage, d
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);
   }, [editing, palette, finish, arrange]);
-  // V2-6a: Cmd+Z runs the status line's Undo; the layout edit's own Cmd+Z (above) has already claimed its key.
+  // V2-6a: Cmd+Z runs the status line's Undo. Capture: no field or widget stops the key on its way. Not while editing the
+  // layout, whose own capture listener (above) is added later and must claim the key first, nor while a shortcut is recorded.
   useEffect(() => {
-    window.addEventListener('keydown', undoKey);
-    return () => window.removeEventListener('keydown', undoKey);
-  }, []);
+    const on = (e: KeyboardEvent) => keyCapture.active || undoKey(e);
+    window.addEventListener('keydown', on, !editing);
+    return () => window.removeEventListener('keydown', on, !editing);
+  }, [editing]);
   // A layout edit that offers Undo in its toast offers it in the status line too (same history behind it).
   const layoutToast = arrange.toast;
   // A later toast without Undo ("Undone", a refusal) means that step is gone: the line must not run it again.
@@ -199,6 +201,7 @@ export function useGlobalKeys({ editing, palette, finish, arrange, setMessage, d
     ]);
     const on = (e: Event) => {
       const id = (e as CustomEvent<unknown>).detail;
+      if (id === 'undo.last') return undoFromMenu();
       if (typeof id === 'string' && (MENU_COMMANDS.has(id) || /^session\.jump\.[1-9]$/.test(id))) runRef.current(id);
     };
     window.addEventListener('nunchiro:command', on);

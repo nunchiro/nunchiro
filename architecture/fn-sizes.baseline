@@ -1,9 +1,9 @@
 # scripts/fn-sizes.py: Rust functions over 100 code lines keyed by <path>::<Type>::<name> (or <path>::<name> for free functions).
 # Numbers may only fall; split long functions and tighten entries when they shrink.
-1111 crates/nunchiro-core/src/ledger/ops.rs::serve
+1110 crates/nunchiro-core/src/ledger/ops.rs::serve
 767 crates/nunchiro-core/src/http/mod.rs::serve
 778 crates/nunchiro-core/src/server.rs::connection
-800 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
+799 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 386 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 576 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 340 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
@@ -23,7 +23,7 @@
 211 crates/nunchiro-core/src/queue/mod.rs::Queue::upsert
 205 crates/nunchiro-core/src/board/mod.rs::run
 207 crates/nunchiro/src/extensions.rs::run
-197 crates/nunchiro-core/src/server/worktree_op.rs::worktree
+191 crates/nunchiro-core/src/server/worktree_op.rs::worktree
 201 crates/nunchiro-core/src/team/turnover.rs::turn_over
 174 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
 192 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
@@ -49,7 +49,7 @@
 126 crates/nunchiro-core/src/store.rs::load_main
 126 crates/nunchiro-core/src/team.rs::fresh_lead
 125 crates/nunchiro-core/src/chat/handoff.rs::build
-121 crates/nunchiro-core/src/ledger/staff.rs::staff_plan
+114 crates/nunchiro-core/src/ledger/staff.rs::staff_plan
 123 crates/nunchiro-core/src/queue/screen.rs::other_prompt
 120 crates/nunchiro-core/src/account_carry.rs::claude
 119 crates/nunchiro/src/plugin.rs::run

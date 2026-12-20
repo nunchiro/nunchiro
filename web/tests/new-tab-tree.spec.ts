@@ -69,7 +69,7 @@ test('cmdn_card_stays_during_flight: while a start is in flight neither an outsi
   await expect(card(app)).toHaveCount(0, { timeout: 20_000 });
 });
 
-test('expanded_project_shows_idle_and_done: an expanded project lists its idle sessions; the done ones are its hollow bars', async ({ app, core }) => {
+test('expanded_project_counts_done: an expanded project lists no ordinary session; the done ones are its hollow bars', async ({ app, core }) => {
   const { a } = shellFixture(core);
   const p = core.project('lumen');
   core.shell(p, 'finished-one', '/usr/bin/true');
@@ -77,12 +77,13 @@ test('expanded_project_shows_idle_and_done: an expanded project lists its idle s
   await openWindow(app);
   await working(core, a.id);
   const tree = app.locator('.tree');
-  // The idle shell "notes" has a row of its own under the expanded project.
-  await expect(tree.locator('.row.wt2', { hasText: 'notes' })).toBeVisible();
-  // Ticket 1022: no "N done" fold; the two finished ones leave the tree (after a "just finished" row if the window saw
-  // them end) and are counted by the head's hollow bars.
+  // The idle shell "notes" is a tab, with no row under the expanded project.
+  await expect(app.locator('.tab').filter({ hasText: 'notes' })).toBeVisible();
+  await expect(tree.locator('.row.wt2', { hasText: 'notes' })).toHaveCount(0);
+  // Ticket 1022: no "N done" fold; the head's hollow bars count the two finished ones.
+  await expect(tree.locator('.row.head .hb[data-tone="done"]')).toHaveAttribute('data-n', '2');
   await expect(tree.locator('.row.done:not(.wt2)')).toHaveCount(0);
-  await expect(tree.locator('.row.wt2:not(.just)', { hasText: 'finished-' })).toHaveCount(0);
+  await expect(tree.locator('.row.wt2', { hasText: 'finished-' })).toHaveCount(0);
   await app.screenshot({ path: `../.scratch/shots-v25-new-tab/tree-idle-done-${test.info().project.name}.png` });
 });
 

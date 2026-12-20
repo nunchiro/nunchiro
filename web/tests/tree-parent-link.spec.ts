@@ -53,7 +53,7 @@ test('tree_nests_workers_under_coordinator: two levels; the coordinator counts b
   await expect(kidRows(app, coordinator.id)).toHaveCount(0);
 });
 
-test('closed coordinator: its workers keep their own rows and nest under nothing', async ({ app, core }) => {
+test('closed coordinator: its workers are ordinary sessions again, each a tab of its own project, and nest under nothing', async ({ app, core }) => {
   openQuiet(core);
   const coordinator = await start(core, core.project('orch'), 'coordinator');
   const worker = await start(core, core.project('w1'), 'worker', coordinator.token);
@@ -62,7 +62,9 @@ test('closed coordinator: its workers keep their own rows and nest under nothing
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(app.locator('.grp[data-project="w1"]')).toBeVisible();
   await expect(count(app, coordinator.id)).toHaveCount(0);
-  await expect(rowOf(app, worker.id)).toBeVisible(); // its own Level 1 row
+  await expect(rowOf(app, worker.id)).toHaveCount(0);
+  await app.locator('.grp[data-project="w1"] .row.head .n b').click();
+  await expect(app.locator(`.tab[data-tab="${worker.id}"]`)).toBeVisible();
 });
 
 // A fake Claude that fails once `<folder>/end` exists.

@@ -294,6 +294,11 @@ export class Core {
     if (worktree) args.push('--worktree');
     return this.cli(...args).session as { id: string; cwd: string; agent_session_id: string };
   }
+  /** A shell in a worktree of its own (`agent(..., true)` is the same for an agent). An ordinary session of the main folder is
+   *  a tab only, so a spec about a sidebar row starts its session in one. */
+  wtShell(project: string, label: string, program = '/bin/cat', ...args: string[]) {
+    return this.cli('session', 'start', '--kind', 'shell', '--project', project, '--worktree', '--label', label, '--', program, ...args).session as { id: string; cwd: string };
+  }
   read(id: string): string {
     const out = this.cli('session', 'read', id);
     return Buffer.from(out.data as number[]).toString('utf8');
@@ -539,6 +544,21 @@ export function stripOnTop(core: { home: string }, { below = false } = {}) {
   const zone = (id: string) => `\n[[root.children]]\nid = "${id}"\nwidgets = ["${id}"]\n`;
   const zones = below ? zone('terminal') + zone('composer') + zone('waiting') : zone('waiting') + zone('terminal') + zone('composer');
   fs.writeFileSync(path.join(core.home, 'layout.toml'), `version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n${zones}`);
+}
+
+/** The tray right above the composer, in the chat column: where `nunchiro layout add needs_you` puts it. The default window
+ *  has none, so a spec about the tray itself places it first. */
+export function stripAbove(core: { home: string }) {
+  const zone = (id: string) => `\n[[root.children]]\nid = "${id}"\nwidgets = ["${id}"]\n`;
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), `version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n${zone('terminal') + zone('waiting') + zone('composer')}`);
+}
+
+/** Opens a session from its project's head, as a person does when it has neither a tab in the strip nor a row: the bar that
+ *  counts it, then its line when the bar lists more than one. */
+export async function openFromBar(app: Page, id: string) {
+  const bar = app.locator(`.tree .hb[data-ids~="${id}"]`).first();
+  await bar.click();
+  if (await bar.getAttribute('aria-haspopup')) await app.locator(`.hpop-row[data-row="${id}"] .hpop-go`).click();
 }
 
 /** needs 107 (ticket 180): the strip in its own zone right of the terminal (a user's placement), for specs that pin "an

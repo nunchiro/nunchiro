@@ -50,8 +50,8 @@ const FEW = 14;
 const inside = (sel: string) => `${sel} *`;
 
 test('keyboard_walk_chat: tabs by number, a message typed and sent, the view cycled, the other session opened from the tree, where its composer takes the typing', async ({ page, chatCore }) => {
-  const a = chatCore.chat('a', true, false, 'p');
-  const b = chatCore.chat('b', true, false, 'p');
+  const a = chatCore.chat('a', true, true, 'p'); // worktree sessions: each has a row in the tree
+  const b = chatCore.chat('b', true, true, 'p');
   for (const x of [a, b]) append(x.file, rec.user('hello'), rec.assistant('Hi.'), rec.end());
   await countPointer(page);
   await page.goto('/');

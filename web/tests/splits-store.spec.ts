@@ -10,7 +10,7 @@ const host = (page: Page) => page.locator('[data-split-host]');
 const splits = (page: Page) => page.locator('[data-split-id]');
 const stored = (page: Page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), STORE);
 const open = async (page: Page, id: string) => {
-  await page.locator(`button.row.wt2[data-menu-session="${id}"]`).click(); // ticket 570: each session here is in its own project, so not in the strip
+  await page.locator(`.grp:has(.row.head [data-menu-session="${id}"]) .row.head .n b`).click(); // ticket 570: each session here is the only one of its project, so its head opens it
   await expect(page.locator(`.chat[data-session="${id}"]`)).toBeVisible();
 };
 async function splitRight(page: Page, widget = 'Diff') {

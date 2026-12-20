@@ -3,7 +3,6 @@
 // asks its startup questions waits for the answer instead of going into the dialog.
 import type { Page } from '@playwright/test';
 import { append, chat, expect, openChat, rec, test } from './fixtures/chat/harness';
-import { asking } from './decision-rows-seed';
 
 const sessionOf = (core: { cli: (...a: string[]) => any }, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id);
 
@@ -74,13 +73,16 @@ test('chat_has_no_resume_strip_after_restart: sessions the core can resume are n
   await expect(page.locator('.resume')).toHaveCount(0);
 });
 
+/** The ask of an ordinary session, which has no row of its own: the orange bar of its project's head counts it. */
+const asking = (page: Page, id: string) => page.locator(`.tree .head .hb[data-tone="need"][data-ids~="${id}"]`);
+
 test('chat_shows_no_decision_line: a waiting session shows neither the decision line nor "Waiting for you" in its chat', async ({ page, chatCore }) => {
   const s = chatCore.chat('asks');
   append(s.file, rec.user('go'), rec.assistant('Let me ask.'));
   await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
   await openChat(page, s.id);
   const view = chat(page, s.id);
-  await expect(asking(page, s.id)).toBeVisible(); // the decision exists: the tree shows it
+  await expect(asking(page, s.id)).toBeVisible(); // the decision exists: its project's head shows it
   await expect(view.locator('.dline')).toHaveCount(0);
   await expect(view.getByText('Waiting for you')).toHaveCount(0);
   await expect(view.getByRole('button', { name: 'Answer in Decisions' })).toHaveCount(0);
@@ -89,8 +91,8 @@ test('chat_shows_no_decision_line: a waiting session shows neither the decision 
 });
 
 // Ticket 1030: a permission request of the session in front is answered on the card above its composer and Decisions no
-// longer lists it; a background session's still goes to Decisions (both below). The tree keeps its mark either way.
-test('decision_still_reaches_widget_and_tree_mark: the pending decision stays in the Decisions widget and on the tree row', async ({ page, chatCore }) => {
+// longer lists it; a background session's still goes to Decisions (both below). The project's head keeps its orange bar either way.
+test('decision_still_reaches_widget_and_tree_mark: the pending decision stays in the Decisions widget and on its project\'s head', async ({ page, chatCore }) => {
   const s = chatCore.chat('asks');
   const other = chatCore.chat('other', true, false, 'asks'); // one project, so the two tabs share a strip (ticket 570)
   append(s.file, rec.user('go'), rec.assistant('Let me ask.'));
@@ -102,7 +104,7 @@ test('decision_still_reaches_widget_and_tree_mark: the pending decision stays in
   const widget = page.locator('.wg[data-widget="decisions"], .sbar[data-widget="decisions"]').first();
   await expect(page.locator(`.composer .deccard.docked[data-session="${s.id}"]`)).toContainText('pnpm install'); // in front: above its composer
   await expect(widget).toContainText('Nothing waiting');
-  await page.locator(`.tab[data-tab="${other.id}"]`).click(); // in the background: in Decisions, the tree mark stays
+  await page.locator(`.tab[data-tab="${other.id}"]`).click(); // in the background: in Decisions, the orange bar stays
   await expect(widget).toContainText('pnpm install');
   await expect(asking(page, s.id)).toBeVisible();
 });

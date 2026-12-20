@@ -21,7 +21,8 @@ test('shell: icon bars, tabs, collapsed right sidebar, empty strip, composer', a
   await expect(app.locator('.grp[data-project="nunchiro"] .head .n')).toHaveText('nunchiro');
   await expect(app.locator('.grp[data-project="nunchiro"] .head > .d')).toHaveText('main');
   await expect(app.getByRole('tab')).toHaveCount(3); // the project's two sessions and its Room tab (ticket 571)
-  await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toContainText('core-serve');
+  await expect(app.locator(`.tab[data-tab="${a.id}"]`)).toContainText('core-serve');
+  await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveCount(0); // an ordinary session is a tab, not a row
   // AK-2: the Needs you tray always reserves its 28 px slot even when nothing waits.
   await expect(app.locator('#waiting-strip')).toHaveCSS('height', '28px');
   await expect(app.locator('#waiting-strip')).toContainText('Nothing needs you');
@@ -37,7 +38,7 @@ test('terminal: output streams, keystrokes reach only that PTY, composer sends o
   const a = core.shell(p, 'alpha');
   const b = core.shell(p, 'beta');
   await openWindow(app);
-  await app.locator(`button.row.wt2[data-menu-session="${a.id}"]`).click();
+  await app.locator(`.tab[data-tab="${a.id}"]`).click();
   await app.locator(`.term[data-session="${a.id}"]`).click();
   await app.keyboard.type('hello-alpha');
   await app.keyboard.press('Enter');

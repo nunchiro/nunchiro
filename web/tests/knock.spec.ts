@@ -1,5 +1,5 @@
 // The knock (mockup docs/design/draft-hold/index.html): another sender's message waiting for a gap shows as its sender's
-// face at the session's tree row; hover says why it waits, a click offers Send now, Attach to my next prompt and Later. The
+// face at the session's tree row (an ordinary main-folder session has none: at its tab); hover says why it waits, a click offers Send now, Attach to my next prompt and Later. The
 // composer shows an attached message as a chip, and tells the core when the owner types (at most every 2 s). The rows are
 // written into the core's snapshots here (the fake agent cannot make another sender's row wait); the choices are read off
 // the window's socket and answered there.
@@ -32,6 +32,30 @@ test('faces_per_sender_kind: a bot, the core, a session with no bot, and +n past
   w.again();
   await expect(rowOf.locator('.knocks')).toHaveCount(0);
   expect(await rowOf.locator('.row.wt2').getAttribute('class')).toBe(knocked);
+});
+
+test('ordinary_session_knocks_on_its_tab: a session with no sidebar row shows the face on its tab, clear of Close; one with a row shows it there only', async ({ app, core }) => {
+  const { w, lead, worker } = await setup(app, core);
+  w.edit = (s) => {
+    if (s.id !== worker.id && s.id !== lead.id) return;
+    s.send_queue = [row(`k-${s.id}`, 'core', 'Run the full test suite')];
+    s.send_waits = { [`k-${s.id}`]: 'typing' };
+  };
+  await apply(app, w, '.knocks .knock');
+  const tab = (id: string) => app.locator('.tabw', { has: app.locator(`.tab[data-tab="${id}"]`) });
+  const face = tab(lead.id).locator('.knock');
+  await expect(face).toHaveCount(1); // `lead` is only a name here: an ordinary session of the main folder
+  await expect(tab(worker.id).locator('.knock')).toHaveCount(0);
+  await expect(app.locator('.tree .knock')).toHaveCount(1);
+  await tab(worker.id).click();
+  await face.hover();
+  await expect(app.locator('.kpop .kpop-why')).toHaveText('Goes in when you pause typing.');
+  const [k, x] = [(await face.boundingBox())!, (await tab(lead.id).locator('.x').boundingBox())!];
+  expect(k.x + k.width).toBeLessThanOrEqual(x.x);
+  await face.click();
+  await app.locator('.kpop').getByRole('button', { name: 'Send now' }).click();
+  await expect.poll(() => w.sent.filter((r) => r.op === 'send_now').map((r) => r.send)).toEqual([`k-${lead.id}`]);
+  await expect(tab(worker.id).locator('.tab')).toHaveAttribute('aria-selected', 'true'); // the face is not the tab
 });
 
 test('popover_and_reasons: hover shows the words and why; a click offers three choices that send their requests', async ({ app, core }) => {

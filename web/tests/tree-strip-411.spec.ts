@@ -39,7 +39,7 @@ async function patchSnapshots(app: Page) {
     },
   };
 }
-const shells = (core: Core, project: string, ...labels: string[]) => Object.fromEntries(labels.map((l) => [l, core.shell(project, l).id as string]));
+const shells = (core: Core, project: string, ...labels: string[]) => Object.fromEntries(labels.map((l) => [l, core.wtShell(project, l).id as string]));
 const head = (app: Page, name: string) => app.locator(`.grp[data-project="${name}"] > .row.head`);
 
 test('strip_on_icon_column: every head\'s bars, ungrouped or in a group, end on the rows\' slot column', async ({ app, core }) => {

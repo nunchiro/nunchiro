@@ -189,7 +189,8 @@ export function UsageChart({
   const ptsC: [number, number][] = series.map((s, i) => [xAt(i), yAt(s.c)]);
   const ptsCX: [number, number][] = series.map((s, i) => [xAt(i), yAt(s.c + s.x)]);
   const ptsAll: [number, number][] = series.map((s, i) => [xAt(i), yAt(s.total)]);
-  const activePts = spot === 'claude' ? ptsC : spot === 'codex' ? ptsCX : ptsAll;
+  // A spotlit provider's line and dots are its own values, not its place in the stack.
+  const activePts: [number, number][] = spot ? series.map((s, i) => [xAt(i), yAt(activeVal(s, spot))]) : ptsAll;
 
   const trendFill = (p: ProviderId) => (spot === p ? spotVar(p, 'spot') : spotVar(p, 'soft'));
   const trendOp = (p: ProviderId) => (!spot ? 1 : spot === p ? 1 : 0.18);

@@ -148,11 +148,9 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   expect(readSchedules(core)).toHaveLength(0);
   expect(fs.existsSync(path.join(core.home, 'skills', 'brief-style', 'SKILL.md'))).toBe(false);
 
-  // Close Bots overlay and open Decisions.
+  // Staging opens Decisions by itself; close the Bots overlay to reach the card.
   await app.keyboard.press('Escape');
-  const icon = app.locator('#icon-decisions');
-  await expect(icon.locator('.wdot')).toBeVisible();
-  await icon.click();
+  await expect(app.locator('#icon-decisions .wdot')).toBeVisible();
 
   const card = app.locator('.dw [data-install-card="morning-chief"]');
   await expect(card).toBeVisible();

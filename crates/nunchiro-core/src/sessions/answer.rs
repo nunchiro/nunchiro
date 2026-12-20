@@ -2,6 +2,32 @@
 use super::*;
 pub(super) const ON_ITS_CARD: &str =
     "answer it on its card: the card shows all of what the yes applies";
+pub(super) fn merge_recipient(
+    sessions: &Sessions,
+    current: Option<&crate::ledger::Task>,
+    place: &Path,
+    task: &str,
+    yes: bool,
+) -> Result<Option<String>, String> {
+    let team = crate::team::Team::open(sessions.home());
+    let recipient = current
+        .and_then(|t| t.lead.as_ref())
+        .filter(|id| {
+            sessions.seat_now(id).live
+                || team
+                    .list()
+                    .is_ok_and(|mates| mates.iter().any(|m| m.id == **id))
+        })
+        .cloned()
+        .or_else(|| crate::ledger::live_project_leader(sessions, &team, place));
+    if yes && recipient.is_none() {
+        return Err(format!(
+            "No lead or live coordinator can merge task {task}. Choose Lead from this session in the project, then approve again."
+        ));
+    }
+    Ok(recipient)
+}
+
 impl Sessions {
     pub(super) fn answer(&mut self, id: &str, answer: queue::Answer, confirmed: bool) -> Response {
         // A card kind's yes is given on its card, which shows all of what the yes applies; its request says so
@@ -199,16 +225,14 @@ impl Sessions {
                     _ => return Err("a merge card takes allow_once or deny".into()),
                 };
                 let ledger = crate::ledger::Ledger::open(&self.home);
-                // The task closed while its card was open (its worktree was removed): the card goes, nothing is merged.
-                if ledger
-                    .list()?
-                    .iter()
-                    .any(|t| t.id == *task && t.closed.is_some())
-                {
+                let tasks = ledger.list()?;
+                let current = tasks.iter().find(|t| t.id == *task);
+                if current.is_some_and(|t| !crate::ledger::close::mergeable(t)) {
                     self.queue.answer_owner(|i| i.id == id)?;
                     crate::events::tasks(place);
                     return Err(format!("task {task} is closed; there is nothing to merge"));
                 }
+                let recipient = merge_recipient(self, current, place, task, yes)?;
                 // Q9 tt-J4-1: the yes is recorded before the card goes, so a failed write leaves Yes to press again.
                 // Codex round 2: a no clears a yes an earlier failed attempt left, so a resumed lead never hears it.
                 let recorded = if yes {
@@ -248,7 +272,7 @@ impl Sessions {
                         format!("The user said not yet to merging task {task} ({title}): \"{why}\"")
                     }
                 };
-                if let Some(lead) = current.and_then(|t| t.lead.as_deref()) {
+                if let Some(lead) = recipient.as_deref() {
                     self.team_note(
                         place,
                         lead,
@@ -698,7 +722,7 @@ impl Sessions {
                 // The card goes only once the goal is in the room: a refusal here (another lead, a full room, a write
                 // that failed) leaves it waiting, so the user can try again or say Not now (security look 11-17).
                 // The lead it was asked for, still the place's lead: a lead changed meanwhile gets no goal unasked.
-                if team.lead_of(Some(place)).is_none_or(|l| l.id != *lead) {
+                if crate::ledger::live_project_leader(self, &team, place).as_ref() != Some(lead) {
                     return Err(format!(
                         "{name} has another leader or none now: the goal was not sent"
                     ));

@@ -4748,7 +4748,7 @@
           "type": "integer"
         },
         "lead": {
-          "description": "The project's lead (a teammate id); none: the row is never counted for that.",
+          "description": "The project's lead (a coordinator session or teammate id); none: the row is never counted for that.",
           "type": [
             "string",
             "null"

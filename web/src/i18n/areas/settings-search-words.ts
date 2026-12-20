@@ -4,6 +4,8 @@
 declare module '../index' {
   interface AreaKeys {
     "searchWords.homeChief": true;
+    "searchWords.macApps": true;
+    "searchWords.reachOff": true;
     "searchWords.newDefaultAgent": true;
     "searchWords.newDefaultModel": true;
     "searchWords.newDefaultPermissions": true;
@@ -122,6 +124,8 @@ declare module '../index' {
 
 export const en = {
   "searchWords.homeChief": "chief of staff, bot, bots, mail, gmail, calendar, permission, mode, outbox, shell",
+  "searchWords.macApps": "hands, Mac apps, control apps, click, type, screen, request card",
+  "searchWords.reachOff": "reach, private data, browser limit, isolate, open web, network",
   "searchWords.followupDefault": "follow-up, queue, steer, interrupt, send while busy",
   "settings.kbd.cmd.settings.search": "Search settings",
   "searchWords.orchEnabled": "orchestration, subagents, multi agent, workers",
@@ -240,6 +244,8 @@ export const en = {
 
 export const ko = {
   "searchWords.homeChief": "비서실장, 어시스턴트, 메일, 캘린더, 권한, 모드, 보낼 편지함, chief of staff, mail",
+  "searchWords.macApps": "핸즈, Mac 앱, 앱 제어, 클릭, 입력, 화면, 자동화, hands",
+  "searchWords.reachOff": "도달 범위, 개인 데이터, 브라우저 제한, 격리, 열린 웹, 네트워크, reach",
   "searchWords.followupDefault": "후속 메시지, 대기열, 끼어들기, 작업 중 보내기",
   "settings.kbd.cmd.settings.search": "설정 검색",
   "searchWords.orchEnabled": "오케스트레이션, 서브에이전트, 여러 에이전트",
@@ -357,6 +363,8 @@ export const ko = {
 
 export const ja = {
   "searchWords.homeChief": "首席補佐官, アシスタント, メール, カレンダー, 権限, モード, 送信トレイ, chief of staff, mail",
+  "searchWords.macApps": "ハンズ, Mac アプリ, アプリの操作, クリック, 入力, 画面, 自動化, hands",
+  "searchWords.reachOff": "リーチ, 個人データ, ブラウザーの制限, 隔離, オープンなウェブ, ネットワーク, reach",
   "searchWords.followupDefault": "フォローアップ, キュー, 割り込み",
   "settings.kbd.cmd.settings.search": "設定を検索",
   "searchWords.orchEnabled": "オーケストレーション, サブエージェント",
@@ -474,6 +482,8 @@ export const ja = {
 
 export const zhHans = {
   "searchWords.homeChief": "幕僚长, 助理, 邮件, 日历, 权限, 模式, 发件箱, chief of staff, mail",
+  "searchWords.macApps": "操控, Mac 应用, 控制应用, 点击, 输入, 屏幕, 自动化, hands",
+  "searchWords.reachOff": "触达, 隐私数据, 浏览器限制, 隔离, 公开网络, 网络, reach",
   "searchWords.followupDefault": "后续消息, 队列, 插话, 打断",
   "settings.kbd.cmd.settings.search": "搜索设置",
   "searchWords.orchEnabled": "编排, 子代理, 多代理",
@@ -591,6 +601,8 @@ export const zhHans = {
 
 export const zhHant = {
   "searchWords.homeChief": "幕僚長, 助理, 郵件, 行事曆, 權限, 模式, 寄件匣, chief of staff, mail",
+  "searchWords.macApps": "操控, Mac App, 控制 App, 點擊, 輸入, 螢幕, 自動化, hands",
+  "searchWords.reachOff": "觸達, 私密資料, 瀏覽器限制, 隔離, 公開網路, 網路, reach",
   "searchWords.followupDefault": "後續訊息, 佇列, 插話, 打斷",
   "settings.kbd.cmd.settings.search": "搜尋設定",
   "searchWords.orchEnabled": "編排, 子代理, 多代理",
@@ -708,6 +720,8 @@ export const zhHant = {
 
 export const es = {
   "searchWords.homeChief": "jefe de gabinete, asistente, correo, calendario, permiso, modo, bandeja de salida, chief of staff, mail",
+  "searchWords.macApps": "manos, apps del Mac, controlar apps, clic, escribir, pantalla, automatización, hands",
+  "searchWords.reachOff": "alcance, datos privados, límite del navegador, aislar, web abierta, red, reach",
   "searchWords.followupDefault": "seguimiento, cola, interrumpir",
   "settings.kbd.cmd.settings.search": "Buscar en los ajustes",
   "searchWords.orchEnabled": "orquestación, subagentes",
@@ -825,6 +839,8 @@ export const es = {
 
 export const fr = {
   "searchWords.homeChief": "chef de cabinet, assistant, courrier, agenda, permission, mode, boîte d'envoi, chief of staff, mail",
+  "searchWords.macApps": "mains, apps du Mac, contrôler les apps, clic, saisie, écran, automatisation, hands",
+  "searchWords.reachOff": "portée, données privées, limite du navigateur, isoler, web ouvert, réseau, reach",
   "searchWords.followupDefault": "suivi, file d'attente, interrompre",
   "settings.kbd.cmd.settings.search": "Rechercher dans les réglages",
   "searchWords.orchEnabled": "orchestration, sous-agents",
@@ -942,6 +958,8 @@ export const fr = {
 
 export const pt = {
   "searchWords.homeChief": "chefe de gabinete, assistente, e-mail, agenda, permissão, modo, caixa de saída, chief of staff, mail",
+  "searchWords.macApps": "mãos, apps do Mac, controlar apps, clique, digitar, tela, automação, hands",
+  "searchWords.reachOff": "alcance, dados privados, limite do navegador, isolar, web aberta, rede, reach",
   "searchWords.followupDefault": "acompanhamento, fila, interromper",
   "settings.kbd.cmd.settings.search": "Buscar nas configurações",
   "searchWords.orchEnabled": "orquestração, subagentes",

@@ -7,6 +7,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { MENU_ONLY, SURFACES } from '../src/menu/surfaces';
 import { expect, openWindow, test, stripOnTop, showComposer, grantClipboard, openSessionFromPalette } from './fixtures';
+import { leadShell } from './leader-990';
 import { openQuiet } from './tree-seed';
 import { patchSnapshots } from './visual/compare';
 import { append, chat, expect as chatExpect, openChat, rec, test as chatTest } from './fixtures/chat/harness';
@@ -36,7 +37,7 @@ test('context_menu_items_map_to_palette_ids', async ({ app, core }) => {
 test('context_menu_height_contains_every_item', async ({ app, core }) => {
   const s = core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
-  await app.locator(`button.row.wt2[data-menu-session="${s.id}"]`).click({ button: 'right' });
+  await app.locator(`.tab[data-tab="${s.id}"]`).click({ button: 'right' });
   await expect(menu(app)).toBeVisible();
   const bounds = (await menu(app).boundingBox())!;
   const rows = await items(app).evaluateAll((els) => els.map((el) => {
@@ -51,7 +52,7 @@ test('context_menu_height_contains_every_item', async ({ app, core }) => {
 });
 
 test('context_menu_keyboard_only', async ({ app, core }) => {
-  const s = core.shell(core.project('demo'), 'alpha');
+  const s = await leadShell(core, core.project('demo'), 'alpha');
   await openWindow(app);
   const rowEl = app.locator(`button.row.wt2[data-menu-session="${s.id}"]`);
   await rowEl.focus();
@@ -79,8 +80,8 @@ test('context_menu_keyboard_only', async ({ app, core }) => {
 
 test('context_menu_runs_on_the_row_it_opened_from', async ({ app, core }) => {
   const p = core.project('demo');
+  const b = await leadShell(core, p, 'beta');
   core.shell(p, 'alpha');
-  const b = core.shell(p, 'beta');
   await openWindow(app);
   // beta is not the active tab: the item acts on beta, not on the active session.
   await app.locator(`button.row.wt2[data-menu-session="${b.id}"]`).click({ button: 'right' });
@@ -89,7 +90,7 @@ test('context_menu_runs_on_the_row_it_opened_from', async ({ app, core }) => {
 });
 
 test('context_menu_shows_bindings', async ({ app, core }) => {
-  const s = core.shell(core.project('demo'), 'alpha');
+  const s = await leadShell(core, core.project('demo'), 'alpha');
   await openWindow(app);
   await app.locator(`button.row.wt2[data-menu-session="${s.id}"]`).click({ button: 'right' });
   const item = (t: string) => items(app).filter({ hasText: t });
@@ -120,7 +121,7 @@ for (const into of ['terminal', 'composer'] as const) {
 }
 
 test('terminal_and_text_field_right_click_unchanged', async ({ app, core }) => {
-  const s = core.shell(core.project('demo'), 'alpha');
+  const s = await leadShell(core, core.project('demo'), 'alpha');
   await openWindow(app);
   await showComposer(app); // V2.5-34: a shell's composer is asked for
   // The event itself stays unhandled (defaultPrevented false), so the platform and xterm menus and copy/paste keep working.
@@ -143,7 +144,7 @@ test('terminal_and_text_field_right_click_unchanged', async ({ app, core }) => {
 });
 
 test('context_menu_every_surface: project head, tab, session row', async ({ app, core }) => {
-  const s = core.shell(core.project('demo'), 'alpha');
+  const s = await leadShell(core, core.project('demo'), 'alpha');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
   // Ticket 1032: the tree's first head is the Assistants group's (no menu), so the project's head is named.
@@ -195,10 +196,12 @@ chatTest('context_menu_every_surface: chat message', async ({ page, chatCore }) 
 });
 
 test('context_menu_enabled_follows_the_row_not_the_active_tab', async ({ app, core }) => {
-  const s = core.shell(core.project('demo'), 'alpha');
+  const s = await leadShell(core, core.project('demo'), 'alpha');
   await openWindow(app);
-  await app.locator(`.tab[data-tab="${s.id}"]`).hover(); // the tab's close button shows on hover
-  await app.locator(`.tab[data-tab="${s.id}"] ~ .x`).click(); // v25f: Settings is a modal, not a tab; with the only tab closed no session is current
+  for (let n = await app.locator('.tab[data-tab]').count(); n > 0; n--) {
+    await app.locator('.tab[data-tab]').first().hover(); // the tab's close button shows on hover
+    await app.locator('.tab[data-tab] ~ .x').first().click(); // v25f: Settings is a modal, not a tab; with every tab closed no session is current
+  }
   await expect(app.locator('.tab[data-tab]')).toHaveCount(0);
   await app.locator(`button.row.wt2[data-menu-session="${s.id}"]`).click({ button: 'right' });
   const rename = items(app).filter({ hasText: 'Rename session' });
@@ -262,7 +265,7 @@ chatTest('chat_row_context_menu_by_keyboard', async ({ page, chatCore }) => {
 });
 
 test('context_menu_keeps_the_focus_ring_of_its_rows', async ({ app, core }) => {
-  const s = core.shell(core.project('demo'), 'alpha');
+  const s = await leadShell(core, core.project('demo'), 'alpha');
   await openWindow(app);
   await app.locator(`button.row.wt2[data-menu-session="${s.id}"]`).focus();
   await app.keyboard.press('Shift+F10'); // a keyboard-driven focus comes back to the row on Esc: :focus-visible applies
@@ -279,7 +282,7 @@ const axeBad = async (p: Page) => {
 };
 
 test('context_menu_axe_clean: tree row, tab', async ({ app, core }) => {
-  const s = core.shell(core.project('demo'), 'alpha');
+  const s = await leadShell(core, core.project('demo'), 'alpha');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
   for (const sel of ['.tree .grp[data-project] .row.head .n', `.tab[data-tab="${s.id}"]`]) {
@@ -424,7 +427,7 @@ test('menu_enabled_for_follows_the_target', async ({ app }) => {
 // The row's menu asks the row's own session, not the active one, whether Stop applies.
 test('menu_stop_follows_the_row_target', async ({ app, core }) => {
   const p = core.project('demo');
-  const live = core.shell(p, 'alpha');
+  const live = await leadShell(core, p, 'alpha');
   const gone = core.shell(p, 'gone', '/bin/sh', '-c', 'exit 0');
   await patchSnapshots(app, { alpha: { working: true } }); // a working turn is what Stop stops (an idle shell has none)
   await openWindow(app);

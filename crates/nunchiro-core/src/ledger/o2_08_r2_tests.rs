@@ -505,6 +505,14 @@ fn mf3_follows_never_masks_a_live_worker() {
     let collapsed = super::links::workers(&t1, state);
     assert_eq!(collapsed.len(), 1);
     assert_eq!(collapsed[0].current, "r_dummy");
+    let facts = close::Facts {
+        workers: links::blocking_workers(&t1, state),
+        ..Default::default()
+    };
+    assert_eq!(
+        close::next_command(&t1.id, &close::open_work(&t1, &facts)[0]),
+        "nunchiro agent stop w1"
+    );
     assert_eq!(
         collapsed[0].state,
         WorkerState::Working,

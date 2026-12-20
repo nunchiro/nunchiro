@@ -86,7 +86,10 @@ export const markRead = (at = Date.now()) => {
   } catch {
     /* no storage: the page starts at the day's start */
   }
+  subs.forEach((f) => f());
 };
+/** How many lines and receipts are newer than the last read (the sidebar row's "N new"). */
+export const freshOf = (d: Daily, read = readAt()) => d.lines.filter((l) => d.modes[l.group] !== 'card' && l.at > read).length + (d.receipts?.filter((r) => r.at > read).length ?? 0);
 const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
 const taskOp = (core: CoreClient, operation: string, text: string) => core.request({ op: 'task', operation, text });

@@ -789,7 +789,7 @@ impl Schedules {
     /// Ticket 993: the last run's result follows its session. Called only when a session's state changed
     /// (`events::Seen::observe`); `state` is the events' word, `before` the one it had (`None`: first seen).
     // shortcut: it follows the session, not the one turn of the task: a task queued behind another turn of an open
-    // seat reads finished when that turn ends, and a later talk with the session moves the result again; upgrade by
+    // seat reads finished when that turn ends; upgrade by
     // following the task's own send row (its `completion_seq`) when the row must mean that one turn.
     /// True when a last result changed.
     pub(crate) fn follow(&mut self, session: &str, before: Option<&str>, state: &str) -> bool {
@@ -807,6 +807,13 @@ impl Schedules {
         else {
             return false;
         };
+        // A result that is final stays: a later chat with that session is not the schedule running again.
+        if matches!(
+            now,
+            Some(Outcome::Finished | Outcome::Failed | Outcome::Skipped | Outcome::Held)
+        ) {
+            return false;
+        }
         let (result, reason) = match state {
             "working" => (None, None),
             "question" | "permission" => (Some(Outcome::NeedsYou), None),

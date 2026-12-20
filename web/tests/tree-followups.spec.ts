@@ -5,14 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, test, type Core } from './fixtures';
-import { openQuiet, seed } from './tree-seed';
+import { arrive, openQuiet, seed } from './tree-seed';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
 const grp = (app: Page, name: string) => app.locator(`.grp[data-project="${name}"]`);
 const group = (app: Page, name: string) => app.locator(`.pgrp[data-group="${name}"]`);
 const note = (app: Page, text: string) => app.getByRole('alert').filter({ hasText: text });
-const arrive = (dir: string, trigger: string) => fs.writeFileSync(path.join(dir, trigger), '');
 const toml = (core: Core) => fs.readFileSync(path.join(core.home, 'tree.toml'), 'utf8');
 async function palette(app: Page, query: string) {
   await app.keyboard.press('Meta+KeyK');
@@ -68,7 +67,7 @@ test('alt_click_opens_worktrees_under_collapsed_projects: Alt-click on Expand al
 test('one_waiting_item_one_announcement: an open group and its project do not both announce the same new item', async ({ app, core }) => {
   const a = core.project('alpha');
   const b = core.project('beta');
-  core.agent(a, 'a1', 'go-1');
+  core.agent(a, 'a1', 'go-1', true);
   core.shell(b, 'b1');
   seed(core, { op: 'group_create', name: 'Web', project: a });
   openQuiet(core, 'Web');

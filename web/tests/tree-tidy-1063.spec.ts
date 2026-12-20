@@ -32,7 +32,7 @@ test('closed_worktree_row_leaves: a worktree row whose only session is closed is
   const w = create(core, p, 'feature/closed');
   core.cli('session', 'close', openIn(core, w).id);
   await openWindow(app);
-  await expect(row(app, 'main-shell')).toBeVisible();
+  await expect(app.locator('.tab').filter({ hasText: 'main-shell' })).toBeVisible();
   await expect(row(app, 'feature/closed')).toHaveCount(0);
   await expect(head(app, 'repo').locator(':scope > .hbars > .hb[data-tone="done"]')).toHaveAttribute('data-n', '1');
 });

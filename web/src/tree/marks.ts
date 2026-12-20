@@ -10,7 +10,8 @@ import type { MarkState } from './RowIcon';
 /** A finished row keeps its green check this long, then reads as quiet history. */
 export const FRESH_MS = 10 * 60_000;
 
-export type Slot = { mark: MarkState; ms?: number; asks: number; ready?: boolean };
+/** `resumable`: finished, and its agent can be started again; the tip, the tab and the header say the same word. */
+export type Slot = { mark: MarkState; ms?: number; asks: number; ready?: boolean; resumable?: boolean };
 
 const since = (at: number | undefined, now: number) => (at ? now - at : undefined);
 
@@ -26,7 +27,7 @@ export function sessionSlot(s: Session, now: number): Slot {
   if (agentState(s) !== 'running') {
     const end = s.ended_at ?? finishedAt(s) ?? undefined;
     const ms = end !== undefined && s.started_at ? end - s.started_at : undefined;
-    return { mark: end !== undefined && now - end <= FRESH_MS ? 'done' : 'old', ms, asks: 0 };
+    return { mark: end !== undefined && now - end <= FRESH_MS ? 'done' : 'old', ms, asks: 0, resumable: s.state === 'resumable' || undefined };
   }
   if (shownStatus(s) === 'working') return { mark: 'work', ms: since(s.attention.working_since || s.started_at, now), asks: 0 };
   if (shownStatus(s) === 'ready') return { mark: 'idle', ms: since(s.attention.last_activity, now), asks: 0, ready: true };

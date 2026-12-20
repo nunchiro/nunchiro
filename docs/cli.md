@@ -118,8 +118,22 @@ path) takes the build from the official release's signed feed instead of the fol
 signature and version and passes it here. It must hold only `Nunchiro.app` and `nunchiro-build.json`; it is unpacked
 into `.nunchiro-update/feed` (removed afterwards) and then checked and installed exactly as a folder build.
 
-### `nunchiro session start --kind claude|codex|shell --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>] [--account <label>] [--no-mcp] [--env <KEY=VALUE>]... [-- <args>...]`
+### `nunchiro session start --kind claude|codex|shell --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>] [--account <label>] [--no-mcp] [--skill <name>]... [--mcp <name>]... [--hat <bot-id>] [--env <KEY=VALUE>]... [-- <args>...]`
 ### `nunchiro session start --agent acp:<name> --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>] [--no-mcp]`
+Use `--skill <name>` once per allowed bundle. A scoped worker reads its pinned copies with `nunchiro skill get`.
+Claude keeps the owner's settings and hooks. Codex uses the seat's existing private home.
+Managed Antigravity uses a private profile where supported. File-token profiles show `Scoped: partly` and use the catalog.
+
+For Claude, `--mcp <name>` selects a local stdio server from `library/mcp.json` in the data folder.
+For example, `{"docs":{"command":"/opt/tools/docs","read_only":true,"env":{"DOCS_KEY":{"env":"DOCS_KEY"}}}}`.
+Use `{"keychain":"DOCS_KEY"}` for a name in the installation's Keychain start environment.
+Omit literal credentials. Only servers declared read-only can be selected for a non-writing seat.
+
+Use `--hat <bot-id>` for a fresh worker with an approved project bot's role. To opt in, the owner places
+`delegation.json` beside the bot's `SOUL.md` with `enabled` set to true, `install` and `project` set to the canonical
+data folder and project paths, and `soul_ack` set to the lowercase SHA-256 digest of the exact file bytes.
+Review each change before updating the digest. Missing approval disables delegation.
+
 Starts a session in `<dir>` (default: the current directory) and prints it. If the session fails immediately on start
 (for example, the chosen agent CLI is not installed or not on `PATH`), the command prints the failed session JSON with
 provider-specific install/recovery guidance and exits non-zero. `--worktree` runs it in a new git worktree.
@@ -332,7 +346,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off`
 restores the default. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--parent <id>] [--after <id[,id...]>] [--read-only] [--no-mcp] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--parent <id>] [--after <id[,id...]>] [--read-only] [--no-mcp] [--skill <name>]... [--mcp <name>]... [--hat <bot-id>] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -943,7 +957,10 @@ the user to send or save. Discard is No; a card left unanswered for 24 hours, an
 minutes, count as No. Each outcome is one line in Home's room; `nunchiro task digest` counts the waiting cards
 ("Outbox: N waiting").
 
-### `nunchiro memory add|forget|read`
+### `nunchiro memory add|forget|read|propose`
+A worker wearing a delegated bot role can use `nunchiro memory propose "<lesson>"` to queue a lesson for the owner's review. It cannot read or edit the bot's live memory.
+
+
 `nunchiro memory add "<one fact>" [--topic <name>] [--user] [--from-user]`, `nunchiro memory forget "<words of the
 line>"`, `nunchiro memory read [<topic>]`. A bot's seat only (its own memory; any other session, a token and the
 user's own shell are refused). A bot's memory is `team/<bot>/MEMORY.md`, an index of one fact per line with its date

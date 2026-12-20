@@ -205,26 +205,6 @@ fn sub_keys(value: &toml::Value, known: &[&str]) -> bool {
         .as_table()
         .is_some_and(|table| table.keys().all(|key| known.contains(&key.as_str())))
 }
-/// Strict validator for `[skills]`: only `config` is allowed, and `config` must be an array of tables
-/// whose leaf keys are strictly `path: String`, `name: String`, or `enabled: bool`.
-fn codex_skills_table(value: &toml::Value) -> bool {
-    value.as_table().is_some_and(|skills| {
-        skills.iter().all(|(k, v)| {
-            k == "config"
-                && v.as_array().is_some_and(|items| {
-                    items.iter().all(|item| {
-                        item.as_table().is_some_and(|entry| {
-                            entry.iter().all(|(ek, ev)| match ek.as_str() {
-                                "path" | "name" => ev.is_str(),
-                                "enabled" => ev.is_bool(),
-                                _ => false,
-                            })
-                        })
-                    })
-                })
-        })
-    })
-}
 /// Ticket 690: Codex writes `config.toml` itself at the first folder trust (`[projects."<dir>"] trust_level`) and for
 /// its screens (`[tui]`, `[notice]`), and keeps a `/model` choice there. A regular file of at most 1 MiB that holds only
 /// those keys (and, under `[tui]` and `[notice]`, only the 0.161 keys) cannot add a hook, so it does not withhold
@@ -246,6 +226,21 @@ fn codex_written_config(path: &Path) -> bool {
         return false;
     };
     table.iter().all(|(key, value)| match key.as_str() {
+        "skills" => value.as_table().is_some_and(|t| {
+            t.len() == 1
+                && t.get("config")
+                    .and_then(toml::Value::as_array)
+                    .is_some_and(|rows| {
+                        rows.iter().all(|r| {
+                            r.as_table().is_some_and(|row| {
+                                row.len() == 3
+                                    && row.get("path").is_some_and(toml::Value::is_str)
+                                    && row.get("name").is_some_and(toml::Value::is_str)
+                                    && row.get("enabled").is_some_and(toml::Value::is_bool)
+                            })
+                        })
+                    })
+        }),
         "projects" => value.as_table().is_some_and(|projects| {
             projects.values().all(|project| {
                 project.as_table().is_some_and(|keys| {
@@ -271,7 +266,6 @@ fn codex_written_config(path: &Path) -> bool {
         | "sandbox_mode"
         | "sandbox_workspace_write"
         | "shell_environment_policy" => usual_keys(&[key.as_str()], value),
-        "skills" => codex_skills_table(value),
         _ => false,
     })
 }

@@ -176,7 +176,7 @@ fn run() -> Result<(), String> {
     }
     if args == ["--help"] || args.is_empty() {
         println!(
-            "nunchiro serve [stop [--yes]]\nnunchiro serve status [--json]\nnunchiro session start --kind claude|codex|shell --project DIR [--worktree] [--no-mcp] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID] [--account LABEL] [--env KEY=VALUE]... [-- ARGS...]\nnunchiro session start --agent acp:NAME --project DIR [--worktree] [--no-mcp] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID]\nnunchiro session list|read|send-text|send-keys|close|label|resize\nnunchiro snapshot --json\nnunchiro widget new NAME\nnunchiro widget allow NAME --read|--act\nnunchiro permission-answers on|off [--project DIR]\nNUNCHIRO_HOME defaults to ~/.nunchiro (a debug build: nunchiro-home beside its binary); settings.json supports disable_hook_injection and worktrees_dir.\nread emits JSON byte replay; send-text writes exact text, send-keys enter submits."
+            "nunchiro serve [stop [--yes]]\nnunchiro serve status [--json]\nnunchiro session start --kind claude|codex|shell --project DIR [--worktree] [--no-mcp] [--skill <name>]... [--mcp <name>]... [--hat <bot-id>] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID] [--account LABEL] [--env KEY=VALUE]... [-- ARGS...]\nnunchiro session start --agent acp:NAME --project DIR [--worktree] [--no-mcp] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID]\nnunchiro session list|read|send-text|send-keys|close|label|resize\nnunchiro snapshot --json\nnunchiro widget new NAME\nnunchiro widget allow NAME --read|--act\nnunchiro permission-answers on|off [--project DIR]\nNUNCHIRO_HOME defaults to ~/.nunchiro (a debug build: nunchiro-home beside its binary); settings.json supports disable_hook_injection and worktrees_dir.\nread emits JSON byte replay; send-text writes exact text, send-keys enter submits."
         );
         println!(
             "nunchiro agent start|failover|prompt|send|wait|read|get|list|close|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose [--summary]\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off (off by default, opt-in)\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
@@ -1602,6 +1602,7 @@ fn parse_session_start(tail: &[&str]) -> Result<Request, String> {
     let mut env = std::collections::BTreeMap::new(); // ticket 573; the core checks the names
     let mut receipt = None; // ticket 573 slice 2
     let mut anyway = false; // the owner's start past a memory-pressure hold
+    let mut scope = vec![];
     let mut no_mcp = false;
     let mut i = 0;
     while i < tail.len() {
@@ -1632,6 +1633,9 @@ fn parse_session_start(tail: &[&str]) -> Result<Request, String> {
                     "--model" => session.model = Some(value.into()),
                     "--effort" => session.effort = Some(value.into()),
                     "--resume" => session.resume = Some(value.into()),
+                    "--mcp" | "--skill" | "--hat" => {
+                        scope.push(format!("--nunchiro-{}={value}", &option[2..]))
+                    }
                     "--account" => session.account = Some(value.into()), // v2-2b
                     "--receipt" => {
                         server::check_receipt(value)?;
@@ -1670,6 +1674,7 @@ fn parse_session_start(tail: &[&str]) -> Result<Request, String> {
         session.kind = AgentKind::Acp;
         session.args = vec![name];
     }
+    session.args.extend(scope);
     if no_mcp && !session.args.iter().any(|a| a == NO_MCP_ARG) {
         session.args.push(NO_MCP_ARG.into());
     }

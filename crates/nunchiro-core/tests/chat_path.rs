@@ -14,6 +14,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             start_receipt: None,
             stopped_sends: Vec::new(),
             codex_home: None,
+            skill_seat: None,
             send_waits: Default::default(),
             side_parent: None,
             teammate: None,

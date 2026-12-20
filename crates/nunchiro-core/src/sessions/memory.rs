@@ -123,6 +123,22 @@ impl Sessions {
         else {
             return Err("not a memory request".into());
         };
+        if operation == "propose" && !user && !from_user {
+            let bot = self
+                .entries
+                .get(&caller.id)
+                .and_then(|e| e.meta.skill_seat.as_ref()?.hat.as_deref())
+                .ok_or("delegation_disabled")?;
+            let memory = crate::team::Team::open(&self.home).bot_memory(bot)?;
+            let kept = memory.add(text, Source::Tool, topic.as_deref(), queue::now_ms())?;
+            return Ok(Reply::Text {
+                text: match kept {
+                    Added::Proposed => "Lesson proposed for owner review.",
+                    _ => "Lesson not kept.",
+                }
+                .into(),
+            });
+        }
         let bot = self
             .bot_of(&caller.id)
             .ok_or("memory belongs to a bot: only a bot's seat reads or writes it")?;

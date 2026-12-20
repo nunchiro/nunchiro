@@ -238,6 +238,7 @@ impl Sessions {
             None
         };
         if reply.is_ok() {
+            crate::library::mcp::cleanup(&self.home, id);
             self.close_hold.acp_loading.remove(id);
             self.coordinator_left(id);
         }
@@ -887,6 +888,7 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
     crate::browser::step::drop_shots(queue, &gone);
 }
 pub(super) fn remove_hooks(home: &Path, id: &str) -> Result<(), String> {
+    super::launch_plan::cleanup(home, id);
     for path in [
         home.join(format!("hooks-{id}.json")),
         ended_marker(home, id),

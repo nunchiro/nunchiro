@@ -1795,9 +1795,11 @@ pub fn window(
 
 pub mod bot_skills;
 mod bots;
+pub mod delegation;
 pub mod face;
 pub mod face_presets;
 pub mod grants;
+pub(crate) mod hat;
 pub mod reach;
 pub use face::{FaceSidecar, FaceSource};
 mod briefed;

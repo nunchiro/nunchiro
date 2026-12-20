@@ -40,7 +40,8 @@ fn codex_0_178_clean_config_allows_hooks_while_custom_keys_withhold() {
 
 #[test]
 fn codex_skills_config_denylist_preserves_codex_hooks_exclusive() {
-    // The hooks check walks project ancestors, including the user's home for checkouts there.
+    // The hook check walks project ancestors. Keep the fixture outside a checkout
+    // that may inherit the developer's own Codex plugins or configuration.
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
     let codex_home = root.join("codex-home");

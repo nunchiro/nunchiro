@@ -369,3 +369,20 @@ pub(super) fn widens_above_auto(kind: AgentKind, args: &[String]) -> bool {
     }
     crate::caps::names_widening(kind, PermissionChoice::Auto, args).is_some()
 }
+
+pub(super) fn check_picks(start: &super::StartSession) -> Result<(), String> {
+    // v1a-10: a model or effort is one argv value after `--model`/`-m`; it can never read as a flag.
+    if [&start.model, &start.effort]
+        .into_iter()
+        .flatten()
+        .any(|v| {
+            v.is_empty()
+                || v.len() > 100
+                || v.starts_with('-')
+                || v.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
+    {
+        return Err("invalid model or effort".into());
+    }
+    Ok(())
+}

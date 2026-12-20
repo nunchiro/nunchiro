@@ -281,6 +281,7 @@ pub(crate) fn remove_artifacts(team_dir: &Path, bot_id: &str) {
         bot_id,
         crate::team::grants::GRANTS_FILE,
     );
+    unlink_quiet(&bot_dir.join("delegation.json"), bot_id, "delegation.json");
     unlink_quiet(&bot_dir.join("SOUL.md"), bot_id, "SOUL.md");
     unlink_quiet(&bot_dir.join("first.json"), bot_id, "first.json");
     crate::team::bot_skills::remove_in_team_dir(team_dir, bot_id);

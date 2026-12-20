@@ -50,22 +50,16 @@ impl Launch {
 impl Sessions {
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
-        let prior = start.resume.as_ref().and_then(|id| {
-            self.entries.values().find(|e| {
+        let runs = self.entries.values().filter(|e| {
+            start.resume.as_ref().is_some_and(|id| {
                 e.meta.kind == start.kind
                     && e.meta.owns_agent_session_id(id)
                     && Some(&e.meta.project) == project.as_ref()
             })
         });
-        // As `spawn` reads it: a resume of a conversation that still runs (or whose agent may) is refused.
-        let conversation_running = start.resume.as_ref().is_some_and(|id| {
-            self.entries.values().any(|e| {
-                e.meta.kind == start.kind
-                    && e.meta.owns_agent_session_id(id)
-                    && Some(&e.meta.project) == project.as_ref()
-                    && (e.meta.state == SessionState::Running
-                        || e.pty.as_ref().is_some_and(Pty::agent_running))
-            })
+        let prior = runs.clone().next();
+        let conversation_running = runs.into_iter().any(|e| {
+            e.meta.state == SessionState::Running || e.pty.as_ref().is_some_and(Pty::agent_running)
         });
         let start_resume_cwd = prior.map(|e| e.meta.cwd.clone()).filter(|cwd| cwd.is_dir());
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
@@ -147,6 +141,10 @@ impl Sessions {
             effective_grants: None,
             isolated_codex_home: None,
             session_preset_mcp: Vec::new(),
+            hat: None,
+            runtime: super::launch_plan::runtime_from_row(
+                prior.and_then(|e| e.meta.skill_seat.clone()),
+            ),
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
         }
@@ -366,6 +364,7 @@ impl Sessions {
         check_home_lock_present(&self.home, launch)?;
         let reach = self.derive_start_reach(launch, parent)?;
         super::launch_plan::bind(self, launch, reach)?;
+        super::launch_plan::verify_scope(launch)?;
         let browser_epoch = self.derive_start_browser_epoch(launch, parent, reach);
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
@@ -413,6 +412,7 @@ impl Sessions {
             launch.teammate.as_deref(),
             launch.effective_grants.as_ref(),
             launch.isolated_codex_home.as_deref(),
+            &launch.runtime,
         )?;
         self.apply_launch_flags(&mut session, launch, worker);
         let strict = seat_private::launch_strict(launch);
@@ -895,6 +895,9 @@ impl Sessions {
         }
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch, worker: bool) {
+        if session.kind != AgentKind::Acp || session.skill_seat.is_none() {
+            session.skill_seat = launch.runtime.row.clone();
+        }
         super::launch_plan::stamp(self, session, launch);
         // Core-created seats (including parentless review seats) need durable
         // staffing provenance too. A caller receipt, when present, supersedes
@@ -935,6 +938,13 @@ impl Sessions {
         let ro = launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
         let mut persist = false;
+        if let Some(entry) = self.entries.get_mut(id)
+            && launch.runtime.row.is_some()
+            && !(entry.meta.kind == AgentKind::Acp && entry.meta.skill_seat.is_some())
+        {
+            entry.meta.skill_seat = launch.runtime.row.clone();
+            persist = true;
+        }
         if let Some(grants) = &launch.effective_grants
             && let Some(entry) = self.entries.get_mut(id)
             && !(entry.meta.kind == AgentKind::Acp && entry.meta.effective_grants.is_some())
@@ -1215,6 +1225,11 @@ fn launch_grants_lineage(
 /// Propagates the governing bot id and monotonic `effective_grants` cap from a prior/source row
 /// (`meta`) onto `launch` across resume, failover, handoff, problem-fix restart, and model switch.
 pub(super) fn carry_grants_from_meta(sessions: &Sessions, launch: &mut Launch, meta: &Session) {
+    if launch.runtime.row.is_none()
+        && let Some(scope) = meta.skill_seat.clone()
+    {
+        launch.runtime = super::launch_plan::runtime_from_row(Some(scope));
+    }
     if launch.grants_bot.is_none() {
         launch.grants_bot = meta
             .teammate
@@ -1510,3 +1525,5 @@ fn retained_pty_admission_uses_resource_ceiling_above_32() {
 
 #[cfg(test)]
 mod admission_tests;
+#[cfg(test)]
+mod tests;

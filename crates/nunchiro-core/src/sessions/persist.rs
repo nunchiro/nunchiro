@@ -162,9 +162,7 @@ impl Sessions {
             sweep_rowless(home, |id| entries.contains_key(id)); // V2-6d
             crate::sandbox::daily::sweep_daily_profiles(home, &kept);
             crate::sandbox::daily::sweep_seat_codex_homes(home, |key| {
-                entries
-                    .values()
-                    .any(|e| e.meta.id == key || e.meta.artifacts.as_deref() == Some(key))
+                entries.values().any(|e| keeps_home(&e.meta, key))
             });
         }
         // v1b-38 (V1A-40 review): most recently active rows first, under one total.
@@ -671,7 +669,12 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
             );
             spec.read_only = read_only;
             if meta.kind == AgentKind::Codex {
-                let key = meta.artifacts.as_deref().unwrap_or(&meta.id);
+                let key = meta
+                    .skill_seat
+                    .as_ref()
+                    .map(|r| r.key.as_str())
+                    .or(meta.artifacts.as_deref())
+                    .unwrap_or(&meta.id);
                 spec.codex_home = crate::sandbox::daily::seat_codex_home(home, key);
             }
             spec
@@ -681,13 +684,19 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
         .and_then(|spec| spec.codex_home.clone())
         .or_else(|| {
             (meta.kind == AgentKind::Codex
-                && (meta.no_mcp
+                && (meta.skill_seat.is_some()
+                    || meta.no_mcp
                     || meta
                         .effective_grants
                         .as_ref()
                         .is_some_and(|g| g.native_mcp == crate::api::NativeMcp::Off)))
             .then(|| {
-                let key = meta.artifacts.as_deref().unwrap_or(&meta.id);
+                let key = meta
+                    .skill_seat
+                    .as_ref()
+                    .map(|r| r.key.as_str())
+                    .or(meta.artifacts.as_deref())
+                    .unwrap_or(&meta.id);
                 crate::sandbox::daily::seat_codex_home(home, key)
             })
             .flatten()
@@ -933,7 +942,9 @@ pub(super) fn read_replay(home: &Path, entry: &Entry, after: u64) -> Response {
 /// V2-6d: a close the last core left pending dropped its row first; the hooks file and holder log it kept go now.
 fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
     let names = |dir: PathBuf| {
-        fs::read_dir(dir)
+        (!dir.is_symlink())
+            .then(|| fs::read_dir(dir).ok())
+            .flatten()
             .into_iter()
             .flatten()
             .flatten()
@@ -941,13 +952,18 @@ fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
     };
     let hooks = names(home.to_path_buf()).filter_map(|n| {
         n.strip_prefix("hooks-")
+            .or_else(|| n.strip_prefix("mcp-"))
             .and_then(|n| n.strip_suffix(".json"))
             .or_else(|| n.strip_prefix("agent-ended-")) // ticket 286
             .map(str::to_string)
     });
     let logs = names(home.join("logs").join("sessions"))
         .filter_map(|n| n.split_once(".log").map(|(id, _)| id.to_string()));
-    let ids: std::collections::BTreeSet<String> = hooks.chain(logs).collect();
+    let ids: std::collections::BTreeSet<String> = hooks
+        .chain(logs)
+        .chain(names(home.join("seat-skills")))
+        .chain(names(home.join("seat-hats")))
+        .collect();
     for id in ids {
         if !store::valid_id(&id) || row(&id) {
             continue;
@@ -957,5 +973,27 @@ fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
         {
             eprintln!("files of closed session {id}: {e}");
         }
+    }
+}
+
+fn keeps_home(meta: &Session, key: &str) -> bool {
+    meta.id == key
+        || meta.artifacts.as_deref() == Some(key)
+        || meta.skill_seat.as_ref().is_some_and(|r| r.key == key)
+}
+
+#[test]
+fn scoped_worker_orphans() {
+    let (home, _, _) = super::launch_plan::tests::fixture("orphans");
+    for path in ["seat-skills/alpha", "seat-hats/beta"] {
+        fs::create_dir_all(home.join(path)).unwrap();
+    }
+    for id in ["gamma", "live"] {
+        fs::write(home.join(format!("mcp-{id}.json")), "secret").unwrap();
+    }
+    sweep_rowless(&home, |id| id == "live");
+    assert!(home.join("mcp-live.json").exists());
+    for path in ["seat-skills/alpha", "seat-hats/beta", "mcp-gamma.json"] {
+        assert!(!home.join(path).exists(), "{path}");
     }
 }

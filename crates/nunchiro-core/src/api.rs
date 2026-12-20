@@ -94,6 +94,9 @@ pub struct Session {
     /// run's transcript. Core only: never saved or sent; set at start and when the row is loaded.
     #[serde(skip)]
     pub codex_home: Option<PathBuf>,
+    /// Scoped skills and the stable Codex home key, including skills-only launches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_seat: Option<SkillSeat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1156,4 +1159,14 @@ pub enum Request {
         #[serde(default)]
         project: Option<PathBuf>,
     },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SkillSeat {
+    pub key: String,
+    pub reason: String,
+    pub hat: Option<String>,
+    pub pins: std::collections::BTreeMap<String, String>,
+    pub servers: Vec<String>,
 }

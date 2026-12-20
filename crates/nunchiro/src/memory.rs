@@ -3,7 +3,7 @@
 use nunchiro_core::api::*;
 use std::path::Path;
 
-pub const USAGE: &str = "nunchiro memory add|forget|read [<fact>|<words of the line>|<topic>] [--topic <name>] [--user] [--from-user] (inside a bot's session: its own memory)\nnunchiro memory search <words> [--json] (past conversations of every agent, secrets masked)";
+pub const USAGE: &str = "nunchiro memory add|forget|read|propose [<fact>|<words of the line>|<topic>] [--topic <name>] [--user] [--from-user] (inside a bot's session: its own memory)\nnunchiro memory search <words> [--json] (past conversations of every agent, secrets masked)";
 
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let usage = || format!("usage: {USAGE}");
@@ -27,7 +27,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             topic = topic.or(t);
             String::new()
         }
-        ("add" | "forget" | "search", Some(t)) => t,
+        ("add" | "propose" | "forget" | "search", Some(t)) => t,
         _ => return Err(usage()),
     };
     super::ensure_core(home)?;

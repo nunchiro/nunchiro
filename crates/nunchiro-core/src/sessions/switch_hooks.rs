@@ -35,6 +35,7 @@ struct CodexSwitchSnap {
     folders: Vec<PathBuf>,
     no_mcp: bool,
     codex_home: Option<PathBuf>,
+    scoped: bool,
     artifacts: Option<String>,
     effective_bot: Option<String>,
     parent_grants: Option<crate::api::EffectiveGrants>,
@@ -62,6 +63,7 @@ fn snapshot_codex_switch(sessions: &Sessions, id: &str) -> Option<CodexSwitchSna
             folders: e.meta.folders.clone(),
             no_mcp: e.meta.no_mcp,
             codex_home: e.meta.codex_home.clone(),
+            scoped: e.meta.skill_seat.is_some(),
             artifacts: e.meta.artifacts.clone(),
             effective_bot: e
                 .meta
@@ -84,15 +86,19 @@ fn prepare_switch_codex_home(
             .unwrap_or_default()
             .to_string();
         let source = super::launch::codex_source_home_for(snap.config.as_deref());
-        // Locked Home Codex seat ALWAYS strips owner `[mcp_servers]`.
-        let made = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
-            &snap.home,
-            &key,
-            source.as_deref(),
-            true,
-        );
-        crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
-        made.map_err(super::launch::home_refusal)?;
+        crate::codex_reset::refresh_before_copy(source.as_deref(), snap.config.is_some())?;
+        // A scoped seat owns its live skills until finish_restart stops it.
+        if !snap.scoped {
+            // Locked Home Codex seat ALWAYS strips owner `[mcp_servers]`.
+            let made = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
+                &snap.home,
+                &key,
+                source.as_deref(),
+                true,
+            );
+            crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
+            made.map_err(super::launch::home_refusal)?;
+        }
         spec.granted_folders = super::launch::load_granted_folders(
             &snap.home,
             std::slice::from_ref(&snap.id),
@@ -109,6 +115,15 @@ fn prepare_switch_codex_home(
             trash: Some((snap.home.clone(), key)),
         });
     }
+    if snap.scoped {
+        let source = super::launch::codex_source_home_for(snap.config.as_deref());
+        crate::codex_reset::refresh_before_copy(source.as_deref(), snap.config.is_some())?;
+        // The live seat owns this directory until finish_restart stops it.
+        return Ok(SwitchCodexHome {
+            isolated: snap.codex_home.clone(),
+            trash: None,
+        });
+    }
     if locked {
         return Ok(SwitchCodexHome {
             isolated: None,
@@ -123,7 +138,7 @@ fn prepare_switch_codex_home(
         snap.effective_bot.as_deref(),
         snap.parent_grants.as_ref(),
     )?;
-    if !isolated {
+    if !isolated && snap.codex_home.is_none() {
         return Ok(SwitchCodexHome {
             isolated: None,
             trash: None,
@@ -137,11 +152,12 @@ fn prepare_switch_codex_home(
         .map(String::from)
         .unwrap_or_else(|| snap.artifacts.clone().unwrap_or_else(|| snap.id.clone()));
     let source = super::launch::codex_source_home_for(snap.config.as_deref());
+    crate::codex_reset::refresh_before_copy(source.as_deref(), snap.config.is_some())?;
     let made_home = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
         &snap.home,
         &key,
         source.as_deref(),
-        true,
+        isolated,
     )?;
     crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
     Ok(SwitchCodexHome {
@@ -230,4 +246,55 @@ pub(crate) fn switch_model_checked(
         crate::sandbox::daily::empty_seat_trash(&home, &key);
     }
     reply
+}
+
+#[test]
+fn scoped_worker_refused_switch() {
+    let (home, _, task) = super::launch_plan::tests::fixture("switch-skills");
+    let mut s = Sessions::open(&home).unwrap();
+    let row = super::launch_plan::tests::worker_row(&task, "editor");
+    s.entries
+        .insert("worker".into(), super::persist::loaded_entry(&home, row));
+    let mut snap = snapshot_codex_switch(&s, "worker").unwrap();
+    let source = home.join("empty");
+    std::fs::create_dir(&source).unwrap();
+    snap.config = Some(source.clone());
+    let dir =
+        crate::sandbox::daily::prepare_seat_codex_home(&home, "worker", Some(&source)).unwrap();
+    let skills = dir.join("skills");
+    std::fs::create_dir_all(&skills).unwrap();
+    std::fs::write(skills.join("active"), "keep").unwrap();
+    let prep = prepare_switch_codex_home(&mut snap, false).unwrap();
+    assert_eq!(prep.isolated, Some(dir));
+    assert!(skills.join("active").exists());
+}
+
+#[test]
+fn scoped_switch_refreshes_daily_grants_before_stop() {
+    use crate::accounts::{self, Agent, SignedIn};
+    use crate::sandbox::daily::{DailyLock, prepare_seat_codex_home};
+    let (home, _, task) = super::launch_plan::tests::fixture("daily-switch");
+    let mut s = Sessions::open(&home).unwrap();
+    let mut row = super::launch_plan::tests::worker_row(&task, "editor");
+    let (id, source) = accounts::fresh(&home, Agent::Codex, "Test", 0).unwrap();
+    accounts::enroll(&home, Agent::Codex, &id, "Test", SignedIn::Yes).unwrap();
+    row.config_dir = Some(source.clone());
+    row.home_lock = true;
+    row.folders.push(task.place.clone());
+    let dir = prepare_seat_codex_home(&home, "worker", Some(&source)).unwrap();
+    let skills = dir.join("skills");
+    std::fs::create_dir_all(&skills).unwrap();
+    std::fs::write(skills.join("active"), "keep").unwrap();
+    s.entries
+        .insert(row.id.clone(), super::persist::loaded_entry(&home, row));
+    let mut snap = snapshot_codex_switch(&s, "worker").unwrap();
+    let mut spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    spec.codex_home = Some(dir);
+    snap.daily = Some(spec);
+    let prep = prepare_switch_codex_home(&mut snap, true).unwrap();
+    let spec = snap.daily.unwrap();
+    assert!(skills.join("active").exists());
+    assert_eq!(spec.granted_folders, [task.place]);
+    assert_eq!(spec.account_dir, Some(source));
+    assert_eq!(prep.trash, Some((home, "worker".into())));
 }

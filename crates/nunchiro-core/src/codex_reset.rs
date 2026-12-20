@@ -2,7 +2,8 @@
 //! user's own installed `codex` only: with `settings.json` `features` `usage.codex_resets` on (off by default) the core
 //! starts `codex <ARGV>` once for one request, with the account's `CODEX_HOME`, sends `initialize`, `initialized` and
 //! one `account/rateLimits/read` or `account/rateLimitResetCredit/consume` (a fresh idempotency key each use), and kills
-//! it. Nunchiro never reads `auth.json` or a token and never calls a ChatGPT or OpenAI host itself; codex's stderr is
+//! it. Reset requests use no token files. The separate pre-copy refresh fingerprints local auth
+//! and asks the same CLI to refresh it. No direct provider HTTP calls are made. Codex stderr is
 //! dropped and its answers are reduced to a count, an expiry and an outcome word, held in memory for the reply only.
 //! The use log (`codex-resets.json`) keeps who, when, why, the policy rule and the outcome word: never a count, an
 //! expiry, a percentage, an account id or anything codex printed. There is no timer: a read is the owner's Refresh
@@ -1016,6 +1017,58 @@ pub(crate) fn answered(
     });
 }
 
+/// Check the source once per short fan-out, before any seat copies its auth.
+pub(crate) fn refresh_before_copy(source: Option<&Path>, managed: bool) -> Result<(), String> {
+    refresh_at(source, now_s(), managed)
+}
+fn refresh_at(source: Option<&Path>, now: u64, managed: bool) -> Result<(), String> {
+    const REFUSAL: &str =
+        "Codex could not refresh the source account. Sign in again before starting workers.";
+    let Some(source) = source else { return Ok(()) };
+    let auth = source.join("auth.json");
+    if !auth.exists() {
+        return Ok(());
+    }
+    static LAST: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (String, Instant)>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut last = LAST.lock().map_err(|_| REFUSAL)?;
+    let bytes = crate::store::read_dotfile(&auth, managed).map_err(|_| REFUSAL)?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| REFUSAL)?;
+    if !value["tokens"].is_object()
+        || value["last_refresh"]
+            .as_str()
+            .and_then(crate::usage::epoch)
+            .is_some_and(|ts| (0..86400).contains(&(now as i64 - ts)))
+    {
+        return Ok(());
+    }
+    let digest = crate::library::scan::sha256_hex(&bytes);
+    last.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(30));
+    if last.get(source).is_some_and(|(hash, _)| hash == &digest) {
+        return Ok(());
+    }
+    let account = rpc(
+        Some(source),
+        "account/read",
+        json!({"refreshToken":true}),
+        Duration::from_secs(12),
+        &|| true,
+    )
+    .map_err(|_| REFUSAL)?;
+    if !account["account"].is_object() {
+        return Err(
+            "Codex could not refresh the source account. Sign in again before starting workers."
+                .into(),
+        );
+    }
+    let current = crate::store::read_dotfile(&auth, managed).map_err(|_| REFUSAL)?;
+    last.insert(
+        source.to_owned(),
+        (crate::library::scan::sha256_hex(&current), Instant::now()),
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1426,4 +1479,33 @@ read -r l
         assert_eq!(p.mode, Mode::Ask);
         assert!(p.weekly_only && p.keep_last && p.expiring && p.week_max == 2);
     }
+}
+
+#[cfg(test)]
+#[path = "codex_refresh_tests.rs"]
+mod refresh_tests;
+
+#[test]
+fn scoped_worker_refresh() {
+    let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("refresh-age-{}", store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+    let stamp = "2026-01-01T00:00:00Z";
+    let at = crate::usage::epoch(stamp).unwrap() as u64;
+    let auth = json!({"tokens":{},"last_refresh":stamp});
+    fs::write(home.join("auth.json"), auth.to_string()).unwrap();
+    CODEX.with(|c| *c.borrow_mut() = Some(home.join("offline")));
+    let fresh = refresh_at(Some(&home), at + 86399, false);
+    let stale = refresh_at(Some(&home), at + 86400, false);
+    fs::rename(home.join("auth.json"), home.join("actual")).unwrap();
+    std::os::unix::fs::symlink("actual", home.join("auth.json")).unwrap();
+    assert!(refresh_at(Some(&home), at, true).is_err());
+    let linked = refresh_at(Some(&home), at, false);
+    fs::remove_dir_all(home).unwrap();
+    CODEX.with(|c| *c.borrow_mut() = None);
+    assert_eq!(
+        [fresh.is_ok(), stale.is_ok(), linked.is_ok()],
+        [true, false, true]
+    );
 }

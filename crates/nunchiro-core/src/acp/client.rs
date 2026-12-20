@@ -102,23 +102,6 @@ fn env_set_in(
         .collect()
 }
 
-#[cfg(test)]
-mod env_set_tests {
-    #[test]
-    fn reports_set_or_unset_and_never_the_value() {
-        let names = ["SET", "EMPTY", "NONE"].map(String::from);
-        let got = super::env_set_in(&names, |n| match n {
-            "SET" => Some("sk-secret".into()),
-            "EMPTY" => Some(String::new()),
-            _ => None,
-        });
-        assert!(got["SET"]);
-        assert!(!got["EMPTY"]);
-        assert!(!got["NONE"]);
-        assert!(!serde_json::to_string(&got).unwrap().contains("sk-secret"));
-    }
-}
-
 /// What an agent may see of the core's environment: the entry's allowed names with the core's values.
 pub fn allowed_env(names: &[String]) -> Vec<(String, String)> {
     names
@@ -150,6 +133,7 @@ impl Client {
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
         mcp_servers: Vec<Value>,
+        paid: Option<(&Path, &dyn super::Spawned)>,
     ) -> Result<Self, String> {
         let home_lock = daily_sandbox.is_some();
         let daily_tmpdir =
@@ -164,10 +148,20 @@ impl Client {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         // Its own session: `peer::containing` places the agent and all it starts inside this Nunchiro session.
+        if let Some((home, _)) = paid {
+            use crate::providers::openrouter;
+            cmd.env(
+                openrouter::CODEX_OPENROUTER_ENV_KEY,
+                openrouter::read_key_for_helper(home)?,
+            );
+        }
         unsafe { cmd.pre_exec(crate::process::setsid) };
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("acp agent {command}: {e}"))?;
+        if let Some((_, mark)) = paid {
+            mark.spawned()
+        }
         let mut stdin = child.stdin.take().ok_or("no agent stdin")?;
         let stdout = child.stdout.take().ok_or("no agent stdout")?;
         let (out, outgoing) = mpsc::sync_channel::<Value>(OUTGOING_MAX);

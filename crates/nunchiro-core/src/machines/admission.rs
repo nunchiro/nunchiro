@@ -43,6 +43,7 @@ struct Reservation {
 /// Destination core's in-memory worker slot arbiter, always accessed under `Mutex<Sessions>`.
 #[derive(Debug, Default)]
 pub(crate) struct SlotTable {
+    pub(crate) overflow: crate::providers::openrouter::meter::OverflowMeter,
     pub(crate) pools: PoolLeases,
     pub(crate) cooldowns: crate::staffing::cooldown::Cooldowns,
     pub(crate) check_wakes_at: u64,

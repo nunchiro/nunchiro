@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 /// `settings.json` `features`: how `Auto` spreads work over the owner's plans. Absent: `balanced`.
 pub const STYLE_KEY: &str = "team.style";
-/// `settings.json` `features`: the paid capacity the owner allowed ahead of time. Absent, or both caps 0: off.
+/// `settings.json` `features`: the paid capacity the owner allowed ahead of time. Absent, or either cap 0: off.
 pub const OVERFLOW_KEY: &str = "team.overflow";
 
 /// A ranking parameter of `choose`. The three presets in Settings write this one key.
@@ -45,23 +45,49 @@ impl Style {
     }
 }
 
-/// The stored `team.overflow` value. Each cap is in millionths of a US dollar; 0 is off.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Both limits and explicit consent are required. No account or key belongs here.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Overflow {
-    pub pool: String,
-    pub harness: String,
-    #[serde(default)]
+    pub enabled: bool,
     pub per_run_micro_usd: u64,
-    #[serde(default)]
     pub per_day_micro_usd: u64,
+    pub harness: Option<String>,
+    pub light: Option<String>,
+    pub standard: Option<String>,
+    pub deep: Option<String>,
 }
 
-fn valid_harness(word: &str) -> bool {
-    matches!(word, "claude" | "codex")
-        || word
-            .strip_prefix("acp:")
-            .is_some_and(crate::approval::valid_name)
+impl Overflow {
+    pub(crate) fn harness(&self) -> Harness {
+        Harness(
+            match self.harness.as_deref() {
+                Some("hermes") => "acp:hermes",
+                Some("codex") => "codex",
+                _ => "claude",
+            }
+            .into(),
+        )
+    }
+
+    pub(crate) fn model(&self, level: Level) -> &str {
+        match level {
+            Level::Light => &self.light,
+            Level::Standard => &self.standard,
+            Level::Deep => &self.deep,
+        }
+        .as_deref()
+        .unwrap_or(crate::providers::openrouter::DEFAULT_SMALL_FAST_MODEL)
+    }
+
+    fn valid(&self) -> bool {
+        matches!(
+            self.harness.as_deref(),
+            None | Some("claude" | "codex" | "hermes")
+        ) && [Level::Light, Level::Standard, Level::Deep]
+            .into_iter()
+            .all(|level| crate::providers::openrouter::valid_seat_model(self.model(level)))
+    }
 }
 
 /// Settings save check for the four routing keys: `team.style`, `team.overflow`, `accounts.auto` and
@@ -74,13 +100,8 @@ pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
         STYLE_KEY if Style::deserialize(value).is_err() => Err(format!(
             "{STYLE_KEY}: expected \"balanced\", \"one-plan\" or \"all-plans\""
         )),
-        OVERFLOW_KEY
-            if !Overflow::deserialize(value)
-                .is_ok_and(|o| billing::valid_pool(&o.pool) && valid_harness(&o.harness)) =>
-        {
-            Err(format!(
-                "{OVERFLOW_KEY}: expected pool, harness (claude, codex or acp:<name>), per_run_micro_usd and per_day_micro_usd"
-            ))
+        OVERFLOW_KEY if !Overflow::deserialize(value).is_ok_and(|o| o.valid()) => {
+            Err("invalid team.overflow settings".into())
         }
         billing::AUTO_KEY | billing::METERED_KEY => billing::check_pools(key, value),
         _ => Ok(()),
@@ -95,13 +116,13 @@ pub fn style(features: &BTreeMap<String, Value>) -> Style {
         .unwrap_or_default()
 }
 
-/// The stored overflow cap, when it is on: a value this build cannot read, or both caps 0, is off.
+/// The stored overflow cap, when it is on: a value this build cannot read, or either cap 0, is off.
 pub fn overflow(features: &BTreeMap<String, Value>) -> Option<Overflow> {
     let value = features.get(OVERFLOW_KEY)?;
     check_feature(OVERFLOW_KEY, value).ok()?;
     Overflow::deserialize(value)
         .ok()
-        .filter(|o| o.per_run_micro_usd > 0 || o.per_day_micro_usd > 0)
+        .filter(|o| o.enabled && o.per_run_micro_usd > 0 && o.per_day_micro_usd > 0)
 }
 
 /// The attributes of the role a seat is for. Rules key on these, never on the role's name.
@@ -302,12 +323,41 @@ pub struct Cooldown {
 /// The overflow cap with what today already used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverflowFacts {
+    pub config: Option<Overflow>,
+    pub available_micro_usd: Option<u64>,
     pub pool: PoolId,
     pub harness: Harness,
     pub per_run_micro_usd: u64,
     pub per_day_micro_usd: u64,
     pub spent_micro_usd: u64,
     pub reserved_micro_usd: u64,
+}
+
+impl OverflowFacts {
+    pub(crate) fn refusal(&self, pool: &PoolFacts) -> Option<&'static str> {
+        if self.per_run_micro_usd == 0 || self.per_day_micro_usd == 0 {
+            return Some("overflow_off");
+        }
+        if self.pool != pool.id
+            || !pool.auto
+            || pool.billing != Billing::Metered
+            || !pool.harnesses.contains(&self.harness)
+        {
+            return Some("metered");
+        }
+        let Some(available) = self
+            .available_micro_usd
+            .filter(|_| pool.signed_in == SignedIn::Yes)
+        else {
+            return Some("provider_unverified");
+        };
+        let remaining = self
+            .per_day_micro_usd
+            .saturating_sub(self.spent_micro_usd)
+            .min(available)
+            .saturating_sub(self.reserved_micro_usd);
+        (remaining < self.per_run_micro_usd).then_some("overflow_spent")
+    }
 }
 
 /// Running seats and unexpired leases per subscription. One subscription signed in on two Macs is one pool: seats

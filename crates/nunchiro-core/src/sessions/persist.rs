@@ -962,6 +962,7 @@ fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
         .chain(logs)
         .chain(names(home.join("seat-skills")))
         .chain(names(home.join("seat-hats")))
+        .chain(names(home.join("openrouter-seats")))
         .collect();
     for id in ids {
         if !store::valid_id(&id) || row(&id) {
@@ -995,4 +996,23 @@ fn scoped_worker_orphans() {
     for path in ["seat-skills/alpha", "seat-hats/beta", "mcp-gamma.json"] {
         assert!(!home.join(path).exists(), "{path}");
     }
+}
+
+#[test]
+fn openrouter_rowless_sweep_revokes_only_abandoned_grants() {
+    use crate::providers::openrouter;
+    let (home, _, _) = super::launch_plan::tests::fixture("sweep-paid");
+    for id in ["abandoned", "running"] {
+        openrouter::seat_root(&home, id).unwrap();
+        openrouter::grant_seat_key_access(&home, id);
+    }
+    sweep_rowless(&home, |id| id == "running");
+    for id in ["abandoned", "running"] {
+        assert_eq!(openrouter::seat_may_read_key(&home, id), id == "running");
+        assert_eq!(
+            home.join("openrouter-seats").join(id).exists(),
+            id == "running"
+        );
+    }
+    sweep_rowless(&home, |_| false);
 }

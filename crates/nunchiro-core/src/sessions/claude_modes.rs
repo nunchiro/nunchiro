@@ -804,7 +804,7 @@ impl Sessions {
         modes: Option<Modes>,
     ) -> Response {
         let meta = self.entry(id)?.meta.clone();
-        let name = restart_agent_name(meta.kind);
+        let name = restart_agent_name(&meta)?;
         let agent = crate::accounts::agent_of(meta.kind).ok_or("only Claude and Codex restart")?;
         // Ticket 358: a restart runs what is approved now, and a refusal comes before the agent is stopped. An agent's
         // child never gets approved arguments (`Launch::prepare`).
@@ -998,12 +998,20 @@ impl Sessions {
     }
 }
 
-fn restart_agent_name(kind: AgentKind) -> &'static str {
-    if kind == AgentKind::Codex {
+/// An account restart cannot carry a paid seat's grant or its one-use receipt.
+fn restart_agent_name(meta: &Session) -> Result<&'static str, String> {
+    if meta
+        .route
+        .as_ref()
+        .is_some_and(|r| r.pool.as_str() == crate::providers::openrouter::meter::POOL)
+    {
+        return Err("operation not granted".into());
+    }
+    Ok(if meta.kind == AgentKind::Codex {
         "Codex"
     } else {
         "Claude"
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -70,7 +70,7 @@ pub struct RouteDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteRefusal {
-    /// `plans_exhausted`, `overflow_off`, `no_provider`, `authority_short` or `no_candidate`.
+    /// A closed refusal code for quota, paid capacity, provider or authority.
     pub code: &'static str,
     pub message: String,
     /// When a plan's window resets or a cooldown ends, where one is known.
@@ -153,7 +153,12 @@ fn pin_of(ask: &Ask) -> Pin {
 /// The model one hat on one harness would run. A hat's pinned model, an owner's pinned model and the role's own
 /// model keep their name; their level comes from the closed table, so the floor can judge them. Otherwise the
 /// level cell: the asked level, raised to the floor.
-fn pick_model(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts) -> ModelFacts {
+fn pick_model(
+    ctx: &Ctx,
+    hat: Option<&BotFacts>,
+    harness: &HarnessFacts,
+    pool: &PoolFacts,
+) -> ModelFacts {
     let (ask, name) = (ctx.ask, &harness.harness);
     let named = |model: &str, effort: Option<String>| ModelFacts {
         level: level_of(name, Some(model), effort.as_deref()),
@@ -183,6 +188,18 @@ fn pick_model(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts) -> Mode
         .or(ask.role.level)
         .unwrap_or(Level::Standard);
     let level = ctx.floor.map_or(want, |floor| floor.max(want));
+    if let Some(config) = ctx
+        .facts
+        .overflow
+        .filter(|o| o.pool == pool.id)
+        .and_then(|o| o.config.as_ref())
+    {
+        return ModelFacts {
+            model: Some(config.model(level).into()),
+            level: Some(level),
+            effort: ask.asked.effort.clone(),
+        };
+    }
     let cell = harness
         .models
         .iter()
@@ -316,6 +333,17 @@ fn money_codes(ctx: &Ctx, row: &Row, billing: Billing, codes: &mut Vec<String>) 
     {
         return;
     }
+    if row.pool.id.as_str().starts_with("openrouter:") {
+        let code = if !row.local() {
+            Some("metered_local_only")
+        } else {
+            ctx.facts
+                .overflow
+                .map_or(Some("overflow_off"), |o| o.refusal(row.pool))
+        };
+        codes.extend(code.map(String::from));
+        return;
+    }
     if ctx.ask.asked.owner_move
         && row.local()
         && ctx.ask.asked.pin.pool.as_ref() == Some(&row.pool.id)
@@ -370,7 +398,10 @@ fn room<'a>(ctx: &Ctx<'a>, row: &Row<'a>, seat: &Provider, codes: &mut Vec<Strin
     if matches!(seen.freshness, Freshness::Fresh | Freshness::Stale) && left == 0 && held > 0 {
         codes.push("unknown_busy".into());
     }
-    if seen.freshness == Freshness::Unknown && in_flight >= UNKNOWN_SEATS {
+    if seen.freshness == Freshness::Unknown
+        && in_flight >= UNKNOWN_SEATS
+        && !row.pool.id.as_str().starts_with("openrouter:")
+    {
         codes.push("unknown_busy".into());
     }
     let cooling = ctx
@@ -621,6 +652,16 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
     pin_codes(ctx, &key, &mut codes);
     let seat = provider(ctx, row, &mut codes);
     money_codes(ctx, row, seat.billing, &mut codes);
+    if codes.is_empty()
+        && row.pool.id.as_str().starts_with("openrouter:")
+        && !row
+            .model
+            .model
+            .as_deref()
+            .is_some_and(crate::providers::openrouter::valid_seat_model)
+    {
+        codes.push("invalid OpenRouter model slug".into());
+    }
     let room = room(ctx, row, &seat, &mut codes);
     role_codes(ctx, row, &mut codes);
     let met = hat_codes(ctx, row, &mut codes);
@@ -677,7 +718,8 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
 /// Why nothing passed, from the candidates that came nearest: one that only its quota stopped, then one that only
 /// money stopped, then authority, then the provider.
 fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> RouteRefusal {
-    const MONEY: [&str; 4] = [
+    const MONEY: [&str; 5] = [
+        "provider_unverified",
         "metered",
         "overflow_off",
         "overflow_spent",
@@ -695,6 +737,18 @@ fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> Route
             "plans_exhausted",
             format!("Every account that can run {role} is out of room for now."),
         )
+    } else if let Some(code) = [
+        "provider_unverified",
+        "overflow_spent",
+        "metered_local_only",
+    ]
+    .into_iter()
+    .find(|code| {
+        rejected
+            .iter()
+            .any(|row| row.cand.pool.as_str().starts_with("openrouter:") && row.codes == [*code])
+    }) {
+        (code, code.to_string())
     } else if only(&[&QUOTA[..], &MONEY[..]].concat()) {
         (
             "overflow_off",
@@ -757,7 +811,7 @@ fn judge_all(ctx: &Ctx) -> (Vec<Passed>, Vec<Rejected>, Option<u64>) {
                     let row = Row {
                         hat,
                         harness,
-                        model: pick_model(ctx, hat, harness),
+                        model: pick_model(ctx, hat, harness, pool),
                         pool,
                         machine,
                         machine_rank,

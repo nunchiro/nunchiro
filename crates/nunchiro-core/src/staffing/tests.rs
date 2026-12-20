@@ -446,6 +446,8 @@ fn choose_never_mixes_plan_and_metered_and_demotes_unknown_and_low_headroom() {
         ..pool("codex:api", 90)
     };
     let cap = OverflowFacts {
+        config: None,
+        available_micro_usd: None,
         pool: p("codex:api"),
         harness: h("codex"),
         per_run_micro_usd: 2_000_000,
@@ -674,7 +676,7 @@ fn the_routing_keys_are_checked_at_save_and_stay_out_of_diagnostics() {
     }
     assert_eq!(check_feature(STYLE_KEY, &json!("one-plan")), Ok(()));
     assert!(check_feature(STYLE_KEY, &json!("fastest")).is_err());
-    let cap = json!({"pool": "openrouter", "harness": "codex", "per_run_micro_usd": 2_000_000});
+    let cap = json!({"enabled":true, "harness":"codex","per_day_micro_usd":3_000_000,"per_run_micro_usd":2_000_000});
     assert_eq!(check_feature(OVERFLOW_KEY, &cap), Ok(()));
     for bad in [
         json!({"pool": "openrouter", "harness": "codex", "billing": "plan"}),
@@ -754,6 +756,8 @@ fn another_mac_that_sent_no_facts_never_runs_as_a_plan() {
     assert_eq!(w.codes("codex:own"), ["metered_local_only", "overflow_off"]);
     // The owner's cap for this pool does not open it either: paid capacity never runs on another Mac.
     w.overflow = Some(OverflowFacts {
+        config: None,
+        available_micro_usd: None,
         pool: p("codex:own"),
         harness: h("codex"),
         per_run_micro_usd: 2_000_000,
@@ -831,4 +835,103 @@ fn unknown_acp_billing_requires_an_exact_local_adapter_request() {
     assert_eq!(w.choose().unwrap().stamp.billing, Billing::Unknown);
     w.machines = vec![machine(MachineRef::alias("peer"))];
     assert!(w.choose().is_err());
+}
+
+fn openrouter_world() -> World {
+    let mut w = World::new();
+    w.pools = vec![PoolFacts {
+        id: p("openrouter:local"),
+        billing: Billing::Metered,
+        ..pool("codex:api", 90)
+    }];
+    w.overflow = Some(OverflowFacts {
+        config: Some(Overflow::default()),
+        available_micro_usd: Some(100),
+        pool: p("openrouter:local"),
+        harness: h("codex"),
+        per_run_micro_usd: 6,
+        per_day_micro_usd: 10,
+        spent_micro_usd: 0,
+        reserved_micro_usd: 0,
+    });
+    w
+}
+
+#[test]
+fn openrouter_off_and_plan_first() {
+    let mut w = openrouter_world();
+    w.pools.push(pool("claude:own", 5));
+    assert_eq!(w.choose().unwrap().stamp.billing, Billing::Plan);
+    w.overflow.as_mut().unwrap().per_run_micro_usd = 0;
+    assert_eq!(w.codes("openrouter:local"), ["overflow_off"]);
+    w.overflow = None;
+    assert_eq!(w.codes("openrouter:local"), ["overflow_off"]);
+}
+
+#[test]
+fn openrouter_peer_is_local_only_even_with_plan_ad() {
+    let mut w = openrouter_world();
+    w.machines = vec![machine(MachineRef::alias("macbook"))];
+    w.pools[0].billing = Billing::Plan;
+    w.ads.push((
+        MachineRef::alias("macbook"),
+        vec![PoolAd {
+            harness: "codex".into(),
+            billing: Billing::Plan,
+            signed_in: SignedIn::Yes,
+            fingerprint: None,
+            models: vec![],
+            runtime_version: None,
+            layout: None,
+        }],
+    ));
+    assert!(
+        w.codes("openrouter:local")
+            .contains(&"metered_local_only".into())
+    );
+}
+
+#[test]
+fn openrouter_requires_room_for_the_whole_run() {
+    let mut w = openrouter_world();
+    w.overflow.as_mut().unwrap().reserved_micro_usd = 6;
+    assert_eq!(w.codes("openrouter:local"), ["overflow_spent"]);
+}
+
+#[test]
+fn openrouter_maker_is_the_model_vendor() {
+    for (slug, expected) in [
+        ("openai/gpt-5", "openai"),
+        ("anthropic/claude-sonnet-4", "anthropic"),
+        ("google/model", "google"),
+        ("unknown/model", "unknown"),
+        ("other/model", "unknown"),
+    ] {
+        assert_eq!(
+            maker_of(&h("claude"), Some(slug), &p("openrouter:local"), None).as_str(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn openrouter_config_needs_consent_and_both_caps() {
+    let enabled = json!({"enabled":true,"per_run_micro_usd":6,"per_day_micro_usd":10});
+    let read = |v| overflow(&[(OVERFLOW_KEY.to_string(), v)].into());
+    let cfg = read(enabled.clone()).unwrap();
+    assert_eq!(cfg.harness(), h("claude"));
+    for (key, value) in [
+        ("enabled", json!(false)),
+        ("per_run_micro_usd", json!(0)),
+        ("per_day_micro_usd", json!(0)),
+        ("light", json!("plain")),
+        ("standard", json!("a/b:free")),
+        ("deep", json!("a/b c")),
+        ("harness", json!("other")),
+        ("key", json!("unexpected")),
+    ] {
+        let mut bad = enabled.clone();
+        bad[key] = value;
+        assert!(read(bad).is_none());
+    }
 }

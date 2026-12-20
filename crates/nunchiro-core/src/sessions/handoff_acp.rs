@@ -1602,6 +1602,11 @@ impl Sessions {
             &launch.permission,
             resolved_mcp.wire,
             launch.runtime.plan.as_ref(),
+            launch
+                .runtime
+                .paid
+                .as_ref()
+                .map(|seat| (&seat.hermes, seat as &dyn crate::acp::Spawned)),
         )?;
         if let Some(ceiling) = launch.strict_acp_mode_ceiling {
             acp.enforce_strict_mode_ceiling(ceiling);

@@ -185,13 +185,28 @@ impl Pty {
         cmd: CommandBuilder,
         seed: &[u8],
     ) -> Result<Self, String> {
+        Self::spawn_observed(home, id, cmd, seed, || {})
+    }
+
+    /// After sending SPAWN, losing the reply cannot prove the child never ran.
+    pub(crate) fn spawn_observed(
+        home: &std::path::Path,
+        id: &str,
+        cmd: CommandBuilder,
+        seed: &[u8],
+        may_have_run: impl FnOnce(),
+    ) -> Result<Self, String> {
         let spawn = crate::holder::encode(&cmd, seed);
         let (stream, holder) = crate::holder::start(home, id)?;
         let mut replay = Replay::default();
         replay.push(seed);
         let mut pty = Self::over(stream, replay, false, true, holder)?;
         pty.run_start = seed.len() as u64;
-        let (op, payload) = pty.request(frame::SPAWN, &spawn, SLOW_WAIT)?;
+        let reply = pty.request(frame::SPAWN, &spawn, SLOW_WAIT);
+        if !matches!(reply, Ok((frame::ERR, _))) {
+            may_have_run()
+        }
+        let (op, payload) = reply?;
         match (op, payload.as_slice()) {
             (frame::SPAWNED, [pid @ .., _, _, _, _, _, _, _, _]) if pid.len() == 4 => {
                 pty.pid = u32::from_be_bytes([pid[0], pid[1], pid[2], pid[3]]);

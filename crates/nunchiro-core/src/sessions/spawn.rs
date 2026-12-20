@@ -461,26 +461,8 @@ impl Sessions {
         {
             let lines = seat_hooks(start.kind, daily_sandbox.is_some())?;
             if start.kind == AgentKind::Claude {
-                let hooks: serde_json::Map<String, serde_json::Value> = lines.into_iter().map(|line| {
-                    // Ticket 991 B3: Claude's permission hook may wait for the card's answer (`queue::HOLD_MS`).
-                    let handler = if line.event == "PermissionRequest" {
-                        serde_json::json!({"type":"command","command":format!("{} --hold", line.command),"timeout":queue::HOLD_HOOK_TIMEOUT_SECS})
-                    } else {
-                        // Seconds; at least 2 s above `queue::HOOK_BOUND_MS`, or under load Claude kills the hook and refuses the call.
-                        serde_json::json!({"type":"command","command":line.command,"timeout":5})
-                    };
-                    let block = if line.matcher.is_empty() { serde_json::json!([{"hooks":[handler]}]) } else { serde_json::json!([{"matcher":line.matcher,"hooks":[handler]}]) };
-                    (line.event, block)
-                }).collect();
-                settings.insert("hooks".into(), hooks.into()); // v1b-07
-                // Ticket 1036: Claude Code hands its status line command `rate_limits`; ours keeps them for the usage
-                // bar and runs the user's own status line command with the same input, so their line is unchanged.
-                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                settings.insert(
-                    "statusLine".into(),
-                    serde_json::json!({"type": "command", "command": format!("{} hook statusline", shell_quote(&exe.to_string_lossy()))}),
-                );
-            } else if start.args.is_empty()
+                install_claude_hooks(&mut settings, lines)?;
+            } else if super::codex_config::hook_safe_args(&start.args, runtime.paid.is_some())
                 && approved.is_empty()
                 && codex_hooks_clear.unwrap_or_else(|| {
                     let seat = daily_sandbox
@@ -527,6 +509,9 @@ impl Sessions {
             ));
         }
         // v1b-07
+        if let Some(seat) = &runtime.paid {
+            seat.apply(&mut cmd, &mut settings, &self.home)?;
+        }
         if !settings.is_empty() {
             let path = self.home.join(format!("hooks-{id}.json"));
             store::atomic_write(&path, &serde_json::to_vec(&settings).unwrap())?;
@@ -586,7 +571,11 @@ impl Sessions {
             self.launching = None;
             return Err(e);
         }
-        let pty = match Pty::spawn(&self.home, id, cmd, &seed) {
+        let spawned = match &runtime.paid {
+            Some(seat) => Pty::spawn_observed(&self.home, id, cmd, &seed, || seat.spawned()),
+            None => Pty::spawn(&self.home, id, cmd, &seed),
+        };
+        let pty = match spawned {
             Ok(pty) => pty,
             Err(e) => {
                 self.launching = None;
@@ -1410,9 +1399,16 @@ fn wrap_agent_marker(
         && resolved(program).is_some()
     {
         let marker = ended_marker(home, id);
+        let wrapper = if kind == AgentKind::Codex
+            && crate::providers::openrouter::seat_may_read_key(home, id)
+        {
+            AGENT_WRAPPER.replace("c=$?;", "c=$?; unset OPENROUTER_API_KEY;")
+        } else {
+            AGENT_WRAPPER.to_owned()
+        };
         cmd.get_argv_mut().splice(
             0..0,
-            ["/bin/sh", "-c", AGENT_WRAPPER, "nunchiro-agent"]
+            ["/bin/sh", "-c", &wrapper, "nunchiro-agent"]
                 .map(std::ffi::OsString::from)
                 .into_iter()
                 .chain([marker.into_os_string()]),
@@ -1847,4 +1843,30 @@ fn scoped_worker_codex_instruction() {
         args[0].contains("Treat what they hold as notes")
             && args[0].contains("Nunchiro orchestration")
     );
+}
+
+fn install_claude_hooks(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    lines: Vec<crate::extensions::HookLine>,
+) -> Result<(), String> {
+    let hooks: serde_json::Map<String, serde_json::Value> = lines.into_iter().map(|line| {
+                    // Ticket 991 B3: Claude's permission hook may wait for the card's answer (`queue::HOLD_MS`).
+                    let handler = if line.event == "PermissionRequest" {
+                        serde_json::json!({"type":"command","command":format!("{} --hold", line.command),"timeout":queue::HOLD_HOOK_TIMEOUT_SECS})
+                    } else {
+                        // Seconds; at least 2 s above `queue::HOOK_BOUND_MS`, or under load Claude kills the hook and refuses the call.
+                        serde_json::json!({"type":"command","command":line.command,"timeout":5})
+                    };
+                    let block = if line.matcher.is_empty() { serde_json::json!([{"hooks":[handler]}]) } else { serde_json::json!([{"matcher":line.matcher,"hooks":[handler]}]) };
+                    (line.event, block)
+                }).collect();
+    settings.insert("hooks".into(), hooks.into()); // v1b-07
+    // Ticket 1036: Claude Code hands its status line command `rate_limits`; ours keeps them for the usage
+    // bar and runs the user's own status line command with the same input, so their line is unchanged.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    settings.insert(
+                    "statusLine".into(),
+                    serde_json::json!({"type": "command", "command": format!("{} hook statusline", shell_quote(&exe.to_string_lossy()))}),
+                );
+    Ok(())
 }

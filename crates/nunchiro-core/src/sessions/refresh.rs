@@ -247,7 +247,7 @@ impl Sessions {
         for (id, bytes) in saves {
             self.queue_save(id, bytes);
         }
-        changed |= self.settle_acp_loads(acp_settled);
+        changed |= self.settle_ended(acp_settled);
         for id in finished_workers {
             if let Err(e) = self.close_unsaved(&id, true) {
                 eprintln!("session {id}: finished worker not closed: {e}");
@@ -281,6 +281,10 @@ impl Sessions {
         Ok(())
     }
 
+    fn settle_ended(&mut self, settled: Vec<(String, bool)>) -> bool {
+        super::launch_plan::metered::finish_ended(self);
+        self.settle_acp_loads(settled)
+    }
     fn side_parent_live(&self, id: &str) -> bool {
         self.close_hold.handoff_stopping.contains(id)
             || self

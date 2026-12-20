@@ -238,6 +238,7 @@ impl Sessions {
             None
         };
         if reply.is_ok() {
+            super::launch_plan::metered::cleanup(&self.home, id);
             crate::library::mcp::cleanup(&self.home, id);
             self.close_hold.acp_loading.remove(id);
             self.coordinator_left(id);
@@ -355,6 +356,9 @@ impl Sessions {
             // V2-4a: no holder keeps an ACP agent; the next core restores its row stopped.
             if let Some(mut acp) = entry.acp.take() {
                 acp.stop();
+                if crate::providers::openrouter::seat_may_read_key(&self.home, &entry.meta.id) {
+                    super::launch_plan::metered::cleanup(&self.home, &entry.meta.id);
+                }
             }
         }
         crate::sandbox::stop_all(&self.home); // v1b-21 r2: no run outlives the core
@@ -448,6 +452,7 @@ impl Sessions {
             }
         }
         crate::sandbox::stop_all(&self.home); // v1b-21 r2: no run outlives the core
+        super::launch_plan::metered::finish_ended(self);
         // v1a-40: written before the Stop reply so the next core's resume finds them; the server drains them after
         // releasing the registry lock (`drain_scrollback`).
         for (id, bytes) in scrollback {

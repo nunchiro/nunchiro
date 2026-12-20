@@ -557,7 +557,7 @@ impl Launch {
             .ok_or("HOME missing")?;
             crate::account_carry::claude(&from, &to, id)?;
         }
-        self.id = store::new_id()?;
+        super::launch_plan::metered::prepare(&mut self)?;
         self.cwd = self.project.clone();
         if let Some(folder) = &self.folder {
             if self.start.worktree || self.start.resume.is_some() {
@@ -1327,6 +1327,9 @@ impl Launch {
         self.apply_locked_fallback(limits)
     }
     pub(super) fn codex_source_home(&self, account_dir: Option<&Path>) -> Option<PathBuf> {
+        if let Some(seat) = &self.runtime.paid {
+            return seat.codex.clone();
+        }
         codex_source_home_for(account_dir)
     }
     pub(super) fn prepare_isolated_codex_home(&mut self) -> Result<(), String> {
@@ -1481,13 +1484,22 @@ impl Launch {
             ]
             .concat();
             let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
+            let config = if self.runtime.paid.is_some() {
+                self.effective_codex_home().map(Path::to_owned)
+            } else {
+                config.map(Path::to_owned)
+            };
+            let config = config.as_deref();
             self.codex_read_only = Some(crate::codex_sandbox::read_only(&args, &self.cwd, config));
             self.codex_listed = Some(crate::codex_sandbox::listed(&args, &self.cwd, config));
-            self.codex_hooks_clear = (self.start.args.is_empty() && self.approved_args.is_empty())
-                .then(|| {
-                    let seat = self.effective_codex_home();
-                    codex_hooks_exclusive(&self.cwd, &self.project, config, seat)
-                });
+            self.codex_hooks_clear = (super::codex_config::hook_safe_args(
+                &self.start.args,
+                self.runtime.paid.is_some(),
+            ) && self.approved_args.is_empty())
+            .then(|| {
+                let seat = self.effective_codex_home();
+                codex_hooks_exclusive(&self.cwd, &self.project, config, seat)
+            });
         }
     }
     pub(super) fn prepare_worktree(&mut self) -> Result<(), String> {
@@ -1608,6 +1620,9 @@ impl Drop for Launch {
                 &r.receipt,
                 &self.id,
             );
+        }
+        if let Some(seat) = &self.runtime.paid {
+            seat.rollback(&self.home, &self.id)
         }
         super::launch_plan::cleanup(&self.home, &self.id);
         let _ = fs::remove_file(self.home.join(format!("hooks-{}.json", self.id)));

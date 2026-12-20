@@ -31,15 +31,15 @@ async function boardIn(app: Page, core: Core, pick: object) {
 }
 
 for (const pick of PICKS)
-  test(`board_legend_label_matches_cues: ${pick.name} labels the legend "${LABEL}" and shows the hand, clock and x-circle with a word each`, async ({ app, core }) => {
+  test(`board_legend_label_matches_cues: ${pick.name} labels the legend "${LABEL}" and shows the shield, clock and x-circle with a word each`, async ({ app, core }) => {
     const board = await boardIn(app, core, pick);
     const key = board.getByRole('group', { name: LABEL });
     await expect(key).toBeVisible();
     // The label does not name colour only (the old "Colour key" named the legend by what it no longer draws).
     expect(await key.getAttribute('aria-label')).not.toMatch(/colou?r|색|色|颜|顏|cor|couleur/i);
     await expect(key.locator('[data-k]')).toHaveText(['needs you', 'stale', 'broken']);
-    for (const [k, glyph] of [['you', 'hand'], ['stale', 'clock'], ['bad', 'fail']] as const)
-      await expect(key.locator(`[data-k="${k}"] i svg`)).toHaveAttribute('data-icon', glyph);
+    for (const [k, attr, glyph] of [['you', 'data-mark', 'need'], ['stale', 'data-icon', 'clock'], ['bad', 'data-mark', 'fail']] as const)
+      await expect(key.locator(`[data-k="${k}"] i svg`)).toHaveAttribute(attr, glyph);
     if (shotsDir) {
       fs.mkdirSync(shotsDir, { recursive: true });
       await key.screenshot({ path: path.join(shotsDir, `legend-${pick.name.replace(/\W+/g, '-')}.png`) });

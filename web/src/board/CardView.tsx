@@ -5,7 +5,7 @@ import { useEffect, useState, type KeyboardEvent, type MouseEvent, type PointerE
 import type { CoreClient } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
 import { sessionName } from '../Sidebar';
-import { Provider, RowIcon, type IconKind } from '../tree/RowIcon';
+import { Provider, StatusMark, type MarkState } from '../tree/RowIcon';
 import { status, type Session } from '../types';
 import { actionable, columnTitle, hostOf, isTaskLike, keyOf, link, type Card, type Column } from './model';
 import type { T } from './Board';
@@ -15,14 +15,15 @@ import { attachmentChip, ChipRow, MAX_CARD_CHIPS, prChipItem, prLinkUrl, RefLink
 import { base, broken, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
 import type { Field } from './views';
 
-/** A live state is the tree's RowIcon, a shape and not a colour alone (WCAG 1.4.1); review, stale and wait stay a dot. */
-const GLYPH: Record<string, IconKind> = { you: 'hand', needs_decision: 'hand', waiting: 'hand', bad: 'fail', failed: 'fail', working: 'work', done: 'done', idle: 'idle', limited: 'limit' };
+/** A live state is the tree row's StatusMark, a shape and not a colour alone (WCAG 1.4.1); review, stale and wait stay a dot.
+ *  A usage limit needs you, as in the tree (tree/marks.ts `sessionSlot`). */
+const GLYPH: Record<string, MarkState> = { you: 'need', needs_decision: 'need', waiting: 'need', limited: 'need', bad: 'fail', failed: 'fail', working: 'work', done: 'done', idle: 'idle' };
 export const hasGlyph = (s: string) => s in GLYPH;
 export function Bdot({ s }: { s: string }) {
   const g = GLYPH[s];
   return (
     <i className="bdot" data-s={s} data-g={g} aria-hidden>
-      {g && <RowIcon kind={g} />}
+      {g && <StatusMark state={g} />}
     </i>
   );
 }
@@ -141,7 +142,7 @@ export function CardView({
   const waits = f.waits ? (card.waits_on ?? []) : [];
   const missing = receiptMissing(card, ctx.columns);
   // BRD-1 Tier 1: a 4px live-state dot + quiet mono meta (`#id · agent` for tasks/items, `kind` for sessions). Your turn and
-  // broken keep the tree rows' hand and x-circle glyph instead of the dot, so neither is colour alone (WCAG 1.4.1).
+  // broken draw the tree rows' shield and x-circle mark instead of the dot, so neither is colour alone (WCAG 1.4.1).
   const dotState = isTaskLike(card) ? taskDot(card, session, column) : broken(card, session) ? MARK.bad : dot === 'waiting' ? MARK.you : (dot ?? MARK.idle);
   const firstWorker = card.workers?.[0];
   const named = card.source === 'session' ? session : agentSession(card, ctx.sessions);
@@ -198,7 +199,7 @@ export function CardView({
         <span className="bra" data-state={live ?? card.state ?? undefined}>
           <b>—</b>
           <span data-tone={live === 'working' ? 'w' : live === 'waiting' ? 'y' : 'o'}>
-            <RowIcon kind={GLYPH[live ?? ''] ?? GLYPH.idle} /> {stateText}
+            <StatusMark state={GLYPH[live ?? ''] ?? GLYPH.idle} /> {stateText}
           </span>
         </span>
       ),

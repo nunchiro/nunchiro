@@ -51,7 +51,7 @@
 .bcol-ic[data-col-icon='needs_decision'] { color: var(--light-you, var(--you)); }
 .bcol-ic[data-col-icon='review'] { color: var(--ok); }
 .bcol-ic[data-col-icon='done'] { color: var(--light-done, var(--done)); }
-.bcol-ic[data-col-icon='idle'] { color: var(--faint, var(--idle)); }
+.bcol-ic[data-col-icon='idle'] { color: var(--muted); }
 /* BRD-1: the To do fold. Open, a small chevron at the header's end; folded, the header is one button (icon, count) on
    a 40 px rail, and the column's cells stay as an empty track. */
 .bcol-fold {

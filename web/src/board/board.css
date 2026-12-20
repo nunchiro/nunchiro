@@ -391,12 +391,12 @@ button.bproj:focus-visible,
 /* The glyph replaces the disc: a second cue besides the colour. */
 .bdot[data-g] { position: relative; width: 12px; height: 12px; background: none; border-radius: 0; color: var(--muted); }
 .bdot[data-g] svg { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%); }
-.bdot[data-g='hand'] { color: var(--you); }
-.bdot[data-g='fail'] { color: var(--bad); }
+.bdot[data-g='need'] { color: var(--light-you, var(--you)); }
+.bdot[data-g='fail'] { color: var(--light-bad, var(--bad)); }
 .bdot[data-g='work'] { color: var(--light-run, var(--run)); }
 .bdot[data-g='done'] { color: var(--light-done, var(--done)); }
-.bdot[data-g='limit'] { color: var(--light-you, var(--you)); }
 .bra svg {
+  display: inline-block;
   width: 10px;
   height: 10px;
   vertical-align: -1px;

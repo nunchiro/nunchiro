@@ -22,7 +22,7 @@ import { Archive, DoneDays } from './Archive';
 import { ColIcon, type ColIconKind } from './Columns';
 import './watch.css';
 
-const BUCKET_ICON: Record<Bucket, ColIconKind> = {
+export const BUCKET_ICON: Record<Bucket, ColIconKind> = {
   attention: 'needs_decision',
   working: 'working',
   next: 'todo',
@@ -165,7 +165,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
         onKeyDown={press}
       >
         <span className="wt">
-          {/* Inventory N011: your turn is the hand the columns view and the tree row draw (CardView, V2.5-82), also for a task
+          {/* Inventory N011: your turn is the shield the columns view and the tree row draw (CardView, V2.5-82), also for a task
               under Needs you, which has no state of its own. Broken is the x-circle: with the left edge gone (BRD-1) the
               glyph is its non-colour cue. */}
           {bad ? <Bdot s="bad" /> : you || bucket === 'attention' ? <Bdot s="you" /> : dot && (hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />)}

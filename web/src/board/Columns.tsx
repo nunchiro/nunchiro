@@ -6,7 +6,7 @@ import type { T } from './Board';
 import { Archive, DoneDays } from './Archive';
 import { useActiveDrag, type ActiveDrag } from './drag';
 import { isDone, type Lane } from './tasks';
-import { RowIcon, type IconKind } from '../tree/RowIcon';
+import { RowIcon, StatusMark, type MarkState } from '../tree/RowIcon';
 import { cardCount } from './WatchGrid';
 import './columns.css';
 
@@ -22,15 +22,17 @@ export function columnIconKind(col: Pick<Column, 'id' | 'states' | 'needs_decisi
   return 'todo';
 }
 
-/** The live states are the tree's RowIcon (a column that waits takes its clock); To do and Review are the Board's own. */
-const COL_GLYPH: Partial<Record<ColIconKind, IconKind>> = { working: 'work', needs_decision: 'hand', waiting: 'limit', done: 'done', idle: 'idle' };
+/** The live states are the tree row's StatusMark. It has none for an outside wait (a clock), To do or Review (the Board's own). */
+const COL_GLYPH: Partial<Record<ColIconKind, MarkState>> = { working: 'work', needs_decision: 'need', done: 'done', idle: 'idle' };
 
 export function ColIcon({ kind }: { kind: ColIconKind }) {
   const glyph = COL_GLYPH[kind];
   return (
     <span className="bcol-ic" data-col-icon={kind} aria-hidden="true">
       {glyph ? (
-        <RowIcon kind={glyph} />
+        <StatusMark state={glyph} />
+      ) : kind === 'waiting' ? (
+        <RowIcon kind="limit" />
       ) : (
         <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" focusable="false">
           <circle cx="7" cy="7" r="4.75" />

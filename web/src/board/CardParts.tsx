@@ -2,7 +2,7 @@
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
-import { RowIcon } from '../tree/RowIcon';
+import { StatusMark } from '../tree/RowIcon';
 import { openExternal, webUrl } from '../sandbox/link';
 import { columnTitle, type Attachment, type Card, type Column, type ItemEvent, type ItemLink } from './model';
 import type { T } from './Board';
@@ -52,8 +52,8 @@ export function WaitsOn({ t, ids, cards }: { t: T; ids: string[]; cards: Card[] 
   ));
 }
 
-/** The tree's RowIcon and a word per state, never colour alone. */
-const DOT = { working: ['w', 'work', 'board.task.working'], needs_decision: ['y', 'hand', 'board.task.yourTurn'] } as const;
+/** The tree row's StatusMark and a word per state, never colour alone; a gone session has no mark (`old`), as in the tree. */
+const DOT = { working: ['w', 'work', 'board.task.working'], needs_decision: ['y', 'need', 'board.task.yourTurn'] } as const;
 const IDLE = ['o', 'idle', 'board.task.idle'] as const;
 const GONE = 'gone'; // a data token, not a word
 
@@ -104,14 +104,14 @@ export function prChipItem(t: T, link: Extract<ItemLink, { kind: 'pr' }>): ChipI
 export const MAX_CARD_CHIPS = 2;
 
 export function attachmentChip(t: T, a: Attachment, onOpen: (id: string) => void): ChipItem {
-  const [tone, shape, word] = a.label === null ? (['o', 'rest', 'board.task.gone'] as const) : a.state === 'working' || a.state === 'needs_decision' ? DOT[a.state] : IDLE;
+  const [tone, shape, word] = a.label === null ? (['o', 'old', 'board.task.gone'] as const) : a.state === 'working' || a.state === 'needs_decision' ? DOT[a.state] : IDLE;
   const role = a.role || '—';
   const label = a.label === null ? `${role} · ${t(word)}` : `${role} · ${a.label} · ${t(word)}`;
   const inner = (
     <>
       <b>{role}</b>
       <span data-tone={tone}>
-        {a.label ?? ''} <RowIcon kind={shape} /> {t(word)}
+        {a.label ?? ''} <StatusMark state={shape} /> {t(word)}
       </span>
     </>
   );

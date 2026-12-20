@@ -1,1 +1,3 @@
-- **Board:** cards, watch cards, the list and the card detail now show each agent's logo, and working, needs you, failed, done and idle use the same icons everywhere on the Board.
+- **Board:** cards, watch cards, the list and the card detail now show each agent's logo, and working, needs you, failed, done and idle use the same still marks as the sidebar rows.
+- **Board:** a card's detail now opens as a short briefing: one line with the agent, state, project and time, then the outcome and its proof, then what was done as paragraphs, lists and code. The agent's name and full paths fold under Runtime details.
+- **Board:** titles on watch cards now line up with the rest of the card.

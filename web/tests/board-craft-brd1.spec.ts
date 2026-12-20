@@ -48,7 +48,7 @@ test('board_craft_3tier_card_anatomy: 4px live-state dot + mono meta row, 13px h
   const dot = live.locator('.btop .bdot');
   await expect(dot).toHaveAttribute('data-s', 'working');
   await expect(dot).toHaveCSS('width', '12px');
-  await expect(dot.locator('svg[data-icon="work"]')).toBeVisible();
+  await expect(dot.locator('svg[data-mark="work"]')).toBeVisible();
   await expect(live.locator('.btop .bid')).toHaveText('#t201');
   await expect(live.locator('.btop .bagent')).toHaveText('codex-1');
   await expect(live.locator('.btop')).toHaveCSS('font-size', '11px');
@@ -284,14 +284,14 @@ test('board_craft_state_glyphs_never_fold: your turn and broken show their glyph
   });
   const board = await openBoard(app, core);
 
-  // Columns: the meta row draws the 12 px hand / x-circle glyph instead of the 4 px dot, before any +N is pressed.
+  // Columns: the meta row draws the 12 px shield / x-circle mark instead of the 4 px dot, before any +N is pressed.
   const you = cardOf(app, 'Asks you card');
   const bad = cardOf(app, 'Broken card');
   await expect(you.locator('.bchip-more')).toHaveAttribute('aria-expanded', 'false');
   await expect(bad.locator('.bchip-more')).toHaveAttribute('aria-expanded', 'false');
-  const hand = you.locator('.btop .bdot[data-g="hand"] svg');
-  await expect(hand).toBeVisible();
-  expect(Math.round((await hand.boundingBox())!.width)).toBe(12);
+  const shield = you.locator('.btop .bdot[data-g="need"] svg');
+  await expect(shield).toBeVisible();
+  expect(Math.round((await shield.boundingBox())!.width)).toBe(12);
   await expect(bad.locator('.btop .bdot[data-g="fail"] svg')).toBeVisible();
   // The your-turn words are pinned first in the chip row, never folded behind +N.
   const turn = you.locator('.bchips > .bchip-slot').first().locator('.bra');
@@ -305,7 +305,7 @@ test('board_craft_state_glyphs_never_fold: your turn and broken show their glyph
   await app.keyboard.press('Escape');
   const wYou = board.locator('.wcard').filter({ hasText: 'Asks you card' });
   const wBad = board.locator('.wcard').filter({ hasText: 'Broken card' });
-  await expect(wYou.locator('.wt .bdot[data-g="hand"] svg')).toBeVisible();
+  await expect(wYou.locator('.wt .bdot[data-g="need"] svg')).toBeVisible();
   await expect(wBad).toHaveAttribute('data-bad', 'true');
   await expect(wBad.locator('.wt .bdot[data-g="fail"] svg')).toBeVisible();
 });

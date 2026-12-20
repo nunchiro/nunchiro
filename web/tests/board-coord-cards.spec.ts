@@ -43,9 +43,9 @@ test('board_card_chips_and_ref: #id, ref link, role + assignee chips with state 
   await expect(chips.nth(1).locator('[data-tone]')).toHaveAttribute('data-tone', 'w');
   await expect(chips.nth(2)).toHaveText(/^reviewSonnet\s+idle$/);
   await expect(chips.nth(3)).toContainText('docs');
-  // The card with an asking agent reads as your turn: the hand glyph in its meta row, not colour alone.
+  // The card with an asking agent reads as your turn: the shield mark in its meta row, not colour alone.
   await expect(c12).toHaveAttribute('data-you', 'true');
-  await expect(c12.locator('.btop .bdot[data-g="hand"] svg')).toBeVisible();
+  await expect(c12.locator('.btop .bdot[data-g="need"] svg')).toBeVisible();
   // waits on #12, display only.
   const c14 = cardOf(app, 'Undo last');
   await expect(c14.locator('.bwo')).toHaveText('waits on #12');

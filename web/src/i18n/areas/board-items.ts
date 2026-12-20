@@ -28,7 +28,6 @@ declare module '../index' {
     "board.item.pinnedOver": true;
     "board.item.closedUndo": true;
     "board.item.word": true;
-    "board.item.noLinks": true;
   }
 }
 
@@ -60,7 +59,6 @@ export const en = {
   "board.item.pinnedOver": "{column} (over {status})",
   "board.item.closedUndo": "Closed {title}",
   "board.item.word": "item",
-  "board.item.noLinks": "None",
 };
 
 export const ko = {
@@ -91,7 +89,6 @@ export const ko = {
   "board.item.pinnedOver": "{column} ({status} 위 고정)",
   "board.item.closedUndo": "{title} 닫힘",
   "board.item.word": "항목",
-  "board.item.noLinks": "없음",
 };
 
 export const ja = {
@@ -122,7 +119,6 @@ export const ja = {
   "board.item.pinnedOver": "{column}（{status} を上書き）",
   "board.item.closedUndo": "{title} を完了しました",
   "board.item.word": "項目",
-  "board.item.noLinks": "なし",
 };
 
 export const zhHans = {
@@ -153,7 +149,6 @@ export const zhHans = {
   "board.item.pinnedOver": "{column}（覆盖 {status}）",
   "board.item.closedUndo": "已关闭 {title}",
   "board.item.word": "工作项",
-  "board.item.noLinks": "无",
 };
 
 export const zhHant = {
@@ -184,7 +179,6 @@ export const zhHant = {
   "board.item.pinnedOver": "{column}（覆蓋 {status}）",
   "board.item.closedUndo": "已關閉 {title}",
   "board.item.word": "工作項",
-  "board.item.noLinks": "無",
 };
 
 export const es = {
@@ -215,7 +209,6 @@ export const es = {
   "board.item.pinnedOver": "{column} (sobre {status})",
   "board.item.closedUndo": "Cerrado {title}",
   "board.item.word": "elemento",
-  "board.item.noLinks": "Ninguno",
 };
 
 export const fr = {
@@ -246,7 +239,6 @@ export const fr = {
   "board.item.pinnedOver": "{column} (sur {status})",
   "board.item.closedUndo": "Fermé {title}",
   "board.item.word": "élément",
-  "board.item.noLinks": "Aucun",
 };
 
 export const pt = {
@@ -277,5 +269,4 @@ export const pt = {
   "board.item.pinnedOver": "{column} (sobre {status})",
   "board.item.closedUndo": "Fechado {title}",
   "board.item.word": "item",
-  "board.item.noLinks": "Nenhum",
 };

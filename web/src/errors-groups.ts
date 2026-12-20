@@ -96,6 +96,7 @@ export const GROUPS: Record<string, string[]> = {
     "too many pending template install cards for this place; answer existing cards first", "too many scheduled runs (limit {})", "too many triggers (limit {})", // templates: install caps
   ],
   'err.h.value': [
+    'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
     "a role note names its role", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a SOUL needs at least one line", "a SOUL has at most 16 KB and no control characters", // team/bots.rs (ticket 1168)

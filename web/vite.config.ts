@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -111,9 +112,18 @@ export function i18nLocales(): Plugin {
   };
 }
 
+// Match the roster's face.json hashes without fetching every portrait when the dialog opens.
+const avatars = fileURLToPath(new URL('./src/bots/avatars/', import.meta.url));
+const portraitHashes = Object.fromEntries(fs.readdirSync(avatars).filter((file) => file.endsWith('.png')).map((file) => [
+  path.basename(file, '.png'), createHash('sha256').update(fs.readFileSync(path.join(avatars, file))).digest('hex'),
+]));
+
 export default defineConfig({
   plugins: [react(), i18nLocales()],
-  define: { __NUNCHIRO_BUILD__: JSON.stringify(buildSha(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), process.env)) },
+  define: {
+    __PORTRAIT_HASHES__: JSON.stringify(portraitHashes),
+    __NUNCHIRO_BUILD__: JSON.stringify(buildSha(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), process.env)),
+  },
   // Tauri serves the built files; the dev server is loopback only.
   server: { host: '127.0.0.1', port, strictPort: true },
   preview: { host: '127.0.0.1', port, strictPort: true },

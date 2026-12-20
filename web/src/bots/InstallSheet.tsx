@@ -1,10 +1,12 @@
 // Declarative template review sheet: shows origin, seat, reach ceiling, target place, per-part
-// checkboxes (with verbatim precheck), and expandable details before staging an Install card.
+// checkboxes (with verbatim precheck), and expandable details before installing a built-in template.
 import { useMemo, useState, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
+import { refreshTeam } from '../lead/lead';
+import { openBots } from './bots';
 import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
 import { InstallDetailsView } from './InstallDetailsView';
@@ -83,14 +85,16 @@ export function InstallSheet({ core, t, template, projects, front, onBack, onClo
     setBusy(true);
     setError('');
     try {
-      await core.request({
+      const reply = (await core.request({
         op: 'bot_template_install',
         target: template.key,
         ...(place ? { place } : {}),
         parts: selectedIds,
-        confirmed: false,
-      });
+        confirmed: true,
+      })) as { installed: boolean; bot_id?: string };
+      if (reply.installed) await refreshTeam(core);
       onClose();
+      if (reply.installed && reply.bot_id) openBots(reply.bot_id);
     } catch (err) {
       setError(err);
       setBusy(false);

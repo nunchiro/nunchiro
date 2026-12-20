@@ -959,8 +959,8 @@ pub enum Request {
     },
     /// Lists the shipped declarative starter templates (read-only).
     BotTemplates,
-    /// Stages a declarative bot template install card (`item: None`) or applies checked parts on an approved card
-    /// (`item: Some(id)`, `confirmed: true`). Mac-only, card-only; sessions may stage cards but never apply them.
+    /// Stages an install card unless confirmed by the local owner. Confirmation applies the named card
+    /// or, without an item, installs a built-in template directly. Sessions can only stage cards.
     BotTemplateInstall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,

@@ -59,6 +59,17 @@ pub fn maker_of(
     pool: &PoolId,
     declared: Option<&str>,
 ) -> Maker {
+    if pool.as_str().starts_with("openrouter:") {
+        use crate::providers::openrouter::{maker_from_slug, valid_seat_model};
+        return match model
+            .filter(|m| valid_seat_model(m))
+            .map(maker_from_slug)
+            .as_deref()
+        {
+            Some(word @ (ANTHROPIC | OPENAI | GOOGLE | XAI)) => known(word),
+            _ => Maker::unknown(),
+        };
+    }
     if pool.as_str() == OPENROUTER {
         return match model.and_then(|slug| slug.split_once('/')) {
             Some((prefix, name)) if !name.is_empty() => vendor(prefix),

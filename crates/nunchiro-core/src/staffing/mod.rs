@@ -34,5 +34,6 @@ pub(crate) struct Pending {
     /// Only the owner explicitly selected this replacement account.
     pub owner_move: bool,
     pub expires: std::time::Instant,
+    pub spend: Option<crate::providers::openrouter::meter::SpendLease>,
     pub _lease: crate::machines::admission::PoolLease,
 }

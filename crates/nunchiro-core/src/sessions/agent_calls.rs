@@ -148,7 +148,22 @@ impl Sessions {
             {
                 Err("operation not granted".into())
             }
-            Request::Session(SessionReq::Start { session, .. }) => self.check_token_model(session),
+            Request::Session(SessionReq::Start {
+                session, receipt, ..
+            }) => {
+                if receipt
+                    .as_ref()
+                    .and_then(|r| self.worker_slots.pending.get(r))
+                    .is_some_and(|p| {
+                        p.spend.is_some()
+                            && p.caller.as_deref() == Some(&caller.id)
+                            && serde_json::to_value(session).is_ok_and(|value| value == p.start)
+                    })
+                {
+                    return super::launch_plan::metered::model(session);
+                }
+                self.check_token_model(session)
+            }
             Request::Approval(ApprovalReq::Answer { item, answer, .. }) => {
                 // V2-8e: its risk, for check_answer, and what either session read from outside.
                 let decision = self.annotated_for(&caller.id, self.queue.decision(item)?);

@@ -520,3 +520,86 @@ fn keychain_read_registers_key_for_log_redaction() {
     delete_key_bytes(&home);
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+pub(crate) fn test_balance(home: &Path, remaining: u64, stale: bool) {
+    TEST_KEYCHAIN
+        .lock()
+        .unwrap()
+        .insert(home.into(), b"fixture-balance".to_vec());
+    let slot = slot_for(home);
+    let mut state = slot.state.lock().unwrap();
+    state.fetched_at = Some(if stale {
+        Instant::now() - CACHE_TTL
+    } else {
+        Instant::now()
+    });
+    let snapshot = CreditSnapshot {
+        credits_remaining_micro_usd: Some(remaining),
+        credits_usage_micro_usd: Some(1000 - remaining),
+        ..Default::default()
+    };
+    if !stale {
+        meter::reconcile(home, &meter::ended(home), &snapshot)
+    }
+    state.snapshot = Some(snapshot);
+}
+
+#[test]
+fn openrouter_meter_serializes_launches_and_refuses_corrupt_ledger() {
+    use crate::staffing::{Overflow, PoolFacts};
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path();
+    test_balance(home, 100, false);
+    let cfg = Overflow {
+        enabled: true,
+        per_run_micro_usd: 6,
+        per_day_micro_usd: 10,
+        ..Default::default()
+    };
+    let pool = PoolFacts {
+        id: nunchiro_vocab::PoolId(meter::POOL.into()),
+        harnesses: vec![cfg.harness()],
+        billing: nunchiro_vocab::Billing::Metered,
+        signed_in: crate::accounts::SignedIn::Yes,
+        folder_trusted: true,
+        windows: vec![],
+        fingerprint: None,
+        auto: true,
+        overage: crate::accounts::billing::Overage::Unknown,
+    };
+    let slots = crate::machines::admission::SlotTable::default();
+    let reserve = || slots.overflow.reserve(home, cfg.clone(), &pool);
+    let holds = std::thread::scope(|s| {
+        let a = s.spawn(reserve);
+        let b = s.spawn(reserve);
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(holds.iter().filter(|r| r.is_ok()).count(), 1);
+    assert!(
+        holds
+            .iter()
+            .any(|r| r.as_ref().is_err_and(|e| e == "overflow_spent"))
+    );
+    drop(holds);
+    assert_eq!(
+        slots.overflow.facts(home, cfg.clone()).reserved_micro_usd,
+        0
+    );
+    test_balance(home, 5, false);
+    assert_eq!(reserve().unwrap_err(), "overflow_spent");
+    test_balance(home, 100, false);
+    slot_for(home)
+        .state
+        .lock()
+        .unwrap()
+        .snapshot
+        .as_mut()
+        .unwrap()
+        .key_limit_remaining_micro_usd = Some(5);
+    assert_eq!(reserve().unwrap_err(), "overflow_spent");
+    test_balance(home, 100, false);
+    let path = home.join("openrouter-spend.json");
+    std::fs::write(&path, b"{").unwrap();
+    assert_eq!(reserve().unwrap_err(), "overflow_spent");
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+}

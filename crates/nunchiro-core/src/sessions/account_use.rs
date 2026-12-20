@@ -241,6 +241,24 @@ impl AccountPermit {
             used: false,
         })
     }
+    pub(super) fn metered(
+        task: &str,
+        receipt: &str,
+        pool: &crate::staffing::PoolFacts,
+        lease: &crate::providers::openrouter::meter::SpendLease,
+    ) -> Result<Self, String> {
+        lease.check(pool)?;
+        if task.is_empty() || receipt.is_empty() {
+            return Err("operation not granted".into());
+        }
+        Ok(Self {
+            task: task.into(),
+            receipt: receipt.into(),
+            pool: pool.id.clone(),
+            expires: std::time::Instant::now() + crate::machines::admission::SLOT_LEASE,
+            used: false,
+        })
+    }
     pub(super) fn consume(
         &mut self,
         task: &str,

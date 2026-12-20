@@ -272,3 +272,14 @@ fn codex_written_config(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// On a receipt-bound paid seat the core supplies the permission switches itself.
+/// No profile, arbitrary config switches or owner arguments qualify.
+pub(super) fn hook_safe_args(args: &[String], paid: bool) -> bool {
+    use crate::api::PermissionChoice::{AcceptEdits, Ask, Auto};
+    args.is_empty()
+        || paid
+            && [Ask, AcceptEdits, Auto]
+                .into_iter()
+                .any(|choice| crate::caps::permission_args(AgentKind::Codex, choice) == args)
+}

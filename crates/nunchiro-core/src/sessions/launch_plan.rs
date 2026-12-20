@@ -20,6 +20,8 @@ use std::{
     sync::Mutex,
     time::Instant,
 };
+pub(super) mod metered;
+use crate::providers::openrouter::meter;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -89,6 +91,13 @@ fn identity(agent: Agent, config: Option<&Path>) -> PoolId {
     )
 }
 pub(super) fn session_pool(meta: &Session) -> Option<PoolId> {
+    if let Some(route) = meta
+        .route
+        .as_ref()
+        .filter(|r| r.pool.as_str() == meter::POOL)
+    {
+        return Some(route.pool.clone());
+    }
     Some(identity(
         accounts::agent_of(meta.kind)?,
         meta.config_dir.as_deref(),
@@ -113,7 +122,11 @@ fn load_rows(home: &Path) -> Result<Vec<crate::usage::Row>, String> {
 }
 // Snapshot just the live account paths. Reading rollout files must not hold the registry lock.
 pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>, String> {
-    let (home, folders) = {
+    rows_for_staffing(registry, false)
+}
+
+fn rows_for_staffing(registry: &Registry, refresh: bool) -> Result<Vec<crate::usage::Row>, String> {
+    let (home, folders, overflow) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -123,8 +136,16 @@ pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>
             .filter(|e| e.agent_live())
             .filter_map(|e| pools::SeatRow::of(&e.meta))
             .collect::<Vec<_>>();
-        (s.home.clone(), pools::seat_folders(&s.home, &live))
+        (
+            s.home.clone(),
+            pools::seat_folders(&s.home, &live),
+            refresh && facts::overflow(&s.settings.features).is_some(),
+        )
     };
+    // Keep the provider request outside the registry lock and previews read-only.
+    if overflow {
+        crate::providers::openrouter::refresh_credits_single_flight(&home, false);
+    }
     let mut rows = load_rows(&home)?;
     // A core that just started has no sign-in answer yet. Ask before the chooser reads them, with no lock held.
     let unanswered: Vec<_> = rows.iter().map(|r| (r.agent, r.id.clone())).collect();
@@ -134,6 +155,7 @@ pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>
     Ok(rows)
 }
 struct Supply {
+    overflow: Option<OverflowFacts>,
     pools: Vec<PoolFacts>,
     harnesses: Vec<HarnessFacts>,
     labels: std::collections::BTreeMap<PoolId, Option<String>>,
@@ -146,13 +168,17 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
     }
     let h = RoleFacts::of(req.role).harness;
     let models = cells(s.settings.features.get(crate::team::LEVELS_KEY), h.as_str());
-    world.harnesses.push(HarnessFacts {
-        harness: h.clone(),
-        models,
-        folder_trusted: true,
-        isolation_proved: false,
-        declared_maker: None,
-    });
+    if let Some(existing) = world.harnesses.iter_mut().find(|x| x.harness == h) {
+        existing.models = models;
+    } else {
+        world.harnesses.push(HarnessFacts {
+            harness: h.clone(),
+            models,
+            folder_trusted: true,
+            isolation_proved: false,
+            declared_maker: None,
+        });
+    }
     let id = PoolId(h.0.clone());
     world.pools.push(PoolFacts {
         folder_trusted: true,
@@ -183,6 +209,8 @@ fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> 
     let features = &s.settings.features;
     let table = features.get(crate::team::LEVELS_KEY);
     let mut out = Supply {
+        overflow: facts::overflow(features)
+            .map(|config| s.worker_slots.overflow.facts(&s.home, config)),
         pools: vec![],
         harnesses: vec![],
         labels: Default::default(),
@@ -239,6 +267,7 @@ fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> 
             });
         }
     }
+    metered::include(&mut out, &s.home);
     out
 }
 fn in_flight(s: &Sessions, replacing: Option<&str>) -> InFlight {
@@ -457,7 +486,7 @@ fn decide(
             ads: &[],
             in_flight: &in_flight(s, req.prior),
             cooldowns: &s.worker_slots.cooldowns.active(now),
-            overflow: None,
+            overflow: world.overflow.as_ref(),
         },
     )
 }
@@ -588,7 +617,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     let ledger = Ledger::open(home);
     let task = req.task;
     let place = ledger.try_place(&task.place)?;
-    let rows = current_rows(registry)?;
+    let rows = rows_for_staffing(registry, true)?;
     let mut s = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
@@ -640,15 +669,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     {
         stamp.why = format!("{note} · {}", stamp.why);
     }
-    let mut role = req.role.clone();
-    role.kind = match stamp.harness.as_str() {
-        "claude" => AgentKind::Claude,
-        "codex" => AgentKind::Codex,
-        h if role.kind == AgentKind::Acp && h == RoleFacts::of(&role).harness.as_str() => {
-            AgentKind::Acp
-        }
-        _ => return Err("operation not granted".into()),
-    };
+    let role = routed_role(req.role, &stamp)?;
     let account = world.labels.get(&stamp.pool).cloned().flatten();
     let mut start = StartSession {
         label: crate::roles::seat_name(&role.name, &task.title),
@@ -659,7 +680,9 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     start.effort = stamp.effort.clone();
     start.account = account;
     start.args = crate::ledger::staff_args(home, &ledger, task, &role);
-    if req.effort.is_some() && role.kind != AgentKind::Acp {
+    if stamp.pool.as_str() == meter::POOL {
+        metered::model(&start)?;
+    } else if req.effort.is_some() && role.kind != AgentKind::Acp {
         super::check_model(role.kind, start.model.as_deref(), start.effort.as_deref())?;
     }
     let pool = world
@@ -670,6 +693,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     let lease = reserve(&s, &pool)?;
     let strict = role.model.is_some() || role.verdict && place.reviewer_family;
     let pending = Pending {
+        spend: metered::reserve(&s, &pool)?,
         task: task.id.clone(),
         caller: req.caller.map(String::from),
         folder: req.folder,
@@ -757,9 +781,12 @@ pub(crate) fn attach(
     mut launch: Launch,
     reservation: Option<Reservation>,
 ) -> Result<Launch, String> {
-    if let Some(r) = reservation {
+    if let Some(mut r) = reservation {
+        let spend = r.plan.spend.take();
         let p = &r.plan;
-        if launch.start.kind == AgentKind::Acp {
+        if p.pool.id.as_str() == meter::POOL {
+            metered::attach(&mut launch, &r, spend.ok_or("operation not granted")?)?;
+        } else if launch.start.kind == AgentKind::Acp {
             check_acp(p, &launch)?;
         } else {
             let mut permit = AccountPermit::mint(&p.task, &r.receipt, &p.pool, p.owner_move)
@@ -867,6 +894,9 @@ pub(super) fn validate(s: &Sessions, launch: &Launch) -> Result<(), String> {
         return Ok(());
     };
     let p = &r.plan;
+    if p.pool.id.as_str() == meter::POOL {
+        return metered::validate(s, launch, p);
+    }
     if launch.start.kind == AgentKind::Acp {
         return check_acp(p, launch);
     }
@@ -1001,7 +1031,8 @@ pub(super) fn replacement(
             .get(&p.id)
             .and_then(|a| a.as_deref())
             .unwrap_or("");
-        p.id != old
+        p.id.as_str() != meter::POOL
+            && p.id != old
             && account.map_or_else(
                 || place.failover.iter().any(|a| a == label) && !tried.iter().any(|a| a == label),
                 |a| a == label,
@@ -1044,6 +1075,7 @@ pub(super) fn replacement(
         |id| !s.seat_now(id).live,
     )?;
     let plan = Pending {
+        spend: None,
         task: task.id.clone(),
         caller: caller.map(String::from),
         folder: req.folder,
@@ -1250,6 +1282,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Runtime {
+    pub(super) paid: Option<metered::Seat>,
     pub(super) defer_codex: bool,
     pub(super) row: Option<crate::api::SkillSeat>,
     pub(super) plan: Option<ProjectionPlan>,
@@ -1552,6 +1585,7 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
 
 pub(super) fn cleanup(home: &Path, id: &str) {
     if crate::store::valid_id(id) {
+        metered::cleanup(home, id);
         mcp::cleanup(home, id);
         hat::remove(home, id);
         if !home.join("seat-skills").is_symlink() {
@@ -1620,4 +1654,24 @@ pub(super) fn acp_scope(
         row.reason = if mounted { "skills" } else { "Scoped: partly" }.into();
     }
     seat
+}
+
+fn routed_role(
+    role: &crate::roles::Role,
+    stamp: &nunchiro_vocab::RouteStamp,
+) -> Result<crate::roles::Role, String> {
+    let mut role = role.clone();
+    role.kind = match stamp.harness.as_str() {
+        "claude" => AgentKind::Claude,
+        "codex" => AgentKind::Codex,
+        "acp:hermes" if stamp.pool.as_str() == meter::POOL => {
+            role.agent = Some("hermes".into());
+            AgentKind::Acp
+        }
+        h if role.kind == AgentKind::Acp && h == RoleFacts::of(&role).harness.as_str() => {
+            AgentKind::Acp
+        }
+        _ => return Err("operation not granted".into()),
+    };
+    Ok(role)
 }

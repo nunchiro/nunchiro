@@ -5,8 +5,24 @@
 //! - Checked integer micro-USD parsing for `GET /api/v1/key` and `GET /api/v1/credits` with 60 s
 //!   per-generation cache and single-flight refresh (no fresh authenticated result => no auto spend).
 //! - Isolated harness seat builders for Claude Code (Anthropic skin), Codex (`responses`), and Hermes.
+pub(crate) mod meter;
 mod pkce;
+
+pub(crate) fn valid_seat_model(model: &str) -> bool {
+    is_valid_model_slug(model)
+        && model.split_once('/').is_some_and(|(vendor, name)| {
+            !vendor.contains(':') && !name.starts_with(':') && !name.contains('/')
+        })
+}
+
 mod seats;
+
+pub(crate) fn seat_root(home: &Path, id: &str) -> Result<PathBuf, String> {
+    if !crate::store::valid_id(id) {
+        return Err("operation not granted".into());
+    }
+    seats::ensure_private_subdir(home, &["openrouter-seats", id])
+}
 
 pub use seats::{
     ANTHROPIC_SKIN_BASE_URL, CODEX_OPENROUTER_BASE_URL, CODEX_OPENROUTER_ENV_KEY,
@@ -438,7 +454,7 @@ pub(super) fn exchange_authorization_code(
 }
 
 #[derive(Debug, Clone, Default)]
-struct CreditSnapshot {
+pub(crate) struct CreditSnapshot {
     key_label: Option<String>,
     key_limit_micro_usd: Option<u64>,
     key_limit_remaining_micro_usd: Option<u64>,
@@ -618,8 +634,12 @@ pub(super) fn refresh_credits_after_connect(home: &Path) {
     let _ = refresh_credits_single_flight(home, true);
 }
 
+pub(crate) fn has_key(home: &Path) -> bool {
+    matches!(load_key_bytes(home), Ok(Some(_)))
+}
+
 /// Refreshes `/api/v1/key` and `/api/v1/credits` with 60 s per-generation caching and single-flight coalescing.
-fn refresh_credits_single_flight(
+pub(crate) fn refresh_credits_single_flight(
     home: &Path,
     force: bool,
 ) -> (Option<CreditSnapshot>, bool, Option<u64>, Option<String>) {
@@ -657,7 +677,16 @@ fn refresh_credits_single_flight(
         }
     };
 
+    let ended = meter::ended(home);
     let result = match load_key_bytes(home) {
+        #[cfg(test)]
+        Ok(Some(key)) if key.as_bytes() == b"fixture-balance" => slot
+            .state
+            .lock()
+            .unwrap()
+            .snapshot
+            .clone()
+            .ok_or_else(|| "provider_unverified".into()),
         Ok(Some(key)) => fetch_key_and_credits(&key),
         Ok(None) => Err("OpenRouter is not connected".into()),
         Err(e) => Err(e),
@@ -670,6 +699,7 @@ fn refresh_credits_single_flight(
         let ms = now_ms();
         match result {
             Ok(snap) => {
+                meter::reconcile(home, &ended, &snap);
                 guard.snapshot = Some(snap);
                 guard.fetched_at = Some(now);
                 guard.checked_at_ms = Some(ms);
@@ -875,3 +905,6 @@ pub fn verify_pkce_callback_for_test(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::test_balance;

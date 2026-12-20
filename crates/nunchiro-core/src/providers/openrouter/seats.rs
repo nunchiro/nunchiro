@@ -18,7 +18,10 @@ pub const CODEX_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 pub const CODEX_OPENROUTER_ENV_KEY: &str = "OPENROUTER_API_KEY";
 pub const CODEX_OPENROUTER_WIRE_API: &str = "responses";
 
-const STRIPPED_ANTHROPIC_VARS: [&str; 4] = [
+const STRIPPED_ANTHROPIC_VARS: [&str; 7] = [
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "ANTHROPIC_CUSTOM_HEADERS",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_API_KEY",
     "CLAUDE_CODE_OAUTH_TOKEN",

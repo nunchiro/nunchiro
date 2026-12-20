@@ -634,6 +634,36 @@ fn check_spawn_entry(
     Ok(())
 }
 
+pub(crate) trait Spawned {
+    fn spawned(&self);
+}
+type PaidSeat<'a> = (
+    &'a Option<crate::providers::openrouter::HermesOpenrouterSeat>,
+    &'a dyn Spawned,
+);
+
+fn paid_command<'a>(
+    entry: &'a config::Entry,
+    path: Option<&Path>,
+    paid: Option<PaidSeat<'a>>,
+    env: &mut Vec<(String, String)>,
+) -> Result<&'a str, String> {
+    let mut command = entry.command.as_str();
+    if let Some((seat, _)) = paid {
+        let seat = seat.as_ref().ok_or("operation not granted")?;
+        if entry.name != "hermes" || entry.args != seat.args || path != Some(seat.binary.as_path())
+        {
+            return Err("operation not granted".into());
+        }
+        command = seat.binary.to_str().ok_or("operation not granted")?;
+        env.push((
+            "HERMES_HOME".into(),
+            seat.profile_dir.to_string_lossy().into_owned(),
+        ));
+    }
+    Ok(command)
+}
+
 impl Acp {
     /// `home` is the core's home: it and the agents' config folders stay out of reach of the agent's file requests.
     #[allow(clippy::too_many_arguments)]
@@ -648,6 +678,7 @@ impl Acp {
         extra_permission_args: &[String],
         mcp_servers: Vec<Value>,
         plan: Option<&crate::library::ProjectionPlan>,
+        paid: Option<PaidSeat<'_>>,
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -684,11 +715,12 @@ impl Acp {
             )?,
             None => Default::default(),
         };
+        let command = paid_command(entry, path, paid, &mut env)?;
         let ro_arg = confined.readonly.as_ref().or(readonly_sandbox);
         let daily_arg = daily_sandbox.map(|(s, p)| (confined.daily.as_ref().unwrap_or(s), p));
         Ok(Self {
             client: Client::spawn_with_readonly(
-                &entry.command,
+                command,
                 &args,
                 env,
                 root,
@@ -698,6 +730,7 @@ impl Acp {
                 ro_arg,
                 daily_arg,
                 mcp_servers,
+                paid.map(|(_, mark)| (home, mark)),
             )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),

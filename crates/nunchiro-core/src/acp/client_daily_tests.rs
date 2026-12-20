@@ -592,6 +592,7 @@ fn antigravity_managed_runtime_runs_under_daily_lock_without_writing_providers()
         &[],
         Vec::new(),
         None,
+        None,
     )
     .expect("spawn under DailyLock");
     let ready = wait_acp_ready(&mut acp);
@@ -632,6 +633,7 @@ fn antigravity_managed_runtime_runs_under_readonly_checkout_without_writing_prov
         None,
         &[],
         Vec::new(),
+        None,
         None,
     )
     .expect("spawn under ReadOnlyCheckout");
@@ -686,6 +688,7 @@ fn antigravity_seat_profile_seeding_refuses_symlinks() {
         &[],
         Vec::new(),
         None,
+        None,
     );
     assert!(
         res.is_err(),
@@ -723,6 +726,7 @@ fn antigravity_confined_seat_profile_lives_in_closed_seats_dir_unreadable_by_oth
         Some((&spec, &sb_profile)),
         &[],
         Vec::new(),
+        None,
         None,
     )
     .expect("spawn under DailyLock");
@@ -832,6 +836,7 @@ fn antigravity_spawn_fails_closed_when_seats_parent_is_symlink() {
         &[],
         Vec::new(),
         None,
+        None,
     );
     assert!(
         ro_res.is_err(),
@@ -859,6 +864,7 @@ fn antigravity_spawn_fails_closed_when_seats_parent_is_symlink() {
         Some((&daily_spec, &sb_profile)),
         &[],
         Vec::new(),
+        None,
         None,
     );
     assert!(
@@ -913,4 +919,21 @@ fn daily_write_allows_workspace_and_grants_and_denies_other_paths() {
         .is_err()
     );
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(test)]
+mod env_set_tests {
+    #[test]
+    fn reports_set_or_unset_and_never_the_value() {
+        let names = ["SET", "EMPTY", "NONE"].map(String::from);
+        let got = super::super::env_set_in(&names, |n| match n {
+            "SET" => Some("sk-secret".into()),
+            "EMPTY" => Some(String::new()),
+            _ => None,
+        });
+        assert!(got["SET"]);
+        assert!(!got["EMPTY"]);
+        assert!(!got["NONE"]);
+        assert!(!serde_json::to_string(&got).unwrap().contains("sk-secret"));
+    }
 }

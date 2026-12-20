@@ -114,10 +114,11 @@ export const GROUPS: Record<string, string[]> = {
     "output over {} characters; nothing put in the message box", // plugins.rs: a plugin command's output for the composer
     "too many pending template install cards for this place; answer existing cards first", "too many scheduled runs (limit {})", "too many triggers (limit {})", // templates: install caps
     "OpenRouter overflow cap exceeds limit",
+    "invalid team.overflow settings", "overflow_off", "provider_unverified", "overflow_spent", "metered_local_only",
   ],
   'err.h.value': [
     'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
-    '{}: expected "balanced", "one-plan" or "all-plans"', '{}: expected pool, harness (claude, codex or acp:<name>), per_run_micro_usd and per_day_micro_usd', '{}: expected a list of at most {} account pools, each once, like claude:own', // staffing/facts.rs, accounts/billing.rs
+    '{}: expected "balanced", "one-plan" or "all-plans"', '{}: expected a list of at most {} account pools, each once, like claude:own', // staffing/facts.rs, accounts/billing.rs
     'a task title takes at most {} characters', 'each acceptance condition takes at most {} characters',
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
     "a role note names its role", "a writing role cannot record a review verdict", "a coordinating role cannot record a review verdict", "an ACP role names its agent in agents.toml", "{} is an ACP role with no agent; pick its agent in Settings", "only an ACP role names an agent", "a role id is 1 to 64 of a-z, 0-9, - and _", "a role with id {} already exists", "role tags are lowercase words of at most {} characters", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
@@ -143,7 +144,7 @@ export const GROUPS: Record<string, string[]> = {
     'project: a full folder path', 'a server named {} is already added for {}; remove it first or pick another name', // extensions.rs: an MCP server added for one project
     "not a \"{}\" value", // plugins.rs: a plugin setting's value
     "the repository is owner/name", "a labeled trigger needs the label", "template reach refused: {}", "routines require the bot part to be checked or already installed", "routines require an installed bot", "skills require the bot part to be checked or already installed", "skills require an installed bot", "template bot.seat chief is only allowed in Home", "connect a GitHub origin remote before installing a GitHub trigger", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
-    "invalid Nunchiro executable path for OpenRouter key helper", "invalid OpenRouter model slug", "OpenRouter API key is invalid",
+    "cannot read or parse Claude user settings", "invalid Nunchiro executable path for OpenRouter key helper", "invalid OpenRouter model slug", "OpenRouter API key is invalid",
   ],
   'err.h.notFor': [
     'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions

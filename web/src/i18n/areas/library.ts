@@ -39,6 +39,9 @@ declare module '../index' {
     'library.installed': true;
     'library.apply': true;
     'library.confirm': true;
+    'library.count': true;
+    'library.showAll': true;
+    'library.showFewer': true;
   }
 }
 
@@ -82,6 +85,9 @@ export const en = {
   'library.installed': "Bot installed",
   'library.apply': "Apply",
   'library.confirm': "Allow review delegation in {project}?",
+  'library.count': "{count} skills",
+  'library.showAll': "Show all {count}",
+  'library.showFewer': "Show fewer",
 };
 
 export const ko = {
@@ -110,7 +116,7 @@ export const ko = {
   'library.preview': "리드 추천 {pick}",
   'library.unavailable': "현재 가능한 요금제 없음",
   'library.fresh': "최신",
-  'library.stale': "멈춤",
+  'library.stale': "최신 아님",
   'library.unknown': "알 수 없음",
   'library.exhausted': "한도 도달",
   'library.running': "실행 중 {count}",
@@ -124,6 +130,9 @@ export const ko = {
   'library.installed': "봇 설치됨",
   'library.apply': "적용",
   'library.confirm': "{project}에서 검토 위임을 허용할까요?",
+  'library.count': "스킬 {count}개",
+  'library.showAll': "전체 {count}개 보기",
+  'library.showFewer': "줄이기",
 };
 
 export const ja = {
@@ -166,6 +175,9 @@ export const ja = {
   'library.installed': "ボットをインストールしました",
   'library.apply': "適用",
   'library.confirm': "{project} でレビューの委任を許可しますか？",
+  'library.count': "スキル {count} 件",
+  'library.showAll': "すべて表示 ({count})",
+  'library.showFewer': "表示を減らす",
 };
 
 export const zhHans = {
@@ -208,6 +220,9 @@ export const zhHans = {
   'library.installed': "机器人已安装",
   'library.apply': "应用",
   'library.confirm': "允许在 {project} 中委托审查吗？",
+  'library.count': "{count} 个技能",
+  'library.showAll': "显示全部 {count} 项",
+  'library.showFewer': "收起",
 };
 
 export const zhHant = {
@@ -250,6 +265,9 @@ export const zhHant = {
   'library.installed': "機器人已安裝",
   'library.apply': "套用",
   'library.confirm': "允許在 {project} 中委託審查嗎？",
+  'library.count': "{count} 個技能",
+  'library.showAll': "顯示全部 {count} 項",
+  'library.showFewer': "收合",
 };
 
 export const es = {
@@ -292,6 +310,9 @@ export const es = {
   'library.installed': "Bot instalado",
   'library.apply': "Aplicar",
   'library.confirm': "¿Permitir delegar revisiones en {project}?",
+  'library.count': "{count} habilidades",
+  'library.showAll': "Mostrar las {count}",
+  'library.showFewer': "Mostrar menos",
 };
 
 export const fr = {
@@ -334,6 +355,9 @@ export const fr = {
   'library.installed': "Bot installé",
   'library.apply': "Appliquer",
   'library.confirm': "Autoriser la délégation de revues dans {project} ?",
+  'library.count': "{count} compétences",
+  'library.showAll': "Tout afficher ({count})",
+  'library.showFewer': "Afficher moins",
 };
 
 export const pt = {
@@ -376,4 +400,7 @@ export const pt = {
   'library.installed': "Bot instalado",
   'library.apply': "Aplicar",
   'library.confirm': "Permitir delegar revisões em {project}?",
+  'library.count': "{count} habilidades",
+  'library.showAll': "Mostrar todas ({count})",
+  'library.showFewer': "Mostrar menos",
 };

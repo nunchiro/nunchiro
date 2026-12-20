@@ -400,7 +400,7 @@ test('card_fidelity_library: the window shows the reviewed hash and the exact st
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'extensions');
-  await app.getByText('Skill Library', { exact: true }).click();
+  await expect(app.getByRole('heading', { name: /Skill Library/ })).toBeVisible();
   await app.getByLabel('Local skill folder path').fill(source);
   await app.getByRole('button', { name: 'Inspect folder' }).click();
   await expect(app.getByText(/Awaiting approval in Decisions/)).toBeVisible();

@@ -12,7 +12,6 @@ import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
 import type { Session } from '../types';
 import type { Bot } from './bots';
-import { Advanced } from './Advanced';
 import { BotSkills } from './BotSkills';
 
 function Info({ t, label, text }: { t: T; label: string; text: string }) {
@@ -123,7 +122,6 @@ export function BotDetails({ core, t, bot, mate, projects, home }: { core: CoreC
         </form>
       </section>
       <BotSkills core={core} t={t} bot={bot} />
-      <Advanced key={mate.id} core={core} t={t} mate={mate} />
     </>
   );
 }

@@ -1,0 +1,49 @@
+// Skill Library sits below the Extensions tabs and caps its rows; the staffing presets have room and a chosen state.
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, openWindow, test } from './fixtures';
+import { repo } from './leader-990';
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
+
+test('the Skill Library follows the Extensions tabs and shows eight rows until asked', async ({ app, core }) => {
+  const project = repo(core, 'library');
+  for (let i = 0; i < 11; i++) {
+    const folder = path.join(project, '.claude/skills', `skill-${String(i).padStart(2, '0')}`);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'SKILL.md'), 'Read ' + i);
+  }
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'extensions');
+  const section = app.getByRole('region', { name: 'Skill Library' });
+  const rows = section.locator('.lib-list li');
+  await expect(section.getByRole('heading', { name: /Skill Library/ })).toBeVisible();
+  await expect(rows).toHaveCount(8);
+  const tabs = (await app.locator('[role="tablist"]').first().boundingBox())!;
+  expect((await section.boundingBox())!.y).toBeGreaterThan(tabs.y);
+  await section.getByRole('button', { name: /Show all/ }).click();
+  expect(await rows.count()).toBeGreaterThan(8);
+  await section.getByRole('button', { name: 'Show fewer' }).click();
+  await expect(rows).toHaveCount(8);
+  const input = (await section.getByLabel('Local skill folder path').boundingBox())!;
+  const button = (await section.getByRole('button', { name: 'Inspect folder' }).boundingBox())!;
+  expect(button.x - (input.x + input.width)).toBeGreaterThanOrEqual(8);
+});
+
+test('staffing presets keep 8 px apart and show the chosen one', async ({ app, core }) => {
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'team');
+  const style = app.getByRole('region', { name: 'Staffing style' });
+  const [one, all, balanced] = ['One plan', 'All plans', 'Balanced'].map((name) => style.getByRole('button', { name }));
+  await one!.click();
+  await expect(one!).toHaveAttribute('aria-pressed', 'true');
+  const a = (await one!.boundingBox())!;
+  const b = (await all!.boundingBox())!;
+  const c = (await balanced!.boundingBox())!;
+  const gaps = [Math.abs(b.x - (a.x + a.width)), Math.abs(c.x - (b.x + b.width))];
+  for (const g of gaps) expect(g).toBeGreaterThanOrEqual(8);
+  const fill = (l: typeof one) => l!.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await fill(one)).not.toBe(await fill(all));
+});

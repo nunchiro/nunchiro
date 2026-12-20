@@ -635,7 +635,6 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   return (
     <div className="ssec-group ext-page">
       <ErrorLine t={t} error={error || featureError} />
-      <SkillLibrary core={core} t={t} project={current?.project || projects[0]} />
       <ExtTabs t={t} tab={tab} onPick={pick} />
       <p className="ext-legend">{t('extTabs.legend')}</p>
       {/* Every tab stays drawn, so a typed name or an open sheet keeps its state, and a Settings search can show a match
@@ -741,6 +740,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
           </div>
         </section>
       </div>
+      <SkillLibrary core={core} t={t} project={current?.project || projects[0]} />
     </div>
   );
 }

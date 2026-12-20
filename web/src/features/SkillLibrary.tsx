@@ -5,6 +5,7 @@ import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 
+const SHOWN = 8;
 type Context = { core: CoreClient; t: T; project?: string };
 type Listing = { roots: string[]; skills: { name: string; full: boolean; source: string }[]; pending: string[] };
 type Simulation = {
@@ -13,13 +14,13 @@ type Simulation = {
 };
 
 export function SkillLibrary({ core, t, project }: Context) {
-  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
   const [data, setData] = useState<Listing>();
   const [path, setPath] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!open || busy) return;
+    if (busy) return;
     let live = true;
     library<Listing>(core, { do: 'list', project }).then(
       (v) => live && setData(v),
@@ -28,7 +29,7 @@ export function SkillLibrary({ core, t, project }: Context) {
     return () => {
       live = false;
     };
-  }, [core, open, project, busy]);
+  }, [core, project, busy]);
   async function stage() {
     setBusy(true);
     setError('');
@@ -41,23 +42,38 @@ export function SkillLibrary({ core, t, project }: Context) {
       setBusy(false);
     }
   }
+  const skills = data?.skills ?? [];
+  const shown = all ? skills : skills.slice(0, SHOWN);
   return (
-    <details className="ssec" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{t('library.title')}</summary>
-      <details>
-        <summary>{t('library.roots')}</summary>
-        {data?.roots.map((p) => (
-          <div key={p} className="mono">
-            {p}
-          </div>
-        ))}
-      </details>
-      {data?.skills.map((s) => (
-        <p key={s.name} title={s.source}>
-          <b>{s.name}</b> · {t(s.full ? 'library.full' : 'library.part')}
-        </p>
-      ))}
-      <div className="acts2">
+    <section className="ssec lib" aria-label={t('library.title')}>
+      <h2>
+        {t('library.title')}
+        {data && <span className="lib-count">{t('library.count', { count: skills.length })}</span>}
+      </h2>
+      {!!data?.roots.length && (
+        <div className="lib-roots" aria-label={t('library.roots')}>
+          {data.roots.map((p) => (
+            <div key={p} className="mono">
+              {p}
+            </div>
+          ))}
+        </div>
+      )}
+      {!!shown.length && (
+        <ul className="lib-list">
+          {shown.map((s) => (
+            <li key={s.name} title={s.source}>
+              <b>{s.name}</b> · {t(s.full ? 'library.full' : 'library.part')}
+            </li>
+          ))}
+        </ul>
+      )}
+      {skills.length > SHOWN && (
+        <button type="button" className="btn lib-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? t('library.showFewer') : t('library.showAll', { count: skills.length })}
+        </button>
+      )}
+      <div className="lib-add">
         <input
           className="sinp"
           aria-label={t('library.path')}
@@ -70,12 +86,12 @@ export function SkillLibrary({ core, t, project }: Context) {
         </button>
       </div>
       {!!data?.pending.length && (
-        <p role="status">
+        <p role="status" className="lib-note">
           {t('library.pending')} · {data.pending.join(', ')}
         </p>
       )}
       <ErrorLine error={error} t={t} />
-    </details>
+    </section>
   );
 }
 
@@ -121,7 +137,7 @@ export function StylePresets({ core, t, project }: Context) {
           </button>
         ))}
       </div>
-      <p role="status">
+      <p role="status" className="lib-note">
         {winner
           ? t('library.preview', { pick: [winner.pool, winner.model, winner.effort].filter(Boolean).join(' · ') })
           : t('library.unavailable')}

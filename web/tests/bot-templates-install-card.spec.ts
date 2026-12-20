@@ -349,11 +349,23 @@ test('project install toast only stages delegation until the owner confirms', as
   await sheet.locator('[data-template-stage]').click();
   const action = app.getByRole('button', { name: 'Let Lead use it for reviews here' });
   await expect(action).toBeVisible();
+  // The action is a real button, not the toast's quiet close style (no fill, muted text).
+  expect(await action.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
   const file = path.join(core.home, 'team', readBots(core)[0]!.id, 'delegation.json');
   await expect(app.getByText('Pinned skills', { exact: false })).toHaveCount(0);
   await action.click();
   await expect(app.getByText('Allow review delegation in ' + place + '?')).toBeVisible();
   expect(fs.existsSync(file)).toBe(false);
+  // Advanced is the last card of Bot Settings, after Models and limits; its buttons keep 8 px between them.
+  const cards = app.locator('[data-bots] details.bot-card');
+  await expect(cards.last()).toHaveClass(/bot-adv/);
+  const advanced = app.locator('details.bot-adv');
+  const box = async (name: string) => (await advanced.getByRole('button', { name, exact: true }).boundingBox())!;
+  const apply = await box('Apply');
+  const cancel = await box('Cancel');
+  expect(cancel.x - (apply.x + apply.width)).toBeGreaterThanOrEqual(8);
+  expect(await advanced.getByRole('switch').evaluate((el) => getComputedStyle(el).appearance)).toBe('none');
+  expect(await advanced.locator('.sd-diff').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await app.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect.poll(() => fs.existsSync(file)).toBe(true);
   expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ enabled: true, reviews_only: true, project: place });

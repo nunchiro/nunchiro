@@ -352,10 +352,8 @@ pub(crate) fn serve(
             ))
         }
     };
-    let orderer = match &who.session {
-        None => "the user".to_string(),
-        Some(_) => who.name.clone(),
-    };
+    let name = who.name.as_str();
+    let orderer = who.session.as_ref().map_or("the user", |_| name);
     // A session reaches the tasks of its own place only.
     let mine = |t: &Task| who.place.as_ref().is_none_or(|p| *p == t.place);
     // Home view change 5: the Home lead's own seat reads every place's tasks, and nothing more.
@@ -1172,13 +1170,15 @@ pub(crate) fn serve(
                 place: Some(now_is),
             });
         }
-        "new" => super::item_ops::create_task(&ledger, &who, &ask, &orderer, now)?,
+        "claim" => writers::claim(ctx, &who, &ask, now)?,
+        "fanout" => ledger.fanout(&who, &ask.text, ask.all, now)?,
+        "new" => super::item_ops::create_task(&ledger, &who, &ask, orderer, now)?,
         // What a task waits for, set as a whole; none clears it. The lead of the place and the user.
         "after" => {
             decides("change the order of")?;
             let task = named(&ask.id)?;
             let was = blockers(&task, &ledger.list()?);
-            let set = ledger.set_after(&task.id, &ask.after, &orderer, now)?;
+            let set = ledger.set_after(&task.id, &ask.after, orderer, now)?;
             // The user's Start anyway or Stop waiting: the lead hears which wait the user ended.
             let ended: Vec<String> = was
                 .iter()

@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::path::Path;
 
 const HELP: &str = "nunchiro board list [--json]
+nunchiro board claim ITEM [--json]
 nunchiro board create TITLE [--column COLUMN] [--why LINE] [--group ID] [--ref PATH|URL] [--waits-on CARD]... [--attach SESSION [--role ROLE]]... [--json]
 nunchiro board add TITLE ...   (the same as create)
 nunchiro board move CARD COLUMN [--json]
@@ -23,15 +24,15 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let json = args.iter().any(|a| a == "--json");
     let args: Vec<&str> = args
         .iter()
-        .map(String::as_str)
-        .filter(|a| *a != "--json")
+        .filter_map(|a| (a != "--json").then_some(a.as_str()))
         .collect();
     match args.as_slice() {
-        [] | ["--help"] => {
-            println!("{HELP}");
-            Ok(())
-        }
+        [] | ["--help"] => help(),
         ["list"] => run_list(home, json),
+        ["claim", id] => {
+            super::ensure_core(home)?;
+            claim(home, id, json)
+        }
         ["create" | "add", rest @ ..] => {
             let (request, column, why) = add(rest)?;
             let title = match &request {
@@ -427,6 +428,24 @@ fn add(args: &[&str]) -> Result<(Request, Option<String>, Option<String>), Strin
         attachments: (!attachments.is_empty()).then_some(attachments),
     });
     Ok((request, column, why))
+}
+
+fn help() -> Result<(), String> {
+    println!("{HELP}");
+    Ok(())
+}
+
+fn claim(home: &Path, id: &str, json: bool) -> Result<(), String> {
+    let req = crate::agent::work_request("claim", Some(id.to_string()), String::new(), None);
+    let Reply::Tasks { tasks, .. } = super::call_local(home, req)? else {
+        return Err("invalid task reply".into());
+    };
+    let item = tasks.first().ok_or("board item missing")?;
+    if json {
+        return print(&serde_json::to_value(item).map_err(|e| e.to_string())?);
+    }
+    println!("claimed {}", item.task.id);
+    Ok(())
 }
 
 #[cfg(test)]

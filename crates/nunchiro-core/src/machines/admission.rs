@@ -128,7 +128,14 @@ impl<'a> SlotGuard<'a> {
         cap: Option<u32>,
     ) -> Result<(), String> {
         self.armed = false;
-        sessions.commit_worker_slot(self.token, cap)
+        let fresh = match effective_cap(sessions.home(), cap) {
+            Ok(cap) => cap,
+            Err(e) => {
+                sessions.release_worker_slot(self.token);
+                return Err(e);
+            }
+        };
+        sessions.commit_worker_slot(self.token, fresh)
     }
 
     /// Disarm and release the reservation using an already-held `&mut Sessions`.
@@ -156,7 +163,13 @@ pub(crate) fn is_worker_entry(meta: &Session, agent_live: bool) -> bool {
     meta.machine.is_none()
         && agent_live
         && meta.kind != AgentKind::Shell
-        && (meta.parent.is_some() || meta.teammate.is_some() || meta.remote_worker)
+        && (meta.parent.is_some()
+            || meta.teammate.is_some()
+            || meta.remote_worker
+            || meta
+                .start_receipt
+                .as_deref()
+                .is_some_and(|r| r.starts_with("staff-")))
 }
 
 /// Whether an incoming start consumes a worker slot on the destination core.
@@ -176,11 +189,17 @@ pub(crate) fn min_some(a: Option<u32>, b: Option<u32>) -> Option<u32> {
     }
 }
 
-/// Effective cap on this destination core: `min_some(origin_cap, this_machine.max_workers)`.
+/// Bound destination and origin policy by the same RAM and kernel limits as machine health.
 /// Reads v2 policy store directly so caps > 64 are never dropped; fails closed on corrupt/symlink store.
 pub(crate) fn effective_cap(home: &Path, admit_cap: Option<u32>) -> Result<Option<u32>, String> {
     let file = super::policy::load_v2(home)?;
-    Ok(min_some(admit_cap, file.this_machine.max_workers))
+    let owner = min_some(admit_cap, file.this_machine.max_workers);
+    let suggested = crate::probe::hardware()
+        .1
+        .unwrap_or(4)
+        .max(4)
+        .min(crate::probe::seat_ceiling().0);
+    Ok(Some(owner.unwrap_or(suggested).min(suggested)))
 }
 
 /// Unwrap `Request::Admit { cap, start }` on the destination core (owner/SSH-relay only, never nested).
@@ -481,7 +500,10 @@ pub(crate) fn reserve_start_slot<'a>(
     from_admit: bool,
 ) -> Result<Option<HeldSlot<'a>>, String> {
     drop(sessions);
-    if !is_worker_start(session, caller, from_admit) {
+    // Staff receipts are minted by Ledger::ensure_staff_receipt and persisted
+    // even when the owner starts the role with no parent session.
+    let staffed = receipt.as_deref().is_some_and(|r| r.starts_with("staff-"));
+    if !is_worker_start(session, caller, from_admit || staffed) {
         return Ok(None);
     }
     let cap = effective_cap(home, admit_cap)?;
@@ -810,30 +832,30 @@ mod tests {
             s.remote_worker = remote;
             s
         };
-        // Owner's own interactive Claude tab: NOT a worker
-        assert!(!is_worker_entry(
-            &base(AgentKind::Claude, None, None, false),
-            true
-        ));
+        let mut hat = base(AgentKind::Claude, None, None, false);
+        assert!(!is_worker_entry(&hat, true));
+        hat.start_receipt = Some("staff-builder-example".into());
+        let saved = serde_json::to_vec(&hat).unwrap();
+        let restored: Session = serde_json::from_slice(&saved).unwrap();
+        assert!(is_worker_entry(&restored, true));
+        assert!(!is_worker_entry(&restored, false));
+        hat.start_receipt = Some("ordinary-retry".into());
+        assert!(!is_worker_entry(&hat, true));
+        hat.start_receipt = Some("staff-core-review".into());
+        assert!(is_worker_entry(&hat, true));
+        // The marker never turns a retained shell into a worker.
+        hat.kind = AgentKind::Shell;
+        assert!(!is_worker_entry(&hat, true));
         // Interactive shell even with parent: NOT a worker
         assert!(!is_worker_entry(
             &base(AgentKind::Shell, Some("lead"), None, false),
             true
         ));
-        // Exited agent whose shell lingered (`agent_live = false`): NOT a worker
-        assert!(!is_worker_entry(
-            &base(AgentKind::Claude, Some("lead"), None, false),
-            false
-        ));
-        // Delegated Claude/Codex/ACP workers: counted
-        assert!(is_worker_entry(
-            &base(AgentKind::Claude, Some("lead"), None, false),
-            true
-        ));
-        assert!(is_worker_entry(
-            &base(AgentKind::Acp, Some("lead"), None, false),
-            true
-        ));
+        let child = base(AgentKind::Claude, Some("lead"), None, false);
+        assert!(!is_worker_entry(&child, false));
+        assert!(is_worker_entry(&child, true));
+        let acp = base(AgentKind::Acp, Some("lead"), None, false);
+        assert!(is_worker_entry(&acp, true));
         // Teammate seat: counted
         assert!(is_worker_entry(
             &base(AgentKind::Codex, None, Some("builder"), false),
@@ -873,4 +895,17 @@ mod tests {
         });
         assert!(unwrap_admit(zero, true).is_err());
     }
+}
+
+#[test]
+fn a_non_owner_start_never_has_unbounded_cap() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(crate::store::new_id().unwrap());
+    std::fs::create_dir_all(&home).unwrap();
+    let suggested = super::health::collect_counts(&home, 0, 0)
+        .capacity
+        .suggested;
+    assert_eq!(effective_cap(&home, None).unwrap(), Some(suggested));
+    assert_eq!(effective_cap(&home, Some(1)).unwrap(), Some(1));
 }

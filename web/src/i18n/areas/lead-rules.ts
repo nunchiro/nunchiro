@@ -43,8 +43,6 @@ declare module '../index' {
     'lead.note.refused': true;
     'lead.rules.writersNote': true;
     'lead.rules.writersOn': true;
-    'lead.rules.advanced': true;
-    'lead.rules.safety': true;
     'lead.rules.outbox': true;
     'lead.rules.openFile': true;
     'lead.rules.custom': true;
@@ -124,8 +122,6 @@ export const en = {
   'lead.note.refused': 'Refused by Nunchiro. {name}',
   'lead.rules.writersNote': 'One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).',
   'lead.rules.writersOn': 'Enforced by Nunchiro',
-  'lead.rules.advanced': 'Advanced',
-  'lead.rules.safety': 'Safety limit: {n} live task seats in this project at once (seats on its tasks, and its leads). A stop against runaway loops, not a speed setting.',
   'lead.rules.outbox': 'Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).',
   'lead.rules.openFile': 'Open as file',
   'lead.rules.custom': 'Custom…',
@@ -204,8 +200,6 @@ export const ko = {
   'lead.note.refused': 'Nunchiro가 거부함. {name}',
   'lead.rules.writersNote': '작업당 하나. 같은 작업에 두 번째 작성 자리는 거부됩니다. 정찰자와 검토자는 제한이 없으며 읽기만 하라고 지시받습니다(Claude는 편집 도구를 잃고, 나머지는 지시에 따릅니다).',
   'lead.rules.writersOn': 'Nunchiro가 강제함',
-  'lead.rules.advanced': '고급',
-  'lead.rules.safety': '안전 한도: 이 프로젝트에서 동시에 실행되는 작업 자리 {n}개(작업의 자리와 리더 포함). 폭주하는 반복을 막는 장치이지 속도 설정이 아닙니다.',
   'lead.rules.outbox': '메일, 게시, 결제는 항상 보낼 편지함 카드에서 기다립니다(설정 > 권한 및 승인).',
   'lead.rules.openFile': '파일로 열기',
   'lead.rules.custom': '사용자 지정…',
@@ -284,8 +278,6 @@ export const ja = {
   'lead.note.refused': 'Nunchiro が拒否しました。{name}',
   'lead.rules.writersNote': 'タスクごとに 1 人。同じタスクに 2 つ目の書き込み席を置くと拒否されます。偵察役とレビュアーは制限されず、読むだけにするよう指示されます（Claude は編集ツールを失い、ほかは指示で従います）。',
   'lead.rules.writersOn': 'Nunchiro が強制',
-  'lead.rules.advanced': '詳細設定',
-  'lead.rules.safety': '安全上限：このプロジェクトで同時に稼働できるタスクの席は {n} 個（タスクの席とそのリーダー）。暴走ループを止めるためのもので、速度の設定ではありません。',
   'lead.rules.outbox': 'メール、投稿、支払いは常に送信トレイのカードを待ちます（設定 > 権限と承認）。',
   'lead.rules.openFile': 'ファイルとして開く',
   'lead.rules.custom': 'カスタム…',
@@ -364,8 +356,6 @@ export const zhHans = {
   'lead.note.refused': '被 Nunchiro 拒绝。{name}',
   'lead.rules.writersNote': '每个任务一个。同一任务上的第二个写入岗位会被拒绝。侦察者和审查者不受限制；它们被要求只读（Claude 会失去编辑工具；其他代理则靠指令约束）。',
   'lead.rules.writersOn': '由 Nunchiro 强制执行',
-  'lead.rules.advanced': '高级',
-  'lead.rules.safety': '安全上限：此项目同时最多 {n} 个运行中的任务岗位（其任务上的岗位及其负责人）。用于防止失控循环，不是速度设置。',
   'lead.rules.outbox': '邮件、帖子和付款始终在发件箱卡片上等待（设置 > 权限与批准）。',
   'lead.rules.openFile': '作为文件打开',
   'lead.rules.custom': '自定义…',
@@ -444,8 +434,6 @@ export const zhHant = {
   'lead.note.refused': '已被 Nunchiro 拒絕。{name}',
   'lead.rules.writersNote': '每項任務一位。同一任務的第二個撰寫職位會被拒絕。偵察者和審查者不受限制；它們被告知只能讀取（Claude 會失去編輯工具；其餘則靠它們的指示）。',
   'lead.rules.writersOn': '由 Nunchiro 強制執行',
-  'lead.rules.advanced': '進階',
-  'lead.rules.safety': '安全上限：此專案同時最多 {n} 個執行中的任務職位（其任務上的職位及其負責人）。這是防止失控迴圈的停止機制，而非速度設定。',
   'lead.rules.outbox': '郵件、貼文和付款一律在寄件匣卡片上等候（設定 > 權限與核准）。',
   'lead.rules.openFile': '以檔案開啟',
   'lead.rules.custom': '自訂…',
@@ -524,8 +512,6 @@ export const es = {
   'lead.note.refused': 'Rechazado por Nunchiro. {name}',
   'lead.rules.writersNote': 'Uno por tarea. Se rechaza un segundo puesto escritor en la misma tarea. Los exploradores y revisores no tienen límite; se les indica que solo lean (Claude pierde sus herramientas de edición; para el resto es su instrucción).',
   'lead.rules.writersOn': 'Lo impone Nunchiro',
-  'lead.rules.advanced': 'Avanzado',
-  'lead.rules.safety': 'Límite de seguridad: {n} puestos de tareas activos a la vez en este proyecto (puestos en sus tareas y sus líderes). Un freno contra bucles desbocados, no un ajuste de velocidad.',
   'lead.rules.outbox': 'El correo, las publicaciones y los pagos siempre esperan en una tarjeta de la bandeja de salida (Ajustes > Permisos y aprobaciones).',
   'lead.rules.openFile': 'Abrir como archivo',
   'lead.rules.custom': 'Personalizado…',
@@ -604,8 +590,6 @@ export const fr = {
   'lead.note.refused': 'Refusé par Nunchiro. {name}',
   'lead.rules.writersNote': 'Un par tâche. Un second poste rédacteur sur la même tâche est refusé. Les éclaireurs et les relecteurs ne sont pas limités ; on leur dit seulement de lire (Claude perd ses outils de modification ; pour les autres, c’est leur consigne).',
   'lead.rules.writersOn': 'Imposé par Nunchiro',
-  'lead.rules.advanced': 'Avancé',
-  'lead.rules.safety': 'Limite de sécurité : {n} postes de tâche actifs à la fois dans ce projet (les postes sur ses tâches et ses responsables). Un garde-fou contre les boucles incontrôlées, pas un réglage de vitesse.',
   'lead.rules.outbox': 'Les e-mails, publications et paiements attendent toujours une carte de la boîte d’envoi (Réglages > Droits et validations).',
   'lead.rules.openFile': 'Ouvrir comme fichier',
   'lead.rules.custom': 'Personnalisé…',
@@ -684,8 +668,6 @@ export const pt = {
   'lead.note.refused': 'Recusado pelo Nunchiro. {name}',
   'lead.rules.writersNote': 'Um por tarefa. Um segundo posto que escreve na mesma tarefa é recusado. Exploradores e revisores não têm limite; eles são orientados a só ler (o Claude perde as ferramentas de edição; o resto é instrução deles).',
   'lead.rules.writersOn': 'Imposto pelo Nunchiro',
-  'lead.rules.advanced': 'Avançado',
-  'lead.rules.safety': 'Limite de segurança: {n} postos de tarefa ativos neste projeto ao mesmo tempo (postos nas tarefas dele e os líderes dele). Uma parada contra loops descontrolados, não uma configuração de velocidade.',
   'lead.rules.outbox': 'E-mails, publicações e pagamentos sempre esperam um cartão da caixa de saída (Configurações > Permissões e aprovações).',
   'lead.rules.openFile': 'Abrir como arquivo',
   'lead.rules.custom': 'Personalizado…',

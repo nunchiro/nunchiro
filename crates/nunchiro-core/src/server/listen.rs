@@ -98,6 +98,7 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(flock_failure(std::io::Error::last_os_error()));
     }
+    crate::probe::raise_nofile();
     crate::opener::init(home, record); // ticket 800
     crate::login_path::adopt_requested(); // ticket 575: no thread runs yet (`logs::start` below starts the first)
     // v2-13a: from here, under the lock (one writer per log), stderr (every `eprintln!`) and panics go through the

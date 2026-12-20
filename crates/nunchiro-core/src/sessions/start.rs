@@ -141,6 +141,21 @@ impl Sessions {
             // ORCH-2 K7 (§2.3): depth fence (orch.depth, 1..=6, default 3) blocks runaway spawn trees
             // including resumed starts (`start.resume.is_some()`).
             if check_caller_depth && start.kind != AgentKind::Shell {
+                let place = self
+                    .session_place(&caller.id)
+                    .unwrap_or_else(|_| caller.project.clone());
+                let authorized = self
+                    .coordinator_key(&place)
+                    .and_then(|key| self.seat_of(&key))
+                    .as_deref()
+                    == Some(&caller.id);
+                if !authorized || self.session_depth(&caller.id) >= 2 {
+                    crate::ledger::Ledger::open(&self.home).admit_place_start(
+                        &place,
+                        false,
+                        queue::now_ms(),
+                    )?;
+                }
                 self.check_depth(&caller.id)?;
             }
             // Design first (project_notes.rs): no seat of the place starts until the user approves a direction.
@@ -247,6 +262,22 @@ impl Sessions {
     ) -> Result<Session, String> {
         self.start_with_parent_options(launch, parent, false)
     }
+    fn admit_delegation(&mut self, launch: &Launch, parent: Option<&str>) -> Result<(), String> {
+        if launch.start.kind == AgentKind::Shell
+            || launch.owner
+            || launch.owner_terminal && launch.machine.is_none()
+        {
+            return Ok(());
+        }
+        let cap = crate::machines::admission::effective_cap(&self.home, None)?;
+        crate::machines::admission::check_commit_slot(self, cap)?;
+        let place = parent
+            .and_then(|p| self.session_place(p).ok())
+            .unwrap_or_else(|| launch.project.clone());
+        let depth_ok = parent.is_none_or(|p| self.session_depth(p) < 2);
+        crate::ledger::Ledger::open(&self.home).admit_place_start(&place, depth_ok, queue::now_ms())
+    }
+
     fn start_with_parent_options(
         &mut self,
         launch: &Launch,
@@ -279,15 +310,15 @@ impl Sessions {
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
             self.resume_gate(&launch.start, &launch.project)?;
+            self.admit_delegation(launch, parent)?;
             let mut session = self.spawn_acp(launch)?; // V2-4a
             self.apply_launch_flags(&mut session, launch);
             self.record_start_reach(&mut session, reach, browser_epoch, false);
             return Ok(session);
         }
-        if self.entries.values().filter(|e| e.pty.is_some()).count() >= 32 {
-            return Err("maximum 32 retained PTYs; close an exited session first".into());
-        }
+        admit_pty(self, None)?;
         let restored = self.resume_gate(&launch.start, &launch.project)?;
+        self.admit_delegation(launch, parent)?;
         let mut session = self.spawn(
             &launch.id,
             &launch.project,
@@ -799,6 +830,18 @@ impl Sessions {
         }
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch) {
+        // Core-created seats (including parentless review seats) need durable
+        // staffing provenance too. A caller receipt, when present, supersedes
+        // this one under the same registry lock and its parent is persisted.
+        if !launch.owner
+            && !launch.owner_terminal
+            && session.kind != AgentKind::Shell
+            && session.start_receipt.is_none()
+        {
+            let marker = format!("staff-core-{}", session.id);
+            self.mark_started_receipt(&session.id, Some(marker.clone()), false);
+            session.start_receipt = Some(marker);
+        }
         session.read_only |= self.record_launch_flags(&session.id, launch);
         // `spawn_acp` records the actually-delivered ACP `mcp_servers` in `effective_grants`;
         // preserve that set here and in `record_launch_flags` instead of overwriting it with the
@@ -1375,4 +1418,30 @@ fn build_reach_ceiling(
 pub(crate) mod for_tests {
     pub(crate) use super::core_user_home;
     pub(crate) use super::seat_private::{launch_strict, seat_user_homes};
+}
+
+fn pty_full(retained: usize, ceiling: u32) -> bool {
+    retained >= ceiling as usize
+}
+
+pub(super) fn admit_pty(sessions: &Sessions, replacing: Option<&str>) -> Result<(), String> {
+    let retained = sessions
+        .entries
+        .values()
+        .filter(|e| e.pty.is_some() && Some(e.meta.id.as_str()) != replacing)
+        .count();
+    let ceiling = crate::probe::seat_ceiling().0;
+    if pty_full(retained, ceiling) {
+        return Err(format!(
+            "maximum {ceiling} retained PTYs; close an exited session first"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn retained_pty_admission_uses_resource_ceiling_above_32() {
+    assert!(!pty_full(32, 252));
+    assert!(pty_full(252, 252));
+    assert!(pty_full(12, 12));
 }

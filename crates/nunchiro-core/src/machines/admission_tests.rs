@@ -354,12 +354,18 @@ fn admit_wire_downgrade_fails_closed_as_unsupported_version() {
 #[test]
 fn effective_cap_takes_minimum_of_origin_and_destination_and_fails_closed_on_corrupt_meta() {
     let dir = temp_dir("t");
-    // Default (no sidecar): uses origin cap
+    // Without a destination override the machine budget still applies.
+    let suggested = crate::machines::health::collect_counts(&dir, 0, 0)
+        .capacity
+        .suggested;
     assert_eq!(
         admission::effective_cap(dir.as_path(), Some(4)).unwrap(),
-        Some(4)
+        Some(4.min(suggested))
     );
-    assert_eq!(admission::effective_cap(dir.as_path(), None).unwrap(), None);
+    assert_eq!(
+        admission::effective_cap(dir.as_path(), None).unwrap(),
+        Some(suggested)
+    );
 
     // Destination this_mac.max_workers = 2 -> min(4, 2) = 2; min(1, 2) = 1; min(None, 2) = 2
     let mut f = meta::load(dir.as_path()).unwrap();

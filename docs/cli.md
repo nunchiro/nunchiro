@@ -325,7 +325,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off`
 restores the default. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--read-only] [--no-mcp] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--parent <id>] [--after <id[,id...]>] [--read-only] [--no-mcp] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -355,6 +355,32 @@ starts again. When the first start failed, a retry starts again. `session start`
 (with `--item`) names an earlier seat of the same item that no longer runs, never the new seat itself; a seat that
 already follows one keeps it. A seat still running (or of unknown state) is refused, so a retry never hides a live
 worker from `task done`.
+
+Use `--parent` to group a new item under an open item in this project. Use `--after` to wait for other items to land.
+With either option, the new item uses the agent name as its outcome unless you supply `--item new:"<outcome>"`.
+While dependencies are open, the reply gives the item ID and `waiting`. Retry with the same receipt after they land.
+
+### `nunchiro agent fanout --plan <file.toml> [--max-parallel <n>] [--preview]` <!-- pending: help -->
+
+Run from the project root. Each `[[agent]]` needs a unique ID and a one-line prompt of up to 200 characters.
+Optional `parent` and `after` refer to IDs in the same plan. Forward references are allowed.
+
+```toml
+[[agent]]
+id = "build"
+prompt = "Add the export command"
+
+[[agent]]
+id = "guide"
+prompt = "Document the export command"
+after = ["build"]
+```
+
+`--preview` validates and prints the plan without contacting the core. A missing dependency, duplicate ID or cycle rejects
+the entire plan. The core creates all items in one write. The command then staffs ready items with the Builder preset,
+up to four live seats by default. Concurrent Builders use separate managed Git worktrees. In a plain folder
+the command runs one writer at a time. It waits for capacity and for dependencies to land. Interrupting the command stops
+dispatch. Items already created and seats already started remain available through `task list`.
 
 ### `nunchiro agent failover <seat> [--account <label>] [--model <m>]`
 Continues `<seat>`'s conversation on another permitted account (Claude conversation carry or Codex account switch in the same checkout) or switches its model in place (`--model <m>`). Inside a session, allowed accounts are restricted to the caller's own account, the place account, or the owner's `failover` list on the place; any other account is refused, and when no permitted failover account is available the item is marked for the owner. Switching to another account preserves the seat's lineage (`follows`) and resets an open 3-strike start breaker on the item.
@@ -1005,7 +1031,9 @@ seats in it. `nunchiro task assign <id> <session>` seats a session on a task tha
 `nunchiro task staff <id> <role> [--path <worktree>] [--prompt "<first words>"] [--level light|standard|deep] [--effort <effort>] [--account <label>]` starts a seat of one of the user's
 roles on the task: a session named "<Role> · <task>" in the task's worktree (or the project, for a task with none),
 with the role's agent and model. One live writer per task, in any of its worktrees: a second one is refused (no
-switch; reviewers and scouts are not limited), and so is any seat past the place's safety limit of 16 live task seats. A role that does not write
+switch). Worker capacity follows the machine's suggested capacity and the owner's lower limit, if set.
+A place can start up to 24 automated seats in a rolling ten minutes. Delegation stops at depth two.
+Running seats stay open when capacity drops. A role that does not write
 starts read-only: Claude without its edit tools; a Codex one counts as read-only because the core staffed it from that
 role. Only Claude's edit tools are removed: that a reviewer does not write through a shell (Claude's, or a Codex's) is
 its brief's instruction, which the core cannot enforce. Any other seat writes, whatever its name says: a hand-started
@@ -1136,7 +1164,7 @@ changed tracked file), no review exists for that revision and no Reviewer of the
 Reviewer seat through the same path as `task staff` (the level floor of its Builder; the prompt is review.md filled in,
 both blocks at strict), once per revision. It starts it as the lead's own `task staff` would: on the lead's account,
 under the same start check, with the lead's seat as its parent; it checks again, right before the start, that the task
-is open, auto-advance on, the way team or strict, the lead running and the place under its safety limit, and starts nothing otherwise. It
+is open, auto-advance on, the way team or strict, the lead running and the place ready to start another seat, and starts nothing otherwise. It
 closes that Reviewer once its verdict is recorded and its turn ended; a failed start is tried again, at most 3 times
 per revision, then the user is asked on a card. A review that asks for changes is forwarded to the Builder as one line
 (the Reviewer sends the full findings with `agent send`), at most 3 rounds; a fourth "changes" asks the user on a card.
@@ -1453,6 +1481,11 @@ keeps line breaks and tabs), and `list` and `self` print any stored one as `\u{.
 no board command. Every write lands in the card's history with the writer's session label (`owner` outside a session). There is no
 herdr ledger import. Errors (unknown card or column, malformed receipt, a refused write) print one line, exit 1 and
 write nothing.
+
+### `nunchiro board claim <item-id> [--json]` <!-- pending: help -->
+
+Reserve a ready, unstaffed item for 120 seconds. A second claim during that time fails, including a retry
+by the same caller. The core records the caller and the claim time on the item. The lease expires automatically.
 
 ### `nunchiro board list [--json]`
 One tab-separated line per task card: id, column, title, group, ref, attached sessions (`label:role`), receipt,

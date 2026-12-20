@@ -634,6 +634,12 @@ fn room_send(home: &Path, args: &[&str], ask: bool) -> Result<(), String> {
     }
 }
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
+    if let Some((first, tail)) = args.split_first()
+        && first == "fanout"
+        && !tail.iter().any(|a| a == "--help")
+    {
+        return fanout(home, tail);
+    }
     let result = verb(home, args);
     // Ticket 573: exit 2 always prints the agent (its `pending` names what it asks), also when the core refused the
     // verb before any delivery.
@@ -648,8 +654,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `nunchiro agent`, `agent --help` and `agent <verb> ... --help` print this (look v10 Home S2-3: a lead's
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
-pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--parent <item>] [--after <item,...>] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
 nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--model <m>] [--effort <level>] [--receipt <id>]
+nunchiro agent fanout --plan <file.toml> [--max-parallel <n>] [--preview]
 nunchiro agent failover <seat> [--account <label>] [--model <m>]
 nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]
 nunchiro agent send <agent> <text> [--wait] [--until ...] [--timeout <ms>]   (types the text into the agent's terminal)
@@ -857,9 +864,187 @@ fn new_receipt() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+pub(crate) fn work_request(
+    operation: &str,
+    id: Option<String>,
+    text: String,
+    project: Option<std::path::PathBuf>,
+) -> Request {
+    Request::Task {
+        operation: operation.into(),
+        id,
+        text,
+        project,
+        accept: vec![],
+        path: None,
+        session: None,
+        cites: None,
+        all: false,
+        level: None,
+        who: None,
+        due: None,
+        effort: None,
+        package: None,
+        why: None,
+        account: None,
+        after: vec![],
+        item: None,
+    }
+}
+
+fn fanout(home: &Path, args: &[String]) -> Result<(), String> {
+    let mut plan = None;
+    let mut parallel = 4usize;
+    let mut preview = false;
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--plan" if plan.is_none() => plan = Some(args.next().ok_or("missing --plan file")?),
+            "--max-parallel" => {
+                parallel = args
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("--max-parallel must be positive")?
+            }
+            "--preview" => preview = true,
+            _ => return Err(format!("unexpected fanout argument {flag}")),
+        }
+    }
+    let text =
+        std::fs::read_to_string(plan.ok_or("expected --plan file")?).map_err(|e| e.to_string())?;
+    nunchiro_core::ledger::Ledger::validate_fanout(&text)?;
+    if preview {
+        println!("# max-parallel = {parallel}\n{text}");
+        return Ok(());
+    }
+    let project = std::env::current_dir().map_err(|e| e.to_string())?;
+    super::ensure_core(home)?;
+    let call = |op: &str, id: Option<String>, text: String| {
+        super::call_local(home, work_request(op, id, text, Some(project.clone())))
+    };
+    let Reply::Tasks { tasks, .. } = call("fanout", None, text)? else {
+        return Err("invalid task reply".into());
+    };
+    let ids: Vec<_> = tasks.iter().map(|v| v.task.id.clone()).collect();
+    println!(
+        "{}",
+        serde_json::json!({"items":ids,"max_parallel":parallel})
+    );
+    run_plan(tasks, parallel, &mut |req| super::call_local(home, req))
+}
+
+/// Allocate a managed checkout through the ordinary start request. Attach
+/// it before seat_up assigns the writer and delivers its brief.
+fn launch_builder(
+    mut staff: Reply,
+    task: &nunchiro_core::ledger::Task,
+    separate: bool,
+    call: &mut dyn FnMut(Request) -> Response,
+) -> Result<(String, Session, Option<String>), String> {
+    if separate
+        && let Reply::Staff {
+            session,
+            folder: None,
+            ..
+        } = &mut staff
+    {
+        session.worktree = true;
+    }
+    nunchiro_core::ledger::seat_up(staff, Some(task.title.clone()), &mut |request| {
+        let reply = call(request)?;
+        if let Reply::Started { session, .. } = &reply {
+            if let Some(err) = super::failed_start_error(session) {
+                return Err(err);
+            }
+            if session.cwd != task.place && !task.worktrees.contains(&session.cwd) {
+                let mut attach = work_request(
+                    "attach",
+                    Some(task.id.clone()),
+                    String::new(),
+                    Some(task.place.clone()),
+                );
+                if let Request::Task { path, .. } = &mut attach {
+                    *path = Some(session.cwd.clone());
+                }
+                call(attach)?;
+            }
+        }
+        Ok(reply)
+    })
+}
+
+/// The ledger owns the graph. Only dispatch unstaffed nodes whose blockers
+/// have landed. Re-read after every wave so closed and claimed rows stay put.
+fn run_plan(
+    mut tasks: Vec<nunchiro_core::ledger::View>,
+    limit: usize,
+    call: &mut dyn FnMut(Request) -> Response,
+) -> Result<(), String> {
+    let ids: std::collections::BTreeSet<_> = tasks.iter().map(|v| v.task.id.clone()).collect();
+    let project = tasks.first().ok_or("empty fanout")?.task.place.clone();
+    let separate = ids.len() > 1 && limit > 1 && project.join(".git").exists();
+    let limit = if separate { limit } else { 1 };
+    loop {
+        let mut active = tasks.iter().map(|v| v.live.len()).sum::<usize>();
+        let mut pending = false;
+        for view in &tasks {
+            let t = &view.task;
+            if t.closed.is_some() || !t.seats.is_empty() {
+                continue;
+            }
+            if view.blockers.iter().any(|b| b.dropped) {
+                return Err(format!("{} has a dropped dependency", t.id));
+            }
+            if active >= limit || !view.blockers.is_empty() || t.wait.is_some() || t.ask.is_some() {
+                pending = true;
+                continue;
+            }
+            let req = work_request(
+                "staff",
+                Some(t.id.clone()),
+                "Builder".into(),
+                Some(project.clone()),
+            );
+            let started = call(req).and_then(|staff| launch_builder(staff, t, separate, call));
+            match started {
+                Ok((item, session, _)) => {
+                    println!("{}", serde_json::json!({"item":item,"session":session.id}));
+                    active += 1;
+                }
+                Err(e) if RefusalCode::parse(&e) == Some(RefusalCode::CapacityFull) => {
+                    println!("{}", serde_json::json!({"item":t.id,"state":"ready"}));
+                    pending = true;
+                    break;
+                }
+                Err(e) => return Err(format!("{}: {e}", t.id)),
+            }
+        }
+        if !pending {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_secs(1));
+        let Reply::Tasks { tasks: all, .. } = call(work_request(
+            "list",
+            None,
+            String::new(),
+            Some(project.clone()),
+        ))?
+        else {
+            return Err("invalid task reply".into());
+        };
+        tasks = all
+            .into_iter()
+            .filter(|v| ids.contains(&v.task.id))
+            .collect();
+    }
+}
+
 #[derive(Default)]
 struct StartM2 {
     item: Option<String>,
+    parent: Option<String>,
+    after: Vec<String>,
     read_only: bool,
     preset: Option<String>,
     follows: Option<String>,
@@ -988,12 +1173,25 @@ fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
             }
             "--read-only" => out.read_only = true,
             "--keep-open" => out.keep_open = true,
-            flag @ ("--item" | "--preset" | "--follows" | "--prompt" | "--machine" | "--needs") => {
+            flag @ ("--parent" | "--after" | "--item" | "--preset" | "--follows" | "--prompt"
+            | "--machine" | "--needs") => {
                 i += 1;
                 let val = *tail
                     .get(i)
                     .ok_or_else(|| format!("missing value for {flag}"))?;
                 match flag {
+                    "--parent" if !val.trim().is_empty() && out.parent.is_none() => {
+                        out.parent = Some(val.into())
+                    }
+                    "--parent" => return Err("expected one parent item".into()),
+                    "--after" => {
+                        for id in val.split(',').map(str::trim) {
+                            if id.is_empty() {
+                                return Err("expected an item id after --after".into());
+                            }
+                            out.after.push(id.into());
+                        }
+                    }
                     "--item" => out.item = Some(val.into()),
                     "--preset" => out.preset = Some(val.into()),
                     "--follows" => out.follows = Some(val.into()),
@@ -1107,6 +1305,22 @@ fn format_start_prompt_refusal(session: &Session, err: &str) -> String {
     }
 }
 
+fn start_receipt(args: &mut Vec<String>) -> Result<String, String> {
+    let at_sep = args.iter().position(|s| s == "--").unwrap_or(args.len());
+    let receipt = match args[..at_sep].iter().position(|s| s == "--receipt") {
+        Some(i) => args
+            .get(i + 1)
+            .ok_or("missing value for --receipt")?
+            .clone(),
+        None => {
+            let receipt = new_receipt()?;
+            args.splice(at_sep..at_sep, ["--receipt".into(), receipt.clone()]);
+            receipt
+        }
+    };
+    Ok(receipt)
+}
+
 fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let mut m2 = parse_start_m2(tail)?;
     let clean_needs = nunchiro_core::machines::policy::validate_needs(&m2.needs)?;
@@ -1132,21 +1346,17 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     if let Some(preset) = m2.preset.clone() {
         apply_preset(home, &preset, &mut m2, &mut args)?;
     }
-    let at_sep = args.iter().position(|s| s == "--").unwrap_or(args.len());
-    let receipt = match args[..at_sep].iter().position(|s| s == "--receipt") {
-        Some(i) => args
-            .get(i + 1)
-            .ok_or("missing value for --receipt")?
-            .clone(),
-        None => {
-            let receipt = new_receipt()?;
-            args.splice(at_sep..at_sep, ["--receipt".into(), receipt.clone()]);
-            receipt
-        }
-    };
+    let receipt = start_receipt(&mut args)?;
     let mut req = super::parse(&args)?;
     let home_project = inject_start_flags(&mut req, m2.read_only, m2.keep_open);
-    let item_id = resolve_start_item(home, m2.item.as_deref(), home_project.clone(), &receipt)?;
+    let (item_id, waiting) = resolve_start_item(home, name, &m2, home_project.clone(), &receipt)?;
+    if waiting {
+        println!(
+            "{}",
+            serde_json::json!({"item":item_id,"state":"waiting","receipt":receipt})
+        );
+        return Ok(());
+    }
     let start_req = if target_machine.is_some()
         || !clean_needs.is_empty()
         || std::env::var_os("NUNCHIRO_TOKEN").is_none()
@@ -1256,14 +1466,20 @@ fn failover_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> 
 
 fn resolve_start_item(
     home: &Path,
-    spec: Option<&str>,
+    name: &str,
+    options: &StartM2,
     project: Option<std::path::PathBuf>,
     receipt: &str,
-) -> Result<Option<String>, String> {
-    let Some(spec) = spec else {
-        return Ok(None);
-    };
-    if let Some(outcome) = spec.strip_prefix("new:") {
+) -> Result<(Option<String>, bool), String> {
+    let linked = options.parent.is_some() || !options.after.is_empty();
+    let spec = options.item.as_deref();
+    if linked && spec.is_some_and(|item| !item.starts_with("new:")) {
+        return Err("--parent and --after require a new item".into());
+    }
+    if let Some(outcome) = spec
+        .and_then(|s| s.strip_prefix("new:"))
+        .or(linked.then_some(name))
+    {
         let outcome = outcome.trim().trim_matches('"');
         let reply = super::call_local(
             home,
@@ -1284,8 +1500,9 @@ fn resolve_start_item(
                 package: None,
                 why: None,
                 account: None,
-                after: vec![],
+                after: options.after.clone(),
                 item: Some(Box::new(nunchiro_core::ledger::ItemParams {
+                    parent: options.parent.clone(),
                     request_id: Some(receipt.into()),
                     ..Default::default()
                 })),
@@ -1295,9 +1512,9 @@ fn resolve_start_item(
             return Err("invalid task reply".into());
         };
         let created = tasks.first().ok_or("task was not created")?;
-        return Ok(Some(created.task.id.clone()));
+        return Ok((Some(created.task.id.clone()), !created.blockers.is_empty()));
     }
-    Ok(Some(spec.to_string()))
+    Ok((spec.map(str::to_owned), false))
 }
 
 fn link_started_seat(

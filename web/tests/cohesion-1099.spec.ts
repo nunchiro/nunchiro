@@ -40,12 +40,10 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
   await expect.poll(() => place(core, project).way).toBe('auto');
   await sec.getByRole('radiogroup', { name: 'What seats may do' }).getByRole('radio', { name: 'Accept edits' }).click();
   await expect.poll(() => place(core, project).seats).toBe('edits');
-  // Lead structure m5 F4: no seat number to set; the safety limit is a read-only line under Advanced.
+  // Lead structure m5 F4: the project no longer has a fixed seat count.
   await expect(sec.getByRole('radiogroup', { name: 'Live seats' })).toHaveCount(0);
   await expect(sec.locator('[data-seats-gone]')).toContainText('“Live seats” is gone. There is no number of seats to set.');
-  await expect(sec.locator('.place-adv > p')).toBeHidden();
-  await sec.locator('.place-adv > summary').click();
-  await expect(sec.locator('.place-adv > p')).toHaveText('Safety limit: 16 live task seats in this project at once (seats on its tasks, and its leads). A stop against runaway loops, not a speed setting.');
+  await expect(sec.locator('.place-adv')).toHaveCount(0);
   await sec.getByRole('switch', { name: 'Auto-advance' }).click();
   await expect.poll(() => place(core, project).auto).toBe(false);
   await expect(sec).toContainText('Only you change these.');

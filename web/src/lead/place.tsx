@@ -258,11 +258,6 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
         control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
       />
-      {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
-      <details className="place-adv">
-        <summary>{t('lead.rules.advanced')}</summary>
-        <p className="place-quiet">{t('lead.rules.safety', { n: 16 })}</p>
-      </details>
       <div className="place-always" role="note">
         <StrokeIcon name="lock" size={14} />
         <span>

@@ -783,8 +783,13 @@ fn evaluate_candidate(
         ),
         None => (facts.active, facts.starting, None, 4, None),
     };
-    let effective_cap = super::admission::min_some(eff.max_workers, dest_owner_max);
+    let owner_cap = super::admission::min_some(eff.max_workers, dest_owner_max);
     let counts_as_worker = !(facts.machine.is_local() && ask.class == SeatClass::OwnerSession);
+    let effective_cap = if counts_as_worker {
+        super::admission::min_some(owner_cap, Some(suggested))
+    } else {
+        owner_cap
+    };
     let used = active.saturating_add(starting);
     if counts_as_worker
         && let Some(cap) = effective_cap
@@ -792,9 +797,6 @@ fn evaluate_candidate(
     {
         push_unique(&mut blocked, "full");
     }
-    // Pre-SCALE-01: `capacity.limit` is derived from default `rlim_cur` (often 256 -> limit 12 on macOS),
-    // so it stays advisory until SCALE-01 raises `RLIMIT_NOFILE` at core startup. Keep `machine_limit`
-    // in `REASON_CODES` and `check_explicit_target` ready for SCALE-01.
 
     let mut demoted = Vec::new();
     check_health_and_demotions(facts, fleet, &active_conds, &mut blocked, &mut demoted);

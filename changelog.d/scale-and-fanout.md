@@ -1,0 +1,1 @@
+- Projects can run more workers as machine capacity allows. Leads can preview and start dependent tasks from a plan, and workers can claim ready items for two minutes.

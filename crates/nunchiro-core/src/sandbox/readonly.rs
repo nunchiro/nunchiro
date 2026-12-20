@@ -30,7 +30,7 @@ pub fn seatbelt_enabled(features: &std::collections::BTreeMap<String, serde_json
 /// Configuration for the read-only checkout macOS Seatbelt wrapper (§1.4).
 #[derive(Debug, Clone)]
 pub struct ReadOnlyCheckout {
-    /// Vault mounts require an enforced network deny in addition to checkout protection.
+    /// Vault mounts require a default-deny write policy. Provider networking stays available.
     pub no_outbound: bool,
     /// Working tree directory to protect against all `file-write*` operations.
     pub checkout: PathBuf,
@@ -315,6 +315,29 @@ fn resolve_readonly_writable(
     Ok((resolved, is_ag_seat))
 }
 
+fn allow_core_socket(
+    spec: &ReadOnlyCheckout,
+    denied: &[PathBuf],
+    sbpl: &mut String,
+) -> Result<(), String> {
+    if let Some(sock) = &spec.core_sock {
+        let mut sock_paths = BTreeSet::new();
+        sock_paths.insert(sock.clone());
+        sock_paths.insert(canonical_or_parent(sock));
+        for s in sock_paths {
+            if !overlaps_denied(&s, denied) {
+                let q = sbpl_literal(&s)?;
+                sbpl.push_str(&format!("(allow file-write* (literal {q}))\n"));
+                sbpl.push_str(&format!(
+                    "(allow network-outbound (remote unix-socket (path-literal {q})))\n"
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Builds a macOS Seatbelt (SBPL) profile that denies `file-write*` on the canonical checkout and
 /// any distinct `.git` / common git directories while allowing `/tmp`, `CARGO_TARGET_DIR` (when
 /// outside the denied paths), agent config directories, and `core.sock`.
@@ -338,13 +361,18 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
     ]
     .into_iter()
     .collect();
+    if spec.no_outbound {
+        allow_subpaths.remove(Path::new("/private/var/folders"));
+    }
     if let Some(tmpdir) = std::env::var_os("TMPDIR").map(PathBuf::from) {
         let canon = canonical_or_parent(&tmpdir);
         if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
             allow_subpaths.insert(canon);
         }
     }
-    if let Some(target) = &spec.cargo_target_dir {
+    if !spec.no_outbound
+        && let Some(target) = &spec.cargo_target_dir
+    {
         let canon = canonical_or_parent(target);
         if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
             allow_subpaths.insert(canon);
@@ -355,7 +383,12 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         .map(|h| h.join(super::daily::ANTIGRAVITY_SEATS_DIR))
         .collect();
     let mut ag_seat_literals: BTreeSet<PathBuf> = BTreeSet::new();
-    for dir in spec.agent_config_dirs.iter().chain(&spec.home_writable) {
+    for dir in spec
+        .agent_config_dirs
+        .iter()
+        .filter(|_| !spec.no_outbound)
+        .chain(&spec.home_writable)
+    {
         let (canon, is_ag_seat) = resolve_readonly_writable(dir, &homes, &ag_seats)?;
         if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
             if is_ag_seat {
@@ -368,7 +401,7 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
     allow_subpaths.retain(|p| !holds_home(p));
     let mut sbpl = String::from("(version 1)\n(allow default)\n");
     if spec.no_outbound {
-        sbpl.push_str("(deny network-outbound)\n");
+        sbpl.push_str("(deny file-write*)\n");
     }
     for home in &homes {
         sbpl.push_str(&format!(
@@ -382,21 +415,7 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         .collect::<Result<Vec<_>, _>>()?;
     sbpl.push_str(&format!("(allow file-write* {})\n", allows.join(" ")));
 
-    if let Some(sock) = &spec.core_sock {
-        let mut sock_paths = BTreeSet::new();
-        sock_paths.insert(sock.clone());
-        sock_paths.insert(canonical_or_parent(sock));
-        for s in sock_paths {
-            if !overlaps_denied(&s, &denied) {
-                let q = sbpl_literal(&s)?;
-                sbpl.push_str(&format!("(allow file-write* (literal {q}))\n"));
-                sbpl.push_str(&format!(
-                    "(allow network-outbound (local unix-socket (path-literal {q})))\n"
-                ));
-            }
-        }
-    }
-
+    allow_core_socket(spec, &denied, &mut sbpl)?;
     // MF-4: a subpath deny does not cover the folders above it; renaming one (`mv /a/b /a/b.moved`) would carry the
     // checkout, its git folder or the home out from under the deny. No folder above them may be renamed or removed.
     let ancestors: BTreeSet<&Path> = denied
@@ -509,6 +528,42 @@ mod tests {
         cmd.current_dir(cwd).output().unwrap()
     }
 
+    #[test]
+    fn vault_regression_wall() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.scratch");
+        let outside = tempfile::tempdir_in(dir).unwrap();
+        let root = outside.path().canonicalize().unwrap();
+        fs::create_dir(root.join(".claude")).unwrap();
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let checkout = home.join("checkout");
+        fs::create_dir(&checkout).unwrap();
+        let _socket = UnixListener::bind(home.join("core.sock")).unwrap();
+        let mut spec = ReadOnlyCheckout::discover(&checkout, &home, None);
+        spec.no_outbound = true;
+        let policy = readonly_checkout_policy(&spec).unwrap();
+        assert!(
+            policy.contains("(deny file-write*)")
+                && policy.contains("(remote unix-socket")
+                && !policy.contains("(deny network-outbound)")
+        );
+        for path in [".claude/settings.json", "outside"] {
+            let out = run_sh(&spec, &root, &format!("echo bad > {path}"));
+            assert!(
+                !out.status.success() && !root.join(path).exists(),
+                "{out:?}"
+            );
+        }
+        let out = run_sh(
+            &spec,
+            &root,
+            &format!(
+                "/usr/bin/perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Peer => \"{}/core.sock\") or die $!' ",
+                home.display()
+            ),
+        );
+        assert!(out.status.success(), "{out:?}");
+    }
     fn assert_denied_writes(spec: &ReadOnlyCheckout, repo: &Path, wt: &Path, tmp_allowed: &Path) {
         // 1) Direct write into checkout MUST fail with OS permission denied.
         let out = run_sh(spec, wt, "echo bad > new.txt");

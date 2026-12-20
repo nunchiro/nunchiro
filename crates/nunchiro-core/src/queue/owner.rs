@@ -743,6 +743,9 @@ pub(super) const OWNER_KINDS: &[&str] = &[
 
 fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
     match (&i.owner, ask) {
+        (Some(OwnerAsk::ConfigChange { .. }), OwnerAsk::ConfigChange { .. }) => {
+            i.session_id == session
+        }
         (
             Some(OwnerAsk::Approval { subject, name, .. }),
             OwnerAsk::Approval {
@@ -804,14 +807,6 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
                     row.id == r.id
                 }
         }
-        (
-            Some(OwnerAsk::Tidy { teammate, file, .. }),
-            OwnerAsk::Tidy {
-                teammate: m,
-                file: f,
-                ..
-            },
-        ) => teammate == m && file == f,
         (Some(a), b) if once_per_place(a).is_some() => once_per_place(a) == once_per_place(b),
         (
             Some(OwnerAsk::Trigger { name, place, .. }),
@@ -835,7 +830,21 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
                 name: n, revert: r, ..
             },
         ) => name == n && revert == r,
-        (Some(a), b) => same_install_ask(a, b) || same_step_ask(a, b),
+        (Some(a), b) => same_install_ask(a, b) || same_step_ask(a, b) || same_tidy_ask(a, b),
+        _ => false,
+    }
+}
+
+fn same_tidy_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
+    match (a, b) {
+        (
+            OwnerAsk::Tidy { teammate, file, .. },
+            OwnerAsk::Tidy {
+                teammate: m,
+                file: f,
+                ..
+            },
+        ) => teammate == m && file == f,
         _ => false,
     }
 }

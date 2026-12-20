@@ -271,7 +271,7 @@ test('OpenRouter requires both limits and explicit consent for staffing', async 
   await card.getByRole('spinbutton', { name: '$ per day' }).fill('1.25');
   expect(read()).toBeUndefined();
   await save.click();
-  await expect.poll(read).toMatchObject({ enabled: true, harness: 'codex', per_run_micro_usd: 100000, per_day_micro_usd: 1250000 });
+  await expect.poll(read).toMatchObject({ enabled: true, mode: 'per_day', harness: 'codex', per_run_micro_usd: 100000, per_day_micro_usd: 1250000 });
   await card.getByRole('radio', { name: 'Off', exact: true }).click();
   await expect.poll(() => read()?.enabled).toBe(false);
 });

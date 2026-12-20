@@ -1179,6 +1179,11 @@ pub(super) fn permission(
     launch: &Launch,
     choice: crate::api::PermissionChoice,
 ) -> crate::api::PermissionChoice {
+    let choice = if launch.runtime.vaulted {
+        nunchiro_safety::caps::meet(choice, facts::vault_ceiling().permission)
+    } else {
+        choice
+    };
     launch.routing.as_ref().map_or(choice, |r| {
         nunchiro_safety::caps::meet(choice, r.plan.authority.permission)
     })
@@ -1331,13 +1336,15 @@ pub(super) fn take_scope(launch: &mut Launch) -> Result<(), String> {
             launch.start.args.push(arg)
         }
     }
-    runtime.vaulted = runtime
+    runtime.vaulted |= runtime
         .wanted
         .iter()
         .any(|n| crate::library::vault::restricted(&launch.home, n));
     if runtime.vaulted {
+        launch.inherited_folders.clear();
+        launch.grant_source_ids.clear();
         if !launch.session_preset_mcp.is_empty()
-            || launch.start.kind == AgentKind::Acp
+            || matches!(launch.start.kind, AgentKind::Acp | AgentKind::Shell)
             || launch
                 .routing
                 .as_ref()
@@ -1461,7 +1468,10 @@ pub(super) fn limit_scope(
             &Need::default(),
         )
         .map_err(|_| REFUSED)?;
+        seat.folders = Allow::none();
         grants.home_connectors = false;
+        grants.mcp_servers.clear();
+        grants.native_mcp = crate::api::NativeMcp::Off;
     }
     let bot = launch.hat.as_ref().map(|h| &h.ceiling);
     let native = grants.native_mcp;
@@ -1490,6 +1500,15 @@ pub(super) fn limit_scope(
     Ok(())
 }
 
+fn vault_dir(home: &std::path::Path) -> Result<PathBuf, String> {
+    let library = home.join("library");
+    let vault = library.join("vault");
+    if library.is_symlink() || vault.is_symlink() {
+        return Err(REFUSED.into());
+    }
+    std::fs::canonicalize(vault).map_err(|_| REFUSED.into())
+}
+
 fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, String> {
     let user = std::env::var_os("HOME").map(PathBuf::from);
     let index = if launch.hat.is_some() {
@@ -1510,7 +1529,7 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
             && (!launch.runtime.vaulted
                 || !launch.read_only
                 || !launch.no_mcp
-                || entry.root_dir != launch.home.join("library/vault").join(name)
+                || entry.root_dir != vault_dir(&launch.home)?.join(name)
                 || !crate::library::vault::valid(&launch.home.join("library"), entry))
         {
             return Err(REFUSED.into());
@@ -1543,7 +1562,8 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
 
 pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
     let grants = launch.effective_grants.as_ref().ok_or(REFUSED)?;
-    if launch.runtime.row.is_none()
+    if !launch.runtime.vaulted
+        && launch.runtime.row.is_none()
         && launch.hat.is_none()
         && launch.effective_grants_bot().is_none()
         && launch.runtime.wanted.is_empty()
@@ -1566,6 +1586,23 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
     let plan = projection(launch, &grants.skills)?;
     // Revalidation uses exactly the post-attenuation names, including on a first handoff.
     launch.runtime.wanted.clone_from(&grants.skills);
+    if launch.runtime.vaulted && launch.start.kind == AgentKind::Codex {
+        launch.strip_codex_stated_args();
+        launch.ran_mode = Some("ask".into());
+        launch.permission.extend(
+            [
+                "-a",
+                "on-request",
+                "-s",
+                "read-only",
+                "-c",
+                r#"sandbox_mode="read-only""#,
+                "-c",
+                r#"web_search="disabled""#,
+            ]
+            .map(String::from),
+        );
+    }
     let plugin = project::stage(&launch.home, &launch.id, &plan)?;
     if launch.start.kind == AgentKind::Codex && !launch.runtime.defer_codex {
         launch.prepare_isolated_codex_home()?;
@@ -1613,13 +1650,17 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
         {
             return Err(REFUSED.into());
         }
-        if scope_override(launch.start.kind, &launch.start.args, launch.hat.is_some())
-            || scope_override(
-                launch.start.kind,
-                &launch.approved_args,
-                launch.hat.is_some(),
-            )
-        {
+        if scope_override(
+            launch.start.kind,
+            &launch.start.args,
+            launch.hat.is_some(),
+            launch.runtime.vaulted,
+        ) || scope_override(
+            launch.start.kind,
+            &launch.approved_args,
+            launch.hat.is_some(),
+            launch.runtime.vaulted,
+        ) {
             return Err(REFUSED.into());
         }
         if let Some(h) = &launch.hat {
@@ -1642,11 +1683,19 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
             return Err(REFUSED.into());
         }
         let dir = launch.runtime.plugin.as_ref().ok_or(REFUSED)?;
+        let vault = launch
+            .runtime
+            .vaulted
+            .then(|| vault_dir(&launch.home))
+            .transpose()?;
         for entry in &plan.mounts {
-            if entry
-                .root_dir
-                .starts_with(launch.home.join("library/vault"))
-                && (!launch.runtime.vaulted
+            if (vault
+                .as_ref()
+                .is_some_and(|dir| entry.root_dir.starts_with(dir))
+                || crate::library::vault::restricted(&launch.home, &entry.name))
+                && (vault
+                    .as_ref()
+                    .is_none_or(|dir| entry.root_dir != dir.join(&entry.name))
                     || !crate::library::vault::valid(&launch.home.join("library"), entry))
             {
                 return Err(REFUSED.into());
@@ -1669,6 +1718,9 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
 
 pub(super) fn cleanup(home: &Path, id: &str) {
     if crate::store::valid_id(id) {
+        if !home.join("vault-seats").is_symlink() {
+            let _ = std::fs::remove_dir_all(home.join("vault-seats").join(id));
+        }
         metered::cleanup(home, id);
         mcp::cleanup(home, id);
         hat::remove(home, id);
@@ -1698,7 +1750,7 @@ pub(super) fn refresh_source(
     Ok(())
 }
 
-fn scope_override(kind: AgentKind, args: &[String], hat: bool) -> bool {
+fn scope_override(kind: AgentKind, args: &[String], hat: bool, vaulted: bool) -> bool {
     use crate::caps::bypass::{unquote, value};
     let keys: &[&str] = if hat {
         &["skills", "developer_instructions"]
@@ -1712,11 +1764,28 @@ fn scope_override(kind: AgentKind, args: &[String], hat: bool) -> bool {
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase();
-        matches!(
-            flag.as_str(),
-            "--setting-sources" | "--settings" | "--plugin-dir" | "--plugin-url" | "--mcp-config"
-        ) || (hat
-            && (flag.starts_with("--system-prompt") || flag.starts_with("--append-system-prompt")))
+        (vaulted
+            && matches!(
+                flag.as_str(),
+                "--add-dir"
+                    | "--search"
+                    | "--enable"
+                    | "--disable"
+                    | "--tools"
+                    | "--allowedtools"
+                    | "--allowed-tools"
+            ))
+            || matches!(
+                flag.as_str(),
+                "--setting-sources"
+                    | "--settings"
+                    | "--plugin-dir"
+                    | "--plugin-url"
+                    | "--mcp-config"
+            )
+            || (hat
+                && (flag.starts_with("--system-prompt")
+                    || flag.starts_with("--append-system-prompt")))
             || kind == AgentKind::Codex
                 && value(
                     arg,
@@ -1725,7 +1794,19 @@ fn scope_override(kind: AgentKind, args: &[String], hat: bool) -> bool {
                     arg.starts_with("-c").then_some("-c"),
                 )
                 .is_some_and(|(v, _)| {
-                    crate::agent_permission::names_codex_key(&unquote(v).to_ascii_lowercase(), keys)
+                    let key = unquote(v).to_ascii_lowercase();
+                    crate::agent_permission::names_codex_key(&key, keys)
+                        || (vaulted
+                            && crate::agent_permission::names_codex_key(
+                                &key,
+                                &[
+                                    "web_search",
+                                    "features",
+                                    "mcp_servers",
+                                    "sandbox_workspace_write",
+                                    "permissions",
+                                ],
+                            ))
                 })
     })
 }

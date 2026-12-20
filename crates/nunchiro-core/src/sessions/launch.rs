@@ -375,7 +375,7 @@ impl Launch {
     }
     /// Synced `Allow Full access` master unlock, honoring `settings.json` first and legacy `machine-meta.v2.json`.
     fn allow_full_access(&self) -> bool {
-        super::settings::allow_full_access(&self.settings, &self.home)
+        !self.runtime.vaulted && super::settings::allow_full_access(&self.settings, &self.home)
     }
     /// Checks temporary Side chat launch invariants and enforces `Allow Full access` OFF against bypass and widening flags.
     fn check_start_args(&self) -> Result<(), String> {
@@ -821,7 +821,7 @@ impl Launch {
         Ok(())
     }
     /// A Home Codex seat's permission, approved and start arguments without any that states a permission.
-    fn strip_codex_stated_args(&mut self) {
+    pub(super) fn strip_codex_stated_args(&mut self) {
         for args in [
             &mut self.permission,
             &mut self.approved_args,
@@ -940,11 +940,28 @@ impl Launch {
                         account_dir,
                         deadline,
                     )?;
-                    spec.home_writable.extend([
-                        super::refresh::ended_marker(&self.home, &self.id),
-                        self.home.join("artifacts").join(&self.id),
-                    ]);
-                    spec.no_outbound = self.runtime.vaulted;
+                    if self.runtime.vaulted {
+                        spec.no_outbound = true;
+                        spec.agent_config_dirs.clear();
+                        spec.cargo_target_dir = None;
+                        let dir = if self.start.kind == AgentKind::Codex {
+                            self.effective_codex_home()
+                                .ok_or(crate::library::plan::REFUSED)?
+                                .to_path_buf()
+                        } else {
+                            let seats = self.home.join("vault-seats");
+                            crate::store::private_dir(&seats)?;
+                            let dir = seats.join(&self.id);
+                            crate::store::private_dir(&dir)?;
+                            dir
+                        };
+                        spec.home_writable.push(dir);
+                    } else {
+                        spec.home_writable.extend([
+                            super::refresh::ended_marker(&self.home, &self.id),
+                            self.home.join("artifacts").join(&self.id),
+                        ]);
+                    }
                     self.readonly_sandbox = Some(spec);
                 }
             }
@@ -1671,4 +1688,26 @@ fn home_deny_servers_for_grants(home: &Path, grants: &crate::api::EffectiveGrant
         denied.dedup();
     }
     denied
+}
+
+#[test]
+fn launch_plan_vault_regression_permission() {
+    use crate::api::PermissionChoice;
+    let (home, _, task) = super::launch_plan::tests::fixture("direct-vault");
+    let mut s = Sessions::open(&home).unwrap();
+    s.settings
+        .features
+        .insert(crate::caps::ALLOW_FULL_ACCESS_KEY.into(), true.into());
+    let mut launch = s.launch(StartSession::empty(AgentKind::Claude, task.place));
+    launch.runtime.vaulted = true;
+    launch
+        .start
+        .args
+        .push("--dangerously-skip-permissions".into());
+    assert!(super::settings::allow_full_access(&launch.settings, &home));
+    assert_eq!(
+        super::launch_plan::permission(&launch, PermissionChoice::FullAccess),
+        PermissionChoice::Ask
+    );
+    assert!(launch.check_start_args().is_err());
 }

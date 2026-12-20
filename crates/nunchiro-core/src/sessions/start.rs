@@ -5,6 +5,29 @@ mod seat_private;
 pub(crate) use crate::machines::admission::Admission;
 use seat_private::SeatSources;
 
+pub(super) fn lineage_vaulted(sessions: &Sessions, id: &str) -> bool {
+    let mut pending = vec![id];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(meta) = sessions.entry_meta(id) {
+            if meta.skill_seat.as_ref().is_some_and(|seat| {
+                seat.pins
+                    .keys()
+                    .any(|name| crate::library::vault::restricted(&sessions.home, name))
+            }) {
+                return true;
+            }
+            pending.extend(meta.parent.as_deref());
+            pending.extend(meta.side_parent.as_deref());
+        }
+        pending.extend(sessions.grants.parents.get(id).map(String::as_str));
+    }
+    false
+}
+
 impl Launch {
     // The guard must be disarmed before any fallible check under the registry
     // lock. A committed worker consumes one timestamp and needs no second gate.
@@ -241,6 +264,14 @@ impl Sessions {
         }
         self.check_side_resume(&start)?;
         let mut launch = self.launch(start);
+        if caller.is_some_and(|c| lineage_vaulted(self, &c.id)) {
+            if remote || matches!(launch.start.kind, AgentKind::Shell | AgentKind::Acp) {
+                return Err(crate::library::plan::REFUSED.into());
+            }
+            launch.runtime.vaulted = true;
+            launch.read_only = true;
+            launch.no_mcp = true;
+        }
         launch.origin = caller.and_then(|c| self.token_of(c));
         // Ticket 1002 lane 1 (check MUST 1): a session a locked one starts, in any folder, is locked too.
         launch.home_lock |= caller

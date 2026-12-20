@@ -131,10 +131,16 @@ pub(crate) fn set(
     enabled: bool,
 ) -> Result<serde_json::Value, String> {
     let home = home.canonicalize().map_err(|_| "delegation_binding")?;
-    let info = status(&home, id)?;
+    if !store::valid_id(id) {
+        return Err("delegation_binding".into());
+    }
     let dir = home.join("team").join(id);
     let file = dir.join("delegation.json");
+    if dir.canonicalize().ok().as_ref() != Some(&dir) {
+        return Err("delegation_binding".into());
+    }
     if enabled {
+        let info = status(&home, id)?;
         if info["expected"] != expected {
             return Err("soul_changed".into());
         }
@@ -163,8 +169,15 @@ pub(crate) fn set(
             &file,
             &serde_json::to_vec(&ack).map_err(|_| "delegation_binding")?,
         )?;
-    } else if file.try_exists().map_err(|_| "delegation_binding")? {
-        std::fs::remove_file(file).map_err(|_| "delegation_binding")?;
+    } else {
+        match std::fs::remove_file(file) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err("delegation_binding".into()),
+        }
+        if !dir.join("SOUL.md").is_file() {
+            return Ok(serde_json::json!({"enabled":false}));
+        }
     }
     status(&home, id)
 }

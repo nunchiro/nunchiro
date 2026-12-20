@@ -29,6 +29,7 @@ pub use nunchiro_wire::staffing::Style;
 #[serde(default, deny_unknown_fields)]
 pub struct Overflow {
     pub enabled: bool,
+    pub mode: Option<String>,
     pub per_run_micro_usd: u64,
     pub per_day_micro_usd: u64,
     pub harness: Option<String>,
@@ -61,6 +62,9 @@ impl Overflow {
 
     fn valid(&self) -> bool {
         matches!(
+            self.mode.as_deref(),
+            None | Some("off" | "per_run" | "per_day")
+        ) && matches!(
             self.harness.as_deref(),
             None | Some("claude" | "codex" | "hermes")
         ) && [Level::Light, Level::Standard, Level::Deep]

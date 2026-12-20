@@ -14,7 +14,6 @@ import type {
   CoreClient,
   OpenrouterAuthPhase,
   OpenrouterHarness,
-  OpenrouterOverflowCap,
   OpenrouterStatus,
 } from '../../api';
 import type { Key } from '../../i18n';
@@ -109,7 +108,6 @@ export const missingOf = (names: string[], set?: Record<string, boolean>) => nam
 
 const formatUsd = (microUsd: number) => `$${(microUsd / 1_000_000).toFixed(2)}`;
 
-const capMicroUsd = (cap: OpenrouterOverflowCap): number | null => (cap.mode === 'off' ? null : cap.micro_usd);
 
 /** Native OpenRouter provider card: 1-click OAuth PKCE connect/disconnect, live credits & key-limit line,
  *  harness selector (Claude Code / Codex / Hermes), and pre-authorized overflow cap (Off / $ per run / $ per day). */
@@ -129,18 +127,19 @@ export function OpenRouterCard({
   const [details, setDetails] = useState('');
   const [auth, setAuth] = useState<{ attemptId: string; url: string; phase: OpenrouterAuthPhase } | null>(null);
   const [capMode, setCapMode] = useState<'off' | 'per_run' | 'per_day'>('off');
+  const [draftHarness, setDraftHarness] = useState<OpenrouterHarness>();
   const [limits, saveLimits, limitError, , limitsReady] = useCoreFeature<{
-    enabled: boolean; per_run_micro_usd: number; per_day_micro_usd: number; harness?: OpenrouterHarness;
+    enabled: boolean; mode?: 'off' | 'per_run' | 'per_day'; per_run_micro_usd: number; per_day_micro_usd: number; harness?: OpenrouterHarness;
   }>('team.overflow', { enabled: false, per_run_micro_usd: 0, per_day_micro_usd: 0 }, core);
   const [run, setRun] = useState('');
   const [day, setDay] = useState('');
   useEffect(() => {
     if (!limitsReady) return;
     const enabled = limits.enabled && limits.per_run_micro_usd > 0 && limits.per_day_micro_usd > 0;
-    setCapMode(enabled ? (status?.overflow_cap.mode === 'per_day' ? 'per_day' : 'per_run') : 'off');
+    setCapMode(enabled ? (limits.mode === 'per_day' ? 'per_day' : 'per_run') : 'off');
     setRun(enabled ? String(limits.per_run_micro_usd / 1_000_000) : '');
     setDay(enabled ? String(limits.per_day_micro_usd / 1_000_000) : '');
-  }, [limitsReady, limits, status?.overflow_cap.mode]);
+  }, [limitsReady, limits]);
   const mounted = useRef(true);
   const pollTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -206,14 +205,16 @@ export function OpenRouterCard({
     [core, loadStatus],
   );
 
+  const configuredCap = limits.enabled
+    ? (limits.mode === 'per_day' ? limits.per_day_micro_usd : limits.per_run_micro_usd)
+    : null;
   const connect = async () => {
     if (busy) return;
     setBusy(true);
     setError('');
     setDetails('');
     try {
-      const cap = status ? capMicroUsd(status.overflow_cap) : null;
-      const res = await core.openrouterConnect(cap ?? undefined);
+      const res = await core.openrouterConnect(configuredCap ?? undefined);
       if (!mounted.current) return;
       setAuth({ attemptId: res.attempt_id, url: res.auth_url, phase: 'waiting' });
       void openExternal(res.auth_url);
@@ -254,9 +255,8 @@ export function OpenRouterCard({
     setError('');
     setDetails('');
     try {
-      const res = await core.openrouterConfigure({ harness });
-      if (limits.enabled) await saveLimits({ ...limits, harness });
-      if (mounted.current) applyStatus(res.status);
+      if (!limits.enabled) setDraftHarness(harness);
+      else if (!(await saveLimits({ ...limits, harness }))) return;
     } catch (e) {
       if (mounted.current) fail(e);
     } finally {
@@ -274,16 +274,12 @@ export function OpenRouterCard({
     setError('');
     setDetails('');
     try {
-      if (mode === 'off' && !(await saveLimits({ ...limits, enabled: false }))) return;
-      const overflow_cap: OpenrouterOverflowCap = mode === 'off' ? { mode } : { mode, micro_usd: mode === 'per_run' ? perRun : perDay };
-      const res = await core.openrouterConfigure({ overflow_cap });
-      if (mode !== 'off') {
-        await saveLimits({
-          ...limits, enabled: true, harness: limits.enabled ? limits.harness ?? 'claude' : res.status.harness,
-          per_run_micro_usd: perRun, per_day_micro_usd: perDay,
-        });
-      }
-      if (mounted.current) applyStatus(res.status);
+      const saved = await saveLimits(mode === 'off'
+        ? { ...limits, enabled: false, mode }
+        : { ...limits, enabled: true, mode, harness: draftHarness ?? limits.harness ?? 'claude',
+            per_run_micro_usd: perRun, per_day_micro_usd: perDay });
+      if (saved) setDraftHarness(undefined);
+      else if (mode === 'off' && limits.enabled) setCapMode(limits.mode === 'per_day' ? 'per_day' : 'per_run');
     } catch (e) {
       if (mounted.current) fail(e);
     } finally {
@@ -292,7 +288,6 @@ export function OpenRouterCard({
   };
 
   const connected = !!status?.connected;
-  const configuredCap = status ? capMicroUsd(status.overflow_cap) : null;
   const keyLimitLine = (() => {
     if (!status?.connected) return null;
     if (status.key_limit_micro_usd == null) return t('providers.openrouter.keyLimitNone');
@@ -396,7 +391,7 @@ export function OpenRouterCard({
       <Ln k={t('providers.openrouter.harness')} sp>
         <div role="radiogroup" aria-label={t('providers.openrouter.harness')} className="acts2">
           {harnesses.map(([id, labelKey]) => {
-            const active = (limits.enabled ? limits.harness ?? 'claude' : status?.harness ?? 'claude') === id;
+            const active = (draftHarness ?? limits.harness ?? 'claude') === id;
             const unavailable = id === 'hermes' && status !== null && !status.hermes_installed;
             return (
               <button

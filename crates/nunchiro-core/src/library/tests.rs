@@ -969,3 +969,54 @@ fn library_delegation_requires_current_soul_and_only_reviews() {
     assert_eq!(read(&mut s)["changed"], true);
     assert_eq!(library_call(&mut s, enable).unwrap_err(), "soul_changed");
 }
+
+#[test]
+fn library_vault_regression_reserved() {
+    let fx = TempFixture::new("bom");
+    write_skill(
+        fx.path(),
+        "notes",
+        "\u{feff}---\r\nname: nunchiro\r\n---",
+        &[],
+    );
+    let roots = SkillRoots::new(vec![SkillRoot::trusted(fx.path(), SkillSource::Agents)]);
+    assert!(SkillIndex::scan(&roots).is_empty());
+}
+
+#[test]
+fn library_vault_regression_queue_and_revocation() {
+    let fx = TempFixture::new("revoke");
+    let h = fx.path();
+    let mut s = Sessions::open(h).unwrap();
+    let mut propose = || {
+        let req=serde_json::from_value(json!({"op":"config_propose","proposal":{"key":"team.style","value":"one-plan","why":"test"}})).unwrap();
+        let Reply::Text { text } = s.handle(req).unwrap() else {
+            panic!()
+        };
+        text
+    };
+    let same = propose() == propose();
+    let place = h.join("project");
+    fs::create_dir(&place).unwrap();
+    let team = crate::team::Team::open(h);
+    let bot = serde_json::from_value(
+        json!({"id":"","name":"Editor","kind":"claude","job":"Inspect","project":place}),
+    )
+    .unwrap();
+    let id = team.save(None, bot).unwrap()[0].id.clone();
+    let status = crate::team::delegation::status(h, &id).unwrap();
+    let set = |enabled| {
+        crate::team::delegation::set(
+            h,
+            &id,
+            &place,
+            status["expected"].as_str().unwrap(),
+            enabled,
+        )
+    };
+    set(true).unwrap();
+    fs::remove_file(team.soul(&id)).unwrap();
+    let off = set(false);
+    assert!(same && off.is_ok(), "deduplicated={same}, disabled={off:?}");
+    assert!(!h.join("team").join(id).join("delegation.json").exists());
+}

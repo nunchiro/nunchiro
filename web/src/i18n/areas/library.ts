@@ -55,7 +55,7 @@ export const en = {
   'library.stage': "Inspect folder",
   'library.path': "Local skill folder path",
   'library.install': "Approve & install",
-  'library.ceiling': "Read-only · No outbound access",
+  'library.ceiling': "Read-only · No web or outbound tools",
   'library.script': "Scripts or hooks",
   'library.network': "Network references",
   'library.environment': "Environment variables",

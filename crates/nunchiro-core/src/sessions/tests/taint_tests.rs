@@ -422,3 +422,46 @@ fn non_home_named_remote_git_sync_keeps_seat_clean_while_home_and_urls_taint() {
     );
     end_family(reopened, vec![]);
 }
+
+#[test]
+fn agent_calls_vault_regression_children() {
+    let mut f = unobserved("vault-child", PROMPT.as_bytes());
+    let mut launches = vec![];
+    let caller = answerer(&mut f, &mut launches);
+    std::fs::create_dir_all(f.core.home.join("library/vault/inspect")).unwrap();
+    f.core.entries.get_mut(&caller.id).unwrap().meta.skill_seat = Some(crate::api::SkillSeat {
+        key: caller.id.clone(),
+        reason: "skills".into(),
+        hat: None,
+        pins: [("inspect".into(), "pin".into())].into(),
+        servers: vec![],
+    });
+    let child = answerer(&mut f, &mut launches);
+    f.core.entries.get_mut(&child.id).unwrap().meta.parent = Some(caller.id.clone());
+    let proposal=serde_json::from_value(serde_json::json!({"op":"config_propose","proposal":{"key":"team.style","value":"one-plan","why":"test"}})).unwrap();
+    let Reply::Text { text: item } = f.core.handle(proposal).unwrap() else {
+        panic!()
+    };
+    let deny = Request::Approval(crate::api::ApprovalReq::Answer {
+        item,
+        answer: queue::Answer::Deny,
+        confirmed: false,
+    });
+    assert!(f.core.check_agent(&child, &deny).is_err());
+    for kind in [AgentKind::Shell, AgentKind::Claude] {
+        let start = Request::Session(crate::api::SessionReq::Start {
+            session: StartSession::empty(kind, caller.project.clone()),
+            folder: None,
+            env: Default::default(),
+            receipt: None,
+        });
+        assert!(f.core.check_agent(&caller, &start).is_err());
+        assert!(f.core.check_agent(&child, &start).is_err());
+        let place = Request::Machine(crate::api::MachineReq::PlaceStart {
+            machine: None,
+            needs: vec![],
+            start: Box::new(start),
+        });
+        assert!(f.core.check_agent(&caller, &place).is_err());
+    }
+}

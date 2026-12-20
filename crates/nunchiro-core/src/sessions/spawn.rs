@@ -267,12 +267,15 @@ impl Sessions {
             daily_sandbox.map(|s| (s, self.home.as_path())),
         )?;
         let token = session_token()?;
-        cmd.env("NUNCHIRO_SESSION", id);
-        cmd.env("NUNCHIRO_TOKEN", &token);
-        // v1b-07
-        if let Some((_, folder)) = &artifacts {
-            cmd.env("NUNCHIRO_ARTIFACTS", folder);
-        }
+        seat_identity(
+            &mut cmd,
+            &self.home,
+            id,
+            &token,
+            start.kind,
+            runtime.vaulted,
+            artifacts.as_ref(),
+        );
         set_zsh_marks(&mut cmd, &self.home, start.kind, program);
         match start.kind {
             // V2-4a: an ACP start returned above (`AgentKind::Acp` has no PTY).
@@ -383,31 +386,15 @@ impl Sessions {
                 }
             }
         }
-        // v1b-07: the per-session settings file also carries the artifact folder's permission rules, with or without
-        // hooks.
         let mut settings = serde_json::Map::new();
-        if start.kind == AgentKind::Claude
-            && let Some(plan) = &runtime.plan
-        {
-            crate::library::project::overlay(plan, &mut settings);
-        }
-        if let Some(m) = self
-            .start_modes
-            .as_ref()
-            .filter(|_| start.kind == AgentKind::Claude)
-        {
-            claude_modes::settings(&mut settings, m); // W35
-        }
-        if let Some(rules) = artifacts
-            .as_ref()
-            .filter(|_| start.kind == AgentKind::Claude)
-            .and_then(|(_, folder)| folder_permissions(folder))
-        {
-            settings.insert("permissions".into(), rules);
-        }
-        // end v1b-07
         if start.kind == AgentKind::Claude {
-            memory::deny_memory(&mut settings, &self.home);
+            claude_settings(
+                &mut settings,
+                runtime,
+                self.start_modes.as_ref(),
+                artifacts.as_ref(),
+                &self.home,
+            );
         }
         // Round 4 (security MUST 1): a run that continues a token session (a resume by anyone, a problem restart) or a
         // side chat of one is a token session too.
@@ -497,7 +484,7 @@ impl Sessions {
         }
         if start.kind == AgentKind::Claude {
             let mac = !self.settings.disable_hook_injection && !without_hooks;
-            claude_own_hooks(&mut settings, home_mode.is_some(), mac)?;
+            claude_own_hooks(&mut settings, home_mode.is_some(), mac, runtime.vaulted)?;
         }
         // Ticket 1149: and in every Codex session, whatever its arguments, its config or the hook setting. Codex has no
         // "ask", so its hook holds for Nunchiro's own card and refuses the call unless the owner allowed it
@@ -1332,6 +1319,65 @@ fn scoped_extensions(
     }
     Ok(out)
 }
+fn claude_settings(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    runtime: &super::launch_plan::Runtime,
+    modes: Option<&Modes>,
+    artifacts: Option<&(Option<String>, PathBuf)>,
+    home: &Path,
+) {
+    if let Some(plan) = &runtime.plan {
+        crate::library::project::overlay(plan, settings);
+    }
+    if let Some(m) = modes {
+        claude_modes::settings(settings, m);
+    }
+    if !runtime.vaulted
+        && let Some(rules) = artifacts.and_then(|(_, folder)| folder_permissions(folder))
+    {
+        settings.insert("permissions".into(), rules);
+    }
+    memory::deny_memory(settings, home);
+}
+
+fn seat_identity(
+    cmd: &mut CommandBuilder,
+    home: &Path,
+    id: &str,
+    token: &str,
+    kind: AgentKind,
+    vaulted: bool,
+    artifacts: Option<&(Option<String>, PathBuf)>,
+) {
+    if vaulted && kind == AgentKind::Claude {
+        cmd.env("CLAUDE_CONFIG_DIR", home.join("vault-seats").join(id));
+    }
+    if vaulted {
+        cmd.env("NUNCHIRO_VAULTED", "1");
+    }
+    cmd.env("NUNCHIRO_SESSION", id);
+    cmd.env("NUNCHIRO_TOKEN", token);
+    // v1b-07
+    if let Some((_, folder)) = artifacts {
+        cmd.env("NUNCHIRO_ARTIFACTS", folder);
+    }
+}
+
+pub(super) fn deny_vault_tools(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let deny = &mut settings
+        .entry("permissions")
+        .or_insert_with(|| serde_json::json!({}))["deny"];
+    if deny.is_null() {
+        *deny = serde_json::json!([]);
+    }
+    deny.as_array_mut()
+        .ok_or(crate::library::plan::REFUSED)?
+        .extend(["WebFetch", "WebSearch", "Bash", "Agent", "Task"].map(serde_json::Value::from));
+    Ok(())
+}
+
 /// Ticket 1130 S1: outward actions ask in every Claude session, with or without Nunchiro's other hooks, decided in the
 /// hook process (`nunchiro_core::outward`); a failed run blocks the call, as the lock's does. Round 2 (Codex 3): no
 /// project, local or user layer may turn it off; `--settings` outranks them all but managed settings.
@@ -1342,10 +1388,15 @@ fn claude_own_hooks(
     settings: &mut serde_json::Map<String, serde_json::Value>,
     home_lock: bool,
     mac: bool,
+    vaulted: bool,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = shell_quote(&exe.to_string_lossy());
     let lock = if home_lock { " --home-lock" } else { "" };
+    if vaulted {
+        deny_vault_tools(settings)?;
+    }
+    let lock = if vaulted { " --vaulted" } else { lock };
     let outward = serde_json::json!({"matcher": crate::outward::MATCHER, "hooks": [{"type": "command", "command": format!("{exe} hook outward{lock}"), "timeout": 10, "onFailure": "block"}]});
     let wait = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac"), "timeout": 3600}]});
     let done = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac --done"), "timeout": 5}]});
@@ -1641,6 +1692,9 @@ pub(super) fn run_sandbox(
     id: &str,
     artifacts: Option<&Path>,
 ) -> crate::sandbox::ReadOnlyCheckout {
+    if spec.no_outbound {
+        return spec.clone();
+    }
     let folders = home.join("artifacts");
     let mut spec = spec.clone();
     spec.home_writable.retain(|p| {

@@ -4,6 +4,19 @@ use crate::api::{
     ApprovalReq, BoardReq, ChatReq, MachineReq, PermissionReq, ScheduleReq, SessionReq,
 };
 
+fn starts_seat(request: &Request) -> bool {
+    match request {
+        Request::TeamOpen { .. }
+        | Request::Session(SessionReq::Start { .. })
+        | Request::Machine(MachineReq::PlaceStart { .. }) => true,
+        Request::Task { operation, .. } => matches!(
+            operation.as_str(),
+            "staff" | "hand" | "review" | "fanout" | "check_staff"
+        ),
+        _ => false,
+    }
+}
+
 fn is_agent_schedule(request: &Request) -> bool {
     matches!(
         request,
@@ -109,6 +122,9 @@ impl Sessions {
         if self.grants.remote.contains(&caller.id) {
             self.check_owned(caller, request)?;
         }
+        if starts_seat(request) && super::start::lineage_vaulted(self, &caller.id) {
+            return Err("operation not granted".into());
+        }
         self.check_token(caller, request)?; // ticket 573
         if self.locked(&caller.id) {
             self.check_locked(caller, request)?; // ticket 1002 lane 1
@@ -165,6 +181,15 @@ impl Sessions {
                 self.check_token_model(session)
             }
             Request::Approval(ApprovalReq::Answer { item, answer, .. }) => {
+                if matches!(
+                    self.queue.owner_decision(item).and_then(|d| d.owner),
+                    Some(
+                        crate::queue::OwnerAsk::SkillInstall { .. }
+                            | crate::queue::OwnerAsk::ConfigChange { .. }
+                    )
+                ) {
+                    return Err("operation not granted".into());
+                }
                 // V2-8e: its risk, for check_answer, and what either session read from outside.
                 let decision = self.annotated_for(&caller.id, self.queue.decision(item)?);
                 crate::grants::check_answer(

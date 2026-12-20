@@ -948,7 +948,10 @@ fn scoped_worker_overrides() {
         "-c developer_instructions=x",
     ] {
         let args = arg.split_whitespace().map(String::from).collect::<Vec<_>>();
-        assert!(scope_override(AgentKind::Codex, &args, true), "{arg}");
+        assert!(
+            scope_override(AgentKind::Codex, &args, true, false),
+            "{arg}"
+        );
     }
 }
 #[test]
@@ -1458,9 +1461,16 @@ fn openrouter_restart_persisted_crash() {
     assert!(spend(&home)["holds"].get(dead).is_none());
 }
 
-#[test]
-fn library_scoped_start_enforces_vault_and_refuses_unknown_mounts() {
-    let (home, _, task) = fixture("vault-seat");
+fn vault_fixture(tag: &str, alias: bool) -> (Sessions, Launch) {
+    let (real, _, task) = fixture(tag);
+    let s = Sessions::open(&real).unwrap();
+    let home = if alias {
+        let link = real.join("alias");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        link
+    } else {
+        real
+    };
     let dir = home.join("inspect");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("SKILL.md"), "Inspect").unwrap();
@@ -1474,9 +1484,9 @@ fn library_scoped_start_enforces_vault_and_refuses_unknown_mounts() {
         panic!()
     };
     crate::library::vault::install(&home, &bundle, &name, &expected).unwrap();
-    let s = Sessions::open(&home).unwrap();
     let mount = |name: &str| -> Result<_, String> {
         let mut launch = s.launch(StartSession::empty(AgentKind::Claude, task.place.clone()));
+        launch.home = home.clone();
         launch.project = task.place.clone();
         launch.cwd = task.place.clone();
         launch.id = "worker".into();
@@ -1492,7 +1502,13 @@ fn library_scoped_start_enforces_vault_and_refuses_unknown_mounts() {
     };
     assert!(mount("unknown").is_err());
     assert!(mount("nunchiro").is_err());
-    let mut launch = mount("inspect").unwrap();
+    let launch = mount("inspect").unwrap();
+    (s, launch)
+}
+
+#[test]
+fn library_scoped_start_enforces_vault_and_refuses_unknown_mounts() {
+    let (s, mut launch) = vault_fixture("vault-seat", false);
     launch.hands_requested = true;
     assert!(prepare_scope(&mut launch).is_err());
     launch.hands_requested = false;
@@ -1500,9 +1516,16 @@ fn library_scoped_start_enforces_vault_and_refuses_unknown_mounts() {
     assert!(
         crate::sandbox::readonly_checkout_policy(sandbox)
             .unwrap()
-            .contains("(deny network-outbound)")
+            .contains("(deny file-write*)")
     );
     assert!(launch.read_only && launch.no_mcp);
+    assert!(sandbox.agent_config_dirs.is_empty());
+    let mut settings = serde_json::Map::new();
+    super::super::spawn::deny_vault_tools(&mut settings).unwrap();
+    let denied = settings["permissions"]["deny"].as_array().unwrap();
+    for tool in ["WebFetch", "WebSearch", "Bash"] {
+        assert!(denied.iter().any(|v| v == tool));
+    }
     assert_eq!(
         s.derive_start_reach(&launch, None).unwrap(),
         Some(Default::default())
@@ -1519,4 +1542,16 @@ fn library_simulation_has_no_ledger_effect() {
     let before = ledger.list().unwrap();
     assert!(simulate(&s, &task.place).unwrap()["pools"].is_array());
     assert_eq!(before, ledger.list().unwrap());
+}
+
+#[test]
+fn vault_regression_alias_pin() {
+    let (_s, launch) = vault_fixture("vault-alias", true);
+    let file = launch.home.join("library/vault/inspect/SKILL.md");
+    std::fs::write(&file, "tampered").unwrap();
+    assert!(verify_scope(&launch).is_err());
+    std::fs::write(file, "Inspect").unwrap();
+    verify_scope(&launch).unwrap();
+    std::fs::write(launch.home.join("library/pins/inspect"), "changed").unwrap();
+    assert!(verify_scope(&launch).is_err());
 }

@@ -64,6 +64,7 @@ mod replay;
 pub mod room; // ticket 571
 pub mod server;
 mod sessions;
+pub mod staffing; // which harness, model, pool and machine a role's seat runs on
 pub mod start_secrets; // ticket 457
 pub(crate) mod stop;
 mod store;

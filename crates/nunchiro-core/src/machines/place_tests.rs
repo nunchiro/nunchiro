@@ -89,6 +89,7 @@ fn snap(
             new_workers: true,
             reasons: vec![],
         },
+        pools: vec![],
     }
 }
 

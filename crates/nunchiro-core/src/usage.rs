@@ -21,6 +21,7 @@ use crate::{
 mod acp_ledger;
 pub mod agy_limits;
 mod fs_roots;
+pub mod pools; // per-pool quota facts for the staffing router
 pub(crate) use acp_ledger::{
     CumulativeTracker, PromptUsage, TurnMeta, extract_prompt_usage, record_turn,
 };
@@ -160,6 +161,13 @@ pub struct Row {
     /// `session` and `weekly` of a Claude row come from that record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits_at: Option<i64>,
+    /// When `session` was last seen (Unix seconds). Each window has its own time: a record may carry one window and
+    /// not the other, so a newer `session` says nothing about how old `weekly` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_at: Option<i64>,
+    /// When `weekly` was last seen (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_at: Option<i64>,
     /// Ticket 211: the user's own default folder is a link; where it points and whether it was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
@@ -505,6 +513,13 @@ fn rows_with(
                 .into_iter()
                 .flatten()
                 .max();
+            // A window is as old as the record it came from: a scanned one its own, a told one the push that
+            // carried it (none on a record from before the per-window times).
+            let told_at = told.as_ref().map(|t| t.at);
+            let told_session_at = told.as_ref().and_then(|t| t.session_at);
+            let told_weekly_at = told.as_ref().and_then(|t| t.weekly_at);
+            let told_session = ahead(told.as_ref().and_then(|t| t.session));
+            let told_weekly = ahead(told.as_ref().and_then(|t| t.weekly));
             rows.push(Row {
                 agent,
                 id,
@@ -517,16 +532,18 @@ fn rows_with(
                 limit_resets,
                 last_24h: found.last_24h,
                 last_7d: found.last_7d,
-                session: found
-                    .session
-                    .map(|l| l.1)
-                    .or(ahead(told.as_ref().and_then(|t| t.session))),
-                weekly: found
-                    .weekly
-                    .map(|l| l.1)
-                    .or(ahead(told.as_ref().and_then(|t| t.weekly))),
+                session: found.session.map(|l| l.1).or(told_session),
+                weekly: found.weekly.map(|l| l.1).or(told_weekly),
                 extra_limits,
-                limits_at: scanned_limits_at.or_else(|| told.as_ref().map(|t| t.at)),
+                limits_at: scanned_limits_at.or(told_at),
+                session_at: found
+                    .session
+                    .map(|l| l.0)
+                    .or(told_session.and(told_session_at)),
+                weekly_at: found
+                    .weekly
+                    .map(|l| l.0)
+                    .or(told_weekly.and(told_weekly_at)),
                 link,
                 unpriced_models: found.unpriced_models.into_iter().collect(),
                 account_fingerprint,
@@ -1721,6 +1738,11 @@ pub struct Told {
     pub session: Option<Limit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<Limit>,
+    /// When each window was last pushed; a window carried over from an older push keeps its own time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_at: Option<i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, Limit>,
 }
@@ -1828,6 +1850,12 @@ pub(crate) fn keep_status(
             }
         }
     }
+    // A pushed window is told now; a carried one is as old as the push that brought it.
+    let at = |new: Option<Limit>, old: Option<i64>| new.map(|_| now).or(old);
+    let (session_at, weekly_at) = (
+        at(session, before.as_ref().and_then(|t| t.session_at)),
+        at(weekly, before.as_ref().and_then(|t| t.weekly_at)),
+    );
     let (session, weekly) = (
         kept(session, before.as_ref().and_then(|t| t.session)),
         kept(weekly, before.as_ref().and_then(|t| t.weekly)),
@@ -1836,6 +1864,8 @@ pub(crate) fn keep_status(
         at: now,
         session,
         weekly,
+        session_at: session.and(session_at),
+        weekly_at: weekly.and(weekly_at),
         extra,
     };
     if all.get(&id).is_some_and(|t| {

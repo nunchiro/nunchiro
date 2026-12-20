@@ -268,6 +268,11 @@ fn start(
                 ended: None,
             },
         );
+        // The sign-in may end as another account, or with no status answer at all: what the last check said about
+        // this one stops counting now.
+        if !created {
+            accounts::clear_fingerprint(agent, &account_id);
+        }
         let (owned, key, rollback) = (
             home.to_path_buf(),
             attempt.clone(),
@@ -988,6 +993,10 @@ pub(crate) fn strip_ansi(s: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "account_signin_tests.rs"]
+mod again_tests;
 
 #[cfg(test)]
 mod tests {

@@ -111,6 +111,13 @@ fn checked(mut limits: AgyLimits) -> Option<AgyLimits> {
     limits.groups.retain_mut(|g| {
         g.buckets
             .retain(|b| valid_bucket_id(&b.id) && valid_window(&b.window) && b.left_pct <= 100);
+        // A snapshot an older build kept: a disabled bucket as all left, the epoch as a reset time.
+        for b in &mut g.buckets {
+            if b.disabled {
+                b.left_pct = 0;
+            }
+            b.resets_at = b.resets_at.filter(|t| *t > 0 && !b.disabled);
+        }
         g.buckets.truncate(MAX_BUCKETS);
         valid_group_name(&g.name) && !g.buckets.is_empty()
     });
@@ -121,13 +128,19 @@ fn checked(mut limits: AgyLimits) -> Option<AgyLimits> {
 fn parse_bucket(v: &Value) -> Option<AgyBucket> {
     let id = v["id"].as_str().filter(|s| valid_bucket_id(s))?;
     let window = v["window"].as_str().filter(|w| valid_window(w))?;
+    // The CLI leaves `disabled` out unless it is true. A disabled bucket cannot be used at all: it reads as nothing
+    // left, never as all left, whatever share the CLI prints with it.
     let disabled = v["disabled"].as_bool().unwrap_or(false);
     let left_pct = match v["remaining_fraction"].as_f64().filter(|f| f.is_finite()) {
+        _ if disabled => 0,
         Some(f) => (f.clamp(0.0, 1.0) * 100.0).round() as u8,
-        None if disabled => 100,
         None => return None,
     };
-    let resets_at = v["reset_time"].as_str().and_then(super::epoch);
+    // A bucket never used prints the epoch (`1970-01-01T00:00:00Z`): that is "not started", not a reset in the past.
+    let resets_at = v["reset_time"]
+        .as_str()
+        .and_then(super::epoch)
+        .filter(|t| *t > 0 && !disabled);
     Some(AgyBucket {
         id: id.to_string(),
         window: window.to_string(),

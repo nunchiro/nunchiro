@@ -112,6 +112,7 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.h.value': [
     'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
+    '{}: expected "balanced", "one-plan" or "all-plans"', '{}: expected pool, harness (claude, codex or acp:<name>), per_run_micro_usd and per_day_micro_usd', '{}: expected a list of at most {} account pools, each once, like claude:own', // staffing/facts.rs, accounts/billing.rs
     'a task title takes at most {} characters', 'each acceptance condition takes at most {} characters',
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
     "a role note names its role", "a writing role cannot record a review verdict", "a coordinating role cannot record a review verdict", "an ACP role names its agent in agents.toml", "{} is an ACP role with no agent; pick its agent in Settings", "only an ACP role names an agent", "a role id is 1 to 64 of a-z, 0-9, - and _", "a role with id {} already exists", "role tags are lowercase words of at most {} characters", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)

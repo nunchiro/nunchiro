@@ -1,0 +1,1 @@
+- Usage: an Antigravity quota bucket that is turned off now shows as unavailable, not as 100% left. This update also lays the groundwork for matching each role to an agent, a model, an account and a Mac by one set of rules.

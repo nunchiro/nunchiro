@@ -280,6 +280,7 @@ impl Sessions {
                 crate::browser::check_agent_default(v)?;
             }
             crate::git_prefs::check(k, v)?;
+            crate::staffing::check_feature(k, v)?;
             // Ticket 456: an item that can run commands goes on only once the owner has read them.
             if k == crate::extensions::ENABLED_KEY {
                 crate::extensions::check_enabled(

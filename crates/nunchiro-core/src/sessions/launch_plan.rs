@@ -122,7 +122,11 @@ fn load_rows(home: &Path) -> Result<Vec<crate::usage::Row>, String> {
 }
 // Snapshot just the live account paths. Reading rollout files must not hold the registry lock.
 pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>, String> {
-    let (home, folders) = {
+    rows_for_staffing(registry, false)
+}
+
+fn rows_for_staffing(registry: &Registry, refresh: bool) -> Result<Vec<crate::usage::Row>, String> {
+    let (home, folders, overflow) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -132,8 +136,16 @@ pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>
             .filter(|e| e.agent_live())
             .filter_map(|e| pools::SeatRow::of(&e.meta))
             .collect::<Vec<_>>();
-        (s.home.clone(), pools::seat_folders(&s.home, &live))
+        (
+            s.home.clone(),
+            pools::seat_folders(&s.home, &live),
+            refresh && facts::overflow(&s.settings.features).is_some(),
+        )
     };
+    // Keep the provider request outside the registry lock and previews read-only.
+    if overflow {
+        crate::providers::openrouter::refresh_credits_single_flight(&home, false);
+    }
     let mut rows = load_rows(&home)?;
     // A core that just started has no sign-in answer yet. Ask before the chooser reads them, with no lock held.
     let unanswered: Vec<_> = rows.iter().map(|r| (r.agent, r.id.clone())).collect();
@@ -156,13 +168,17 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
     }
     let h = RoleFacts::of(req.role).harness;
     let models = cells(s.settings.features.get(crate::team::LEVELS_KEY), h.as_str());
-    world.harnesses.push(HarnessFacts {
-        harness: h.clone(),
-        models,
-        folder_trusted: true,
-        isolation_proved: false,
-        declared_maker: None,
-    });
+    if let Some(existing) = world.harnesses.iter_mut().find(|x| x.harness == h) {
+        existing.models = models;
+    } else {
+        world.harnesses.push(HarnessFacts {
+            harness: h.clone(),
+            models,
+            folder_trusted: true,
+            isolation_proved: false,
+            declared_maker: None,
+        });
+    }
     let id = PoolId(h.0.clone());
     world.pools.push(PoolFacts {
         folder_trusted: true,
@@ -251,7 +267,7 @@ fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> 
             });
         }
     }
-    metered::include(&mut out);
+    metered::include(&mut out, &s.home);
     out
 }
 fn in_flight(s: &Sessions, replacing: Option<&str>) -> InFlight {
@@ -601,7 +617,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     let ledger = Ledger::open(home);
     let task = req.task;
     let place = ledger.try_place(&task.place)?;
-    let rows = current_rows(registry)?;
+    let rows = rows_for_staffing(registry, true)?;
     let mut s = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;

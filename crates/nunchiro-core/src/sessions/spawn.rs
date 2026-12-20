@@ -177,6 +177,7 @@ impl Sessions {
         isolated_codex_home: Option<&Path>,
         runtime: &super::launch_plan::Runtime,
     ) -> Result<Session, String> {
+        let paid = runtime.paid.is_some();
         let agent;
         let program = match start.kind {
             AgentKind::Claude => {
@@ -462,13 +463,14 @@ impl Sessions {
             let lines = seat_hooks(start.kind, daily_sandbox.is_some())?;
             if start.kind == AgentKind::Claude {
                 install_claude_hooks(&mut settings, lines)?;
-            } else if super::codex_config::hook_safe_args(&start.args, runtime.paid.is_some())
+            } else if super::codex_config::hook_safe_args(&start.args, paid)
                 && approved.is_empty()
                 && codex_hooks_clear.unwrap_or_else(|| {
                     let seat = daily_sandbox
                         .and_then(|spec| spec.codex_home.as_deref())
                         .or(isolated_codex_home);
-                    codex_hooks_exclusive(cwd, project, config_dir.as_deref(), seat)
+                    let config = if paid { seat } else { config_dir.as_deref() };
+                    codex_hooks_exclusive(cwd, project, config, seat)
                 })
             {
                 cmd.args(["--enable", "default_mode_request_user_input"]);
@@ -522,16 +524,12 @@ impl Sessions {
             cmd.args(approved); // ticket 358: where typed arguments go, after `--session-id` ends `--add-dir`'s list
         }
         if start.kind != AgentKind::Shell {
-            cmd.args(
-                start
-                    .args
-                    .iter()
-                    .take_while(|arg| arg.as_str() != SIDE_CHAT_ARG),
-            );
+            let args = start.args.iter();
+            cmd.args(args.take_while(|arg| arg.as_str() != SIDE_CHAT_ARG));
         }
         // Ticket 286 (needs 207, herdr's pane): an agent that quits leaves a shell in its folder on the same PTY leader
         // and group. A side chat ends with its parent and a missing binary must fail the start, so neither is wrapped.
-        wrap_agent_marker(&mut cmd, &self.home, id, start.kind, &start.args, program);
+        wrap_agent_marker(&mut cmd, &self.home, id, start, program, paid);
         apply_seat_sandboxes(
             readonly_sandbox,
             daily_sandbox,
@@ -1386,22 +1384,20 @@ pub(super) fn session_token() -> Result<String, String> {
     Ok(token)
 }
 
-fn wrap_agent_marker(
+pub(super) fn wrap_agent_marker(
     cmd: &mut portable_pty::CommandBuilder,
     home: &Path,
     id: &str,
-    kind: AgentKind,
-    args: &[String],
+    start: &StartSession,
     program: &str,
+    paid: bool,
 ) {
-    if kind != AgentKind::Shell
-        && !args.iter().any(|arg| arg == SIDE_CHAT_ARG)
+    if start.kind != AgentKind::Shell
+        && !start.args.iter().any(|arg| arg == SIDE_CHAT_ARG)
         && resolved(program).is_some()
     {
         let marker = ended_marker(home, id);
-        let wrapper = if kind == AgentKind::Codex
-            && crate::providers::openrouter::seat_may_read_key(home, id)
-        {
+        let wrapper = if start.kind == AgentKind::Codex && paid {
             AGENT_WRAPPER.replace("c=$?;", "c=$?; unset OPENROUTER_API_KEY;")
         } else {
             AGENT_WRAPPER.to_owned()

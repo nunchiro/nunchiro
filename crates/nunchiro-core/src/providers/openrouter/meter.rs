@@ -310,19 +310,61 @@ pub(crate) fn finish(home: &Path, id: &str) {
         if h.ended {
             return Err(SPENT);
         }
+        h.day = l.day;
         h.ended = true;
         Ok(())
     });
     if changed.is_ok() {
-        #[cfg(test)]
-        if super::TEST_KEYCHAIN.lock().unwrap().contains_key(home) {
-            return;
-        }
-        let home = home.to_owned();
-        let _ = std::thread::Builder::new()
-            .name("credit-check".into())
-            .spawn(move || {
-                super::refresh_credits_single_flight(&home, true);
-            });
+        refresh(home);
     }
+}
+
+pub(crate) fn finish_orphans(home: &Path, live: impl Fn(&str) -> bool) {
+    if !home.join("openrouter-spend.json").exists() {
+        return;
+    }
+    let root = home.join("openrouter-seats");
+    let result = access(home, true, |l| {
+        let mut refresh = false;
+        let mut changed = false;
+        l.holds.retain(|id, h| {
+            if h.ended || live(id) {
+                return true;
+            }
+            changed = true;
+            // Only definite absence proves preparation never started.
+            if !root.is_symlink()
+                && root
+                    .join(id)
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                return false;
+            }
+            h.ended = true;
+            h.day = l.day;
+            refresh = true;
+            true
+        });
+        if !changed {
+            return Err(SPENT);
+        }
+        Ok(refresh)
+    });
+    if matches!(result, Ok(true)) {
+        refresh(home);
+    }
+}
+
+fn refresh(home: &Path) {
+    #[cfg(test)]
+    if super::TEST_KEYCHAIN.lock().unwrap().contains_key(home) {
+        return;
+    }
+    let home = home.to_owned();
+    let _ = std::thread::Builder::new()
+        .name("credit-check".into())
+        .spawn(move || {
+            super::refresh_credits_single_flight(&home, true);
+        });
 }

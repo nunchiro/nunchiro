@@ -356,10 +356,8 @@ impl Sessions {
             // V2-4a: no holder keeps an ACP agent; the next core restores its row stopped.
             if let Some(mut acp) = entry.acp.take() {
                 acp.stop();
-                if crate::providers::openrouter::seat_may_read_key(&self.home, &entry.meta.id) {
-                    super::launch_plan::metered::cleanup(&self.home, &entry.meta.id);
-                }
             }
+            super::launch_plan::metered::cleanup(&self.home, &entry.meta.id);
         }
         crate::sandbox::stop_all(&self.home); // v1b-21 r2: no run outlives the core
         Ok(())

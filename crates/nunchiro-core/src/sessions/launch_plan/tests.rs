@@ -1108,6 +1108,9 @@ fn openrouter_claude_skin_and_grant_lifecycle() {
     let id = launch.id.clone();
     let mut cmd = portable_pty::CommandBuilder::new("claude");
     let stripped = [
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "ANTHROPIC_CUSTOM_HEADERS",
         "ANTHROPIC_AUTH_TOKEN",
         "ANTHROPIC_API_KEY",
         "CLAUDE_CODE_OAUTH_TOKEN",
@@ -1203,4 +1206,154 @@ fn openrouter_hermes_profile_and_revoked_consent() {
     validate(&s, &launch).unwrap();
     s.settings.features.remove(OVERFLOW_KEY);
     assert_eq!(validate(&s, &launch).unwrap_err(), "overflow_off");
+}
+
+#[test]
+fn openrouter_regression_owner_settings() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (home, core, task) = paid("owner-policy", "claude");
+    let owner = home.join("owner-claude");
+    std::fs::create_dir(&owner).unwrap();
+    let file = home.join("dotfile");
+    symlink(&file, owner.join("settings.json")).unwrap();
+    let expected = json!({"permissions":{"deny":["Read(private)"]},"hooks":{"Stop":[]},"disableBypassPermissionsMode":"disable"});
+    let mut original = expected.clone();
+    original["env"] = json!({"SECRET":"omit"});
+    original["apiKeyHelper"] = json!("omit");
+    std::fs::write(&file, original.to_string()).unwrap();
+    let launch = paid_launch(&home, &core, &task, "policy")
+        .prepare()
+        .unwrap();
+    let path = home
+        .join("openrouter-seats")
+        .join(&launch.id)
+        .join("providers/openrouter/claude/settings.json");
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap(),
+        expected
+    );
+    drop(launch);
+    std::fs::write(file, "{").unwrap();
+    assert!(
+        paid_launch(&home, &core, &task, "invalid")
+            .prepare()
+            .is_err()
+    );
+}
+
+#[test]
+fn openrouter_regression_helper_grants() {
+    let mut grants = vec![];
+    for harness in ["codex", "hermes"] {
+        let (home, core, mut task) = paid(&format!("grant-{harness}"), harness);
+        let clean = tempfile::tempdir().unwrap();
+        task.place = clean.path().canonicalize().unwrap();
+        std::fs::write(
+            home.join("agents.toml"),
+            "[[agent]]\nname='hermes'\ncommand='/bin/cat'\nargs=['acp']\n",
+        )
+        .unwrap();
+        let launch = paid_launch(&home, &core, &task, "grant").prepare().unwrap();
+        grants.push(openrouter::seat_may_read_key(&home, &launch.id));
+        if harness == "codex" {
+            let mut cmd = portable_pty::CommandBuilder::new("/bin/cat");
+            super::super::spawn::wrap_agent_marker(
+                &mut cmd,
+                &home,
+                &launch.id,
+                &launch.start,
+                "/bin/cat",
+                launch.runtime.paid.is_some(),
+            );
+            assert!(
+                cmd.get_argv()[2]
+                    .to_string_lossy()
+                    .contains("unset OPENROUTER_API_KEY;")
+            );
+        }
+        validate(&core.lock().unwrap(), &launch).unwrap();
+    }
+    assert_eq!(grants, [false, false]);
+}
+
+fn spend(home: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(home.join("openrouter-spend.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn openrouter_regression_midnight() {
+    let (home, core, task) = paid("midnight", "claude");
+    let launch = paid_launch(&home, &core, &task, "night").prepare().unwrap();
+    let mut ledger = spend(&home);
+    let today = ledger["day"].as_u64().unwrap();
+    ledger["day"] = json!(today - 1);
+    ledger["holds"][&launch.id]["day"] = json!(today - 1);
+    std::fs::write(home.join("openrouter-spend.json"), ledger.to_string()).unwrap();
+    meter::finish(&home, &launch.id);
+    let s = core.lock().unwrap();
+    let facts = s
+        .worker_slots
+        .overflow
+        .facts(&home, facts::overflow(&s.settings.features).unwrap());
+    assert_eq!(facts.reserved_micro_usd, 6);
+    openrouter::test_balance(&home, 98, false);
+    assert_eq!(spend(&home)["spent"], 2);
+}
+
+#[test]
+fn openrouter_regression_restart() {
+    let (home, core, task) = paid("orphan", "claude");
+    let launch = paid_launch(&home, &core, &task, "prepared")
+        .prepare()
+        .unwrap();
+    let mut ledger = spend(&home);
+    let other = crate::store::new_id().unwrap();
+    ledger["holds"][&other] = ledger["holds"][&launch.id].clone();
+    std::fs::write(home.join("openrouter-spend.json"), ledger.to_string()).unwrap();
+    let _reopened = Sessions::open(&home).unwrap();
+    let holds = spend(&home)["holds"].clone();
+    assert!(holds.get(other).is_none());
+    assert_eq!(holds[&launch.id]["ended"], true);
+    openrouter::test_balance(&home, 98, false);
+    assert_eq!(spend(&home)["spent"], 2);
+}
+
+#[test]
+fn openrouter_regression_unattended_refresh() {
+    let (home, core, task) = paid("auto-refresh", "claude");
+    openrouter::test_balance(&home, 100, true);
+    let launch = paid_launch(&home, &core, &task, "refresh");
+    assert!(launch.runtime.paid.is_some());
+    assert!(openrouter::has_fresh_verified_credits(&home));
+}
+
+#[test]
+fn openrouter_regression_default_off_and_hermes() {
+    super::super::tests::fake_agents();
+    let (home, _, task) = fixture("default-off");
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let report = explain(&core, &home, &task, "Builder", None).unwrap();
+    assert!(
+        matches!(
+            report["code"].as_str(),
+            Some("no_provider" | "no_candidate")
+        ),
+        "{report}"
+    );
+    let (_, core, task) = paid("unique-hermes", "hermes");
+    let s = core.lock().unwrap();
+    let mut world = supply(&s, &task.place, &[], 0);
+    metered::include(&mut world, &s.home);
+    assert_eq!(
+        world
+            .harnesses
+            .iter()
+            .filter(|x| x.harness.as_str() == "acp:hermes")
+            .count(),
+        1
+    );
 }

@@ -144,7 +144,7 @@ export const GROUPS: Record<string, string[]> = {
     'project: a full folder path', 'a server named {} is already added for {}; remove it first or pick another name', // extensions.rs: an MCP server added for one project
     "not a \"{}\" value", // plugins.rs: a plugin setting's value
     "the repository is owner/name", "a labeled trigger needs the label", "template reach refused: {}", "routines require the bot part to be checked or already installed", "routines require an installed bot", "skills require the bot part to be checked or already installed", "skills require an installed bot", "template bot.seat chief is only allowed in Home", "connect a GitHub origin remote before installing a GitHub trigger", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
-    "invalid Nunchiro executable path for OpenRouter key helper", "invalid OpenRouter model slug", "OpenRouter API key is invalid",
+    "cannot read or parse Claude user settings", "invalid Nunchiro executable path for OpenRouter key helper", "invalid OpenRouter model slug", "OpenRouter API key is invalid",
   ],
   'err.h.notFor': [
     'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions

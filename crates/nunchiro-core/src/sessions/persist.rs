@@ -940,6 +940,8 @@ pub(super) fn read_replay(home: &Path, entry: &Entry, after: u64) -> Response {
 }
 /// V2-6d: a close the last core left pending dropped its row first; the hooks file and holder log it kept go now.
 fn sweep_rowless(home: &Path, row: impl Fn(&str) -> bool) {
+    // Recover charges before removing evidence that a seat was prepared.
+    crate::providers::openrouter::meter::finish_orphans(home, &row);
     let names = |dir: PathBuf| {
         (!dir.is_symlink())
             .then(|| fs::read_dir(dir).ok())

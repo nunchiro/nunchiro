@@ -454,7 +454,7 @@ pub(super) fn exchange_authorization_code(
 }
 
 #[derive(Debug, Clone, Default)]
-struct CreditSnapshot {
+pub(crate) struct CreditSnapshot {
     key_label: Option<String>,
     key_limit_micro_usd: Option<u64>,
     key_limit_remaining_micro_usd: Option<u64>,
@@ -634,8 +634,12 @@ pub(super) fn refresh_credits_after_connect(home: &Path) {
     let _ = refresh_credits_single_flight(home, true);
 }
 
+pub(crate) fn has_key(home: &Path) -> bool {
+    matches!(load_key_bytes(home), Ok(Some(_)))
+}
+
 /// Refreshes `/api/v1/key` and `/api/v1/credits` with 60 s per-generation caching and single-flight coalescing.
-fn refresh_credits_single_flight(
+pub(crate) fn refresh_credits_single_flight(
     home: &Path,
     force: bool,
 ) -> (Option<CreditSnapshot>, bool, Option<u64>, Option<String>) {
@@ -675,6 +679,14 @@ fn refresh_credits_single_flight(
 
     let ended = meter::ended(home);
     let result = match load_key_bytes(home) {
+        #[cfg(test)]
+        Ok(Some(key)) if key.as_bytes() == b"fixture-balance" => slot
+            .state
+            .lock()
+            .unwrap()
+            .snapshot
+            .clone()
+            .ok_or_else(|| "provider_unverified".into()),
         Ok(Some(key)) => fetch_key_and_credits(&key),
         Ok(None) => Err("OpenRouter is not connected".into()),
         Err(e) => Err(e),

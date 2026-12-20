@@ -7,13 +7,16 @@ use super::{
 use crate::providers::openrouter::{self as provider, meter::SpendLease};
 use std::cell::Cell;
 
-pub(super) fn include(world: &mut Supply) {
+pub(super) fn include(world: &mut Supply, home: &Path) {
+    if world.overflow.is_none() && !provider::has_key(home) {
+        return;
+    }
     let h = world
         .overflow
         .as_ref()
         .map(|o| o.harness.clone())
         .unwrap_or_else(|| Harness("claude".into()));
-    if h.as_str() == "acp:hermes" {
+    if h.as_str() == "acp:hermes" && !world.harnesses.iter().any(|x| x.harness == h) {
         world.harnesses.push(HarnessFacts {
             harness: h.clone(),
             models: vec![],
@@ -113,6 +116,13 @@ pub(super) fn validate(s: &Sessions, launch: &Launch, p: &Pending) -> Result<(),
     if launch.machine.is_some() {
         return Err("metered_local_only".into());
     }
+    let granted = provider::seat_may_read_key(&s.home, &launch.id);
+    let prepared = match launch.start.kind {
+        AgentKind::Claude => granted && seat.skin.is_some(),
+        AgentKind::Codex => !granted && seat.codex.is_some(),
+        AgentKind::Acp => !granted && seat.hermes.is_some(),
+        AgentKind::Shell => false,
+    };
     let agent = launch.start.args.first().map(String::as_str);
     if seat.lease.id != launch.id
         || config != seat.lease.config
@@ -122,7 +132,7 @@ pub(super) fn validate(s: &Sessions, launch: &Launch, p: &Pending) -> Result<(),
         || launch.config.is_some()
         || launch.start.account.is_some()
         || p.expires <= Instant::now()
-        || !provider::seat_may_read_key(&s.home, &launch.id)
+        || !prepared
     {
         return Err("operation not granted".into());
     }
@@ -158,7 +168,14 @@ pub(in crate::sessions) fn prepare(launch: &mut Launch) -> Result<(), String> {
             ] {
                 skin.settings["env"][key] = json!(model);
             }
+            #[cfg(not(test))]
+            let owner = crate::accounts::config_home(AgentKind::Claude, None)
+                .ok_or("no config folder for the agent's own account")?;
+            #[cfg(test)]
+            let owner = launch.home.join("owner-claude");
+            copy_policy(&owner, &skin.config_dir)?;
             seat.skin = Some(skin);
+            provider::grant_seat_key_access(&launch.home, &launch.id);
         }
         AgentKind::Codex => {
             seat.codex = Some(provider::prepare_codex_openrouter_seat(&root)?.codex_home);
@@ -176,8 +193,31 @@ pub(in crate::sessions) fn prepare(launch: &mut Launch) -> Result<(), String> {
         }
         _ => return Err("operation not granted".into()),
     }
-    provider::grant_seat_key_access(&launch.home, &launch.id);
     Ok(())
+}
+
+fn copy_policy(owner: &Path, seat: &Path) -> Result<(), String> {
+    let path = owner.join("settings.json");
+    if path
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    let mut policy: serde_json::Map<String, Value> = crate::store::read_dotfile(&path, false)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or("cannot read or parse Claude user settings")?;
+    policy.retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "permissions" | "hooks" | "disableBypassPermissionsMode"
+        )
+    });
+    crate::store::atomic_write(
+        &seat.join("settings.json"),
+        Value::Object(policy).to_string().as_bytes(),
+    )
 }
 
 impl Seat {

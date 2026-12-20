@@ -180,7 +180,7 @@ test('schedule_switch: the switch pauses and resumes; a paused row reads "paused
   await expect.poll(() => order(app)).toEqual([first.id, second.id]);
 });
 
-test('schedule_run_now: Run now starts the run; the dot is running, then finished, then needs you, and opens the session; Tab reaches switch, row and dot', async ({ app, core, browserName }) => {
+test('schedule_run_now: Run now starts the run; the dot is running, then finished for good, and opens the session; Tab reaches switch, row and dot', async ({ app, core, browserName }) => {
   const demo = core.project('demo');
   core.shell(demo, 'main');
   // A fake Claude that waits for the file `go` in its folder before it shows a permission dialog.
@@ -218,11 +218,10 @@ test('schedule_run_now: Run now starts the run; the dot is running, then finishe
   await expect(r.locator('.sched-go')).toBeFocused();
   await app.keyboard.press(tab);
   await expect(r.locator('button.sched-dot')).toBeFocused();
-  // Its prompt comes up: the run needs the user (the "your turn" hand).
+  // A later prompt in that session is not the run again: a finished result stays finished.
   fs.writeFileSync(path.join(demo, 'go'), '');
-  await expect(r).toHaveAttribute('data-last', 'waiting', { timeout: 15_000 });
-  await expect(r.locator('button.sched-dot')).toHaveAccessibleName(/^Last run needs you · today/);
-  await expect(r.locator('.sched-dot .sdot')).toHaveAttribute('data-dot', 'you'); // design book: the tab's dot, no glyph
+  await expect(app.locator('#icon-decisions .wdot')).toBeVisible({ timeout: 15_000 });
+  await expect(r).toHaveAttribute('data-last', 'done');
   // The dot (Enter on it) and "Open last run" open the run's session.
   await app.keyboard.press('Enter');
   await expect(app.locator(`.tab[data-tab="${session}"]`)).toHaveAttribute('aria-selected', 'true');

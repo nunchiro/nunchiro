@@ -60,6 +60,7 @@ declare module '../index' {
     'mw.ss.scanned': true;
     'mw.ss.noHits': true;
     'mw.ss.notSearched': true;
+    'mw.ss.skipped': true;
     'mw.ss.error': true;
     'mw.ss.missing': true;
     'mw.ss.untested': true;
@@ -224,6 +225,7 @@ export const en = {
   'mw.ss.scanned': '{what} · scanned {n} of {total}',
   'mw.ss.noHits': 'No matches for “{query}”',
   'mw.ss.notSearched': 'not searched: {error}',
+  'mw.ss.skipped': 'Not searched ({n})',
   'mw.ss.error': 'error',
   'mw.ss.missing': 'transcript missing',
   'mw.ss.untested': 'This agent version is untested. Its chat shows only final text, so it is not searched.',
@@ -385,6 +387,7 @@ export const ko = {
   'mw.ss.scanned': '{what} · {total}개 중 {n}개 확인',
   'mw.ss.noHits': '“{query}”에 대한 결과 없음',
   'mw.ss.notSearched': '검색하지 않음: {error}',
+  'mw.ss.skipped': '검색 안 함 ({n})',
   'mw.ss.error': '오류',
   'mw.ss.missing': '대화 기록 없음',
   'mw.ss.untested': '테스트되지 않은 에이전트 버전입니다. 채팅에 최종 텍스트만 보이므로 검색하지 않습니다.',
@@ -537,6 +540,7 @@ export const ja = {
   'mw.ss.scanned': '{what} · {total} 件中 {n} 件を確認',
   'mw.ss.noHits': '「{query}」の結果はありません',
   'mw.ss.notSearched': '未検索：{error}',
+  'mw.ss.skipped': '未検索 ({n})',
   'mw.ss.error': 'エラー',
   'mw.ss.missing': 'トランスクリプトがありません',
   'mw.ss.untested': 'このエージェントのバージョンは未検証です。チャットには最終テキストしか表示されないため、検索されません。',
@@ -689,6 +693,7 @@ export const zhHans = {
   'mw.ss.scanned': '{what} · 已检查 {total} 个中的 {n} 个',
   'mw.ss.noHits': '没有“{query}”的结果',
   'mw.ss.notSearched': '未搜索：{error}',
+  'mw.ss.skipped': '未搜索（{n}）',
   'mw.ss.error': '错误',
   'mw.ss.missing': '缺少对话记录',
   'mw.ss.untested': '此代理版本未经测试。其聊天只显示最终文本，因此不会被搜索。',
@@ -841,6 +846,7 @@ export const zhHant = {
   'mw.ss.scanned': '{what} · 已檢查 {total} 個中的 {n} 個',
   'mw.ss.noHits': '沒有符合「{query}」的項目',
   'mw.ss.notSearched': '未搜尋：{error}',
+  'mw.ss.skipped': '未搜尋（{n}）',
   'mw.ss.error': '錯誤',
   'mw.ss.missing': '缺少對話記錄',
   'mw.ss.untested': '此代理版本未經測試。它的聊天只顯示最終文字，因此不會搜尋。',
@@ -993,6 +999,7 @@ export const es = {
   'mw.ss.scanned': '{what} · revisadas {n} de {total}',
   'mw.ss.noHits': 'Sin resultados para “{query}”',
   'mw.ss.notSearched': 'no buscada: {error}',
+  'mw.ss.skipped': 'Sin buscar ({n})',
   'mw.ss.error': 'error',
   'mw.ss.missing': 'falta la transcripción',
   'mw.ss.untested': 'Esta versión del agente no está probada. Su chat solo muestra el texto final, así que no se busca.',
@@ -1145,6 +1152,7 @@ export const fr = {
   'mw.ss.scanned': '{what} · {n} sur {total} parcourues',
   'mw.ss.noHits': 'Aucun résultat pour « {query} »',
   'mw.ss.notSearched': 'non incluse dans la recherche : {error}',
+  'mw.ss.skipped': 'Non recherchées ({n})',
   'mw.ss.error': 'erreur',
   'mw.ss.missing': 'transcription manquante',
   'mw.ss.untested': 'Cette version de l’agent n’est pas testée. Sa conversation n’affiche que le texte final, elle n’est donc pas incluse dans la recherche.',
@@ -1297,6 +1305,7 @@ export const pt = {
   'mw.ss.scanned': '{what} · {n} de {total} verificadas',
   'mw.ss.noHits': 'Nenhum resultado para “{query}”',
   'mw.ss.notSearched': 'fora da busca: {error}',
+  'mw.ss.skipped': 'Não pesquisadas ({n})',
   'mw.ss.error': 'erro',
   'mw.ss.missing': 'transcrição ausente',
   'mw.ss.untested': 'Esta versão do agente não foi testada. A conversa mostra só o texto final, então ela fica fora da busca.',

@@ -31,7 +31,7 @@ test('lead_in_team_page (990 c1): "Leads this place" saves a lead on its Bot pag
   const bots = await openBots(app);
   await bots.locator('[data-bot="mate-main"]').click();
   const page = bots.locator('[data-bot-page="mate-main"]');
-  await expect(page.getByRole('button', { name: 'About Leads this place', exact: true })).toHaveAccessibleDescription(/Each place has one lead/);
+  await expect(page.getByRole('button', { name: 'About Leads this place', exact: true })).toHaveAccessibleDescription(/Each project has one Lead/);
   await page.getByRole('checkbox', { name: 'Leads this place', exact: true }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => stored(core)[0]).toMatchObject({ name: 'Main', project, lead: true });
@@ -70,13 +70,13 @@ test('add_leader_menu_and_palette (990 c3): the project head menu adds a leader 
   await openWindow(app);
   // The palette offers it for the shown project.
   await app.keyboard.press('Meta+KeyK');
-  await app.locator('.palette input').fill('Add a leader');
-  await expect(app.locator('#palette-list [data-command="lead.add"]')).toHaveText(/Add a leader to this project…/);
+  await app.locator('.palette input').fill('Add a Lead');
+  await expect(app.locator('#palette-list [data-command="lead.add"]')).toHaveText(/Add a Lead to this project…/);
   await app.keyboard.press('Escape');
 
   await app.locator('.tree .grp[data-project] .row.head .n').first().click({ button: 'right' });
-  await app.getByRole('menuitem', { name: 'Add a leader to this project…' }).click();
-  const dialog = app.getByRole('dialog', { name: 'Add a leader to demo' });
+  await app.getByRole('menuitem', { name: 'Add a Lead to this project…' }).click();
+  const dialog = app.getByRole('dialog', { name: 'Add a Lead to demo' });
   await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('Lead');
   await expect(dialog.getByRole('combobox', { name: 'Agent', exact: true })).toHaveValue('claude');
   await expect(dialog.getByRole('combobox', { name: 'Model', exact: true })).toHaveValue('');
@@ -97,10 +97,10 @@ test('add_leader_menu_and_palette (990 c3): the project head menu adds a leader 
   // The project has its lead: the menu and the palette no longer offer one.
   await app.locator('.tree .grp[data-project] .row.head .n').first().click({ button: 'right' });
   await expect(app.getByRole('menu')).toBeVisible();
-  await expect(app.getByRole('menuitem', { name: 'Add a leader to this project…' })).toHaveCount(0);
+  await expect(app.getByRole('menuitem', { name: 'Add a Lead to this project…' })).toHaveCount(0);
   await app.keyboard.press('Escape');
   await app.keyboard.press('Meta+KeyK');
-  await app.locator('.palette input').fill('Add a leader');
+  await app.locator('.palette input').fill('Add a Lead');
   await expect(app.locator('#palette-list [data-command="lead.add"]')).toHaveCount(0);
   // Look 1117 v11-A-S3-1: with a lead the place's Room lives in its Team view; "room" in the palette brings it back as a tab.
   await expect(app.locator('[data-room-tab]')).toHaveCount(0);
@@ -133,11 +133,11 @@ test('leader_is_findable (owner 11-17): the New session list has a Leader row, t
   // One agent: no line in the tree. The New session list offers the leader.
   await expect(app.locator('[data-lead-suggest]')).toHaveCount(0);
   await app.keyboard.press('Meta+KeyT');
-  const row = app.locator('.newtab [data-row="lead"], .newtab [data-entry="lead"], .newtab li:has-text("Leader"), .newtab [role="option"]:has-text("Leader")').first();
+  const row = app.locator('.newtab [data-row="lead"], .newtab [data-entry="lead"], .newtab li:has-text("say the goal once"), .newtab [role="option"]:has-text("say the goal once")').first();
   await expect(row).toBeVisible();
   await expect(row).toContainText('say the goal once');
   await row.click();
-  const dialog = app.getByRole('dialog', { name: 'Add a leader to demo' });
+  const dialog = app.getByRole('dialog', { name: 'Add a Lead to demo' });
   await expect(dialog).toBeVisible();
   await app.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -145,7 +145,7 @@ test('leader_is_findable (owner 11-17): the New session list has a Leader row, t
   core.agent(project, 'two', 'never-2');
   await app.mouse.move(900, 500);
   const line = app.locator('[data-lead-suggest]');
-  await expect(line).toContainText('2 sessions here. A leader can run them for you.');
+  await expect(line).toContainText('2 sessions here. A Lead can run them for you.');
   // Look v34 S3-3 (rule A): a tint field with no dashed outline, and a quiet button with no outline.
   const box = await line.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopStyle, s.backgroundColor]; });
   expect(box[0]).toBe('none');
@@ -153,11 +153,11 @@ test('leader_is_findable (owner 11-17): the New session list has a Leader row, t
   for (const b of await line.locator('.btn').all()) expect(await b.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
   // Lead structure F1: with no coordinator, the line offers one from a session too.
   await expect(line.getByRole('button', { name: 'Lead from a session' })).toBeVisible();
-  await line.getByRole('button', { name: 'Add a leader', exact: true }).click();
+  await line.getByRole('button', { name: 'Add a Lead', exact: true }).click();
   await expect(dialog).toBeVisible();
   await app.keyboard.press('Escape');
   // Closed once: gone, also after a reload.
-  await line.getByRole('button', { name: "Don't suggest a leader" }).click();
+  await line.getByRole('button', { name: "Don't suggest a Lead" }).click();
   await expect(line).toHaveCount(0);
   await app.reload();
   await expect(app.locator('.tree .grp[data-project] .row.wt2').first()).toBeVisible();
@@ -181,8 +181,8 @@ test('add_leader_name_taken_says_so_by_the_name', async ({ app, core }) => {
   });
   await openWindow(app);
   await app.locator('.tree .grp[data-project] .row.head .n').first().click({ button: 'right' });
-  await app.getByRole('menuitem', { name: 'Add a leader to this project…' }).click();
-  const dialog = app.getByRole('dialog', { name: 'Add a leader to demo' });
+  await app.getByRole('menuitem', { name: 'Add a Lead to this project…' }).click();
+  const dialog = app.getByRole('dialog', { name: 'Add a Lead to demo' });
   await dialog.getByRole('button', { name: 'Add and open', exact: true }).click();
   const name = dialog.getByLabel('Name', { exact: true });
   await expect(dialog).toContainText('There is already a bot named Lead here. Pick another name.');
@@ -196,8 +196,8 @@ test('ime_add_leader: the composing Enter in the name field does not submit, a p
   core.shell(project, 'alpha');
   await openWindow(app);
   await app.locator('.tree .grp[data-project] .row.head .n').first().click({ button: 'right' });
-  await app.getByRole('menuitem', { name: 'Add a leader to this project…' }).click();
-  const dialog = app.getByRole('dialog', { name: 'Add a leader to demo' });
+  await app.getByRole('menuitem', { name: 'Add a Lead to this project…' }).click();
+  const dialog = app.getByRole('dialog', { name: 'Add a Lead to demo' });
   const name = dialog.getByLabel('Name', { exact: true });
   await name.fill('팀장');
   expect(await imeKeydown(name, 'Enter'), 'the browser would submit the form').toBe(true);

@@ -209,7 +209,8 @@ export function SessionSearch({
 
   const found = run?.found ?? [];
   const flat = found.flatMap((f) => (f.status === 'ok' ? f.hits.map((h) => ({ session: f.session, hit: h })) : []));
-  const groups = found.filter((f) => f.status !== 'ok' || f.hits.length);
+  const hitGroups = found.filter((f) => f.status === 'ok' && f.hits.length);
+  const skippedGroups = found.filter((f) => f.status !== 'ok');
   const more = found.some((f) => f.more);
   const hitSessions = found.filter((f) => f.status === 'ok' && f.hits.length).length;
 
@@ -279,6 +280,53 @@ export function SessionSearch({
 
   // Hidden behind the Files scope: nothing in the DOM (the Files panel stays as it was), state kept for the way back.
   if (!shown) return null;
+  const group = (f: (typeof found)[number]) => {
+          const s = byId.get(f.session);
+          const name = s ? sessionName(s) : f.session.slice(0, 6);
+          return (
+            <div key={f.session} className="sgrp" data-session={f.session} role="group" aria-label={name}>
+              <div className="sgh" aria-hidden>
+                {s && <i className="sgd" data-state={s.state === 'running' ? 'running' : 'closed'} />}
+                <span className="n">{name}</span>
+                {s && (
+                  <span className="k">
+                    {s.kind} · {age(t, s)}
+                  </span>
+                )}
+                {f.status === 'ok' && <span className="c">{f.hits.length + (f.more ? '+' : '')}</span>}
+              </div>
+              {s && (
+                <div className="sgp" aria-hidden>
+                  {baseName(s.project)}
+                </div>
+              )}
+              {f.status !== 'ok' && <div className="sgnote">{NOTE[f.status] ? t(NOTE[f.status]) : t('mw.ss.notSearched', { error: f.error ? lineError(t, f.error) : t('mw.ss.error') })}</div>}
+              {f.status === 'ok' &&
+                f.hits.map((h) => {
+                  const i = index++;
+                  return (
+                    <div
+                      key={h.n}
+                      data-index={i}
+                      data-n={h.n}
+                      className="hit"
+                      role="option"
+                      aria-selected={i === at}
+                      aria-label={`${name}, ${who(t, h)}: ${h.text}`}
+                      // Roving focus; -2 rather than -1 so hints still reach every row (see FilesTree).
+                      tabIndex={i === at ? 0 : -2}
+                      data-tip={h.text}
+                      data-tip-clip=""
+                      onClick={() => open(i)}
+                    >
+                      <span className="sln">{who(t, h)}</span>
+                      <Marked text={h.text} query={run?.query ?? ''} />
+                    </div>
+                  );
+                })}
+            </div>
+          );
+  };
   return (
     <>
       <div className="sfield">
@@ -376,54 +424,14 @@ export function SessionSearch({
         </div>
       )}
       <div className="hits sh" ref={list} role="listbox" id={listId} aria-label={t('mw.ss.hits')} onKeyDown={onListKey}>
-        {groups.map((f) => {
-          const s = byId.get(f.session);
-          const name = s ? sessionName(s) : f.session.slice(0, 6);
-          return (
-            <div key={f.session} className="sgrp" data-session={f.session} role="group" aria-label={name}>
-              <div className="sgh" aria-hidden>
-                {s && <i className="sgd" data-state={s.state === 'running' ? 'running' : 'closed'} />}
-                <span className="n">{name}</span>
-                {s && (
-                  <span className="k">
-                    {s.kind} · {age(t, s)}
-                  </span>
-                )}
-                {f.status === 'ok' && <span className="c">{f.hits.length + (f.more ? '+' : '')}</span>}
-              </div>
-              {s && (
-                <div className="sgp" aria-hidden>
-                  {baseName(s.project)}
-                </div>
-              )}
-              {f.status !== 'ok' && <div className="sgnote">{NOTE[f.status] ? t(NOTE[f.status]) : t('mw.ss.notSearched', { error: f.error ? lineError(t, f.error) : t('mw.ss.error') })}</div>}
-              {f.status === 'ok' &&
-                f.hits.map((h) => {
-                  const i = index++;
-                  return (
-                    <div
-                      key={h.n}
-                      data-index={i}
-                      data-n={h.n}
-                      className="hit"
-                      role="option"
-                      aria-selected={i === at}
-                      aria-label={`${name}, ${who(t, h)}: ${h.text}`}
-                      // Roving focus; -2 rather than -1 so hints still reach every row (see FilesTree).
-                      tabIndex={i === at ? 0 : -2}
-                      data-tip={h.text}
-                      data-tip-clip=""
-                      onClick={() => open(i)}
-                    >
-                      <span className="sln">{who(t, h)}</span>
-                      <Marked text={h.text} query={run?.query ?? ''} />
-                    </div>
-                  );
-                })}
-            </div>
-          );
-        })}
+        {hitGroups.map(group)}
       </div>
+      {skippedGroups.length > 0 && (
+        <details className="sskip" data-skipped>
+          <summary>{t('mw.ss.skipped', { n: skippedGroups.length })}</summary>
+          {skippedGroups.map(group)}
+        </details>
+      )}
     </>
   );
 }

@@ -28,7 +28,7 @@
 174 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
 192 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
 186 crates/nunchiro-core/src/sessions/room.rs::Sessions::room
-182 crates/nunchiro-core/src/team.rs::window
+181 crates/nunchiro-core/src/team.rs::window
 177 crates/nunchiro-core/src/holder/local.rs::Local::spawn
 175 crates/nunchiro-core/src/session_context.rs::Cache::read
 158 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::flush_enters

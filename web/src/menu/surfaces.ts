@@ -9,9 +9,9 @@ export const SURFACES: Record<string, string[]> = {
   // Q6 A14: one row menu: a worktree row with a session also restarts, closes and diffs it (the `treerow` session items).
   worktree: ['worktree.open', 'session.new', 'worktree.hand', 'worktree.rename', 'worktree.copy-path', 'worktree.reveal', 'worktree.open-editor', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'diff.open', 'worktree.remove'], // 1063: Move to done
   // V2.5-55 (needs 178 B1): a main-folder session's row: the `tree` items with the inline rename (not the tab's) and Copy path.
-  treerow: ['session.new', 'session.coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy'],
+  treerow: ['session.new', 'session.coordinate', 'session.stop-coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy'],
   // Lead structure F1: the session header's ⋯ menu.
-  head: ['tab.rename', 'session.coordinate', 'session.give-bot', 'session.handover', 'session.stop'],
+  head: ['tab.rename', 'session.coordinate', 'session.stop-coordinate', 'session.give-bot', 'session.handover', 'session.stop'],
   tab: ['session.new', 'session.stop', 'session.restart', 'session.close', 'tab.close', 'tab.close.others', 'tab.close.right', 'tab.close.all', 'tab.reopen', 'tab.rename', 'tab.move.left', 'tab.move.right', 'tab.split.right', 'tab.split.down', 'terminal.find'],
   // needs 171: a file or Settings tab has no session commands.
   tabx: ['tab.close', 'tab.close.others', 'tab.close.right', 'tab.close.all', 'tab.reopen', 'tab.move.left', 'tab.move.right'],
@@ -44,6 +44,9 @@ export const TAKES_PROJECT = new Set([...FILING, 'group.remove', ...FOLDER, 'pro
 /** Look 1117 v7 (S2-2): on a worktree row these take the row's own folder (its wrap's `data-wt`) as their argument, so
  *  "Create a new session…" opens with that worktree chosen, not the project's main checkout. */
 export const TAKES_WORKTREE = new Set(['session.new']);
+
+/** Left out of a menu where they are off, instead of greyed: only the session the user named can stop. */
+export const HIDE_WHEN_OFF = new Set(['session.stop-coordinate']);
 
 /** A rule is drawn above these items (mockup 05). */
 export const SEPARATE_BEFORE = new Set(['files.show', 'worktree.rename', 'session.stop', 'board.card.delete', 'path.copy', 'project.remove', 'session.coordinate']);

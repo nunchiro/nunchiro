@@ -42,7 +42,7 @@ const CARDS: [string, string, string][] = [
   ['preview', 'Preview widget: follows or pinned', '<span class="txt">▶</span>'],
   ['artifacts', 'Artifacts widget: attachments · artifacts', '<span class="txt">◧ this session</span>'],
   ['decisions', 'Decisions widget: pending answers · risky allow', '<span class="txt">Nothing waiting</span>'],
-  ['room', 'Room widget: the leader and its team', '<span class="txt">Room</span>'], // ticket 990
+  ['room', 'Room widget: the Lead and its team', '<span class="txt">Room</span>'], // ticket 990
   ['inspector', 'Inspector widget: session details · lineage · context', '<span class="txt">Lineage · Context</span>'], // replaced the Context widget (ticket 1048)
   ['hands', 'Hands widget: Mac app control · witness · stop', '<span class="txt">Hands</span>'],
 ];

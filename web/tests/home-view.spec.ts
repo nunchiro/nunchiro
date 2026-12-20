@@ -42,9 +42,9 @@ test('home_view (Home change 1, 2, 4): three parts, the chip and the rows come f
   await expect(a).toHaveAttribute('data-word', 'needs');
   await expect(a.locator('.lead-who')).toContainText('0 tasks · 1 needs you');
   await expect(b).toHaveAttribute('data-word', 'quiet');
-  await expect(b.locator('.lead-who')).toContainText('no leader');
+  await expect(b.locator('.lead-who')).toContainText('no Lead');
   await expect(b.locator('.lead-answer')).toHaveCount(0);
-  await expect(b.locator('.home-add')).toHaveText('Add a leader');
+  await expect(b.locator('.home-add')).toHaveText('Add a Lead');
 
   // Bots: one row per Home bot with its job's first line, and the way to add one.
   await view.getByRole('tab', { name: 'Bots' }).click();
@@ -169,8 +169,8 @@ test('home_counts (look 1117 v3 N1, N2): no leader is never counted; a pending d
   await expect(chip).not.toContainText(/needs? you/);
   for (const row of [shopRow, toolRow]) {
     await expect(row).toHaveAttribute('data-word', 'quiet');
-    await expect(row.locator('.lead-who')).toContainText('no leader');
-    await expect(row.locator('.home-add')).toHaveText('Add a leader');
+    await expect(row.locator('.lead-who')).toContainText('no Lead');
+    await expect(row.locator('.home-add')).toHaveText('Add a Lead');
   }
   // A turn starts: working.
   core.hook(perm.id, 'UserPromptSubmit');
@@ -184,7 +184,7 @@ test('home_counts (look 1117 v3 N1, N2): no leader is never counted; a pending d
   await expect(shopRow.locator('.lead-who')).toContainText('perm-1: ');
   await expect(shopRow.locator('.lead-who')).not.toContainText('{'); // v4 N2: the ask's words, never the hook's raw JSON
   await expect(shopRow.locator('.lead-who')).not.toContainText('working');
-  await expect(shopRow.locator('.lead-who')).not.toContainText('no leader');
+  await expect(shopRow.locator('.lead-who')).not.toContainText('no Lead');
   await expect(shopRow.locator('.lead-answer')).toHaveText('Answer');
   await expect(toolRow).toHaveAttribute('data-word', 'quiet');
   await expect(chip).toContainText('2 projects · 1 needs you');

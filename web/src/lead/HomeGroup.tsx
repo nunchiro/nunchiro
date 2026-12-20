@@ -23,7 +23,7 @@ import { Face } from '../bots/Face';
 import { useChiefTitle } from '../bots/chiefTitle';
 import type { Session } from '../types';
 import { openSeat, restKey, seatOf, type Team } from './lead';
-import { dueToday, openDigest, useDaily } from '../digest/digest';
+import { dueToday, freshOf, openDigest, useDaily } from '../digest/digest';
 import './lead.css';
 
 export const homeMates = (team: Team) => team.teammates.filter((m) => !m.project).sort((a, b) => Number(!!b.lead) - Number(!!a.lead));
@@ -149,7 +149,7 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
  *  colour. */
 function DigestRow({ core, t }: { core: CoreClient; t: T }) {
   const { d } = useDaily(core);
-  const fresh = d ? d.lines.filter((l) => d.modes[l.group] !== 'card').length + (d.receipts?.length ?? 0) : 0;
+  const fresh = d ? freshOf(d) : 0;
   useEffect(() => {
     if (d && fresh > 0 && dueToday(d.shows)) openDigest(false);
   }, [d, fresh]);

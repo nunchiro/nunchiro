@@ -47,11 +47,12 @@ test.describe('first run', () => {
     await expect(quick).toContainText('to put a letter on every button'); // ticket 991 (A19): what the keys do, not their names
     // The one choice on the card: what a new session may do without asking. It shows the core's value and sets both agents.
     const perm = quick.getByRole('combobox', { name: 'Permissions' });
-    await expect(perm).toHaveValue('full-access');
-    await perm.selectOption('ask');
-    await expect.poll(() => ownerOk(core, { op: 'agent_permission_get' })).toMatchObject({ claude: 'ask', codex: 'ask' });
+    // Full access is never preselected here: it is the user's own pick.
+    await expect(perm).toHaveValue('ask');
     await perm.selectOption('full-access');
     await expect.poll(() => ownerOk(core, { op: 'agent_permission_get' })).toMatchObject({ claude: 'full-access', codex: 'full-access' });
+    await perm.selectOption('ask');
+    await expect.poll(() => ownerOk(core, { op: 'agent_permission_get' })).toMatchObject({ claude: 'ask', codex: 'ask' });
     await quick.screenshot({ path: '../.scratch/shots/quick-setup-en.png' });
     await quick.getByRole('button', { name: 'Add a project without starting' }).click(); // ticket 1123: Start is the main button now
     await expect(app.getByRole('dialog', { name: 'Add project', exact: true })).toBeVisible();
@@ -63,6 +64,17 @@ test.describe('first run', () => {
     // Owner 2026-11-16: the recommended settings turn on the two Git helpers.
     await expect.poll(() => ownerOk(core, { op: 'quit_settings' }).settings.auto_clean_worktrees).toBe(true);
     await expect.poll(() => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {})['git.auto_pull']).toBe(true);
+  });
+
+  test('quick_setup_untouched: taking the card as shown stores Manual, and says which worktrees it cleans', async ({ app, core }) => {
+    signedIn(core);
+    await fakeNotifications(app, 'granted');
+    await launch(app);
+    const quick = app.locator('.ob-quick');
+    await expect(quick.getByRole('combobox', { name: 'Permissions' })).toHaveValue('ask');
+    await expect(quick).toContainText('worktrees Nunchiro made or ran a session in');
+    await quick.getByRole('button', { name: 'Add a project without starting' }).click();
+    await expect.poll(() => ownerOk(core, { op: 'agent_permission_get' })).toMatchObject({ claude: 'ask', codex: 'ask' });
   });
 
   test('onboarding_opens_on_first_run: the page opens once, the second launch does not', async ({ app }) => {

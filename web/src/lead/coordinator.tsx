@@ -59,6 +59,25 @@ export async function coordinate(core: CoreClient, team: Team, s: Session, t: T,
   pushUndo(entry);
 }
 
+/** "Stop leading": the named session gives the role back (the place's lead bot again, if any), with the Undo. */
+async function stopCoordinating(core: CoreClient, s: Session, t: T, say: (text: string) => void) {
+  const project = s.project;
+  try {
+    await setPlace(core, project, 'coordinator', '');
+  } catch {
+    return say(t('lead.coord.failed'));
+  }
+  await refreshTeam(core);
+  setMoved(null);
+  pushUndo({
+    label: t('lead.coord.stopped', { name: sessionName(s), project: basename(project) }),
+    undo: async () => {
+      await setPlace(core, project, 'coordinator', s.id);
+      await refreshTeam(core);
+    },
+  });
+}
+
 /** "Coordinate from this session" and "Give it a bot…" for the palette, the tree row menu and the header's ⋯ menu. */
 export function coordinatorCommands(core: CoreClient, team: Team, sessions: Session[], current: Session | null, t: T, say: (text: string) => void): Command[] {
   const of = (id?: string) => (id ? (sessions.find((s) => s.id === id) ?? null) : current);
@@ -81,6 +100,20 @@ export function coordinatorCommands(core: CoreClient, team: Team, sessions: Sess
       whyFor: ({ session }) => note(of(session)),
       noteFor: ({ session }) => note(of(session)),
       run: () => current && able(current) && void coordinate(core, team, current, t, say),
+    },
+    // Only a session the user named: a lead bot's seat coordinates by its bot, which this does not change.
+    {
+      id: 'session.stop-coordinate',
+      title: t('lead.coord.stop'),
+      enabled: !!current && team.coordinators?.[current.project] === current.id && coordinates(team, sessions, current),
+      enabledFor: ({ session }) => {
+        const s = of(session);
+        return !!s && team.coordinators?.[s.project] === s.id && coordinates(team, sessions, s);
+      },
+      run: (id) => {
+        const s = of(id) ?? current;
+        if (s) void stopCoordinating(core, s, t, say);
+      },
     },
     // Coordinator turnover by hand: the same ask and handoff check as at the turn budget (team/turnover.rs).
     {

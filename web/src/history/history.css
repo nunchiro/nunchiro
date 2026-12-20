@@ -332,6 +332,7 @@
    bold name (and a worktree's branch) with the run's start and length at the right; under it one muted line and the
    project. Hovered or focused, three icons take the time's place. */
 .hr {
+  cursor: pointer;
   position: relative;
   display: grid;
   grid-template-columns: 3px 14px minmax(0, 1fr) auto;

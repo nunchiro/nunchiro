@@ -386,6 +386,9 @@ test('gallery-migrate-dropped: a stored Nord dark pick and a fixed Rose Pine loa
   await expect(card(app, 'Rose Pine')).toHaveAttribute('data-theme-id', 'imported:Rose Pine');
   await expect(card(app, 'Nord').locator('.tpick')).toHaveAttribute('aria-pressed', 'true');
   await app.getByRole('radio', { name: 'One theme' }).check();
+  await expect(app.getByRole('radio', { name: 'One theme' })).toBeChecked();
+  expect(await token(app, '--bg')).toBe('#2e3440'); // the theme on screen stays; the other one is one pick away
+  await app.getByRole('button', { name: 'Rose Pine', exact: true }).press('Enter');
   await expect.poll(() => token(app, '--bg')).toBe('#191724');
   await app.locator('.tfoot').getByRole('button', { name: 'credits' }).click();
   const n = app.getByRole('region', { name: 'Theme credits' }).locator('li').filter({ hasText: 'Nord' });

@@ -1548,14 +1548,13 @@ pub fn window(
             let old = id
                 .as_ref()
                 .and_then(|id| team.list().ok()?.into_iter().find(|t| &t.id == id));
-            // Ticket 1055 rule 1: a new lead (a new teammate, or one made the lead now) with no pin and no custom
-            // model opens at the top level. A stored lead's choice is never changed here, and neither is an upper
-            // limit the user set on the new lead (a pin would win over it).
-            let level = level.or((lead
-                && model.is_none()
-                && level_max.is_none()
-                && !old.as_ref().is_some_and(|o| o.lead))
-            .then_some(Level::Deep));
+            // Ticket 1055 rule 1: a new teammate made as a lead with no pin and no custom model opens at the top
+            // level. Ticking "Leads this place" on a teammate that exists picks no model, so unticking it restores
+            // nothing. An upper limit the user set is never pinned over.
+            let level = level.or(
+                (lead && old.is_none() && model.is_none() && level_max.is_none())
+                    .then_some(Level::Deep),
+            );
             let all = team.save(
                 id,
                 Teammate {

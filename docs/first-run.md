@@ -171,6 +171,9 @@ rm -rf "$HOME/Library/Application Support/Nunchiro"   # staged Nunchiro Hands he
 rm -rf ~/Library/WebKit/dev.nunchiro.app ~/Library/Caches/dev.nunchiro.app
 rm -f ~/Library/Preferences/dev.nunchiro.app.plist
 rm -f ~/.local/bin/nunchiro
+rm -f ~/.cargo/bin/nunchiro   # only if you installed with `cargo install` and no `--root`
+rm -rf ~/Library/WebKit/dev.nunchiro.app.rc ~/Library/Caches/dev.nunchiro.app.rc   # only if you also ran a release candidate
+rm -f ~/Library/Preferences/dev.nunchiro.app.rc.plist
 rm -f ~/Library/LaunchAgents/dev.nunchiro.app.login.plist   # only if you turned on start-at-login
 ```
 

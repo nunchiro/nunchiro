@@ -26,6 +26,9 @@
 .room-kind { font-size: var(--fs-11, 11px); background: var(--panel); border-radius: var(--r-4); padding: 0 4px; color: var(--muted); }
 .room-kind[data-kind='ask'] { color: var(--warn); }
 .room-kind[data-kind='cap'], .room-kind[data-kind='timeout'], .room-kind[data-kind='lost'] { color: var(--bad-text); }
+.room-noseat { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--tint-1); }
+.room-noseat p { margin: 0; flex: 1 1 180px; }
+.room-seat .st[data-gone] { filter: grayscale(1); opacity: 0.5; }
 .room-composer { padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex: none; }
 /* Size and spacing only: the border, background, colour and font are the one field look (styles.css, tickets 468, 542). */
 .room-composer select, .room-composer input { padding: 5px 8px; }

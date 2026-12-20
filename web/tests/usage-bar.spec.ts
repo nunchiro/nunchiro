@@ -282,7 +282,7 @@ test('usage_page_old_agy_snapshot: a passed window is not current, and an earlie
   await openSettings(app);
   await goPage(app, 'usage');
   const root = app.locator('#s-usage');
-  await expect(root.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 7d 99%');
+  await expect(root.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 7d 1% used');
   await root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const card = root.locator('[data-limit="antigravity:local"]');
   await expect(card.locator('[data-agy-bucket]')).toHaveCount(1);

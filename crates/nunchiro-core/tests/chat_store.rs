@@ -1165,3 +1165,114 @@ fn chat_read_live_enforces_page_bytes_with_no_transcript_notice() {
 
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn chat_banner_caps_oversized_version_and_log_reads_legacy_max_record() {
+    const PAGE_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_RECORD: usize = PAGE_BYTES - 4 * 1024;
+
+    // (a) Max-size record with a 6 KiB version string still serializes <= PAGE_BYTES.
+    let home_a = home("banner-cap-6k");
+    let mut store = Store::open(&home_a, "session-1").unwrap();
+    let empty_ev = nunchiro_core::chat::Event {
+        schema_version: 1,
+        cursor: 1,
+        data: json!({"kind":"final_text","turn_id":"turn-1","text":""}),
+    };
+    let overhead = serde_json::to_vec(&empty_ev).unwrap().len();
+    let max_text = "x".repeat(MAX_RECORD - overhead);
+    store.stop("turn-1", &max_text).unwrap();
+
+    let huge_version = "v".repeat(6 * 1024);
+    let page = store
+        .page(AgentKind::Claude, Some(&huge_version), &[], None)
+        .unwrap();
+    let serialized = serde_json::to_vec(&page).unwrap().len();
+    assert!(
+        serialized <= PAGE_BYTES,
+        "max-size record with 6 KiB version string exceeded PAGE_BYTES: {serialized} > {PAGE_BYTES}"
+    );
+    let banner_ver = page
+        .banner
+        .as_ref()
+        .and_then(|b| b.data["version"].as_str())
+        .unwrap();
+    assert!(
+        banner_ver.chars().count() <= 256,
+        "banner version must be capped to <= 256 chars, got {}",
+        banner_ver.chars().count()
+    );
+    // Multi-byte version strings also truncate cleanly on a char boundary.
+    let utf8_version = "한".repeat(300);
+    let utf8_page = store
+        .page(AgentKind::Claude, Some(&utf8_version), &[], None)
+        .unwrap();
+    assert_eq!(
+        utf8_page.banner.unwrap().data["version"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        256
+    );
+    fs::remove_dir_all(home_a).unwrap();
+
+    // (b) Existing on-disk record of PAGE_BYTES - 100 bytes (> MAX_RECORD) remains readable.
+    let home_b = home("legacy-record-read");
+    let chat_dir = home_b.join("chat");
+    fs::create_dir_all(&chat_dir).unwrap();
+    let log_id = "legacylog1";
+    let empty_msg = nunchiro_core::chat::Event {
+        schema_version: 1,
+        cursor: 1,
+        data: json!({"kind":"message","role":"user","text":""}),
+    };
+    let msg_overhead = serde_json::to_vec(&empty_msg).unwrap().len();
+    let target_len = PAGE_BYTES - 100;
+    assert!(target_len > MAX_RECORD && target_len <= PAGE_BYTES);
+    let legacy_ev = nunchiro_core::chat::Event {
+        schema_version: 1,
+        cursor: 1,
+        data: json!({"kind":"message","role":"user","text":"a".repeat(target_len - msg_overhead)}),
+    };
+    let rec_bytes = serde_json::to_vec(&legacy_ev).unwrap();
+    assert_eq!(rec_bytes.len(), target_len);
+
+    let mut data_file = Vec::with_capacity(8 + rec_bytes.len());
+    data_file.extend_from_slice(&(rec_bytes.len() as u64).to_be_bytes());
+    data_file.extend_from_slice(&rec_bytes);
+    fs::write(chat_dir.join(format!("{log_id}.events")), &data_file).unwrap();
+    fs::write(chat_dir.join(format!("{log_id}.index")), 0u64.to_be_bytes()).unwrap();
+    let state = json!({
+        "version": 2,
+        "generation": 1,
+        "key": "",
+        "offset": 0,
+        "discarding": false,
+        "fingerprint": null,
+        "events": { "id": log_id, "count": 1, "end": data_file.len() as u64 },
+        "skipped": 0,
+    });
+    fs::write(
+        chat_dir.join("session-legacy.json"),
+        serde_json::to_vec(&state).unwrap(),
+    )
+    .unwrap();
+
+    let opened = Store::open(&home_b, "session-legacy")
+        .expect("existing on-disk record between MAX_RECORD and PAGE_BYTES must remain readable");
+    let page = opened
+        .page(
+            AgentKind::Claude,
+            Some("2.1.310 (Claude Code)"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(
+        page.events[0].data["text"].as_str().unwrap().len(),
+        target_len - msg_overhead
+    );
+    fs::remove_dir_all(home_b).unwrap();
+}

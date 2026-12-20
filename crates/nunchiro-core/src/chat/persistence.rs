@@ -18,9 +18,24 @@ use std::{
     sync::{Arc, Mutex},
 };
 const META_LIMIT: u64 = 64 * 1024;
+/// Bound banner version text so a single `MAX_RECORD` plus banner envelope stays `<= PAGE_BYTES`.
+const MAX_BANNER_VERSION_CHARS: usize = 256;
 /// Strictly disjoint generation namespace for untested-version transcript-message fallback pages.
 /// Stays below `2^53` so JavaScript `number` compares generations without precision loss.
 const UNTESTED_MESSAGES_GEN_BIT: u64 = 1u64 << 48;
+
+fn version_banner(kind: AgentKind, version: Option<&str>) -> Event {
+    let raw = version.unwrap_or("unknown");
+    let capped = match raw.char_indices().nth(MAX_BANNER_VERSION_CHARS) {
+        Some((idx, _)) => &raw[..idx],
+        None => raw,
+    };
+    Event {
+        schema_version: 1,
+        cursor: 1,
+        data: json!({"kind":"version_banner","agent":kind,"version":capped}),
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct State {
     pub(super) version: u32,
@@ -150,11 +165,7 @@ impl Stops {
         skipped: u64,
     ) -> Result<Page, String> {
         let end = self.log.position.count + 1;
-        let banner = Event {
-            schema_version: 1,
-            cursor: 1,
-            data: json!({"kind":"version_banner","agent":kind,"version":version.unwrap_or("unknown")}),
-        };
+        let banner = version_banner(kind, version);
         let (start, stop, newest) = bounds(end, before, after)?;
         let mut events = self
             .log
@@ -518,11 +529,7 @@ impl Store {
         let (eff_before, eff_after) =
             effective_cursors(generation, client_generation, before, after);
         let end = self.messages.position.count + 1;
-        let banner = Event {
-            schema_version: 1,
-            cursor: 1,
-            data: json!({"kind":"version_banner","agent":kind,"version":version.unwrap_or("unknown")}),
-        };
+        let banner = version_banner(kind, version);
         let (start, stop, newest) = bounds(end, eff_before, eff_after)?;
         let mut events =
             self.messages

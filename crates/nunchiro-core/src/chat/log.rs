@@ -47,7 +47,9 @@ fn record(reader: &mut impl Read) -> Result<(Event, usize), String> {
     let mut length = [0; 8];
     reader.read_exact(&mut length).map_err(|e| e.to_string())?;
     let len = u64::from_be_bytes(length);
-    if len > MAX_RECORD as u64 {
+    // Allow reading existing on-disk records up to PAGE_BYTES for backward compatibility;
+    // new writes remain bounded by MAX_RECORD in Log::append.
+    if len > PAGE_BYTES as u64 {
         return Err("oversized chat log record".into());
     }
     let mut bytes = vec![0; len as usize];

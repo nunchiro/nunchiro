@@ -890,3 +890,35 @@ fn bot_skill_unreadable_backup_json_is_never_deleted_as_stale() {
     );
     assert!(src_dir.join("SKILL.md").is_file());
 }
+
+#[test]
+fn bot_skill_invalid_early_dirs_do_not_displace_valid_skill() {
+    let h = Harness::new("invalid-early");
+    let team_dir = h.nunchiro_home.join("team");
+    let skills_root = team_dir.join(&h.bot_id).join(SKILLS_DIR);
+    for i in 0..MAX_BOT_SKILLS {
+        let bad_dir = skills_root.join(format!("aaa-invalid-{i:02}"));
+        fs::create_dir_all(&bad_dir).unwrap();
+        if i % 2 == 0 {
+            // Unverified SKILL.md (missing required frontmatter).
+            fs::write(bad_dir.join(SKILL_FILE), "not a valid skill\n").unwrap();
+        }
+    }
+    write_skill(
+        &h.nunchiro_home,
+        &h.bot_id,
+        "zzz-valid",
+        &valid_skill_md(
+            "zzz-valid",
+            "Must not be displaced by earlier invalid dirs.",
+        ),
+    )
+    .unwrap();
+
+    let listed = list_bot_skill_names(&team_dir, &h.bot_id);
+    assert_eq!(
+        listed,
+        vec!["zzz-valid".to_string()],
+        "invalid/unverified earlier directories must not displace a valid bot skill"
+    );
+}

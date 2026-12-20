@@ -396,8 +396,10 @@ fn get(home: &Path, args: &[String]) -> Result<String, String> {
         return get_builtin(home, name, files, &flags);
     }
     if let Some(bot_id) = seat_bot_id(home)
-        && let Some(text) =
-            nunchiro_core::team::bot_skills::load_bot_skill(&home.join("team"), &bot_id, name)
+        && let Some((_, text)) =
+            nunchiro_core::team::bot_skills::load_bot_skills(&home.join("team"), &bot_id)
+                .into_iter()
+                .find(|(skill_name, _)| skill_name == name)
     {
         return format_single_skill_get(name, "bot", text, None, &flags);
     }

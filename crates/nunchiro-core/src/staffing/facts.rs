@@ -1,0 +1,433 @@
+//! What `choose` reads: the role, the task, the place, the pools, the harnesses, the bots and the machines, as plain
+//! values. Also the two settings that steer it (`team.style`, `team.overflow`) with their save checks, and the
+//! adapters from the core's own capability types to the pure authority lattice.
+use crate::accounts::{
+    SignedIn,
+    billing::{self, Overage},
+};
+use crate::machines::{
+    health::PoolAd,
+    place::{Candidate, MachineRef},
+};
+use crate::team::Level;
+use crate::usage::pools::WindowFacts;
+use nunchiro_safety::authority::{self, Allow, Authority, Need};
+use nunchiro_vocab::{Billing, Harness, Maker, NativeMcp, PermissionChoice, PoolId, RouteRule};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// `settings.json` `features`: how `Auto` spreads work over the owner's plans. Absent: `balanced`.
+pub const STYLE_KEY: &str = "team.style";
+/// `settings.json` `features`: the paid capacity the owner allowed ahead of time. Absent, or both caps 0: off.
+pub const OVERFLOW_KEY: &str = "team.overflow";
+
+/// A ranking parameter of `choose`. The three presets in Settings write this one key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Style {
+    /// The role's own harness first.
+    #[default]
+    Balanced,
+    /// The Lead's own pool first.
+    OnePlan,
+    /// The pool with the fewest running seats first.
+    AllPlans,
+}
+
+impl Style {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::OnePlan => "one-plan",
+            Self::AllPlans => "all-plans",
+        }
+    }
+}
+
+/// The stored `team.overflow` value. Each cap is in millionths of a US dollar; 0 is off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Overflow {
+    pub pool: String,
+    pub harness: String,
+    #[serde(default)]
+    pub per_run_micro_usd: u64,
+    #[serde(default)]
+    pub per_day_micro_usd: u64,
+}
+
+fn valid_harness(word: &str) -> bool {
+    matches!(word, "claude" | "codex")
+        || word
+            .strip_prefix("acp:")
+            .is_some_and(crate::approval::valid_name)
+}
+
+/// Settings save check for the four routing keys: `team.style`, `team.overflow`, `accounts.auto` and
+/// `accounts.metered`. Null clears a key. Refused before anything is written.
+pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
+    if value.is_null() {
+        return Ok(());
+    }
+    match key {
+        STYLE_KEY if Style::deserialize(value).is_err() => Err(format!(
+            "{STYLE_KEY}: expected \"balanced\", \"one-plan\" or \"all-plans\""
+        )),
+        OVERFLOW_KEY
+            if !Overflow::deserialize(value)
+                .is_ok_and(|o| billing::valid_pool(&o.pool) && valid_harness(&o.harness)) =>
+        {
+            Err(format!(
+                "{OVERFLOW_KEY}: expected pool, harness (claude, codex or acp:<name>), per_run_micro_usd and per_day_micro_usd"
+            ))
+        }
+        billing::AUTO_KEY | billing::METERED_KEY => billing::check_pools(key, value),
+        _ => Ok(()),
+    }
+}
+
+/// The stored style; anything else reads as the default.
+pub fn style(features: &BTreeMap<String, Value>) -> Style {
+    features
+        .get(STYLE_KEY)
+        .and_then(|v| Style::deserialize(v).ok())
+        .unwrap_or_default()
+}
+
+/// The stored overflow cap, when it is on: a value this build cannot read, or both caps 0, is off.
+pub fn overflow(features: &BTreeMap<String, Value>) -> Option<Overflow> {
+    let value = features.get(OVERFLOW_KEY)?;
+    check_feature(OVERFLOW_KEY, value).ok()?;
+    Overflow::deserialize(value)
+        .ok()
+        .filter(|o| o.per_run_micro_usd > 0 || o.per_day_micro_usd > 0)
+}
+
+/// The attributes of the role a seat is for. Rules key on these, never on the role's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleFacts {
+    pub name: String,
+    pub writes: bool,
+    pub verdict: bool,
+    /// `route: pinned`: the router never leaves the role's harness and model.
+    pub pinned: bool,
+    /// The role's own harness: `claude`, `codex` or `acp:<name>`.
+    pub harness: Harness,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub level: Option<Level>,
+    pub tags: Vec<String>,
+}
+
+impl RoleFacts {
+    pub fn of(role: &crate::roles::Role) -> Self {
+        Self {
+            name: role.name.clone(),
+            writes: role.writes,
+            verdict: role.verdict,
+            pinned: role.route == RouteRule::Pinned,
+            harness: Harness(crate::team::agent_key(role.kind, role.agent.as_deref())),
+            model: role.model.clone(),
+            effort: role.effort.clone(),
+            level: role.level,
+            tags: role.tags.clone(),
+        }
+    }
+}
+
+/// One seat that wrote on the task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Writer {
+    pub session: String,
+    pub bot: Option<String>,
+    pub maker: Maker,
+    pub level: Option<Level>,
+}
+
+/// The task's writing seats, oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskFacts {
+    pub writers: Vec<Writer>,
+}
+
+impl TaskFacts {
+    /// The highest level a writing seat opened at: no seat that does not write opens below it.
+    pub fn floor(&self) -> Option<Level> {
+        self.writers.iter().filter_map(|w| w.level).max()
+    }
+
+    pub fn latest_maker(&self) -> Option<&Maker> {
+        self.writers.last().map(|w| &w.maker)
+    }
+}
+
+/// What an owner pin fixes. A field left out is free.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pin {
+    pub harness: Option<Harness>,
+    pub model: Option<String>,
+    pub pool: Option<PoolId>,
+    pub bot: Option<String>,
+    /// `local` or a machine alias.
+    pub machine: Option<String>,
+}
+
+impl Pin {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceFacts {
+    /// A verdict seat prefers another maker than the latest writer's. Off: every maker ranks the same.
+    pub cross_maker: bool,
+    /// The owner's pin for this role in this place.
+    pub pin: Pin,
+    /// The pool the place's Lead runs on (`one-plan` puts it first).
+    pub lead_pool: Option<PoolId>,
+}
+
+/// What this one start asks for, beside the role.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub level: Option<Level>,
+    pub effort: Option<String>,
+    pub pin: Pin,
+    /// The sessions the new seat continues (its hand-off chain), newest first.
+    pub follows: Vec<String>,
+}
+
+/// One model a harness can start: a level cell, or a named model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelFacts {
+    /// None: the agent's own choice.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// None: no level is known for it. The review floor reads that as the lowest level.
+    pub level: Option<Level>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessFacts {
+    pub harness: Harness,
+    /// The level cells of `team.levels` for this harness. A level with no cell opens on the agent's own choice.
+    pub models: Vec<ModelFacts>,
+    /// The harness's own config already trusts the seat's folder, on this Mac.
+    pub folder_trusted: bool,
+    /// Native MCP isolation is proved for this runtime.
+    pub isolation_proved: bool,
+    /// The maker word the owner typed for an ACP agent.
+    pub declared_maker: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolFacts {
+    pub id: PoolId,
+    /// The harnesses this pool serves.
+    pub harnesses: Vec<Harness>,
+    pub billing: Billing,
+    pub signed_in: SignedIn,
+    pub windows: Vec<WindowFacts>,
+    pub fingerprint: Option<String>,
+    /// `Auto` may use it (`billing::auto_pools`).
+    pub auto: bool,
+    /// Shown, never used to continue: an exhausted pool is blocked whatever the account allows.
+    pub overage: Overage,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Delegation {
+    pub enabled: bool,
+    pub roles: Vec<String>,
+    pub tags: Vec<String>,
+    /// The bot's own description is the one the owner saw when delegation was turned on.
+    pub soul_ok: bool,
+}
+
+/// What a hat's skill plan refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HatRefusal {
+    SkillChanged,
+    SkillNeedsApproval,
+    ReservedName,
+}
+
+impl HatRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::SkillChanged => "skill_changed",
+            Self::SkillNeedsApproval => "skill_needs_approval",
+            Self::ReservedName => "reserved_name",
+        }
+    }
+}
+
+/// A bot that may be worn as a hat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotFacts {
+    pub id: String,
+    /// The revision of the bot the hat was read at.
+    pub rev: Option<String>,
+    /// Not a bot of this place: a Home bot, or another project's.
+    pub home: bool,
+    /// Private reach, a Mac-apps grant, or a named browser profile.
+    pub private: bool,
+    /// The Chief, or this place's Lead.
+    pub lead: bool,
+    pub harness: Harness,
+    /// The bot's pinned model and thinking level, when its rule pins one.
+    pub pinned: Option<(String, Option<String>)>,
+    pub delegation: Delegation,
+    /// The bot's own grants, as a ceiling only.
+    pub authority: Authority,
+    pub skill_ceilings: Vec<Authority>,
+    pub needs_mcp: bool,
+    pub refusals: Vec<HatRefusal>,
+}
+
+/// A pool (and maybe one model family of it) that hit its limit mid-run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cooldown {
+    pub pool: PoolId,
+    pub family: Option<String>,
+    pub until_ms: u64,
+}
+
+/// The overflow cap with what today already used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverflowFacts {
+    pub pool: PoolId,
+    pub harness: Harness,
+    pub per_run_micro_usd: u64,
+    pub per_day_micro_usd: u64,
+    pub spent_micro_usd: u64,
+    pub reserved_micro_usd: u64,
+}
+
+/// Running seats and unexpired leases per subscription. One subscription signed in on two Macs is one pool: seats
+/// are summed by the account fingerprint. Pools of one harness with no fingerprint are taken as the same
+/// subscription, so its room is never counted twice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InFlight(BTreeMap<String, u32>);
+
+impl InFlight {
+    /// The key one subscription is counted under.
+    pub fn key(pool: &PoolId, fingerprint: Option<&str>) -> String {
+        match fingerprint.filter(|f| !f.is_empty()) {
+            Some(fp) => format!("fp:{fp}"),
+            None => {
+                let id = pool.as_str();
+                match id.split_once(':') {
+                    Some((agent @ ("claude" | "codex"), _)) => agent.to_string(),
+                    _ => id.to_string(),
+                }
+            }
+        }
+    }
+
+    /// Each running seat or lease as the pool it spends and the fingerprint its machine reports for it.
+    pub fn from_seats<'a>(seats: impl IntoIterator<Item = (&'a PoolId, Option<&'a str>)>) -> Self {
+        let mut out = Self::default();
+        for (pool, fingerprint) in seats {
+            *out.0.entry(Self::key(pool, fingerprint)).or_default() += 1;
+        }
+        out
+    }
+
+    pub fn count(&self, pool: &PoolId, fingerprint: Option<&str>) -> u32 {
+        self.0
+            .get(&Self::key(pool, fingerprint))
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+/// One start to route.
+pub struct Ask<'a> {
+    pub role: &'a RoleFacts,
+    pub task: &'a TaskFacts,
+    pub place: &'a PlaceFacts,
+    pub asked: &'a Asked,
+    pub style: Style,
+    /// The role's own ceiling (`slot_authority`).
+    pub slot: &'a Authority,
+    pub place_authority: &'a Authority,
+    /// The starter's authority.
+    pub parent: &'a Authority,
+    /// The seat this one follows (hand-off, failover).
+    pub prior: Option<&'a Authority>,
+    pub need: &'a Need,
+    /// The caller's clock: `choose` reads none.
+    pub now_ms: u64,
+}
+
+/// What the world looks like for one `choose`. The order of every list but `machines` means nothing.
+pub struct Facts<'a> {
+    pub pools: &'a [PoolFacts],
+    pub harnesses: &'a [HarnessFacts],
+    pub bots: &'a [BotFacts],
+    /// As `machines::place::place` ordered them: the first is the best machine.
+    pub machines: &'a [Candidate],
+    /// What each machine's own core says its harnesses run on. No entry for a machine: its core sent none.
+    pub ads: &'a [(MachineRef, Vec<PoolAd>)],
+    pub in_flight: &'a InFlight,
+    pub cooldowns: &'a [Cooldown],
+    pub overflow: Option<&'a OverflowFacts>,
+}
+
+pub fn reach_of(reach: crate::caps::Reach) -> authority::Reach {
+    authority::Reach {
+        private: reach.private,
+        web: match reach.web {
+            crate::caps::WebReach::None => authority::Web::None,
+            crate::caps::WebReach::Sealed => authority::Web::Sealed,
+            crate::caps::WebReach::Named(key) => authority::Web::Named(key.0),
+        },
+        hands: reach.hands,
+    }
+}
+
+pub fn machine_of(access: crate::machines::MachineAccess) -> authority::MachineAccess {
+    use crate::machines::MachineAccess as Core;
+    match access {
+        Core::ApprovalRequired => authority::MachineAccess::ApprovalRequired,
+        Core::AutoAcceptEdits => authority::MachineAccess::AutoAcceptEdits,
+        Core::Auto => authority::MachineAccess::Auto,
+        Core::FullAccess => authority::MachineAccess::FullAccess,
+    }
+}
+
+/// The ceiling a role's attributes set. A role that does not write is read-only, asks before each step, and gets
+/// only the MCP servers marked read-only.
+pub fn slot_authority(
+    role: &RoleFacts,
+    read_only_mcp: impl IntoIterator<Item = String>,
+) -> Authority {
+    if role.writes {
+        return Authority::top();
+    }
+    Authority {
+        write: false,
+        permission: PermissionChoice::Ask,
+        mcp: Allow::only(read_only_mcp),
+        native_mcp: NativeMcp::Off,
+        ..Authority::top()
+    }
+}
+
+/// A seat's recorded capabilities as an authority: the place's ceiling for a role's seats, or a parent's own.
+pub fn authority_of(caps: &crate::caps::Caps) -> Authority {
+    Authority {
+        write: caps.write,
+        permission: caps.permission,
+        reach: reach_of(caps.reach),
+        mcp: if caps.owner_mcp {
+            Allow::Any
+        } else {
+            Allow::none()
+        },
+        ..Authority::top()
+    }
+}

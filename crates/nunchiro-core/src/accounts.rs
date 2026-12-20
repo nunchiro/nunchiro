@@ -7,6 +7,7 @@ use crate::{
     store,
 };
 /// V2-2b: the variables that point an agent at a config folder; an account's folder is never a core's own.
+pub mod billing; // whether a pool spends the owner's plan or bills per use
 pub const CONFIG_ENV: [&str; 3] = [
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_SECURESTORAGE_CONFIG_DIR",
@@ -671,7 +672,8 @@ pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
                 probe_command(agent, None, |key| std::env::var_os(key))
             })
         });
-        if let Ok((state, _plan, fp)) = result {
+        if let Ok((state, _plan, fp, method)) = result {
+            billing::record(agent, OWN.to_string(), state, method);
             record_fingerprint(agent, OWN.to_string(), state, fp);
             if let Ok(mut c) = CORE_CHECKS.lock() {
                 c[agent as usize] = Some(state);
@@ -1661,9 +1663,10 @@ fn probe_status(
 ) -> Option<Answer> {
     let _slot = PROBES.take(wait)?;
     slotted();
-    let (state, plan, fp) = probe_runs_with_fp(agent, PROBE_TIMEOUT, || {
+    let (state, plan, fp, method) = probe_runs_with_fp(agent, PROBE_TIMEOUT, || {
         probe_command(agent, folder, |key| std::env::var_os(key))
     });
+    billing::record(agent, folder_account_id(folder), state, method);
     record_fingerprint(agent, folder_account_id(folder), state, fp);
     Some((state, plan))
 }
@@ -1700,7 +1703,7 @@ fn probe_runs(
     limit: Duration,
     command: impl Fn() -> Command,
 ) -> (SignedIn, Option<String>) {
-    let (state, plan, _fp) = probe_runs_with_fp(agent, limit, command);
+    let (state, plan, _fp, _method) = probe_runs_with_fp(agent, limit, command);
     (state, plan)
 }
 
@@ -1708,7 +1711,7 @@ fn probe_runs_with_fp(
     agent: Agent,
     limit: Duration,
     command: impl Fn() -> Command,
-) -> (SignedIn, Option<String>, Option<String>) {
+) -> (SignedIn, Option<String>, Option<String>, billing::SignIn) {
     for _ in 0..PROBE_RUNS {
         if let Ok(out) = LIVE_PROBES.run(command(), limit)
             // Round 2: killed by a signal before it printed anything is no answer either (seen under load), so it is
@@ -1722,10 +1725,11 @@ fn probe_runs_with_fp(
             let fp = (state == SignedIn::Yes)
                 .then(|| parse_fingerprint(agent, &out.stdout))
                 .flatten();
-            return (state, plan, fp);
+            let method = billing::sign_in(agent, &out.stdout, &out.stderr);
+            return (state, plan, fp, method);
         }
     }
-    (SignedIn::Unknown, None, None)
+    (SignedIn::Unknown, None, None, billing::SignIn::Unknown)
 }
 
 /// Derives an opaque 16-hex-char SHA-256 fingerprint from non-secret account identity fields in Claude's status JSON

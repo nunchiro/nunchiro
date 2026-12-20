@@ -1,0 +1,743 @@
+use super::facts::{authority_of, overflow, reach_of, slot_authority, style};
+use super::makers::{binds, level_of};
+use super::*;
+use crate::accounts::SignedIn;
+use crate::accounts::billing::{AUTO_KEY, METERED_KEY, Overage};
+use crate::machines::health::PoolAd;
+use crate::machines::place::{Candidate, MachineRef};
+use crate::team::Level;
+use crate::usage::pools::WindowFacts;
+use nunchiro_safety::authority::{Authority, Need, Web};
+use nunchiro_vocab::{Billing, Freshness, Harness, Maker, PoolId};
+use serde_json::json;
+
+const NOW_MS: u64 = 1_800_000_000_000;
+const NOW: i64 = 1_800_000_000;
+
+fn h(word: &str) -> Harness {
+    Harness(word.into())
+}
+
+fn p(word: &str) -> PoolId {
+    PoolId(word.into())
+}
+
+fn window(key: &str, left: u8, freshness: Freshness) -> WindowFacts {
+    WindowFacts {
+        key: key.into(),
+        left_pct: (freshness != Freshness::Unknown).then_some(left),
+        resets_at: Some(NOW + 3600),
+        seen_at: (freshness != Freshness::Unknown).then_some(NOW - 120),
+        freshness,
+    }
+}
+
+fn pool(id: &str, left: u8) -> PoolFacts {
+    PoolFacts {
+        id: p(id),
+        harnesses: vec![h(id.split(':').next().unwrap())],
+        billing: Billing::Plan,
+        signed_in: SignedIn::Yes,
+        windows: vec![
+            window("session", 100, Freshness::Fresh),
+            window("weekly", left, Freshness::Fresh),
+        ],
+        fingerprint: None,
+        auto: true,
+        overage: Overage::Unknown,
+    }
+}
+
+fn cell(model: Option<&str>, effort: Option<&str>, level: Level) -> ModelFacts {
+    ModelFacts {
+        model: model.map(str::to_string),
+        effort: effort.map(str::to_string),
+        level: Some(level),
+    }
+}
+
+fn harness(word: &str) -> HarnessFacts {
+    let models = match word {
+        "claude" => vec![
+            cell(Some("haiku"), None, Level::Light),
+            cell(Some("sonnet"), None, Level::Standard),
+            cell(Some("opus"), None, Level::Deep),
+        ],
+        _ => vec![
+            cell(None, Some("low"), Level::Light),
+            cell(None, Some("medium"), Level::Standard),
+            cell(None, Some("high"), Level::Deep),
+        ],
+    };
+    HarnessFacts {
+        harness: h(word),
+        models,
+        folder_trusted: true,
+        isolation_proved: false,
+        declared_maker: None,
+    }
+}
+
+fn machine(machine: MachineRef) -> Candidate {
+    Candidate {
+        machine,
+        eligible: true,
+        blocked_by: vec![],
+        tier: 0,
+        demoted_by: vec![],
+        applied_conditions: vec![],
+        free_share: 1.0,
+        active: None,
+        starting: None,
+        owner_max: None,
+        suggested: None,
+        missing_needs: vec![],
+    }
+}
+
+fn reviewer() -> RoleFacts {
+    RoleFacts {
+        name: "Reviewer".into(),
+        writes: false,
+        verdict: true,
+        pinned: false,
+        harness: h("claude"),
+        model: None,
+        effort: None,
+        level: None,
+        tags: vec!["review".into()],
+    }
+}
+
+/// A task a Claude builder wrote on, at the deep level.
+fn built() -> TaskFacts {
+    TaskFacts {
+        writers: vec![Writer {
+            session: "s-build".into(),
+            bot: Some("ada".into()),
+            maker: Maker("anthropic".into()),
+            level: Some(Level::Deep),
+        }],
+    }
+}
+
+/// Everything one `choose` reads, owned, so a test changes one fact at a time.
+struct World {
+    role: RoleFacts,
+    task: TaskFacts,
+    place: PlaceFacts,
+    asked: Asked,
+    style: Style,
+    pools: Vec<PoolFacts>,
+    harnesses: Vec<HarnessFacts>,
+    bots: Vec<BotFacts>,
+    machines: Vec<Candidate>,
+    ads: Vec<(MachineRef, Vec<PoolAd>)>,
+    in_flight: InFlight,
+    cooldowns: Vec<Cooldown>,
+    overflow: Option<OverflowFacts>,
+    top: Authority,
+    need: Need,
+}
+
+impl World {
+    fn new() -> Self {
+        Self {
+            role: reviewer(),
+            task: built(),
+            place: PlaceFacts {
+                cross_maker: true,
+                pin: Pin::default(),
+                lead_pool: None,
+            },
+            asked: Asked::default(),
+            style: Style::Balanced,
+            pools: vec![pool("claude:own", 80), pool("codex:own", 60)],
+            harnesses: vec![harness("claude"), harness("codex")],
+            bots: vec![],
+            machines: vec![machine(MachineRef::Local)],
+            ads: vec![],
+            in_flight: InFlight::default(),
+            cooldowns: vec![],
+            overflow: None,
+            top: Authority::top(),
+            need: Need::default(),
+        }
+    }
+
+    fn choose(&self) -> Result<RouteDecision, RouteRefusal> {
+        let ask = Ask {
+            role: &self.role,
+            task: &self.task,
+            place: &self.place,
+            asked: &self.asked,
+            style: self.style,
+            slot: &self.top,
+            place_authority: &self.top,
+            parent: &self.top,
+            prior: None,
+            need: &self.need,
+            now_ms: NOW_MS,
+        };
+        let facts = Facts {
+            pools: &self.pools,
+            harnesses: &self.harnesses,
+            bots: &self.bots,
+            machines: &self.machines,
+            ads: &self.ads,
+            in_flight: &self.in_flight,
+            cooldowns: &self.cooldowns,
+            overflow: self.overflow.as_ref(),
+        };
+        choose(&ask, &facts)
+    }
+
+    /// The codes that removed the candidate on `pool`.
+    fn codes(&self, pool: &str) -> Vec<String> {
+        let rejected = match self.choose() {
+            Ok(decision) => decision.rejected,
+            Err(refusal) => refusal.rejected,
+        };
+        rejected
+            .into_iter()
+            .filter(|r| r.cand.pool.as_str() == pool)
+            .flat_map(|r| r.codes)
+            .collect()
+    }
+}
+
+fn bot(id: &str) -> BotFacts {
+    BotFacts {
+        id: id.into(),
+        rev: Some("r1".into()),
+        home: false,
+        private: false,
+        lead: false,
+        harness: h("codex"),
+        pinned: None,
+        delegation: Delegation {
+            enabled: true,
+            roles: vec!["Reviewer".into()],
+            tags: vec!["review".into()],
+            soul_ok: true,
+        },
+        authority: Authority::top(),
+        skill_ceilings: vec![],
+        needs_mcp: false,
+        refusals: vec![],
+    }
+}
+
+#[test]
+fn two_macs_one_subscription_is_one_pool() {
+    // One subscription under two account names on two Macs: its seats are counted together.
+    let (work, own) = (p("claude:work"), p("claude:own"));
+    let seats = InFlight::from_seats([(&work, Some("fp-1")), (&own, Some("fp-1"))]);
+    assert_eq!(seats.count(&work, Some("fp-1")), 2);
+    assert_eq!(seats.count(&own, Some("fp-2")), 0, "another subscription");
+    // No fingerprint: two pools of one harness are taken as one subscription, never counted as two.
+    let blind = InFlight::from_seats([(&work, None), (&own, None)]);
+    assert_eq!(blind.count(&own, None), 2);
+    assert_eq!(blind.count(&p("codex:own"), None), 0);
+
+    // The router sees it: two deep seats on the other Mac lower what this Mac's candidate has left.
+    let mut w = World::new();
+    w.role = RoleFacts {
+        writes: true,
+        verdict: false,
+        ..reviewer()
+    };
+    w.task = TaskFacts::default();
+    w.asked.level = Some(Level::Deep);
+    w.pools = vec![PoolFacts {
+        fingerprint: Some("fp-1".into()),
+        ..pool("claude:own", 50)
+    }];
+    w.harnesses = vec![harness("claude")];
+    w.in_flight = InFlight::from_seats([(&work, Some("fp-1")), (&work, Some("fp-1"))]);
+    assert_eq!(w.choose().unwrap().ranked[0].headroom_pct, 50 - 2 * 6);
+
+    // The other Mac says it is signed in to another subscription: this pool's numbers say nothing about it.
+    let macbook = MachineRef::alias("macbook");
+    let ad = |fingerprint: &str| PoolAd {
+        harness: "claude".into(),
+        fingerprint: Some(fingerprint.into()),
+        signed_in: SignedIn::Yes,
+        billing: Billing::Plan,
+        models: vec![],
+        runtime_version: None,
+        layout: None,
+    };
+    w.machines = vec![machine(macbook.clone())];
+    w.ads = vec![(macbook.clone(), vec![ad("fp-9")])];
+    let other = w.choose().unwrap();
+    assert_eq!(other.ranked[0].freshness, Freshness::Unknown);
+    assert_eq!(
+        other.ranked[0].headroom_pct, 0,
+        "unknown is never unlimited"
+    );
+    w.ads = vec![(macbook, vec![ad("fp-1")])];
+    assert_eq!(w.choose().unwrap().ranked[0].headroom_pct, 50 - 2 * 6);
+}
+
+#[test]
+fn choose_is_deterministic_enforces_cross_maker_and_applies_floor_to_pinned_roles() {
+    let mut w = World::new();
+    w.bots = vec![bot("zed"), bot("bea")];
+    let first = w.choose().unwrap();
+    // Another maker than the builder's reviews, at the builder's level, though no level was asked.
+    assert_eq!(first.stamp.harness, h("codex"));
+    assert_eq!(first.stamp.maker.as_str(), "openai");
+    assert_eq!(first.stamp.rule, "cross_maker");
+    assert_eq!(first.stamp.level.as_deref(), Some("deep"));
+    assert_eq!(first.stamp.effort.as_deref(), Some("high"));
+    assert!(
+        first.stamp.why.chars().count() <= 160,
+        "{}",
+        first.stamp.why
+    );
+    assert!(
+        first.stamp.why.contains("anthropic → openai"),
+        "{}",
+        first.stamp.why
+    );
+    // A hat whose tags match the role's goes before no hat; two such hats tie-break by id.
+    assert_eq!(first.stamp.bot.as_deref(), Some("bea"));
+    assert_eq!(first.stamp.bot_rev.as_deref(), Some("r1"));
+
+    // The same facts in another order: the same answer, to the last rejected candidate.
+    w.pools.reverse();
+    w.harnesses.reverse();
+    w.bots.reverse();
+    assert_eq!(w.choose().unwrap(), first);
+
+    // Cross-maker off: the role's own harness. Only the builder's maker left: a fresh session of it, said so.
+    w.bots.clear();
+    w.place.cross_maker = false;
+    assert_eq!(w.choose().unwrap().stamp.harness, h("claude"));
+    w.place.cross_maker = true;
+    w.pools.retain(|pool| pool.id.as_str() == "claude:own");
+    let same = w.choose().unwrap();
+    assert_eq!(
+        (same.stamp.rule.as_str(), same.stamp.model.as_deref()),
+        ("same_maker_fresh", Some("opus"))
+    );
+
+    // A role that pins a light model does not review a deep build: the floor judges pinned models too.
+    w.role.pinned = true;
+    w.role.model = Some("claude-haiku-x".into());
+    let low = w.choose().unwrap_err();
+    assert_eq!(low.code, "no_candidate");
+    assert_eq!(w.codes("claude:own"), ["below_floor"]);
+    // A pinned model of no known level counts as the lowest.
+    w.role.model = Some("some-new-model".into());
+    assert_eq!(w.codes("claude:own"), ["below_floor"]);
+    w.role.model = Some("claude-opus-x".into());
+    let pinned = w.choose().unwrap();
+    assert_eq!(
+        (pinned.stamp.rule.as_str(), pinned.stamp.level.as_deref()),
+        ("pin", Some("deep"))
+    );
+    // A pinned role never leaves its harness, and a bot's light pin is judged the same way.
+    w.pools = vec![pool("claude:own", 80), pool("codex:own", 60)];
+    assert_eq!(w.codes("codex:own"), ["pinned_elsewhere"]);
+    w.role = reviewer();
+    w.bots = vec![BotFacts {
+        pinned: Some(("gpt-x".into(), Some("low".into()))),
+        ..bot("bea")
+    }];
+    let hat = w.choose().unwrap();
+    assert_eq!(hat.stamp.bot, None);
+    assert!(
+        hat.rejected
+            .iter()
+            .any(|r| r.cand.bot.is_some() && r.codes == ["below_floor"])
+    );
+}
+
+#[test]
+fn a_verdict_seat_is_never_the_writers_bot_or_its_own_continuation() {
+    let mut w = World::new();
+    w.bots = vec![bot("ada")];
+    let decision = w.choose().unwrap();
+    assert_eq!(
+        decision.stamp.bot, None,
+        "the builder's bot does not review its own work"
+    );
+    assert!(decision.rejected.iter().any(|r| r.codes == ["same_bot"]));
+    w.asked.follows = vec!["s-build".into()];
+    let refusal = w.choose().unwrap_err();
+    assert!(
+        refusal
+            .rejected
+            .iter()
+            .all(|r| r.codes.contains(&"own_lineage".to_string()))
+    );
+
+    // Each hat rule is a named reason, never a silent skip.
+    let mut w = World::new();
+    w.bots = vec![BotFacts {
+        home: true,
+        private: true,
+        lead: true,
+        needs_mcp: true,
+        harness: h("acp:antigravity"),
+        delegation: Delegation {
+            soul_ok: false,
+            ..bot("x").delegation
+        },
+        refusals: vec![HatRefusal::ReservedName, HatRefusal::SkillChanged],
+        ..bot("x")
+    }];
+    w.harnesses.push(harness("acp:antigravity"));
+    w.pools.push(PoolFacts {
+        harnesses: vec![h("acp:antigravity")],
+        ..pool("acp:antigravity", 70)
+    });
+    assert_eq!(
+        w.codes("acp:antigravity")[..7],
+        [
+            "home_bot",
+            "private_bot",
+            "lead_bot",
+            "soul_changed",
+            "mcp_not_isolated",
+            "skill_changed",
+            "reserved_name"
+        ]
+    );
+    w.bots = vec![BotFacts {
+        delegation: Delegation::default(),
+        ..bot("x")
+    }];
+    assert!(
+        w.choose()
+            .unwrap()
+            .rejected
+            .iter()
+            .any(|r| r.codes == ["not_delegated"])
+    );
+    // A hat lowers the seat and an unmet need removes it.
+    w.bots = vec![BotFacts {
+        authority: Authority {
+            write: false,
+            ..Authority::top()
+        },
+        ..bot("x")
+    }];
+    w.need.write = true;
+    assert!(
+        w.choose()
+            .unwrap()
+            .rejected
+            .iter()
+            .any(|r| r.codes == ["authority_short"])
+    );
+}
+
+#[test]
+fn choose_never_mixes_plan_and_metered_and_demotes_unknown_and_low_headroom() {
+    let mut w = World::new();
+    w.place.cross_maker = false;
+    let paid = PoolFacts {
+        billing: Billing::Metered,
+        ..pool("codex:api", 90)
+    };
+    let cap = OverflowFacts {
+        pool: p("codex:api"),
+        harness: h("codex"),
+        per_run_micro_usd: 2_000_000,
+        per_day_micro_usd: 10_000_000,
+        spent_micro_usd: 0,
+        reserved_micro_usd: 0,
+    };
+    // A plan with little room still goes before paid capacity: the two never rank together.
+    w.pools = vec![pool("claude:own", 5), paid.clone()];
+    w.overflow = Some(cap.clone());
+    let plan = w.choose().unwrap();
+    assert!(plan.ranked.iter().all(|c| c.billing == Billing::Plan));
+    assert_eq!(plan.ranked[0].demoted_by, ["low_headroom"]);
+    assert_eq!(w.codes("codex:api"), ["metered"]);
+
+    // The plan is out: paid capacity only inside the cap the owner set, on this Mac, and said so.
+    w.pools[0].windows[1] = window("weekly", 0, Freshness::Exhausted);
+    let over = w.choose().unwrap();
+    assert_eq!(
+        (over.stamp.rule.as_str(), over.stamp.billing),
+        ("overflow", Billing::Metered)
+    );
+    assert_eq!(w.codes("claude:own"), ["exhausted"]);
+    w.overflow = Some(OverflowFacts {
+        spent_micro_usd: 9_000_000,
+        reserved_micro_usd: 1_000_000,
+        ..cap.clone()
+    });
+    assert_eq!(w.codes("codex:api"), ["overflow_spent"]);
+    w.overflow = Some(OverflowFacts {
+        pool: p("codex:other"),
+        ..cap.clone()
+    });
+    assert_eq!(w.codes("codex:api"), ["metered"]);
+    w.overflow = None;
+    let out = w.choose().unwrap_err();
+    assert_eq!(out.code, "plans_exhausted");
+    assert_eq!(out.retry_at_ms, Some((NOW as u64 + 3600) * 1000));
+    assert_eq!(w.codes("codex:api"), ["overflow_off"]);
+    // Billing the core could not verify is paid, and paid never runs on another Mac.
+    w.pools = vec![PoolFacts {
+        billing: Billing::Unknown,
+        ..pool("claude:own", 90)
+    }];
+    w.machines = vec![machine(MachineRef::alias("macbook"))];
+    assert_eq!(w.choose().unwrap_err().code, "overflow_off");
+    assert_eq!(
+        w.codes("claude:own"),
+        ["metered_local_only", "overflow_off"]
+    );
+
+    // Among plans of one harness: a pool never seen goes after a seen one, and a nearly empty one goes last.
+    let unseen = PoolFacts {
+        windows: vec![],
+        ..pool("claude:a", 0)
+    };
+    let mut w = World::new();
+    w.place.cross_maker = false;
+    w.pools = vec![unseen, pool("claude:b", 7), pool("claude:c", 40)];
+    let order: Vec<_> = w
+        .choose()
+        .unwrap()
+        .ranked
+        .into_iter()
+        .map(|c| c.key.pool.0)
+        .collect();
+    assert_eq!(order, ["claude:c", "claude:b", "claude:a"]);
+    // A pool never seen takes one running seat, not more; a pool not in Auto is used only when pinned.
+    w.in_flight = InFlight::from_seats([(&p("claude:a"), None)]);
+    assert_eq!(w.codes("claude:a"), ["unknown_busy"]);
+    w.pools[2].auto = false;
+    assert_eq!(w.codes("claude:c"), ["not_auto"]);
+    w.asked.pin.pool = Some(p("claude:c"));
+    assert_eq!(w.choose().unwrap().stamp.pool, p("claude:c"));
+}
+
+#[test]
+fn a_machine_or_provider_that_is_not_ready_is_a_named_reason() {
+    let mut w = World::new();
+    let macbook = MachineRef::alias("macbook");
+    w.pools = vec![pool("codex:own", 60)];
+    w.machines = vec![machine(macbook.clone()), machine(MachineRef::Local)];
+    // An older core sends no facts: it may run the seat, after every machine that did.
+    let old = w.choose().unwrap();
+    assert_eq!(old.stamp.machine, "local");
+    assert_eq!(old.ranked[1].demoted_by, ["provider_unverified"]);
+    let ad = |harness: &str, signed_in| PoolAd {
+        harness: harness.into(),
+        fingerprint: None,
+        signed_in,
+        billing: Billing::Plan,
+        models: vec![],
+        runtime_version: None,
+        layout: None,
+    };
+    w.ads = vec![(macbook.clone(), vec![ad("codex", SignedIn::Yes)])];
+    assert_eq!(
+        w.choose().unwrap().stamp.machine,
+        "macbook",
+        "place() put it first"
+    );
+    w.ads = vec![(macbook.clone(), vec![ad("codex", SignedIn::No)])];
+    w.harnesses[1].folder_trusted = false;
+    w.machines[1].eligible = false;
+    w.machines[1].blocked_by = vec!["full".into()];
+    let refusal = w.choose().unwrap_err();
+    assert_eq!(
+        refusal.code, "no_provider",
+        "one candidate was stopped by its sign-in alone"
+    );
+    let codes: Vec<_> = refusal.rejected.iter().map(|r| r.codes.join(" ")).collect();
+    assert_eq!(codes, ["folder_untrusted machine:full", "signed_out"]);
+    w.ads = vec![(macbook, vec![ad("claude", SignedIn::Yes)])];
+    w.machines.truncate(1);
+    assert_eq!(w.choose().unwrap_err().code, "no_provider");
+    // Another Mac's word alone never turns a paid pool into a plan.
+    let mut w = World::new();
+    let macbook = MachineRef::alias("macbook");
+    w.pools = vec![PoolFacts {
+        billing: Billing::Metered,
+        ..pool("codex:own", 60)
+    }];
+    w.machines = vec![machine(macbook.clone())];
+    w.ads = vec![(macbook, vec![ad("codex", SignedIn::Yes)])];
+    assert_eq!(w.codes("codex:own"), ["metered_local_only", "overflow_off"]);
+    // A cooldown ahead removes the pool until it ends.
+    let mut w = World::new();
+    w.cooldowns = vec![Cooldown {
+        pool: p("codex:own"),
+        family: None,
+        until_ms: NOW_MS + 5_000,
+    }];
+    assert_eq!(w.codes("codex:own"), ["cooldown"]);
+    w.cooldowns[0].until_ms = NOW_MS;
+    assert_eq!(w.choose().unwrap().stamp.harness, h("codex"));
+}
+
+#[test]
+fn the_maker_table_is_closed_and_unknown_is_neither_same_nor_other() {
+    let maker = |harness: &str, model: Option<&str>, pool: &str, declared: Option<&str>| {
+        maker_of(&h(harness), model, &p(pool), declared).0
+    };
+    assert_eq!(maker("claude", None, "claude:own", None), "anthropic");
+    assert_eq!(maker("codex", Some("gpt-x"), "codex:work", None), "openai");
+    assert_eq!(
+        maker("claude", None, "codex:own", None),
+        "unknown",
+        "a pool of another harness"
+    );
+    assert_eq!(
+        maker("codex", Some("x-ai/model-x"), "openrouter", None),
+        "xai"
+    );
+    assert_eq!(
+        maker("claude", Some("somevendor/model-x"), "openrouter", None),
+        "other:somevendor"
+    );
+    assert_eq!(
+        maker("codex", Some("openrouter/auto"), "openrouter", None),
+        "unknown"
+    );
+    assert_eq!(
+        maker("codex", Some("no-vendor"), "openrouter", None),
+        "unknown"
+    );
+    let agy = "acp:antigravity";
+    assert_eq!(maker(agy, Some("gemini-x-pro"), agy, None), "google");
+    assert_eq!(maker(agy, Some("claude-opus-x"), agy, None), "anthropic");
+    assert_eq!(
+        maker(agy, Some("gemini-pro-orchestrator-1"), agy, None),
+        "unknown"
+    );
+    assert_eq!(
+        maker(agy, None, agy, Some("google")),
+        "unknown",
+        "no model reported"
+    );
+    assert_eq!(
+        maker("acp:mine", None, "acp:mine", Some("openai")),
+        "openai"
+    );
+    assert_eq!(maker("acp:mine", None, "acp:mine", None), "unknown");
+    assert_eq!(
+        maker("acp:mine", None, "acp:mine", Some("Not A Word")),
+        "unknown"
+    );
+
+    assert!(binds("weekly", Some("opus")) && binds("session", None));
+    assert!(binds("seven_day_opus", Some("claude-opus-x")));
+    assert!(!binds("seven_day_opus", Some("sonnet")));
+    assert!(
+        binds("seven_day_opus", None),
+        "the agent's own pick may be any model"
+    );
+    assert!(binds("gemini-5h", Some("gemini-x-pro")) && !binds("gemini-5h", Some("claude-opus-x")));
+    assert!(binds("3p-weekly", Some("claude-opus-x")) && !binds("3p-weekly", Some("gemini-x-pro")));
+    assert_eq!(
+        level_of(&h("claude"), Some("claude-haiku-x"), None),
+        Some(Level::Light)
+    );
+    assert_eq!(
+        level_of(&h("codex"), Some("gpt-x"), Some("xhigh")),
+        Some(Level::Deep)
+    );
+    assert_eq!(level_of(&h("codex"), Some("gpt-x"), None), None);
+    assert_eq!(
+        level_of(&h("claude"), Some("fable"), None),
+        Some(Level::Deep)
+    );
+    assert_eq!(
+        [Level::Light, Level::Standard, Level::Deep].map(reserve_pct),
+        [1, 3, 6]
+    );
+}
+
+#[test]
+fn the_routing_keys_are_checked_at_save_and_stay_out_of_diagnostics() {
+    // Account and pool names are the owner's: none of the four keys may be copied into a diagnostics file.
+    for key in [STYLE_KEY, OVERFLOW_KEY, AUTO_KEY, METERED_KEY] {
+        assert!(
+            !crate::api::KNOWN_FEATURES.contains(&key),
+            "{key} must not be a diagnostics key"
+        );
+        assert_eq!(
+            check_feature(key, &json!(null)),
+            Ok(()),
+            "null clears {key}"
+        );
+    }
+    assert_eq!(check_feature(STYLE_KEY, &json!("one-plan")), Ok(()));
+    assert!(check_feature(STYLE_KEY, &json!("fastest")).is_err());
+    let cap = json!({"pool": "openrouter", "harness": "codex", "per_run_micro_usd": 2_000_000});
+    assert_eq!(check_feature(OVERFLOW_KEY, &cap), Ok(()));
+    for bad in [
+        json!({"pool": "openrouter", "harness": "codex", "billing": "plan"}),
+        json!({"pool": "openrouter", "harness": "bash"}),
+        json!({"pool": "../x", "harness": "codex"}),
+        json!({"pool": "openrouter", "harness": "codex", "per_day_micro_usd": -1}),
+        json!("on"),
+    ] {
+        assert!(check_feature(OVERFLOW_KEY, &bad).is_err(), "{bad}");
+    }
+    assert_eq!(
+        check_feature(AUTO_KEY, &json!(["claude:own", "codex:work"])),
+        Ok(())
+    );
+    assert!(check_feature(METERED_KEY, &json!(["claude:own", "claude:own"])).is_err());
+    assert!(
+        check_feature("team.levels", &json!(7)).is_ok(),
+        "another key is not this check's"
+    );
+
+    // Reading: absent is balanced and off; a cap of 0 is off; a value this build cannot read is off.
+    let mut features = std::collections::BTreeMap::new();
+    assert_eq!(
+        (style(&features), overflow(&features)),
+        (Style::Balanced, None)
+    );
+    features.insert(STYLE_KEY.to_string(), json!("all-plans"));
+    features.insert(
+        OVERFLOW_KEY.to_string(),
+        json!({"pool": "openrouter", "harness": "codex"}),
+    );
+    assert_eq!(
+        (style(&features), overflow(&features)),
+        (Style::AllPlans, None)
+    );
+    features.insert(OVERFLOW_KEY.to_string(), cap);
+    assert_eq!(overflow(&features).unwrap().per_run_micro_usd, 2_000_000);
+}
+
+#[test]
+fn a_role_and_a_seat_become_an_authority_that_only_lowers() {
+    let role = reviewer();
+    let slot = slot_authority(&role, ["docs".to_string()]);
+    assert!(!slot.write && slot.le(&Authority::top()));
+    assert!(slot.mcp.allows(&"docs".to_string()) && !slot.mcp.allows(&"mail".to_string()));
+    let writer = RoleFacts {
+        writes: true,
+        verdict: false,
+        ..role
+    };
+    assert_eq!(slot_authority(&writer, []), Authority::top());
+    let caps = crate::caps::Caps {
+        owner_mcp: false,
+        ..crate::caps::Caps::owner()
+    };
+    let seat = authority_of(&caps);
+    assert!(seat.write && !seat.mcp.allows(&"mail".to_string()));
+    let reach = crate::caps::Reach {
+        private: true,
+        web: crate::caps::WebReach::Sealed,
+        hands: false,
+    };
+    assert_eq!(reach_of(reach).web, Web::Sealed);
+    assert!(reach_of(reach).private);
+}

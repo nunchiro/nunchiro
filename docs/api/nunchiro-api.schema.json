@@ -2323,6 +2323,15 @@
         }
       ]
     },
+    "Billing": {
+      "description": "Core-verified billing classification of a provider pool.",
+      "enum": [
+        "plan",
+        "metered",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "Block": {
       "description": "The closed set of body blocks.",
       "oneOf": [
@@ -12143,6 +12152,52 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "PoolAd": {
+      "description": "One harness on a machine, as its own core sees it: installed, and whether its default account is signed in and\non a plan. No account name, email or path: the fingerprint is the non-secret hash the status command gave.",
+      "properties": {
+        "billing": {
+          "$ref": "#/$defs/Billing",
+          "default": "unknown"
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "description": "`claude`, `codex` or `acp:<name>`.",
+          "type": "string"
+        },
+        "layout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "models": {
+          "description": "At most `POOL_MODELS_MAX` model names; empty when the core holds no list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runtime_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signed_in": {
+          "$ref": "#/$defs/SignedIn"
+        }
+      },
+      "required": [
+        "harness",
+        "signed_in"
+      ],
       "type": "object"
     },
     "PowerHealth": {
@@ -24889,6 +24944,13 @@
         },
         "machine": {
           "$ref": "#/$defs/MachineIdentity"
+        },
+        "pools": {
+          "description": "What each harness on this machine can run on. A core from before this field sends none: its machine is then\nranked as unverified, never taken as signed in.",
+          "items": {
+            "$ref": "#/$defs/PoolAd"
+          },
+          "type": "array"
         },
         "provides": {
           "items": {

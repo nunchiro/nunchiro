@@ -364,13 +364,17 @@ impl Roles {
             for preset in &presets {
                 next_seeded.insert(preset.name.to_lowercase());
             }
+            // A preset is marked seeded only once it is in `roles.json`: a marker without its role would hide the
+            // preset for good.
+            let mut wrote = true;
             if added || (!existed && !roles.is_empty()) {
                 let res = self.write(&roles);
+                wrote = res.is_ok();
                 if strict_write {
                     res?;
                 }
             }
-            if seeded.as_ref() != Some(&next_seeded) {
+            if wrote && seeded.as_ref() != Some(&next_seeded) {
                 let res = record_seeded(self.home(), &next_seeded);
                 if strict_write {
                     res?;

@@ -22,6 +22,34 @@ pub struct Snapshot {
     pub health: SystemHealth,
     pub provides: Vec<String>,
     pub accepts: Accepts,
+    /// What each harness on this machine can run on. A core from before this field sends none: its machine is then
+    /// ranked as unverified, never taken as signed in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pools: Vec<PoolAd>,
+}
+
+/// The most models one `PoolAd` names.
+pub const POOL_MODELS_MAX: usize = 64;
+
+/// One harness on a machine, as its own core sees it: installed, and whether its default account is signed in and
+/// on a plan. No account name, email or path: the fingerprint is the non-secret hash the status command gave.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PoolAd {
+    /// `claude`, `codex` or `acp:<name>`.
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    pub signed_in: crate::accounts::SignedIn,
+    #[serde(default)]
+    pub billing: nunchiro_vocab::Billing,
+    /// At most `POOL_MODELS_MAX` model names; empty when the core holds no list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,13 +252,9 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
         reasons.push("full".into());
     }
 
-    let mut provides = detect_provides();
-    for label in &v2.this_machine.labels {
-        let tag = format!("label:{label}");
-        if !provides.contains(&tag) {
-            provides.push(tag);
-        }
-    }
+    let mut provides = detect_provides(home);
+    let pools = pool_ads(home, &provides);
+    add_labels(&mut provides, &v2.this_machine.labels);
 
     Snapshot {
         v: SCHEMA_VERSION,
@@ -276,36 +300,125 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
             new_workers: reasons.is_empty(),
             reasons,
         },
+        pools,
     }
 }
 
-/// Detect symbolic capability tags on PATH without spawning subprocesses or leaking paths.
-fn detect_provides() -> Vec<String> {
+/// The capability tags of this machine, found the way a launch finds a program: the first executable file of that
+/// name in an absolute entry of the core's `PATH`, which holds the login shell's `PATH` once `serve` has adopted it
+/// (`login_path`). So a tag never names a program a seat could not start. Spawns nothing, leaks no path.
+fn detect_provides(home: &Path) -> Vec<String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // An ACP agent runs only from its `agents.toml` entry, so only a listed agent gets a tag.
+    let acp: Vec<(String, String)> = crate::acp::config::load(home)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| (e.name, e.command))
+        .collect();
+    provides_from(&path, &acp)
+}
+
+/// `detect_provides` over a given `PATH` and the ACP agents (name, command) the owner listed.
+fn provides_from(path: &std::ffi::OsStr, acp: &[(String, String)]) -> Vec<String> {
     let mut tags = vec![
         format!("os:{}", std::env::consts::OS),
         format!("arch:{}", probe::canonical_arch()),
     ];
-    let path_env = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path_env).collect();
-    let on_path = |bin: &str| {
-        dirs.iter().any(|d| {
-            let candidate = d.join(bin);
-            std::fs::metadata(&candidate).is_ok_and(|m| m.is_file())
-        })
-    };
-    if on_path("claude") {
-        tags.push("runtime:claude".into());
+    let on_path = |bin: &str| crate::firstrun::in_paths(path, bin).is_some();
+    for (bin, tag) in [
+        ("claude", "runtime:claude"),
+        ("codex", "runtime:codex"),
+        ("git", "git"),
+        ("gh", "gh"),
+    ] {
+        if on_path(bin) {
+            tags.push(tag.into());
+        }
     }
-    if on_path("codex") {
-        tags.push("runtime:codex".into());
-    }
-    if on_path("git") {
-        tags.push("git".into());
-    }
-    if on_path("gh") {
-        tags.push("gh".into());
+    for (name, command) in acp {
+        let found = if command.contains('/') {
+            crate::acp::found(command).is_some()
+        } else {
+            on_path(command)
+        };
+        let tag = format!("runtime:acp:{name}");
+        if found && crate::approval::valid_name(name) && !tags.contains(&tag) {
+            tags.push(tag);
+        }
     }
     tags
+}
+
+fn add_labels(provides: &mut Vec<String>, labels: &std::collections::BTreeSet<String>) {
+    for label in labels {
+        let tag = format!("label:{label}");
+        if !provides.contains(&tag) {
+            provides.push(tag);
+        }
+    }
+}
+
+/// One ad for each harness this machine can run (`runtime:*` in `provides`). Claude and Codex: the account new
+/// sessions use, from what the core already knows (its last status check, the owner's settings, the agent's own
+/// config); nothing is started here. An ACP agent's sign-in is its own: unknown.
+fn pool_ads(home: &Path, provides: &[String]) -> Vec<PoolAd> {
+    use crate::accounts::{Agent, OWN, SignedIn, billing};
+    let features: BTreeMap<String, serde_json::Value> =
+        store::read_settings(&home.join("settings.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| serde_json::from_value(v["features"].clone()).ok())
+            .unwrap_or_default();
+    let mut ads = Vec::new();
+    for tag in provides {
+        let Some(harness) = tag.strip_prefix("runtime:") else {
+            continue;
+        };
+        let agent = match harness {
+            "claude" => Some(Agent::Claude),
+            "codex" => Some(Agent::Codex),
+            _ => None,
+        };
+        let (fingerprint, signed_in, billing) = match agent {
+            Some(agent) => {
+                let pool = billing::default_pool(&features, agent);
+                let id = pool.as_str().split_once(':').map_or(OWN, |(_, id)| id);
+                let folder = (id != OWN)
+                    .then(|| crate::accounts::real_folder(home, agent, id, false).ok())
+                    .flatten();
+                let config = crate::accounts::config_home(agent_kind(agent), folder.as_deref());
+                let signed_in = match (id == OWN, crate::accounts::fingerprint(agent, id)) {
+                    (true, _) => crate::accounts::own_state_now(home, agent),
+                    // A fingerprint is kept only while the account's status check says signed in.
+                    (false, Some(_)) => SignedIn::Yes,
+                    (false, None) => SignedIn::Unknown,
+                };
+                (
+                    crate::accounts::fingerprint(agent, id),
+                    signed_in,
+                    billing::of(&features, agent, id, config.as_deref(), None),
+                )
+            }
+            None => (None, SignedIn::Unknown, nunchiro_vocab::Billing::Unknown),
+        };
+        ads.push(PoolAd {
+            harness: harness.to_string(),
+            fingerprint,
+            signed_in,
+            billing,
+            models: vec![],
+            runtime_version: None,
+            layout: None,
+        });
+    }
+    ads
+}
+
+fn agent_kind(agent: crate::accounts::Agent) -> crate::api::AgentKind {
+    match agent {
+        crate::accounts::Agent::Claude => crate::api::AgentKind::Claude,
+        crate::accounts::Agent::Codex => crate::api::AgentKind::Codex,
+    }
 }
 
 #[cfg(test)]

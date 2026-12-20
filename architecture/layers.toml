@@ -104,6 +104,7 @@ modules = [
   "scrollback_edit",
   "send_command",
   "session_context",
+  "staffing",
   "team",
   "templates",
   "text_gen",

@@ -912,7 +912,8 @@ fn agy_limits_parses_official_json_groups_and_disabled_buckets() {
     assert!(!parsed.groups[1].buckets[0].disabled);
     assert_eq!(parsed.groups[1].buckets[1].id, "3p-5h");
     assert_eq!(parsed.groups[1].buckets[1].window, "5h");
-    assert_eq!(parsed.groups[1].buckets[1].left_pct, 100);
+    // A disabled bucket is unavailable: nothing left, whatever share the CLI prints with it.
+    assert_eq!(parsed.groups[1].buckets[1].left_pct, 0);
     assert_eq!(parsed.groups[1].buckets[1].resets_at, None);
     assert!(parsed.groups[1].buckets[1].disabled);
 }

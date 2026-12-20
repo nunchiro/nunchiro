@@ -18,6 +18,7 @@
 
 extern crate alloc;
 
+pub mod authority;
 pub mod authorize;
 pub mod caps;
 pub mod grants;
@@ -27,6 +28,8 @@ pub mod outward;
 pub mod secret;
 pub mod step;
 
+// `authority::meet` stays behind its module path: `meet` here is the permission meet of `caps`.
+pub use authority::{Allow, Authority, AuthorityShort, Need};
 pub use authorize::{
     AuthRefusal, Authorized, BrowserRole, CallerClass, TokenScope, authorize, check_access,
     local_only, local_only_sentence,

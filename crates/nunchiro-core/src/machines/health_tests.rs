@@ -58,3 +58,78 @@ fn suggested_capacity_does_not_panic_when_limit_below_four() {
     assert_eq!(suggested_capacity(Some(16), 32), 16);
     assert_eq!(suggested_capacity(Some(2), 32), 4);
 }
+
+#[cfg(unix)]
+#[test]
+fn provides_are_found_as_a_launch_finds_them_with_a_tag_for_each_listed_acp_agent() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("ns-provides-{}", store::new_id().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (bin, mode) in [("claude", 0o755), ("codex", 0o644), ("agy", 0o755)] {
+        std::fs::write(dir.join(bin), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(dir.join(bin), std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let acp = |name: &str, command: &str| (name.to_string(), command.to_string());
+    let listed = [
+        acp("antigravity", "agy"),
+        acp("ghost", "not-installed"),
+        acp("Bad Name", "agy"),
+        acp("byfile", dir.join("agy").to_str().unwrap()),
+    ];
+    let tags = provides_from(dir.as_os_str(), &listed);
+    assert!(tags.contains(&"runtime:claude".to_string()), "{tags:?}");
+    // A file that cannot be run is not an agent a launch could start.
+    assert!(!tags.contains(&"runtime:codex".to_string()), "{tags:?}");
+    assert!(
+        tags.contains(&"runtime:acp:antigravity".to_string()),
+        "{tags:?}"
+    );
+    assert!(tags.contains(&"runtime:acp:byfile".to_string()), "{tags:?}");
+    assert!(
+        !tags
+            .iter()
+            .any(|t| t.contains("ghost") || t.contains("Bad")),
+        "{tags:?}"
+    );
+    // A relative `PATH` entry is never searched: a launch does not search it either.
+    let relative = provides_from(std::ffi::OsStr::new("."), &listed[..1]);
+    assert!(
+        !relative.iter().any(|t| t.starts_with("runtime:")),
+        "{relative:?}"
+    );
+
+    // One ad for each harness the machine can run. An ACP agent's sign-in and billing are its own: unknown.
+    let ads = pool_ads(&dir, &tags);
+    let harnesses: Vec<_> = ads.iter().map(|ad| ad.harness.as_str()).collect();
+    assert_eq!(harnesses, ["claude", "acp:antigravity", "acp:byfile"]);
+    let agy = &ads[1];
+    assert_eq!(agy.signed_in, crate::accounts::SignedIn::Unknown);
+    assert_eq!(agy.billing, nunchiro_vocab::Billing::Unknown);
+    assert_eq!(agy.fingerprint, None);
+    let json = serde_json::to_string(&ads).unwrap();
+    assert!(
+        !json.contains(dir.to_str().unwrap()),
+        "an ad leaked a path: {json}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_snapshot_from_an_older_core_reads_with_no_pools() {
+    let dir = std::env::temp_dir().join(format!("ns-health-old-{}", store::new_id().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let snap = collect(
+        &dir,
+        LocalFacts {
+            active: 0,
+            starting: 0,
+            worktrees_dir: None,
+        },
+    );
+    let mut json = serde_json::to_value(&snap).unwrap();
+    json.as_object_mut().unwrap().remove("pools");
+    let old: Snapshot = serde_json::from_value(json).unwrap();
+    assert!(old.pools.is_empty());
+    assert_eq!(old.provides, snap.provides);
+    let _ = std::fs::remove_dir_all(&dir);
+}

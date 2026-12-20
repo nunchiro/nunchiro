@@ -1,0 +1,759 @@
+//! The one router: which harness, model, pool, machine and hat a role's seat runs on. Pure: no I/O and no clock
+//! (`Ask.now_ms` is the caller's), and the same facts in another order give the same answer.
+//!
+//! Four steps. Every candidate is listed; each hard rule that fails is recorded by its closed code and removes the
+//! candidate; the rest are ranked by nine keys, smaller first; the best one is the decision, and no survivor is a
+//! refusal that says why.
+use super::facts::{Ask, BotFacts, Facts, HarnessFacts, ModelFacts, Pin, PoolFacts, Style};
+use super::makers::{binds, level_of, maker_of, reserve_pct};
+use crate::accounts::SignedIn;
+use crate::machines::place::{Candidate, MachineRef};
+use crate::team::Level;
+use crate::usage::pools::{WindowFacts, headroom};
+use nunchiro_safety::authority::{self, Authority};
+use nunchiro_vocab::{Billing, Freshness, Harness, Maker, PoolId, RouteLine, RouteStamp};
+
+/// Under this many points left, a pool is ranked last in its group (`low_headroom`).
+pub const LOW_HEADROOM: u8 = 10;
+/// A pool whose quota was never seen takes at most this many running seats until an observation arrives.
+pub const UNKNOWN_SEATS: u32 = 1;
+const LOCAL: &str = "local";
+
+/// One candidate, and the stable order of step 1.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CandKey {
+    pub pool: PoolId,
+    pub harness: Harness,
+    pub model: Option<String>,
+    /// `local` or the machine's alias.
+    pub machine: String,
+    pub bot: Option<String>,
+}
+
+/// A candidate that passed every hard rule, with what ranked it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cand {
+    pub key: CandKey,
+    pub effort: Option<String>,
+    pub maker: Maker,
+    pub billing: Billing,
+    pub level: Option<Level>,
+    pub freshness: Freshness,
+    /// Points left on the window that binds it, after the seats already running on its subscription.
+    pub headroom_pct: u8,
+    /// What lowered it without removing it: `provider_unverified`, `low_headroom`.
+    pub demoted_by: Vec<&'static str>,
+    /// Rank keys 1 to 8, smaller first. Key 9 is `key`.
+    pub rank: [u32; 8],
+}
+
+/// A candidate a hard rule removed, with every code that failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejected {
+    pub cand: CandKey,
+    pub codes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteDecision {
+    pub stamp: RouteStamp,
+    /// The authority the seat starts with: the meet of role, place, starter, hat and the seat it follows.
+    pub authority: Authority,
+    /// Every candidate that passed, best first.
+    pub ranked: Vec<Cand>,
+    pub rejected: Vec<Rejected>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteRefusal {
+    /// `plans_exhausted`, `overflow_off`, `no_provider`, `authority_short` or `no_candidate`.
+    pub code: &'static str,
+    pub message: String,
+    /// When a plan's window resets or a cooldown ends, where one is known.
+    pub retry_at_ms: Option<u64>,
+    pub rejected: Vec<Rejected>,
+}
+
+struct Ctx<'a> {
+    ask: &'a Ask<'a>,
+    facts: &'a Facts<'a>,
+    pin: Pin,
+    owner_pin: bool,
+    /// The level no seat that does not write opens below.
+    floor: Option<Level>,
+}
+
+struct Row<'a> {
+    hat: Option<&'a BotFacts>,
+    harness: &'a HarnessFacts,
+    model: ModelFacts,
+    pool: &'a PoolFacts,
+    machine: &'a Candidate,
+    machine_rank: usize,
+}
+
+/// What the machine a candidate runs on says about its harness.
+struct Provider<'a> {
+    billing: Billing,
+    fingerprint: Option<&'a str>,
+    unverified: bool,
+    /// The pool's windows describe this machine's account too.
+    shared: bool,
+}
+
+struct Room<'a> {
+    left: u8,
+    freshness: Freshness,
+    in_flight: u32,
+    retry_ms: Option<u64>,
+    tight: Option<&'a WindowFacts>,
+}
+
+/// One candidate after step 2: passed, or removed with the moment it may come back.
+enum Judged {
+    Pass(Box<Passed>),
+    Out(Rejected, Option<u64>),
+}
+
+struct Passed {
+    cand: Cand,
+    authority: Authority,
+    why: String,
+    bot_rev: Option<String>,
+}
+
+fn label(machine: &MachineRef) -> String {
+    match machine {
+        MachineRef::Local => LOCAL.to_string(),
+        MachineRef::Alias { alias } => alias.clone(),
+    }
+}
+
+/// The pin in force: what this start asked, then the place's pin, then a pinned role's own harness and model.
+fn pin_of(ask: &Ask) -> Pin {
+    let (asked, place) = (&ask.asked.pin, &ask.place.pin);
+    let mut pin = Pin {
+        harness: asked.harness.clone().or(place.harness.clone()),
+        model: asked.model.clone().or(place.model.clone()),
+        pool: asked.pool.clone().or(place.pool.clone()),
+        bot: asked.bot.clone().or(place.bot.clone()),
+        machine: asked.machine.clone().or(place.machine.clone()),
+    };
+    if ask.role.pinned {
+        pin.harness = pin.harness.or(Some(ask.role.harness.clone()));
+        pin.model = pin.model.or(ask.role.model.clone());
+    }
+    pin
+}
+
+/// The model one hat on one harness would run. A hat's pinned model, an owner's pinned model and the role's own
+/// model keep their name; their level comes from the closed table, so the floor can judge them. Otherwise the
+/// level cell: the asked level, raised to the floor.
+fn pick_model(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts) -> ModelFacts {
+    let (ask, name) = (ctx.ask, &harness.harness);
+    let named = |model: &str, effort: Option<String>| ModelFacts {
+        level: level_of(name, Some(model), effort.as_deref()),
+        model: Some(model.to_string()),
+        effort,
+    };
+    let effort = || ask.asked.effort.clone().or(ask.role.effort.clone());
+    if let Some((model, effort)) = hat.and_then(|bot| bot.pinned.as_ref()) {
+        return named(model, effort.clone());
+    }
+    // A pinned model belongs to the pinned harness: on another harness it names nothing.
+    let pinned_here = ctx.pin.harness.as_ref().is_none_or(|pinned| pinned == name);
+    if let Some(model) = ctx.pin.model.as_ref().filter(|_| pinned_here) {
+        return named(model, effort());
+    }
+    if let Some(model) = ask
+        .role
+        .model
+        .as_ref()
+        .filter(|_| *name == ask.role.harness)
+    {
+        return named(model, effort());
+    }
+    let want = ask
+        .asked
+        .level
+        .or(ask.role.level)
+        .unwrap_or(Level::Standard);
+    let level = ctx.floor.map_or(want, |floor| floor.max(want));
+    let cell = harness
+        .models
+        .iter()
+        .filter(|m| m.level == Some(level))
+        .min_by(|a, b| (&a.model, &a.effort).cmp(&(&b.model, &b.effort)));
+    ModelFacts {
+        model: cell.and_then(|c| c.model.clone()),
+        effort: ask
+            .asked
+            .effort
+            .clone()
+            .or(cell.and_then(|c| c.effort.clone())),
+        level: Some(level),
+    }
+}
+
+impl Row<'_> {
+    fn key(&self) -> CandKey {
+        CandKey {
+            pool: self.pool.id.clone(),
+            harness: self.harness.harness.clone(),
+            model: self.model.model.clone(),
+            machine: label(&self.machine.machine),
+            bot: self.hat.map(|bot| bot.id.clone()),
+        }
+    }
+
+    fn local(&self) -> bool {
+        self.machine.machine.is_local()
+    }
+}
+
+fn pin_codes(ctx: &Ctx, key: &CandKey, codes: &mut Vec<String>) {
+    let pin = &ctx.pin;
+    let other = pin.harness.as_ref().is_some_and(|h| *h != key.harness)
+        || pin
+            .model
+            .as_ref()
+            .is_some_and(|m| Some(m) != key.model.as_ref())
+        || pin.pool.as_ref().is_some_and(|p| *p != key.pool)
+        || pin
+            .bot
+            .as_ref()
+            .is_some_and(|b| Some(b) != key.bot.as_ref())
+        || pin.machine.as_ref().is_some_and(|m| *m != key.machine);
+    if other {
+        codes.push("pinned_elsewhere".into());
+    }
+}
+
+/// Installed and signed in, on the machine the seat would run on. This Mac is judged by the pool's own facts.
+/// Another Mac is judged by what its own core sent; a core that sent nothing is unverified, not refused.
+fn provider<'a>(ctx: &Ctx<'a>, row: &Row<'a>, codes: &mut Vec<String>) -> Provider<'a> {
+    let pool = row.pool;
+    let mut out = Provider {
+        billing: pool.billing,
+        fingerprint: pool.fingerprint.as_deref(),
+        unverified: false,
+        shared: true,
+    };
+    let mut signed_in = pool.signed_in;
+    if !row.local() {
+        let ads = ctx
+            .facts
+            .ads
+            .iter()
+            .find(|(machine, ads)| *machine == row.machine.machine && !ads.is_empty());
+        match ads.map(|(_, ads)| {
+            ads.iter()
+                .find(|ad| ad.harness == row.harness.harness.as_str())
+        }) {
+            None => out.unverified = true,
+            Some(None) => codes.push("no_provider".into()),
+            Some(Some(ad)) => {
+                signed_in = ad.signed_in;
+                // Plan only when this Mac and the other one both found a plan: either doubt makes it paid.
+                out.billing = match (pool.billing, ad.billing) {
+                    (Billing::Plan, Billing::Plan) => Billing::Plan,
+                    (Billing::Metered, _) | (_, Billing::Metered) => Billing::Metered,
+                    _ => Billing::Unknown,
+                };
+                out.fingerprint = ad.fingerprint.as_deref();
+                // Two known fingerprints that differ are two subscriptions: this pool's windows say nothing here.
+                out.shared = match (pool.fingerprint.as_deref(), out.fingerprint) {
+                    (Some(here), Some(there)) => here == there,
+                    _ => true,
+                };
+            }
+        }
+    }
+    if signed_in == SignedIn::No {
+        codes.push("signed_out".into());
+    }
+    if row.local() && !row.harness.folder_trusted {
+        codes.push("folder_untrusted".into());
+    }
+    if !pool.auto && ctx.pin.pool.as_ref() != Some(&pool.id) {
+        codes.push("not_auto".into());
+    }
+    out
+}
+
+/// A pool that is not a verified plan costs money per use. It runs only on this Mac, only as the one pool and
+/// harness the owner allowed ahead of time, and only while the day's cap has room. Unknown billing counts as paid.
+fn money_codes(ctx: &Ctx, row: &Row, billing: Billing, codes: &mut Vec<String>) {
+    if billing == Billing::Plan {
+        return;
+    }
+    if !row.local() {
+        codes.push("metered_local_only".into());
+    }
+    let code = match ctx.facts.overflow {
+        None => Some("overflow_off"),
+        Some(o) if o.per_run_micro_usd == 0 && o.per_day_micro_usd == 0 => Some("overflow_off"),
+        Some(o) if o.pool != row.pool.id || o.harness != row.harness.harness => Some("metered"),
+        Some(o)
+            if o.per_day_micro_usd > 0
+                && o.spent_micro_usd.saturating_add(o.reserved_micro_usd)
+                    >= o.per_day_micro_usd =>
+        {
+            Some("overflow_spent")
+        }
+        Some(_) => None,
+    };
+    codes.extend(code.map(String::from));
+}
+
+/// What is left on the windows that bind this model, after the seats already running on the same subscription.
+/// An exhausted window removes the candidate whatever the account's own overage setting says.
+fn room<'a>(ctx: &Ctx<'a>, row: &Row<'a>, seat: &Provider, codes: &mut Vec<String>) -> Room<'a> {
+    let model = row.model.model.as_deref();
+    let bound: Vec<&WindowFacts> = row
+        .pool
+        .windows
+        .iter()
+        .filter(|w| seat.shared && binds(&w.key, model))
+        .collect();
+    let seen = headroom(bound.iter().copied());
+    let in_flight = ctx.facts.in_flight.count(&row.pool.id, seat.fingerprint);
+    let held = u32::from(reserve_pct(row.model.level.unwrap_or(Level::Standard))) * in_flight;
+    let left = u32::from(seen.usable_pct()).saturating_sub(held);
+    let mut retry_ms = None;
+    if seen.freshness == Freshness::Exhausted {
+        codes.push("exhausted".into());
+        retry_ms = seen
+            .retry_at
+            .and_then(|at| u64::try_from(at).ok())
+            .map(|at| at.saturating_mul(1000));
+    }
+    if seen.freshness == Freshness::Unknown && in_flight >= UNKNOWN_SEATS {
+        codes.push("unknown_busy".into());
+    }
+    let cooling = ctx
+        .facts
+        .cooldowns
+        .iter()
+        .filter(|c| c.pool == row.pool.id && c.until_ms > ctx.ask.now_ms)
+        .filter(|c| match (&c.family, model) {
+            (Some(family), Some(model)) => model.contains(family.as_str()),
+            _ => true,
+        })
+        .map(|c| c.until_ms)
+        .max();
+    if let Some(until) = cooling {
+        codes.push("cooldown".into());
+        retry_ms = retry_ms.max(Some(until));
+    }
+    Room {
+        left: u8::try_from(left).unwrap_or(u8::MAX),
+        freshness: seen.freshness,
+        in_flight,
+        retry_ms,
+        tight: bound
+            .into_iter()
+            .filter(|w| w.left_pct.is_some())
+            .min_by(|a, b| (a.left_pct, &a.key).cmp(&(b.left_pct, &b.key))),
+    }
+}
+
+/// The rules a role's attributes set: the review floor, and a verdict seat that is neither a writer's bot nor a
+/// continuation of a writing session.
+fn role_codes(ctx: &Ctx, row: &Row, codes: &mut Vec<String>) {
+    let (role, task) = (ctx.ask.role, ctx.ask.task);
+    // A level that is not known counts as the lowest: a pinned model never passes the floor by being unnamed.
+    if ctx
+        .floor
+        .is_some_and(|floor| row.model.level.unwrap_or(Level::Light) < floor)
+    {
+        codes.push("below_floor".into());
+    }
+    if !role.verdict {
+        return;
+    }
+    if row.hat.is_some_and(|bot| {
+        task.writers
+            .iter()
+            .any(|w| w.bot.as_deref() == Some(bot.id.as_str()))
+    }) {
+        codes.push("same_bot".into());
+    }
+    if ctx
+        .ask
+        .asked
+        .follows
+        .iter()
+        .any(|session| task.writers.iter().any(|w| w.session == *session))
+    {
+        codes.push("own_lineage".into());
+    }
+}
+
+/// The hat rules, then the authority the seat would start with. A bot is a ceiling only.
+fn hat_codes(ctx: &Ctx, row: &Row, codes: &mut Vec<String>) -> Option<Authority> {
+    let (ask, role) = (ctx.ask, ctx.ask.role);
+    if let Some(bot) = row.hat {
+        let grant = &bot.delegation;
+        let listed = grant.roles.contains(&role.name) || tags_match(bot, ctx);
+        let rules = [
+            (bot.home, "home_bot"),
+            (bot.private, "private_bot"),
+            (bot.lead, "lead_bot"),
+            (!grant.enabled || !listed, "not_delegated"),
+            (grant.enabled && !grant.soul_ok, "soul_changed"),
+            (
+                bot.needs_mcp
+                    && row.harness.harness.as_str().starts_with("acp:")
+                    && !row.harness.isolation_proved,
+                "mcp_not_isolated",
+            ),
+        ];
+        codes.extend(
+            rules
+                .iter()
+                .filter(|(hit, _)| *hit)
+                .map(|(_, code)| code.to_string()),
+        );
+        let mut refusals = bot.refusals.clone();
+        refusals.sort();
+        refusals.dedup();
+        codes.extend(refusals.iter().map(|r| r.code().to_string()));
+    }
+    let met = authority::meet(
+        ask.slot,
+        ask.place_authority,
+        ask.parent,
+        row.hat.map(|bot| &bot.authority),
+        ask.prior,
+        row.hat.map_or(&[][..], |bot| &bot.skill_ceilings),
+        ask.need,
+    );
+    if met.is_err() {
+        codes.push("authority_short".into());
+    }
+    met.ok()
+}
+
+fn tags_match(bot: &BotFacts, ctx: &Ctx) -> bool {
+    bot.delegation
+        .tags
+        .iter()
+        .any(|tag| ctx.ask.role.tags.contains(tag))
+}
+
+/// Rank key 2. A verdict seat prefers another known maker than the latest writer's; an unknown maker is neither
+/// the same nor another, so it ranks last.
+fn maker_key(ctx: &Ctx, maker: &Maker) -> u32 {
+    let ask = ctx.ask;
+    match ask.task.latest_maker() {
+        Some(writer) if ask.role.verdict && ask.place.cross_maker => {
+            if maker.differs_from(writer) {
+                0
+            } else if maker.matches(writer) {
+                1
+            } else {
+                2
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u32; 8] {
+    let ask = ctx.ask;
+    let style = match ask.style {
+        Style::Balanced => u32::from(row.harness.harness != ask.role.harness),
+        Style::OnePlan => u32::from(ask.place.lead_pool.as_ref() != Some(&row.pool.id)),
+        Style::AllPlans => room.in_flight,
+    };
+    let freshness = match room.freshness {
+        Freshness::Fresh => 0,
+        Freshness::Stale => 1,
+        Freshness::Unknown | Freshness::Exhausted => 2,
+    };
+    let machines = u32::try_from(ctx.facts.machines.len()).unwrap_or(u32::MAX);
+    let machine = u32::try_from(row.machine_rank).unwrap_or(u32::MAX);
+    let hat = match row.hat {
+        Some(bot) if tags_match(bot, ctx) => 0,
+        None => 1,
+        Some(_) => 2,
+    };
+    [
+        u32::from(!ctx.owner_pin),
+        maker_key(ctx, maker),
+        u32::from(seat.billing != Billing::Plan),
+        style,
+        freshness,
+        10 - u32::from(room.left.min(100)) / 10,
+        // A machine whose core sent no facts goes after every machine that did.
+        machine.saturating_add(if seat.unverified { machines } else { 0 }),
+        hat,
+    ]
+}
+
+/// The one line that says why this candidate, from the keys that ranked it.
+fn why(ctx: &Ctx, row: &Row, room: &Room, cand: &Cand) -> String {
+    let ask = ctx.ask;
+    let mut parts: Vec<String> = Vec::new();
+    if ctx.owner_pin {
+        parts.push("Pinned".into());
+    }
+    if let Some(writer) = ask
+        .task
+        .latest_maker()
+        .filter(|_| ask.role.verdict && ask.place.cross_maker)
+    {
+        parts.push(match cand.rank[1] {
+            0 => format!(
+                "Other maker than the builder ({} → {})",
+                writer.as_str(),
+                cand.maker.as_str()
+            ),
+            1 => format!(
+                "Same maker as the builder ({}), fresh session",
+                cand.maker.as_str()
+            ),
+            _ => "Maker not known".into(),
+        });
+    }
+    match (cand.level, ctx.floor) {
+        (Some(level), Some(floor)) => {
+            parts.push(format!("{} ≥ builder's {}", level.word(), floor.word()))
+        }
+        (Some(level), None) => parts.push(level.word().into()),
+        (None, _) => {}
+    }
+    match room.tight.filter(|_| cand.freshness != Freshness::Unknown) {
+        Some(w) => {
+            let now = i64::try_from(ask.now_ms / 1000).unwrap_or(i64::MAX);
+            let age = w.seen_at.map(|at| (now - at).max(0) / 60);
+            let seen = age.map_or(String::new(), |min| format!(", seen {min} min ago"));
+            parts.push(format!("{}% {} left{seen}", cand.headroom_pct, w.key));
+        }
+        None => parts.push("quota not seen yet".into()),
+    }
+    if cand.billing != Billing::Plan {
+        parts.push("paid capacity within your cap".into());
+    }
+    parts.push(if row.local() {
+        "This Mac".into()
+    } else {
+        cand.key.machine.clone()
+    });
+    if let Some(bot) = &cand.key.bot {
+        parts.push(format!("as {bot}"));
+    }
+    RouteLine::new(parts.join(" · ")).0
+}
+
+/// Step 2 and the rank of step 3 for one candidate.
+fn judge(ctx: &Ctx, row: &Row) -> Judged {
+    let key = row.key();
+    let mut codes = Vec::new();
+    pin_codes(ctx, &key, &mut codes);
+    let seat = provider(ctx, row, &mut codes);
+    money_codes(ctx, row, seat.billing, &mut codes);
+    let room = room(ctx, row, &seat, &mut codes);
+    role_codes(ctx, row, &mut codes);
+    let met = hat_codes(ctx, row, &mut codes);
+    if !row.machine.eligible {
+        let blocked = &row.machine.blocked_by;
+        if blocked.is_empty() {
+            codes.push("machine:blocked".into());
+        }
+        codes.extend(blocked.iter().map(|code| format!("machine:{code}")));
+    }
+    let Some(authority) = met.filter(|_| codes.is_empty()) else {
+        return Judged::Out(Rejected { cand: key, codes }, room.retry_ms);
+    };
+    let maker = maker_of(
+        &row.harness.harness,
+        row.model.model.as_deref(),
+        &row.pool.id,
+        row.harness.declared_maker.as_deref(),
+    );
+    let known = matches!(room.freshness, Freshness::Fresh | Freshness::Stale);
+    let demoted_by = [
+        (seat.unverified, "provider_unverified"),
+        (known && room.left < LOW_HEADROOM, "low_headroom"),
+    ];
+    let cand = Cand {
+        rank: rank(ctx, row, &seat, &room, &maker),
+        key,
+        effort: row.model.effort.clone(),
+        maker,
+        billing: seat.billing,
+        level: row.model.level,
+        freshness: room.freshness,
+        headroom_pct: room.left,
+        demoted_by: demoted_by
+            .iter()
+            .filter(|(hit, _)| *hit)
+            .map(|(_, code)| *code)
+            .collect(),
+    };
+    Judged::Pass(Box::new(Passed {
+        why: why(ctx, row, &room, &cand),
+        cand,
+        authority,
+        bot_rev: row.hat.and_then(|bot| bot.rev.clone()),
+    }))
+}
+
+/// Why nothing passed, from the candidates that came nearest: one that only its quota stopped, then one that only
+/// money stopped, then authority, then the provider.
+fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> RouteRefusal {
+    const QUOTA: [&str; 3] = ["exhausted", "cooldown", "unknown_busy"];
+    const MONEY: [&str; 4] = [
+        "metered",
+        "overflow_off",
+        "overflow_spent",
+        "metered_local_only",
+    ];
+    const PROVIDER: [&str; 2] = ["signed_out", "no_provider"];
+    let only = |class: &[&str]| {
+        rejected
+            .iter()
+            .any(|r| r.codes.iter().all(|code| class.contains(&code.as_str())))
+    };
+    let role = &ask.role.name;
+    let (code, message) = if only(&QUOTA) {
+        (
+            "plans_exhausted",
+            format!("Every account that can run {role} is out of room for now."),
+        )
+    } else if only(&[&QUOTA[..], &MONEY[..]].concat()) {
+        (
+            "overflow_off",
+            format!("Only paid capacity can run {role} now, and it is off or spent."),
+        )
+    } else if only(&["authority_short"]) {
+        (
+            "authority_short",
+            format!("{role} needs more access than this place and its starter allow."),
+        )
+    } else if only(&PROVIDER) {
+        (
+            "no_provider",
+            format!("No signed-in agent that can run {role} is on a Mac that is ready."),
+        )
+    } else {
+        ("no_candidate", format!("Nothing can run {role} here."))
+    };
+    RouteRefusal {
+        code,
+        message,
+        retry_at_ms: retry_at_ms.filter(|_| code == "plans_exhausted"),
+        rejected,
+    }
+}
+
+/// The rule code of the stamp, from what selected the winner.
+fn rule(ctx: &Ctx, best: &Cand) -> &'static str {
+    let ask = ctx.ask;
+    let reviewed = ask.role.verdict && ask.place.cross_maker && ask.task.latest_maker().is_some();
+    if ctx.owner_pin {
+        "pin"
+    } else if best.billing != Billing::Plan {
+        "overflow"
+    } else if reviewed && best.rank[1] == 0 {
+        "cross_maker"
+    } else if reviewed {
+        "same_maker_fresh"
+    } else {
+        "follow"
+    }
+}
+
+fn judge_all(ctx: &Ctx) -> (Vec<Passed>, Vec<Rejected>, Option<u64>) {
+    let facts = ctx.facts;
+    let (mut passed, mut rejected, mut retry) = (Vec::new(), Vec::new(), None::<u64>);
+    for hat in std::iter::once(None).chain(facts.bots.iter().map(Some)) {
+        // A bot runs on its own harness: on another one it is not a candidate at all.
+        let harnesses = facts
+            .harnesses
+            .iter()
+            .filter(|h| hat.is_none_or(|bot| bot.harness == h.harness));
+        for harness in harnesses {
+            let pools = facts
+                .pools
+                .iter()
+                .filter(|p| p.harnesses.contains(&harness.harness));
+            for pool in pools {
+                for (machine_rank, machine) in facts.machines.iter().enumerate() {
+                    let row = Row {
+                        hat,
+                        harness,
+                        model: pick_model(ctx, hat, harness),
+                        pool,
+                        machine,
+                        machine_rank,
+                    };
+                    match judge(ctx, &row) {
+                        Judged::Pass(pass) => passed.push(*pass),
+                        Judged::Out(reject, at) => {
+                            // The soonest moment a candidate comes back.
+                            retry = [retry, at].into_iter().flatten().min();
+                            rejected.push(reject);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (passed, rejected, retry)
+}
+
+/// Route one start. See the module text for the four steps.
+pub fn choose(ask: &Ask, facts: &Facts) -> Result<RouteDecision, RouteRefusal> {
+    let asked = !ask.asked.pin.is_empty() || !ask.place.pin.is_empty();
+    let ctx = Ctx {
+        ask,
+        facts,
+        pin: pin_of(ask),
+        owner_pin: asked || ask.role.pinned,
+        floor: (!ask.role.writes).then(|| ask.task.floor()).flatten(),
+    };
+    let (mut passed, mut rejected, retry) = judge_all(&ctx);
+    // Plan and paid capacity never mix: a paid candidate is ranked only when no plan candidate passed.
+    if passed.iter().any(|p| p.cand.billing == Billing::Plan) {
+        let (plan, paid): (Vec<_>, Vec<_>) = passed
+            .into_iter()
+            .partition(|p| p.cand.billing == Billing::Plan);
+        rejected.extend(paid.into_iter().map(|p| Rejected {
+            cand: p.cand.key,
+            codes: vec!["metered".into()],
+        }));
+        passed = plan;
+    }
+    passed.sort_by(|a, b| (a.cand.rank, &a.cand.key).cmp(&(b.cand.rank, &b.cand.key)));
+    rejected.sort_by(|a, b| a.cand.cmp(&b.cand));
+    let Some(best) = passed.first() else {
+        return Err(refuse(ask, rejected, retry));
+    };
+    let (cand, key) = (&best.cand, &best.cand.key);
+    let stamp = RouteStamp {
+        harness: key.harness.clone(),
+        maker: cand.maker.clone(),
+        pool: key.pool.clone(),
+        billing: cand.billing,
+        model: key.model.clone(),
+        effort: cand.effort.clone(),
+        level: cand.level.map(|level| level.word().to_string()),
+        machine: key.machine.clone(),
+        bot: key.bot.clone(),
+        bot_rev: best.bot_rev.clone(),
+        rule: rule(&ctx, cand).to_string(),
+        why: best.why.clone(),
+        style: ask.style.word().to_string(),
+        at_ms: ask.now_ms,
+        maker_seen: None,
+    };
+    Ok(RouteDecision {
+        stamp,
+        authority: best.authority.clone(),
+        ranked: passed.into_iter().map(|p| p.cand).collect(),
+        rejected,
+    })
+}

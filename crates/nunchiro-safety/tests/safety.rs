@@ -1563,7 +1563,8 @@ fn audit_source_file_purity(
     label: &str,
     forbid_token_ranges: &[(usize, usize)],
 ) -> Result<(), String> {
-    const ALLOWED_LIB_MODS: [&str; 8] = [
+    const ALLOWED_LIB_MODS: [&str; 9] = [
+        "authority",
         "authorize",
         "caps",
         "grants",
@@ -1573,7 +1574,8 @@ fn audit_source_file_purity(
         "secret",
         "step",
     ];
-    const ALLOWED_LIB_MOD_LINES: [&str; 8] = [
+    const ALLOWED_LIB_MOD_LINES: [&str; 9] = [
+        "pub mod authority;",
         "pub mod authorize;",
         "pub mod caps;",
         "pub mod grants;",

@@ -418,9 +418,9 @@ fn a_name_never_decides_read_only() {
         "a hand start"
     );
     for (session, name, role) in [
-        ("r1", "rev-1094-r2", "reviewer"),
+        ("r1", "rev-1094-r2", "reader"),
         ("r2", "Reviewer · tax", "reviewer"),
-        ("r3", "Builder · tax", "reviewer"),
+        ("r3", "Builder · tax", "reader"),
     ] {
         let rev = seat(session, name, true).unwrap();
         let r = rev.seats.iter().find(|s| s.session == session).unwrap();

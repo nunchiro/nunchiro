@@ -8,7 +8,7 @@ import { ArtifactFrame } from '../sandbox/ArtifactFrame';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { Changed, PROBLEM_TEXT, StateBar } from './Card';
 import { host, type Target } from './host';
-import { setDock, useSelection } from './store';
+import { useSelection } from './store';
 import { loadContent, loadFrame, useWatched, type Watched } from './watch';
 import './artifacts.css';
 
@@ -93,21 +93,5 @@ export function Preview({ session, label, onClose }: { session: string | null; l
         <ContentPreview key={`${sel.root}:${sel.path}`} t={sel} />
       )}
     </div>
-  );
-}
-
-/** The right dock (R8 frame 1, ▶ in the right bar) for a layout without a Preview zone. */
-export function PreviewDock({ session, label }: { session: string | null; label: string }) {
-  const words = useHtmlLangT(); // ticket 508
-  return (
-    <aside className="dock r pdock" aria-label={words('rest.widgets.preview.title')}>
-      <div className="ph">
-        {words('rest.widgets.preview.title')}<span className="r">{label}</span>
-        <button type="button" className="pclose" aria-label={words('rest.widgets.preview.closeAria')} onClick={() => setDock(false)}>
-          ×
-        </button>
-      </div>
-      <Preview session={session} label={label} />
-    </aside>
   );
 }

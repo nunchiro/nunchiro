@@ -2,17 +2,13 @@
 // displayed in the Providers split detail pane when "+ Add agent" is selected.
 import { useState } from 'react';
 import { PLAIN } from '../../plainText';
-import { type Account, type AccountUsage, type AcpRow, type CoreClient } from '../../api';
+import { type AcpRow, type CoreClient } from '../../api';
 import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
 import { openExternal } from '../../sandbox/link';
-import { DEFAULT_AGENT } from '../onboarding/state';
-import { useFeatureSetting } from '../useFeatureSetting';
 import { AcpSteps, costWord } from './steps';
 import { TileLinks } from './failed';
 import { AGENT_TILES, KEY_TILES, Mark, ProviderForm } from './providers';
-import { limitUsed, pillTone, usedBar } from './sections';
-import { Block } from './head';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
@@ -25,41 +21,6 @@ const CHECK_MARK = (
 /** The tile whose form is showing: a known row, or 'custom' for the Custom form. `steps`: a listed
  *  agent's four add steps (steps.tsx); its Change, and every other tile, is the form. */
 export type AddForm = { row: AcpRow | null; id: string; steps?: boolean } | null;
-
-/** One line under a provider's head: the picked account's session and weekly limits, as the account list draws them; nothing
- *  when the account has none. */
-export function UsageLine({ t, account, usage }: { t: T; account?: Account; usage: AccountUsage[] | null }) {
-  const row = account && usage?.find((u) => u.agent === account.agent && u.id === account.id);
-  if (!row?.session && !row?.weekly) return null;
-  return (
-    <div className="pk3-usage" data-usage={account!.agent}>
-      {row.session && (
-        <span className="acct-chip lim" data-tone={pillTone(row.session)} style={usedBar(row.session)}>
-          {t('usage.v4.session')} · {limitUsed(t, row.session)}
-        </span>
-      )}
-      {row.weekly && (
-        <span className="acct-chip lim" data-tone={pillTone(row.weekly)} style={usedBar(row.weekly)}>
-          {t('usage.v4.weekly')} · {limitUsed(t, row.weekly)}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** The open row's own way to make it the default agent; gone once it is. */
-export function UseAsDefault({ t, id, block }: { t: T; id: string; block?: boolean }) {
-  const [agent, setAgent] = useFeatureSetting(DEFAULT_AGENT);
-  if (agent === id) return null;
-  const button = (
-    <div className="pk3-use">
-      <button type="button" className="btn" onClick={() => setAgent(id)}>
-        {t('picker3.useAsDefault')}
-      </button>
-    </div>
-  );
-  return block ? <Block title={t('agents.new.title')}>{button}</Block> : button;
-}
 
 /** Single-column searchable Agent catalogue shown in the detail pane when "+ Add agent" is selected (§4.10). */
 export function AddAgentCatalogue({

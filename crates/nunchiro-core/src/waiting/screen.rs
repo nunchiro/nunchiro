@@ -378,8 +378,7 @@ impl Screen {
             })
             .clone()
     }
-    /// Ticket 991 (B2): the last input-box row (`❯` or `›` in the first column) holds text and all of it is faint: an
-    /// agent's placeholder or its suggested next prompt, not something the user typed.
+    /// The composer has text and all of it is faint (a placeholder or suggestion).
     pub(crate) fn composer_faint(&self) -> bool {
         self.composer_row()
             .map(|at| &self.cells[at])
@@ -391,11 +390,14 @@ impl Screen {
                 text.peek().is_some() && text.all(|c| *c as u32 >= FAINT)
             })
     }
-    /// The row `composer_faint` reads: the last one with `❯` or `›` in the first column (its line in `text`).
+    /// Last column-zero composer mark (❯, › or a confirmed Vim >), indexed as in text().
     pub(crate) fn composer_row(&self) -> Option<usize> {
-        self.cells
-            .iter()
-            .rposition(|r| matches!(plain(r[0]), '❯' | '›'))
+        let mut vim = None;
+        self.cells.iter().rposition(|r| match plain(r[0]) {
+            '❯' | '›' => true,
+            '>' => *vim.get_or_insert_with(|| vim_box(&self.text())),
+            _ => false,
+        })
     }
     /// S9: `read` of this screen's text, run once per screen change: snapshots read an unchanged screen many times a
     /// second. One reader per screen (the session's permission mode); a second reader would need its own slot.
@@ -450,9 +452,10 @@ impl Screen {
     /// gets no card. Nunchiro keeps the update screen off; if that changes, let the composer end the start only when
     /// no key went to the agent since the dialog was read.
     pub(crate) fn note_box(&self, kind: AgentKind, text: &str) -> bool {
-        let boxed = text
-            .lines()
-            .any(|l| l.starts_with(['\u{276f}', '\u{203a}']) && choice_row(l).is_none());
+        let boxed = kind == AgentKind::Claude && vim_box(text)
+            || text
+                .lines()
+                .any(|l| l.starts_with(['\u{276f}', '\u{203a}']) && choice_row(l).is_none());
         let asked = self.asked.load(std::sync::atomic::Ordering::Relaxed);
         if boxed && (kind == AgentKind::Claude || asked) || text.contains("esc to interrupt") {
             self.mark_started();
@@ -812,6 +815,7 @@ pub(crate) fn codex_box<'a>(rows: &[&'a str], at: usize) -> Option<(usize, &'a s
 /// if a typed draft is ever read as a prompt.
 fn under_box(kind: AgentKind, text: &str) -> &str {
     let mark = match kind {
+        AgentKind::Claude if vim_box(text) => '>',
         AgentKind::Claude => '\u{276f}',
         AgentKind::Codex => '\u{203a}',
         _ => return text,
@@ -911,13 +915,25 @@ fn without_focus_reports(text: &str) -> String {
         .fold(text.to_string(), |t, report| t.replace(report, ""))
 }
 
+/// A bare `>` also marks choices and quoted text. Require the input rule and a Vim indicator.
+pub(crate) fn vim_box(text: &str) -> bool {
+    let mut lines = text.lines().rev();
+    let mut vim = false;
+    while let Some(row) = lines.next() {
+        if row.starts_with('❯') || choice_row(row).is_some() {
+            return false;
+        }
+        if row.starts_with('>') {
+            return vim && lines.next().is_some_and(|r| r.starts_with("──"));
+        }
+        vim |= ["-- INSERT --", "-- NORMAL --", "-- VISUAL --"]
+            .iter()
+            .any(|m| row.trim_start().starts_with(m));
+    }
+    false
+}
 /// The marks a choice row may start with (cursor or radio).
 pub(crate) const CHOICE_MARKS: [char; 5] = ['❯', '›', '>', '○', '●'];
-/// v1a-24 r3: the one choice-row rule, shared with `sessions::composer` so the two cannot drift: a numbered option
-/// (`N.` or `N)`) after optional marks and spaces. Gives its number, its label and whether a mark led it. v1a-24 r4:
-/// no digit or `%` may follow, so `45.2%`, `2.1.310` or `3.5k` leading a status row is no option. v1a-30: anything
-/// else may (`1.(default)`, `1.✅`, `1.` with its label wrapped): a missed option lets an Enter press a dialog's
-/// default. Circled, bracketed and fullwidth numbers are no option; neither agent numbers its choices so.
 /// Claude Code 2.1.326 asks about every `--add-dir` folder when a session starts ("Adding a new directory: <path> ...
 /// No, exit / Yes, add it" or Claude 2.1.337's "No, start without it / Yes, add it", cursor on No). When `text` is
 /// that question about exactly `folder`, the row the cursor is on: `false` on No, `true` on "Yes, add it". The terminal wraps a long path
@@ -1118,14 +1134,15 @@ pub fn add_dir_folder(text: &str) -> Option<String> {
 /// The screen shows Claude's input box and no start question: the start is over. From then on the screen can hold
 /// what an agent printed, so the core answers no start question after it.
 pub fn past_start(text: &str) -> bool {
-    // w10 item 3: the input box's own row, from the first column and no numbered choice (as `delivery::composer_mark`);
-    // Claude's other start dialogs (theme, login method, an API key, MCP server approval) draw `❯ 1. …` rows.
     !START_NO.iter().any(|no| text.contains(no))
-        && text
-            .lines()
-            .any(|l| l.starts_with('\u{276f}') && choice_row(l).is_none())
+        && (vim_box(text)
+            || text
+                .lines()
+                .any(|l| l.starts_with('❯') && choice_row(l).is_none()))
 }
 
+/// Number, label and presence of a mark for N. or N) choices. Allow wrapped labels,
+/// but exclude decimals and percentages such as 45.2% in a status row.
 pub(crate) fn choice_row(line: &str) -> Option<(&str, &str, bool)> {
     let bare = line.trim_start();
     let rest = bare.trim_start_matches(|c: char| c.is_whitespace() || CHOICE_MARKS.contains(&c));

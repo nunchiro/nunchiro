@@ -62,7 +62,7 @@ export const GROUPS: Record<string, string[]> = {
     '{}; fix agents.toml, then run the check again', '{} command: {}', 'unsupported approvals store version', 'invalid approvals store relationship',
     'settings.stale_minutes must be 1 to 1440', 'settings.done_days must be 1, 7 or 30', 'invalid board store: {}', 'unsupported board store version', 'invalid board seen markers', 'invalid board held drag relationship', 'invalid board resolutions', 'invalid board store columns', 'invalid board store column relationship', 'duplicate board store state', 'invalid board manual card relationship', 'invalid board card history', 'invalid board waits_on relationship', 'board.toml disappeared during reload', 'board store exceeds 8 MiB', 'invalid or oversized {}', 'board file exceeds limit',
     'unsupported sources version', 'line 1: {}', 'line 1: integration source must be a regular file', 'line 1: integration source exceeds 1 MiB', 'line {}: {}', 'line 1: at most 4096 cards', 'line 1: invalid or duplicate card id', 'line 1: invalid card text', 'line 1: invalid card URL', 'line 1: URL must use http or https with a host',
-    'board.toml: settings is not a table', 'board.toml: {}', 'board.toml would exceed 1 MiB', 'invalid chat cache file', 'invalid legacy metadata', 'legacy extension conflicts with new metadata', 'oversized legacy extension metadata',
+    'board.toml: settings is not a table', 'board.toml: {}', 'board.toml would exceed 1 MiB',
     'chat log is not a regular file', 'oversized chat log record', 'invalid chat log event', 'invalid chat log identity', 'invalid empty chat log', 'chat log count overflow', 'incomplete chat log', 'invalid chat append event', 'oversized chat append event', 'invalid chat log range', 'invalid chat data offset', 'invalid chat cursor relation',
     'invalid or oversized chat metadata', 'invalid chat metadata: {}', 'unsupported Stop store version', 'invalid Stop lock', 'invalid or unsupported chat metadata', 'transcript is not a regular file',
     'the log is too large', 'trust_level for {} is not trusted or untrusted', 'cannot read {} ({})', 'over {} bytes', 'sandbox_mode in {} is not a string', 'send log limit exceeded', 'invalid send log relationship', 'invalid send queue relationship',
@@ -88,7 +88,7 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.h.limit': [
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
-    "the ledger is full: close or drop tasks first", "the list holds at most {} notes; remove some first", "at most {} roles", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
+    "the ledger is full: close or drop tasks first", "the list holds at most {} notes; remove some first", "at most {} roles", "a role has at most {} tags", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a team holds at most {} teammates", // team.rs (ticket 970)
    
     'this conversation\'s record is too large to copy', 'deeper than {} folders; left in place', 'board seen marker limit exceeded', 'board manual card limit exceeded', 'board held drag limit exceeded',
@@ -105,7 +105,7 @@ export const GROUPS: Record<string, string[]> = {
     'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
     'a task title takes at most {} characters', 'each acceptance condition takes at most {} characters',
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
-    "a role note names its role", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
+    "a role note names its role", "a writing role cannot record a review verdict", "a coordinating role cannot record a review verdict", "an ACP role names its agent in agents.toml", "{} is an ACP role with no agent; pick its agent in Settings", "only an ACP role names an agent", "a role id is 1 to 64 of a-z, 0-9, - and _", "a role with id {} already exists", "role tags are lowercase words of at most {} characters", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a SOUL needs at least one line", "a SOUL has at most 16 KB and no control characters", // team/bots.rs (ticket 1168)
     'the index has at most {} KB', 'the index is plain text', 'saved copies are kept 7, 30 or 90 days', 'memory settings: {}', 'no memory line holds "{}"', '{} lines hold "{}"; say more of the one to forget: {}', // team/memory.rs: a bot's Memory tab and the Bots view's Memory group
     "a worktree to hand over must be a real folder, not through a symlink", "what to do with a worktree has at most {} characters and no control characters", // team/bots/first.rs: Hand to a bot
@@ -124,7 +124,6 @@ export const GROUPS: Record<string, string[]> = {
     'start folder is not a managed worktree of this project', 'folder cannot be combined with worktree or resume', 'invalid repository name', 'the repository has no parent folder', 'worktrees_dir must be absolute', 'invalid project',
     'project must be an absolute path of at most {} bytes without NUL', 'duplicate in {}', 'a project is in two groups', '{} is not a folder', 'invalid widget name: use a-z, 0-9, - and _ (up to 64, not starting with - or _)', 'invalid network host "{}"',
     '{}: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken', 'shared path "{}" {}', // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
-    'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions
     "fast mode runs on Opus 5.5 or Fable 5.2; pick one of them first", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'project: a full folder path', 'a server named {} is already added for {}; remove it first or pick another name', // extensions.rs: an MCP server added for one project
     "not a \"{}\" value", // plugins.rs: a plugin setting's value
@@ -132,6 +131,7 @@ export const GROUPS: Record<string, string[]> = {
     "invalid Nunchiro executable path for OpenRouter key helper", "invalid OpenRouter model slug", "OpenRouter API key is invalid",
   ],
   'err.h.notFor': [
+    'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions
     'a sandboxed writer must stay in its checkout', "the replacement exceeds the writer's permissions",
     'not a repository of a PR an agent created or you watch', 'no project here has this GitLab project as its origin', "no config folder for the agent's own account", 'only Claude and Codex have a command to approve', 'this service has no sign-in command', 'this service has no sign-out command', 'merge is only for a PR an agent made or you pinned', 'a shell session has no model picker', "an ACP agent has no model picker here", "an ACP agent's effort is set in the agent",
     'only Claude, Codex, and ACP agents have a permission setting', 'only Claude sessions have a live permission-mode cycle', 'this agent does not support that mode', 'launch-only mode changes are only available on local owner sessions', 'skip permissions is not in this session\'s mode cycle: {}', 'this session\'s mode cycle has no {}', 'Side chat requires Claude, Codex, or an ACP agent', 'ACP Side chat requires macOS Seatbelt read-only enforcement', 'ACP Side chat cannot run read-only when Nunchiro home is inside the project folder', 'an account is only for claude or codex sessions', 'an account is only for claude or codex seats',
@@ -144,6 +144,7 @@ export const GROUPS: Record<string, string[]> = {
     "ultracode is Claude's only", "fast mode is Claude's only", "only Claude and Codex restart", "this session keeps the settings it started with", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'your own prompt does not wait for you', 'only a message with words can be attached', 'only one line of words goes back into the box', // sessions/deliver.rs knock, sessions/home.rs ⌘Z put back
     "only a plugin part has a trial run", // approval/mod.rs: Trial run
+    "{} coordinates a place; open it with `nunchiro team open`", // ledger/staff.rs: coordinating roles are opened via team open, not staffed on tasks
     "cannot launch a service provider directly as an ACP binary", "provider operations are local to this Mac", "Hermes is not installed; install Hermes or pick Claude Code or Codex for OpenRouter",
   ],
   'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect

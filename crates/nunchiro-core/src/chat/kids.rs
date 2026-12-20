@@ -1,6 +1,10 @@
 //! V2-CF4: a session's sub-agents as a read-only projection of what the agent's own transcript already says.
 //! No new protocol and no new store: only the three sources the ticket proved (a Claude `Task`/`Agent` call, a Codex
 //! spawn call, and an ACP `subagent_update`). A kind that reports no child identity shows nothing, never a zero.
+mod claude;
+#[cfg(test)]
+mod completion_tests;
+
 use crate::api::{AgentKind, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +18,8 @@ use std::{
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kids {
     pub kids: Vec<Kid>,
+    #[serde(skip)]
+    pub(crate) launches: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +40,7 @@ pub struct Kid {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum KidState {
-    /// The agent said it is working: an ACP `subagent_update` running or requires_action.
+    /// An async launch or an ACP `subagent_update` running or requires_action.
     Working,
     Done,
     Failed,
@@ -131,6 +137,7 @@ pub fn fold(kind: AgentKind, record: &Value, kids: &mut Kids) {
     match kind {
         AgentKind::Claude => {
             claude_sidechain(record, &mut kids.kids);
+            claude::notification(record, kids);
             for block in record["message"]["content"]
                 .as_array()
                 .into_iter()
@@ -152,17 +159,7 @@ pub fn fold(kind: AgentKind, record: &Value, kids: &mut Kids) {
                             });
                         }
                     }
-                    Some("tool_result") => {
-                        let Some(kid) = block["tool_use_id"]
-                            .as_str()
-                            .and_then(|id| kids.kids.iter_mut().find(|k| k.id == id))
-                        else {
-                            continue;
-                        };
-                        if block["is_error"] == true || failed_result(&block["content"]) {
-                            kid.state = KidState::Failed;
-                        }
-                    }
+                    Some("tool_result") => claude::result(record, block, kids),
                     _ => {}
                 }
             }
@@ -292,7 +289,12 @@ pub fn of(meta: &Session, path: Option<&Path>) -> Result<Kids, String> {
     };
     let seat = crate::waiting::transcript::in_seat(meta);
     match tail_records(path, seat, |record| fold(meta.kind, &record, &mut kids)) {
-        Ok(_) => Ok(kids),
+        Ok(_) => {
+            if meta.kind == AgentKind::Claude {
+                finish_children(path, seat, &mut kids);
+            }
+            Ok(kids)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(kids),
         Err(e) => Err(e.to_string()),
     }
@@ -399,6 +401,46 @@ pub fn child_transcript(
 
 /// `<…>/<session-id>/subagents/agent-<agentId>.jsonl`, found by the `toolUseId` in its `.meta.json` beside it.
 fn claude_child(parent: &Path, kid: &str, seat: bool) -> Option<PathBuf> {
+    child_files(parent, seat, |id| id == kid)?.remove(kid)
+}
+
+pub(crate) fn finish_children(parent: &Path, seat: bool, kids: &mut Kids) {
+    let pending = kids
+        .kids
+        .iter()
+        .filter(|k| matches!(k.state, KidState::Unknown | KidState::Working))
+        .map(|k| k.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    if pending.is_empty() {
+        return;
+    }
+    let Some(files) = child_files(parent, seat, |id| pending.contains(id)) else {
+        return;
+    };
+    for kid in &mut kids.kids {
+        let Some(file) = files.get(&kid.id) else {
+            continue;
+        };
+        let mut state = kid.state;
+        let _ = tail_records(file, seat, |r| {
+            if r["type"] == "assistant" {
+                state = match r["message"]["stop_reason"].as_str() {
+                    Some("end_turn") => KidState::Done,
+                    Some("refusal") => KidState::Failed,
+                    _ => kid.state,
+                };
+            }
+        });
+        kid.state = state;
+    }
+}
+
+fn child_files(
+    parent: &Path,
+    seat: bool,
+    wanted: impl Fn(&str) -> bool,
+) -> Option<std::collections::HashMap<String, PathBuf>> {
+    let mut files = std::collections::HashMap::new();
     let home = parent.parent()?;
     let dir = home.join(parent.file_stem()?).join("subagents");
     if !plain_dir(&dir) {
@@ -420,15 +462,22 @@ fn claude_child(parent: &Path, kid: &str, seat: bool) -> Option<PathBuf> {
         };
         seen += 1;
         if seen > META_FILES_MAX {
-            return None;
+            break;
         }
-        if small_json(&entry.path(), seat).is_some_and(|m| m["toolUseId"] == kid) {
+        if let Some(meta) = small_json(&entry.path(), seat)
+            && let Some(id) = meta["toolUseId"].as_str()
+            && wanted(id)
+        {
             let child = dir.join(format!("{agent}.jsonl"));
-            let real = child.canonicalize().ok()?;
-            return (plain_file(&child) && real.starts_with(&dir)).then_some(real);
+            if plain_file(&child)
+                && let Ok(real) = child.canonicalize()
+                && real.starts_with(&dir)
+            {
+                files.insert(id.to_string(), real);
+            }
         }
     }
-    None
+    Some(files)
 }
 
 /// A whole small JSON file (the meta file is one line of JSON), bounded like a first line.
@@ -769,7 +818,7 @@ mod tests {
         assert_eq!(acp.kids.len(), 1);
     }
 
-    /// Launch return alone does not imply finished work; a sidechain end, or a failed result, is explicit.
+    /// A synchronous result finishes work; a sidechain end, or a failed result, is explicit.
     #[test]
     fn finished_failed_unknown_are_explicit() {
         let launched = run(
@@ -779,7 +828,7 @@ mod tests {
                 json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}),
             ],
         );
-        assert_eq!(launched.kids[0].state, KidState::Unknown);
+        assert_eq!(launched.kids[0].state, KidState::Done);
         let failed = run(
             AgentKind::Claude,
             &[

@@ -380,6 +380,18 @@ fn claude_background_child_found() {
         &s,
         &format!("{}\n{result}\n", launched("t1", "Explore: bg")),
     );
+    let running = || {
+        core.snapshot()
+            .sessions
+            .into_iter()
+            .find(|row| row.id == s.id)
+            .unwrap()
+            .children
+            .map_or(0, |c| c.running)
+    };
+    home::wait_for("async launch counted", Duration::from_secs(10), || {
+        running() == 1
+    });
     core.child(&s, "aX1", "t1", &fixture("claude-child.jsonl"));
     core.child(
         &s,
@@ -387,7 +399,13 @@ fn claude_background_child_found() {
         "t9",
         &fixture("claude-child.jsonl").replace("Found three callers.", "OTHER LAUNCH"),
     );
+    home::wait_for(
+        "child end without new parent output",
+        Duration::from_secs(12),
+        || running() == 0,
+    );
     let reply = open(&core.home, &s.id, "t1");
+    assert_eq!(reply["Ok"]["kids"][0]["state"], "done", "{reply}");
     assert_eq!(rows(&reply), CLAUDE_CHILD_ROWS, "{reply}");
     assert!(
         !reply.to_string().contains("OTHER LAUNCH"),

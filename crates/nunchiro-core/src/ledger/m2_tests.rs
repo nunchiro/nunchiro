@@ -35,6 +35,7 @@ fn seat(session: &str, at: u64, follows: Option<&str>) -> Seat {
         briefed_by: None,
         keep_open: false,
         caps: None,
+        verdict: None,
     }
 }
 

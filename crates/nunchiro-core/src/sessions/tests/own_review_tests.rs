@@ -19,6 +19,7 @@ fn seat(session: &str, writes: bool) -> Seat {
         briefed_by: None,
         keep_open: false,
         caps: None,
+        verdict: None,
     }
 }
 

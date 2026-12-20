@@ -218,13 +218,10 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
         // S9 r3: as the tick: every TICK after output (`FastWindow`) or a transcript line, else every OBSERVER_IDLE.
         let wake = crate::pty::Wake::subscribe().ok();
         let mut fast = FastWindow::new(std::time::Instant::now(), crate::pty::output_seq());
+        let mut child_check = std::time::Instant::now();
         while !observer_stopping.load(Ordering::SeqCst) {
-            let jobs = {
-                let Ok(mut registry) = observer_registry.lock() else {
-                    break;
-                };
-                fast.in_flight(registry.in_flight());
-                registry.transcript_jobs()
+            let Some(jobs) = observer_jobs(&observer_registry, &mut fast, &mut child_check) else {
+                return;
             };
             for job in jobs {
                 if observer_stopping.load(Ordering::SeqCst) {
@@ -502,4 +499,26 @@ pub(crate) fn wait_readable(fds: &[std::os::fd::RawFd], timeout: Duration) {
     let ms = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
     // SAFETY: `fds` is a live, correctly sized array of pollfd for the duration of the call.
     unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+}
+
+fn observer_jobs(
+    registry: &Registry,
+    fast: &mut FastWindow,
+    child_check: &mut std::time::Instant,
+) -> Option<Vec<crate::waiting::TranscriptJob>> {
+    if child_check.elapsed() >= Duration::from_secs(5) {
+        let checks = {
+            let sessions = registry.lock().ok()?;
+            crate::sessions::ChildCheck::pending(&sessions)
+        };
+        for mut child in checks {
+            child.read();
+            let mut sessions = registry.lock().ok()?;
+            child.apply(&mut sessions);
+        }
+        *child_check = std::time::Instant::now();
+    }
+    let mut sessions = registry.lock().ok()?;
+    fast.in_flight(sessions.in_flight());
+    Some(sessions.transcript_jobs())
 }

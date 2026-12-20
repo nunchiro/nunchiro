@@ -174,7 +174,6 @@ export const useCenterPreviews = () =>
     (f) => (psubs.add(f), () => psubs.delete(f)),
     () => previews,
   );
-export const centerPreviewOf = (session: string): CenterPreview | null => previews[session] ?? null;
 export const openCenterPreview = (session: string, root: string, path: string, line?: number) => {
   setPreviews({ ...previews, [session]: { root, path, line, at: Date.now(), active: true } });
 };

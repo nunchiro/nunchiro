@@ -1042,13 +1042,21 @@ impl Ledger {
         writes: bool,
         known: Option<(Option<String>, String)>,
     ) -> Result<Task, String> {
-        let role = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name)
-            .filter(|(_, w)| *w == writes)
-            .map_or_else(
-                || if writes { "builder" } else { "reviewer" }.into(),
-                |(r, _)| r,
-            );
-        self.seat_with_role(id, session, name, role, writes, worktree, now, live, known)
+        let matched = crate::roles::role_of(self.file.parent().unwrap_or(Path::new("")), name)
+            .filter(|r| r.writes == writes);
+        let (role, verdict) = match matched {
+            Some(r) => (
+                r.name.to_lowercase(),
+                if writes { None } else { Some(r.verdict) },
+            ),
+            None => (
+                if writes { "builder" } else { "reader" }.into(),
+                if writes { None } else { Some(false) },
+            ),
+        };
+        self.seat_with_role_verdict(
+            id, session, name, role, writes, verdict, worktree, now, live, known,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1059,6 +1067,25 @@ impl Ledger {
         name: &str,
         role: String,
         writes: bool,
+        worktree: Option<&Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+        known: Option<(Option<String>, String)>,
+    ) -> Result<Task, String> {
+        self.seat_with_role_verdict(
+            id, session, name, role, writes, None, worktree, now, live, known,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn seat_with_role_verdict(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        role: String,
+        writes: bool,
+        verdict: Option<bool>,
         worktree: Option<&Path>,
         now: u64,
         live: &dyn Fn(&str) -> bool,
@@ -1108,6 +1135,7 @@ impl Ledger {
                     briefed_by: None,
                     keep_open: false,
                     caps: None,
+                    verdict: if writes { None } else { verdict },
                 });
                 self.stamp_skills(t);
                 t.staff_receipt = None;
@@ -1151,6 +1179,9 @@ impl Ledger {
                         seat.follows = Some(old);
                     }
                     seat.writes |= !read_only;
+                    if seat.writes {
+                        seat.verdict = None;
+                    }
                 }
             }
             for told in s.tasks.iter_mut().flat_map(|t| t.told.iter_mut()) {
@@ -1213,6 +1244,7 @@ impl Ledger {
                     }
                     if !read_only && !existing.writes {
                         existing.writes = true;
+                        existing.verdict = None;
                         seat_changed = true;
                     }
                     if seat_changed {
@@ -1224,6 +1256,9 @@ impl Ledger {
                     let mut moved = prev.clone();
                     moved.session = next.into();
                     moved.writes |= !read_only;
+                    if moved.writes {
+                        moved.verdict = None;
+                    }
                     moved.follows = Some(prev.session.clone());
                     moved.at = now.max(prev.at.saturating_add(1));
                     if task.seats.len() >= SEATS_KEPT {

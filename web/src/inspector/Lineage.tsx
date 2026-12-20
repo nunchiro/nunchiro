@@ -52,11 +52,17 @@ export function Lineage({ core, session, sessions, t }: { core: CoreClient; sess
   const [peek, setPeek] = useState<Nest | null>(null);
   const fleet = useFleet();
   const kids = useSubagents(core, session, open);
-  // The clock of the rows: the snapshot or a read moved them; no timer of its own (zero CPU between updates).
-  const now = useMemo(() => Date.now(), [sessions, kids]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [, tick] = useState(0);
+  const now = Date.now();
   const parent = session.parent ? sessions.find((s) => s.id === session.parent) : undefined;
   const rows = useMemo(() => [...sessions.filter((s) => s.parent === session.id).map((s) => sessionRow(s, now)), ...kids.map((k) => kidRow(k, session, now))], [sessions, kids, session, now]);
   const { running, previous } = split(rows);
+  const ticking = open && running.some((row) => row.mark === 'work' && row.ms !== undefined);
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
   if (!parent && !rows.length) return null;
   const { shown, more } = fold(running, all);
   const needs = running.filter((r) => r.mark === 'need').length;

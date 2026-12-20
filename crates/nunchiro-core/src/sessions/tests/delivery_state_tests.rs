@@ -692,3 +692,72 @@ fn close_cancels_queued_sends_synchronously_without_flush() {
         "widget hash must be pruned on close"
     );
 }
+
+#[test]
+fn failed_automatic_clear_waits_for_an_empty_box_before_owner_send() {
+    let mut f = unobserved("failed-auto-clear", &composer_bytes("room notice", false));
+    catch_up(&mut f);
+    let id = f.id.clone();
+    hook(&mut f, "UserPromptSubmit");
+    hook(&mut f, "Stop");
+    let row = f
+        .core
+        .begin_send(&id, &id, "room notice".into(), vec![], true, "queued")
+        .unwrap();
+    f.core.send_meta.retried.insert(row.id.clone());
+    f.core.entries.get_mut(&id).unwrap().delivery.left_typed = true;
+    f.core.tick().unwrap();
+    wait_for_bytes(&f, &[0x15]);
+    let now = Instant::now();
+    f.core.send_meta.clean_wait.insert(
+        row.id.clone(),
+        (now - CLEAN_WAIT - Duration::from_secs(1), now),
+    );
+    f.core.tick().unwrap();
+    assert_eq!(send_row(&f, &row.id).status, "failed");
+    assert!(f.core.entries[&id].delivery.left_typed);
+    assert!(!f.core.owner_text(&id));
+    f.core.handle(text_request(&f, "fresh", true, &[])).unwrap();
+    composer_keys(&mut f, &["enter"], &[]).unwrap();
+    f.core.tick().unwrap();
+    assert!(!got(&f).windows(5).any(|w| w == b"fresh"));
+    f.core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .observer
+        .screen
+        .feed(&composer_bytes("", false));
+    w14_tick_until(&mut f, 20, "owner send never landed", |f| {
+        got(f).windows(5).any(|w| w == b"fresh")
+    });
+    assert!(!f.core.entries[&id].delivery.left_typed);
+}
+
+#[test]
+fn composer_waits_for_a_stalled_or_changed_owner_copy() {
+    for (name, shown) in [("stalled-owner", "hi"), ("changed-owner", "hi there")] {
+        let mut f = unobserved(name, &composer_bytes(shown, false));
+        catch_up(&mut f);
+        let id = f.id.clone();
+        let row = f
+            .core
+            .begin_send("user", &id, "hi".into(), vec![], true, "queued")
+            .unwrap();
+        let delivery = &mut f.core.entries.get_mut(&id).unwrap().delivery;
+        delivery.left_typed = true;
+        delivery.set_dropped_copy(row.id.clone());
+        if shown == "hi" {
+            let now = Instant::now();
+            f.core.send_meta.clean_wait.insert(row.id, (now, now));
+        }
+        f.core.handle(text_request(&f, "fresh", true, &[])).unwrap();
+        composer_keys(&mut f, &["enter"], &[]).unwrap();
+        assert!(got(&f).is_empty(), "{name}");
+        assert!(
+            rows(&f)
+                .iter()
+                .any(|s| s.content == "fresh" && s.status == "queued")
+        );
+    }
+}

@@ -7377,7 +7377,7 @@
         },
         {
           "const": "working",
-          "description": "The agent said it is working: an ACP `subagent_update` running or requires_action.",
+          "description": "An async launch or an ACP `subagent_update` running or requires_action.",
           "type": "string"
         },
         {
@@ -7532,6 +7532,13 @@
         },
         "session": {
           "type": "string"
+        },
+        "verdict": {
+          "description": "Whether this seat may record a review verdict (`Some(true)` only for `!writes && role.verdict` or core\n`task review`; `Some(false)` for Scout and non-verdict read-only seats; `None` only on legacy pre-upgrade\nseats, which fall back to `!writes && role.eq_ignore_ascii_case(\"reviewer\")` via `counts_as_verdict`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "worktree": {
           "type": [
@@ -23018,7 +23025,25 @@
     },
     "Role": {
       "properties": {
+        "agent": {
+          "description": "Named ACP agent in `agents.toml` when `kind` is ACP.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "coordinates": {
+          "description": "Coordinates a place. Never staffed onto a task; at most one live per place.",
+          "type": "boolean"
+        },
         "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Stable lowercase slug for durable receipts and collision-free references.",
           "type": [
             "string",
             "null"
@@ -23031,6 +23056,17 @@
         "kind": {
           "$ref": "#/$defs/AgentKind"
         },
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default level its seats open at when none is asked (absent: `team.workers`)."
+        },
         "model": {
           "type": [
             "string",
@@ -23039,6 +23075,22 @@
         },
         "name": {
           "type": "string"
+        },
+        "route": {
+          "$ref": "#/$defs/RouteRule",
+          "description": "`follow` (default) lets the router switch harness/model; `pinned` stays on `kind`/`model`."
+        },
+        "tags": {
+          "description": "Lowercase words matched against bot delegation tags (at most 8 words of at most 24 chars).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "verdict": {
+          "default": false,
+          "description": "Whether its `task pass` / `task changes` counts as the task's review. Only valid when `writes == false`.",
+          "type": "boolean"
         },
         "writes": {
           "description": "Whether its seats change files. One live writer per task; a seat that does not write starts read-only\n(`read_only_args`).",
@@ -23089,6 +23141,14 @@
           "type": "string"
         }
       ]
+    },
+    "RouteRule": {
+      "description": "Whether a role lets the router switch harness/model (`Follow`) or stays pinned (`Pinned`).",
+      "enum": [
+        "follow",
+        "pinned"
+      ],
+      "type": "string"
     },
     "RoutineAction": {
       "description": "RPC actions for inspecting and configuring alongside routines.",

@@ -310,12 +310,23 @@ impl Sessions {
             .map(|s| s.id.clone())
             .collect()
     }
-    /// The core's dropped copy may be in session `id`'s box and the screen reads no box, so a clear
-    /// before a paste would write no Ctrl+U.
+    fn needs_clear(&self, id: &str, shown: Option<&str>, drops: u32, content: &str) -> bool {
+        // A later row has no drops of its own. It still waits for the failed paste to disappear.
+        shown.is_some_and(|line| {
+            if drops > 0 {
+                holds_paste(line, content)
+            } else {
+                self.entries[id].delivery.left_typed && !self.box_empty(id)
+            }
+        })
+    }
+
+    /// A direct send must wait for the delivery walk to clear a leftover paste and see it disappear.
     pub(super) fn unread_copy(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
-            (e.delivery.left_typed || e.delivery.has_dropped_copy())
-                && composer(&e.observer.screen.text(), e.meta.kind).is_none()
+            e.delivery.left_typed && !self.box_empty(id)
+                || e.delivery.has_dropped_copy()
+                    && composer(&e.observer.screen.text(), e.meta.kind).is_none()
         })
     }
     /// A dropped row sent by the owner's own Enter is delivered once a turn starts after that Enter;
@@ -889,9 +900,9 @@ impl Sessions {
                         &self.entries[&id].observer.screen.text(),
                         self.entries[&id].meta.kind,
                     );
-                    let copy = n > 0 && shown.as_ref().is_some_and(|c| holds_paste(c, &content));
+                    let copy = self.needs_clear(&id, shown.as_deref(), n, &content);
                     if copy {
-                        self.entry(&id)?.observer.clear_box = true;
+                        self.entry(&id)?.observer.clear_box |= n > 0;
                         self.clear_box_first(&id)?;
                     }
                     // A row of its own once dropped goes again only into an empty box: Codex's box held the owner's

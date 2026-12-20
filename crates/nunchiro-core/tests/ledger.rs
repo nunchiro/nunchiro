@@ -357,7 +357,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let closed = raw(&home, owner, json!({"op":"close","id":side_writer}));
     assert!(closed["Err"].is_null(), "{closed}");
-    let reviewer = start("review-tax");
+    let reviewer = start_with("Reviewer · review-tax", &read_only);
     let reviewer = reviewer["Ok"]["session"]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("{reviewer}"))
@@ -367,7 +367,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     // A Codex Reviewer is read-only by its role: the core staffs it beside the live builder, and it records a verdict.
     // Its only arguments are the core's own no-MCP and read-only directives (O2-08 MF-4), which the launch takes out;
     // no argument of the role or the owner is added. A hand start of the same name is a writer, refused.
-    let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false});
+    let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false,"verdict":true});
     let saved = raw(
         &home,
         owner,
@@ -506,7 +506,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .iter()
             .map(|r| r["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Builder", "Reviewer"]
+        ["Builder", "Reviewer", "Lead", "Scout"]
     );
     let staff = task(
         &lead,
@@ -709,7 +709,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert!(saved["Err"].is_null(), "{saved}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
-    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 3, "{roles}");
+    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 5, "{roles}");
     // Lead structure m5 F3: the Digest. Only the user moves a kind between a card and the Digest; a lead is refused
     // (and reads no Digest: only the user and the Home lead do). The user's switch holds.
     for ask in [
@@ -909,7 +909,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
     assert!(
         shown(&t).contains(
-            "note: review-tax runs its role's own model, so it did not open at its builder's level"
+            "note: Reviewer · review-tax runs its role's own model, so it did not open at its builder's level"
         ),
         "{t}"
     );
@@ -1325,7 +1325,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .collect::<Vec<_>>(),
         [
             ("builder", "lane-tax"),
-            ("reviewer", "review-tax"),
+            ("reviewer", "Reviewer · review-tax"),
             ("codex reviewer", "Codex reviewer · Tax in integer cents"),
             ("reviewer", "Reviewer · Tax in integer cents")
         ]

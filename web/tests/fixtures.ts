@@ -375,37 +375,9 @@ export class Core {
 
 let next = 0;
 let current: Core | null = null;
-export const test = base.extend<{ core: Core; app: Page; _cov: void; firstRun: boolean }>({
+export const test = base.extend<{ core: Core; app: Page; firstRun: boolean }>({
   // Ticket 305: a fresh window opens Settings > Onboarding once. Specs start past that; `test.use({ firstRun: true })` keeps it.
   firstRun: [false, { option: true }],
-  // NUNCHIRO_COVERAGE_DIR (scripts/affected-specs.py gen): V8 function coverage of every page this test opens, one dump per test.
-  // A test that opens a page through its own browser.newContext is not seen; gen then leaves its spec out of the map.
-  _cov: [
-    async ({ context, browserName }, use, info) => {
-      const dir = process.env.NUNCHIRO_COVERAGE_DIR;
-      if (!dir || browserName !== 'chromium') return use();
-      const pages: Page[] = [];
-      const start = (p: Page) => void p.coverage.startJSCoverage({ resetOnNavigation: false }).then(() => pages.push(p), () => {});
-      context.pages().forEach(start);
-      context.on('page', start);
-      await use();
-      const fns: Record<string, { s: number; e: number; c: number }[]> = {};
-      for (const p of pages) {
-        for (const entry of await p.coverage.stopJSCoverage().catch(() => [])) {
-          if (!entry.url.includes('/assets/')) continue;
-          const name = new URL(entry.url).pathname;
-          // Every range of every non-root function; the script root (offset 0, whole file) is module top level, run by all.
-          (fns[name] ??= []).push(...(entry.functions ?? []).slice(1).flatMap((f) => f.ranges.map((r) => ({ s: r.startOffset, e: r.endOffset, c: r.count }))));
-        }
-      }
-      const spec = path.relative(import.meta.dirname, info.file);
-      const title = info.titlePath.slice(1).join(' > ');
-      fs.mkdirSync(dir, { recursive: true });
-      const id = createHash('sha1').update(`${spec}\0${title}\0${info.retry}`).digest('hex').slice(0, 16);
-      fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ spec, title, fns }));
-    },
-    { auto: true },
-  ],
   core: async ({}, use, info) => {
     const core = new Core(`${info.workerIndex}-${next++}`);
     await core.ready();

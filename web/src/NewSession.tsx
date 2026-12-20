@@ -52,7 +52,6 @@ export const ADD_EVENT = 'nunchiro:project.add'; // the Add project chooser: Pro
 export const askNew = (project?: string, agent?: AgentKind, machine?: string, go?: boolean, worktree?: { path: string; name: string }) => window.dispatchEvent(new CustomEvent(NEW_EVENT, { detail: { project, agent, machine, go, worktree } }));
 /** `onAdded`: the opener takes the added folder itself (the start screen), so no New tab opens after the add. */
 export const askAddProject = (onAdded?: (path: string) => void) => window.dispatchEvent(new CustomEvent(ADD_EVENT, { detail: { onAdded } }));
-export const askStop = (id: string) => window.dispatchEvent(new CustomEvent(STOP_EVENT, { detail: { id } }));
 
 /** Projects in session order, newest use first, each once. An account's Login or Logout tab sits in the account's config
  * folder (`<data>/accounts/<agent>/<id>`): that folder is no project (Settings > Accounts owns it, as the tree does). */

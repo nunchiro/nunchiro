@@ -1,7 +1,7 @@
 // Redesigned Usage page components: Provider Spotlight, Token Mix, Range-Synced Breakdown, and Limits.
 // Every figure comes from local records via core `usage_detail` and `account_usage` (ADR 0001: zero vendor API calls).
 import type { KeyboardEvent, ReactNode } from 'react';
-import type { AccountAgent, AccountUsage as CoreUsage, AgyLimits, CoreClient, ExtraUsageLimit } from '../api';
+import type { AccountAgent, AccountUsage as CoreUsage, AgyLimits, CoreClient } from '../api';
 import { passed } from '../chrome/usageWindows';
 import type { Key } from '../i18n';
 import type { Session } from '../types';
@@ -64,7 +64,6 @@ export type Detail = {
   partial: boolean;
 };
 export type Limit = { left_pct: number; resets_at: number };
-export type ExtraLimit = ExtraUsageLimit;
 export type AccountUsage = CoreUsage & { link?: { target: string; status: 'followed' | 'capped' | 'outside' | 'unsafe' }; unpriced_models?: string[] };
 
 export type SeriesPoint = {

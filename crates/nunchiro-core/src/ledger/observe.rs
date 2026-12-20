@@ -372,5 +372,6 @@ fn observed_seat(
         briefed_by: Some(BriefBy::Core),
         keep_open: false,
         caps: None,
+        verdict: if writes { None } else { Some(false) },
     }
 }

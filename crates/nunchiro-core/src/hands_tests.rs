@@ -616,3 +616,102 @@ fn allowlist_store_revokes_all_duplicates_dedups_on_allow_and_enforces_file_hard
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn private_reach_refusal_has_recovery_hint_and_explicit_bot_grant_enables_layer1() {
+    use crate::caps::WebReach;
+    let err = check_private_reach(Some(Reach {
+        private: false,
+        web: WebReach::None,
+        hands: false,
+    }))
+    .unwrap_err();
+    assert_eq!(
+        HandsRefusalCode::parse(&err),
+        Some(HandsRefusalCode::ReachDenied)
+    );
+    assert!(
+        err.contains("Private Reach") && err.contains("Bots"),
+        "refusal must include actionable recovery hint: {err}"
+    );
+
+    let dir = std::env::temp_dir().join(format!(
+        "nunchiro-chief-private-reach-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    let home_dir = dir.join("home");
+    std::fs::create_dir_all(&home_dir).unwrap();
+    let mut core = crate::sessions::Sessions::open(&dir).unwrap();
+    let features: std::collections::BTreeMap<String, serde_json::Value> = [
+        (crate::caps::REACH_KEY.into(), json!("on")),
+        (crate::home_lock::CONNECTORS_OFF_KEY.into(), json!(true)),
+    ]
+    .into();
+    core.handle(crate::api::Request::QuitSettings {
+        patch: crate::api::LifetimePatch {
+            features: Some(features),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+
+    let mk_chief_launch = |core: &crate::sessions::Sessions, bot_id: &str| {
+        let mut launch = core
+            .launch(crate::api::StartSession {
+                permission_mode: None,
+                account: None,
+                kind: crate::api::AgentKind::Claude,
+                project: home_dir.clone(),
+                worktree: false,
+                label: "Chief".into(),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume: None,
+            })
+            .for_teammate(bot_id);
+        launch.cwd = home_dir.clone();
+        launch.set_test_home_lock(true);
+        launch
+    };
+
+    // 1. Fail-closed default: manually created Chief with no reach.json and connectors off gets private=false.
+    let default_reach = core
+        .derive_start_reach(&mk_chief_launch(&core, "chief-1"), None)
+        .unwrap()
+        .unwrap();
+    assert!(
+        !default_reach.private,
+        "default Chief without reach.json must stay fail-closed"
+    );
+    assert!(check_private_reach(Some(default_reach)).is_err());
+
+    // 2. Explicit owner opt-in via team::reach::save grants private=true (and never Sealed open web).
+    crate::team::reach::save(
+        &dir,
+        "chief-1",
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        },
+    )
+    .unwrap();
+    let granted_reach = core
+        .derive_start_reach(&mk_chief_launch(&core, "chief-1"), None)
+        .unwrap()
+        .unwrap();
+    assert!(
+        granted_reach.private,
+        "explicit private Reach grant must yield private=true even when Home connectors are off: {granted_reach:?}"
+    );
+    assert_ne!(
+        granted_reach.web,
+        WebReach::Sealed,
+        "private seat must never receive Sealed open web"
+    );
+    assert!(check_private_reach(Some(granted_reach)).is_ok());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

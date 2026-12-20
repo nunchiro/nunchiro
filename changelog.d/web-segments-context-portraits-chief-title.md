@@ -1,0 +1,4 @@
+- Narrow segmented controls in the Schedules form and Team level picker now expand vertically so wrapped or stacked options are never clipped.
+- The Context widget and Inspector now display percentages that match the shown `used / window` token ratio while preserving warning colors near auto-compact limits.
+- Project-scoped non-lead bots now show their portrait in the sidebar without taking on lead styling.
+- Chief role title selection is now surfaced during Chief setup and in Settings > Permissions & Approvals, with a clear rename affordance on the role title chip.

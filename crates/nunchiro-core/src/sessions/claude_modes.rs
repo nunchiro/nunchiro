@@ -823,14 +823,7 @@ impl Sessions {
             .as_deref()
             .map(|folder| crate::accounts::folder_again(&self.home, agent, folder))
             .transpose()?;
-        let cwd = Some(meta.cwd.clone())
-            .filter(|c| c.is_dir())
-            .unwrap_or(meta.project.clone()); // the resume rule
-        if !cwd.is_dir() {
-            return Err(format!(
-                "{name}'s folder is gone; resume it from the session"
-            ));
-        }
+        let cwd = restart_cwd(&meta, name)?;
         let RestartLaunch {
             mut args,
             approved: mut approved_args,
@@ -884,6 +877,7 @@ impl Sessions {
             home_lock,
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
+            explicit_no_mcp: false,
             effective_grants: None, // re-resolved live below so revocations take effect immediately
             isolated_codex_home: None,
             session_preset_mcp: Vec::new(),
@@ -1059,6 +1053,18 @@ fn existing_codex_seat_key(meta: &Session) -> String {
         .and_then(|n| n.to_str())
         .map(String::from)
         .unwrap_or_else(|| meta.artifacts.clone().unwrap_or_else(|| meta.id.clone()))
+}
+
+fn restart_cwd(meta: &Session, name: &str) -> Result<PathBuf, String> {
+    let cwd = Some(meta.cwd.clone())
+        .filter(|c| c.is_dir())
+        .unwrap_or(meta.project.clone()); // the resume rule
+    if !cwd.is_dir() {
+        return Err(format!(
+            "{name}'s folder is gone; resume it from the session"
+        ));
+    }
+    Ok(cwd)
 }
 
 fn restart_account_config(

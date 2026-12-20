@@ -350,6 +350,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the sign-in lock stays: /, 'step.err.handsLockStays'],
   // Older remote cores return this wording when refusing a Side chat on an unsupported agent kind.
   [/^Side chat requires Claude or Codex$/, 'err.h.notFor'],
+  // grants.rs (nunchiro-safety) and sessions/launch.rs: explicit --no-mcp on an unproved non-Home ACP runtime.
+  [/^(?:this ACP runtime|ACP runtime variant .+) does not support --no-mcp isolation \(native MCP isolation is not proved\)$/, 'err.h.notFor'],
   // Ticket 601 r2: the reasons that share a next step (src/errors-groups.ts).
   ...GROUP_ROWS,
 ];

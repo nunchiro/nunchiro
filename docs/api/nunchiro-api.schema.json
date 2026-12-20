@@ -15928,6 +15928,13 @@
                 "null"
               ]
             },
+            "reaches": {
+              "additionalProperties": {
+                "$ref": "#/$defs/Reach"
+              },
+              "description": "Each bot's persisted `Reach` sidecar by id (`team::reach`), absent when none is saved.",
+              "type": "object"
+            },
             "records": {
               "additionalProperties": {
                 "$ref": "#/$defs/Record"

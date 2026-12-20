@@ -648,8 +648,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `nunchiro agent`, `agent --help` and `agent <verb> ... --help` print this (look v10 Home S2-3: a lead's
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
-pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
-nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--machine <m>|local] [--needs <x,y>] [--model <m>] [--effort <level>] [--receipt <id>]
+pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--model <m>] [--effort <level>] [--receipt <id>]
 nunchiro agent failover <seat> [--account <label>] [--model <m>]
 nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]
 nunchiro agent send <agent> <text> [--wait] [--until ...] [--timeout <ms>]   (types the text into the agent's terminal)
@@ -1162,6 +1162,12 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let prompted = m2.prompt.is_some();
     let reply = super::call_local(home, start_req)?;
     if let Reply::Started { ref session, .. } = reply {
+        if let Some(err) = super::failed_start_error(session) {
+            let mut value = serde_json::to_value(&reply).map_err(|e| e.to_string())?;
+            value["receipt"] = receipt.into();
+            println!("{value}");
+            return Err(err);
+        }
         if let Some(ref tid) = item_id {
             link_started_seat(home, tid, home_project.as_deref(), session, &m2).map_err(|e| {
                 format!(

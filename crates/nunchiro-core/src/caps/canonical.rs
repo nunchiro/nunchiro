@@ -207,6 +207,18 @@ pub fn to_choice(mode: CanonicalMode) -> PermissionChoice {
     }
 }
 
+pub(crate) fn stricter(a: CanonicalMode, b: CanonicalMode) -> CanonicalMode {
+    use CanonicalMode::*;
+    let rank = |m| match m {
+        Plan => 0,
+        Manual => 1,
+        AcceptEdits => 2,
+        Auto => 3,
+        FullAccess => 4,
+    };
+    if rank(a) <= rank(b) { a } else { b }
+}
+
 /// Reads the synced `Allow Full access` master unlock from `settings.json` `features`.
 /// Absent or `null` = `true` (default ON on update); malformed non-boolean fails closed (`false`).
 pub fn allow_full_access_from_features(features: &BTreeMap<String, Value>) -> bool {

@@ -174,7 +174,7 @@ fn run() -> Result<(), String> {
     }
     if args == ["--help"] || args.is_empty() {
         println!(
-            "nunchiro serve [stop [--yes]]\nnunchiro serve status [--json]\nnunchiro session start --kind claude|codex|shell --project DIR [--worktree] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID] [--account LABEL] [--env KEY=VALUE]... [-- ARGS...]\nnunchiro session start --agent acp:NAME --project DIR [--worktree] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID]\nnunchiro session list|read|send-text|send-keys|close|label|resize\nnunchiro snapshot --json\nnunchiro widget new NAME\nnunchiro widget allow NAME --read|--act\nnunchiro permission-answers on|off [--project DIR]\nNUNCHIRO_HOME defaults to ~/.nunchiro (a debug build: nunchiro-home beside its binary); settings.json supports disable_hook_injection and worktrees_dir.\nread emits JSON byte replay; send-text writes exact text, send-keys enter submits.\nWaiting detection, queue and HTTP are reserved for later tickets."
+            "nunchiro serve [stop [--yes]]\nnunchiro serve status [--json]\nnunchiro session start --kind claude|codex|shell --project DIR [--worktree] [--no-mcp] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID] [--account LABEL] [--env KEY=VALUE]... [-- ARGS...]\nnunchiro session start --agent acp:NAME --project DIR [--worktree] [--no-mcp] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID]\nnunchiro session list|read|send-text|send-keys|close|label|resize\nnunchiro snapshot --json\nnunchiro widget new NAME\nnunchiro widget allow NAME --read|--act\nnunchiro permission-answers on|off [--project DIR]\nNUNCHIRO_HOME defaults to ~/.nunchiro (a debug build: nunchiro-home beside its binary); settings.json supports disable_hook_injection and worktrees_dir.\nread emits JSON byte replay; send-text writes exact text, send-keys enter submits.\nWaiting detection, queue and HTTP are reserved for later tickets."
         );
         println!(
             "nunchiro agent start|failover|prompt|send|wait|read|get|list|close|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose [--summary]\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off (off by default, opt-in)\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
@@ -538,6 +538,33 @@ fn run() -> Result<(), String> {
         "{}",
         serde_json::to_string(&reply).map_err(|e| e.to_string())?
     );
+    check_started_reply(&reply)
+}
+
+pub(crate) fn failed_start_error(session: &Session) -> Option<String> {
+    if session.state != SessionState::Failed {
+        return None;
+    }
+    let problem = session.problem.as_ref();
+    let cause = problem
+        .map(|p| p.cause.as_str())
+        .filter(|c| !c.is_empty())
+        .unwrap_or("session failed to start");
+    if problem.map(|p| p.case) == Some(nunchiro_core::problems::Case::NotInstalled) {
+        let hint =
+            nunchiro_core::problems::install_hint(session.kind, session.acp_agent.as_deref());
+        Some(format!("{cause} {hint}"))
+    } else {
+        Some(cause.to_string())
+    }
+}
+
+fn check_started_reply(reply: &Reply) -> Result<(), String> {
+    if let Reply::Started { session, .. } = reply
+        && let Some(err) = failed_start_error(session)
+    {
+        return Err(err);
+    }
     Ok(())
 }
 /// Ticket 1025 (look v26-a-S3-6): Claude drops keys typed before its input box draws, so `session send-text` waits
@@ -1559,96 +1586,103 @@ fn parse(args: &[String]) -> Result<Request, String> {
             cols: cols.parse().map_err(|_| "invalid columns")?,
             rows: rows.parse().map_err(|_| "invalid rows")?,
         })),
-        ["session", "start", tail @ ..] => {
-            let mut session = StartSession::empty(
-                AgentKind::Shell,
-                env::current_dir().map_err(|e| e.to_string())?,
-            );
-            let mut acp = None; // V2-4a
-            let mut env = std::collections::BTreeMap::new(); // ticket 573; the core checks the names
-            let mut receipt = None; // ticket 573 slice 2
-            let mut anyway = false; // the owner's start past a memory-pressure hold
-            let mut i = 0;
-            while i < tail.len() {
-                match tail[i] {
-                    "--" => {
-                        session.args = tail[i + 1..].iter().map(|s| (*s).into()).collect();
-                        break;
-                    }
-                    "--worktree" => session.worktree = true,
-                    "--anyway" => anyway = true,
-                    option => {
-                        i += 1;
-                        let value = *tail
-                            .get(i)
-                            .ok_or_else(|| format!("missing value for {option}"))?;
-                        match option {
-                            "--kind" => {
-                                session.kind = match value {
-                                    "claude" => AgentKind::Claude,
-                                    "codex" => AgentKind::Codex,
-                                    "shell" => AgentKind::Shell,
-                                    _ => return Err("invalid agent kind".into()),
-                                }
-                            }
-                            "--project" => session.project = PathBuf::from(value),
-                            "--label" => session.label = value.into(),
-                            "--model" => session.model = Some(value.into()),
-                            "--effort" => session.effort = Some(value.into()),
-                            "--resume" => session.resume = Some(value.into()),
-                            "--account" => session.account = Some(value.into()), // v2-2b
-                            "--receipt" => {
-                                server::check_receipt(value)?;
-                                receipt = Some(value.into())
-                            }
-                            // Ticket 573 (cmux's `--env`): KEY=VALUE, repeatable, split at the first `=`.
-                            "--env" => {
-                                let (key, value) = value
-                                    .split_once('=')
-                                    .filter(|(key, _)| !key.is_empty())
-                                    .ok_or("--env takes KEY=VALUE")?;
-                                if env.insert(key.to_string(), value.to_string()).is_some() {
-                                    return Err(format!("--env {key} given twice"));
-                                }
-                            }
-                            // V2-4a: an approved `agents.toml` entry; it runs as approved, so no `-- ARGS`.
-                            "--agent" => {
-                                acp = Some(
-                                    value
-                                        .strip_prefix("acp:")
-                                        .filter(|name| !name.is_empty())
-                                        .ok_or("--agent takes acp:<name>")?
-                                        .to_string(),
-                                )
-                            }
-                            _ => return Err(format!("unknown option: {option}")),
-                        }
-                    }
-                }
-                i += 1;
-            }
-            if let Some(name) = acp {
-                if !session.args.is_empty() {
-                    return Err("an ACP agent runs with its approved args only".into());
-                }
-                session.kind = AgentKind::Acp;
-                session.args = vec![name];
-            }
-            let start = Request::Session(SessionReq::Start {
-                session,
-                folder: None,
-                env,
-                receipt,
-            });
-            Ok(match anyway {
-                true => Request::Session(SessionReq::StartAnyway {
-                    start: Box::new(start),
-                }),
-                false => start,
-            })
-        }
+        ["session", "start", tail @ ..] => parse_session_start(tail),
         _ => Err("unknown command; use --help".into()),
     }
+}
+
+fn parse_session_start(tail: &[&str]) -> Result<Request, String> {
+    let mut session = StartSession::empty(
+        AgentKind::Shell,
+        env::current_dir().map_err(|e| e.to_string())?,
+    );
+    let mut acp = None; // V2-4a
+    let mut env = std::collections::BTreeMap::new(); // ticket 573; the core checks the names
+    let mut receipt = None; // ticket 573 slice 2
+    let mut anyway = false; // the owner's start past a memory-pressure hold
+    let mut no_mcp = false;
+    let mut i = 0;
+    while i < tail.len() {
+        match tail[i] {
+            "--" => {
+                session.args = tail[i + 1..].iter().map(|s| (*s).into()).collect();
+                break;
+            }
+            "--worktree" => session.worktree = true,
+            "--anyway" => anyway = true,
+            "--no-mcp" => no_mcp = true,
+            option => {
+                i += 1;
+                let value = *tail
+                    .get(i)
+                    .ok_or_else(|| format!("missing value for {option}"))?;
+                match option {
+                    "--kind" => {
+                        session.kind = match value {
+                            "claude" => AgentKind::Claude,
+                            "codex" => AgentKind::Codex,
+                            "shell" => AgentKind::Shell,
+                            _ => return Err("invalid agent kind".into()),
+                        }
+                    }
+                    "--project" => session.project = PathBuf::from(value),
+                    "--label" => session.label = value.into(),
+                    "--model" => session.model = Some(value.into()),
+                    "--effort" => session.effort = Some(value.into()),
+                    "--resume" => session.resume = Some(value.into()),
+                    "--account" => session.account = Some(value.into()), // v2-2b
+                    "--receipt" => {
+                        server::check_receipt(value)?;
+                        receipt = Some(value.into())
+                    }
+                    // Ticket 573 (cmux's `--env`): KEY=VALUE, repeatable, split at the first `=`.
+                    "--env" => {
+                        let (key, value) = value
+                            .split_once('=')
+                            .filter(|(key, _)| !key.is_empty())
+                            .ok_or("--env takes KEY=VALUE")?;
+                        if env.insert(key.to_string(), value.to_string()).is_some() {
+                            return Err(format!("--env {key} given twice"));
+                        }
+                    }
+                    // V2-4a: an approved `agents.toml` entry; it runs as approved, so no `-- ARGS`.
+                    "--agent" => {
+                        acp = Some(
+                            value
+                                .strip_prefix("acp:")
+                                .filter(|name| !name.is_empty())
+                                .ok_or("--agent takes acp:<name>")?
+                                .to_string(),
+                        )
+                    }
+                    _ => return Err(format!("unknown option: {option}")),
+                }
+            }
+        }
+        i += 1;
+    }
+    if let Some(name) = acp {
+        if !session.args.is_empty() {
+            return Err("an ACP agent runs with its approved args only".into());
+        }
+        session.kind = AgentKind::Acp;
+        session.args = vec![name];
+    }
+    if no_mcp && !session.args.iter().any(|a| a == NO_MCP_ARG) {
+        session.args.push(NO_MCP_ARG.into());
+    }
+    let start = Request::Session(SessionReq::Start {
+        session,
+        folder: None,
+        env,
+        receipt,
+    });
+    Ok(match anyway {
+        true => Request::Session(SessionReq::StartAnyway {
+            start: Box::new(start),
+        }),
+        false => start,
+    })
 }
 
 #[cfg(test)]

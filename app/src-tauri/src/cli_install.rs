@@ -275,12 +275,24 @@ const DIAG_SUMMARY_TIMEOUT: Duration = Duration::from_secs(5);
 const DIAG_BUNDLE_TIMEOUT: Duration = Duration::from_secs(10);
 const DIAG_STDOUT_CAP: usize = 64 * 1024;
 
-/// Builds a minimally-privileged `nunchiro` CLI invocation with a cleared environment carrying
-/// only `PATH`, `HOME` (when set), and `NUNCHIRO_HOME` (when provided).
-fn diagnose_cli_cmd(data_home: Option<&Path>) -> Command {
-    let path = std::env::var_os("PATH")
+/// Resolves the `PATH` for `nunchiro diagnose`: prefers the user's login shell PATH so
+/// Finder/LaunchServices-launched apps find Homebrew and user-local CLIs (`claude`, `codex`),
+/// falling back to the inherited `PATH` and then `/usr/bin:/bin`.
+pub(crate) fn diagnose_path(
+    login: Option<&str>,
+    env_path: Option<std::ffi::OsString>,
+) -> std::ffi::OsString {
+    login
         .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "/usr/bin:/bin".into());
+        .map(std::ffi::OsString::from)
+        .or_else(|| env_path.filter(|p| !p.is_empty()))
+        .unwrap_or_else(|| "/usr/bin:/bin".into())
+}
+
+/// Builds a minimally-privileged `nunchiro` CLI invocation with a cleared environment carrying
+/// only `PATH` (from `login_path()` when available), `HOME` (when set), and `NUNCHIRO_HOME` (when provided).
+fn diagnose_cli_cmd(data_home: Option<&Path>) -> Command {
+    let path = diagnose_path(login_path().as_deref(), std::env::var_os("PATH"));
     let mut cmd = Command::new(crate::cli());
     cmd.env_clear().env("PATH", path);
     if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
@@ -724,16 +736,29 @@ fn media_word(m: crate::permissions::Media) -> &'static str {
     }
 }
 
-/// Strictly passive macOS permission snapshot: uses only non-prompting authorization queries and
-/// reports `full_disk=unknown` rather than probing user directories.
-pub(crate) fn passive_permissions_line() -> String {
+pub(crate) fn full_disk_word(v: Option<bool>) -> &'static str {
+    match v {
+        Some(true) => "granted",
+        Some(false) => "not_granted",
+        None => "unknown",
+    }
+}
+
+pub(crate) fn passive_permissions_line_with(full_disk: Option<bool>) -> String {
     let notifications = crate::permission();
     let media = crate::permissions::media_snapshot();
     format!(
-        "Permissions (passive): full_disk=unknown, notifications={notifications}, camera={}, microphone={}",
+        "Permissions (passive): full_disk={}, notifications={notifications}, camera={}, microphone={}",
+        full_disk_word(full_disk),
         media_word(media.camera),
         media_word(media.microphone),
     )
+}
+
+/// Strictly passive macOS permission snapshot: uses only non-prompting authorization queries and
+/// the passive `~/Library/Safari` Full Disk Access probe (never probes removable volumes or prompts TCC).
+pub(crate) fn passive_permissions_line() -> String {
+    passive_permissions_line_with(crate::permissions::full_disk_passive())
 }
 
 fn strip_summary_controls(text: &str) -> String {

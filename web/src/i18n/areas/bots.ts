@@ -28,6 +28,7 @@ declare module '../index' {
     'bots.role.lead': true;
     'bots.role.partner': true;
     'bots.role.manager': true;
+    'bots.role.editTip': true;
     'bots.face.wrongType': true;
     'bots.seat.lead': true;
     'bots.model.follows': true;
@@ -55,6 +56,7 @@ declare module '../index' {
     'bots.levelsMoved': true;
     'bots.cmd.new': true;
     'bots.new.title': true;
+    'bots.new.chiefTitle': true;
     'bots.new.name': true;
     'bots.new.face': true;
     'bots.new.faceHint': true;
@@ -189,6 +191,7 @@ export const en = {
   'bots.role.lead': 'Lead',
   'bots.role.partner': 'Partner',
   'bots.role.manager': 'Manager',
+  'bots.role.editTip': 'Rename role title',
   'bots.face.wrongType': 'Portrait must be PNG, JPEG, WebP, or HEIC.',
   'bots.seat.lead': 'Lead of {project}',
   'bots.model.follows': 'follows {agent}',
@@ -216,6 +219,7 @@ export const en = {
   'bots.levelsMoved': 'Levels and worker models are in Bots, under Models and limits.',
   'bots.cmd.new': 'New bot… (a name and one sentence)',
   'bots.new.title': 'New bot',
+  'bots.new.chiefTitle': 'Set up {title}',
   'bots.new.name': 'Name',
   'bots.new.face': 'Another face',
   'bots.new.faceHint': 'Click the face for another one',
@@ -349,6 +353,7 @@ export const ko = {
   'bots.role.lead': '리드',
   'bots.role.partner': '파트너',
   'bots.role.manager': '매니저',
+  'bots.role.editTip': '역할 호칭 바꾸기',
   'bots.face.wrongType': '초상 이미지는 PNG, JPEG, WebP, HEIC만 됩니다.',
   'bots.seat.lead': '{project} 리더',
   'bots.model.follows': '{agent}을(를) 따름',
@@ -376,6 +381,7 @@ export const ko = {
   'bots.levelsMoved': '레벨과 워커 모델은 봇의 모델과 한도에 있습니다.',
   'bots.cmd.new': '새 봇…(이름과 한 문장)',
   'bots.new.title': '새 봇',
+  'bots.new.chiefTitle': '{title} 설정',
   'bots.new.name': '이름',
   'bots.new.face': '다른 얼굴',
   'bots.new.faceHint': '얼굴을 클릭하면 다른 얼굴로 바뀝니다',
@@ -509,6 +515,7 @@ export const ja = {
   'bots.role.lead': 'リード',
   'bots.role.partner': 'パートナー',
   'bots.role.manager': 'マネージャー',
+  'bots.role.editTip': '役割の呼び名を変更',
   'bots.face.wrongType': 'ポートレートは PNG、JPEG、WebP、HEIC のいずれかにしてください。',
   'bots.seat.lead': '{project} のリーダー',
   'bots.model.follows': '{agent} に従う',
@@ -536,6 +543,7 @@ export const ja = {
   'bots.levelsMoved': 'レベルとワーカーモデルはボットの「モデルと上限」にあります。',
   'bots.cmd.new': '新しいボット…（名前と 1 文）',
   'bots.new.title': '新しいボット',
+  'bots.new.chiefTitle': '{title}を設定',
   'bots.new.name': '名前',
   'bots.new.face': '別の顔',
   'bots.new.faceHint': '顔をクリックすると別の顔になります',
@@ -669,6 +677,7 @@ export const zhHans = {
   'bots.role.lead': '负责人',
   'bots.role.partner': '伙伴',
   'bots.role.manager': '经理',
+  'bots.role.editTip': '重命名角色称呼',
   'bots.face.wrongType': '头像必须是 PNG、JPEG、WebP 或 HEIC。',
   'bots.seat.lead': '{project} 的负责人',
   'bots.model.follows': '跟随 {agent}',
@@ -696,6 +705,7 @@ export const zhHans = {
   'bots.levelsMoved': '级别和执行者模型在“机器人”的“模型与限制”下。',
   'bots.cmd.new': '新建机器人…（一个名字和一句话）',
   'bots.new.title': '新建机器人',
+  'bots.new.chiefTitle': '设置{title}',
   'bots.new.name': '名称',
   'bots.new.face': '换个头像',
   'bots.new.faceHint': '点击头像换一个',
@@ -829,6 +839,7 @@ export const zhHant = {
   'bots.role.lead': '負責人',
   'bots.role.partner': '夥伴',
   'bots.role.manager': '經理',
+  'bots.role.editTip': '重新命名角色稱呼',
   'bots.face.wrongType': '頭像必須是 PNG、JPEG、WebP 或 HEIC。',
   'bots.seat.lead': '{project} 的負責人',
   'bots.model.follows': '遵循 {agent}',
@@ -856,6 +867,7 @@ export const zhHant = {
   'bots.levelsMoved': '等級和執行者模型位於「機器人」的「模型與限制」下。',
   'bots.cmd.new': '新增機器人…（一個名稱和一句話）',
   'bots.new.title': '新增機器人',
+  'bots.new.chiefTitle': '設定{title}',
   'bots.new.name': '名稱',
   'bots.new.face': '換個頭像',
   'bots.new.faceHint': '按一下頭像換一個',
@@ -989,6 +1001,7 @@ export const es = {
   'bots.role.lead': 'Líder',
   'bots.role.partner': 'Socio',
   'bots.role.manager': 'Gerente',
+  'bots.role.editTip': 'Cambiar título del rol',
   'bots.face.wrongType': 'El retrato debe ser PNG, JPEG, WebP o HEIC.',
   'bots.seat.lead': 'Líder de {project}',
   'bots.model.follows': 'sigue a {agent}',
@@ -1016,6 +1029,7 @@ export const es = {
   'bots.levelsMoved': 'Los niveles y los modelos de trabajadores están en Bots, en Modelos y límites.',
   'bots.cmd.new': 'Nuevo bot… (un nombre y una frase)',
   'bots.new.title': 'Nuevo bot',
+  'bots.new.chiefTitle': 'Configurar {title}',
   'bots.new.name': 'Nombre',
   'bots.new.face': 'Otra cara',
   'bots.new.faceHint': 'Haz clic en la cara para ver otra',
@@ -1149,6 +1163,7 @@ export const fr = {
   'bots.role.lead': 'Responsable',
   'bots.role.partner': 'Partenaire',
   'bots.role.manager': 'Manager',
+  'bots.role.editTip': 'Renommer le titre du rôle',
   'bots.face.wrongType': 'Le portrait doit être en PNG, JPEG, WebP ou HEIC.',
   'bots.seat.lead': 'Responsable de {project}',
   'bots.model.follows': 'suit {agent}',
@@ -1176,6 +1191,7 @@ export const fr = {
   'bots.levelsMoved': 'Les niveaux et les modèles des exécutants sont dans Bots, sous Modèles et limites.',
   'bots.cmd.new': 'Nouveau bot… (un nom et une phrase)',
   'bots.new.title': 'Nouveau bot',
+  'bots.new.chiefTitle': 'Configurer {title}',
   'bots.new.name': 'Nom',
   'bots.new.face': 'Un autre visage',
   'bots.new.faceHint': 'Cliquez sur le visage pour en changer',
@@ -1309,6 +1325,7 @@ export const pt = {
   'bots.role.lead': 'Líder',
   'bots.role.partner': 'Parceiro',
   'bots.role.manager': 'Gerente',
+  'bots.role.editTip': 'Renomear título da função',
   'bots.face.wrongType': 'O retrato precisa ser PNG, JPEG, WebP ou HEIC.',
   'bots.seat.lead': 'Líder de {project}',
   'bots.model.follows': 'segue {agent}',
@@ -1336,6 +1353,7 @@ export const pt = {
   'bots.levelsMoved': 'Níveis e modelos de executores estão em Bots, em Modelos e limites.',
   'bots.cmd.new': 'Novo bot… (um nome e uma frase)',
   'bots.new.title': 'Novo bot',
+  'bots.new.chiefTitle': 'Configurar {title}',
   'bots.new.name': 'Nome',
   'bots.new.face': 'Outro rosto',
   'bots.new.faceHint': 'Clique no rosto para ver outro',

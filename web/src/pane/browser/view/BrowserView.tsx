@@ -292,8 +292,11 @@ export function BrowserView({ space, insert, to, annotate = false, restore = '',
   const maxed = usePane().max[pane ?? ''] === true;
   const takeOver = () => {
     const target = { space, ...at };
-    void call('browser_take', target).catch(fail);
-    if (pane && !maxed) (tookMax.set(pane, target), setMax(pane, true));
+    void call('browser_take', target)
+      .then(() => {
+        if (pane && !maxed) (tookMax.set(pane, target), setMax(pane, true));
+      })
+      .catch(fail);
   };
   const sideWidth = () => pane && (tookMax.delete(pane), setMax(pane, false));
   const handedBack = () => pane && tookMax.delete(pane) && setMax(pane, false);
@@ -323,7 +326,7 @@ export function BrowserView({ space, insert, to, annotate = false, restore = '',
         {app && ctl && <HandBack space={space} state={ctl} back={handedBack} t={t} />}
         {note.button}
         {app && pane && !mine && (
-          <button type="button" className={maxed ? 'bib on' : 'bib'} aria-label={fullName} data-tip={fullName} onClick={maxed ? sideWidth : takeOver}>
+          <button type="button" className={maxed ? 'bib on' : 'bib'} aria-label={fullName} data-tip={fullName} disabled={!maxed && !live} onClick={maxed ? sideWidth : takeOver}>
             <BIcon name={maxed ? 'side' : 'full'} />
           </button>
         )}

@@ -191,7 +191,7 @@ pub enum Refusal {
     /// Private reach conflicts with sealed open-web reach, or a private parent requested a sealed child.
     ReachConflict { reason: String },
     /// A browser verb was called on a seat whose derived reach has no web access.
-    ReachDenied,
+    ReachDenied { source: Option<String> },
 }
 
 impl Refusal {
@@ -203,7 +203,7 @@ impl Refusal {
             Refusal::Depth { .. } => "depth_limit",
             Refusal::Bypass { .. } => "caps_bypass_denied",
             Refusal::ReachConflict { .. } => "reach_conflict",
-            Refusal::ReachDenied => "reach_denied",
+            Refusal::ReachDenied { .. } => "reach_denied",
         }
     }
 }
@@ -232,10 +232,16 @@ impl std::fmt::Display for Refusal {
                 "{code}: {flag} sets its own permission and your ceiling is {ceiling}; start it without that flag, with --permission {ceiling}"
             ),
             Refusal::ReachConflict { reason } => write!(f, "{code}: {reason}"),
-            Refusal::ReachDenied => write!(
-                f,
-                "{code}: browser access is disabled for this seat (it can load a connector or server that looks private or is unknown, or a named bot profile binding is used outside Home); for open web access, start a seat with no private connectors or servers, or with --no-mcp; or run the bot in Home with a named browser profile bound in Settings > Browser"
-            ),
+            Refusal::ReachDenied { source } => match source {
+                Some(src) => write!(
+                    f,
+                    "{code}: browser access is disabled for this seat (private source: {src}); for open web access, start a seat with no private connectors or servers, or with --no-mcp; or run the bot in Home with a named browser profile bound in Settings > Browser"
+                ),
+                None => write!(
+                    f,
+                    "{code}: browser access is disabled for this seat (it can load a connector or server that looks private or is unknown, or a named bot profile binding is used outside Home); for open web access, start a seat with no private connectors or servers, or with --no-mcp; or run the bot in Home with a named browser profile bound in Settings > Browser"
+                ),
+            },
         }
     }
 }

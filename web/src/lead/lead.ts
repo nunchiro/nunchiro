@@ -12,8 +12,9 @@ type Level = 'light' | 'standard' | 'deep';
  *  row for the next task. A teammate with a `model` has no levels ("Custom model"). Ticket 994: `agent` names the ACP agent
  *  of a teammate whose `kind` is `acp`. */
 export type Teammate = { id: string; name: string; job: string; kind: 'claude' | 'codex' | 'acp'; agent?: string | null; model?: string | null; effort?: string | null; project?: string | null; lead?: boolean; level?: Level | null; level_max?: Level | null; next_level?: Level | null };
+export type BotReach = { private: boolean; web: unknown; hands: boolean };
 /** `team_list`: the teammates and the folder every Home teammate works in (also Home's room). */
-export type Team = { teammates: Teammate[]; bots?: Bot[]; records?: Record<string, TrackRecord>; faces?: Record<string, FaceSidecar>; home: string; coordinators?: Record<string, string>; gone?: Record<string, string> }; // the session each place's user named its coordinator // ticket 1168: `bots`, the same roster with face, seat and model rule
+export type Team = { teammates: Teammate[]; bots?: Bot[]; records?: Record<string, TrackRecord>; faces?: Record<string, FaceSidecar>; reaches?: Record<string, BotReach>; home: string; coordinators?: Record<string, string>; gone?: Record<string, string> }; // the session each place's user named its coordinator // ticket 1168: `bots`, the same roster with face, seat and model rule
 
 const NONE: Team = { teammates: [], home: '' };
 let state: Team = NONE;

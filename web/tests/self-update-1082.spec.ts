@@ -17,6 +17,8 @@ type W = {
   __autoErr: string | null;
   __autoDefer: boolean;
   __resolveAuto?: () => void;
+  __checkDefer: boolean;
+  __resolveCheck?: (v: string | null) => void;
   __details: Release | null;
   __TAURI_INTERNALS__: unknown;
 };
@@ -25,10 +27,10 @@ const shell = (
   app: Page,
   folder: string,
   ready: string | null,
-  opts: { auto?: boolean; autoErr?: string | null; autoDefer?: boolean; details?: Release | null } = {},
+  opts: { auto?: boolean; autoErr?: string | null; autoDefer?: boolean; checkDefer?: boolean; details?: Release | null } = {},
 ) =>
   app.addInitScript(
-    ({ folder, ready, auto, autoErr, autoDefer, details }) => {
+    ({ folder, ready, auto, autoErr, autoDefer, checkDefer, details }) => {
       const w = window as unknown as W;
       w.__calls = [];
       w.__folder = folder;
@@ -36,6 +38,7 @@ const shell = (
       w.__auto = auto;
       w.__autoErr = autoErr;
       w.__autoDefer = autoDefer;
+      w.__checkDefer = checkDefer;
       w.__details = details;
       w.__TAURI_INTERNALS__ = {
         invoke: (cmd: string, args: Record<string, unknown>) => {
@@ -60,7 +63,14 @@ const shell = (
             }
             return Promise.resolve(w.__auto);
           }
-          if (cmd === 'rc_update_check') return Promise.resolve(w.__ready);
+          if (cmd === 'rc_update_check') {
+            if (w.__checkDefer && args?.manual === true) {
+              return new Promise<string | null>((resolve) => {
+                w.__resolveCheck = resolve;
+              });
+            }
+            return Promise.resolve(w.__ready);
+          }
           if (cmd === 'rc_update_details') return Promise.resolve(w.__details);
           if (cmd === 'rc_update_install') return Promise.reject('refused: the sha256 of nunchiro does not match the stamp');
           return Promise.resolve(null);
@@ -75,6 +85,7 @@ const shell = (
       auto: opts.auto ?? true,
       autoErr: opts.autoErr ?? null,
       autoDefer: opts.autoDefer ?? false,
+      checkDefer: opts.checkDefer ?? false,
       details: opts.details ?? null,
     },
   );
@@ -106,6 +117,14 @@ test('self_update_about_without_a_folder_is_off', async ({ app }) => {
   await openWindow(app, SELF);
   await openAbout(app);
   await expect(row(app).locator('.sds').first()).toHaveText('Off: no update folder is set.');
+  // Clicking Check now without a folder must stay off instead of claiming "No newer build".
+  await row(app).getByRole('button', { name: 'Check now' }).click();
+  await expect
+    .poll(async () => (await calls(app)).some((c) => c.cmd === 'rc_update_check' && c.args?.manual === true))
+    .toBe(true);
+  await expect(row(app).getByRole('button', { name: 'Check now' })).toBeEnabled();
+  await expect(row(app).locator('.sds').first()).toHaveText('Off: no update folder is set.');
+  await expect(row(app)).not.toContainText('No newer build');
   // Setting the folder sends it to the shell and checks at once.
   const field = row(app).getByRole('textbox', { name: 'Update folder' });
   await field.fill(BUILDS);
@@ -211,4 +230,53 @@ test('about_verified_update_hides_untrusted_release_link', async ({ app }) => {
   await openAbout(app);
   await expect(row(app).locator('[data-update-notes]')).toHaveText('Safe notes');
   await expect(row(app).locator('[data-update-link]')).toHaveCount(0);
+});
+
+test('release_build_with_feed_hides_off_message_and_folder_input', async ({ app }) => {
+  await shell(app, '', null);
+  await openWindow(app, { rcUpdates: true, hasFeed: true });
+  await openAbout(app);
+  await expect(row(app).locator('.sds').first()).toHaveText('Check for a new build.');
+  await expect(row(app)).not.toContainText('Off: no update folder is set.');
+  await expect(row(app).getByRole('textbox', { name: 'Update folder' })).toHaveCount(0);
+});
+
+test('about_updates_check_now_shows_checking_feedback_then_up_to_date', async ({ app }) => {
+  await shell(app, '', null, { checkDefer: true });
+  await openWindow(app, { rcUpdates: true, hasFeed: true });
+  await openAbout(app);
+  const btn = row(app).getByRole('button', { name: 'Check now' });
+  await btn.click();
+  await expect(btn).toBeDisabled();
+  await expect(btn).toHaveAttribute('aria-busy', 'true');
+  await expect(row(app).locator('.sds').first()).toHaveText('Checking…');
+  await expect.poll(() => app.evaluate(() => typeof (window as unknown as W).__resolveCheck)).toBe('function');
+  await app.evaluate(() => (window as unknown as W).__resolveCheck?.(null));
+  await expect(btn).toBeEnabled();
+  await expect(btn).not.toHaveAttribute('aria-busy', 'true');
+  await expect(row(app).locator('.sds').first()).toHaveText('No newer build');
+});
+
+test('about_updates_folder_input_waits_for_in_flight_check', async ({ app }) => {
+  await shell(app, '', null, { checkDefer: true });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  const field = row(app).getByRole('textbox', { name: 'Update folder' });
+  const btn = row(app).getByRole('button', { name: 'Check now' });
+  await btn.click();
+  await expect(btn).toBeDisabled();
+  await expect(field).toBeDisabled();
+  await expect.poll(() => app.evaluate(() => typeof (window as unknown as W).__resolveCheck)).toBe('function');
+  await app.evaluate(() => (window as unknown as W).__resolveCheck?.(null));
+  await expect(field).toBeEnabled();
+  await expect(row(app).locator('.sds').first()).toHaveText('Off: no update folder is set.');
+  // Once the in-flight check finishes, saving a folder triggers a fresh check for that folder.
+  await app.evaluate(() => {
+    const w = window as unknown as W;
+    w.__checkDefer = false;
+    w.__ready = 'def456abc';
+  });
+  await field.fill(BUILDS);
+  await field.press('Enter');
+  await expect(row(app).locator('.sds').first()).toHaveText('New build def456abc ready');
 });

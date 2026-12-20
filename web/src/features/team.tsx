@@ -32,10 +32,10 @@ const KINDS: ['claude' | 'codex', string][] = [
 ];
 // `model` and `effort`: '' is the agent's default. Ticket 990: `lead` leads its place (at most one; a second moves the role).
 // Ticket 992: `level` '' is Auto (`levelMax` '' no limit), else pinned; a `model` makes it a custom model, with no levels.
-export type Draft = { id?: string; name: string; job: string; kind: Kind; agent?: string; project: string; model: string; effort: string; lead: boolean; level?: '' | Level; levelMax?: '' | Level };
-export const draftOf = (m: Teammate): Draft => ({ id: m.id, name: m.name, job: m.job, kind: m.kind, agent: m.agent ?? '', project: m.project ?? '', model: m.model ?? '', effort: m.effort ?? '', lead: !!m.lead, level: isLevel(m.level) ? m.level : '', levelMax: isLevel(m.level_max) ? m.level_max : '' });
+export type Draft = { id?: string; name: string; job: string; kind: Kind; agent?: string; project: string; model: string; effort: string; lead: boolean; level?: '' | Level; levelMax?: '' | Level; privateReach?: boolean };
+export const draftOf = (m: Teammate, privateReach?: boolean): Draft => ({ id: m.id, name: m.name, job: m.job, kind: m.kind, agent: m.agent ?? '', project: m.project ?? '', model: m.model ?? '', effort: m.effort ?? '', lead: !!m.lead, level: isLevel(m.level) ? m.level : '', levelMax: isLevel(m.level_max) ? m.level_max : '', ...(privateReach !== undefined ? { privateReach } : {}) });
 /** The `team_save` op of a draft. */
-export const saveOp = ({ id, name, job, kind, agent, project, model, effort, lead, level, levelMax }: Draft) => ({ op: 'team_save', ...(id ? { id } : {}), name, job, kind, ...(kind === 'acp' && agent ? { agent } : {}), ...(project ? { project } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(lead ? { lead } : {}), ...(level && !model ? { level } : {}), ...(!level && levelMax && !model ? { level_max: levelMax } : {}) });
+export const saveOp = ({ id, name, job, kind, agent, project, model, effort, lead, level, levelMax, privateReach }: Draft) => ({ op: 'team_save', ...(id ? { id } : {}), name, job, kind, ...(kind === 'acp' && agent ? { agent } : {}), ...(project ? { project } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(lead ? { lead } : {}), ...(level && !model ? { level } : {}), ...(!level && levelMax && !model ? { level_max: levelMax } : {}), ...(privateReach !== undefined ? { private_reach: privateReach } : {}) });
 /** The draft's rule as a teammate's (`RuleText`, `ownLevel`). */
 const ruled = (d: Pick<Draft, 'kind' | 'agent' | 'model' | 'effort' | 'level' | 'levelMax' | 'lead'>) => ({ kind: d.kind, agent: d.agent, model: d.model, effort: d.effort, level: d.level, level_max: d.levelMax, lead: d.lead });
 

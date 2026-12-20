@@ -347,9 +347,14 @@ fn skill_get_is_scoped_to_current_seats_bot() {
         }
     });
 
+    let fake_home = h.join("fake-home");
+    fs::create_dir_all(&fake_home).unwrap();
+
     let run = |args: &[&str]| {
         git_env::scrubbed(bin())
             .args(args)
+            .current_dir(&h)
+            .env("HOME", &fake_home)
             .env("NUNCHIRO_HOME", &h)
             .env("NUNCHIRO_SESSION", "sess-1")
             .env("NUNCHIRO_TOKEN", "tok-1")
@@ -374,6 +379,8 @@ fn skill_get_is_scoped_to_current_seats_bot() {
     let spoofed = refused(
         git_env::scrubbed(bin())
             .args(["skill", "get", "secret-skill"])
+            .current_dir(&h)
+            .env("HOME", &fake_home)
             .env("NUNCHIRO_HOME", &h)
             .env("NUNCHIRO_SESSION", "sess-bot-b")
             .env("NUNCHIRO_TOKEN", "tok-1")
@@ -386,6 +393,8 @@ fn skill_get_is_scoped_to_current_seats_bot() {
     // must still resolve its own bot via AgentGet { id: "self" } and read its skill cleanly.
     let acp_own = ok(git_env::scrubbed(bin())
         .args(["skill", "get", "morning-brief"])
+        .current_dir(&h)
+        .env("HOME", &fake_home)
         .env("NUNCHIRO_HOME", &h)
         .env_remove("NUNCHIRO_SESSION")
         .env_remove("NUNCHIRO_TOKEN")

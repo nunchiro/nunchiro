@@ -29,13 +29,38 @@ pub struct StaffingReceipt {
     pub assigned: bool,
 }
 
+impl Task {
+    pub(crate) fn bindable_route(&self, receipt: &str) -> Result<usize, String> {
+        if self.closed.is_some() {
+            return Err(format!("no open task {}", self.id));
+        }
+        self.staffing
+            .iter()
+            .position(|r| r.receipt == receipt && !r.assigned && r.session.is_none())
+            .ok_or_else(|| "operation not granted".into())
+    }
+}
+
 impl Ledger {
-    pub(crate) fn staffing_key(&self, id: &str, role: &str, key: &str) -> Result<String, String> {
+    pub(crate) fn staffing_key(
+        &self,
+        id: &str,
+        role: &str,
+        key: &str,
+        stale: impl Fn(&str) -> bool,
+    ) -> Result<String, String> {
         let mut result = String::new();
         self.change_task_with_wakes(id, |t, _| {
             if t.closed.is_some() {
                 return Err(format!("no open task {id}"));
             }
+            // A retired start needs a new token: admission also remembers the original token.
+            t.staffing.retain(|r| {
+                !(r.role == role
+                    && r.key == key
+                    && !r.assigned
+                    && r.session.as_deref().is_some_and(&stale))
+            });
             if let Some(r) = t
                 .staffing
                 .iter()
@@ -69,14 +94,8 @@ impl Ledger {
         strict: bool,
     ) -> Result<(), String> {
         self.change_task_with_wakes(id, |t, _| {
-            let r = t
-                .staffing
-                .iter_mut()
-                .find(|r| r.receipt == receipt && !r.assigned && r.session.is_none())
-                .ok_or("operation not granted")?;
-            if t.closed.is_some() {
-                return Err(format!("no open task {id}"));
-            }
+            let index = t.bindable_route(receipt)?;
+            let r = &mut t.staffing[index];
             r.session = Some(session.into());
             r.route = Some(stamp.clone());
             r.fingerprint = fp;
@@ -84,6 +103,14 @@ impl Ledger {
             Ok(true)
         })?;
         Ok(())
+    }
+    pub(crate) fn retire_unassigned(&self, id: &str, session: &str) {
+        let _ = self.change_task_with_wakes(id, |t, _| {
+            let before = t.staffing.len();
+            t.staffing
+                .retain(|r| r.assigned || r.session.as_deref() != Some(session));
+            Ok(before != t.staffing.len())
+        });
     }
     pub(crate) fn release_route(&self, id: &str, receipt: &str, session: &str) {
         let _ = self.change_task_with_wakes(id, |t, _| {

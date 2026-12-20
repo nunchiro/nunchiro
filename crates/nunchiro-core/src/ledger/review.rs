@@ -388,6 +388,7 @@ fn launch_review_seat(
     ) {
         if let Ok(mut sessions) = registry.lock() {
             let _ = sessions.close(&session.id, false, false);
+            ledger.retire_unassigned(&task.id, &session.id);
         }
         return Err(e);
     }

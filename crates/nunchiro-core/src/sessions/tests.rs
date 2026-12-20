@@ -11071,7 +11071,7 @@ fn handoff_core(name: &str) -> (std::sync::Mutex<Sessions>, ScratchDir, String) 
     let id = cat_as(&mut core, &home, AgentKind::Claude);
     (std::sync::Mutex::new(core), home, id)
 }
-fn cat_as(core: &mut Sessions, home: &Path, kind: AgentKind) -> String {
+pub(super) fn cat_as(core: &mut Sessions, home: &Path, kind: AgentKind) -> String {
     let mut launch = core
         .launch(StartSession {
             account: None,

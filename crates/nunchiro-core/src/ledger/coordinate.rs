@@ -80,18 +80,6 @@ impl Ledger {
         })
     }
 
-    /// SET-2: persist and reuse a durable staffing receipt on `Task.staff_receipt` before sending Start
-    /// so retries of the same unassigned staffing attempt deduplicate on the destination core.
-    pub fn ensure_staff_receipt(&self, id: &str, role: &str) -> Result<String, String> {
-        let role = role.to_ascii_lowercase().replace(' ', "-");
-        let receipt = self.staffing_key(id, &role, "")?;
-        self.change_task_with_wakes(id, |t, _| {
-            t.staff_receipt = Some(receipt.clone());
-            Ok(true)
-        })?;
-        Ok(receipt)
-    }
-
     /// Each place's coordinator session, where the user named one.
     pub fn coordinator_map(&self) -> std::collections::BTreeMap<PathBuf, String> {
         self.read()

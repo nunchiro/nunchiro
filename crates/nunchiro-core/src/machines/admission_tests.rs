@@ -816,15 +816,27 @@ fn durable_staff_receipt_reused_across_retries_and_cleared_on_assign() {
         .make(&canon, None, "Ship feature", &[], false, 1000)
         .unwrap();
 
-    let r1 = ledger.ensure_staff_receipt(&task.id, "Builder").unwrap();
-    let r2 = ledger.ensure_staff_receipt(&task.id, "Builder").unwrap();
+    let r1 = ledger
+        .staffing_key(&task.id, "builder", "", |_| false)
+        .unwrap();
+    let r2 = ledger
+        .staffing_key(&task.id, "builder", "", |_| false)
+        .unwrap();
     assert_eq!(
         r1, r2,
         "retry before assign must reuse the exact persisted staff receipt"
     );
     assert!(!r1.contains("builder"));
 
-    // Assigning a seat clears staff_receipt so a later role staffing gets a fresh receipt.
+    // Bind exactly as a routed start does before assignment.
+    use crate::sessions::launch_plan;
+    launch_plan::tests::verified(&dir, &canon, crate::accounts::Agent::Codex);
+    let core = std::sync::Mutex::new(crate::sessions::Sessions::open(&dir).unwrap());
+    let route = launch_plan::explain(&core, &dir, &task, "Builder", None).unwrap();
+    let stamp = serde_json::from_value(route["winner"].clone()).unwrap();
+    ledger
+        .bind_route(&task.id, &r1, "s-builder", &stamp, None, false)
+        .unwrap();
     ledger
         .seat_as(
             &task.id,
@@ -838,10 +850,12 @@ fn durable_staff_receipt_reused_across_retries_and_cleared_on_assign() {
         )
         .unwrap();
     // Re-staffing the SAME role ("Builder") after seat_as must produce a brand-new receipt.
-    let r3 = ledger.ensure_staff_receipt(&task.id, "Builder").unwrap();
+    let r3 = ledger
+        .staffing_key(&task.id, "builder", "", |_| false)
+        .unwrap();
     assert_ne!(
         r3, r1,
-        "seat_as must clear staff_receipt so re-staffing the same role gets a fresh receipt"
+        "seat_as must finish the attempt so the same role gets a fresh receipt"
     );
     assert!(!r3.contains("builder"));
     let _ = std::fs::remove_dir_all(&dir);

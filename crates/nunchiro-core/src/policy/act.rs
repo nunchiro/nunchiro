@@ -710,6 +710,7 @@ fn start_follows_locked(
         id != session.id && sessions.seat_now(id).live
     }) {
         let _ = sessions.close(&session.id, false, false);
+        ledger.retire_unassigned(&task.id, &session.id);
         return Err(e);
     }
     Ok(session)

@@ -112,8 +112,8 @@ fn load_rows(home: &Path) -> Result<Vec<crate::usage::Row>, String> {
     Ok(rows)
 }
 // Snapshot just the live account paths. Reading rollout files must not hold the registry lock.
-fn current_rows(registry: &Registry, home: &Path) -> Result<Vec<crate::usage::Row>, String> {
-    let folders = {
+pub(super) fn current_rows(registry: &Registry) -> Result<Vec<crate::usage::Row>, String> {
+    let (home, folders) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -123,9 +123,9 @@ fn current_rows(registry: &Registry, home: &Path) -> Result<Vec<crate::usage::Ro
             .filter(|e| e.agent_live())
             .filter_map(|e| pools::SeatRow::of(&e.meta))
             .collect::<Vec<_>>();
-        pools::seat_folders(home, &live)
+        (s.home.clone(), pools::seat_folders(&s.home, &live))
     };
-    let mut rows = load_rows(home)?;
+    let mut rows = load_rows(&home)?;
     let limits = pools::seat_limits(&folders, (crate::queue::now_ms() / 1000) as i64);
     pools::with_seat_limits(&mut rows, &limits);
     Ok(rows)
@@ -151,8 +151,6 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
         declared_maker: None,
     });
     let id = PoolId(h.0.clone());
-    let auto =
-        billing::listed(&s.settings.features, billing::AUTO_KEY).is_some_and(|p| p.contains(&id));
     world.pools.push(PoolFacts {
         folder_trusted: true,
         id,
@@ -161,7 +159,7 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
         signed_in: SignedIn::Unknown,
         windows: vec![],
         fingerprint: None,
-        auto,
+        auto: false,
         overage: billing::Overage::Unknown,
     });
 }
@@ -330,12 +328,20 @@ fn ceiling(s: &Sessions, task: &Task, place: &Place, id: Option<&str>) -> Author
         .seats
         .iter()
         .find(|seat| seat.session == id)
-        .map(|seat| facts::authority_of(&crate::caps::of_seat(seat, place)))
+        .map(|seat| {
+            let mut cap = facts::authority_of(&crate::caps::of_seat(seat, place));
+            if seat.caps.is_none() {
+                cap.reach = nunchiro_safety::authority::Reach::TOP;
+            }
+            cap
+        })
         .unwrap_or_else(Authority::top);
     if let Some(e) = s.entries.get(id) {
         cap.write &= !s.launched_read_only(id);
         cap.machine = e.meta.machine_access.map(facts::machine_of);
-        cap.reach = facts::reach_of(e.meta.reach.unwrap_or_default());
+        cap.reach = cap
+            .reach
+            .meet(facts::reach_of(e.meta.reach.unwrap_or_default()));
         if let Some(g) = &e.meta.effective_grants {
             cap.native_mcp = g.native_mcp;
             cap.mcp = cap.mcp.meet(&nunchiro_safety::authority::Allow::only(
@@ -371,19 +377,18 @@ fn decide(
     if req.pin || role.model.is_some() || req.role.kind == AgentKind::Acp {
         asked.pin.harness = Some(role.harness.clone());
     }
-    if let Some(label) = req.account.as_ref().or(place.account.as_ref()) {
-        asked.pin.pool = Some(
-            world
-                .labels
-                .iter()
-                .find(|(p, l)| {
-                    p.as_str()
-                        .starts_with(&format!("{}:", role.harness.as_str()))
-                        && l.as_deref().unwrap_or_default() == label
-                })
-                .map(|(p, _)| p.clone())
-                .unwrap_or_else(|| PoolId(String::new())),
-        );
+    if req.role.kind == AgentKind::Acp {
+        asked.pin.pool = Some(PoolId(role.harness.0.clone()));
+    } else if let Some(label) = req.account.as_ref().or(place.account.as_ref()) {
+        let prefix = format!("{}:", role.harness.as_str());
+        asked.pin.pool = world
+            .labels
+            .iter()
+            .find(|(p, l)| {
+                p.as_str().starts_with(&prefix) && l.as_deref().unwrap_or_default() == label
+            })
+            .map(|(p, _)| p.clone())
+            .or_else(|| req.account.as_ref().map(|_| PoolId(String::new())));
     }
     asked.follows.extend(req.prior.map(String::from));
     let task = task_facts(s, req.task);
@@ -400,7 +405,9 @@ fn decide(
             .and_then(|id| session_pool(&s.entries.get(&id)?.meta)),
     };
     let slot = facts::slot_authority(&role, []);
-    let limits = facts::authority_of(&crate::caps::staffed(req.role.kind, role.writes, place));
+    let mut limits = facts::authority_of(&crate::caps::staffed(req.role.kind, role.writes, place));
+    // staffed() has no reach request. The launch derives actual reach from the place and lineage.
+    limits.reach = nunchiro_safety::authority::Reach::TOP;
     let parent = ceiling(s, req.task, place, req.caller);
     let prior = req.prior.map(|id| ceiling(s, req.task, place, Some(id)));
     let ask = Ask {
@@ -472,7 +479,7 @@ pub(crate) fn explain(
         key: "",
     };
     let place = Ledger::open(home).try_place(&task.place)?;
-    let rows = current_rows(registry, home)?;
+    let rows = current_rows(registry)?;
     let s = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
@@ -519,6 +526,15 @@ pub(crate) fn recover(
     let mut s = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
+    if !s.seat_now(id).live {
+        if key.is_empty() && !receipt.assigned {
+            Ledger::open(&s.home).retire_unassigned(&task.id, id);
+            return Ok(None);
+        }
+        return Err(format!(
+            "start_receipt_stale: session {id} is no longer live"
+        ));
+    }
     let mut session = s.session_of(id).map_err(|_| {
         format!("start_receipt_stale: this receipt already started session {id} before the origin core restarted; close that session or use a new receipt")
     })?;
@@ -551,7 +567,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     let ledger = Ledger::open(home);
     let task = req.task;
     let place = ledger.try_place(&task.place)?;
-    let rows = current_rows(registry, home)?;
+    let rows = current_rows(registry)?;
     let mut s = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
@@ -563,7 +579,9 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     if !req.key.is_empty() {
         crate::machines::admission::check_receipt(req.key)?;
     }
-    let receipt = ledger.staffing_key(&task.id, role_id, req.key)?;
+    let receipt = ledger.staffing_key(&task.id, role_id, req.key, |id| {
+        req.key.is_empty() && !s.seat_now(id).live
+    })?;
     s.worker_slots
         .pending
         .retain(|_, p| p.expires > Instant::now());
@@ -594,6 +612,9 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     role.kind = match stamp.harness.as_str() {
         "claude" => AgentKind::Claude,
         "codex" => AgentKind::Codex,
+        h if role.kind == AgentKind::Acp && h == RoleFacts::of(&role).harness.as_str() => {
+            AgentKind::Acp
+        }
         _ => return Err("operation not granted".into()),
     };
     let account = world.labels.get(&stamp.pool).cloned().flatten();
@@ -606,13 +627,13 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     start.effort = stamp.effort.clone();
     start.account = account;
     start.args = crate::ledger::staff_args(home, &ledger, task, &role);
-    if req.effort.is_some() {
+    if req.effort.is_some() && role.kind != AgentKind::Acp {
         super::check_model(role.kind, start.model.as_deref(), start.effort.as_deref())?;
     }
     let pool = world
         .pools
         .into_iter()
-        .find(|p| p.id == stamp.pool && p.auto)
+        .find(|p| p.id == stamp.pool && (p.auto || role.kind == AgentKind::Acp))
         .ok_or("operation not granted")?;
     let lease = reserve(&s, &pool)?;
     let strict = role.model.is_some() || role.verdict && place.reviewer_family;
@@ -625,6 +646,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
         stamp,
         authority: d.authority,
         strict,
+        owner_move: false,
         expires: Instant::now() + SLOT_LEASE,
         _lease: lease,
     };
@@ -705,22 +727,26 @@ pub(crate) fn attach(
 ) -> Result<Launch, String> {
     if let Some(r) = reservation {
         let p = &r.plan;
-        let mut permit =
-            AccountPermit::mint(&p.task, &r.receipt, &p.pool).ok_or("operation not granted")?;
-        let agent = accounts::agent_of(launch.start.kind).ok_or("operation not granted")?;
-        let start: StartSession =
-            serde_json::from_value(p.start.clone()).map_err(|e| e.to_string())?;
-        let config = start
-            .account
-            .as_deref()
-            .filter(|a| !a.is_empty())
-            .map(|l| accounts::folder_by_label(&launch.home, agent, l))
-            .transpose()?;
-        let id = identity(agent, config.as_ref().map(|(d, _)| d.as_path()));
-        if !permit.consume(&p.task, &r.receipt, &id) {
-            return Err("operation not granted".into());
+        if launch.start.kind == AgentKind::Acp {
+            check_acp(p, &launch)?;
+        } else {
+            let mut permit = AccountPermit::mint(&p.task, &r.receipt, &p.pool, p.owner_move)
+                .ok_or("operation not granted")?;
+            let agent = accounts::agent_of(launch.start.kind).ok_or("operation not granted")?;
+            let start: StartSession =
+                serde_json::from_value(p.start.clone()).map_err(|e| e.to_string())?;
+            let config = start
+                .account
+                .as_deref()
+                .filter(|a| !a.is_empty())
+                .map(|l| accounts::folder_by_label(&launch.home, agent, l))
+                .transpose()?;
+            let id = identity(agent, config.as_ref().map(|(d, _)| d.as_path()));
+            if !permit.consume(&p.task, &r.receipt, &id) {
+                return Err("operation not granted".into());
+            }
+            launch.start.account = start.account;
         }
-        launch.start.account = start.account;
         launch.read_only |= !p.authority.write;
         let cap = match p.authority.permission {
             crate::api::PermissionChoice::Ask => {
@@ -732,14 +758,30 @@ pub(crate) fn attach(
             crate::api::PermissionChoice::Auto => Some(crate::machines::MachineAccess::Auto),
             _ => None,
         };
-        launch = launch.with_inherited_machine_cap(cap);
+        let machine = p.authority.machine.map(|access| {
+            use crate::machines::MachineAccess;
+            use nunchiro_safety::authority::MachineAccess as Bound;
+            match access {
+                Bound::ApprovalRequired => MachineAccess::ApprovalRequired,
+                Bound::AutoAcceptEdits => MachineAccess::AutoAcceptEdits,
+                Bound::Auto => MachineAccess::Auto,
+                Bound::FullAccess => MachineAccess::FullAccess,
+            }
+        });
+        launch = launch
+            .with_inherited_machine_cap(machine)
+            .with_inherited_machine_cap(cap);
         launch.routing = Some(r);
     }
     Ok(launch)
 }
 /// A standalone account switch carries no task permit. Still require a verified plan
 /// before stopping the existing process.
-pub(super) fn standalone_plan(s: &Sessions, launch: &Launch) -> Result<(), String> {
+pub(super) fn standalone_plan(
+    s: &Sessions,
+    launch: &Launch,
+    owner_move: bool,
+) -> Result<(), String> {
     let agent = accounts::agent_of(launch.start.kind).ok_or("operation not granted")?;
     let config = launch.config.as_ref().map(|(_, p)| p.as_path());
     let pool = identity(agent, config);
@@ -748,13 +790,14 @@ pub(super) fn standalone_plan(s: &Sessions, launch: &Launch) -> Result<(), Strin
         .split_once(':')
         .ok_or("operation not granted")?;
     let folder = accounts::config_home(launch.start.kind, config);
-    if billing::of(
-        &s.settings.features,
-        agent,
-        id,
-        folder.as_deref(),
-        Some(&launch.cwd),
-    ) != Billing::Plan
+    if !owner_move && !billing::auto_pools(&s.settings.features, &|_| true).contains(&pool)
+        || billing::of(
+            &s.settings.features,
+            agent,
+            id,
+            folder.as_deref(),
+            Some(&launch.cwd),
+        ) != Billing::Plan
         || s.worker_slots
             .cooldowns
             .active(crate::queue::now_ms())
@@ -766,28 +809,46 @@ pub(super) fn standalone_plan(s: &Sessions, launch: &Launch) -> Result<(), Strin
     Ok(())
 }
 
+fn check_acp(p: &Pending, launch: &Launch) -> Result<(), String> {
+    let agent = p
+        .stamp
+        .harness
+        .as_str()
+        .strip_prefix("acp:")
+        .filter(|a| !a.is_empty());
+    if agent.is_none()
+        || launch.start.args.first().map(String::as_str) != agent
+        || p.pool.id.as_str() != p.stamp.harness.as_str()
+        || launch.start.account.is_some()
+        || launch.config.is_some()
+        || p.expires <= Instant::now()
+    {
+        return Err("operation not granted".into());
+    }
+    Ok(())
+}
+
 pub(super) fn validate(s: &Sessions, launch: &Launch) -> Result<(), String> {
     let Some(r) = &launch.routing else {
         return Ok(());
     };
     let p = &r.plan;
+    if launch.start.kind == AgentKind::Acp {
+        return check_acp(p, launch);
+    }
     let agent = accounts::agent_of(launch.start.kind).ok_or("operation not granted")?;
     let config = launch.config.as_ref().map(|(_, p)| p.as_path());
     let id = identity(agent, config);
-    if id != p.pool.id
-        || p.expires <= Instant::now()
-        || fingerprint(&id) != p.pool.fingerprint
-        || !billing::auto_pools(&s.settings.features, &|_| true).contains(&id)
-    {
+    if id != p.pool.id || p.expires <= Instant::now() || fingerprint(&id) != p.pool.fingerprint {
         return Err("operation not granted".into());
     }
-    standalone_plan(s, launch)
+    standalone_plan(s, launch, p.owner_move)
 }
-pub(super) fn bind(
+pub(super) fn checked_stamp(
     s: &Sessions,
     launch: &Launch,
     reach: Option<crate::caps::Reach>,
-) -> Result<(), String> {
+) -> Result<Option<nunchiro_vocab::RouteStamp>, String> {
     validate(s, launch)?;
     if let Some(r) = &launch.routing
         && !facts::reach_of(reach.unwrap_or_default()).le(r.plan.authority.reach)
@@ -811,6 +872,18 @@ pub(super) fn bind(
             }
             stamp.maker_seen = Some(seen);
         }
+        return Ok(Some(stamp));
+    }
+    Ok(None)
+}
+
+pub(super) fn bind(
+    s: &Sessions,
+    launch: &Launch,
+    reach: Option<crate::caps::Reach>,
+) -> Result<(), String> {
+    if let (Some(r), Some(stamp)) = (&launch.routing, checked_stamp(s, launch, reach)?) {
+        let p = &r.plan;
         Ledger::open(&launch.home).bind_route(
             &p.task,
             &r.receipt,
@@ -848,6 +921,7 @@ pub(super) fn stamp(s: &mut Sessions, session: &mut Session, launch: &Launch) {
 }
 
 /// Continue only on the same harness, preserving the conversation and every prior capability ceiling.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn replacement(
     s: &mut Sessions,
     task: &Task,
@@ -856,6 +930,8 @@ pub(super) fn replacement(
     account: Option<&str>,
     model: Option<&str>,
     caller: Option<&str>,
+    owner_move: bool,
+    rows: &[crate::usage::Row],
 ) -> Result<(String, Reservation), String> {
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(&s.home);
@@ -883,7 +959,7 @@ pub(super) fn replacement(
         pin: true,
         key: &meta.id,
     };
-    let mut world = supply(s, &meta.cwd, &load_rows(&s.home)?, now);
+    let mut world = supply(s, &meta.cwd, rows, now);
     let tried = super::failover::lineage_accounts(s, task, &meta.id);
     world.pools.retain(|p| {
         let label = world
@@ -891,8 +967,8 @@ pub(super) fn replacement(
             .get(&p.id)
             .and_then(|a| a.as_deref())
             .unwrap_or("");
-        p.id == old
-            || account.map_or_else(
+        p.id != old
+            && account.map_or_else(
                 || place.failover.iter().any(|a| a == label) && !tried.iter().any(|a| a == label),
                 |a| a == label,
             )
@@ -906,12 +982,6 @@ pub(super) fn replacement(
         super::failover::raise_no_account(s, &ledger, task, &meta.label);
         return super::failover::no_account();
     }
-    let retry = s
-        .quota_until(&meta.id)
-        .and_then(|n| u64::try_from(n).ok())
-        .map(|n| n.saturating_mul(1000))
-        .unwrap_or_else(|| now.saturating_add(60_000));
-    s.worker_slots.cooldowns.block(old, retry);
     let mut limits = place.clone();
     limits.account = None;
     let d = decide(s, &req, &limits, &world, now).map_err(|e| {
@@ -929,11 +999,16 @@ pub(super) fn replacement(
     let pool = world
         .pools
         .into_iter()
-        .find(|p| p.id == d.stamp.pool && p.auto)
+        .find(|p| p.id == d.stamp.pool && (p.auto || owner_move))
         .ok_or("operation not granted")?;
     let label = world.labels.remove(&pool.id).flatten().unwrap_or_default();
     let lease = reserve(s, &pool)?;
-    let receipt = ledger.staffing_key(&task.id, &seat.role, &format!("replace-{}", meta.id))?;
+    let receipt = ledger.staffing_key(
+        &task.id,
+        &seat.role,
+        &format!("replace-{}", meta.id),
+        |id| !s.seat_now(id).live,
+    )?;
     let plan = Pending {
         task: task.id.clone(),
         caller: caller.map(String::from),
@@ -942,12 +1017,80 @@ pub(super) fn replacement(
         pool,
         stamp: d.stamp,
         authority: d.authority,
-        strict: role.verdict && place.reviewer_family
-            || meta.route.as_ref().is_some_and(|r| r.model.is_some()),
+        strict: meta.model_strict || role.verdict && place.reviewer_family,
+        owner_move,
         expires: Instant::now() + SLOT_LEASE,
         _lease: lease,
     };
     Ok((label, Reservation { plan, receipt }))
+}
+
+pub(crate) fn verify_reviewer(
+    s: &Sessions,
+    task: &Task,
+    seat: &crate::ledger::Seat,
+    cross: bool,
+) -> Result<(), String> {
+    let route = runtime_route(s, &seat.session);
+    if let Some(r) = task
+        .staffing
+        .iter()
+        .find(|r| r.session.as_ref() == Some(&seat.session) && r.strict)
+    {
+        let expected = r.route.as_ref().ok_or("operation not granted")?;
+        let actual = route.ok_or("operation not granted")?;
+        let meta = &s
+            .entries
+            .get(&seat.session)
+            .ok_or("operation not granted")?
+            .meta;
+        if expected.harness != actual.harness
+            || expected.pool != actual.pool
+            || expected.model != actual.model
+            || expected.model.is_some() && expected.model != meta.model
+            || !actual
+                .maker_seen
+                .as_ref()
+                .is_some_and(|seen| expected.maker.matches(seen))
+        {
+            return Err("operation not granted".into());
+        }
+    }
+    if cross {
+        let maker = seat_maker(s, seat);
+        if task
+            .writer_facts
+            .iter()
+            .any(|w| !w.maker.differs_from(&maker))
+            || task
+                .seats
+                .iter()
+                .filter(|w| w.writes)
+                .any(|w| !seat_maker(s, w).differs_from(&maker))
+        {
+            return Err("operation not granted".into());
+        }
+    }
+    Ok(())
+}
+
+fn seat_maker(s: &Sessions, seat: &crate::ledger::Seat) -> Maker {
+    let meta = s.entries.get(&seat.session).map(|e| &e.meta);
+    if let Some(m) = meta
+        && m.route.is_some()
+    {
+        return runtime_route(s, &seat.session)
+            .and_then(|r| r.maker_seen.clone())
+            .unwrap_or_else(Maker::unknown);
+    }
+    if let Some(r) = &seat.route {
+        return r.maker_seen.clone().unwrap_or_else(Maker::unknown);
+    }
+    match meta.map(|m| m.kind).or(seat.kind) {
+        Some(AgentKind::Claude) => Maker("anthropic".into()),
+        Some(AgentKind::Codex) => Maker("openai".into()),
+        _ => Maker::unknown(),
+    }
 }
 
 pub(crate) fn runtime_route<'a>(
@@ -1014,7 +1157,10 @@ pub(super) fn tick(s: &mut Sessions, now: u64) {
         };
         if t.closed.is_none() && t.wait.as_ref().is_some_and(|w| w.by == "quota") {
             let target = s.seat_of(&wake.to).unwrap_or_else(|| wake.to.clone());
-            if target != "owner" && s.core_line(&target, wake.line.clone()).is_err() {
+            if target != "owner"
+                && s.seat_now(&target).live
+                && s.core_line(&target, wake.line.clone()).is_err()
+            {
                 continue;
             }
         }

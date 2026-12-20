@@ -446,23 +446,10 @@ pub fn may_verdict(
             task.id, task.id
         ));
     }
-    if let Some(r) = task
-        .staffing
-        .iter()
-        .find(|r| r.session.as_ref() == Some(&seat.session) && r.strict)
-    {
-        let seen = crate::sessions::launch_plan::runtime_route(sessions, &seat.session)
-            .and_then(|s| s.maker_seen.as_ref())
-            .ok_or("operation not granted")?;
-        if !r.route.as_ref().is_some_and(|s| s.maker.matches(seen))
-            || task
-                .writer_facts
-                .iter()
-                .any(|w| !w.maker.differs_from(seen))
-        {
-            return Err("operation not granted".into());
-        }
-    }
+    let cross = Ledger::open(sessions.home())
+        .try_place(&task.place)?
+        .reviewer_family;
+    crate::sessions::launch_plan::verify_reviewer(sessions, task, seat, cross)?;
     let same_bot = seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot);
     let own = if seat.briefed_by == Some(BriefBy::Core) {
         same_bot
@@ -996,6 +983,7 @@ fn op_hand(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::a
             if let Some(seat) = &resolved.new_seat {
                 hand_failure(ctx, &task, seat.follows.as_deref(), err);
                 writer::rollback(|| registry.lock().ok(), &seat.session);
+                ledger.retire_unassigned(&task.id, &seat.session);
             }
         })?;
     reply_task(registry, home, updated)
@@ -1133,6 +1121,7 @@ fn start_hand_seat(
         if let Err(err) = sessions.seated(&session.id, level) {
             drop(sessions);
             writer::rollback(|| registry.lock().ok(), &session.id);
+            ledger.retire_unassigned(&task.id, &session.id);
             return Err(err);
         }
         let known = sessions.seat_bot(&session.id);

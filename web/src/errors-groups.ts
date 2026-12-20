@@ -36,6 +36,7 @@ export const GROUPS: Record<string, string[]> = {
     'could not reach OpenRouter to check key limits', 'could not reach OpenRouter to check credits',
   ],
   'err.g.extGone': [
+    "start_receipt_stale: session {} is no longer live",
     "no task {}", "no note {}", "no open loop {}", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "no teammate {}", // team.rs (ticket 970)
    

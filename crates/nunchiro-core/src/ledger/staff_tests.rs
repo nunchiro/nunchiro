@@ -66,6 +66,12 @@ fn an_acp_role_reads_its_own_level_row_not_codex() {
         .make(&proj, None, "Check ACP level", &[], false, 1)
         .unwrap();
 
+    let preview = launch_plan::explain(&sessions, &home, &task, "Agy reviewer", None).unwrap();
+    let candidate = &preview["winner"];
+    assert_eq!(candidate["harness"], "acp:antigravity");
+    assert_eq!(candidate["model"], "model-deep");
+    assert_eq!(candidate["effort"], "high");
+
     let reply = staff_plan(
         &sessions,
         &home,
@@ -78,26 +84,25 @@ fn an_acp_role_reads_its_own_level_row_not_codex() {
         None,
         StaffFor::Request(None),
     )
-    .expect_err("an ACP model list alone is not proof of plan billing");
-    assert!(reply.contains("Agy reviewer"));
-    let preview = launch_plan::explain(&sessions, &home, &task, "Agy reviewer", None).unwrap();
-    let candidate = preview["rejected"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["harness"] == "acp:antigravity")
-        .unwrap();
-    assert_eq!(candidate["model"], "model-deep");
-    assert_eq!(candidate["effort"], "high");
-    assert!(
-        candidate["codes"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("overflow_off"))
+    .unwrap();
+    let crate::api::Reply::Staff {
+        session,
+        route: Some(route),
+        ..
+    } = reply
+    else {
+        panic!("missing adapter plan");
+    };
+    assert_eq!(
+        session.args.first().map(String::as_str),
+        Some("antigravity")
     );
-    let role = staff_role(&home, "Agy reviewer", None, None).unwrap();
-    let args = staff_args(&home, &Ledger::open(&home), &task, &role);
-    assert_eq!(args.first().map(String::as_str), Some("antigravity"));
+    assert_eq!(session.model.as_deref(), Some("model-deep"));
+    assert_eq!(session.effort.as_deref(), Some("high"));
+    assert_eq!(route.billing, nunchiro_vocab::Billing::Unknown);
+    // The reservation occupies the adapter's only unverified slot.
+    let held = launch_plan::explain(&sessions, &home, &task, "Agy reviewer", None).unwrap();
+    assert!(held["winner"].is_null());
     let _ = std::fs::remove_dir_all(&home);
 }
 

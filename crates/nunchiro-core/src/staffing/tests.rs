@@ -810,3 +810,25 @@ fn a_nearly_empty_pool_yields_to_a_healthy_plan_before_style_and_freshness() {
     assert_eq!(out.code, "plans_exhausted");
     assert_eq!(out.retry_at_ms, Some((NOW as u64 + 3600) * 1000));
 }
+
+#[test]
+fn unknown_acp_billing_requires_an_exact_local_adapter_request() {
+    let mut w = World::new();
+    let name = "acp:example";
+    w.task = TaskFacts::default();
+    w.role.harness = h(name);
+    w.harnesses = vec![harness(name)];
+    w.pools = vec![PoolFacts {
+        harnesses: vec![h(name)],
+        billing: Billing::Unknown,
+        signed_in: SignedIn::Unknown,
+        ..pool(name, 90)
+    }];
+    assert!(w.choose().is_err());
+    w.asked.pin.harness = Some(h(name));
+    w.asked.pin.pool = Some(p(name));
+    w.pools[0].auto = false;
+    assert_eq!(w.choose().unwrap().stamp.billing, Billing::Unknown);
+    w.machines = vec![machine(MachineRef::alias("peer"))];
+    assert!(w.choose().is_err());
+}

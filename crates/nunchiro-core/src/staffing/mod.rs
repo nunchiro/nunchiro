@@ -31,6 +31,8 @@ pub(crate) struct Pending {
     pub stamp: nunchiro_vocab::RouteStamp,
     pub authority: nunchiro_safety::authority::Authority,
     pub strict: bool,
+    /// Only the owner explicitly selected this replacement account.
+    pub owner_move: bool,
     pub expires: std::time::Instant,
     pub _lease: crate::machines::admission::PoolLease,
 }

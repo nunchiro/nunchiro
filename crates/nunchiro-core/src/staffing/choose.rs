@@ -305,6 +305,17 @@ fn provider<'a>(ctx: &Ctx<'a>, row: &Row<'a>, codes: &mut Vec<String>) -> Provid
 /// A pool that is not a verified plan costs money per use. It runs only on this Mac, only as the one pool and
 /// harness the owner allowed ahead of time, and only while the day's cap has room. Unknown billing counts as paid.
 fn money_codes(ctx: &Ctx, row: &Row, billing: Billing, codes: &mut Vec<String>) {
+    // A named local adapter uses no managed account. Never infer this from Auto membership.
+    let h = &row.harness.harness;
+    if billing == Billing::Unknown
+        && row.local()
+        && h.as_str().starts_with("acp:")
+        && row.pool.id.as_str() == h.as_str()
+        && ctx.ask.asked.pin.harness.as_ref() == Some(h)
+        && ctx.ask.asked.pin.pool.as_ref() == Some(&row.pool.id)
+    {
+        return;
+    }
     if billing == Billing::Plan {
         return;
     }

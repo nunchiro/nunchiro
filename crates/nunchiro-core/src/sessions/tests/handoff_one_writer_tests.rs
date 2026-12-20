@@ -1162,6 +1162,13 @@ fn handoff_pty_preserves_open_item_breaker() {
 fn handoff_round_trip_preserves_predecessor_lineage_and_k5_rejects_verdict() {
     let (registry, home, _repo, task, s1) =
         item_writer_fixture("handoff-round-trip-k5", AgentKind::Claude);
+    // Both native makers wrote during this round trip. Isolate the lineage check.
+    crate::ledger::Ledger::open(&home)
+        .set_rule(&task.place, |p| {
+            p.reviewer_family = false;
+            Ok(())
+        })
+        .unwrap();
     {
         let mut core = registry.lock().unwrap();
         core.entries.get_mut(&s1).unwrap().meta.agent_session_id = Some("claude-conv-k5".into());

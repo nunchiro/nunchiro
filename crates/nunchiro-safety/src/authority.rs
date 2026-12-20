@@ -58,6 +58,8 @@ pub enum Web {
     None,
     Sealed,
     Named([u8; 8]),
+    /// No store constraint. Only a ceiling, never an actual browser store.
+    Any,
 }
 
 /// A seat's reach across private data, browser stores and Mac apps.
@@ -68,12 +70,23 @@ pub struct Reach {
     pub hands: bool,
 }
 
-/// `None` is below every store; any other store is only below itself.
+/// `None` is below every store; concrete stores are incomparable.
 fn web_le(child: Web, parent: Web) -> bool {
-    child == Web::None || child == parent
+    parent == Web::Any || child == Web::None || child == parent
 }
 
 impl Reach {
+    /// No reach constraint. This ceiling is not a private data source.
+    pub const TOP: Self = Self {
+        private: true,
+        web: Web::Any,
+        hands: true,
+    };
+
+    pub fn meet(self, other: Self) -> Self {
+        meet_reach([&self, &other])
+    }
+
     /// Component-wise order: a child never exceeds its parent.
     pub fn le(self, parent: Reach) -> bool {
         (!self.private || parent.private)
@@ -86,17 +99,15 @@ impl Reach {
 /// when any input was `private`, the result never keeps the sealed open-web store, also when the result itself is
 /// not private.
 fn meet_reach<'a>(reaches: impl IntoIterator<Item = &'a Reach>) -> Reach {
-    let mut iter = reaches.into_iter();
-    let Some(first) = iter.next() else {
-        return Reach::default();
-    };
-    let mut any_private = first.private;
-    let mut acc = *first;
-    for r in iter {
-        any_private |= r.private;
+    let mut acc = Reach::TOP;
+    let mut any_private = false;
+    for r in reaches {
+        any_private |= r.private && *r != Reach::TOP;
         acc.private &= r.private;
         acc.hands &= r.hands;
-        if acc.web != r.web {
+        if acc.web == Web::Any {
+            acc.web = r.web;
+        } else if r.web != Web::Any && acc.web != r.web {
             acc.web = Web::None;
         }
     }
@@ -139,7 +150,7 @@ impl Authority {
         Self {
             write: true,
             permission: PermissionChoice::FullAccess,
-            reach: Reach::default(),
+            reach: Reach::TOP,
             machine: None,
             mcp: Allow::Any,
             native_mcp: NativeMcp::Inherit,

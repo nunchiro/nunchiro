@@ -147,14 +147,16 @@ pub(crate) fn own_work(task: &Task, seat: &Seat, sessions: &crate::sessions::Ses
         .iter()
         .filter(|w| w.writes)
         .map(|w| w.session.clone())
+        .chain(task.writer_facts.iter().map(|w| w.session.clone()))
         .collect();
     let bots: Vec<String> = task
         .seats
         .iter()
         .filter(|w| w.writes)
         .filter_map(|w| w.bot.clone())
+        .chain(task.writer_facts.iter().filter_map(|w| w.bot.clone()))
         .collect();
-    (seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot))
+    seat.bot.as_ref().is_some_and(|bot| bots.contains(bot))
         || sessions.started_under(&seat.session, &writers, &bots)
 }
 

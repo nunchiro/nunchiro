@@ -132,14 +132,14 @@ test('board_watch_next_card_from_the_agent_cli: a card an agent placed with --wh
   expect(ask.column).toBe('needs-decision');
 });
 
-test('watch_card_your_turn_hand (inventory N011): a task card under Needs you draws the your-turn hand, as the columns view and the tree row do; a Next card keeps its ring', async ({ app, core }) => {
+test('watch_card_your_turn_hand (inventory N011): a task card under Needs you draws the your-turn shield, as the columns view and the tree row do; a Next card keeps its ring', async ({ app, core }) => {
   core.shell(core.project('demo'), 'lead');
   core.cli('board', 'create', 'Wire the schema', '--json');
   core.cli('board', 'create', 'Pick the name', '--column', 'needs-you', '--json');
   await openBoard(app, core);
   await expect.poll(() => titlesIn(app, 'attention')).toEqual(['Pick the name']);
   // It drew the bare idle ring: a task card has no state of its own, and the mark had no rule for its column.
-  await expect(cardOf(app, 'Pick the name').locator('.wt .bdot[data-g="hand"]')).toHaveCount(1);
+  await expect(cardOf(app, 'Pick the name').locator('.wt .bdot[data-g="need"]')).toHaveCount(1);
   await expect(cardOf(app, 'Pick the name').locator('.wt .st')).toHaveCount(0);
   await expect(cardOf(app, 'Wire the schema').locator('.wt .st')).toHaveAttribute('data-s', 'todo');
   await expect(cardOf(app, 'Wire the schema').locator('.wt .bdot')).toHaveCount(0);

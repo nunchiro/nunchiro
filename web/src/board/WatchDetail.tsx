@@ -1,25 +1,25 @@
 // V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked 2-tab panel (Details / History) beside the Board grid
 // in both Columns and Watch views. Details shows status, what was done, outcome (receipt + PR), duration, agent, worktree
 // and project; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { CoreClient } from '../api';
-import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
-import { openExternal, webUrl } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
 import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
+import { Briefing } from './Briefing';
 import { startCard } from './CardEditor';
-import { History, prLinkUrl } from './CardParts';
-import { DoneFacts, ReceiptFacts } from './DoneFacts';
+import { agentSession } from './CardView';
+import { History } from './CardParts';
 import { InlineTitle } from './InlineTitle';
-import { columnTitle, keyOf, type Card, type Column, type ItemLink } from './model';
+import { columnTitle, keyOf, type Card, type Column } from './model';
 import { isTypingTarget } from './shortcuts';
-import { base, unmark } from './tasks';
+import { unmark } from './tasks';
 import { DETAIL_MIN, DETAIL_W, GRID_MIN, loadDetailWidth, morph, saveDetailWidth, type Bucket } from './watch';
-import { agentOf, ago, bucketWord, usePrChip, useSummary } from './WatchGrid';
+import { agentOf, BUCKET_ICON, bucketWord, usePrChip, useSummary } from './WatchGrid';
+import { columnIconKind } from './Columns';
 
 /** Two corner brackets pointing out (maximise) or in (restore): drawn here as strokes, there is no Octicon for them in the set. */
 const Corners = ({ out }: { out: boolean }) => (
@@ -90,206 +90,6 @@ function DetailTabs({
   );
 }
 
-const detailRow = (name: string, body: ReactNode) => (
-  <div className="wdr">
-    <span className="wdk">{name}</span>
-    <span className="wdv">{body}</span>
-  </div>
-);
-
-const ACTOR_KEY = {
-  owner: 'board.item.actor.owner',
-  external: 'board.item.actor.external',
-  writer: 'board.item.actor.writer',
-  coordinator: 'board.item.actor.coordinator',
-  none: 'board.item.actor.none',
-} as const;
-
-const ITEM_STATUS_KEY = {
-  needs_you: 'board.item.status.needs_you',
-  waiting: 'board.item.status.waiting',
-  working: 'board.item.status.working',
-  review: 'board.item.status.review',
-  planned: 'board.item.status.planned',
-  done: 'board.item.status.done',
-  dropped: 'board.item.status.dropped',
-} as const;
-
-function renderItemLink(t: T, link: ItemLink, sid: string | null, i: number) {
-  if (link.kind === 'pr') {
-    const href = prLinkUrl(link.repo, link.number);
-    const label = `${t('board.item.prChip', { n: link.number })} · ${link.repo} (${link.seen})`;
-    return href ? (
-      <a
-        key={`pr-${link.repo}-${link.number}-${i}`}
-        className="wd-link"
-        href={href}
-        title={href}
-        onClick={(e) => {
-          e.preventDefault();
-          void openExternal(href);
-        }}
-      >
-        {label}
-      </a>
-    ) : (
-      <span key={`pr-${i}`} className="wd-link mono">{label}</span>
-    );
-  }
-  if (link.kind === 'url') {
-    const href = webUrl(link.url);
-    return href ? (
-      <a
-        key={`url-${i}`}
-        className="wd-link"
-        href={href}
-        title={href}
-        onClick={(e) => {
-          e.preventDefault();
-          void openExternal(href);
-        }}
-      >
-        {href}
-      </a>
-    ) : (
-      <span key={`url-${i}`} className="wd-link mono">{link.url}</span>
-    );
-  }
-  const usable = !!sid && !/^[a-z]+:/i.test(link.path);
-  return usable ? (
-    <a
-      key={`file-${i}`}
-      className="wd-link mono"
-      href="#"
-      title={link.path}
-      onClick={(e) => {
-        e.preventDefault();
-        openFileAt(sid!, link.path.replace(/^\.?\//, ''));
-      }}
-    >
-      {link.path}
-    </a>
-  ) : (
-    <span key={`file-${i}`} className="wd-link mono" title={link.path}>{link.path}</span>
-  );
-}
-
-function DetailBody({
-  t,
-  core,
-  card,
-  agent,
-  role,
-  column,
-  columns,
-  sid,
-  place,
-  done,
-  since,
-  created,
-  now,
-  pr,
-}: {
-  t: T;
-  core: CoreClient;
-  card: Card;
-  agent?: Session;
-  role?: string;
-  column?: Column;
-  columns: Column[];
-  sid: string | null;
-  place: string;
-  done: string;
-  since: number;
-  created?: number;
-  now: number;
-  pr: ReturnType<typeof usePrChip>;
-}) {
-  const receipt = card.receipt;
-  const cwd = agent?.cwd;
-  const isItem = card.source === 'item';
-  const custodyText = card.custody
-    ? `${t(card.custody.holder === 'owner' ? 'board.item.custody.owner' : 'board.item.custody.agent')}${card.custody.by ? ` · ${card.custody.by}` : ''}`
-    : null;
-  const actorKey = card.next_actor && card.next_actor in ACTOR_KEY ? ACTOR_KEY[card.next_actor as keyof typeof ACTOR_KEY] : null;
-  const pinCol = card.pin ? columns.find((c) => c.id === card.pin!.column) : undefined;
-  const pinOverLabel = card.pin
-    ? card.pin.over in ITEM_STATUS_KEY
-      ? t(ITEM_STATUS_KEY[card.pin.over as keyof typeof ITEM_STATUS_KEY])
-      : card.pin.over
-    : '';
-  const shortcutHint = column
-    ? card.source === 'manual'
-      ? t('board.shortcuts.hint')
-      : card.source === 'session' || card.source === 'item'
-        ? t('board.shortcuts.hintMove')
-        : null
-    : null;
-  return (
-    <>
-      {detailRow(t('board.watch.row.status'), <>{place}{card.why ? ` · ${card.why}` : ''}{agent && ` · ${t(`mw.status.${status(agent)}`)}`}</>)}
-      {isItem && card.pin && detailRow(t('board.item.row.pinned'), t('board.item.pinnedOver', { column: pinCol ? columnTitle(t, pinCol) : card.pin.column, status: pinOverLabel }))}
-      {isItem && custodyText && detailRow(t('board.item.row.custody'), <span data-custody={card.custody!.holder}>{custodyText}</span>)}
-      {isItem && actorKey && detailRow(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor!}>{t(actorKey)}</span>)}
-      {isItem &&
-        detailRow(
-          t('board.item.row.links'),
-          card.links && card.links.length > 0 ? (
-            <span className="wd-links">{card.links.map((l, i) => renderItemLink(t, l, sid, i))}</span>
-          ) : (
-            <span className="dim">{t('board.item.noLinks')}</span>
-          ),
-        )}
-      {isItem && card.open_work && card.open_work.length > 0 &&
-        detailRow(
-          t('board.item.row.openWork'),
-          <ul className="wd-open-work">
-            {card.open_work.map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ul>,
-        )}
-      {detailRow(t('board.watch.row.done'), done || <span className="dim">{t('board.watch.noSummary')}</span>)}
-      {detailRow(
-        t('board.watch.row.outcome'),
-        receipt || pr ? (
-          <>
-            {receipt && <ReceiptFacts t={t} receipt={receipt} by={card.receipt_by} />}
-            {pr && <DoneFacts t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
-          </>
-        ) : (
-          <span className="dim">{t('board.watch.noOutcome')}</span>
-        ),
-      )}
-      {detailRow(t('board.watch.row.duration'), <>{t('board.watch.inBucket', { time: ago(t, since), bucket: place })}{created ? ` · ${ago(t, now - created) === t('board.watch.ago.now') ? t('board.watch.createdNow') : t('board.watch.created', { time: ago(t, now - created) })}` : ''}</>)}
-      {detailRow(
-        t('board.watch.row.agent'),
-        agent ? (
-          <>
-            {sessionName(agent)} · {agent.kind}
-            {role ? ` · ${role}` : ''}
-          </>
-        ) : (
-          <span className="dim">{t('board.watch.noAgent')}</span>
-        ),
-      )}
-      {detailRow(
-        t('board.watch.row.worktree'),
-        cwd ? (
-          <span title={cwd}>
-            <span className="mono">{base(cwd)}</span>
-            {agent && cwd !== agent.project ? ` · ${t('board.watch.isWorktree')}` : ''}
-          </span>
-        ) : (
-          <span className="dim">{t('board.watch.noWorktree')}</span>
-        ),
-      )}
-      {card.project && detailRow(t('board.watch.row.project'), <span title={card.project}>{base(card.project)}</span>)}
-      {shortcutHint && <p className="wd-hints">{shortcutHint}</p>}
-    </>
-  );
-}
-
 export function WatchDetail({
   t,
   core,
@@ -311,7 +111,7 @@ export function WatchDetail({
   core: CoreClient;
   card: Card;
   session?: Session;
-  sessions: Session[];
+  sessions: ReadonlyMap<string, Session>;
   bucket: Bucket;
   column?: Column;
   columns: Column[];
@@ -339,17 +139,15 @@ export function WatchDetail({
   }, [renaming]);
   const uid = useId();
   const pr = usePrChip(core, card);
-  // The agent is the card's own session, else the first attached one that still exists.
-  // Look 1117 v5 (B-S2-1): a task card's own session_id is the session that made it, not its agent (agentOf).
-  const own = card.source === 'manual' ? null : card.session_id;
-  const agent = (card.source === 'manual' ? undefined : session) ?? sessions.find((s) => card.attachments?.some((a) => a.session_id === s.id) || s.id === own);
+  // The same agent as the card's logo, whatever order the sessions come in.
+  const agent = agentSession(card, sessions);
   const role = card.attachments?.find((a) => a.session_id === agent?.id)?.role;
   const sid = agent?.id ?? agentOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   // Ticket 289 item 3: what was done is the coordinator's note (the REPORT task line) when there is one, else the agent's last
-  // message; a receipt's result follows either.
+  // message; with neither, a receipt's result says it (the Outcome above shows it in any case).
   const summary = useSummary(core, sid, `${card.updated_at}:${agent ? status(agent) : ''}`);
-  const done = [unmark(card.note ?? '') || unmark(summary ?? ''), card.receipt && `${card.receipt.result}`].filter(Boolean).join(' · ');
+  const done = (unmark(card.note ?? '') && card.note) || summary || card.receipt?.result || '';
   const since = now - (card.last_moved_at ?? card.updated_at);
   const created = card.history?.find((h) => h.kind === 'create')?.at;
   const place = column ? columnTitle(t, column) : bucketWord(t, bucket);
@@ -443,7 +241,7 @@ export function WatchDetail({
           historyPanelId={historyPanelId}
         />
         <div role="tabpanel" id={detailsPanelId} aria-labelledby={detailsTabId} className="wdb" hidden={tab !== 'details'}>
-          <DetailBody t={t} core={core} card={card} agent={agent} role={role} column={column} columns={columns} sid={sid} place={place} done={done} since={since} created={created} now={now} pr={pr} />
+          <Briefing t={t} core={core} card={card} session={session} agent={agent} role={role} column={column} columns={columns} sid={sid} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} done={done} since={since} created={created} now={now} pr={pr} />
         </div>
         <div role="tabpanel" id={historyPanelId} aria-labelledby={historyTabId} className="wdb wdb-hist" hidden={tab !== 'history'}>
           {showHistory ? (

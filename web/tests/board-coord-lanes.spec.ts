@@ -202,7 +202,7 @@ test('board_session_card_compact: a session card says "auto · session card" wit
   const board = await openBoard(app, core);
   const session = cardOf(app, 'layout-d5');
   await expect(session.locator('.bauto')).toHaveText('auto · session card');
-  await expect(session.locator('.bra')).toHaveText(/^—[●○◆] (working|idle)$/);
+  await expect(session.locator('.bra')).toHaveText(/^— (working|idle)$/);
   await expect(session.locator('.bid')).toHaveText(' shell');
   await expect(session.locator('.btag')).toHaveCount(0); // its lane is "nunchiro", so the tag would repeat it
   // BRD-1: the same three rows as a task card (meta row, title, chip row), so the two are the same height.

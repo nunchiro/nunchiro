@@ -30,7 +30,6 @@ async function setup(app: Page, core: Core, pick?: (typeof PICKS)[number]) {
   await openWindow(app, {}, core);
   await app.mouse.move(900, 600);
 }
-const icon = (l: Locator) => l.locator('svg').first().getAttribute('data-icon');
 /** A shot of the place itself: the union of the given elements' boxes plus a margin (the REPORT zooms it). */
 async function shot(app: Page, pick: (typeof PICKS)[number] | undefined, place: string, ...where: Locator[]) {
   if (!shotsDir || !pick) return;
@@ -83,7 +82,7 @@ for (const pick of [undefined, ...PICKS]) {
     expect(r.h).toBe(y.h);
   });
 
-  test(`second_cue_board_card: a your-turn task card shows a 12px hand glyph, a broken one a 12px x-circle, and calm keeps a 4px dot (BRD-1: no left edge bar)${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
+  test(`second_cue_board_card: a your-turn task card shows a 12px shield mark, a broken one a 12px x-circle, and calm keeps a 4px dot (BRD-1: no left edge bar)${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
     await setup(app, core, pick);
     await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click();
     const board = app.locator('.board');
@@ -95,8 +94,8 @@ for (const pick of [undefined, ...PICKS]) {
     const bad = card('Run the gate');
     const calm = card('Write the report');
     await shot(app, pick, 'board-card', you, bad, calm);
-    expect(await icon(you.locator('.bdot'))).toBe('hand');
-    expect(await icon(bad.locator('.bdot'))).toBe('fail');
+    await expect(you.locator('.bdot svg')).toHaveAttribute('data-mark', 'need');
+    await expect(bad.locator('.bdot svg')).toHaveAttribute('data-mark', 'fail');
     expect(await calm.locator('.bdot svg').count()).toBe(0);
     for (const c of [you, bad]) expect((await c.locator('.bdot').boundingBox())!.width, 'your-turn and broken keep their 12px glyph').toBe(12);
     expect((await calm.locator('.bdot').boundingBox())!.width, 'calm keeps its 4px dot').toBe(4);

@@ -117,6 +117,10 @@
   gap: 6px;
   min-width: 0;
 }
+/* The sidebar's older `.wt` rule (styles.css) indents by 20 px; a card's title starts where its other lines do. */
+.wcard .wt {
+  padding-left: 0;
+}
 .wt .bdot {
   flex: none;
   margin-right: 0; /* the title row's gap spaces it */
@@ -156,6 +160,18 @@
   white-space: nowrap;
 }
 /* Ticket 407: the project tag's border keeps a gap from the age before it. */
+.wmeta .blogo {
+  margin-right: var(--sp-4);
+}
+.wd-agent .blogo {
+  margin-right: var(--sp-4);
+}
+.wkid .bdot,
+.wkid .blogo {
+  flex: none;
+  align-self: center;
+  margin: 0;
+}
 .wmeta .btag {
   margin-left: var(--sp-4);
 }
@@ -289,6 +305,141 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+/* The briefing (Briefing.tsx): one line of facts, then the outcome, then what was done, then the fold. */
+.wd-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.wd-ribbon > .wdr {
+  display: block;
+  position: relative; /* holds its screen-reader label */
+}
+.wd-ribbon > [data-fact],
+.wd-ribbon > .wdr:last-child {
+  min-width: 0;
+}
+.wd-ribbon > [data-fact]::before,
+.wd-ribbon > .wdr:last-child::before {
+  content: '';
+  display: inline-block;
+  width: var(--sp-3);
+  height: var(--sp-3);
+  margin-right: var(--sp-8);
+  border-radius: var(--r-round);
+  background: var(--faint);
+  vertical-align: middle;
+}
+.wd-ribbon > .wdr:last-child > .wdv {
+  display: inline;
+}
+.wd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-8);
+  border-radius: var(--r-round);
+  background: var(--tint-2);
+  color: var(--text);
+  font-weight: 500;
+}
+.wd-badge .bdot {
+  flex: none;
+  margin: 0;
+}
+.wd-why {
+  margin: 0;
+}
+.wdr[data-row='block'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+.wdr[data-row='block'] > .wdk {
+  font-size: var(--fs-11);
+}
+.wd-proof {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-8);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+}
+.wd-none {
+  color: var(--muted);
+}
+.wd-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  white-space: pre-line; /* the note's own line breaks */
+}
+.wd-text :is(p, ol, ul) {
+  margin: 0;
+}
+.wd-text :is(ol, ul) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+.wd-text ul {
+  padding-left: var(--sp-16);
+}
+.wd-text ol {
+  padding: 0;
+  list-style: none;
+}
+.wd-text ol > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--sp-6);
+}
+.wd-n {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.wd-text code {
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-4);
+  background: var(--tint-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.wd-runtime {
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+}
+.wd-runtime > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  border-radius: var(--r-4);
+  color: var(--muted);
+  cursor: pointer;
+}
+.wd-runtime > summary::-webkit-details-marker {
+  display: none;
+}
+.wd-runtime > summary:hover {
+  color: var(--text);
+}
+.wd-runtime > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.wd-runtime[open] > summary svg {
+  transform: rotate(90deg);
+}
+.wd-runtime > :is(.wdr, p) {
+  margin: var(--sp-8) 0 0;
 }
 .wdf {
   flex: none;

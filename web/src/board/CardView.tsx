@@ -5,7 +5,7 @@ import { useEffect, useState, type KeyboardEvent, type MouseEvent, type PointerE
 import type { CoreClient } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
 import { sessionName } from '../Sidebar';
-import { RowIcon, type IconKind } from '../tree/RowIcon';
+import { Provider, StatusMark, type MarkState } from '../tree/RowIcon';
 import { status, type Session } from '../types';
 import { actionable, columnTitle, hostOf, isTaskLike, keyOf, link, type Card, type Column } from './model';
 import type { T } from './Board';
@@ -15,15 +15,41 @@ import { attachmentChip, ChipRow, MAX_CARD_CHIPS, prChipItem, prLinkUrl, RefLink
 import { base, broken, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
 import type { Field } from './views';
 
-/** The task card's dot. Your turn and broken are the tree rows' hand and x-circle, not a colour alone (WCAG 1.4.1, ticket 293 round 3). */
-const GLYPH: Record<string, IconKind> = { you: 'hand', needs_decision: 'hand', bad: 'fail' };
+/** A live state is the tree row's StatusMark, a shape and not a colour alone (WCAG 1.4.1); review, stale and wait stay a dot.
+ *  A usage limit needs you, as in the tree (tree/marks.ts `sessionSlot`). */
+const GLYPH: Record<string, MarkState> = { you: 'need', needs_decision: 'need', waiting: 'need', limited: 'need', bad: 'fail', failed: 'fail', working: 'work', done: 'done', idle: 'idle' };
+export const hasGlyph = (s: string) => s in GLYPH;
 export function Bdot({ s }: { s: string }) {
   const g = GLYPH[s];
   return (
     <i className="bdot" data-s={s} data-g={g} aria-hidden>
-      {g && <RowIcon kind={g} />}
+      {g && <StatusMark state={g} />}
     </i>
   );
+}
+
+/** The provider mark the tabs and the tree draw (a shell's is the terminal). */
+export function Logo({ s }: { s: Session }) {
+  return (
+    <span className="blogo" data-kind={s.kind} aria-hidden>
+      <Provider s={s} />
+    </span>
+  );
+}
+
+/** The session whose agent the card names, in every view and in its detail: the first of these that still exists, in the
+ *  card's own order and never the session list's. A task card's `session_id` is the session that made it, not its agent. */
+export function agentSession(card: Card, sessions: ReadonlyMap<string, Session>): Session | undefined {
+  const attached = card.attachments ?? [];
+  const ids =
+    card.source === 'manual'
+      ? [...attached.filter((a) => a.label), ...attached].map((a) => a.session_id)
+      : [card.source === 'item' ? card.workers?.[0]?.current : null, card.session_id, ...attached.map((a) => a.session_id)];
+  for (const id of ids) {
+    const s = id ? sessions.get(id) : undefined;
+    if (s) return s;
+  }
+  return undefined;
 }
 
 const DOT = { working: 'working', needs_decision: 'waiting', waiting: 'wait', review: 'idle', done: 'done', idle: 'idle' } as const;
@@ -36,6 +62,7 @@ export interface CardCtx {
   /** Every card on the board, for "waits on" ids and titles. */
   cards: Card[];
   now: number;
+  sessions: ReadonlyMap<string, Session>;
   /** Opens a session (the Done detail's "Open session"). */
   openSession: (id: string) => void;
   /** r7: the card's PR url as this card found it, for the card menu's "Open pull request". */
@@ -124,13 +151,15 @@ export function CardView({
   const waits = f.waits ? (card.waits_on ?? []) : [];
   const missing = receiptMissing(card, ctx.columns);
   // BRD-1 Tier 1: a 4px live-state dot + quiet mono meta (`#id · agent` for tasks/items, `kind` for sessions). Your turn and
-  // broken keep the tree rows' hand and x-circle glyph instead of the dot, so neither is colour alone (WCAG 1.4.1).
+  // broken draw the tree rows' shield and x-circle mark instead of the dot, so neither is colour alone (WCAG 1.4.1).
   const dotState = isTaskLike(card) ? taskDot(card, session, column) : broken(card, session) ? MARK.bad : dot === 'waiting' ? MARK.you : (dot ?? MARK.idle);
   const firstWorker = card.workers?.[0];
+  const named = agentSession(card, ctx.sessions);
+  // The name beside the logo is that same agent's; the card's own word only when none of its sessions is left.
   const agent = item
-    ? (firstWorker ? (firstWorker.label || shortId(firstWorker.current)) : card.is_code_item ? '' : t('board.word.manual'))
+    ? named?.label || (firstWorker ? (firstWorker.label || shortId(firstWorker.current)) : card.is_code_item ? '' : t('board.word.manual'))
     : task
-      ? (card.attachments?.find((a) => a.label)?.label ?? t('board.word.manual'))
+      ? named?.label || (card.attachments?.find((a) => a.label)?.label ?? t('board.word.manual'))
       : card.source === 'integration'
         ? (card.source_name ?? '')
         : '';
@@ -171,7 +200,7 @@ export function CardView({
     }
     if (f.project && card.project) chips.push(project(base(card.project)));
   } else if (card.source === 'session') {
-    const stateText = `${live === 'working' ? '●' : live === 'waiting' ? '◆' : '○'} ${word}${card.session_id && !session ? t('board.card.sessionClosed') : ''}${session?.folder_gone ? t('board.card.folderGone') : ''}`;
+    const stateText = `${word}${card.session_id && !session ? t('board.card.sessionClosed') : ''}${session?.folder_gone ? t('board.card.folderGone') : ''}`;
     chips.push({
       key: 'state',
       label: stateText,
@@ -179,7 +208,9 @@ export function CardView({
       node: (
         <span className="bra" data-state={live ?? card.state ?? undefined}>
           <b>—</b>
-          <span data-tone={live === 'working' ? 'w' : live === 'waiting' ? 'y' : 'o'}>{stateText}</span>
+          <span data-tone={live === 'working' ? 'w' : live === 'waiting' ? 'y' : 'o'}>
+            <StatusMark state={GLYPH[live ?? ''] ?? GLYPH.idle} /> {stateText}
+          </span>
         </span>
       ),
     });
@@ -202,6 +233,7 @@ export function CardView({
         <span className="btop-l">
           <Bdot s={dotState} />
           {isTaskLike(card) && <span className="bid" title={card.id}>#{shortId(card.id)}</span>}
+          {named && <Logo s={named} />}
           {card.source === 'session' && session && <span className="bid">{session.kind}</span>}
           {agent && (
             <>

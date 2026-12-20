@@ -30,7 +30,7 @@ test('board_card_chips_and_ref: #id, ref link, role + assignee chips with state 
   // ref; expanding shows the other three role chips.
   const chips = c12.locator('.bra');
   await expect(chips).toHaveCount(1);
-  await expect(chips.nth(0)).toHaveText('build2Codex ◆ needs you');
+  await expect(chips.nth(0)).toHaveText('build2Codex needs you');
   await expect(chips.nth(0).locator('[data-tone]')).toHaveCSS('color', await app.evaluate(() => getComputedStyle(document.querySelector('.board')!).getPropertyValue('--you').trim()).then(hexToRgb));
   await expect(c12.getByRole('link', { name: 'docs/tickets/183.md' })).toBeVisible();
   const more = c12.locator('.bchip-more');
@@ -39,13 +39,13 @@ test('board_card_chips_and_ref: #id, ref link, role + assignee chips with state 
   await more.click();
   await expect(more).toHaveAccessibleName('Show fewer');
   await expect(chips).toHaveCount(4);
-  await expect(chips.nth(1)).toHaveText('buildOpus ● working');
+  await expect(chips.nth(1)).toHaveText('buildOpus working');
   await expect(chips.nth(1).locator('[data-tone]')).toHaveAttribute('data-tone', 'w');
-  await expect(chips.nth(2)).toHaveText(/^reviewSonnet ○ idle$/);
+  await expect(chips.nth(2)).toHaveText(/^reviewSonnet\s+idle$/);
   await expect(chips.nth(3)).toContainText('docs');
-  // The card with an asking agent reads as your turn: the hand glyph in its meta row, not colour alone.
+  // The card with an asking agent reads as your turn: the shield mark in its meta row, not colour alone.
   await expect(c12).toHaveAttribute('data-you', 'true');
-  await expect(c12.locator('.btop .bdot[data-g="hand"] svg')).toBeVisible();
+  await expect(c12.locator('.btop .bdot[data-g="need"] svg')).toBeVisible();
   // waits on #12, display only.
   const c14 = cardOf(app, 'Undo last');
   await expect(c14.locator('.bwo')).toHaveText('waits on #12');
@@ -67,7 +67,7 @@ test('board_card_chips_and_ref edge: deleting the card a waits_on points at remo
   await openBoard(app, core);
   const waiter = cardOf(app, 'Waiter');
   await expect(waiter.locator('.bwo')).toHaveText('waits on #12');
-  await expect(waiter.locator('.bra')).toHaveText('build ○ session gone');
+  await expect(waiter.locator('.bra')).toHaveText('build session gone');
   await cardOf(app, 'Base card').locator('.bmain').click();
   await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await app.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Delete' }).click();

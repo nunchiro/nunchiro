@@ -4,7 +4,7 @@ import { PLAIN } from '../plainText';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
-import { RowIcon } from '../tree/RowIcon';
+import { StatusMark } from '../tree/RowIcon';
 import type { Session } from '../types';
 import { sessionName } from '../Sidebar';
 import { LANE_KEYS, type Filters, type LaneKey } from './model';
@@ -12,15 +12,15 @@ import type { T } from './Board';
 import { STALE_MIN } from './tasks';
 
 /**
- * V2.5-82: the key names a state by its cue (the hand, the clock and the x-circle the cards and tree rows draw) and paints
+ * V2.5-82: the key names a state by its cue (the shield, the clock and the x-circle the cards and tree rows draw) and paints
  * the cue in the live theme's token, so a theme that repaints your turn or stale never makes the words wrong.
  */
 export function ColourKey({ t }: { t: T }) {
   return (
     <span className="bkey" role="group" aria-label={t('board.legend.label')}>
-      <span data-k="you"><i aria-hidden><RowIcon kind="hand" /></i>{t('board.task.yourTurn')}</span>
+      <span data-k="you"><i aria-hidden><StatusMark state="need" /></i>{t('board.task.yourTurn')}</span>
       <span data-k="stale"><i aria-hidden><Icon name="clock" size={12} /></i>{t('board.word.stale')}</span>
-      <span data-k="bad"><i aria-hidden><RowIcon kind="fail" /></i>{t('board.list.broken')}</span>
+      <span data-k="bad"><i aria-hidden><StatusMark state="fail" /></i>{t('board.list.broken')}</span>
     </span>
   );
 }

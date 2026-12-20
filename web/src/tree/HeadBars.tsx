@@ -1,7 +1,8 @@
 // A project head's four status bars (docs/design/tree-and-permissions.md): working, needs you, failed, done, in that
 // order. Each counts every seat of the project, the children the sidebar hides included, so a child that waits or fails
-// always reaches its head. 0 draws nothing, 1 a bare bar, 2 or more the bar and its number. One working, waiting or
-// failed item jumps to its session; more, and any done item, open a popover in the shared row grammar.
+// always reaches its head. 0 draws nothing, 1 a bare bar, 2 or more the bar and its number; the done number also says
+// "done", for it counts what is over. One working, waiting or failed item jumps to its session; more, and any done item,
+// open a popover in the shared row grammar.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { sessionName } from '../sessionNames';
@@ -61,6 +62,7 @@ export function HeadBars(p: HeadBarsProps) {
           >
             <i aria-hidden />
             {n > 1 && <span className="hbn">{n}</span>}
+            {n > 1 && tone === 'done' && <span className="hbw">{p.t('mw.status.done')}</span>}
           </button>
         );
       })}
@@ -153,7 +155,7 @@ function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: B
             </span>
             {!lead && (
               <span id={slotId} className="hpop-slot">
-                <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} t={p.t} />
+                <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} resumable={slot.resumable} t={p.t} />
               </span>
             )}
           </div>

@@ -5,10 +5,32 @@
    tokens (never --faint on text). */
 @import './rowmark.css';
 
+/* A Level 1 name starts under its project's name: the head's 8 px padding, 10 px chevron and 6 px gap (24) are here the
+   6 px padding, the 14 px mark and a 4 px gap. The state bar keeps the row's first 3.5 px, clear of the mark. */
 .tree .row.wt2:not(.sub) {
-  padding-left: var(--sp-8);
+  padding-left: var(--sp-6);
   gap: var(--sp-6);
   overflow: hidden;
+}
+.tree .row.wt2 > :is(.pm, .nicon, .lface) {
+  margin-right: calc(-1 * var(--sp-2));
+}
+.tree .row.wt2 > .nicon {
+  width: var(--status-mark);
+}
+/* A face ends where a mark does: the Lead's 18 px one takes the bar's place, a bot's 16 px one stays clear of its bar. */
+.tree .row.wt2 > .lface {
+  margin-left: calc(-1 * var(--sp-2));
+}
+.tree .row.wt2[data-lead] > .lface {
+  margin-left: calc(-1 * var(--sp-4));
+}
+.tree .row.wt2:not([data-lead]) > .lface .face {
+  --s: var(--sp-16);
+}
+/* A row with no mark (a worktree being made, a name being typed, the Bots group's set-up row) keeps the name's column. */
+.tree .row.wt2:not(.sub, :has(> :is(.pm, .nicon, .lface))) {
+  padding-left: calc(var(--sp-12) + var(--sp-12));
 }
 .tree .row.wt2 > .rslot {
   margin-left: auto;
@@ -174,7 +196,8 @@
 .hbars[data-dim] .hb > i {
   opacity: 0.4;
 }
-.hbars[data-dim] .hbn {
+.hbars[data-dim] .hbn,
+.hbars[data-dim] .hbw {
   color: var(--muted);
   opacity: 1;
 }
@@ -193,6 +216,11 @@
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+/* The done number's word, in the sidebar's own face; a narrow head keeps the number and the tooltip. */
+.hbw {
+  font-family: var(--font-ui);
+  font-weight: 400;
 }
 .hb:hover,
 .hb[aria-expanded='true'] {
@@ -518,6 +546,9 @@
   container: tree / inline-size;
 }
 @container tree (max-width: 251px) {
+  .hbw {
+    display: none;
+  }
   .l2 .mach-pill {
     display: none;
   }

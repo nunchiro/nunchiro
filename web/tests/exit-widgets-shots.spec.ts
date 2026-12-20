@@ -27,8 +27,8 @@ const fakeApp = (page: Page) =>
   });
 const state = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id)?.state;
 /** A shell the window shows, then quits: `exited`. */
-async function ended(app: Page, core: Core, project: string, label: string) {
-  const s = core.shell(project, label, '/bin/sh', '-c', 'read x; exit 0');
+async function ended(app: Page, core: Core, project: string, label: string, worktree = false) {
+  const s = core[worktree ? 'wtShell' : 'shell'](project, label, '/bin/sh', '-c', 'read x; exit 0');
   await expect(app.locator(`.tab[data-tab="${s.id}"]`)).toBeVisible();
   core.cli('session', 'send-text', s.id, 'x\r');
   await expect.poll(() => state(core, s.id)).toBe('exited');
@@ -80,7 +80,7 @@ test('shots: tab menu of an ended session', async ({ app, core }) => {
 test('shots: tree row menu of an ended session', async ({ app, core }) => {
   openQuiet(core);
   await openWindow(app, {}, core);
-  const id = await ended(app, core, core.project('nunchiro'), 'job');
+  const id = await ended(app, core, core.project('nunchiro'), 'job', true);
   // Ticket 1022 (b0e04c688): no "N done" fold; a session the window saw end keeps its row for 10 minutes.
   await app.locator(`button.row.wt2[data-menu-session="${id}"]`).click({ button: 'right' });
   await expect(app.getByRole('menu', { name: 'Actions' })).toBeVisible();

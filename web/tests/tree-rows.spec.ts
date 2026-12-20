@@ -91,7 +91,7 @@ async function five(app: Page, core: Core, project = 'repo') {
   await app.waitForTimeout(400); // the waiting rows slide in over 150 ms
   return { p, ids, patch };
 }
-// Worktree rows only: an idle main-folder session has a `treerow` row of its own since v25-new-tab (needs 213).
+// Worktree rows only: a Lead or a bot in the main folder has a `treerow` row.
 const rowsOf = (app: Page, project = 'repo') => app.locator(`.grp[data-project="${project}"] .row.wt2:not([data-menu="treerow"])`);
 const kinds = (rows: Locator) => rows.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.kind));
 const css = (l: Locator, prop: string) => l.evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
@@ -303,15 +303,14 @@ test('no_axe_violation_on_the_tree: light and dark, and the screenshots of every
   core.agent(core.project('folded'), 'f1', 'never-go');
   core.shell(core.project('calm'), 'c1');
   const web = core.project('web1');
-  core.shell(web, 'w1');
+  core.wtShell(web, 'w1');
   core.shell(core.project('web2'), 'w2');
   seed(core, { op: 'group_create', name: 'Web', project: web }, { op: 'project_move', project: core.project('web2'), group: 'Web' }, { op: 'fold', key: 'group:Web', folded: true });
   await app.reload();
   patch.set('stale1', { stale: true });
   patch.set('w1', { waiting: 'question' });
-  // Seven worktree rows plus Web's main-checkout waiting session (Round 2 keeps that row too), plus (v25-new-tab, needs 213)
-  // the idle main-folder sessions of the open projects, 3 of them (counted live: 11).
-  await expect(app.locator('.row.wt2:not([data-home-setup])')).toHaveCount(11); // not the Assistants group's set-up row (ticket 1032)
+  // Seven worktree rows plus Web's waiting one; the ordinary main-folder sessions of the open projects are tabs only.
+  await expect(app.locator('.row.wt2:not([data-home-setup])')).toHaveCount(8); // not the Assistants group's set-up row (ticket 1032)
   await expect(app.locator('.pgrp[data-group="Web"] .row.wt2 .n')).toHaveText('web1 · w1');
   await app.waitForTimeout(400);
   await app.getByRole('button', { name: 'Collapse folded' }).click();

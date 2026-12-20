@@ -29,26 +29,23 @@ a[href],
   padding: 0 6px 0 10px; /* design book (tabs): padding 0 6 0 10, gap 8, dot 8 then the name */
   gap: 8px;
   font-weight: 400;
-  /* Ticket 996 (owner 11-19, draft A, VS Code's tabSizing "shrink"): tabs share the strip in equal parts, each at most as wide
-     as its name (and 180 px, the cap on .tab below), down to 68 px, where the icon, the dot and a few letters still show (look
-     1117 v4f: never an icon and a dot only). Only then does the strip scroll, with its "+N" counts (CentreView markCut). */
-  flex: 1 1 0;
-  min-width: 68px;
-  max-width: fit-content;
+  /* A tab is as wide as its name, from 112 to 200 px, and never shrinks to fit: the strip is the only place an ordinary
+     session is listed by name, so it scrolls, with its "+N" counts (CentreView markCut), before a name is crushed. */
+  flex: none;
+  max-width: var(--tab-max);
+}
+.tabw:has(> .tab) {
+  min-width: var(--tab-min);
 }
 /* The shown tab keeps its whole name (its own 220 px cap); Room and Schedules keep their icon and word. */
 .tabw:has(> [aria-selected='true']),
 .tabw:has(> :is(.rtab, .stab)) {
-  flex: none;
   max-width: 260px;
 }
-/* Ticket 996: another tab's Close lies over the end of its name on hover (Chrome), so a 68 px tab keeps letters, not blank
+/* Ticket 996: another tab's Close lies over the end of its name on hover (Chrome), so a narrow tab keeps letters, not blank
    room; it still never changes width. The ⌘ chip (.tkey) sits over the same place. */
 .tabw:has(> .tab[aria-selected='false']) {
   padding-right: 6px;
-}
-.tabw > .tab[aria-selected='false'] {
-  max-width: 163px; /* with the box's padding and border: a tab of at most 180 px */
 }
 .tabw:has(> .tab[aria-selected='false']) > .x {
   position: absolute;
@@ -56,6 +53,16 @@ a[href],
   top: 50%;
   transform: translateY(-50%);
   background: linear-gradient(var(--tint-1), var(--tint-1)), var(--page); /* the hovered tab's own fill */
+}
+/* A waiting message's sender (queue/Knock.tsx) sits after the name; Close keeps its own room beside it, never over the face. */
+.tabw > .knocks {
+  position: static;
+  flex: none;
+  transform: none;
+}
+.tabw:has(> .knocks):has(> .tab[aria-selected]) > .x {
+  position: static;
+  transform: none;
 }
 /* Owner 11-17: a tab has no Stop (it is in the tab's menu, the tree and the palette), so the only room kept after the
    name is Close's own: it shows on hover or focus in that room, and a tab never changes width or cuts its name on hover

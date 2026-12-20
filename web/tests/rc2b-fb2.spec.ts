@@ -10,6 +10,7 @@ import { ko as koExit } from '../src/i18n/areas/exit-widgets';
 import { ko as koLayout } from '../src/i18n/areas/rest-layout';
 import { EN } from './i18n-tables';
 import { stripOnTop, expect, openWindow, test, type Core } from './fixtures';
+import { leadShell } from './leader-990';
 import { openQuiet } from './tree-seed';
 import { asking } from './decision-rows-seed';
 
@@ -136,10 +137,10 @@ test('notice_toast_times_out: the copy-on-select toast leaves after 10 s, waits 
   await expect.poll(stored).toBe(false);
 });
 
-test('f2_after_mouse_click_renames_row: after a mouse click on a worktree row or a main-folder session row, F2 renames that row, not the tab', async ({ app, core }) => {
+test('f2_after_mouse_click_renames_row: after a mouse click on a worktree row or a Lead\'s main-folder row, F2 renames that row, not the tab', async ({ app, core }) => {
   const p = gitRepo(core, 'repo');
   core.cli('worktree', 'create', '--project', p, '--branch', 'named', '--no-focus');
-  const main = core.shell(p, 'main-shell');
+  const main = await leadShell(core, p, 'main-shell');
   const patch = await patchSnapshots(app);
   // WKWebView (the app) does not focus a button on a mouse click; Playwright's engines do. A cancelled mousedown on a
   // button leaves focus where it was in any engine, which is what the app's webview does.
@@ -155,7 +156,7 @@ test('f2_after_mouse_click_renames_row: after a mouse click on a worktree row or
   await expect(tabInput).toHaveCount(0);
   await app.keyboard.press('Escape');
   await expect(app.getByRole('textbox', { name: /Worktree label/ })).toHaveCount(0);
-  // A main-folder session's own row (a working session): the same.
+  // A Lead's own row in the main folder (a working session): the same.
   const mainRow = rowOf(app, main.id);
   await expect(mainRow).toHaveAttribute('data-menu', 'treerow');
   await mainRow.click({ position: { x: 6, y: 6 } });

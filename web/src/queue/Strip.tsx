@@ -1,4 +1,4 @@
-// Needs you tray content: always-reserved one-line slot directly above the composer.
+// Needs you tray content: a fixed one-line slot where the user placed it (the default window has none).
 // Shows a calm muted state line when 0 items wait (never 0 px, never layout jump).
 // Arrivals never take focus. While the pointer, focus, IME composition, or a recent scroll
 // is on the tray its order is frozen: new items append at the tail behind "new N" and retired

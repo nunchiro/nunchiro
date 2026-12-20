@@ -74,11 +74,13 @@ async function wire(app: Page, core: Core, o: { busy?: number; hold?: boolean; m
   });
   return {
     asked,
-    /** A later snapshot, drawn: a session started now shows in `project`'s block. Whatever the window did on the snapshots
+    /** A later snapshot, drawn: a session started now is counted on `project`'s head. Whatever the window did on the snapshots
      * before it (an ask, a row) has happened by then. */
     later: async (project: string, label: string) => {
+      const counts = block(app, path.basename(project)).locator('.head .r');
+      const before = (await counts.getAttribute('aria-label'))!;
       core.shell(project, label);
-      await expect(block(app, path.basename(project)).getByText(label, { exact: true })).toBeVisible();
+      await expect(counts).not.toHaveAttribute('aria-label', before);
     },
     /** Answers held so far: the first listing's answer has reached the proxy once this is 1. */
     held: () => held.length,

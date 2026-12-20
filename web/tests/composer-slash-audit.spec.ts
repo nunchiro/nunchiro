@@ -38,6 +38,8 @@ async function spy(app: Page, lag = { ms: 0 }) {
 }
 
 const ta = (app: Page) => app.locator('.cbox').first().locator('textarea:not(.hoff-edit)');
+/** Each session here is the only one of its project: the project's head opens it. */
+const openProject = (app: Page, name: string) => app.locator(`.grp[data-project="${name}"] .row.head .n b`).click();
 const slash = (app: Page) => app.getByRole('listbox', { name: 'Commands and skills' });
 const opt = (app: Page, name: RegExp) => slash(app).getByRole('option', { name });
 const isSend = (r: { op: string }) => r.op === 'send_text' || r.op === 'send_keys';
@@ -101,7 +103,7 @@ test('slash_usage_opens_usage_popover: /usage opens the status bar Usage popover
   const sent = await spy(app);
   await openWindow(app);
   for (const s of [c, x]) {
-    await app.locator(`button.row.wt2[data-menu-session="${s.id}"]`).click();
+    await openProject(app, s.id === c.id ? 'slash-claude' : 'slash-codex');
     await ta(app).click();
     await ta(app).pressSequentially('/usage');
     await expect(opt(app, /^\/usage /)).toContainText('Opens Usage');
@@ -347,7 +349,7 @@ test('slash_typed_then_tab_switch: Enter then a tab switch keeps the other tab d
   const sent = await spy(app, lag);
   await openWindow(app);
   await started(core);
-  const tab = (id: string) => app.locator(`button.row.wt2[data-menu-session="${id}"]`).click();
+  const tab = (id: string) => openProject(app, id === a.id ? 'slash-claude' : 'slash-other');
   await tab(b.id);
   await ta(app).click();
   await ta(app).fill('draft for B');

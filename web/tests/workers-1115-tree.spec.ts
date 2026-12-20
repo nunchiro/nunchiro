@@ -32,8 +32,8 @@ test('workers_fold_under_lead: a Lead row with a `· N` pill, workers only under
   tokenClaude(core);
   const project = repo(core, 'nunchiro');
   mates(core, [{ id: 'lead-main', name: 'Main', project, lead: true }]);
-  const mine = core.shell(project, 'my own shell');
-  const closing = core.shell(project, 'close me');
+  const mine = core.wtShell(project, 'my own shell');
+  const closing = core.wtShell(project, 'close me');
   const set = await patchSnapshots(app);
   await openWindow(app, {}, core);
   const lead = await openSeat(app, core, 'Main');

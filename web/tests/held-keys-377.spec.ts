@@ -6,8 +6,8 @@ import { expect, openWindow, test, type Core } from './fixtures';
 
 const seed = (core: Core) => {
   const [a, b] = [core.project('alpha'), core.project('beta')];
-  const [a1, a2] = ['a-one', 'a-two'].map((l) => core.shell(a, l).id);
-  const [b1, b2] = ['b-one', 'b-two'].map((l) => core.shell(b, l).id);
+  const [a1, a2] = ['a-one', 'a-two'].map((l) => core.wtShell(a, l).id);
+  const [b1, b2] = ['b-one', 'b-two'].map((l) => core.wtShell(b, l).id);
   return { a, b, a1, a2, b1, b2 };
 };
 const rebind = (app: Page, bindings: Record<string, string[]>) =>

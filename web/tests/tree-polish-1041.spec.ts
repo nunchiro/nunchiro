@@ -14,7 +14,7 @@ const pseudo = (l: Locator, which: '::before' | '::after') =>
 
 async function seed(app: Page, core: Core) {
   const dir = core.project('demo');
-  for (const l of ['asks', 'works', 'broke', 'limited', 'rests', 'quick']) core.shell(dir, l);
+  for (const l of ['asks', 'works', 'broke', 'limited', 'rests', 'quick']) core.wtShell(dir, l);
   const set = await patchSnapshots(app);
   const states = { asks: { waiting: true, wt: true, ask: 'permission' as const }, works: { working: true, wt: true }, broke: { failed: true, wt: true }, limited: { limited: true, wt: true }, rests: { wt: true } };
   set(states);
@@ -52,7 +52,7 @@ test('state_light_and_word: each state has its bar and slot mark; the label and 
 
 test('finished_is_a_faint_filled_bar: the head bar and the just-finished bar are filled; count and popover stay; glass layers', async ({ app, core }) => {
   const dir = core.project('demo');
-  const ids = ['d-1', 'd-2', 'd-3'].map((l) => core.shell(dir, l, '/usr/bin/true').id);
+  const ids = ['d-1', 'd-2', 'd-3'].map((l) => core.wtShell(dir, l, '/usr/bin/true').id);
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).filter((s) => ids.includes(s.id) && s.state === 'exited').length).toBe(3);
   await seed(app, core);
   const bars = app.locator('.grp[data-project="demo"] > .row.head .hbars > .hb[data-tone="done"]');

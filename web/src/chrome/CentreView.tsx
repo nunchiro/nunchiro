@@ -15,6 +15,7 @@ import { label, merge } from '../keys';
 import { jumpChip } from './useHeldKeys';
 import { PermissionNeeded } from '../PermissionNeeded';
 import { HolderLine } from '../queue/HolderLine';
+import { Knocks } from '../queue/Knock';
 import { ProblemCard } from '../chat/ProblemCard';
 import { LimitBand } from '../chat/LimitBand'; // ticket 372
 import { useTheme } from '../themes/apply';
@@ -68,6 +69,7 @@ import { BrowserSpaces } from '../pane/browser/view/BrowserView';
 import { YOU_SPACE } from '../pane/browser/view/spaces';
 import { Icon as WidgetIcon } from '../layout/icons';
 import { teamWaiting } from '../tree/decisions';
+import { AgentLogo } from '../tree/AgentLogo';
 import { LevelChip } from '../lead/level'; // ticket 992
 import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
 import { DirectionCard } from '../lead/goal'; // lead structure F3
@@ -590,9 +592,9 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
                   if (e.target === e.currentTarget) walkKey(e, id);
                 }}
               >
-                {/* Design book (tabs): no kind prefix; a session tab is its state dot and its name. A file or an imported chat,
-                    which has no state, keeps its icon. */}
-                {!s && <span className="ticon" aria-hidden>{file ? <ChromeIcon name="file" /> : <ChromeIcon name="comment-discussion" />}</span>}
+                {/* Design book (tabs): the agent's mark (a shell's terminal), the state dot, the name. A file or an imported chat
+                    has no state, so only its icon. */}
+                <span className="ticon" aria-hidden>{s ? s.kind === 'shell' ? <Icon name="terminal" size={12} /> : <AgentLogo kind={s.kind} name={s.acp_agent ?? undefined} size={12} /> : <ChromeIcon name={file ? 'file' : 'comment-discussion'} />}</span>
                 {s && (
                   <i className="tdot sdot" data-s={st} data-dot={dotOfStatus(st)} aria-label={t(st === 'done' && s?.state === 'resumable' ? 'mw.status.resumable' : `mw.status.${st}`)} role="img" />
                 )}
@@ -613,6 +615,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
                 )}
                 {s?.account && <span className="tacct">{s.account}</span> /* V2-2b: the account when not "Your own" */}
               </div>
+              {/* A message waiting for a gap shows on the session's sidebar row; an ordinary main-folder session has none. */}
+              {s && s.cwd === s.project && !s.teammate && !s.children && !coordinates(team, sessions, s) && <Knocks session={s} sessions={sessions} team={team} core={core} t={t} />}
               <button className="x" aria-label={t('chrome.closeTab', { name })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closeTab(id))}>
                 <Icon name="x" size={12} />
               </button>

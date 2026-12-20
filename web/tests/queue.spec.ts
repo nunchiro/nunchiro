@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { boxes, expect, openWindow, REPO, test, unmoved, type Core, stripOnTop, showComposer, stripBeside } from './fixtures';
-import { openQuiet } from './tree-seed';
+import { checkouts, openQuiet } from './tree-seed';
 
 // needs 107 (ticket 180): no strip above the composer. Specs that answer through the strip place it at the column's top;
 // ones that pin "an arrival moves nothing but the strip" place it in its own zone, which never resizes the terminal.
@@ -51,9 +51,11 @@ function fakes(core: Core, opts: { redraw?: boolean } = {}) {
 }
 /** Shows `screen` in the fake agent waiting on `trigger` (written whole, so the fake never reads half). */
 function show(project: string, trigger: string, screen: string) {
-  const tmp = path.join(project, `.${trigger}.tmp`);
-  fs.writeFileSync(tmp, screen);
-  fs.renameSync(tmp, path.join(project, trigger));
+  for (const at of checkouts(project)) {
+    const tmp = path.join(at, `.${trigger}.tmp`);
+    fs.writeFileSync(tmp, screen);
+    fs.renameSync(tmp, path.join(at, trigger));
+  }
 }
 const pending = (core: Core) => core.cli('snapshot', '--json').sessions.flatMap((s: { pending: { id: string }[] }) => s.pending.map((d) => d.id)) as string[];
 /** Records OS notifications the window raises (the browser path; the app shell uses the Tauri plugin). */
@@ -229,9 +231,9 @@ test('strip and tree show exactly the items in snapshot --json', async ({ app, c
   fakes(core);
   const p = core.project('nunchiro');
   const k = core.project('lumen');
-  core.agent(p, 'agent-a', 'go-a');
-  core.agent(p, 'agent-b', 'go-b');
-  core.agent(k, 'agent-k', 'go-k');
+  core.agent(p, 'agent-a', 'go-a', true);
+  core.agent(p, 'agent-b', 'go-b', true);
+  core.agent(k, 'agent-k', 'go-k', true);
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   show(p, 'go-b', QUESTION);
@@ -254,7 +256,7 @@ test('strip and tree show exactly the items in snapshot --json', async ({ app, c
 test('answering from the strip resolves the item in the agent', async ({ app, core }) => {
   fakes(core);
   const p = core.project('nunchiro');
-  const a = core.agent(p, 'agent-a', 'go-a');
+  const a = core.agent(p, 'agent-a', 'go-a', true);
   const writer = core.shell(p, 'writer');
   await openWindow(app);
   // V1A-60b: the strip's arrival refits the open terminal; were it agent-a's, the redraw could re-file the prompt
@@ -268,7 +270,7 @@ test('answering from the strip resolves the item in the agent', async ({ app, co
   await app.mouse.move(900, 200);
   await app.locator('.cbox textarea').focus();
   // A question it answers in place (brought into the strip's one line as a notification click does).
-  const q = core.agent(p, 'agent-q', 'go-q');
+  const q = core.agent(p, 'agent-q', 'go-q', true);
   show(p, 'go-q', QUESTION);
   const qItem = await itemOf(core, q.id);
   await expect(askingRow(app, 'agent-q')).toBeVisible();
@@ -500,8 +502,8 @@ test('legacy strip off migrates to always-reserved tray; the Decisions card stil
   fakes(core);
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: 'off' })));
   const p = core.project('nunchiro');
-  const a = core.agent(p, 'agent-a', 'go-a');
-  core.agent(p, 'agent-b', 'go-b');
+  const a = core.agent(p, 'agent-a', 'go-a', true);
+  core.agent(p, 'agent-b', 'go-b', true);
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   show(p, 'go-b', PERMISSION('touch out-b'));
@@ -535,8 +537,8 @@ test('answer_waits_on_settled_card: a refit right before the Enter re-keys the i
   fakes(core);
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: 'off' })));
   const p = core.project('nunchiro');
-  const a = core.agent(p, 'agent-a', 'go-a');
-  core.agent(p, 'agent-b', 'go-b');
+  const a = core.agent(p, 'agent-a', 'go-a', true);
+  core.agent(p, 'agent-b', 'go-b', true);
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   show(p, 'go-b', PERMISSION('touch out-b'));
@@ -550,11 +552,11 @@ test('answer_waits_on_settled_card: a refit right before the Enter re-keys the i
   expect(pending(core).length).toBe(1);
 });
 
-test('legacy signal only migrates cleanly to always-reserved tray and tree marks', async ({ app, core }) => {
+test('legacy signal only migrates cleanly to the placed tray and the tree marks', async ({ app, core }) => {
   fakes(core);
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: 'signal' })));
   const p = core.project('nunchiro');
-  core.agent(p, 'agent-a', 'go-a');
+  core.agent(p, 'agent-a', 'go-a', true);
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   await expect(app.locator('.grp[data-project="nunchiro"]')).toHaveAttribute('data-urgency', 'waiting');
@@ -567,8 +569,8 @@ test('notifications: each new item raises one; muting stops them but not the que
   await recordNotifications(app);
   const p = core.project('nunchiro');
   const writer = core.shell(p, 'writer');
-  const a = core.agent(p, 'agent-a', 'go-a');
-  const b = core.agent(p, 'agent-b', 'go-b');
+  const a = core.agent(p, 'agent-a', 'go-a', true);
+  const b = core.agent(p, 'agent-b', 'go-b', true);
   await openWindow(app);
   await app.locator(`.tab[data-tab="${b.id}"]`).click();
   await setLevel(app, 'agent-b', 'muted');
@@ -643,8 +645,8 @@ test('stale: a quiet session is flagged in the tree row and strip; "waiting only
   await recordNotifications(app);
   const p = core.project('nunchiro');
   // B14 (ticket 991): only a turn in progress goes stale, so both are agents mid-turn with no output.
-  const quiet = core.agent(p, 'quiet', 'never');
-  const loud = core.agent(p, 'loud', 'never');
+  const quiet = core.agent(p, 'quiet', 'never', true);
+  const loud = core.agent(p, 'loud', 'never', true);
   for (const s of [quiet, loud]) core.hook(s.id, 'UserPromptSubmit');
   await openWindow(app);
   await app.locator(`.tab[data-tab="${quiet.id}"]`).click();

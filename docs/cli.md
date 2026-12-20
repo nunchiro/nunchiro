@@ -1643,14 +1643,13 @@ nunchiro layout reset | undo
   focused session's folder, read only). A widget may appear more
   than once; an unpinned one follows the focused session, `--pin SESSION` (an id or the session's shown name)
   keeps it on one session.
-- Zones are named in the file (`id`); the default layout has `terminal` and `composer` zones (hosting the always-reserved
-  Needs you tray directly above the composer), and new zones are named after their widget (`terminal-2`, `needs-you`).
+- Zones are named in the file (`id`); the default layout has `terminal` and `composer` zones and no Needs you tray
+  (the Decisions panel lists every ask), and new zones are named after their widget (`terminal-2`, `needs-you`).
   Without `--zone` a command acts on the first terminal zone.
 - `split` halves the zone (both halves share the space) and is refused when either half would go below its
   widget's minimum size. `edge` adds a zone at a window edge (264 px wide or 160 px high). `add needs_you` places a
   Needs you tray zone directly above the composer.
-- `remove needs_you` removes a custom Needs you zone and returns the always-reserved Needs you tray to its default slot
-  directly above the composer.
+- `remove needs_you` removes the Needs you tray.
 - `reset` restores the default layout. `undo` steps back the file itself, up to 3 earlier versions written by
   Nunchiro (a window or the CLI), and needs no window. A hand edit, or any change
   Nunchiro did not write, ends that history: `undo` then says there is nothing to undo instead of dropping the

@@ -12,7 +12,7 @@ import type { Session } from '../src/types';
 import { readyLine } from '../src/chat/readyLine';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { lowContrast } from './contrast-scan';
-import type { Core } from './fixtures';
+import { type Core, stripAbove } from './fixtures';
 import { append, type ChatCore, expect, rec, test } from './fixtures/chat/harness';
 import { makeT } from './i18n-tables';
 import { mates } from './leader-990';
@@ -103,6 +103,8 @@ test('tree_row_prefix_dot_has_even_space_on_both_sides', async ({ page, chatCore
   const project = chatCore.project('nunchiro');
   const shell = chatCore.shell(project, 'same'); // two agents with one name: the rows say which agent each is
   chatCore.cli('session', 'start', '--kind', 'claude', '--project', project, '--label', 'same');
+  const w = await wire(page);
+  w.patches = { same: { more: { teammate: 'bot' } } }; // bots' seats: an ordinary session has no row
   await open(page, shell.id);
   await expect(page.locator('.tree .row.wt2 .pre').first()).toBeVisible();
   const gaps = await page.locator('.tree .row.wt2 .pre').evaluateAll((els) =>
@@ -126,8 +128,8 @@ test('tree_row_prefix_dot_has_even_space_on_both_sides', async ({ page, chatCore
 
 test('tree_row_hover_menu_never_covers_the_time', async ({ page, chatCore }) => {
   const project = chatCore.project('nunchiro');
-  const long = chatCore.shell(project, LONG_KO);
-  const short = chatCore.shell(project, 'web');
+  const long = chatCore.wtShell(project, LONG_KO);
+  const short = chatCore.wtShell(project, 'web');
   const w = await wire(page);
   w.patches = { [LONG_KO]: { minutes: 102 }, web: { minutes: 4 } };
   await open(page, long.id);
@@ -149,13 +151,14 @@ test('tree_row_hover_menu_never_covers_the_time', async ({ page, chatCore }) => 
 test.describe('touch', () => {
   test.use({ hasTouch: true, isMobile: true });
   test('tree_row_time_stays_clear_of_the_menu_on_touch', async ({ page, chatCore }) => {
-    const s = chatCore.shell(chatCore.project('nunchiro'), 'web');
+    const s = chatCore.wtShell(chatCore.project('nunchiro'), 'web');
     const w = await wire(page);
     w.patches = { web: { minutes: 102 } };
     await open(page, s.id);
     expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
     const row = page.locator(`.tree .row.wt2[data-menu-session="${s.id}"]`);
     await expect(row.locator('.rslot-t')).toHaveText('1h 42m');
+    await expect(row.locator('xpath=..').locator('.wtmore')).toBeVisible(); // it comes with the worktree list, and the time steps aside for it
     const [time, more] = [await box(row.locator('.rslot-t')), await box(row.locator('xpath=..').locator('.wtmore'))];
     expect(time.right, `${time.left}..${time.right} and ${more.left}..${more.right}`).toBeLessThanOrEqual(more.left + 1);
   });
@@ -402,6 +405,7 @@ test('chat_rules_use_colours_that_exist', async ({ page, chatCore }) => {
 // ---------- the needs-you tray
 
 async function tray(page: Page, core: ChatCore, opts: Parameters<typeof open>[2]) {
+  stripAbove(core);
   const s = core.chat('docs', true, false, 'nunchiro');
   append(s.file, rec.user('Tidy the guide.'), rec.assistant('Done.'), rec.end());
   const peer = core.chat('lead', true, false, 'nunchiro');

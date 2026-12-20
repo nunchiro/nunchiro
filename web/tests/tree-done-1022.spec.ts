@@ -20,7 +20,7 @@ const donePop = (app: Page, name: string, n: number) => app.getByRole('dialog', 
 
 test('done_bar_counts_finished: finished sessions leave the tree for the green bar; the other bars are unchanged, dark and light', async ({ app, core }) => {
   const dir = core.project('demo');
-  for (const l of ['ask-1', 'failed-1', 'cl1', 'rest-1']) core.shell(dir, l);
+  for (const l of ['ask-1', 'failed-1', 'cl1', 'rest-1']) core.wtShell(dir, l);
   await ended(core, dir, 'fix-login', 'docs-cli', 'bench-1');
   const set = await patchSnapshots(app);
   set({ 'ask-1': { waiting: true }, 'failed-1': { failed: true } });
@@ -91,10 +91,11 @@ test('today_only_in_bars_and_popover: a session that ended yesterday is in Histo
 test('settled_running_session_in_history: a session moved to done while it runs is in History, and the bars, popover and History agree', async ({ app, core }) => {
   const dir = core.project('demo');
   core.shell(dir, 'keep');
-  const calm = core.shell(dir, 'calm');
+  const calm = core.wtShell(dir, 'calm');
   await ended(core, dir, 'gone-1');
   await openWindow(app);
   const row = app.locator(`.tree button.row.wt2[data-menu-session="${calm.id}"]`);
+  await expect(app.locator('[data-wt]')).toBeVisible(); // the row's worktree menu needs the worktree list read
   await row.click({ button: 'right' });
   await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Move to done' }).click();
   await expect(row).toHaveCount(0);
@@ -130,7 +131,7 @@ test('history_rows_keep_the_row_menu: an ended shell is closed from History; a p
 
 test('just_finished_row_for_ten_minutes: a session that ends stays as a fading row for 10 minutes, then counts in the bars', async ({ app, core }) => {
   const dir = core.project('demo');
-  for (const l of ['keep', 'quick', 'boom', 'asks']) core.shell(dir, l);
+  for (const l of ['keep', 'quick', 'boom', 'asks']) core.wtShell(dir, l);
   const set = await patchSnapshots(app);
   await app.clock.install();
   await openWindow(app);
@@ -160,7 +161,7 @@ test('just_finished_row_for_ten_minutes: a session that ends stays as a fading r
 // its row for ever. It is finished like the others; one with a question waiting keeps its row.
 test('resumable_session_leaves_the_tree: a resumable session fades for 10 minutes, then is in the bars and History; one from before the window opened has no row', async ({ app, core }) => {
   const dir = core.project('demo');
-  for (const l of ['keep', 'res-now', 'res-asks', 'res-old', 'res-yday']) core.shell(dir, l);
+  for (const l of ['keep', 'res-now', 'res-asks', 'res-old', 'res-yday']) core.wtShell(dir, l);
   const set = await patchSnapshots(app);
   await app.clock.install();
   await openWindow(app);
@@ -306,7 +307,7 @@ chatTest('history_wide_tab_and_continue: History opens as a wide tab; Continue r
   await page.keyboard.press('Meta+KeyW');
 });
 
-test('expanded_project_order: the lead row first (here in a worktree), then main-folder rows, then worktree rows; a merged one is in the green bar', async ({ app, core }) => {
+test('expanded_project_order: the lead row first (here in a worktree), then worktree rows, no ordinary main-folder row; a merged one is in the green bar', async ({ app, core }) => {
   const p = repo(core, 'demo');
   worktree(core, p, 'wt-lead');
   worktree(core, p, 'wt-live');
@@ -329,7 +330,7 @@ test('expanded_project_order: the lead row first (here in a worktree), then main
       const r = typeof raw === 'string' ? JSON.parse(raw) : null;
       if (r && asked.has(r.id)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'pr_chip', chip: { state: 'merged', url: 'https://github.com/acme/app/pull/52', at: null } } } }));
       if (r?.event !== 'snapshot') return ws.send(raw);
-      // A waiting worktree row is the most urgent, and still comes after the main-folder rows.
+      // A waiting worktree row is the most urgent, and still comes after the lead.
       for (const s of r.sessions) if (s.label === 'wt-live') Object.assign(s.attention, { waiting: true });
       for (const s of r.sessions) if (s.label === 'wt-lead') s.teammate = 'lead-demo';
       ws.send(JSON.stringify(r));
@@ -341,7 +342,7 @@ test('expanded_project_order: the lead row first (here in a worktree), then main
   await expect(doneBar(app, 'demo')).toHaveAttribute('data-n', '1');
   await expect(grp.locator('.cleanup')).toHaveCount(0);
   const order = await grp.evaluate((g) => [...g.querySelectorAll('.row.wt2')].map((e) => (e.textContent!.includes('wt-lead') ? 'lead' : e.closest('[data-wt]') ? 'wt' : 'main')));
-  expect(order).toEqual(['lead', 'main', 'main', 'wt']);
+  expect(order).toEqual(['lead', 'wt']);
   await doneBar(app, 'demo').click();
   await expect(donePop(app, 'demo', 1).getByRole('button', { name: 'Clean 1 merged' })).toBeVisible();
 });

@@ -213,9 +213,11 @@ registerSettingsPage({
   group: 'agents',
   order: 5.5, // between Team (5) and Notes (6)
   fields: [
+    { key: 'reachOff', at: '[data-setting="reachOffTurnOn"]' },
     { key: 'allowFullAccess', at: '[data-setting="allowFullAccess"]' },
     { key: 'pauseEverything', at: '[data-setting="pauseEverything"]' },
     { key: 'homeChief', at: '[data-setting="homeChief"]' },
+    { key: 'macApps', at: '[data-setting="macApps"]' },
   ],
   render: (ctx) => <ApprovalsPage core={ctx.core} t={ctx.t} closeSettings={ctx.closeSettings} sessions={ctx.sessions} />,
 });

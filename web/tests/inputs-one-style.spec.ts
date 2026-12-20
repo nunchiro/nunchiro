@@ -192,7 +192,7 @@ for (const scheme of SCHEMES)
     test.setTimeout(120_000);
     fakes(core);
     const repo = gitRepo(core, 'repo');
-    const agent = core.agent(repo, 'main-a', 'go-a');
+    const agent = core.agent(repo, 'wt-a', 'go-a', true);
     await app.emulateMedia({ colorScheme: scheme });
     await openWindow(app);
     const found: string[] = [];

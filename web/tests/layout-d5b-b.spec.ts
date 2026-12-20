@@ -9,7 +9,7 @@ import { builtIn } from '../src/layout/presets';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { makeT } from './i18n-tables';
 import { card, drag, editBar, icon, names, pageErrors, startEdit, stored, toast } from './d5b';
-import { openQuiet, seed as treeEdit } from './tree-seed';
+import { arrive, openQuiet, seed as treeEdit } from './tree-seed';
 
 const KEY = 'nunchiro.settings.v1';
 const heads = (page: Page) => page.locator('.sbar .tree .row.head[data-project-path]');
@@ -163,13 +163,13 @@ test('layout_b05_subviews_below_sessions', async ({ app, core }) => {
   const git = (...args: string[]) => execFileSync('git', ['-C', p, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
   git('init', '-q');
   git('commit', '-q', '--allow-empty', '-m', 'init');
-  core.agent(p, 'ui-02', 'go');
+  core.agent(p, 'ui-02', 'go', true);
   core.cli('session', 'start', '--kind', 'shell', '--project', p, '--label', 'wt', '--worktree', '--', '/bin/cat'); // a worktree row
   openQuiet(core, 'lumen');
   await openWindow(app);
   await startEdit(app);
   await drag(app, await lc(app, 'inspector'), head(app, 'lumen'));
-  fs.writeFileSync(path.join(p, 'go'), ''); // the agent asks: a your-turn row
+  arrive(p, 'go'); // the agent asks: a your-turn row
   const g = grp(app, 'lumen');
   const yours = g.locator('button.row.wt2[data-mark="need"]');
   await expect(yours).toHaveCount(1, { timeout: 15_000 });

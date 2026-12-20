@@ -27,7 +27,7 @@ async function scene(app: Page, core: Core) {
   for (const s of [a, b, c]) core.hook(s.id, 'UserPromptSubmit');
   user(core, project, { operation: 'coordinator', text: a.id });
   await openWindow(app, {}, core);
-  await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click();
+  await app.locator(`.tab[data-tab="${a.id}"]`).click();
   // Its turn ends: the composer sends at once instead of holding the words for the turn's end.
   core.hook(a.id, 'Stop');
   return { project, a, b, c, sent };
@@ -71,7 +71,7 @@ test('goal_chip: fixed signals show it on the coordinator only; Just do it sends
   await box(app).fill('Finish it tonight');
   await expect(chip).toHaveCount(0);
   // Not the coordinator: never.
-  await app.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`).click();
+  await app.locator(`.tab[data-tab="${b.id}"]`).click();
   await box(app).fill('Finish it tonight while I am away');
   await expect(chip).toHaveCount(0);
 });

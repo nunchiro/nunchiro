@@ -481,7 +481,7 @@ impl Store {
         client_generation: Option<u64>,
     ) -> Result<Page, String> {
         if !tested(kind, version, versions) {
-            if self.messages.position.count > 0 {
+            if kind == AgentKind::Codex && self.messages.position.count > 0 {
                 return self.messages_page(kind, version, before, after, client_generation);
             }
             return self.with_stops(|s| {

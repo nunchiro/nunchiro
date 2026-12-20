@@ -518,6 +518,42 @@ fn codex_0_178_is_tested_and_zero_skipped() {
 }
 
 #[test]
+fn chat_untested_claude_only_shows_banner_and_stop_text_with_indexed_messages() {
+    let home = home("claude-untested");
+    let transcript = home.join("transcript.jsonl");
+    fs::write(
+        &transcript,
+        r#"{"type":"user","message":{"content":"parsed prompt"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"parsed reply"}]}}
+"#,
+    )
+    .unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Claude, &transcript).unwrap();
+    store.stop("turn-1", "hook reply").unwrap();
+    let version = "2.2.0 (Claude Code)";
+    let page = store
+        .page(
+            AgentKind::Claude,
+            Some(version),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    assert_eq!(page.events.len(), 2);
+    assert_eq!(
+        page.events[0].data,
+        json!({"kind":"version_banner","agent":"claude","version":version})
+    );
+    assert_eq!(
+        page.events[1].data,
+        json!({"kind":"final_text","turn_id":"turn-1","text":"hook reply"})
+    );
+    assert_eq!(page.generation, store.generation());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn chat_untested_version_without_stops_projects_transcript_messages_with_banner() {
     let home = home("codex-untested-fallback");
     let rollout = home.join("rollout.jsonl");
@@ -555,6 +591,7 @@ fn chat_untested_version_without_stops_projects_transcript_messages_with_banner(
             None,
         )
         .unwrap();
+    assert_ne!(page.generation, store.generation());
     assert_eq!(
         page.banner.as_ref().map(|b| b.data["kind"].as_str()),
         Some(Some("version_banner")),

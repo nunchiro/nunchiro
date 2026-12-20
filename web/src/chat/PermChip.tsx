@@ -10,7 +10,7 @@ import type { T } from '../i18n';
 import { plainError, rawError } from '../errors';
 import type { Session } from '../types';
 import { AcpPermChip } from './AcpPermChip';
-import { acpChipShown, CANONICAL_KEYS, chipDisabled, chipShown, CODEX_MODES, codexMode, isSkip, modeRows, type Mode } from './perm-chip';
+import { acpChipShown, CANONICAL_KEYS, chipDisabled, chipShown, CODEX_MODES, codexMode, displayedMode, isSkip, modeRows, type Mode } from './perm-chip';
 import './perm-chip.css';
 
 export function PermChip({ core, session, connected, t, sideChat = false, typed = false }: { sideChat?: boolean; core: CoreClient; session: Session | null; connected: boolean; t: T; typed?: boolean }) {
@@ -27,7 +27,7 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
   // N16 (look 1117 v4f): kept per session for the window, not per chip, so a chip drawn again (a tab switch, a resumed
   // session's composer) still knows it; the bare label shows only when no mode was ever read for the session.
   if (session?.permission_mode) lastMode.set(session.id, session.permission_mode);
-  const mode = session?.permission_mode ?? (session ? lastMode.get(session.id) : undefined);
+  const mode = session ? displayedMode(session, lastMode.get(session.id)) : undefined;
   const walk = session?.mode_state?.walk;
   // A different session ends everything; the footer reaching the pick, or the core's reason, ends the wait.
   useEffect(() => {

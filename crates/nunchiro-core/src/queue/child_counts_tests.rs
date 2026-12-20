@@ -164,6 +164,7 @@ fn children_by_machine_sums_to_children() {
 #[test]
 fn provider_native_subagents_filter_running_only() {
     let kids = Kids {
+        launches: Default::default(),
         kids: vec![
             Kid {
                 id: "k1".into(),

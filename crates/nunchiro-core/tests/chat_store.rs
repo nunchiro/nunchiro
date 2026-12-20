@@ -1316,3 +1316,36 @@ fn chat_banner_caps_oversized_version_and_log_reads_legacy_max_record() {
     );
     fs::remove_dir_all(home_b).unwrap();
 }
+
+#[test]
+fn resumed_chat_reindexes_internal_messages_once() {
+    let home = home("internal-messages");
+    let path = home.join("fixture.jsonl");
+    let prompt = json!({"type":"user","message":{"content":"owner words"}});
+    let body = json!({"type":"user","isMeta":true,"sourceToolUseID":"skill","message":{"content":"instructions"}});
+    fs::write(&path, format!("{prompt}\n{body}\n")).unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Claude, &path).unwrap();
+    let before = store.generation();
+    drop(store);
+    let meta = home.join("chat/session-1.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+    state.as_object_mut().unwrap().remove("claude_injected");
+    fs::write(&meta, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    for _ in 0..2 {
+        store.refresh(AgentKind::Claude, &path).unwrap();
+        assert_eq!(store.generation(), before + 1);
+        let page = store
+            .page(
+                AgentKind::Claude,
+                Some("2.1.310 (Claude Code)"),
+                nunchiro_core::chat::TESTED_VERSIONS,
+                None,
+            )
+            .unwrap();
+        assert_eq!(page.events.len(), 1);
+        assert_eq!(page.events[0].data["text"], "owner words");
+    }
+    fs::remove_dir_all(home).unwrap();
+}

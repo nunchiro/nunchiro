@@ -23,6 +23,12 @@ fn table() -> Vec<(AgentKind, Value, Kind)> {
     use AgentKind::{Claude, Codex};
     let mut summary = user(json!("This session is being continued. Summary: x"));
     summary["isCompactSummary"] = true.into();
+    let mut skill = user(
+        json!([{"type":"text","text":"Base directory for this skill: example"}, {"type":"text","text":"Instructions"}]),
+    );
+    skill["isMeta"] = true.into();
+    let mut tool = skill.clone();
+    tool["sourceToolUseID"] = "call".into();
     vec![
         (Claude, user(json!("hello")), Kind::Prompt),
         (
@@ -64,6 +70,20 @@ fn table() -> Vec<(AgentKind, Value, Kind)> {
         (
             Claude,
             crate::session_context::context_record(),
+            Kind::Injected,
+        ),
+        (Claude, tool, Kind::Injected),
+        (Claude, skill, Kind::SkillPrompt),
+        (
+            Claude,
+            user(json!("Another Claude session sent a message: done")),
+            Kind::Injected,
+        ),
+        (
+            Claude,
+            user(json!(
+                r#"<agent-message from="worker">done</agent-message>"#
+            )),
             Kind::Injected,
         ),
         (Claude, summary, Kind::CompactSummary),
@@ -192,7 +212,7 @@ fn table() -> Vec<(AgentKind, Value, Kind)> {
 fn tracker(agent: AgentKind, kind: Kind) -> Vec<&'static str> {
     match (agent, kind) {
         (AgentKind::Codex, Kind::Prompt) => vec!["Answered"],
-        (_, Kind::Prompt) => vec!["UserPromptSubmit"],
+        (_, Kind::Prompt | Kind::SkillPrompt) => vec!["UserPromptSubmit"],
         (_, Kind::Command) => vec!["CommandSubmit"],
         (_, Kind::CommandOutput | Kind::Boundary) => vec!["CommandDone"],
         (_, Kind::Interrupt) => vec!["Interrupted"],

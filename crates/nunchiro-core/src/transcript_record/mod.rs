@@ -8,6 +8,8 @@ use serde_json::Value;
 pub enum Kind {
     /// The person's words (also a scheduled prompt, which Claude writes as an `isMeta` user record).
     Prompt,
+    /// A slash-invoked skill starts a turn, but its instructions are not the person's words.
+    SkillPrompt,
     /// Text the agent adds itself (a system reminder, a task notification, a /context table, Codex's AGENTS.md).
     Injected,
     /// A compaction's summary (`isCompactSummary`): written for the model, never the person's message.
@@ -170,6 +172,9 @@ pub fn text_kind(text: &str) -> Option<Kind> {
     if [
         "<system-reminder>",
         "<task-notification>",
+        "Another Claude session sent a message:",
+        "<agent-message>",
+        "<agent-message ",
         "<local-command-",
     ]
     .iter()
@@ -207,6 +212,18 @@ fn claude_user(v: &Value) -> Kind {
         return Kind::Injected;
     }
     let texts = claude_texts(v);
+    // Tool invocations belong to an existing turn. A slash skill's body starts its own.
+    if v["isMeta"] == true {
+        if v["sourceToolUseID"].is_string() {
+            return Kind::Injected;
+        }
+        if texts
+            .first()
+            .is_some_and(|t| t.trim_start().starts_with("Base directory for this skill:"))
+        {
+            return Kind::SkillPrompt;
+        }
+    }
     let kinds: Vec<Option<Kind>> = texts.iter().map(|t| text_kind(t)).collect();
     if let Some(kind) = kinds.iter().flatten().copied().find(|k| {
         matches!(

@@ -326,6 +326,8 @@ impl Store {
                 || (kind == AgentKind::Codex && !has("codex_injected"))
                 // CMD-CHAT-01: a Claude cache indexed before command and boundary rows.
                 || (kind == AgentKind::Claude && !has("cmd_rows"))
+                // Existing chats can have skill instructions and hand-backs indexed as user messages.
+                || (kind == AgentKind::Claude && !has("claude_injected"))
                 // Ticket 409: a cache that counted bookkeeping records as skipped re-reads once without them.
                 || (self.state.skipped > 0 && !has("skip_409"))
                 // Re-read Codex caches indexed before 0.178 bookkeeping and completion-only final reply projection.
@@ -623,6 +625,7 @@ fn stamp_backfill_keys(extra: &mut BTreeMap<String, Value>, kind: AgentKind, has
     }
     extra.insert("skip_409".into(), json!(1));
     if kind == AgentKind::Claude {
+        extra.insert("claude_injected".into(), json!(1));
         extra.insert("cmd_rows".into(), json!(1)); // CMD-CHAT-01
     }
 }

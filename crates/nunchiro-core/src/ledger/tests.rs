@@ -948,6 +948,7 @@ fn a_task_with_no_package_prints_as_before() {
             briefed_by: None,
             keep_open: false,
             caps: None,
+            verdict: None,
         }],
         told: vec![],
         protected_seen: None,
@@ -1889,6 +1890,7 @@ fn a_bot_never_reviews_its_own_task() {
         briefed_by: None,
         keep_open: false,
         caps: None,
+        verdict: None,
     };
     let home = std::env::temp_dir().join(format!(
         "nunchiro-ownwork-{}",

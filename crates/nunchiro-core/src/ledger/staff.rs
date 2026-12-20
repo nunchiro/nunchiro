@@ -1,5 +1,6 @@
 //! Staffing a task: what to start for a seat, the account it runs on, and the steps that seat it.
 use super::*;
+use crate::team::rule_level;
 
 #[derive(Clone, Copy)]
 pub(crate) enum StaffFor<'a> {
@@ -35,7 +36,7 @@ pub(crate) fn staff_plan(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
-    let role = staff_role(home, role, asked_kind)?;
+    let role = staff_role(home, role, asked_kind, None)?;
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
     if role.writes {
@@ -78,8 +79,8 @@ pub(crate) fn staff_plan(
     let (level, why) = match role.model {
         Some(_) => (None, None),
         None => {
-            let (level, why) =
-                crate::team::rule_level(&role.name, workers.level, workers.level_max, asked_level);
+            let want = asked_level.or(role.level);
+            let (level, why) = rule_level(&role.name, workers.level, workers.level_max, want);
             match floor {
                 Some(floor) if floor > level => (
                     Some(floor),
@@ -101,7 +102,7 @@ pub(crate) fn staff_plan(
         (None, level) => {
             let table = lock()?.feature::<serde_json::Value>(crate::team::LEVELS_KEY);
             let level = level.unwrap_or(crate::team::Level::Standard);
-            let agent = crate::team::agent_key(role.kind, None);
+            let agent = crate::team::agent_key(role.kind, role.agent.as_deref());
             let pick = crate::team::level_pick(table.as_ref(), &agent, level);
             (
                 pick.model,
@@ -157,6 +158,7 @@ fn staff_role(
     home: &Path,
     role: &str,
     asked_kind: Option<crate::api::AgentKind>,
+    asked_agent: Option<&str>,
 ) -> Result<crate::roles::Role, String> {
     let mut role = crate::roles::Roles::open(home).get(role).ok_or_else(|| {
         let have = crate::roles::Roles::open(home)
@@ -171,9 +173,27 @@ fn staff_role(
             role.trim()
         )
     })?;
+    if role.coordinates {
+        return Err(format!(
+            "{} coordinates a place; open it with `nunchiro team open`",
+            role.name
+        ));
+    }
     // Another agent for this seat (the core's Reviewer of another family): the role's own model is that of its agent.
     if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
         role.kind = kind;
+        role.agent = if kind == crate::api::AgentKind::Acp {
+            asked_agent.map(str::to_string)
+        } else {
+            None
+        };
+        role.model = None;
+        role.effort = None;
+    } else if role.kind == crate::api::AgentKind::Acp
+        && let Some(agent) = asked_agent
+        && role.agent.as_deref() != Some(agent)
+    {
+        role.agent = Some(agent.to_string());
         role.model = None;
         role.effort = None;
     }
@@ -185,6 +205,13 @@ fn staff_role(
 /// with `orch.seatbelt` on, wraps it in Seatbelt, as `task review` does.
 fn staff_args(home: &Path, ledger: &Ledger, task: &Task, role: &crate::roles::Role) -> Vec<String> {
     let place = ledger.place(&task.place);
+    if role.kind == crate::api::AgentKind::Acp {
+        let mut args: Vec<String> = role.agent.clone().into_iter().collect();
+        if !crate::caps::staffed(role.kind, role.writes, &place).write {
+            args.push(crate::api::READ_ONLY_ARG.into());
+        }
+        return args;
+    }
     let in_home = crate::home_lock::in_home(home, &task.place);
     let mut args = seat_args(role.kind, role.writes, &place.seats, in_home);
     if role.kind != crate::api::AgentKind::Shell
@@ -619,6 +646,10 @@ pub fn seat_up(
     }
     Ok((task, session, why))
 }
+
+#[cfg(test)]
+#[path = "staff_tests.rs"]
+mod staff_tests;
 
 #[cfg(test)]
 mod tests {

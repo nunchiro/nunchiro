@@ -27,11 +27,49 @@ pub fn review_level_floor(
     workers_max: Option<crate::team::Level>,
     asked: Option<crate::team::Level>,
 ) -> crate::team::Level {
-    let (level, _) = crate::team::rule_level("Reviewer", workers_default, workers_max, asked);
+    review_level_floor_for(
+        "Reviewer",
+        writer_levels,
+        workers_default,
+        workers_max,
+        asked,
+    )
+    .0
+}
+
+/// Computes a non-writing role's effective level and why-line using `role_name`.
+pub fn review_level_floor_for(
+    role_name: &str,
+    writer_levels: &[crate::team::Level],
+    workers_default: Option<crate::team::Level>,
+    workers_max: Option<crate::team::Level>,
+    asked: Option<crate::team::Level>,
+) -> (crate::team::Level, Option<String>) {
+    let (level, why) = crate::team::rule_level(role_name, workers_default, workers_max, asked);
     match writer_levels.iter().copied().max() {
-        Some(floor) if floor > level => floor,
-        _ => level,
+        Some(floor) if floor > level => (
+            floor,
+            Some(format!(
+                "{role_name} opens at {}, the level its task's builder opened at",
+                floor.word()
+            )),
+        ),
+        _ => (level, why),
     }
+}
+
+fn verdict_role_name(home: &Path) -> String {
+    let roles = crate::roles::Roles::open(home).list().unwrap_or_default();
+    if let Some(r) = roles
+        .iter()
+        .find(|r| !r.writes && r.verdict && r.name.eq_ignore_ascii_case("reviewer"))
+    {
+        return r.name.clone();
+    }
+    roles
+        .into_iter()
+        .find(|r| !r.writes && r.verdict)
+        .map_or_else(|| "Reviewer".into(), |r| r.name)
 }
 
 /// Composes the core-authored review brief from the item record, `review.md` (user override first),
@@ -144,7 +182,7 @@ pub(crate) fn op_review(
     super::goal::seat_gate(&ledger.place(&task.place), now)?;
     check_safety_limit(registry, &ledger, &task)?;
     let (kind, fallback, acp_agent) = pick_review_kind(registry, home, &task, ask);
-    let spec = resolve_review_spec(registry, home, &task, kind, ask)?;
+    let spec = resolve_review_spec(registry, home, &task, kind, acp_agent.as_deref(), ask)?;
     let folder = task.worktrees.first().cloned();
     let rev = (!task.worktrees.is_empty())
         .then(|| revision_of(&task))
@@ -190,7 +228,7 @@ pub(crate) fn op_review(
         Ok(s) => s,
         Err(_) if fallback.is_some_and(|fb| fb != kind) => {
             let fb = fallback.unwrap();
-            let fb_spec = resolve_review_spec(registry, home, &task, fb, ask)?;
+            let fb_spec = resolve_review_spec(registry, home, &task, fb, None, ask)?;
             launch_review_seat(
                 registry,
                 home,
@@ -279,8 +317,10 @@ fn resolve_review_spec(
     home: &Path,
     task: &Task,
     kind: crate::api::AgentKind,
+    acp_agent: Option<&str>,
     ask: &TaskAsk,
 ) -> Result<ReviewSpec, String> {
+    let role_name = verdict_role_name(home);
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
@@ -293,14 +333,21 @@ fn resolve_review_spec(
         .filter(|s| s.writes)
         .filter_map(|s| sessions.session_of(&s.session).ok()?.level)
         .collect();
-    let level = review_level_floor(&writer_levels, workers.level, workers.level_max, ask.level);
+    let (level, _) = review_level_floor_for(
+        &role_name,
+        &writer_levels,
+        workers.level,
+        workers.level_max,
+        ask.level,
+    );
     let table = sessions.feature::<serde_json::Value>(crate::team::LEVELS_KEY);
     drop(sessions);
     let (model, effort) = if matches!(
         kind,
         crate::api::AgentKind::Claude | crate::api::AgentKind::Codex
-    ) {
-        let agent = crate::team::agent_key(kind, None);
+    ) || (kind == crate::api::AgentKind::Acp && acp_agent.is_some())
+    {
+        let agent = crate::team::agent_key(kind, acp_agent);
         let pick = crate::team::level_pick(table.as_ref(), &agent, level);
         (pick.model, ask.effort.clone().or(pick.effort))
     } else {
@@ -488,6 +535,7 @@ fn record_review_seat(
             briefed_by: Some(BriefBy::Core),
             keep_open: false,
             caps: None,
+            verdict: Some(true),
         });
         t.updated = now;
         Ok(true)
@@ -848,7 +896,7 @@ pub(crate) fn assess<T: AsRef<[Task]>>(
 fn requested(task: &Task) -> bool {
     task.seats
         .iter()
-        .any(|s| !s.writes && s.role.eq_ignore_ascii_case("reviewer"))
+        .any(|s| !s.writes && s.counts_as_verdict())
         || task.history.iter().any(|e| e.kind == "review_requested")
 }
 
@@ -986,6 +1034,10 @@ pub(crate) fn require_pass(
         task.id
     ))
 }
+
+#[cfg(test)]
+#[path = "review_tests.rs"]
+mod review_tests;
 
 #[cfg(test)]
 fn policy_task() -> Task {

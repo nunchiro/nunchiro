@@ -1264,6 +1264,7 @@ fn handoff_round_trip_preserves_predecessor_lineage_and_k5_rejects_verdict() {
                     briefed_by: Some(crate::ledger::BriefBy::Core),
                     keep_open: false,
                     caps: None,
+                    verdict: None,
                 });
                 t.seats.push(crate::ledger::Seat {
                     session: independent.clone(),
@@ -1280,6 +1281,7 @@ fn handoff_round_trip_preserves_predecessor_lineage_and_k5_rejects_verdict() {
                     briefed_by: Some(crate::ledger::BriefBy::Core),
                     keep_open: false,
                     caps: None,
+                    verdict: None,
                 });
                 Ok(true)
             })

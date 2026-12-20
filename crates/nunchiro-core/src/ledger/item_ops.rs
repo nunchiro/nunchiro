@@ -403,7 +403,7 @@ pub fn may_verdict(
     if is_lead {
         return Err("this session is the place's coordinator or the task's lead: its review would be its own; another session reviews it".into());
     }
-    if seat.writes {
+    if seat.writes || !seat.counts_as_verdict() {
         return Err(format!(
             "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a \
              read-only seat: `nunchiro task staff <id> Reviewer` starts one)",
@@ -1121,6 +1121,7 @@ fn start_hand_seat(
         briefed_by: Some(BriefBy::Owner),
         keep_open: false,
         caps: None,
+        verdict: None,
     };
     Ok(HandTarget {
         new_lead: None,

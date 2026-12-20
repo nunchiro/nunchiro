@@ -9,6 +9,10 @@ use std::sync::Mutex;
 
 type Registry = Mutex<crate::sessions::Sessions>;
 
+#[cfg(test)]
+#[path = "act_tests.rs"]
+mod act_tests;
+
 /// How long `replace` waits for its stop's exit proof before it escalates (K8: silence never proves exit).
 pub const STOP_PROOF_MS: u64 = 2 * 60_000;
 
@@ -197,10 +201,12 @@ fn say(registry: &Registry, home: &Path, task: &Task, line: &str) {
     }
 }
 
-/// True when a live read-only reviewer seat has not yet recorded its verdict for a prior round.
+/// True when a live verdict-capable reviewer seat has not yet recorded its verdict for a prior round.
+/// Keys on recorded `Seat.verdict` (`counts_as_verdict`) so a live read-only Scout never blocks review.
 pub(super) fn reviewer_active(task: &Task, live: impl Fn(&str) -> bool) -> bool {
     task.seats.iter().any(|s| {
         !s.writes
+            && s.counts_as_verdict()
             && !task.review.as_ref().is_some_and(|r| r.by == s.session)
             && !task.fixers.iter().any(|id| id == &s.session)
             && live(&s.session)
@@ -596,17 +602,19 @@ fn start_follows(
             .and_then(|l| s.seat_of(l))
             .or_else(|| s.coordinator_key(&task.place).and_then(|k| s.seat_of(&k)))
     };
-    let worktree = task
-        .seats
-        .iter()
-        .rfind(|s| s.session == p.old)
+    let prev_seat = task.seats.iter().rfind(|s| s.session == p.old);
+    let worktree = prev_seat
         .and_then(|s| s.worktree.clone())
         .or_else(|| task.worktrees.first().cloned());
+    let writer_role = prev_seat
+        .and_then(|s| crate::roles::Roles::open(home).get(&s.role))
+        .filter(|r| r.writes && !r.coordinates)
+        .map_or_else(|| "Builder".to_string(), |r| r.name);
     let reply = crate::ledger::staff_plan(
         registry,
         home,
         task,
-        "Builder",
+        &writer_role,
         worktree,
         None,
         None,
@@ -730,6 +738,7 @@ fn start_follows_locked(
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
         caps: None,
+        verdict: None,
     };
     if let Err(e) = commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
         id != session.id && sessions.seat_now(id).live

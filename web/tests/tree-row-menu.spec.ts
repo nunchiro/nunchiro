@@ -5,10 +5,11 @@
 import type { Page } from '@playwright/test';
 import { SURFACES } from '../src/menu/surfaces';
 import { expect, grantClipboard, openWindow, test, type Core } from './fixtures';
+import { leadShell } from './leader-990';
 import { openQuiet } from './tree-seed';
 import { repo, worktree } from './visual/compare';
 
-type Patch = { working?: boolean; waiting?: boolean; machine?: string };
+type Patch = { working?: boolean; waiting?: boolean; machine?: string; teammate?: string };
 
 async function patchSnapshots(app: Page) {
   const byLabel = new Map<string, Patch>();
@@ -23,6 +24,7 @@ async function patchSnapshots(app: Page) {
       const p = byLabel.get(idLabel.get(s.id) ?? '');
       if (!p) continue;
       if (p.machine) s.machine = p.machine;
+      if (p.teammate) s.teammate = p.teammate;
       Object.assign(s.attention, { working: !!p.working, stale: false, failed: false, waiting: !!p.waiting, last_activity: Date.now() - 600_000 });
       if (p.waiting)
         s.pending = [{ id: `d-${s.id}`, session_id: s.id, scope: s.project, kind: 'permission', text: `Run ${s.label} please?`, choices: [], observed_at: Date.now() - 60_000, actionable: true }];
@@ -55,11 +57,11 @@ const workRow = (p: Page, project = 'demo') => block(p, project).locator('.row.w
 const field = (p: Page) => p.locator('.wtrename input');
 const labelOf = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; label: string }[]).find((s) => s.id === id)?.label;
 
-/** One project with a working main-folder session `busy` (its row) and an idle one `calm`. */
+/** One project with a working main-folder Lead `busy` (its row) and an idle one `calm`: an ordinary session there has no row. */
 async function setup(app: Page, core: Core) {
   const p = core.project('demo');
-  const busy = core.shell(p, 'busy');
-  const calm = core.shell(p, 'calm');
+  const busy = await leadShell(core, p, 'busy');
+  const calm = await leadShell(core, p, 'calm');
   const patch = await patchSnapshots(app);
   await openWindow(app);
   patch.set('busy', { working: true });
@@ -225,7 +227,7 @@ test('tree_row_rename_is_prefilled_and_keeps_user_name', async ({ app, core }) =
   expect(asked).toMatchObject({ id: busy.id, label: 'release prep' });
   // A later snapshot (a new session arrives) does not change it.
   core.shell(p, 'later');
-  await expect(app.locator('.tab[data-tab]')).toHaveCount(3);
+  await expect(app.locator('.tab[data-tab]')).toHaveCount(5); // busy, calm, the session each of them started, later
   await expect(workRow(app).locator('.nm')).toHaveText('release prep');
   // F2 on the focused row opens the same field, and the tab's own rename stays closed.
   await workRow(app).focus();
@@ -299,8 +301,8 @@ test('tree_row_open_in_editor_main_row_and_remote', async ({ app, core }) => {
 test('tree_rows_not_text_selectable', async ({ app, core }) => {
   const p = repo(core, 'lumen');
   worktree(core, p, 'feature-x');
-  core.shell(p, 'busy');
-  core.shell(p, 'asks');
+  core.wtShell(p, 'busy');
+  core.wtShell(p, 'asks');
   openQuiet(core, 'lumen');
   const patch = await patchSnapshots(app);
   await openWindow(app);
@@ -338,10 +340,10 @@ test('finished_row_menu_offers_no_stop', async ({ app, core }) => {
 
 // Look 1117 v3 (C): the Korean row menu had two English items, "Focus the terminal" and "Open Diff (…)".
 test('row_menu_items_in_korean', async ({ app, core }) => {
-  core.shell(core.project('demo'), 'calm');
+  await leadShell(core, core.project('demo'), 'calm');
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ language: 'ko' })));
   await app.goto('/');
-  await expect(app.locator('.tab[data-tab]')).toHaveCount(1);
+  await expect(app.locator('.tab[data-tab]')).toHaveCount(2);
   await app.locator('.row.wt2', { hasText: 'calm' }).first().click({ button: 'right' });
   const items = await app.getByRole('menu').getByRole('menuitem').allTextContents();
   expect(items.length).toBeGreaterThan(3);
@@ -351,7 +353,7 @@ test('row_menu_items_in_korean', async ({ app, core }) => {
 
 // Look 1117 v3 (C): a row menu stayed open on top of the Settings dialog; a dialog taking the focus ends it.
 test('row_menu_closes_when_a_dialog_takes_focus', async ({ app, core }) => {
-  core.shell(core.project('demo'), 'calm');
+  await leadShell(core, core.project('demo'), 'calm');
   await openWindow(app);
   await app.locator('.row.wt2', { hasText: 'calm' }).first().click({ button: 'right' });
   await expect(menu(app)).toBeVisible();
@@ -365,7 +367,7 @@ test('row_menu_closes_when_a_dialog_takes_focus', async ({ app, core }) => {
   await app.locator('.wtwrap', { hasText: 'calm' }).first().locator('.wtmore').click();
   const items = await menu(app).getByRole('menuitem').count();
   expect(items).toBeGreaterThan(3);
-  core.shell(core.project('demo'), 'fresh');
+  core.wtShell(core.project('demo'), 'fresh');
   await expect(app.locator('.row.wt2', { hasText: 'fresh' })).toHaveCount(1, { timeout: 10_000 });
   await expect(menu(app).getByRole('menuitem')).toHaveCount(items);
   // A dialog's first field takes the focus when it opens: that ends the menu.
@@ -377,11 +379,13 @@ test('row_menu_closes_when_a_dialog_takes_focus', async ({ app, core }) => {
   await expect(menu(app)).toHaveCount(0);
 });
 
-test('tree_rows_with_one_name_say_their_agent (seventh look, B S3): a Claude and a shell session named alike each say their agent first, as their tabs do; a row with its own name says none', async ({ app, core }) => {
+test('tree_rows_with_one_name_say_their_agent (seventh look, B S3): a Claude and a shell bot of the main folder named alike each say their agent first, as their tabs do; a row with its own name says none', async ({ app, core }) => {
   const p = core.project('demo');
   core.shell(p, 'same');
   core.agent(p, 'same', 'go');
-  core.shell(p, 'other');
+  core.wtShell(p, 'other');
+  const patch = await patchSnapshots(app);
+  for (const l of ['same', 'Use no connector or MCP tool. Run the tests', 'Use no connector or MCP tool. Reply with pong']) patch.set(l, { teammate: 'bot' }); // a bot's seat has a row
   await openWindow(app);
   const rows = block(app, 'demo').locator('.row.wt2');
   await expect(rows).toHaveCount(3);

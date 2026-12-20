@@ -1,13 +1,10 @@
 // needs 171 (tree rows 2-3): the counts open what they count. "+N" is a button that shows its rows in place; the
 // head's colours open what they count (ticket 388 moved this from the pills to the colour strip). Neither answers, allows or denies anything.
-import fs from 'node:fs';
-import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
-import { seed } from './tree-seed';
+import { arrive, seed } from './tree-seed';
 
-const arrive = (dir: string, trigger: string) => fs.writeFileSync(path.join(dir, trigger), '');
 const grpOf = (app: Page, name: string) => app.locator(`.grp[data-project="${name}"]`);
 
 // A folded group keeps a budget of two waiting rows and counts the rest; an open project lists every row, so it has none.
@@ -16,7 +13,7 @@ const waiting = (l: Locator) => l.locator('button.row.wt2[data-mark="need"]');
 test('more_button_under_a_folded_group_expands_too: "+N waiting" is a button that shows the other rows', async ({ app, core }) => {
   const p = core.project('nunchiro');
   const tags = ['a', 'b', 'c', 'd', 'e'];
-  tags.forEach((t) => core.agent(p, `agent-${t}`, `go-${t}`));
+  tags.forEach((t) => core.agent(p, `agent-${t}`, `go-${t}`, true));
   seed(core, { op: 'group_create', name: 'Web', project: p }, { op: 'fold', key: 'group:Web', folded: true });
   await openWindow(app);
   for (const t of tags) arrive(p, `go-${t}`);
@@ -50,7 +47,7 @@ async function failShell(app: Page, label: string) {
 
 test('strip_colours_open_longest_waiting: the orange bar lists the waiting sessions longest first, the red one opens the failed one; neither folds the head', async ({ app, core }) => {
   const p = core.project('nunchiro');
-  const ask = ['a', 'b'].map((t) => core.agent(p, `agent-${t}`, `go-${t}`).id);
+  const ask = ['a', 'b'].map((t) => core.agent(p, `agent-${t}`, `go-${t}`, true).id);
   const broken = core.shell(p, 'broken').id;
   await failShell(app, 'broken');
   await openWindow(app);
@@ -94,7 +91,7 @@ test('strip_colours_open_longest_waiting: the orange bar lists the waiting sessi
 
 test('strip_colour_answers_nothing: opening a session from a head bar sends no answer', async ({ app, core }) => {
   const p = core.project('nunchiro');
-  core.agent(p, 'agent-a', 'go-a');
+  core.agent(p, 'agent-a', 'go-a', true);
   const sent: string[] = [];
   app.on('websocket', (ws) => ws.on('framesent', (f) => typeof f.payload === 'string' && /"op":"answer"/.test(f.payload) && sent.push(f.payload)));
   await openWindow(app);

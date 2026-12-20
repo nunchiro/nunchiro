@@ -34,7 +34,7 @@ export const ENTRIES = [
       </>
     ),
   },
-  { kind: 'needs_you', title: 'Needs you', min: { w: 200, h: 40 }, note: 'always-reserved tray', preview: ({ waiting }) => <span className="txt">{waiting ? `${waiting} need you` : 'Nothing needs you'}</span> },
+  { kind: 'needs_you', title: 'Needs you', min: { w: 200, h: 40 }, note: 'one-line tray', preview: ({ waiting }) => <span className="txt">{waiting ? `${waiting} need you` : 'Nothing needs you'}</span> },
   { kind: 'terminal', title: 'Terminal', min: { w: 240, h: 120 }, note: 'follows or pinned', preview: ({ sessions }) => <span className="txt mono">$ {sessions[0]?.label || '_'}</span> },
   { kind: 'composer', title: 'Composer', min: { w: 240, h: 56 }, note: 'hideable', preview: () => <span className="box" /> },
   { kind: 'diff', title: 'Diff', min: { w: 240, h: 120 }, note: 'follows or pinned', preview: () => <span className="txt mono"><Icon name="diff" size={12} /></span> }, // v1b-11

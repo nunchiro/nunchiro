@@ -40,7 +40,7 @@ async function patchSnapshots(app: Page) {
 /** Each bar of a head: its tone and the number beside it ('' for a bare bar). */
 const strip = (head: Locator) =>
   head.locator(':scope > .hbars > .hb').evaluateAll((els) => els.map((e) => ({ tone: (e as HTMLElement).dataset.tone, n: e.querySelector('.hbn')?.textContent ?? '' })));
-const shells = (core: Core, project: string, ...labels: string[]) => Object.fromEntries(labels.map((l) => [l, core.shell(project, l).id as string]));
+const shells = (core: Core, project: string, ...labels: string[]) => Object.fromEntries(labels.map((l) => [l, core.wtShell(project, l).id as string]));
 const ago = (ms: number) => Date.now() - ms;
 
 test('strip_bar_rule: idle sessions draw no bar; one failed is a bare red bar, two are a red bar and 2', async ({ app, core }) => {

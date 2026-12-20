@@ -21,7 +21,7 @@ const token = (app: Page, name: string) =>
 async function seed(app: Page, core: Core, density?: 'compact') {
   if (density) await app.addInitScript((d) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ density: d, densityPicked: true })), density);
   const dir = core.project('demo');
-  for (const l of ['asks', 'works', 'broke', 'limited', 'rests', 'quick']) core.shell(dir, l);
+  for (const l of ['asks', 'works', 'broke', 'limited', 'rests', 'quick']) core.wtShell(dir, l);
   const set = await patchSnapshots(app);
   const states = { asks: { waiting: true, wt: true }, works: { working: true, wt: true }, broke: { failed: true, wt: true }, limited: { limited: true, wt: true }, rests: { wt: true } };
   set(states);
@@ -73,8 +73,9 @@ test('tabs_join_the_sheet: 30 high, radius 8 8 0 0, the open tab on the reading 
   const shown = app.locator('.tabw:has(> .tab[aria-selected="true"])');
   const other = app.locator('.tabw:has(> .tab[aria-selected="false"])').first();
   for (const t of [shown, other]) expect(await css(t, 'height', 'border-top-left-radius', 'border-bottom-left-radius')).toEqual({ height: '30px', 'border-top-left-radius': '8px', 'border-bottom-left-radius': '0px' });
-  // No kind prefix: a session tab is its dot and its name; the open tab always shows its close button (18, radius 5).
-  await expect(app.locator('.tabw:has(> .tab[data-tab]) .ticon')).toHaveCount(0);
+  // A session tab is its 12 px agent mark, its dot and its name; the open tab always shows its close button (18, radius 5).
+  await expect(app.locator('.tabw:has(> .tab[data-tab]) .ticon')).toHaveCount(6);
+  expect(await css(shown.locator('.ticon svg'), 'width', 'height')).toEqual({ width: '12px', height: '12px' });
   await expect(app.locator('.tabw:has(> .rtab) .ticon')).toHaveCount(0);
   await app.mouse.move(5, 600);
   const close = shown.locator('> .x');

@@ -231,7 +231,7 @@ test('remote_chat_parity: remote Claude session renders ChatView, ContextRing, S
 
   const projects = app.getByRole('navigation', { name: 'Projects' });
   await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
-  await projects.getByRole('button', { name: /^remote agent,/ }).click();
+  await app.locator('.grp[data-project="app"] .row.head .n b').click(); // an ordinary session has no row: its project's head opens it
 
   // 1. ChatView renders initial remote transcript + live pushed event.
   const chat = app.locator('.chat[data-session="remote-1"]');
@@ -354,7 +354,7 @@ test('unknown_feed_kind: unknown feed item kind renders as skipped without crash
   core.shell(core.project('local'), 'beta');
   const projects = app.getByRole('navigation', { name: 'Projects' });
   await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
-  await projects.getByRole('button', { name: /^future remote,/ }).click();
+  await app.locator('.grp[data-project="app"] .row.head .n b').click(); // an ordinary session has no row: its project's head opens it
 
   const chat = app.locator('.chat[data-session="remote-fwd"]');
   await expect(chat.getByText('Known remote message')).toBeVisible();
@@ -424,8 +424,8 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
   core.shell(core.project('local'), 'beta');
   const projects = app.getByRole('navigation', { name: 'Projects' });
   await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
-  const remoteRow = projects.getByRole('button', { name: /^old remote,/ });
-  await remoteRow.click();
+  const head = (name: string) => app.locator(`.grp[data-project="${name}"] .row.head .n b`); // an ordinary session has no row: its project's head opens it
+  await head('app').click();
 
   // Falls back to raw PTY with a calm status notice naming the machine, and never loops chat requests.
   await expect(app.locator('.remote-pty-fallback')).toBeVisible();
@@ -438,8 +438,9 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
 
   // Carbon NIT 2: once marked olderRemote, switching away and back never issues new session_context or chat calls.
   const ctxBeforeSwitch = contextCalls;
-  await projects.getByRole('button', { name: /^alpha,/ }).click();
-  await remoteRow.click();
+  await head('local').click();
+  await expect(app.locator('.remote-pty-fallback')).toHaveCount(0);
+  await head('app').click();
   await expect(app.locator('.remote-pty-fallback')).toBeVisible();
   expect(chatCalls).toBe(1);
   expect(contextCalls).toBe(ctxBeforeSwitch);

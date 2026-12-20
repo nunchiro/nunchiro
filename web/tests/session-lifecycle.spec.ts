@@ -107,7 +107,7 @@ test('Q7 point 1: the first prompt names the new worktree\'s branch, and the tre
 
 test('session-start-project-plus: "+" on a project row starts a session in that project', async ({ app, core }) => {
   const beta = core.project('beta');
-  core.shell(core.project('alpha'), 'a1');
+  core.wtShell(core.project('alpha'), 'a1'); // a worktree session: the tree has a row to hover
   core.shell(beta, 'b1');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);

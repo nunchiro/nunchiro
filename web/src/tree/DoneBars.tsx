@@ -14,6 +14,7 @@ import './done.css';
 export function JustRow({ s, now, t, onOpen }: { s: Session; now: number; t: T; onOpen: () => void }) {
   const name = sessionName(s);
   const ms = now - (finishedAt(s) ?? now);
+  const slot = sessionSlot(s, now);
   const gone = Math.min(1, ms / JUST_MS);
   const said = t('history.just', { age: age(t, ms) });
   return (
@@ -25,7 +26,7 @@ export function JustRow({ s, now, t, onOpen }: { s: Session; now: number; t: T; 
         <span className="nm wordcut">{name}</span>
       </span>
       {/* The slot's time is the run's length, as Lineage's done rows show it; the fade says how long ago it ended. */}
-      <RowSlot state="done" ms={sessionSlot(s, now).ms} t={t} />
+      <RowSlot state="done" ms={slot.ms} resumable={slot.resumable} t={t} />
     </button>
   );
 }

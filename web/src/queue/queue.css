@@ -1,4 +1,4 @@
-/* Needs you tray (always-reserved one-line slot directly above the composer): fixed 28 px height so arrivals and
+/* Needs you tray (a one-line slot where the user placed it): fixed 28 px height so arrivals and
    departures change content only and never shift chat scroll or composer geometry. */
 .lz[style*='px'] > .wg > .strip {
   height: 100%;

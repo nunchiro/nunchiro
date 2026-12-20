@@ -5,11 +5,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { type Core, expect, nunchiro, openWindow, test } from './fixtures';
+import { stripAbove, type Core, expect, nunchiro, openWindow, test } from './fixtures';
 import { cardsInThisFile } from './digest-cards';
 import { owner } from './leader-990';
 
 cardsInThisFile(test);
+test.beforeEach(({ core }) => stripAbove(core)); // the default window has no tray
 
 const FILE = 'outbox-effects.json';
 type Stored = { id: string; resource: string; state: Record<string, unknown>; reconciled: boolean };

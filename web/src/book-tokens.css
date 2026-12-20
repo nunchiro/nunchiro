@@ -331,10 +331,10 @@
   --bar-calm: 2px; /* Recent Done / calm history left status bar */
   --streamline-h: 1.5px; /* Working bottom streamline */
   --opt-h: 32px;
-  /* tabs (share the strip 180 to 68, open tab whole) */
+  /* tabs (as wide as the name, 112 to 200, then the strip scrolls; open tab whole) */
   --tab-h: 30px;
-  --tab-max: 180px;
-  --tab-min: 68px;
+  --tab-max: 200px;
+  --tab-min: 112px;
   --tab-r: var(--r-8) var(--r-8) 0 0;
   /* menus and floating layers */
   --menu-row: 26px;

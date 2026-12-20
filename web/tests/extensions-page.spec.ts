@@ -284,7 +284,7 @@ for (const [seat, patch, offered] of RESTART_SEATS) {
     const added = { agent: 'nunchiro', name: 'srv', command: ['srv-mcp'], env: [] };
     await stub(app, { extensions_mcp_add: { ...LIST, own: [added] } }, [], patch);
     await openWindow(app, {}, core);
-    await app.getByRole('button', { name: /^api-server, / }).click();
+    await app.locator('.grp[data-project="api-server"] .row.head .n b').click(); // the project's only session
     await openExtensions(app);
     await extTab(app, 'MCP');
     const own = app.locator('[data-mcp="own"]');

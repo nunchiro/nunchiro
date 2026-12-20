@@ -200,8 +200,6 @@ test('ticket 372 burst: three sessions ending together play one sound; a second 
   const ids = ['one', 'two', 'three'].map((l) => agent(core, l).id);
   const d = await drive(app);
   await openWindow(app, {}, core);
-  // With four sessions the window may open on another one: the tree row opens this one's tab.
-  await app.locator(`button.row.wt2[data-menu-session="${a.id}"]`).click();
   await tab(app, a.id).click();
   for (const id of ids) d.working[id] = true;
   d.push();

@@ -249,8 +249,8 @@ test('remote_acp_side_chat: remote ACP session shows Side chat and dispatches wr
   await openWindow(app);
   core.shell(core.project('local'), 'beta');
 
-  const nav = app.getByRole('navigation', { name: 'Projects' });
-  await nav.getByRole('button', { name: /^remote opencode,/ }).click();
+  // An ordinary session has no row: its project's head opens it.
+  await app.locator('.grp[data-project="app"] .row.head .n b').click();
 
   const chat = app.locator('.chat[data-session="remote-acp-1"]');
   await expect(chat).toBeVisible();

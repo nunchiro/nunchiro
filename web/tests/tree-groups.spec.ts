@@ -8,7 +8,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { MENU_ONLY, SURFACES } from '../src/menu/surfaces';
 import { boxes, expect, HANGUL, openWindow, showComposer, test, unmoved, type Core, stripOnTop, stripBeside, openSessionFromPalette } from './fixtures';
-import { palette, seed } from './tree-seed';
+import { arrive, palette, seed } from './tree-seed';
 
 // tree/commands registers the project and group surfaces; it reaches NewSession's CSS import, which Node cannot load.
 registerHooks({ load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)) });
@@ -16,7 +16,6 @@ await import('../src/tree/commands');
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
-const arrive = (dir: string, trigger: string) => fs.writeFileSync(path.join(dir, trigger), '');
 const clearing = (core: Core) => {
   const file = path.join(core.home, 'bin/claude');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("printf 'answered %s", "printf '\\033[2J\\033[Hanswered %s"), { mode: 0o700 });
@@ -57,7 +56,7 @@ async function compose(app: Page, text: string, leaveLast = false) {
 test('folded_group_shows_waiting_rows: 5 waiting items in a folded group show 2 rows plus "+3 waiting", reachable without unfolding', async ({ app, core }) => {
   clearing(core);
   const p = ['alpha', 'beta', 'gamma'].map((n) => core.project(n));
-  const agents = [0, 1, 2].map((i) => core.agent(p[0], `a${i}`, `go-${i}`)).concat([core.agent(p[1], 'b0', 'go-b'), core.agent(p[2], 'c0', 'go-c')]);
+  const agents = [0, 1, 2].map((i) => core.agent(p[0], `a${i}`, `go-${i}`, true)).concat([core.agent(p[1], 'b0', 'go-b', true), core.agent(p[2], 'c0', 'go-c', true)]);
   seed(core, { op: 'group_create', name: 'Web', project: p[0] }, { op: 'project_move', project: p[1], group: 'Web' }, { op: 'project_move', project: p[2], group: 'Web' }, { op: 'fold', key: 'group:Web', folded: true });
   await openWindow(app);
   await app.mouse.move(900, 400);
@@ -90,7 +89,7 @@ test('pointer_in_tree_shows_new_chip_not_row: a folded group shows "N new" while
   stripBeside(core); // needs 107 (ticket 180): the strip in its own zone beside the terminal, so an arrival moves nothing but the strip
   const a = core.project('alpha');
   const b = core.project('beta');
-  core.agent(a, 'a1', 'go-1');
+  core.agent(a, 'a1', 'go-1', true);
   core.shell(b, 'b1');
   seed(core, { op: 'group_create', name: 'Web', project: a }, { op: 'fold', key: 'group:Web', folded: true });
   await openWindow(app);
@@ -119,7 +118,7 @@ test('notification_click_does_not_unfold: going to a session leaves its group fo
   await openWindow(app);
   await app.mouse.move(900, 400);
   const web = group(app, 'Web');
-  await app.locator(`button.row.wt2[data-menu-session="${other.id}"]`).click();
+  await openSessionFromPalette(app, other.id);
   await expect(web.locator('.row.sess')).toHaveCount(0);
   // The path a notification click takes: the palette's go-to opens the same session.
   await openSessionFromPalette(app, s.id);
@@ -127,7 +126,7 @@ test('notification_click_does_not_unfold: going to a session leaves its group fo
   await expect(web.locator('.row.sess, .row.wt2')).toHaveCount(0);
   await expect(web.locator('.grp')).toHaveCount(0);
   await expect(web.locator('.ghead button.chev')).toHaveAttribute('aria-expanded', 'false');
-  await app.locator(`button.row.wt2[data-menu-session="${other.id}"]`).click();
+  await openSessionFromPalette(app, other.id);
   await expect(web.locator('.row.sess, .row.wt2')).toHaveCount(0);
   await expect(web.locator('.ghead button.chev')).toHaveAttribute('aria-expanded', 'false');
 });
@@ -290,7 +289,7 @@ test('group_commands_map_to_palette_ids: every menu item and button of the tree 
 test('never_fold: a project whose sessions have all ended keeps its own row and no Other projects line appears', async ({ app, core }) => {
   const [w, ended, pin] = ['waiting', 'ended', 'pinned'].map((n) => core.project(n));
   seed(core, { op: 'add', project: ended, added: true });
-  core.agent(w, 'w1', 'go');
+  core.agent(w, 'w1', 'go', true);
   core.shell(ended, 'once', '/bin/sh', '-c', 'exit 0');
   core.shell(pin, 's3');
   seed(core, { op: 'pin', project: pin, pinned: true });
@@ -335,7 +334,7 @@ test('current_row_under_folded_group_waits_for_the_pointer: going to a session w
   const other = core.shell(b, 'b1');
   seed(core, { op: 'group_create', name: 'Web', project: a }, { op: 'fold', key: 'group:Web', folded: true });
   await openWindow(app);
-  await app.locator(`button.row.wt2[data-menu-session="${other.id}"]`).click();
+  await openSessionFromPalette(app, other.id);
   await grpOf(app, 'beta').locator('.head .n').hover();
   const before = await boxes(app, TREE_BOXES); // the tabs change with the project, so they are left out
   await openSessionFromPalette(app, s.id); // ticket 570: its tab is in another project's strip
@@ -369,7 +368,7 @@ test('menu_labels_follow_clicked_row: Pin/Unpin and Remove from group describe t
   core.shell(b, 's2');
   seed(core, { op: 'pin', project: a, pinned: true }, { op: 'group_create', name: 'Web', project: a });
   await openWindow(app, {});
-  await app.locator(`button.row.wt2[data-menu-session="${sa.id}"]`).click(); // alpha (pinned, grouped) is the active project
+  await openSessionFromPalette(app, sa.id); // alpha (pinned, grouped) is the active project
   await app.mouse.move(900, 400);
   await grpOf(app, 'beta').locator('.head .n').click({ button: 'right' });
   await expect(menu(app)).toBeVisible();

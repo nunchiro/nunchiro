@@ -20,7 +20,7 @@ const PICKS: [string, unknown][] = [
 
 async function seed(app: Page, core: Core) {
   const dir = core.project('demo');
-  for (const l of ['Fix login test', 'Docs pass', 'Bump deps', 'Limit reached', 'Explore cache', 'Tidy imports', 'Quick look']) core.shell(dir, l);
+  for (const l of ['Fix login test', 'Docs pass', 'Bump deps', 'Limit reached', 'Explore cache', 'Tidy imports', 'Quick look']) core.wtShell(dir, l);
   const set = await patchSnapshots(app);
   const states = {
     'Fix login test': { waiting: true, wt: true, ask: 'permission' as const },

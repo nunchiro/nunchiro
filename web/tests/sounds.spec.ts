@@ -73,7 +73,7 @@ test('a muted session plays nothing when it finishes or waits', async ({ app, co
   fs.writeFileSync(path.join(p, 'go'), '');
   fs.writeFileSync(path.join(p, 'go-a'), '');
   await done(core, s.id);
-  await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveClass(/\byou\b/, { timeout: 5000 });
+  await expect(app.locator(`.tab[data-tab="${a.id}"] .tdot`)).toHaveAttribute('data-s', 'waiting', { timeout: 5000 });
   await settle(app);
   expect(await sounds(app)).toEqual([]);
 });
@@ -86,7 +86,7 @@ test('a new permission item plays the waiting sound (Ping) once; the chosen soun
   const a = core.agent(p, 'agent-a', 'go-a');
   await openWindow(app);
   fs.writeFileSync(path.join(p, 'go-a'), '');
-  await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveClass(/\byou\b/, { timeout: 5000 });
+  await expect(app.locator(`.tab[data-tab="${a.id}"] .tdot`)).toHaveAttribute('data-s', 'waiting', { timeout: 5000 });
   await expect.poll(() => sounds(app)).toEqual([{ name: 'Tink', volume: 0.5 }]);
   await settle(app);
   expect(await sounds(app)).toHaveLength(1);
@@ -104,10 +104,10 @@ for (const [notifyFocused, heard] of [[true, []], [false, [{ name: 'Ping', volum
     const p = core.project('demo');
     const a = core.agent(p, 'agent-a', 'go-a');
     await openWindow(app);
-    await app.locator(`[data-tab="${a.id}"], button.row.wt2[data-menu-session="${a.id}"]`).first().click();
+    await app.locator(`[data-tab="${a.id}"]`).first().click();
     await expect(app.getByRole('tab', { name: /agent-a/ }).first()).toHaveAttribute('aria-selected', 'true');
     fs.writeFileSync(path.join(p, 'go-a'), '');
-    await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveClass(/\byou\b/, { timeout: 5000 });
+    await expect(app.locator(`.tab[data-tab="${a.id}"] .tdot`)).toHaveAttribute('data-s', 'waiting', { timeout: 5000 });
     await settle(app);
     expect(await sounds(app)).toEqual(heard);
   });
@@ -123,7 +123,7 @@ test('sounds set to Off play nothing', async ({ app, core }) => {
   fs.writeFileSync(path.join(p, 'go'), '');
   fs.writeFileSync(path.join(p, 'go-a'), '');
   await done(core, s.id);
-  await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveClass(/\byou\b/, { timeout: 5000 });
+  await expect(app.locator(`.tab[data-tab="${a.id}"] .tdot`)).toHaveAttribute('data-s', 'waiting', { timeout: 5000 });
   await settle(app);
   expect(await sounds(app)).toEqual([]);
 });
@@ -191,7 +191,7 @@ test('a session that exits while it waits still plays done after the waiting sou
   const a = core.agent(p, 'agent-a', 'go-a');
   await openWindow(app);
   fs.writeFileSync(path.join(p, 'go-a'), '');
-  await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveClass(/\byou\b/, { timeout: 5000 });
+  await expect(app.locator(`.tab[data-tab="${a.id}"] .tdot`)).toHaveAttribute('data-s', 'waiting', { timeout: 5000 });
   await expect.poll(() => sounds(app)).toEqual([{ name: 'Ping', volume: 1 }]);
   fs.writeFileSync(path.join(p, 'go-a.exit'), '');
   await expect.poll(() => sounds(app), { timeout: 5000 }).toEqual([{ name: 'Ping', volume: 1 }, { name: 'Glass', volume: 1 }]);

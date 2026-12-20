@@ -23,7 +23,7 @@ const stateOf = (core: Core, id: string) => (core.cli('snapshot', '--json').sess
 /** Two shells; the status-line Undo comes from closing `a` (one that ends when told) through its tab menu: the core undoes the close of an ended session. */
 function twoShells(core: Core) {
   const p = core.project('demo');
-  return { a: core.shell(p, 'a', '/bin/sh', '-c', 'read x; exit 0').id, b: core.shell(p, 'b').id };
+  return { a: core.shell(p, 'a', '/bin/sh', '-c', 'read x; exit 0').id, b: core.wtShell(p, 'b').id };
 }
 async function end(core: Core, id: string) {
   core.cli('session', 'send-text', id, 'x\r');

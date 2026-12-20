@@ -16,9 +16,10 @@ test('tab_strip_as_drawn', async ({ app, core }) => {
   fs.writeFileSync(path.join(w.cwd, 'go'), '');
   await openWindow(app);
   const t = tab(app, a);
-  // Design book (tabs): no kind prefix; a session tab is its state dot and its name.
-  await expect(t.locator('.ticon')).toHaveCount(0);
-  await expect(tab(app, w.id).locator('.ticon')).toHaveCount(0);
+  // Design book (tabs): no kind word; a session tab is its agent's mark (a shell's terminal), its state dot and its name.
+  await expect(t.locator('.ticon svg')).toHaveCount(1);
+  await expect(t.locator('.ticon .agent-logo')).toHaveCount(0);
+  await expect(tab(app, w.id).locator('.ticon .agent-logo.claude')).toHaveCount(1);
   await expect(t.locator('.tname')).toHaveText('one');
   await expect(t).toHaveAccessibleName(/shell · one/); // a screen reader still hears it
   const x = t.locator('..').getByRole('button', { name: /^Close tab/ });

@@ -23,13 +23,12 @@ async function scene(app: Page, core: Core) {
   git('commit', '-q', '-m', 'manifests');
   const a = core.agent(project, 'Settings search', 'never');
   const b = core.agent(project, 'Search index', 'never');
-  // Working rows: a main-folder session has its own tree row while it works or waits.
   core.hook(a.id, 'UserPromptSubmit');
   core.hook(b.id, 'UserPromptSubmit');
   await openWindow(app, {}, core);
   return { project, a, b };
 }
-const openSession = async (app: Page, id: string) => app.locator(`.tree button.row.wt2[data-menu-session="${id}"]`).click();
+const openSession = async (app: Page, id: string) => app.locator(`.tab[data-tab="${id}"]`).click();
 const headMenu = async (app: Page) => {
   await app.locator('.shead .hmore').click();
   const menu = app.getByRole('menu');
@@ -61,8 +60,9 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await expect(app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"] .coord-flag`)).toHaveCount(0);
   await app.locator('.coord-line').getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => place(core, project).coordinator).toBe(a.id);
-  // The tree row's own menu has the command too.
-  await app.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`).click({ button: 'right' });
+  // The lead has a row in the tree (the other session is a tab only); the row's own menu has the command too.
+  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`)).toHaveCount(0);
+  await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click({ button: 'right' });
   await expect(app.getByRole('menu').locator('[data-command="session.coordinate"]')).toBeVisible();
 });
 

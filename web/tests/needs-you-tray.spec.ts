@@ -1,12 +1,14 @@
-// Needs you tray (Desktop): always-reserved above the composer, zero layout/scroll shift,
+// Needs you tray (Desktop), placed above the composer: zero layout/scroll shift,
 // typing deferral, review stash round-trip (draft + cursor selection), frozen order,
 // child session lineage (`Lead ▸ child`), and retirement of `strip: off | signal`.
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test, type Core } from './fixtures';
+import { expect, openWindow, stripAbove, test, type Core } from './fixtures';
 import { append, chat, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { injectPending, item } from './agent-pane';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
+
+test.beforeEach(({ core }) => stripAbove(core));
 
 const agent = (core: Core, label: string) => core.agent(core.project('agents'), label, 'never-created');
 const openTab = async (page: Page, id: string) => {
@@ -15,7 +17,8 @@ const openTab = async (page: Page, id: string) => {
 };
 const tray = (page: Page) => page.locator('[data-needs-you-tray]');
 
-chatTest('always_reserved_geometry_above_composer: 0px layout and scroll shift on arrival and clear', async ({ page, chatCore }) => {
+chatTest('fixed_geometry_above_composer: 0px layout and scroll shift on arrival and clear', async ({ page, chatCore }) => {
+  stripAbove(chatCore);
   const s = chatCore.chat();
   const other = chatCore.chat();
   append(s.file, ...Array.from({ length: 60 }, (_, i) => (i % 2 ? rec.assistant(`reply line ${i}`) : rec.user(`prompt line ${i}`))));

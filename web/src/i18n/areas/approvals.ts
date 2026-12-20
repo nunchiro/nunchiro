@@ -31,6 +31,8 @@ declare module '../index' {
     'approvals.reachOff.turnOn': true;
     'field.allowFullAccess': true;
     'field.pauseEverything': true;
+    'field.macApps': true;
+    'field.reachOff': true;
     'git.s5.guard': true;
     'git.s5.stale': true;
     'git.s5.days': true;
@@ -67,6 +69,8 @@ export const en = {
   'approvals.reachOff.turnOn': 'Turn reach on',
   'field.allowFullAccess': 'Allow Full access',
   'field.pauseEverything': 'Pause everything',
+  'field.macApps': 'Mac apps',
+  'field.reachOff': 'Reach clamp',
   'git.s5.guard': 'Auto-enqueue guard',
   'git.s5.stale': 'Keep stale worktrees',
   'git.s5.days': '{n}d',
@@ -101,6 +105,8 @@ export const ko = {
   'approvals.reachOff.turnOn': '제한 켜기',
   'field.allowFullAccess': '전체 접근 허용',
   'field.pauseEverything': '모두 일시 중지',
+  'field.macApps': 'Mac 앱',
+  'field.reachOff': '도달 범위 제한',
   'git.s5.guard': '자동 대기열 추가 보호',
   'git.s5.stale': '멈춘 워크트리 보관',
   'git.s5.days': '{n}일',
@@ -135,6 +141,8 @@ export const ja = {
   'approvals.reachOff.turnOn': 'リーチ制限をオン',
   'field.allowFullAccess': 'フルアクセスを許可',
   'field.pauseEverything': 'すべて一時停止',
+  'field.macApps': 'Mac アプリ',
+  'field.reachOff': 'リーチ制限',
   'git.s5.guard': '自動キュー追加ガード',
   'git.s5.stale': '古いワークツリーの保持',
   'git.s5.days': '{n}日',
@@ -169,6 +177,8 @@ export const zhHans = {
   'approvals.reachOff.turnOn': '开启触达限制',
   'field.allowFullAccess': '允许完全访问',
   'field.pauseEverything': '全部暂停',
+  'field.macApps': 'Mac 应用',
+  'field.reachOff': '触达限制',
   'git.s5.guard': '自动入队保护',
   'git.s5.stale': '保留陈旧工作树',
   'git.s5.days': '{n} 天',
@@ -203,6 +213,8 @@ export const zhHant = {
   'approvals.reachOff.turnOn': '開啟觸達限制',
   'field.allowFullAccess': '允許完整存取',
   'field.pauseEverything': '全部暫停',
+  'field.macApps': 'Mac App',
+  'field.reachOff': '觸達限制',
   'git.s5.guard': '自動排入佇列防護',
   'git.s5.stale': '保留過舊的工作樹',
   'git.s5.days': '{n} 天',
@@ -237,6 +249,8 @@ export const es = {
   'approvals.reachOff.turnOn': 'Activar alcance',
   'field.allowFullAccess': 'Permitir acceso total',
   'field.pauseEverything': 'Pausar todo',
+  'field.macApps': 'Apps del Mac',
+  'field.reachOff': 'Límite de alcance',
   'git.s5.guard': 'Protección de entrada automática en la cola',
   'git.s5.stale': 'Conservar árboles de trabajo antiguos',
   'git.s5.days': '{n} d',
@@ -271,6 +285,8 @@ export const fr = {
   'approvals.reachOff.turnOn': 'Activer la portée',
   'field.allowFullAccess': 'Autoriser l’accès complet',
   'field.pauseEverything': 'Tout mettre en pause',
+  'field.macApps': 'Apps du Mac',
+  'field.reachOff': 'Limite de portée',
   'git.s5.guard': 'Garde de mise en file automatique',
   'git.s5.stale': 'Garder les anciens arbres de travail',
   'git.s5.days': '{n} j',
@@ -305,6 +321,8 @@ export const pt = {
   'approvals.reachOff.turnOn': 'Ativar alcance',
   'field.allowFullAccess': 'Permitir acesso total',
   'field.pauseEverything': 'Pausar tudo',
+  'field.macApps': 'Apps do Mac',
+  'field.reachOff': 'Limite de alcance',
   'git.s5.guard': 'Proteção de entrada automática na fila',
   'git.s5.stale': 'Manter árvores de trabalho paradas',
   'git.s5.days': '{n} d',

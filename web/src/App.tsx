@@ -449,7 +449,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       ),
     [core],
   );
-  const front = current && !composerHidden && !isViewTab(active) && count(layout, 'composer') > 0 && (hasTranscript(current) || agentState(current) !== 'running' || termComposer[current.id]) ? current.id : null;
+  const front = current && !composerHidden && !isViewTab(active) && count(layout, 'composer') > 0 && ((hasTranscript(current) && !olderRemote.has(current.id)) || agentState(current) !== 'running' || termComposer[current.id]) ? current.id : null; // as ComposerWidget: an older remote has no composer, so Decisions keeps its requests
   const deciding = withoutFront(sessions, front); // ticket 1030: the front session answers on a card above its composer; Decisions drops its ordinary requests, the tree keeps its mark
   const pastePath = useCallback((p: string) => {
     setComposerHidden(false);
@@ -563,7 +563,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   useSyncReviewSession(active);
   const restoreDraft = () => restoreReviewStash(composer.current, current?.id ?? null, open, grow);
   const openFromTray = (d: Decision) => openTrayReview(d, composer.current, current?.id ?? null, onAction, () => focusCard(document.querySelector('.composer .deccard.docked')));
-  const centreView = (hostChat: boolean, pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }} chatComposer={hostChat && !pin && host.composer ? composerView(true) : null} chatStrip={hostChat && !pin && (host.needsYou || count(layout, 'needs_you') === 0) ? stripWidget(true) : null} />;
+  const centreView = (hostChat: boolean, pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }} chatComposer={hostChat && !pin && host.composer ? composerView(true) : null} chatStrip={hostChat && !pin && host.needsYou ? stripWidget(true) : null} />;
 
   const stripWidget = (first: boolean) => (
       <section id={first ? 'waiting-strip' : undefined} className="strip" data-needs-you-tray="" data-zone="needs_you" aria-label={t('shell.widget.needs_you')}>

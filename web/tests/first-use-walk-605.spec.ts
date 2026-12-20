@@ -19,7 +19,7 @@ test('walk3_605_no_version_band_on_a_never_started_session_after_a_core_restart'
     window.__NUNCHIRO__ = b;
   }, core.boot());
   await app.goto('/');
-  await app.locator('.tree').getByText('cx', { exact: true }).click();
+  await app.locator('.grp[data-project="demo"] .row.head .n b').click(); // the project's only session
   const chat = app.locator(`.chat[data-session="${cx()!.id}"]`);
   await expect(chat).toBeVisible();
   await expect(app.locator('.problem-band .cause')).toContainText('Codex is not installed');

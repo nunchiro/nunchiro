@@ -1,7 +1,7 @@
 /* V2-9a: project groups in the tree. Rows keep the tree's row height; nothing here changes a box on hover. */
 .pgrp {
   position: relative;
-  margin: 0 4px 2px 6px;
+  margin: 0 4px 2px 0; /* a group's name starts where a project's does; its projects are the one step in (.gbody) */
 }
 .pgrp > .row.ghead {
   border-radius: 0 var(--r-4) var(--r-4) 0;

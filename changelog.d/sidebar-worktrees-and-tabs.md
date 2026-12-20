@@ -1,0 +1,7 @@
+- The sidebar now lists a project's Lead and bots, its worktrees and its notes. Ordinary sessions of the main folder are in the tab bar only, and the bars on the project's header still count them, so one click reaches a session that works, waits or failed.
+- Names under a project now start in line with the project's name.
+- Each session tab shows its agent's icon beside the status dot (a terminal icon for a shell). Tabs keep a readable width, and the tab bar scrolls when they do not fit. When another session's message waits for a gap in it, the tab shows that sender's face.
+- The chat no longer keeps an empty Needs you row above the message box. The open session's question still shows there, and Decisions lists them all. To get the row back, add **Needs you** from the Library.
+- A project's right-click menu now lists only actions for that project.
+- The green count on a project's header now says "done", and a finished session that can start again reads "resumable" everywhere.
+- Settings search now finds the Mac apps, reach and macOS permission settings by words such as "Hands", "Reach" and "Accessibility".

@@ -574,6 +574,35 @@ fn status_push_with_one_window_keeps_the_other_while_ahead() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// A window carried over from an older push keeps the time it was told: only the pushed window is new.
+#[test]
+fn status_push_with_one_window_keeps_the_other_windows_own_time() {
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("ns-told-times-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let week = json!({"seven_day": {"used_percentage": 30, "resets_at": 5000}});
+    let five = json!({"five_hour": {"used_percentage": 10, "resets_at": 4000}});
+    observe_status(&dir, None, &week, 100);
+    observe_status(&dir, None, &five, 300);
+    let own = |a: Agent| Some(dir.join(format!("{a:?}")));
+    let claude = |dir: &Path| {
+        let rows = rows(dir, &own, 400, &|_| 0, &mut Budget::request()).unwrap();
+        rows.into_iter().find(|r| r.agent == Agent::Claude).unwrap()
+    };
+    let row = claude(&dir);
+    assert_eq!(row.weekly.map(|l| l.left_pct), Some(70));
+    assert_eq!((row.session_at, row.weekly_at), (Some(300), Some(100)));
+    // A record from before the per-window times has none: the window shows, with no time to call it fresh.
+    let mut old = serde_json::to_value(claude_limits(&dir)).unwrap();
+    old["own"].as_object_mut().unwrap().remove("weekly_at");
+    fs::write(dir.join("claude-limits.json"), old.to_string()).unwrap();
+    let row = claude(&dir);
+    assert_eq!(row.weekly.map(|l| l.left_pct), Some(70));
+    assert_eq!((row.session_at, row.weekly_at), (Some(300), None));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 // Ticket 1045: a session on an added account is keyed by its folder name, which is the registry id the row uses.
 #[test]
 fn status_push_of_an_added_account_reaches_its_row() {

@@ -414,11 +414,14 @@ pub fn of(
     let mut overrides = env_overrides(agent, &effective_env);
     let (in_config, unread) = config_overrides(agent, config, cwd);
     overrides.extend(in_config);
+    let metered = listed(features, METERED_KEY);
+    // The owner's list is there and is not a list of pools: it may have named this pool.
+    let unlisted = metered.is_none() && features.get(METERED_KEY).is_some_and(|v| !v.is_null());
     verify(&Facts {
         sign_in: sign_in_of(agent, id),
-        declared_metered: listed(features, METERED_KEY).is_some_and(|l| l.contains(&pool)),
+        declared_metered: metered.is_some_and(|l| l.contains(&pool)),
         overrides,
-        unread,
+        unread: unread || unlisted,
     })
 }
 

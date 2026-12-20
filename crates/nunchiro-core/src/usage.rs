@@ -513,8 +513,11 @@ fn rows_with(
                 .into_iter()
                 .flatten()
                 .max();
-            // A window is as old as the record it came from: a scanned one its own, a told one the status line's.
+            // A window is as old as the record it came from: a scanned one its own, a told one the push that
+            // carried it (none on a record from before the per-window times).
             let told_at = told.as_ref().map(|t| t.at);
+            let told_session_at = told.as_ref().and_then(|t| t.session_at);
+            let told_weekly_at = told.as_ref().and_then(|t| t.weekly_at);
             let told_session = ahead(told.as_ref().and_then(|t| t.session));
             let told_weekly = ahead(told.as_ref().and_then(|t| t.weekly));
             rows.push(Row {
@@ -533,8 +536,14 @@ fn rows_with(
                 weekly: found.weekly.map(|l| l.1).or(told_weekly),
                 extra_limits,
                 limits_at: scanned_limits_at.or(told_at),
-                session_at: found.session.map(|l| l.0).or(told_session.and(told_at)),
-                weekly_at: found.weekly.map(|l| l.0).or(told_weekly.and(told_at)),
+                session_at: found
+                    .session
+                    .map(|l| l.0)
+                    .or(told_session.and(told_session_at)),
+                weekly_at: found
+                    .weekly
+                    .map(|l| l.0)
+                    .or(told_weekly.and(told_weekly_at)),
                 link,
                 unpriced_models: found.unpriced_models.into_iter().collect(),
                 account_fingerprint,
@@ -1729,6 +1738,11 @@ pub struct Told {
     pub session: Option<Limit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weekly: Option<Limit>,
+    /// When each window was last pushed; a window carried over from an older push keeps its own time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_at: Option<i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, Limit>,
 }
@@ -1836,6 +1850,12 @@ pub(crate) fn keep_status(
             }
         }
     }
+    // A pushed window is told now; a carried one is as old as the push that brought it.
+    let at = |new: Option<Limit>, old: Option<i64>| new.map(|_| now).or(old);
+    let (session_at, weekly_at) = (
+        at(session, before.as_ref().and_then(|t| t.session_at)),
+        at(weekly, before.as_ref().and_then(|t| t.weekly_at)),
+    );
     let (session, weekly) = (
         kept(session, before.as_ref().and_then(|t| t.session)),
         kept(weekly, before.as_ref().and_then(|t| t.weekly)),
@@ -1844,6 +1864,8 @@ pub(crate) fn keep_status(
         at: now,
         session,
         weekly,
+        session_at: session.and(session_at),
+        weekly_at: weekly.and(weekly_at),
         extra,
     };
     if all.get(&id).is_some_and(|t| {

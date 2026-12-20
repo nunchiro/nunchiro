@@ -277,3 +277,41 @@ fn a_cleared_account_is_no_longer_a_plan() {
     clear(Agent::Codex, id);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_metered_list_that_cannot_be_read_is_never_a_plan() {
+    // The owner's "this costs money" list is there and is not a list of pools: it may have named this pool.
+    let dir = scratch("metered-shape");
+    let id = "billing-shape-test";
+    record(
+        Agent::Claude,
+        id.into(),
+        SignedIn::Yes,
+        SignIn::Subscription,
+    );
+    let quiet = env_overrides(Agent::Claude, &effective_env).is_empty();
+    for bad in [
+        json!("claude:own"),
+        json!({"claude:own": true}),
+        json!([1]),
+        json!(["not a pool"]),
+        json!(["claude:own", "claude:own"]),
+    ] {
+        let stored = features(&[(METERED_KEY, bad.clone())]);
+        let billing = of(&stored, Agent::Claude, id, Some(&dir), None);
+        assert_ne!(billing, Billing::Plan, "{bad}");
+        if quiet {
+            assert_eq!(billing, Billing::Unknown, "{bad}");
+        }
+    }
+    // Null is the key not set, as a settings save takes it.
+    let unset = features(&[(METERED_KEY, Value::Null)]);
+    if quiet {
+        assert_eq!(
+            of(&unset, Agent::Claude, id, Some(&dir), None),
+            Billing::Plan
+        );
+    }
+    clear(Agent::Claude, id);
+    let _ = fs::remove_dir_all(&dir);
+}

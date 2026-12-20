@@ -370,7 +370,7 @@ fn pool_ads(home: &Path, provides: &[String]) -> Vec<PoolAd> {
         Err(_) => None,
         Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
             .ok()
-            .and_then(|v| match v.get("features") {
+            .and_then(|v| match v.as_object()?.get("features") {
                 None | Some(serde_json::Value::Null) => Some(BTreeMap::new()),
                 Some(features) => serde_json::from_value(features.clone()).ok(),
             }),

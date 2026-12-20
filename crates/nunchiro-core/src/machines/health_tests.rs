@@ -184,3 +184,24 @@ fn settings_that_cannot_be_read_are_never_advertised_as_a_plan() {
     billing::clear(Agent::Codex, OWN);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn settings_that_are_not_an_object_are_never_advertised_as_a_plan() {
+    use crate::accounts::{Agent, OWN, SignedIn, billing};
+    let dir = std::env::temp_dir().join(format!("ns-ad-shape-{}", store::new_id().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    billing::record(
+        Agent::Claude,
+        OWN.into(),
+        SignedIn::Yes,
+        billing::SignIn::Subscription,
+    );
+    // Valid JSON that is not the settings object: the owner's "this costs money" list cannot be read from it.
+    for text in ["[]", "null", "\"features\"", "42"] {
+        std::fs::write(dir.join("settings.json"), text).unwrap();
+        let ads = pool_ads(&dir, &["runtime:claude".to_string()]);
+        assert_eq!(ads[0].billing, nunchiro_vocab::Billing::Unknown, "{text}");
+    }
+    billing::clear(Agent::Claude, OWN);
+    let _ = std::fs::remove_dir_all(&dir);
+}

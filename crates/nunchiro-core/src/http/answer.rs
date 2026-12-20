@@ -96,9 +96,7 @@ pub(super) fn answer(
                 .map_err(|_| "session registry unavailable")?
                 .snapshot(device),
             // v1b-02
-            Request::Chat(ChatReq::ChatPage { id, before, after }) => {
-                read_chat(registry, &id, before, after, None)
-            }
+            Request::Chat(req @ ChatReq::ChatPage { .. }) => read_chat_req(registry, req),
             // v2-3a
             Request::Chat(ChatReq::HandoffPreview {
                 id,
@@ -422,5 +420,16 @@ pub(super) fn job(
         | Request::BotFaceGet { .. }
         | Request::BotFaceClear { .. } => crate::team::face::handle_request(&home, request),
         _ => crate::pr::answer(&registry, request),
+    }
+}
+fn read_chat_req(registry: &Reg, req: ChatReq) -> Response {
+    match req {
+        ChatReq::ChatPage {
+            id,
+            before,
+            after,
+            generation,
+        } => read_chat(registry, &id, before, after, generation),
+        _ => unreachable!(),
     }
 }

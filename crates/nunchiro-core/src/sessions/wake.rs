@@ -515,15 +515,9 @@ mod tests {
             let mut launch = self
                 .core
                 .launch(StartSession {
-                    account: None,
-                    kind: AgentKind::Shell,
-                    project: folder.into(),
-                    worktree: false,
                     label: label.into(),
                     args: vec![self.home.join("idle.sh").to_str().unwrap().into()],
-                    model: None,
-                    effort: None,
-                    resume: None,
+                    ..StartSession::empty(AgentKind::Shell, folder.into())
                 })
                 .prepare()
                 .unwrap();

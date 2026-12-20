@@ -138,6 +138,7 @@ fn sessions_launch_and_start_refuse_tool_while_updating() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .err()
@@ -158,6 +159,7 @@ fn sessions_launch_and_start_refuse_tool_while_updating() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .expect("Shell launch must still succeed while Claude updates");
@@ -178,6 +180,7 @@ fn sessions_launch_and_start_refuse_tool_while_updating() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .err()
@@ -200,6 +203,7 @@ fn sessions_launch_and_start_refuse_tool_while_updating() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .expect("kimi prepare succeeds when opencode is idle");

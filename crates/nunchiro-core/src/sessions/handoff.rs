@@ -276,7 +276,8 @@ pub(super) fn handoff_target_for_item(
                 model,
                 effort,
                 resume: Some(resume),
-                account: None, // a resume keeps the account it ran on
+                account: None, // a resume keeps the account it ran on,
+                permission_mode: None,
             };
             let launch = handoff_launch_from_meta(
                 sessions,
@@ -305,6 +306,7 @@ pub(super) fn handoff_target_for_item(
         effort,
         resume: None,
         account: last.and_then(|m| m.account).filter(|_| !acp),
+        permission_mode: None,
     };
     let mut launch = handoff_launch_from_meta(sessions, start, &meta, true, all)?;
     // The same folder or worktree as the session handed off from.
@@ -1184,9 +1186,19 @@ pub(super) fn same_start(
         effort,
         resume,
         account,
+        permission_mode,
     } = a;
     (
-        kind, project, worktree, label, args, model, effort, resume, account,
+        kind,
+        project,
+        worktree,
+        label,
+        args,
+        model,
+        effort,
+        resume,
+        account,
+        permission_mode,
     ) == (
         &b.kind,
         &b.project,
@@ -1197,6 +1209,7 @@ pub(super) fn same_start(
         &b.effort,
         &b.resume,
         &b.account,
+        &b.permission_mode,
     ) && a_auth == b_auth
 }
 

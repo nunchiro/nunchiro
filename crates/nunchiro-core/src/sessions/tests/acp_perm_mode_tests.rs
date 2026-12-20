@@ -43,6 +43,7 @@ fn start_acp(core: &mut Sessions, project: &Path, name: &str) -> String {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -582,6 +583,7 @@ fn destination_machine_access_cap_and_relayed_set_mode_never_mutate_global_permi
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .on_machine(Some(crate::machines::MachineAccess::AutoAcceptEdits))
         .prepare()
@@ -732,6 +734,7 @@ fn acp_readonly_parent_place_and_parentless_ledger_seat_ceilings_and_no_global_m
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -1091,6 +1094,7 @@ fn acp_side_chat_refused_for_unattached_parent() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()

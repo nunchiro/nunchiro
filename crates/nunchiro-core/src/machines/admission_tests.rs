@@ -94,6 +94,7 @@ fn dummy_start(project: PathBuf, kind: AgentKind) -> StartSession {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     }
 }
 
@@ -1247,4 +1248,99 @@ fn a_caller_that_read_outside_content_forwards_no_yes_to_a_peer() {
         Err(crate::grants::AFTER_READING.to_string())
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn admission_mode_from_start_and_ceiling_honor_typed_permission_mode() {
+    use crate::api::CanonicalMode;
+    use crate::machines::place::PermissionMode;
+
+    let mk = |mode: Option<CanonicalMode>, args: &[&str]| StartSession {
+        args: args.iter().map(|s| (*s).to_string()).collect(),
+        permission_mode: mode,
+        ..dummy_start(PathBuf::from("/tmp/proj"), AgentKind::Codex)
+    };
+
+    assert_eq!(
+        admission::mode_from_start(&mk(Some(CanonicalMode::FullAccess), &[])),
+        PermissionMode::FullAccess
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(Some(CanonicalMode::Auto), &[])),
+        PermissionMode::Auto
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(Some(CanonicalMode::AcceptEdits), &[])),
+        PermissionMode::AcceptEdits
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(Some(CanonicalMode::Manual), &[])),
+        PermissionMode::Manual
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(Some(CanonicalMode::Plan), &[])),
+        PermissionMode::Manual
+    );
+    // Takes the higher required link access across raw args and typed permission_mode.
+    assert_eq!(
+        admission::mode_from_start(&mk(
+            Some(CanonicalMode::Manual),
+            &["--dangerously-bypass-approvals-and-sandbox"]
+        )),
+        PermissionMode::FullAccess
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(
+            Some(CanonicalMode::Auto),
+            &["--model", "example-model"]
+        )),
+        PermissionMode::Auto
+    );
+    let claude_raw_accept = StartSession {
+        args: vec!["--permission-mode".into(), "acceptEdits".into()],
+        permission_mode: Some(CanonicalMode::Manual),
+        ..dummy_start(PathBuf::from("/tmp/proj"), AgentKind::Claude)
+    };
+    assert_eq!(
+        admission::mode_from_start(&claude_raw_accept),
+        PermissionMode::AcceptEdits
+    );
+
+    // Ceiling enforcement: FullAccess requires FullAccess + Allow Full access ON.
+    assert!(
+        admission::check_access_ceiling(
+            MachineAccess::FullAccess,
+            true,
+            &mk(Some(CanonicalMode::FullAccess), &[])
+        )
+        .is_ok()
+    );
+    let clamped_err = admission::check_access_ceiling(
+        MachineAccess::FullAccess,
+        false,
+        &mk(Some(CanonicalMode::FullAccess), &[]),
+    )
+    .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&clamped_err),
+        Some(RefusalCode::ApprovalRequired)
+    );
+    let ask_cap_err = admission::check_access_ceiling(
+        MachineAccess::ApprovalRequired,
+        true,
+        &mk(Some(CanonicalMode::Auto), &[]),
+    )
+    .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&ask_cap_err),
+        Some(RefusalCode::ApprovalRequired)
+    );
+    assert!(
+        admission::check_access_ceiling(
+            MachineAccess::ApprovalRequired,
+            true,
+            &mk(Some(CanonicalMode::Plan), &[])
+        )
+        .is_ok()
+    );
 }

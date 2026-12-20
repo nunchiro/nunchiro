@@ -74,6 +74,7 @@ impl Core {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -309,6 +310,7 @@ fn chat_http_unknown_finals_survive_explicit_resume() {
                 model: None,
                 effort: None,
                 resume: first.agent_session_id,
+                permission_mode: None,
             },
         }),
     )
@@ -381,6 +383,7 @@ fn chat_http_stop_without_turn_id_survives_resume() {
                 model: None,
                 effort: None,
                 resume: first.agent_session_id,
+                permission_mode: None,
             },
         }),
     )
@@ -460,6 +463,7 @@ fn chat_slow_stop_append_preserves_queue_order_without_blocking_requests() {
             id: session.id,
             before: None,
             after: None,
+            generation: None,
         }),
     )
     .unwrap() else {
@@ -650,6 +654,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             id: "recovery-session".into(),
             before: None,
             after: None,
+            generation: None,
         }),
     )
     .unwrap() else {

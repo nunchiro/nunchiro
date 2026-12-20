@@ -20,6 +20,7 @@ fn seated(profile: &str) -> (PathBuf, Sessions, String, String) {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

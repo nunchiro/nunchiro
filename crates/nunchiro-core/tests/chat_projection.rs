@@ -345,6 +345,7 @@ fn chat_versioned_fixtures_match_checked_in_event_lists() {
         (AgentKind::Claude, "claude-2.1.310"),
         (AgentKind::Codex, "codex-0.161.0"),
         (AgentKind::Codex, "codex-0.162.1"),
+        (AgentKind::Codex, "codex-0.178.0"),
     ] {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/chat")

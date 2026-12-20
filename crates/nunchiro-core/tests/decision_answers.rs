@@ -80,6 +80,7 @@ home::FAKE_INPUT_RAW),
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }))
             .unwrap()

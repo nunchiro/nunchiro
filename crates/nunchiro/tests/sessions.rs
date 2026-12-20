@@ -83,6 +83,7 @@ impl Harness {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         })) {
             Reply::Started { session, .. } => session,
@@ -176,6 +177,7 @@ fn restart_retains_agent_ids_and_marks_unknown_versions_untested() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         })) {
             Reply::Started { session, .. } => session,
@@ -263,6 +265,7 @@ fn sessions_start_in_project_or_isolated_worktree() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         })) {
             Reply::Started { session, .. } => session,
@@ -517,6 +520,7 @@ fn codex_hook_policy_and_injection_opt_out_preserve_user_config() {
                     model: Some("fixture-model".into()),
                     effort: Some("low".into()),
                     resume: None,
+                    permission_mode: None,
                 },
             })) {
                 Reply::Started { session, .. } => session,
@@ -680,6 +684,7 @@ fn codex_identity_survives_restart_with_hook_injection_disabled() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         },
     })) {
         Reply::Started { session, .. } => session,
@@ -1075,6 +1080,7 @@ fn claude_env(account: bool) -> (Harness, Option<PathBuf>, String) {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         },
     })) {
         Reply::Started { session, .. } => session,
@@ -1215,6 +1221,7 @@ fn launch_preparation_does_not_hold_the_registry_lock() {
                         model: None,
                         effort: None,
                         resume: None,
+                        permission_mode: None,
                     },
                 }),
             )
@@ -1263,6 +1270,7 @@ fn resume_replaces_the_old_row_and_preserves_identity_after_stop() {
             model: None,
             effort: None,
             resume,
+            permission_mode: None,
         },
     })) {
         Reply::Started { session, .. } => session,
@@ -1331,6 +1339,7 @@ fn close_removes_only_its_own_hook_settings() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         })) {
             Reply::Started { session, .. } => session,
@@ -1417,6 +1426,7 @@ fn stop_drains_in_flight_preparation_without_starting_an_agent() {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -1458,6 +1468,7 @@ fn naturally_exited_agent_can_resume_without_an_intervening_snapshot() {
             model: None,
             effort: None,
             resume,
+            permission_mode: None,
         },
     })) {
         Reply::Started { session, .. } => session,
@@ -1563,6 +1574,7 @@ fn codex_trust_only_config_keeps_injected_hooks() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         })) {
             Reply::Started { session, .. } => session,
@@ -1611,6 +1623,7 @@ fn codex_args_cannot_turn_the_update_screen_back_on() {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         );
@@ -1753,6 +1766,7 @@ fn codex_unapproved_sources_disable_injected_hooks_and_bypass() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         })) {
             Reply::Started { session, .. } => session,
@@ -1810,6 +1824,7 @@ fn t1149_codex_arguments_that_name_hooks_are_refused() {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -1835,6 +1850,7 @@ fn start_codex(h: &Harness) -> Result<Reply, String> {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -2034,6 +2050,7 @@ fn a_slow_codex_worktree_start_is_answered_to_its_caller() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     );
@@ -2108,6 +2125,7 @@ fn only_the_owner_starts_a_held_seat_anyway() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         });
         match anyway {
@@ -2480,6 +2498,7 @@ fn resuming_a_saved_session_is_not_held() {
                 model: None,
                 effort: None,
                 resume: Some("FAKE-CODEX-123".into()),
+                permission_mode: None,
             },
         }),
     );
@@ -2603,6 +2622,7 @@ fn a_worktree_session_resumes_in_its_own_folder() {
                 model: None,
                 effort: None,
                 resume,
+                permission_mode: None,
             },
         })) {
             Reply::Started { session, .. } => session,
@@ -2712,6 +2732,7 @@ fn scrollback_survives_a_core_restart_and_seeds_the_resumed_session() {
             model: None,
             effort: None,
             resume,
+            permission_mode: None,
         },
     })) {
         Reply::Started { session, .. } => session,
@@ -2926,6 +2947,7 @@ fn close_deletes_agent_scrollback() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         },
     })) {
         Reply::Started { session, .. } => session,
@@ -2986,6 +3008,7 @@ fn a_run_that_exited_in_this_core_seeds_its_resume() {
             model: None,
             effort: None,
             resume,
+            permission_mode: None,
         },
     })) {
         Reply::Started { session, .. } => session,

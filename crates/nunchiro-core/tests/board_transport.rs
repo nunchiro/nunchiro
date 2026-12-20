@@ -186,6 +186,7 @@ fn board_drag_releases_on_a_state_change_between_board_reads() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         },
     })))
     .unwrap();

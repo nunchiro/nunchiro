@@ -16,6 +16,7 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let Ok(Reply::Started { session, .. }) = core.start_failed(&start, "acp agent gone".into())
     else {
@@ -81,6 +82,7 @@ fn forwarded_read_of_live_acp_seat_returns_chat_and_marks_remote_caller() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let seat = core.start(&launch).unwrap();

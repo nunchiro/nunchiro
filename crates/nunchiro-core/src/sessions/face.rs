@@ -395,6 +395,7 @@ mod face_test_support {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 })
                 .prepare()
                 .unwrap();

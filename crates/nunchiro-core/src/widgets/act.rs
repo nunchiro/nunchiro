@@ -228,6 +228,7 @@ pub(crate) fn act_start(home: &Path, kind: AgentKind, dir: &Path, label: &str) -
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     }
 }
 

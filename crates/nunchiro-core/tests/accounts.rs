@@ -218,6 +218,7 @@ impl Core {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -1177,6 +1178,7 @@ fn claude_on(core: &Core, account: Option<&str>, resume: Option<String>) -> Resp
                 model: None,
                 effort: None,
                 resume,
+                permission_mode: None,
             },
         }),
     )

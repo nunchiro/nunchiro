@@ -659,6 +659,7 @@ fn private_reach_refusal_has_recovery_hint_and_explicit_bot_grant_enables_layer1
     let mk_chief_launch = |core: &crate::sessions::Sessions, bot_id: &str| {
         let mut launch = core
             .launch(crate::api::StartSession {
+                permission_mode: None,
                 account: None,
                 kind: crate::api::AgentKind::Claude,
                 project: home_dir.clone(),

@@ -85,6 +85,7 @@ fn owner_prepare(
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()?;
@@ -273,6 +274,7 @@ fn locked_side_chat_starts_without_an_exemption() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .owner_start()
             .prepare();
@@ -297,6 +299,7 @@ fn locked_side_chat_starts_without_an_exemption() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -347,6 +350,7 @@ fn locked_non_owner_claude_and_codex_starts_state_explicit_ask() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
             false,
         )
@@ -374,6 +378,7 @@ fn locked_non_owner_claude_and_codex_starts_state_explicit_ask() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
             false,
         )
@@ -475,4 +480,591 @@ fn locked_non_owner_codex_failover_stays_ask_not_auto() {
         "expected read-only sandbox on read-only Codex restart: {:?}",
         ro_r.permission
     );
+}
+
+#[test]
+fn live_claude_preserves_canonical_mode_when_footer_transiently_absent() {
+    let mut f = footer_session("claude-canon-transient", "");
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.meta.ran_mode = Some("bypass permissions".into());
+        entry.observer.footer_seen = true;
+    }
+    let meta = f.core.entries[&f.id].meta.clone();
+    let snap = f.core.snapshot_session(&meta);
+    assert_eq!(
+        snap.permission_mode, None,
+        "transiently missing footer keeps permission_mode None"
+    );
+    assert_eq!(
+        snap.canonical_mode,
+        Some(crate::api::CanonicalMode::FullAccess),
+        "live Claude with footer_seen and no active walk preserves ran_mode for canonical_mode"
+    );
+
+    // While a mode walk is actively changing the mode, canonical_mode must not report the stale ran_mode.
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.walk = Some(Walk {
+            target: "manual".into(),
+            start: "bypass permissions".into(),
+            before: "bypass permissions".into(),
+            chosen: false,
+            failure: None,
+            sent: std::time::Instant::now(),
+            keys: 0,
+        });
+    }
+    let snap_walking = f.core.snapshot_session(&meta);
+    assert_eq!(
+        snap_walking.canonical_mode, None,
+        "active mode walk must not expose stale ran_mode as canonical_mode"
+    );
+}
+
+#[test]
+fn live_claude_unknown_footer_mode_fails_closed_even_with_ran_mode() {
+    let mut f = footer_session(
+        "claude-canon-unknown",
+        "  \u{23f5}\u{23f5} something new on (shift+tab to cycle)",
+    );
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.meta.ran_mode = Some("bypass permissions".into());
+        entry.observer.footer_seen = true;
+    }
+    let meta = f.core.entries[&f.id].meta.clone();
+    let snap = f.core.snapshot_session(&meta);
+    assert_eq!(snap.permission_mode, None);
+    assert_eq!(
+        snap.canonical_mode, None,
+        "unknown footer mode must fail closed instead of falling back to stale ran_mode"
+    );
+}
+
+#[test]
+fn typed_codex_permission_mode_preserves_ran_mode_hooks_and_handoff_ceiling() {
+    use crate::api::CanonicalMode;
+    let home = r2_home("codex-typed-mode-chain");
+    stub_codex(&home);
+    let user = home.join("user");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let _env = IsolatedHome::new(&user);
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Codex, PermissionChoice::FullAccess, None)
+        .unwrap();
+    core.set_agent_permission(AgentKind::Claude, PermissionChoice::FullAccess, None)
+        .unwrap();
+
+    // Even with Allow Full access OFF and stored Codex explicitly FullAccess, clamped non-full-access
+    // typed modes (Manual, Plan, Auto) prepare cleanly while FullAccess strictly fails closed.
+    set_allow_full(&mut core, false);
+    let mk = |mode: Option<CanonicalMode>| StartSession {
+        account: None,
+        kind: AgentKind::Codex,
+        project: project.clone(),
+        worktree: false,
+        label: "typed-codex".into(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: None,
+        permission_mode: mode,
+    };
+    let locked_full = core
+        .launch(mk(Some(CanonicalMode::FullAccess)))
+        .owner_start()
+        .prepare();
+    assert!(
+        locked_full.is_err(),
+        "typed FullAccess must fail closed while Allow Full access is off"
+    );
+    let locked_plan = core
+        .launch(mk(Some(CanonicalMode::Plan)))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(locked_plan.ran_mode.as_deref(), Some("plan"));
+    assert_eq!(locked_plan.codex_read_only, Some(true));
+    assert_eq!(locked_plan.codex_hooks_clear, Some(true));
+
+    let locked_auto = core
+        .launch(mk(Some(CanonicalMode::Auto)))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(locked_auto.ran_mode.as_deref(), Some("auto"));
+    assert_eq!(locked_auto.permission, ["--approve-for-me"]);
+    assert_eq!(locked_auto.codex_hooks_clear, Some(true));
+
+    // Full chain: Claude in Manual -> fresh switch to Codex via typed Manual mode ->
+    // ran_mode == "ask", Nunchiro Codex hooks stay enabled (codex_hooks_clear == Some(true), start.args empty),
+    // AND a subsequent handoff to Claude/ACP enforces the non-Full-access ceiling even when Allow Full access is ON!
+    set_allow_full(&mut core, true);
+    let codex_launch = core
+        .launch(mk(Some(CanonicalMode::Manual)))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(codex_launch.ran_mode.as_deref(), Some("ask"));
+    assert!(codex_launch.start.args.is_empty());
+    assert_eq!(
+        codex_launch.permission,
+        [
+            "-a",
+            "on-request",
+            "-s",
+            "workspace-write",
+            "-c",
+            "approvals_reviewer=user",
+        ]
+    );
+    assert_eq!(
+        codex_launch.codex_hooks_clear,
+        Some(true),
+        "typed Codex mode must keep start.args empty so Nunchiro's Codex hooks install normally"
+    );
+
+    // Start the Codex session in the registry and verify handoff ceiling to Claude and ACP with Allow Full access ON.
+    let started = core.start(&codex_launch).unwrap();
+    assert_eq!(started.permission_mode.as_deref(), Some("ask"));
+    assert_eq!(started.canonical_mode, Some(CanonicalMode::Manual));
+
+    let ceiling = super::handoff::source_permission_ceiling(&core, &[], &started.id).unwrap();
+    assert_eq!(
+        ceiling,
+        PermissionChoice::Ask,
+        "subsequent handoff from typed-Ask Codex must keep Ask ceiling even with Allow Full access ON"
+    );
+
+    // Handoff to Claude must clamp to manual (never bypass permissions).
+    let (_, claude_res) = super::handoff::handoff_target_for_item(
+        &mut core,
+        &started.id,
+        AgentKind::Claude,
+        None,
+        super::handoff::Pick::default(),
+        false,
+        &[],
+    )
+    .unwrap();
+    let claude_handoff = claude_res.expect_err("expected new Claude launch");
+    assert_eq!(claude_handoff.ran_mode.as_deref(), Some("manual"));
+    assert!(
+        crate::caps::names_bypass(&claude_handoff.permission).is_none(),
+        "Claude handoff must never widen to bypass: {:?}",
+        claude_handoff.permission
+    );
+
+    // Handoff to ACP must enforce strict Manual ceiling.
+    let (_, acp_res) = super::handoff::handoff_target_for_item(
+        &mut core,
+        &started.id,
+        AgentKind::Acp,
+        Some("acme"),
+        super::handoff::Pick::default(),
+        false,
+        &[],
+    )
+    .unwrap();
+    let acp_handoff = acp_res.expect_err("expected new ACP launch");
+    assert_eq!(
+        acp_handoff.strict_acp_mode_ceiling,
+        Some(CanonicalMode::Manual),
+        "ACP handoff must carry Manual ceiling"
+    );
+    assert_eq!(acp_handoff.ran_mode.as_deref(), Some("manual"));
+    let _ = core.stop();
+
+    // Attached short forms in raw args are recognized as codex_stated and widening above auto stays rejected.
+    let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        crate::agent_permission::codex_mode(PermissionChoice::Ask, &s(&["-anever"])),
+        None
+    );
+    assert_eq!(
+        crate::agent_permission::codex_mode(PermissionChoice::Ask, &s(&["-sread-only"])),
+        None
+    );
+    assert!(super::launch::widens_above_auto(
+        AgentKind::Codex,
+        &s(&["-a", "on-request", "-s", "workspace-write"])
+    ));
+}
+
+#[test]
+fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
+    use crate::api::CanonicalMode;
+    let home = r2_home("home-lock-no-mcp-typed");
+    stub_codex(&home);
+    let user = home.join("user");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(home.join("team/home")).unwrap();
+    let seat = crate::team::Team::open(&home).home();
+    let _env = IsolatedHome::new(&user);
+    let core = Sessions::open(&home).unwrap();
+
+    // 1. Claude Home-locked seat must refuse typed permission_mode (matching raw --permission-mode).
+    let claude_home = core
+        .launch(StartSession {
+            kind: AgentKind::Claude,
+            project: seat.clone(),
+            permission_mode: Some(CanonicalMode::Manual),
+            ..StartSession::empty(AgentKind::Claude, seat.clone())
+        })
+        .owner_start()
+        .prepare();
+    assert_eq!(
+        claude_home.err().as_deref(),
+        Some(
+            "permission_mode: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken"
+        ),
+        "Claude Home-locked seat must refuse typed permission_mode with the typed guard message"
+    );
+
+    // 2. Codex Home-locked seat must refuse typed permission_mode instead of overwriting it with Ask.
+    let codex_home = core
+        .launch(StartSession {
+            kind: AgentKind::Codex,
+            project: seat.clone(),
+            permission_mode: Some(CanonicalMode::Plan),
+            ..StartSession::empty(AgentKind::Codex, seat.clone())
+        })
+        .owner_start()
+        .prepare();
+    assert_eq!(
+        codex_home.err().as_deref(),
+        Some(
+            "permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken"
+        ),
+        "Codex Home-locked seat must refuse typed permission_mode with the typed guard message"
+    );
+
+    // 3. Internal no-MCP Codex start must refuse typed permission_mode instead of silently dropping it.
+    let no_mcp_codex = core
+        .launch(StartSession {
+            kind: AgentKind::Codex,
+            project: project.clone(),
+            args: vec![crate::api::NO_MCP_ARG.into()],
+            permission_mode: Some(CanonicalMode::Plan),
+            ..StartSession::empty(AgentKind::Codex, project.clone())
+        })
+        .owner_start()
+        .prepare();
+    assert_eq!(
+        no_mcp_codex.err().as_deref(),
+        Some(
+            "permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken"
+        ),
+        "internal no-MCP Codex start must refuse typed permission_mode with the typed guard message"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it() {
+    use crate::api::CanonicalMode;
+    let home = r2_home("acp-home-lock-non-owner");
+    let user = home.join("user");
+    fs::create_dir_all(home.join("team/home")).unwrap();
+    let seat = crate::team::Team::open(&home).home();
+    let _env = IsolatedHome::new(&user);
+    let _seatbelt = crate::sandbox::daily::override_seatbelt_available(true);
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Auto, Some("opencode"))
+        .unwrap();
+
+    // Non-owner ACP start in the Home seat with typed permission_mode must be refused.
+    let caller = crate::grants::Caller {
+        id: "worker-seat".into(),
+        project: seat.clone(),
+    };
+    let non_owner_err = core
+        .launch_as(
+            Some(&caller),
+            StartSession {
+                kind: AgentKind::Acp,
+                project: seat.clone(),
+                args: vec!["opencode".into()],
+                permission_mode: Some(CanonicalMode::Manual),
+                ..StartSession::empty(AgentKind::Acp, seat.clone())
+            },
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .err()
+        .expect("non-owner ACP Home-locked start with typed permission_mode must fail");
+    assert_eq!(non_owner_err, "operation not granted");
+
+    // Owner contrast: ACP in the Home seat with typed permission_mode succeeds with Home lock & narrowed mode.
+    let owner_acp = core
+        .launch(StartSession {
+            kind: AgentKind::Acp,
+            project: seat.clone(),
+            args: vec!["opencode".into()],
+            permission_mode: Some(CanonicalMode::Manual),
+            ..StartSession::empty(AgentKind::Acp, seat.clone())
+        })
+        .owner_start()
+        .prepare()
+        .expect("owner ACP Home-locked start with typed permission_mode should succeed");
+    assert!(owner_acp.home_lock);
+    assert!(owner_acp.daily_sandbox.is_some());
+    assert_eq!(owner_acp.ran_mode.as_deref(), Some("manual"));
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_ro_shell_and_acp() {
+    use crate::api::{CanonicalMode, Request, SessionReq};
+    use crate::machines::MachineAccess;
+
+    let home = r2_home("typed-mode-guards");
+    stub_codex(&home);
+    let user = home.join("user");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(home.join("team/home")).unwrap();
+    let seat = crate::team::Team::open(&home).home();
+    let _env = IsolatedHome::new(&user);
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Codex, PermissionChoice::FullAccess, None)
+        .unwrap();
+    core.set_agent_permission(AgentKind::Claude, PermissionChoice::FullAccess, None)
+        .unwrap();
+    set_allow_full(&mut core, true);
+
+    // 1. Token refusal (tokens.rs:111-112).
+    let (tok, _secret) =
+        crate::tokens::create(&home, crate::tokens::Scope::Full, Some(&project), None).unwrap();
+    let token_caller = crate::grants::Caller {
+        id: format!("{}{}", crate::tokens::CALLER, tok.id),
+        project: project.clone(),
+    };
+    let start_req = |kind: AgentKind, proj: &Path, mode: Option<CanonicalMode>| {
+        Request::Session(SessionReq::Start {
+            session: StartSession {
+                permission_mode: mode,
+                ..StartSession::empty(kind, proj.to_path_buf())
+            },
+            folder: None,
+            env: BTreeMap::new(),
+            receipt: None,
+        })
+    };
+    let tok_err = core
+        .check_agent(
+            &token_caller,
+            &start_req(AgentKind::Claude, &project, Some(CanonicalMode::Manual)),
+        )
+        .unwrap_err();
+    assert!(
+        tok_err.contains("without launch arguments"),
+        "token must refuse typed permission_mode, got: {tok_err}"
+    );
+
+    // 2. Locked seat refusal (agent_calls.rs:255).
+    let locked_launch = core
+        .launch(StartSession::empty(AgentKind::Claude, seat.clone()))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let locked_session = core.start(&locked_launch).unwrap();
+    let locked_caller = crate::grants::Caller {
+        id: locked_session.id.clone(),
+        project: seat.clone(),
+    };
+    let locked_err = core
+        .check_agent(
+            &locked_caller,
+            &start_req(AgentKind::Claude, &seat, Some(CanonicalMode::Manual)),
+        )
+        .unwrap_err();
+    assert!(
+        locked_err.contains("chief of staff's seat"),
+        "locked seat must refuse typed permission_mode, got: {locked_err}"
+    );
+
+    // 3. Non-owner refusal (launch.rs:646-647).
+    let non_owner_caller = crate::grants::Caller {
+        id: "worker-seat".into(),
+        project: project.clone(),
+    };
+    let non_owner_err = core
+        .launch_as(
+            Some(&non_owner_caller),
+            StartSession {
+                permission_mode: Some(CanonicalMode::Manual),
+                ..StartSession::empty(AgentKind::Codex, project.clone())
+            },
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .err()
+        .unwrap();
+    assert_eq!(non_owner_err, "operation not granted");
+
+    // 4. Capped machine branch (launch.rs:1127-1168) + accurate refusal wording.
+    let cap_err = core
+        .launch(StartSession {
+            permission_mode: Some(CanonicalMode::Auto),
+            ..StartSession::empty(AgentKind::Codex, project.clone())
+        })
+        .on_machine(Some(MachineAccess::ApprovalRequired))
+        .prepare()
+        .err()
+        .unwrap();
+    assert!(
+        cap_err.contains("capped below Full access"),
+        "expected cap refusal, got: {cap_err}"
+    );
+    assert!(
+        !cap_err.contains("start arguments"),
+        "typed permission_mode cap refusal must not falsely blame start arguments: {cap_err}"
+    );
+
+    let cap_full_err = core
+        .launch(StartSession {
+            permission_mode: Some(CanonicalMode::FullAccess),
+            ..StartSession::empty(AgentKind::Claude, project.clone())
+        })
+        .on_machine(Some(MachineAccess::Auto))
+        .prepare()
+        .err()
+        .unwrap();
+    assert!(cap_full_err.contains("capped below Full access"));
+    assert!(!cap_full_err.contains("start arguments"));
+
+    let cap_codex_ok = core
+        .launch(StartSession {
+            permission_mode: Some(CanonicalMode::Plan),
+            ..StartSession::empty(AgentKind::Codex, project.clone())
+        })
+        .on_machine(Some(MachineAccess::AutoAcceptEdits))
+        .prepare()
+        .unwrap();
+    assert_eq!(cap_codex_ok.ran_mode.as_deref(), Some("plan"));
+    assert!(cap_codex_ok.bypass_disabled);
+
+    let cap_claude_ok = core
+        .launch(StartSession {
+            permission_mode: Some(CanonicalMode::Manual),
+            ..StartSession::empty(AgentKind::Claude, project.clone())
+        })
+        .on_machine(Some(MachineAccess::AutoAcceptEdits))
+        .prepare()
+        .unwrap();
+    assert_eq!(cap_claude_ok.ran_mode.as_deref(), Some("manual"));
+    assert!(cap_claude_ok.bypass_disabled);
+    assert!(
+        !cap_claude_ok
+            .permission
+            .iter()
+            .any(|a| a == crate::agent_permission::ALLOW_SKIP),
+        "capped Claude launch must not include ALLOW_SKIP: {:?}",
+        cap_claude_ok.permission
+    );
+
+    // 5. Side chat (launch.rs:404), read-only & Shell (launch.rs:373-381).
+    let side_err = core
+        .launch(StartSession {
+            args: args_of(&["--permission-mode", "plan", SIDE_CHAT_ARG]),
+            permission_mode: Some(CanonicalMode::Plan),
+            ..StartSession::empty(AgentKind::Claude, project.clone())
+        })
+        .owner_start()
+        .prepare()
+        .err()
+        .unwrap();
+    assert_eq!(side_err, "invalid temporary Side chat launch");
+
+    let shell_err = core
+        .launch(StartSession {
+            permission_mode: Some(CanonicalMode::Manual),
+            ..StartSession::empty(AgentKind::Shell, project.clone())
+        })
+        .owner_start()
+        .prepare()
+        .err()
+        .unwrap();
+    assert_eq!(shell_err, "operation not granted");
+
+    let ro_err = core
+        .launch(StartSession {
+            args: vec![crate::api::READ_ONLY_ARG.into()],
+            permission_mode: Some(CanonicalMode::Manual),
+            ..StartSession::empty(AgentKind::Codex, project.clone())
+        })
+        .owner_start()
+        .prepare()
+        .err()
+        .unwrap();
+    assert_eq!(
+        ro_err,
+        "read-only session cannot use writable sandbox flags"
+    );
+
+    let ro_plan_ok = core
+        .launch(StartSession {
+            args: vec![crate::api::READ_ONLY_ARG.into()],
+            permission_mode: Some(CanonicalMode::Plan),
+            ..StartSession::empty(AgentKind::Codex, project.clone())
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(ro_plan_ok.ran_mode.as_deref(), Some("plan"));
+
+    // 6. ACP meet (launch.rs:970-979).
+    let run_acp = |core: &Sessions, mode: CanonicalMode| -> Option<String> {
+        let mut launch = core
+            .launch(StartSession {
+                args: vec!["acme".into()],
+                permission_mode: Some(mode),
+                ..StartSession::empty(AgentKind::Acp, project.clone())
+            })
+            .owner_start();
+        launch.apply_acp_permission().unwrap();
+        launch.ran_mode.clone()
+    };
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Own, Some("acme"))
+        .unwrap();
+    assert_eq!(
+        run_acp(&core, CanonicalMode::Manual).as_deref(),
+        Some("manual")
+    );
+
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::AcceptEdits, Some("acme"))
+        .unwrap();
+    assert_eq!(
+        run_acp(&core, CanonicalMode::Auto).as_deref(),
+        Some("accept-edits"),
+        "ACP meet must not widen above stored AcceptEdits"
+    );
+
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Auto, Some("acme"))
+        .unwrap();
+    assert_eq!(
+        run_acp(&core, CanonicalMode::Manual).as_deref(),
+        Some("manual"),
+        "ACP meet must narrow stored Auto down to Manual"
+    );
+
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::FullAccess, Some("acme"))
+        .unwrap();
+    set_allow_full(&mut core, false);
+    assert_eq!(
+        run_acp(&core, CanonicalMode::Auto).as_deref(),
+        Some("auto"),
+        "ACP meet with stored FullAccess and Allow Full access OFF clamps to Auto"
+    );
+
+    let _ = core.stop();
+    let _ = fs::remove_dir_all(&home);
 }

@@ -257,29 +257,27 @@ test('fresh session: a Claude session in Plan stays in Plan on a model of its ow
   expect((ops('start')[0].session as { args: string[] }).args).toEqual(['--permission-mode', 'plan']);
 });
 
-test('fresh session: Claude in Manual moves to Codex only when Codex starts in Ask, and hands over otherwise', async ({ app, core }) => {
+test('fresh session: Claude in Manual switches cleanly to Codex with typed permission_mode when Codex defaults looser', async ({ app, core }) => {
   fakeAgents(core);
   const s = claudeIn(core, 'manual');
+  const ops = watch(app);
   await openWindow(app);
   await expect.poll(() => running(core)[0]?.permission_mode).toBe('manual');
 
-  // Codex starts in Full access (no stored choice): looser, so the pick hands the chat over instead.
-  await openTab(app, 'Codex');
-  await rows(app).nth(1).click();
-  await app.keyboard.press('Escape');
-  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
-  expect(running(core).map((x) => x.id)).toEqual([s.id]);
-  await app.getByRole('button', { name: 'Cancel handoff' }).click();
-
-  ownerOk(core, { op: 'agent_permission_set', agent: 'codex', choice: 'ask' });
+  // Codex defaults to Full access (looser than manual), so the switch passes typed permission_mode instead of raw args.
   await openTab(app, 'Codex');
   await expect(popover(app).locator('[data-item="handoff-codex"]')).toHaveCount(0);
   await rows(app).nth(1).click();
   await app.keyboard.press('Escape');
   await expect.poll(() => running(core).map((x) => [x.kind, x.permission_mode])).toEqual([['codex', 'ask']]);
+  expect(running(core)[0].id).not.toBe(s.id);
+  const started = ops('start').at(-1)!.session as { args?: string[]; permission_mode?: string };
+  expect(started.args ?? []).toEqual([]);
+  expect(started.permission_mode).toBe('manual');
+  await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
 });
 
-test('fresh session: Plan, which Codex cannot start in from here, hands over instead', async ({ app, core }) => {
+test('fresh session: Claude in Plan switches cleanly to Codex with typed plan permission_mode', async ({ app, core }) => {
   fakeAgents(core);
   ownerOk(core, { op: 'agent_permission_set', agent: 'codex', choice: 'ask' });
   const s = claudeIn(core, 'plan');
@@ -290,10 +288,57 @@ test('fresh session: Plan, which Codex cannot start in from here, hands over ins
   await openTab(app, 'Codex');
   await rows(app).nth(1).click();
   await app.keyboard.press('Escape');
-  await expect(app.locator('[data-handoff-chip]')).toBeVisible();
-  await expect(app.locator('.pk-msg')).toContainText("Codex can't start in this chat's permission mode");
+  await expect.poll(() => running(core).map((x) => [x.kind, x.permission_mode])).toEqual([['codex', 'plan']]);
+  expect(running(core)[0].id).not.toBe(s.id);
+  const started = ops('start').at(-1)!.session as { args?: string[]; permission_mode?: string };
+  expect(started.args ?? []).toEqual([]);
+  expect(started.permission_mode).toBe('plan');
+  await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
+});
+
+test('fresh session: a target that cannot preserve the mode ceiling shows a wrapped inline error without a 0-message handoff', async ({ app, core }) => {
+  fakeAgents(core);
+  approved(core);
+  // Seed acme models so its tab lists choices, then set its stored choice looser than manual.
+  const seedAcp = ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['acme'], model: null, effort: null, resume: null } }).session.id as string;
+  await expect.poll(() => (ownerOk(core, { op: 'acp_agents' }).acp as { name: string; models?: unknown[] }[]).find((r) => r.name === 'acme')?.models?.length ?? 0).toBeGreaterThan(0);
+  core.cli('session', 'close', seedAcp);
+  ownerOk(core, { op: 'agent_permission_set', agent: 'acp', acp_agent: 'acme', choice: 'auto' });
+
+  const s = claudeIn(core, 'manual');
+  const ops = watch(app);
+  await openWindow(app);
+  await expect.poll(() => running(core)[0]?.permission_mode).toBe('manual');
+
+  await openTab(app, 'acme');
+  await popover(app).getByRole('menuitemradio', { name: 'Smart' }).click();
+  await app.keyboard.press('Escape');
+
+  const msg = app.locator('.pk-msg[data-error]');
+  await expect(msg).toBeVisible();
+  await expect(msg).toContainText("acme can't start in this chat's permission mode or a stricter one, so nothing changed.");
+  await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
   expect(running(core).map((x) => x.id)).toEqual([s.id]);
   expect(ops('start')).toHaveLength(0);
+
+  // Wrapped cleanly inside viewport bounds without ellipsis truncation or horizontal page overflow.
+  const layout = await msg.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return {
+      whiteSpace: style.whiteSpace,
+      right: rect.right,
+      left: rect.left,
+      innerWidth: window.innerWidth,
+      docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      textTruncated: el.scrollWidth > el.clientWidth + 1,
+    };
+  });
+  expect(layout.whiteSpace).toBe('normal');
+  expect(layout.left).toBeGreaterThanOrEqual(0);
+  expect(layout.right).toBeLessThanOrEqual(layout.innerWidth + 1);
+  expect(layout.docOverflow).toBeLessThanOrEqual(1);
+  expect(layout.textTruncated).toBe(false);
 });
 
 // R1 review 2: a message typed in the terminal while the popover is open leaves no send row; the transcript has it.
@@ -431,4 +476,23 @@ test('keepMode: an unmigrated Claude default and the stored choice cap at the st
 
 test('keepMode: a Claude mode not known here hands over rather than start with no mode', () => {
   expect(keepMode(sess('claude', 'dontAsk'), 'claude', perms({}))).toBeNull();
+});
+
+test('keepMode: Codex clamps full-access to auto when Allow Full access is locked, and maps stricter modes to typed permission_mode', () => {
+  const locked = perms({ codex: 'full-access', allow_full_access: false });
+  // Locked full-access steps down to typed auto, so explicit stored full-access never fails closed on locked start.
+  expect(keepMode(sess('claude', 'auto'), 'codex', locked)).toEqual({ permission_mode: 'auto' });
+  expect(keepMode(sess('claude', 'full-access'), 'codex', locked)).toEqual({ permission_mode: 'auto' });
+  // Stricter Claude modes pass typed permission_mode (never raw CLI args) so hooks, ran_mode, and handoff ceiling stay intact.
+  expect(keepMode(sess('claude', 'manual'), 'codex', locked)).toEqual({ permission_mode: 'manual' });
+  expect(keepMode(sess('claude', 'accept-edits'), 'codex', locked)).toEqual({ permission_mode: 'manual' });
+  expect(keepMode(sess('claude', 'plan'), 'codex', locked)).toEqual({ permission_mode: 'plan' });
+  // Unlocked full-access Codex switching from Claude auto passes typed auto so it never widens to full-access.
+  expect(keepMode(sess('claude', 'auto'), 'codex', perms({ codex: 'full-access', allow_full_access: true }))).toEqual({
+    permission_mode: 'auto',
+  });
+  // Stored Ask already matches Claude manual without extra permission_mode.
+  expect(keepMode(sess('claude', 'manual'), 'codex', perms({ codex: 'ask' }))).toEqual({});
+  // Unknown canonical mode still fails closed.
+  expect(keepMode(sess('claude', 'dontAsk'), 'codex', locked)).toBeNull();
 });

@@ -14,7 +14,7 @@ import { makeT, type Lang, type T } from './i18n';
 import { ErrorDetails, errorNote, heldNote, isHeld, notePlain, plainError, startOp, type Note, rawError } from './errors';
 import { agentName } from './chat/conversation';
 import { sessionName } from './Sidebar';
-import type { AgentKind, Session } from './types';
+import type { AgentKind, CanonicalMode, Session } from './types';
 import { setPendingStart, startText, takePendingStart } from './board/startFromCard';
 import { setDraft } from './composer-drafts';
 import { makeWorktree, setupGate } from './tree/setupGate';
@@ -85,18 +85,19 @@ const isAcp = (k: QuickKind): k is `acp:${string}` => k.startsWith('acp:');
 const acpLike = (name: string) => ({ model: acpNewDefaults(name).model ?? null, effort: acpNewDefaults(name).effort ?? null });
 
 /** What a start was asked to be over the defaults (the start screen's chips): absent keeps the default, a null model or
- *  effort is the agent's own "Default", `args` states the permission and `folder` is a worktree made for the start. */
-export type StartPicks = { model?: Pick; effort?: Pick; args?: string[]; folder?: string };
+ *  effort is the agent's own "Default", `args` or typed `permission_mode` states the permission, and `folder` is a worktree made for the start. */
+export type StartPicks = { model?: Pick; effort?: Pick; args?: string[]; permission_mode?: CanonicalMode; folder?: string };
 
 /** The model, effort and arguments an agent's session starts with: the defaults (`likeNew`), else what was picked. */
-export function startChoice(ordered: Session[], current: Session | null, kind: QuickKind, project: string, picked: StartPicks = {}): { model: Pick; effort: Pick; args?: string[] } {
+export function startChoice(ordered: Session[], current: Session | null, kind: QuickKind, project: string, picked: StartPicks = {}): { model: Pick; effort: Pick; args?: string[]; permission_mode?: CanonicalMode } {
   const like: { model: Pick; effort: Pick; args?: string[] } = isAcp(kind) ? acpLike(kind.slice(4)) : kind === 'shell' ? { model: null, effort: null } : likeNew(current, ordered, kind, project);
   const model = picked.model === undefined ? like.model : picked.model;
   // An effort that came with the default model may not exist on the picked one.
   const fits = model === like.model || isAcp(kind) || (kind !== 'shell' && efforts(kind, model).some((e) => e.value === like.effort));
   const effort = picked.effort === undefined ? (fits ? like.effort : null) : picked.effort;
   const args = picked.args ?? like.args;
-  return { model, effort, ...(args ? { args } : {}) };
+  const permission_mode = picked.permission_mode;
+  return { model, effort, ...(args ? { args } : {}), ...(permission_mode ? { permission_mode } : {}) };
 }
 
 export async function quickStart(core: CoreClient, ordered: Session[], current: Session | null, kind: QuickKind, project = current?.project, anyway = false, wait = false, picked: StartPicks = {}) {

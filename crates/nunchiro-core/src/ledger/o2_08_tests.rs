@@ -711,6 +711,7 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -764,6 +765,7 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -1195,6 +1197,7 @@ fn o2_08_orch_seatbelt_switch_gates_readonly_sandbox_off_by_default() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let writer_start = || crate::api::StartSession {
         args: vec![],

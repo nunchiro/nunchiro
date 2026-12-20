@@ -136,6 +136,7 @@ impl Core {
                     effort: None,
                     resume,
                     account: account.map(Into::into),
+                    permission_mode: None,
                 },
             }),
         )
@@ -649,6 +650,7 @@ fn account_kept_across_codex_model_switch() {
                 effort: Some("medium".into()),
                 resume: None,
                 account: Some("work".into()),
+                permission_mode: None,
             },
         }),
     ) {
@@ -958,6 +960,7 @@ fn remote_caller_never_inherits_a_local_account() {
                         effort: None,
                         resume: None,
                         account: account.map(Into::into),
+                        permission_mode: None,
                     },
                 })),
             }),
@@ -1264,6 +1267,7 @@ fn remote_mark_is_per_request() {
                     effort: None,
                     resume: None,
                     account: None,
+                    permission_mode: None,
                 },
             })),
         }),

@@ -61,6 +61,8 @@ pub enum ChatReq {
         before: Option<u64>,
         #[serde(default)]
         after: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generation: Option<u64>,
     },
     HandoffPreview {
         id: String,
@@ -410,6 +412,7 @@ fn de_chat_reads<E: de::Error>(
             id: take_typed(fields, "id")?,
             before: take_opt(fields, "before")?,
             after: take_opt(fields, "after")?,
+            generation: take_opt(fields, "generation")?,
         },
         "handoff_preview" => ChatReq::HandoffPreview {
             id: take_typed(fields, "id")?,

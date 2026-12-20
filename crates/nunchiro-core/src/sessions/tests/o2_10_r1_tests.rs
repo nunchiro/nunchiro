@@ -37,6 +37,7 @@ fn start_shell(core: &mut Sessions, home: &Path, project: &Path, label: &str) ->
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -247,6 +248,7 @@ fn o2_10_u_mf_2_codex_failover_excludes_old_writer_but_blocks_other_concurrent_w
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     });
     launch.project = repo.clone();
     launch.cwd = repo.clone();
@@ -843,6 +845,7 @@ fn o2_10_u_mf_8_resume_enforces_depth_and_breaker_and_depth_3_writer_may_review(
                 model: None,
                 effort: None,
                 resume: Some("11111111-2222-4333-8444-555555555555".into()),
+                permission_mode: None,
             },
             false,
         )
@@ -864,6 +867,7 @@ fn o2_10_u_mf_8_resume_enforces_depth_and_breaker_and_depth_3_writer_may_review(
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
             false,
         )
@@ -905,6 +909,7 @@ fn o2_10_u_mf_8_resume_enforces_depth_and_breaker_and_depth_3_writer_may_review(
         model: None,
         effort: None,
         resume: Some("11111111-2222-4333-8444-555555555555".into()),
+        permission_mode: None,
     });
     resume_launch.project = repo.clone();
     resume_launch.cwd = repo.clone();

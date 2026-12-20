@@ -241,6 +241,7 @@ fn mf4_staffed_codex_reader_and_resumed_reader_stay_read_only() {
         model: None,
         effort: None,
         resume: Some("conv-ro".into()),
+        permission_mode: None,
     });
     assert!(
         launch.read_only,
@@ -277,6 +278,7 @@ fn r2_mf2_read_only_survives_a_core_restart() {
         model: None,
         effort: None,
         resume: resume.map(String::from),
+        permission_mode: None,
     };
     let mut launch = core.launch(start(None));
     launch.read_only = true; // as `--read-only` leaves it (`take_no_mcp_arg`)
@@ -467,6 +469,7 @@ fn r3_mf1_unseated_readonly_resume_restores_claude_and_refuses_writable_codex() 
         model: None,
         effort: None,
         resume: Some("conv-r3-claude".into()),
+        permission_mode: None,
     };
     let mut launch = core.launch(start_claude.clone());
     assert!(launch.read_only);
@@ -506,6 +509,7 @@ fn r3_mf1_unseated_readonly_resume_restores_claude_and_refuses_writable_codex() 
             model: None,
             effort: None,
             resume: Some("conv-r3-codex".into()),
+            permission_mode: None,
         };
         let err = core
             .resume_gate(&start_codex, &repo)

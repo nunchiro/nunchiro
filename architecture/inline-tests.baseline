@@ -110,10 +110,10 @@
 521 crates/nunchiro-core/src/send_command.rs
 66 crates/nunchiro-core/src/server/reply.rs
 169 crates/nunchiro-core/src/sessions/answer.rs
-418 crates/nunchiro-core/src/sessions/claude_modes.rs
+411 crates/nunchiro-core/src/sessions/claude_modes.rs
 118 crates/nunchiro-core/src/sessions/locate.rs
 74 crates/nunchiro-core/src/sessions/start.rs
-777 crates/nunchiro-core/src/sessions/wake.rs
+771 crates/nunchiro-core/src/sessions/wake.rs
 336 crates/nunchiro-core/src/start_secrets.rs
 779 crates/nunchiro-core/src/store.rs
 78 crates/nunchiro-core/src/text_gen.rs
@@ -122,7 +122,7 @@
 127 crates/nunchiro-core/src/user_env.rs
 849 crates/nunchiro-core/src/waiting/screen.rs
 147 crates/nunchiro-core/src/waiting/transcript.rs
-908 crates/nunchiro-core/src/worktree_clean.rs
+902 crates/nunchiro-core/src/worktree_clean.rs
 65 crates/nunchiro-core/src/worktree_setup.rs
 67 crates/nunchiro/src/agent.rs
 59 crates/nunchiro/src/bot_face.rs

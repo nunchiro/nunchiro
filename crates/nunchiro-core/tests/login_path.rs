@@ -99,6 +99,7 @@ fn core_started_with_a_minimal_path_finds_an_agent_the_login_shell_adds() {
                 effort: None,
                 resume: None,
                 account: None,
+                permission_mode: None,
             },
         }),
     );

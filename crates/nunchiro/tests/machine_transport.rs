@@ -1740,7 +1740,7 @@ fn local_spawned_relay_cannot_bypass_folder_trust_without_sshd_ancestry() {
         .spawn()
         .unwrap();
     let payload = json!({
-        "protocol": 2,
+        "protocol": PROTOCOL,
         "request": {
             "op": "window_answer",
             "item": item,

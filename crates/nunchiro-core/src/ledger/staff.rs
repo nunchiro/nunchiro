@@ -25,16 +25,13 @@ pub(crate) fn staff_plan(
 ) -> crate::api::Response {
     // Every seat for a goal run's work passes the run's gate: none while its direction waits, none after its stop
     // (the user's `task staff` and the core's own Reviewers alike).
-    super::goal::seat_gate(
-        &Ledger::open(home).place(&task.place),
-        crate::queue::now_ms(),
-    )?;
+    let ledger = Ledger::open(home);
+    super::goal::seat_gate(&ledger.place(&task.place), crate::queue::now_ms())?;
     let lock = || {
         registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())
     };
-    let ledger = Ledger::open(home);
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
@@ -143,15 +140,12 @@ pub(crate) fn staff_plan(
         task: task.id.clone(),
         folder,
         session: crate::api::StartSession {
-            kind: role.kind,
-            project: task.place.clone(),
-            worktree: false,
             label: crate::roles::seat_name(&role.name, &task.title),
             args: staff_args(home, &ledger, task, &role),
             model,
             effort,
-            resume: None,
             account,
+            ..crate::api::StartSession::empty(role.kind, task.place.clone())
         },
         level,
         why,

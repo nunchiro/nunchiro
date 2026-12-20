@@ -702,6 +702,7 @@ fn acp_usage_update_updates_live_context_but_sure_fill_stays_none() {
         model: Some("gemini-pro".into()),
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let Ok(Reply::Started { session, .. }) = core.start_failed(&start, "acp agent gone".into())
     else {

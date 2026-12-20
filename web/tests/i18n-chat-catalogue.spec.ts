@@ -182,7 +182,7 @@ const BEFORE: Record<string, string> = {
   'chat.view.verbose': 'Verbose',
   'chat.view.aria': 'Transcript view: {view}',
   'chat.view.tip': 'Transcript view ({key} cycles Normal, Thinking, Verbose)',
-  'chat.banner.tail': "is an untested version: chat shows each turn's final text only{extra}.",
+  'chat.banner.tail': 'is an untested version: chat shows messages and final text only{extra}.',
   'chat.openTerminal': 'Open terminal',
   'chat.terminal': 'Terminal',
   'chat.retry': 'Retry',

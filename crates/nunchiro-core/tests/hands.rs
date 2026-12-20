@@ -997,6 +997,7 @@ fn outbox_answer_effect_fsm_concurrency_cross_session_and_transport_invariants()
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )

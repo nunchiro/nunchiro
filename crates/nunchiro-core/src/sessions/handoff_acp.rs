@@ -1315,6 +1315,7 @@ impl Sessions {
                 effort: meta.effort.clone(),
                 account: meta.account.clone().filter(|_| resume.is_none()),
                 resume,
+                permission_mode: None,
             })
             .owner_start()
             .with_inherited_machine_cap(meta.machine_access);

@@ -118,6 +118,7 @@ fn acp_session_new_and_load_pass_only_granted_mcp_servers() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -184,6 +185,7 @@ fn acp_session_new_and_load_pass_only_granted_mcp_servers() {
             model: None,
             effort: None,
             resume: Some(conv_id.clone()),
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -376,6 +378,7 @@ fn acp_home_bot_default_deny_excludes_ungranted_home_servers() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start();
     l_quiet.teammate = Some(quiet_bot_id);
@@ -414,6 +417,7 @@ fn acp_home_bot_default_deny_excludes_ungranted_home_servers() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start();
     l_opted.teammate = Some(opted_bot_id);
@@ -464,6 +468,7 @@ fn problem_fix_restart_preserves_placed_by_even_without_resume_id() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()

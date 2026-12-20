@@ -102,6 +102,7 @@ fn turns_after_a_full_replay_ring_leave_no_memory_behind() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

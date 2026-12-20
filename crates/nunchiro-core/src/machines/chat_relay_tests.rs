@@ -47,6 +47,7 @@ fn sample_start_request() -> Request {
             model: None,
             effort: None,
             account: None,
+            permission_mode: None,
         },
         folder: None,
         env: Default::default(),
@@ -218,4 +219,101 @@ fn map_settings_dispatch_error_keeps_exact_predicate_without_widening() {
         super::super::settings::map_dispatch_error("studio", "malformed request".into());
     assert!(!malformed.contains("does not support remote settings"));
     assert!(malformed.contains("cannot enforce this request"));
+}
+
+#[test]
+fn remote_start_with_typed_permission_mode_refuses_older_protocol_peer() {
+    use crate::api::{AgentKind, CanonicalMode, MachineReq, SessionReq, StartSession};
+    use crate::machines::channel::{
+        Channel, ChannelState, PROTOCOL, START_PERMISSION_MODE_PROTOCOL,
+    };
+    use crate::sessions::Sessions;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-proto-perm-{}",
+        crate::store::new_id().unwrap()
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut sessions = Sessions::open(&home).unwrap();
+
+    let mk_channel = |remote_protocol: Option<u32>, state: ChannelState| Channel {
+        state,
+        since_ms: 1,
+        error: None,
+        local_protocol: PROTOCOL,
+        remote_protocol,
+        remote_version: Some("0.1.0".into()),
+        latency_ms: Some(1),
+        slot: 0,
+        remote_chat: true,
+    };
+    let typed_start = Request::Session(SessionReq::Start {
+        session: StartSession {
+            permission_mode: Some(CanonicalMode::Manual),
+            ..StartSession::empty(AgentKind::Codex, PathBuf::from("/srv/proj"))
+        },
+        folder: None,
+        env: BTreeMap::new(),
+        receipt: None,
+    });
+    let wrapped_start = Request::Machine(MachineReq::MachineStart {
+        access: super::super::MachineAccess::Auto,
+        start: Box::new(typed_start.clone()),
+    });
+    let plain_start = Request::Session(SessionReq::Start {
+        session: StartSession::empty(AgentKind::Codex, PathBuf::from("/srv/proj")),
+        folder: None,
+        env: BTreeMap::new(),
+        receipt: None,
+    });
+
+    assert!(requires_start_permission_mode(&typed_start));
+    assert!(requires_start_permission_mode(&wrapped_start));
+    assert!(!requires_start_permission_mode(&plain_start));
+
+    // Pre-support protocol=2 peer: typed permission_mode MUST be refused, while plain Start stays accepted.
+    sessions.remote.channels.insert(
+        "old-peer".into(),
+        mk_channel(Some(START_PERMISSION_MODE_PROTOCOL - 1), ChannelState::Up),
+    );
+    let err = super::super::channel_master(&sessions, "old-peer", &typed_start).unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&err),
+        Some(RefusalCode::UnsupportedVersion),
+        "protocol=2 peer must fail closed with UnsupportedVersion, got: {err}"
+    );
+    let err_wrapped =
+        super::super::channel_master(&sessions, "old-peer", &wrapped_start).unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&err_wrapped),
+        Some(RefusalCode::UnsupportedVersion)
+    );
+    assert_eq!(
+        super::super::channel_master(&sessions, "old-peer", &plain_start),
+        Ok(Some(0)),
+        "protocol=2 peer must keep accepting normal starts without permission_mode"
+    );
+
+    // Unnegotiated peer (no Up channel): typed permission_mode MUST fail closed rather than sending blind.
+    let err_unknown =
+        super::super::channel_master(&sessions, "unseen-peer", &typed_start).unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&err_unknown),
+        Some(RefusalCode::UnsupportedVersion),
+        "unnegotiated peer must fail closed for typed permission_mode, got: {err_unknown}"
+    );
+
+    // Current protocol peer (protocol >= START_PERMISSION_MODE_PROTOCOL): allowed.
+    sessions.remote.channels.insert(
+        "new-peer".into(),
+        mk_channel(Some(START_PERMISSION_MODE_PROTOCOL), ChannelState::Up),
+    );
+    assert_eq!(
+        super::super::channel_master(&sessions, "new-peer", &typed_start),
+        Ok(Some(0))
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
 }

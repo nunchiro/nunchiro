@@ -236,6 +236,7 @@ fn route_mismatch_covers_remote_chat_ops_and_route_owner_guards_unlisted_alias()
             id: "s-rem".into(),
             before: None,
             after: None,
+            generation: None,
         }),
         Request::Chat(crate::api::ChatReq::SessionContext {
             id: "s-rem".into(),
@@ -304,7 +305,8 @@ fn route_mismatch_covers_remote_chat_ops_and_route_owner_guards_unlisted_alias()
             &Request::Chat(crate::api::ChatReq::ChatPage {
                 id: "s-ghost".into(),
                 before: None,
-                after: None
+                after: None,
+                generation: None,
             })
         ),
         None,
@@ -325,7 +327,8 @@ fn route_mismatch_covers_remote_chat_ops_and_route_owner_guards_unlisted_alias()
             &Request::Chat(crate::api::ChatReq::ChatPage {
                 id: "s-ro".into(),
                 before: None,
-                after: None
+                after: None,
+                generation: None,
             })
         ),
         Some("ro-box".into())

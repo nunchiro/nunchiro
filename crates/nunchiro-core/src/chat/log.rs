@@ -9,7 +9,10 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
-const MAX_RECORD: usize = 2 * 1024 * 1024;
+/// Reserve headroom below `PAGE_BYTES` so any single stored event fits inside a serialized `Page`
+/// envelope (metadata, banner, optional `no_transcript` notice, and cursor digits) <= `PAGE_BYTES`.
+const PAGE_ENVELOPE_RESERVE: usize = 4 * 1024;
+const MAX_RECORD: usize = PAGE_BYTES - PAGE_ENVELOPE_RESERVE;
 const RECENT_BYTES: usize = 256 * 1024;
 pub(super) const PAGE_BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -44,7 +47,9 @@ fn record(reader: &mut impl Read) -> Result<(Event, usize), String> {
     let mut length = [0; 8];
     reader.read_exact(&mut length).map_err(|e| e.to_string())?;
     let len = u64::from_be_bytes(length);
-    if len > MAX_RECORD as u64 {
+    // Allow reading existing on-disk records up to PAGE_BYTES for backward compatibility;
+    // new writes remain bounded by MAX_RECORD in Log::append.
+    if len > PAGE_BYTES as u64 {
         return Err("oversized chat log record".into());
     }
     let mut bytes = vec![0; len as usize];

@@ -99,6 +99,7 @@ impl Core {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }))
             .unwrap()
@@ -491,6 +492,7 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }))
         .unwrap()
@@ -759,6 +761,7 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
                 model: None,
                 effort: None,
                 resume: old.agent_session_id.clone(),
+                permission_mode: None,
             },
         }))
         .unwrap()
@@ -888,6 +891,7 @@ fn a_permission_prompt_in_the_resume_seed_is_never_current_or_answerable() {
                 model: None,
                 effort: None,
                 resume: old.agent_session_id.clone(),
+                permission_mode: None,
             },
         }))
         .unwrap()
@@ -2511,6 +2515,7 @@ fn shell(core: &Core, name: &str, script: &str) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }))
         .unwrap()

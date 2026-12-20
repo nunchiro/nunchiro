@@ -17656,6 +17656,14 @@
                 "null"
               ]
             },
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },
@@ -25089,6 +25097,17 @@
             "string",
             "null"
           ]
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explicit canonical permission mode for this launch (e.g. keeping a stricter mode across a\nfresh-session switch without passing raw CLI flags in `args`). Core builds the CLI flags in\n`Launch::permission`, records `ran_mode`, enforces ceilings, and keeps Codex hooks intact."
         },
         "project": {
           "type": "string"

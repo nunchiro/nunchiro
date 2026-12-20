@@ -603,7 +603,7 @@ fn assemble_fleet<'a>(
                 Request::Machine(crate::api::MachineReq::Health),
             ) {
                 Ok(Reply::Health { health: snap }) => {
-                    peer.reachability = if snap.machine.protocol != PROTOCOL {
+                    peer.reachability = if !crate::machines::accepts(snap.machine.protocol) {
                         Reachability::UpdateNeeded
                     } else {
                         Reachability::Online
@@ -650,7 +650,6 @@ fn assemble_fleet<'a>(
     }
     let fleet = FleetSnapshot {
         now_ms: now,
-        expected_protocol: PROTOCOL,
         allow_full_access: policy::allow_full_access_unlocked(home),
         routes: extracted.routes,
         machines,
@@ -965,6 +964,10 @@ fn prepare_remote_attempt<'a>(
 ) -> Result<Request, String> {
     if let Some(cached) = prepared.borrow().get(alias) {
         return Ok(cached.clone());
+    }
+    if req.session.permission_mode.is_some() {
+        let s = lock()?;
+        crate::machines::check_remote_start_permission_mode(&s, alias)?;
     }
     let remote_project = mapped.get(alias).cloned().ok_or_else(|| {
         crate::api::RefusalCode::ProjectNotAllowed.format(&format!(

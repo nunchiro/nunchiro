@@ -27,6 +27,7 @@ fn a_yes_without_a_thread_gives_the_step_back() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .prepare()
             .unwrap();

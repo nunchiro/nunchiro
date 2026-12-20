@@ -103,6 +103,7 @@ fn a_shell_seat_with_a_stopped_job_is_not_stuck_and_takes_its_send() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

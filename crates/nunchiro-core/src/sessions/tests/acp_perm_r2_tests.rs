@@ -44,6 +44,7 @@ fn start_acp(core: &mut Sessions, project: &Path, name: &str) -> String {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -326,6 +327,7 @@ fn r2_must2_and_sa_full_access_link_uncapped_and_machine_access_preserved_on_res
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .on_machine(Some(MachineAccess::FullAccess))
         .prepare()
@@ -368,6 +370,7 @@ fn r2_must2_and_sa_full_access_link_uncapped_and_machine_access_preserved_on_res
         model: None,
         effort: None,
         resume: Some("conv-capped-1".into()),
+        permission_mode: None,
     });
     assert_eq!(
         resumed_launch.machine, None,
@@ -663,6 +666,7 @@ fn r2_se_startup_mode_timeout_and_apply_want_after_mode_timeout() {
             model: Some("smart".into()),
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -739,6 +743,7 @@ fn r2_should1_should2_and_sb_ledger_snapshot() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -811,6 +816,7 @@ fn r2_must2_claude_shift_tab_blocked_and_machine_access_preserved_across_restart
         model: None,
         effort: None,
         resume: Some("claude-conv-1".into()),
+        permission_mode: None,
     });
     assert_eq!(resumed.machine, None);
     assert_eq!(
@@ -873,6 +879,7 @@ fn r3_b1_non_owner_resume_and_failover_never_gain_owner_permission() {
                 model: None,
                 effort: None,
                 resume: Some(conv),
+                permission_mode: None,
             })
             .prepare()
             .unwrap();
@@ -919,6 +926,7 @@ fn r3_b1_non_owner_resume_and_failover_never_gain_owner_permission() {
             model: None,
             effort: None,
             resume: Some("acp-conv-r3-full".into()),
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -1013,6 +1021,7 @@ fn r3_b1_non_owner_resume_and_failover_never_gain_owner_permission() {
             model: None,
             effort: None,
             resume: Some("conv-r3-ask".into()),
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -1062,6 +1071,7 @@ fn r3_se_dual_model_and_effort_set_hang_timeout_unblocks_ready() {
             model: Some("smart".into()),
             effort: Some("low".into()),
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()

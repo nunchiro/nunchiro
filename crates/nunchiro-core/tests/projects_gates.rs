@@ -58,6 +58,7 @@ fn project_ops_refuse_a_session_token() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -135,6 +136,7 @@ fn a_test_core_records_open_in_editor_and_spawns_nothing() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -176,6 +178,7 @@ fn open_in_editor_accepts_a_legacy_root_worktree() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

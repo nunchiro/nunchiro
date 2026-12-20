@@ -194,6 +194,20 @@ pub fn project(kind: AgentKind, record: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Bookkeeping or already-handled Codex `response_item` payload types that never count as skipped.
+const CODEX_RESPONSE_TYPES: &[&str] = &[
+    "message",
+    "reasoning",
+    "function_call",
+    "custom_tool_call",
+    "function_call_output",
+    "custom_tool_call_output",
+    // Ticket 409: a subagent's note to its parent, encrypted; nothing to draw.
+    "agent_message",
+    "additional_tools",
+    "configuration_update",
+];
+
 fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
     // Ticket 409: a line that parses but is no record (a bare string, number, list) could not be read.
     if !record.is_object() {
@@ -459,19 +473,9 @@ fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
             )
         ) && (p.get("content").is_some() || p.get("message").is_some()))
             || (record["type"] == "response_item"
-                && !matches!(
-                    p["type"].as_str(),
-                    Some(
-                        "message"
-                            | "reasoning"
-                            | "function_call"
-                            | "custom_tool_call"
-                            | "function_call_output"
-                            | "custom_tool_call_output"
-                            // Ticket 409: a subagent's note to its parent, encrypted; nothing to draw.
-                            | "agent_message"
-                    )
-                ))
+                && !p["type"]
+                    .as_str()
+                    .is_some_and(|t| CODEX_RESPONSE_TYPES.contains(&t)))
         {
             // Ticket 409: other record types (session_meta, world_state, inter_agent_communication_metadata, ...) are
             // bookkeeping; only one that carries text the chat cannot draw is counted.
@@ -688,6 +692,7 @@ pub const TESTED_VERSIONS: &[(AgentKind, &str)] = &[
     (AgentKind::Claude, "2.1.310 (Claude Code)"),
     (AgentKind::Codex, "codex-cli 0.161.0"),
     (AgentKind::Codex, "codex-cli 0.162.1"), // ticket 383: fixtures/chat/codex-0.162.1
+    (AgentKind::Codex, "codex-cli 0.178.0"),
 ];
 pub fn tested(kind: AgentKind, version: Option<&str>, versions: &[(AgentKind, &str)]) -> bool {
     kind == AgentKind::Shell

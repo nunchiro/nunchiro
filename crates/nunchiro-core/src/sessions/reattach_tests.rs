@@ -33,6 +33,7 @@ fn shell(core: &mut Sessions, home: &Path, args: &[&str]) -> Session {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -791,6 +792,7 @@ fn side_chat_refused_for_unattached_ended_parent() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -846,6 +848,7 @@ fn a_pre_lock_home_seat_is_ended_at_start_and_resumes_locked() {
         model: None,
         effort: None,
         resume,
+        permission_mode: None,
     };
     let mut core = Sessions::open(&home).unwrap();
     let mut launch = core.launch(start(None)).owner_start().prepare().unwrap();

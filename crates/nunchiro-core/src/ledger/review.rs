@@ -354,6 +354,7 @@ fn launch_review_seat(
         effort: spec.effort,
         resume: None,
         account: spec.account,
+        permission_mode: None,
     };
     let asker = if spec.caller.is_some() {
         crate::plugins::Asker::Agent

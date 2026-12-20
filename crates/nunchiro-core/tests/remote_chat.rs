@@ -362,6 +362,7 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
             id: "s1".into(),
             before: None,
             after: None,
+            generation: None,
         }),
         Request::Chat(nunchiro_core::api::ChatReq::SessionContext {
             id: "s1".into(),

@@ -331,6 +331,7 @@ fn acp_start(core: &mut Sessions, root: &Path, project: &Path) -> (String, PathB
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let seat = core.start(&launch).unwrap();
@@ -1077,6 +1078,7 @@ fn pty_session_in_linked_worktree_keeps_its_repository() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let seat = core.start(&launch).unwrap();

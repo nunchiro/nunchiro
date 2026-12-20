@@ -376,6 +376,7 @@ fn deliver_under_lock_classifies_core_may_toctou_skips_without_room_pollution() 
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -541,6 +542,7 @@ fn a_seat_with_a_stored_exit_is_still_ended() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

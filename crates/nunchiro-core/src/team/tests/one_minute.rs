@@ -417,6 +417,7 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             };
             let mut launch = sessions
                 .launch_as(None, start, false)

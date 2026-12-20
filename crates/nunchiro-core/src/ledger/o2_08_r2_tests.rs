@@ -23,6 +23,7 @@ fn shell(project: &std::path::Path, label: &str) -> crate::api::StartSession {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     }
 }
 

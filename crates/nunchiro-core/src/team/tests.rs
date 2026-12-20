@@ -2120,6 +2120,7 @@ fn the_closed_row_bound_spares_the_row_a_resume_loads_from() {
                         model: None,
                         effort: None,
                         resume: None,
+                        permission_mode: None,
                     },
                     false,
                 )
@@ -2175,6 +2176,7 @@ fn a_resume_whose_load_fails_keeps_the_prior_row() {
                         model: None,
                         effort: None,
                         resume: conversation.clone(),
+                        permission_mode: None,
                     },
                     false,
                 )
@@ -2641,6 +2643,7 @@ fn team_save_private_reach_off_deletes_sidecar_and_restores_default_reach() {
         crate::extensions::mcp_detect::with_test_managed_mcp(Some(Path::new("")), || {
             let core = reg.lock().unwrap();
             let mut launch = core.launch(crate::api::StartSession {
+                permission_mode: None,
                 account: None,
                 kind: AgentKind::Claude,
                 project: proj.clone(),

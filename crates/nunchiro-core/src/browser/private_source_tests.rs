@@ -63,6 +63,7 @@ fn seat_args(
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     });
     launch.cwd = proj.to_path_buf();
     launch.set_test_project(proj.to_path_buf());

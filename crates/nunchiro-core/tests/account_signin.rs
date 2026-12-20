@@ -175,6 +175,7 @@ impl Core {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -811,6 +812,7 @@ fn signin_exit_leaves_nothing_and_in_use_refused() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     );
@@ -936,6 +938,7 @@ fn signin_busy_blocks_session_start() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     );

@@ -116,6 +116,7 @@ fn widgets_owner_runs_and_session_token_is_refused() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }))
         .unwrap()

@@ -1047,6 +1047,7 @@ fn fresh_start(
         model: old.model.clone().filter(|_| old.kind != AgentKind::Acp),
         effort: old.effort.clone().filter(|_| old.kind != AgentKind::Acp),
         resume: None,
+        permission_mode: None,
     }
 }
 

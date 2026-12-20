@@ -267,6 +267,7 @@ fn a_resume_of_a_resume_keeps_the_mark_and_a_journaled_read_marks_at_start() {
                 model: None,
                 effort: None,
                 resume: Some(conversation),
+                permission_mode: None,
             })
             .prepare()
             .unwrap();

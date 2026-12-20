@@ -365,14 +365,12 @@ impl Sessions {
                     crate::agent_canary::fresh_start(&self.home, entry.meta.kind, version);
                 }
                 // V2-2c: the limit mark reads the same screen and writes only its in-memory mark.
-                crate::usage::observe_limit(
+                super::launch_plan::observe_quota(
+                    &mut self.worker_slots.cooldowns,
                     &self.home,
-                    id,
-                    entry.meta.kind,
-                    entry.meta.config_dir.as_deref(),
+                    &entry.meta,
                     &text,
-                    now as i64 / 1000,
-                    &crate::usage::local_offset,
+                    now,
                 );
                 entry.observer.output_offset = start + data.len() as u64; // v1a-19
             }

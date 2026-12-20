@@ -103,7 +103,9 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     let claude = home.join("bin/claude");
     fs::write(
         &claude,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -116,7 +118,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     git(&proj, &["add", "."]);
     git(&proj, &["commit", "-q", "-m", "first"]);
     let serve = || {
-        home::spawn_serve(
+        let core = home::spawn_serve(
             &home,
             &[
                 ("PATH", path.as_str()),
@@ -127,7 +129,10 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
                 // The worktrees go under <HOME>/nunchiro: the test's home, never the user's own folder.
                 ("HOME", &home.to_string_lossy()),
             ],
-        )
+        );
+        home::claude_lists(&home.join("claude-home"), &proj);
+        home::own_plans(&home);
+        core
     };
     let mut core = serve();
     call(

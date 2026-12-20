@@ -1,0 +1,651 @@
+use super::*;
+use crate::accounts::{SignedIn, billing::Overage};
+use crate::machines::admission::SlotTable;
+fn request<'a>(task: &'a Task, role: &'a crate::roles::Role, key: &'a str) -> Request<'a> {
+    Request {
+        task,
+        role,
+        key,
+        folder: None,
+        caller: None,
+        prior: None,
+        level: None,
+        effort: None,
+        account: None,
+        pin: false,
+    }
+}
+
+pub(crate) fn fixture(name: &str) -> (std::path::PathBuf, Ledger, Task) {
+    let home = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("routing-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("project")).unwrap();
+    let home = home.canonicalize().unwrap();
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger
+        .make(&home.join("project"), None, "Implement", &[], false, 1)
+        .unwrap();
+    (home, ledger, task)
+}
+#[test]
+fn one_use_account_permit_allows_core_staffed_plan_seat_once_and_refuses_replay_or_metered() {
+    let mut pool = PoolFacts {
+        folder_trusted: true,
+        id: PoolId("codex:own".into()),
+        harnesses: vec![Harness("codex".into())],
+        billing: Billing::Plan,
+        signed_in: SignedIn::Yes,
+        windows: vec![],
+        fingerprint: None,
+        auto: true,
+        overage: Overage::Unknown,
+    };
+    let mut permit = AccountPermit::mint("task", "seat", &pool, false).unwrap();
+    assert!(!permit.consume("other", "seat", &pool.id));
+    assert!(!permit.consume("task", "seat", &PoolId("claude:own".into())));
+    assert!(permit.consume("task", "seat", &pool.id));
+    assert!(!permit.consume("task", "seat", &pool.id));
+    pool.auto = false;
+    assert!(AccountPermit::mint("task", "seat", &pool, false).is_none());
+    pool.auto = true;
+    pool.signed_in = SignedIn::Unknown;
+    assert!(AccountPermit::mint("task", "seat", &pool, false).is_none());
+    pool.signed_in = SignedIn::Yes;
+    for billing in [Billing::Unknown, Billing::Metered] {
+        pool.billing = billing;
+        assert!(AccountPermit::mint("task", "seat", &pool, false).is_none());
+    }
+}
+#[test]
+fn pool_lease_drops_on_failed_launch_and_blocks_double_reservation() {
+    let table = SlotTable::default();
+    let pool = PoolId("codex:own".into());
+    {
+        let _hold = table.pools.reserve(&pool, Some("same"), 1).unwrap();
+        assert!(
+            table
+                .pools
+                .reserve(&PoolId("codex:another".into()), Some("same"), 1)
+                .is_none()
+        );
+    }
+    assert!(table.pools.reserve(&pool, Some("same"), 1).is_some());
+}
+#[test]
+fn task_writer_facts_survive_40_seat_trim_for_cross_maker_review() {
+    let (home, ledger, task) = fixture("writers");
+    for i in 0..42 {
+        let session = format!("writer-{i}");
+        ledger
+            .seat_as(
+                &task.id,
+                &session,
+                "Builder · Implement",
+                None,
+                i + 2,
+                &|_| false,
+                false,
+                None,
+            )
+            .unwrap();
+        ledger
+            .seat_kind(
+                &session,
+                if i == 0 {
+                    AgentKind::Claude
+                } else {
+                    AgentKind::Codex
+                },
+            )
+            .unwrap();
+    }
+    let saved = Ledger::open(&home).list().unwrap().remove(0);
+    assert_eq!(saved.seats.len(), 40);
+    let core = Sessions::open(&home).unwrap();
+    let writers = task_facts(&core, &saved).writers;
+    assert_eq!(writers.len(), 42);
+    assert!(writers.iter().any(|w| w.maker.as_str() == "anthropic"));
+    assert!(writers.iter().any(|w| w.maker.as_str() == "openai"));
+    let facts = &serde_json::to_value(saved).unwrap()["writer_facts"];
+    assert_eq!(facts[0]["session"], "writer-0");
+    assert_eq!(facts[0]["maker"], "anthropic");
+}
+#[test]
+fn durable_staffing_receipt_survives_restart_without_duplicate_seat() {
+    let (home, ledger, task) = fixture("restart");
+    let first = ledger
+        .staffing_key(&task.id, "builder", "", |_| false)
+        .unwrap();
+    let other = ledger
+        .staffing_key(&task.id, "reviewer", "", |_| false)
+        .unwrap();
+    assert_ne!(first, other);
+    assert_eq!(
+        Ledger::open(&home)
+            .staffing_key(&task.id, "builder", "", |_| false)
+            .unwrap(),
+        first
+    );
+    verified(&home, &task.place, Agent::Codex);
+    let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let Reply::Staff {
+        receipt: Some(token),
+        route: Some(stamp),
+        ..
+    } = plan(&core, &home, request(&task, &role, "key")).unwrap()
+    else {
+        panic!("missing receipt")
+    };
+    ledger
+        .bind_route(&task.id, &token, "started", &stamp, None, false)
+        .unwrap();
+    drop(core);
+    let restarted = Ledger::open(&home);
+    let role_id = role.id.as_deref().unwrap_or(&role.name);
+    assert_eq!(
+        restarted
+            .staffing_key(&task.id, role_id, "key", |_| false)
+            .unwrap(),
+        token
+    );
+    assert!(
+        restarted
+            .bind_route(&task.id, &token, "duplicate", &stamp, None, false)
+            .is_err()
+    );
+    let task = restarted.list().unwrap().remove(0);
+    assert!(
+        task.staffing
+            .iter()
+            .any(|r| r.session.as_deref() == Some("started"))
+    );
+}
+#[test]
+fn model_strict_fails_closed_on_unknown_or_conflicting_acp_maker() {
+    let h = Harness("acp:antigravity".into());
+    let p = PoolId(h.0.clone());
+    let check = |actual| observe(&h, &p, Some("gemini-pro"), actual, true);
+    assert!(check(Some("unverified")).is_err());
+    assert!(check(Some("claude-opus")).is_err());
+    assert!(check(None).is_err());
+    assert!(check(Some("gemini-other")).is_err());
+    assert_eq!(check(Some("gemini-pro")).unwrap().as_str(), "google");
+}
+#[test]
+fn lead_explain_is_pure_dry_run_and_reserves_no_lease() {
+    let (home, ledger, task) = fixture("explain");
+    verified(&home, &task.place, Agent::Codex);
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let before = ledger.list().unwrap();
+    let answer = explain(&core, &home, &task, "Builder", None).unwrap();
+    assert_eq!(answer["winner"]["harness"], "codex", "{answer}");
+    assert!(answer["rejected"].is_array());
+    assert_eq!(ledger.list().unwrap(), before);
+    assert_eq!(core.lock().unwrap().worker_slots.pools.snapshot().len(), 0);
+    let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    let Reply::Staff {
+        receipt,
+        mut session,
+        ..
+    } = plan(&core, &home, request(&task, &role, "first")).unwrap()
+    else {
+        panic!("not staffed")
+    };
+    assert!(plan(&core, &home, request(&task, &role, "second")).is_err());
+    let mut s = core.lock().unwrap();
+    let account = session.account.take();
+    assert!(take(&mut s, receipt.as_deref(), None, &session, None).is_err());
+    session.account = account;
+    let reservation = take(&mut s, receipt.as_deref(), None, &session, None)
+        .unwrap()
+        .unwrap();
+    assert!(take(&mut s, receipt.as_deref(), None, &session, None).is_err());
+    drop(reservation);
+    assert!(s.worker_slots.pools.snapshot().is_empty());
+}
+#[test]
+fn stop_first_failover_skips_cooling_pool_and_records_owed_wake_when_all_cooling() {
+    let (home, ledger, task) = fixture("quota");
+    verified(&home, &task.place, Agent::Codex);
+    let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let at = crate::queue::now_ms() + 60000;
+    let answer = explain(&core, &home, &task, "Builder", None).unwrap();
+    let pool = PoolId(answer["winner"]["pool"].as_str().unwrap().into());
+    {
+        let mut s = core.lock().unwrap();
+        assert!(
+            super::super::failover::stop_prior_seat_for_test(&mut s, "missing", false).is_err()
+        );
+        s.worker_slots.cooldowns.block(pool, at);
+    }
+    assert!(plan(&core, &home, request(&task, &role, "retry")).is_err());
+    assert!(
+        core.lock()
+            .unwrap()
+            .worker_slots
+            .pools
+            .snapshot()
+            .is_empty()
+    );
+    assert_eq!(ledger.owed_wakes().unwrap()[0].at, at);
+    assert_eq!(
+        ledger.list().unwrap()[0].wait.as_ref().unwrap().on,
+        crate::ledger::WaitOn::Until(at)
+    );
+    assert_eq!(
+        cooldown::retry_at_ms("API Error: 429 Too Many Requests", None, 100),
+        Some(60100)
+    );
+    assert_eq!(cooldown::retry_at_ms("HTTP 429", Some(400), 100), Some(400));
+    assert_eq!(cooldown::retry_at_ms("try line 429", None, 100), None);
+    let mut store = cooldown::Cooldowns::default();
+    store.block(PoolId("codex:own".into()), 300);
+    store.block(PoolId("claude:own".into()), 200);
+    let retry = store.active(100).iter().map(|c| c.until_ms).min().unwrap();
+    assert_eq!(retry, 200);
+    wait_quota(&ledger, &task, "lead", retry).unwrap();
+    let reopened = Ledger::open(&home);
+    assert_eq!(
+        reopened.list().unwrap()[0].wait.as_ref().unwrap().on,
+        crate::ledger::WaitOn::Until(200)
+    );
+    assert_eq!(reopened.owed_wakes().unwrap()[0].at, 200);
+    assert_eq!(store.active(200).len(), 1);
+    tick(&mut core.lock().unwrap(), 200);
+    assert!(reopened.owed_wakes().unwrap().is_empty());
+    assert!(reopened.list().unwrap()[0].wait.is_none());
+}
+
+pub(crate) fn verified(home: &Path, project: &Path, agent: Agent) {
+    let id = crate::store::new_id().unwrap();
+    let name = accounts::agent_name(agent);
+    let folder = accounts::real_folder(home, agent, &id, true).unwrap();
+    std::fs::write(
+        home.join("accounts.toml"),
+        format!("version = 1\n[[accounts]]\nagent = \"{name}\"\nid = \"{id}\"\nlabel = \"plan\"\n"),
+    )
+    .unwrap();
+    match agent {
+        Agent::Claude => std::fs::write(
+            folder.join(".claude.json"),
+            json!({"projects":{(project.display().to_string()):{"hasTrustDialogAccepted":true}}})
+                .to_string(),
+        )
+        .unwrap(),
+        Agent::Codex => std::fs::write(
+            folder.join("config.toml"),
+            format!(
+                "[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+                project.display()
+            ),
+        )
+        .unwrap(),
+    }
+    std::fs::write(
+        home.join("settings.json"),
+        json!({"features":{(format!("accounts.default.{name}")):&id}}).to_string(),
+    )
+    .unwrap();
+    billing::record(agent, id, SignedIn::Yes, billing::SignIn::Subscription);
+}
+
+fn reviewer(home: &Path) -> crate::roles::Role {
+    let mut role = crate::roles::Roles::open(home).preview("Reviewer").unwrap();
+    role.kind = AgentKind::Codex;
+    role
+}
+
+fn planned(core: &Registry, home: &Path, req: Request) -> Launch {
+    let caller = req.caller;
+    let Reply::Staff {
+        session, receipt, ..
+    } = plan(core, home, req).unwrap()
+    else {
+        panic!()
+    };
+    let mut s = core.lock().unwrap();
+    let reservation = take(&mut s, receipt.as_deref(), caller, &session, None).unwrap();
+    attach(s.launch(session), reservation).unwrap()
+}
+
+#[test]
+fn staffed_seat_succeeds_with_life_reach_on_and_preserves_machine_ceiling() {
+    use crate::machines::MachineAccess;
+    super::super::tests::fake_agents();
+    let (home, ledger, task) = fixture("reach");
+    verified(&home, &task.place, Agent::Codex);
+    ledger
+        .set_rule(&task.place, |p| {
+            p.seats = "auto".into();
+            Ok(())
+        })
+        .unwrap();
+    let mut s = Sessions::open(&home).unwrap();
+    s.settings.features.insert("life.reach".into(), json!("on"));
+    let id = super::super::tests::cat_as(&mut s, &task.place, AgentKind::Claude);
+    let parent = &mut s.entries.get_mut(&id).unwrap().meta;
+    parent.machine_access = Some(MachineAccess::ApprovalRequired);
+    parent.reach = Some(crate::caps::Reach {
+        web: crate::caps::WebReach::Sealed,
+        ..Default::default()
+    });
+    let core = Mutex::new(s);
+    let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    let mut req = request(&task, &role, "");
+    req.caller = Some(&id);
+    let mut launch = planned(&core, &home, req).prepare().unwrap();
+    let mut s = core.lock().unwrap();
+    let result = s.start_with_parent(&launch, Some(&id));
+    launch.committed = result.is_ok();
+    let _ = s.handle(crate::api::Request::Stop);
+    let started = result.unwrap();
+    assert_eq!(started.reach.unwrap().web, crate::caps::WebReach::Sealed);
+    assert_eq!(
+        started.machine_access,
+        Some(MachineAccess::ApprovalRequired)
+    );
+}
+
+#[test]
+fn place_claude_account_pin_still_allows_codex_reviewer_seat() {
+    let (home, ledger, task) = fixture("place-pin");
+    verified(&home, &task.place, Agent::Codex);
+    ledger
+        .set_rule(&task.place, |p| {
+            p.account = Some("claude-only".into());
+            Ok(())
+        })
+        .unwrap();
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let role = reviewer(&home);
+    let mut req = request(&task, &role, "");
+    req.pin = true;
+    let launch = planned(&core, &home, req);
+    assert_eq!(launch.start.account.as_deref(), Some("plan"));
+    assert_eq!(launch.start.kind, AgentKind::Codex);
+}
+
+#[test]
+fn explicit_acp_review_staffing_works_and_enforces_model_strict() {
+    let (home, _, task) = fixture("acp");
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let mut role = reviewer(&home);
+    role.kind = AgentKind::Acp;
+    role.agent = Some("antigravity".into());
+    role.model = Some("gemini-pro".into());
+    let mut req = request(&task, &role, "");
+    req.pin = true;
+    let launch = planned(&core, &home, req);
+    assert_eq!(launch.start.kind, AgentKind::Acp);
+    assert_eq!(launch.start.args[0], "antigravity");
+    let mut s = core.lock().unwrap();
+    bind(&s, &launch, None).unwrap();
+    let id = super::super::tests::cat_as(&mut s, &task.place, AgentKind::Acp);
+    let mut meta = s.entries[&id].meta.clone();
+    meta.model.clone_from(&role.model);
+    stamp(&mut s, &mut meta, &launch);
+    let _ = s.handle(crate::api::Request::Stop);
+    assert!(meta.model_strict && !conflicting(&meta));
+    meta.model = Some("claude-opus".into());
+    assert!(conflicting(&meta));
+}
+
+#[test]
+fn interrupted_unkeyed_receipt_does_not_wedge_next_staff_or_review() {
+    let (home, ledger, task) = fixture("stale");
+    super::super::tests::fake_agents();
+    verified(&home, &task.place, Agent::Codex);
+    let role = reviewer(&home);
+    for key in ["", "explicit"] {
+        let core = Mutex::new(Sessions::open(&home).unwrap());
+        let Reply::Staff {
+            receipt: Some(token),
+            route: Some(route),
+            ..
+        } = plan(&core, &home, request(&task, &role, key)).unwrap()
+        else {
+            panic!()
+        };
+        ledger
+            .bind_route(&task.id, &token, "gone", &route, None, false)
+            .unwrap();
+        let fresh = ledger.list().unwrap().remove(0);
+        let restarted = Mutex::new(Sessions::open(&home).unwrap());
+        let outcome = recover(&restarted, &fresh, &role, key);
+        if key.is_empty() {
+            assert!(outcome.unwrap().is_none());
+            let launch = planned(&restarted, &home, request(&fresh, &role, key))
+                .prepare()
+                .unwrap();
+            bind(&restarted.lock().unwrap(), &launch, None).unwrap();
+        } else {
+            assert!(outcome.unwrap_err().contains("start_receipt_stale"));
+        }
+    }
+}
+
+#[test]
+fn own_work_catches_evicted_writer_and_may_verdict_decouples_strict_from_reviewer_family() {
+    let (home, ledger, task) = fixture("verdict");
+    verified(&home, &task.place, Agent::Codex);
+    ledger
+        .set_rule(&task.place, |p| {
+            p.reviewer_family = false;
+            Ok(())
+        })
+        .unwrap();
+    for i in 0..41 {
+        let id = format!("writer-{i}");
+        ledger
+            .seat_as(
+                &task.id,
+                &id,
+                "Builder · Implement",
+                None,
+                i + 2,
+                &|_| false,
+                false,
+                None,
+            )
+            .unwrap();
+        ledger.seat_kind(&id, AgentKind::Codex).unwrap();
+    }
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let mut role = reviewer(&home);
+    role.model = Some("gpt-test".into());
+    let launch = planned(&core, &home, request(&task, &role, ""));
+    let mut s = core.lock().unwrap();
+    let id = super::super::tests::cat_as(&mut s, &task.place, AgentKind::Codex);
+    let mut meta = s.entries[&id].meta.clone();
+    meta.model.clone_from(&role.model);
+    s.entries
+        .get_mut(&id)
+        .unwrap()
+        .meta
+        .model
+        .clone_from(&meta.model);
+    stamp(&mut s, &mut meta, &launch);
+    ledger
+        .bind_route(
+            &task.id,
+            meta.start_receipt.as_ref().unwrap(),
+            &id,
+            meta.route.as_ref().unwrap(),
+            None,
+            true,
+        )
+        .unwrap();
+    ledger
+        .seat_as(
+            &task.id,
+            &id,
+            "Reviewer · Implement",
+            None,
+            50,
+            &|_| false,
+            true,
+            None,
+        )
+        .unwrap();
+    ledger.seat_kind(&id, AgentKind::Codex).unwrap();
+    let mut saved = ledger.list().unwrap().remove(0);
+    let seat = saved.seats.last().unwrap().clone();
+    assert!(!saved.seats.iter().any(|w| w.session == "writer-0"));
+    s.entries.get_mut(&id).unwrap().meta.parent = Some("writer-0".into());
+    let own = crate::ledger::record::own_work(&saved, &seat, &s);
+    s.entries.get_mut(&id).unwrap().meta.parent = None;
+    let same = crate::ledger::may_verdict(&saved, &seat, &s, false);
+    ledger
+        .set_rule(&task.place, |p| {
+            p.reviewer_family = true;
+            Ok(())
+        })
+        .unwrap();
+    saved.staffing.clear();
+    let cross = crate::ledger::may_verdict(&saved, &seat, &s, false);
+    let _ = s.handle(crate::api::Request::Stop);
+    assert!(own);
+    same.unwrap();
+    assert!(cross.is_err());
+}
+
+pub(crate) fn wait_for_acp_model(s: &mut Sessions, id: &str, expected: &str) {
+    super::super::tests::wait_for("the adapter to report its model", &mut || {
+        s.refresh().unwrap();
+        s.entries[id].meta.model.as_deref() == Some(expected)
+    });
+}
+
+#[test]
+fn default_reviewer_can_leave_the_place_account_for_cross_maker_review() {
+    use std::io::Write;
+    let (home, ledger, task) = fixture("default-review");
+    verified(&home, &task.place, Agent::Codex);
+    let id = crate::store::new_id().unwrap();
+    accounts::real_folder(&home, Agent::Claude, &id, true).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(home.join("accounts.toml"))
+        .unwrap();
+    writeln!(
+        file,
+        r#"[[accounts]]
+agent = "claude"
+id = "{id}"
+label = "claude-only""#
+    )
+    .unwrap();
+    billing::record(
+        Agent::Claude,
+        id,
+        SignedIn::Yes,
+        billing::SignIn::Subscription,
+    );
+    ledger
+        .seat_as(
+            &task.id,
+            "writer",
+            "Builder · Implement",
+            None,
+            2,
+            &|_| false,
+            false,
+            None,
+        )
+        .unwrap();
+    ledger.seat_kind("writer", AgentKind::Claude).unwrap();
+    ledger
+        .set_rule(&task.place, |p| {
+            p.account = Some("claude-only".into());
+            p.reviewer_family = true;
+            Ok(())
+        })
+        .unwrap();
+    let task = ledger.of_seat("writer").unwrap();
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let role = crate::roles::Roles::open(&home)
+        .preview("Reviewer")
+        .unwrap();
+    assert_eq!(role.kind, AgentKind::Claude);
+    let explanation = explain(&core, &home, &task, "Reviewer", None).unwrap();
+    assert_eq!(explanation["winner"]["harness"], "codex", "{explanation}");
+    let mut explicit = request(&task, &role, "");
+    explicit.account = Some("claude-only".into());
+    assert!(plan(&core, &home, explicit).is_err());
+    let launch = planned(&core, &home, request(&task, &role, ""));
+    assert_eq!(launch.start.kind, AgentKind::Codex);
+}
+
+#[test]
+fn first_staff_after_core_start_asks_an_unanswered_account_and_keeps_only_its_own_answer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    static SAYS: Mutex<billing::SignIn> = Mutex::new(billing::SignIn::Unknown);
+    fn status(agent: Agent, id: &str) {
+        // Only this test's account: "own" is every test's.
+        if id != accounts::OWN {
+            RUNS.fetch_add(1, Ordering::SeqCst);
+            billing::record(agent, id.into(), SignedIn::Yes, *SAYS.lock().unwrap());
+        }
+    }
+    let (home, _ledger, task) = fixture("cold-start");
+    verified(&home, &task.place, Agent::Codex);
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(home.join("settings.json")).unwrap()).unwrap();
+    let id = settings["features"]["accounts.default.codex"]
+        .as_str()
+        .unwrap();
+    // A core that just started: the account is signed in on a plan, and no status check has answered yet.
+    accounts::clear_fingerprint(Agent::Codex, id);
+    accounts::STATUS_FAKE.set(Some(status));
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let winner = || explain(&core, &home, &task, "Builder", None).unwrap()["winner"].clone();
+
+    // The status command says nothing: no seat, and it is not asked again on the next try.
+    assert!(winner().is_null());
+    assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+    assert!(winner().is_null());
+    assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+
+    // A new sign-in is asked at once. An API key is an answer, and never a plan.
+    accounts::clear_fingerprint(Agent::Codex, id);
+    *SAYS.lock().unwrap() = billing::SignIn::ApiKey;
+    assert!(winner().is_null());
+    assert!(winner().is_null());
+    assert_eq!(RUNS.load(Ordering::SeqCst), 2);
+
+    // A subscription sign-in staffs the seat on the first try, with nobody having opened Accounts.
+    accounts::clear_fingerprint(Agent::Codex, id);
+    *SAYS.lock().unwrap() = billing::SignIn::Subscription;
+    let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    assert_eq!(winner()["harness"], "codex");
+    let launch = planned(&core, &home, request(&task, &role, ""));
+    assert_eq!(launch.start.kind, AgentKind::Codex);
+    assert_eq!(RUNS.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn an_unkeyed_ask_before_the_start_replaces_the_pending_plan() {
+    let (home, _ledger, task) = fixture("new-ask");
+    verified(&home, &task.place, Agent::Codex);
+    let core = Mutex::new(Sessions::open(&home).unwrap());
+    let role = reviewer(&home);
+    let ask = |level: Option<Level>, effort: Option<&str>| {
+        let mut req = request(&task, &role, "");
+        (req.level, req.effort) = (level, effort.map(String::from));
+        plan(&core, &home, req).map(|reply| match reply {
+            Reply::Staff { level, receipt, .. } => (level, receipt),
+            _ => panic!(),
+        })
+    };
+    let first = ask(None, None).unwrap();
+    assert_eq!(ask(None, None).unwrap(), first);
+    // Another level is a new plan under the same receipt, and an effort the agent does not have is refused.
+    let deep = ask(Some(Level::Deep), None).unwrap();
+    assert_eq!(deep, (Some(Level::Deep), first.1));
+    assert!(ask(None, Some("huge")).is_err());
+}

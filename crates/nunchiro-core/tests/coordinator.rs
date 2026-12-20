@@ -75,7 +75,9 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     let claude = home.join("bin/claude");
     fs::write(
         &claude,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -88,6 +90,8 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         &home,
         &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
     );
+    home::claude_lists(&home.join("claude-home"), &proj);
+    home::own_plans(&home);
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim();
     let start = |label: &str| {
@@ -544,7 +548,9 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     let claude = home.join("bin/claude");
     fs::write(
         &claude,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -561,6 +567,8 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
         &home,
         &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
     );
+    home::claude_lists(&home.join("claude-home"), &proj);
+    home::own_plans(&home);
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim();
     let start = |token: &str, project: &Path, label: &str| {
@@ -814,7 +822,9 @@ impl Gaps {
         let claude = home.join("bin/claude");
         fs::write(
             &claude,
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+            home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
         )
         .unwrap();
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -850,6 +860,8 @@ impl Gaps {
             &home,
             &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
         );
+        home::claude_lists(&home.join("claude-home"), &proj);
+        home::own_plans(&home);
         let owner = fs::read_to_string(home.join("core.token"))
             .unwrap()
             .trim()
@@ -1485,7 +1497,9 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
     let claude = home.join("bin/claude");
     fs::write(
         &claude,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -1502,6 +1516,8 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
         &home,
         &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
     );
+    home::claude_lists(&home.join("claude-home"), &proj);
+    home::own_plans(&home);
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim();
     let start = |token: &str, project: &Path, label: &str| {
@@ -1653,7 +1669,9 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     let claude = home.join("bin/claude");
     fs::write(
         &claude,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -1668,6 +1686,8 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
         &home,
         &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
     );
+    home::claude_lists(&home.join("claude-home"), &proj);
+    home::own_plans(&home);
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim();
     let started = raw(

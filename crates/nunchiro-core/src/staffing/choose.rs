@@ -53,6 +53,7 @@ pub struct Cand {
 /// A candidate a hard rule removed, with every code that failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rejected {
+    pub effort: Option<String>,
     pub cand: CandKey,
     pub codes: Vec<String>,
 }
@@ -292,7 +293,7 @@ fn provider<'a>(ctx: &Ctx<'a>, row: &Row<'a>, codes: &mut Vec<String>) -> Provid
     if signed_in == SignedIn::No {
         codes.push("signed_out".into());
     }
-    if row.local() && !row.harness.folder_trusted {
+    if row.local() && (!row.harness.folder_trusted || !pool.folder_trusted) {
         codes.push("folder_untrusted".into());
     }
     if !pool.auto && ctx.pin.pool.as_ref() != Some(&pool.id) {
@@ -301,9 +302,27 @@ fn provider<'a>(ctx: &Ctx<'a>, row: &Row<'a>, codes: &mut Vec<String>) -> Provid
     out
 }
 
-/// A pool that is not a verified plan costs money per use. It runs only on this Mac, only as the one pool and
-/// harness the owner allowed ahead of time, and only while the day's cap has room. Unknown billing counts as paid.
+/// Unknown billing counts as paid. Paid capacity requires a local owner-directed move
+/// or the preselected local overflow account with room in its cap.
 fn money_codes(ctx: &Ctx, row: &Row, billing: Billing, codes: &mut Vec<String>) {
+    // A named local adapter uses no managed account. Never infer this from Auto membership.
+    let h = &row.harness.harness;
+    if billing == Billing::Unknown
+        && row.local()
+        && h.as_str().starts_with("acp:")
+        && row.pool.id.as_str() == h.as_str()
+        && ctx.ask.asked.pin.harness.as_ref() == Some(h)
+        && ctx.ask.asked.pin.pool.as_ref() == Some(&row.pool.id)
+    {
+        return;
+    }
+    if ctx.ask.asked.owner_move
+        && row.local()
+        && ctx.ask.asked.pin.pool.as_ref() == Some(&row.pool.id)
+        && ctx.ask.asked.pin.harness.as_ref() == Some(h)
+    {
+        return;
+    }
     if billing == Billing::Plan {
         return;
     }
@@ -348,6 +367,9 @@ fn room<'a>(ctx: &Ctx<'a>, row: &Row<'a>, seat: &Provider, codes: &mut Vec<Strin
             .and_then(|at| u64::try_from(at).ok())
             .map(|at| at.saturating_mul(1000));
     }
+    if matches!(seen.freshness, Freshness::Fresh | Freshness::Stale) && left == 0 && held > 0 {
+        codes.push("unknown_busy".into());
+    }
     if seen.freshness == Freshness::Unknown && in_flight >= UNKNOWN_SEATS {
         codes.push("unknown_busy".into());
     }
@@ -391,6 +413,23 @@ fn role_codes(ctx: &Ctx, row: &Row, codes: &mut Vec<String>) {
     }
     if !role.verdict {
         return;
+    }
+    if ctx.ask.place.different_maker {
+        let maker = maker_of(
+            &row.harness.harness,
+            row.model.model.as_deref(),
+            &row.pool.id,
+            row.harness.declared_maker.as_deref(),
+        );
+        if ctx
+            .ask
+            .task
+            .writers
+            .iter()
+            .any(|w| !maker.differs_from(&w.maker))
+        {
+            codes.push("same_maker".into());
+        }
     }
     if row.hat.is_some_and(|bot| {
         task.writers
@@ -559,7 +598,9 @@ fn why(ctx: &Ctx, row: &Row, room: &Room, cand: &Cand) -> String {
         }
         None => parts.push("quota not seen yet".into()),
     }
-    if cand.billing != Billing::Plan {
+    if ctx.ask.asked.owner_move {
+        parts.push("owner-selected account".into());
+    } else if cand.billing != Billing::Plan {
         parts.push("paid capacity within your cap".into());
     }
     parts.push(if row.local() {
@@ -591,7 +632,14 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
         codes.extend(blocked.iter().map(|code| format!("machine:{code}")));
     }
     let Some(authority) = met.filter(|_| codes.is_empty()) else {
-        return Judged::Out(Rejected { cand: key, codes }, room.retry_ms);
+        return Judged::Out(
+            Rejected {
+                cand: key,
+                codes,
+                effort: row.model.effort.clone(),
+            },
+            room.retry_ms,
+        );
     };
     let maker = maker_of(
         &row.harness.harness,
@@ -752,6 +800,7 @@ pub fn choose(ask: &Ask, facts: &Facts) -> Result<RouteDecision, RouteRefusal> {
             .into_iter()
             .partition(|p| p.cand.billing == Billing::Plan);
         rejected.extend(paid.into_iter().map(|p| Rejected {
+            effort: p.cand.effort,
             cand: p.cand.key,
             codes: vec!["metered".into()],
         }));

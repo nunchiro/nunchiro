@@ -6630,6 +6630,10 @@
       ],
       "type": "object"
     },
+    "Harness": {
+      "description": "Runtime harness identifier (e.g. `\"claude\"`, `\"codex\"`, `\"acp:<name>\"`).",
+      "type": "string"
+    },
     "Heavy": {
       "properties": {
         "running": {
@@ -7539,6 +7543,16 @@
         "role": {
           "type": "string"
         },
+        "route": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RouteStamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "session": {
           "type": "string"
         },
@@ -7964,6 +7978,12 @@
             "null"
           ]
         },
+        "staffing": {
+          "items": {
+            "$ref": "#/$defs/StaffingReceipt"
+          },
+          "type": "array"
+        },
         "stale": {
           "description": "A review exists and the worktrees are no longer at its revision.",
           "type": "boolean"
@@ -8058,6 +8078,12 @@
         "worktrees": {
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "writer_facts": {
+          "items": {
+            "$ref": "#/$defs/WriterFact"
           },
           "type": "array"
         }
@@ -8968,6 +8994,10 @@
         "status"
       ],
       "type": "object"
+    },
+    "Maker": {
+      "description": "Model maker identifier (`\"anthropic\"`, `\"openai\"`, `\"google\"`, `\"xai\"`, `\"other:<vendor>\"`, or `\"unknown\"`).\n\n`\"unknown\"` never counts as matching or differing from another maker.",
+      "type": "string"
     },
     "Manifest": {
       "description": "What the sheet shows, from the parsed manifest and never from text the author wrote about it.",
@@ -12199,6 +12229,10 @@
         "signed_in"
       ],
       "type": "object"
+    },
+    "PoolId": {
+      "description": "Quota or billing bucket identifier (e.g. `\"claude:own\"`, `\"codex:<id>\"`, `\"acp:<name>\"`, `\"openrouter\"`).",
+      "type": "string"
     },
     "PowerHealth": {
       "properties": {
@@ -16416,6 +16450,20 @@
         {
           "description": "Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.",
           "properties": {
+            "explanation": true,
+            "type": {
+              "const": "staff_explanation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "explanation"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "folder": {
               "type": [
                 "string",
@@ -16438,6 +16486,16 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "route": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RouteStamp"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "session": {
@@ -23205,6 +23263,97 @@
       ],
       "type": "string"
     },
+    "RouteStamp": {
+      "description": "Core-recorded routing decision stamped onto a seat and session row.",
+      "properties": {
+        "at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "billing": {
+          "$ref": "#/$defs/Billing"
+        },
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot_rev": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "$ref": "#/$defs/Harness"
+        },
+        "level": {
+          "description": "`\"light\"`, `\"standard\"`, or `\"deep\"` (matching `Level::word`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "machine": {
+          "description": "`\"local\"` or the target machine alias.",
+          "type": "string"
+        },
+        "maker": {
+          "$ref": "#/$defs/Maker"
+        },
+        "maker_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Maker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Observed maker reported by the runtime after start."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pool": {
+          "$ref": "#/$defs/PoolId"
+        },
+        "rule": {
+          "description": "Closed decision rule code: `\"pin\"`, `\"cross_maker\"`, `\"same_maker_fresh\"`, `\"follow\"`, `\"failover\"`, `\"overflow\"`.",
+          "type": "string"
+        },
+        "style": {
+          "type": "string"
+        },
+        "why": {
+          "description": "Core-composed one-line explanation (at most `ROUTE_LINE_MAX` chars, never agent text).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness",
+        "maker",
+        "pool",
+        "billing",
+        "machine",
+        "rule",
+        "why",
+        "style",
+        "at_ms"
+      ],
+      "type": "object"
+    },
     "RoutineAction": {
       "description": "RPC actions for inspecting and configuring alongside routines.",
       "oneOf": [
@@ -24211,6 +24360,16 @@
           ],
           "description": "Inbound `MachineAccess` ceiling captured when this session was started via `MachineStart`.\nOmitted when absent so local sessions and older `sessions.json` records stay compatible."
         },
+        "maker_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Maker"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "mode_state": {
           "anyOf": [
             {
@@ -24226,6 +24385,9 @@
             "string",
             "null"
           ]
+        },
+        "model_strict": {
+          "type": "boolean"
         },
         "modes": {
           "anyOf": [
@@ -24352,6 +24514,16 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RouteStamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "schedule": {
           "description": "Ticket 993: the schedule (its id) whose run this session does unattended: set when a scheduled run starts the\nsession or sends its task to it, cleared when the user speaks to it. While set, the session may not propose\nor change schedules. (A schedule's row names its last run's session itself: `Entry::last`.)",
@@ -25089,6 +25261,55 @@
       "required": [
         "name",
         "running"
+      ],
+      "type": "object"
+    },
+    "StaffingReceipt": {
+      "properties": {
+        "assigned": {
+          "type": "boolean"
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "receipt": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RouteStamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strict": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "role",
+        "key",
+        "receipt",
+        "strict",
+        "assigned"
       ],
       "type": "object"
     },
@@ -28039,6 +28260,55 @@
       },
       "required": [
         "agent"
+      ],
+      "type": "object"
+    },
+    "WriterFact": {
+      "properties": {
+        "account_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "$ref": "#/$defs/Harness"
+        },
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maker": {
+          "$ref": "#/$defs/Maker"
+        },
+        "role_id": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "maker",
+        "harness",
+        "role_id",
+        "root"
       ],
       "type": "object"
     }

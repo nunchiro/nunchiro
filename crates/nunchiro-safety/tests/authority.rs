@@ -133,6 +133,9 @@ fn meet_is_monotonic_idempotent_commutative_and_enforces_no_laundering() {
     };
     let clean = meet(&sealed, &sealed, &sealed, None, None, &[], &no_need()).unwrap();
     assert_eq!(clean.reach.web, Web::Sealed);
+    assert_eq!(sealed.reach.meet(Reach::TOP), sealed.reach);
+    assert_eq!(Reach::TOP.meet(sealed.reach), sealed.reach);
+    assert_eq!(private_sealed.reach.meet(Reach::TOP).web, Web::None);
     for (bot, prior) in [(Some(&private_sealed), None), (None, Some(&private_sealed))] {
         let m = meet(&sealed, &sealed, &sealed, bot, prior, &[], &no_need()).unwrap();
         assert!(!m.reach.private);
@@ -154,6 +157,7 @@ fn meet_is_monotonic_idempotent_commutative_and_enforces_no_laundering() {
 #[test]
 fn a_bot_can_lower_a_seat_and_never_raise_it() {
     let reader = Authority {
+        reach: Reach::default(),
         write: false,
         permission: PermissionChoice::Ask,
         mcp: names(&["docs"]),

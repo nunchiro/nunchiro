@@ -692,6 +692,15 @@ impl Sessions {
         launch: &Launch,
         remote: bool,
     ) -> Result<Option<String>, String> {
+        if !remote
+            && launch
+                .routing
+                .as_ref()
+                .is_some_and(|r| r.plan.caller.as_ref() == Some(&caller.id))
+        {
+            super::launch_plan::validate(self, launch)?;
+            return Ok(None);
+        }
         let default = self.default_account(launch.start.kind, remote);
         if !matches!(launch.start.kind, AgentKind::Shell | AgentKind::Acp)
             && launch.account != self.caller_account(caller, remote)

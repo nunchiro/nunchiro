@@ -22,6 +22,16 @@ pub(super) fn handle_start<'a>(
         crate::sessions::placement::check_remote_destination_start(&sessions, home, &req.session)?;
     }
     let home_origin = !flags.from_admit && flags.machine.is_none();
+    if req
+        .receipt
+        .as_deref()
+        .is_some_and(|r| r.starts_with("route-"))
+    {
+        if !home_origin || flags.from_relay || req.machine.is_some() || !req.env.is_empty() {
+            return Err("operation not granted".into());
+        }
+        return run_local_start(registry, sessions, ctx, &flags, &req);
+    }
     if home_origin && (req.from_place_start || flags.explicit_local || caller.is_some()) {
         drop(sessions);
         let lock = || {
@@ -91,6 +101,13 @@ fn run_local_start<'a>(
     if flags.from_admit || flags.machine.is_some() || flags.from_relay {
         crate::sessions::placement::check_remote_destination_start(&sessions, home, &session)?;
     }
+    let reservation = crate::sessions::launch_plan::take(
+        &mut sessions,
+        receipt.as_deref(),
+        caller.map(|c| c.id.as_str()),
+        &session,
+        folder.as_deref(),
+    )?;
     sessions = crate::machines::admission::check_start_plugin(
         registry,
         sessions,
@@ -123,6 +140,9 @@ fn run_local_start<'a>(
         crate::pressure::Who::Session
     };
     if let Err(held) = crate::pressure::check_start(&session, who, flags.anyway, "start") {
+        if reservation.is_some() {
+            return Err(held);
+        }
         let Some(caller) = caller else {
             return Err(held);
         };
@@ -155,6 +175,7 @@ fn run_local_start<'a>(
         folder,
         start_env,
         held_slot,
+        reservation,
     );
     crate::machines::admission::finish_start_reply(
         registry,
@@ -166,6 +187,7 @@ fn run_local_start<'a>(
     );
     reply
 }
+#[allow(clippy::too_many_arguments)]
 fn start_seat(
     registry: &Mutex<Sessions>,
     stopping: &AtomicBool,
@@ -178,13 +200,19 @@ fn start_seat(
     folder: Option<std::path::PathBuf>,
     start_env: std::collections::BTreeMap<String, String>,
     mut admission: Option<crate::machines::admission::HeldSlot<'_>>,
+    reservation: Option<crate::sessions::launch_plan::Reservation>,
 ) -> Response {
+    let mut request = session.clone();
+    if reservation.is_some() {
+        request.account = None;
+    }
     let mut launch = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
-        .launch_as(caller, session.clone(), false)?
+        .launch_as(caller, request, false)?
         .with_folder(folder.clone())
         .with_env(start_env)?;
+    launch = crate::sessions::launch_plan::attach(launch, reservation)?;
     if caller.is_none() {
         launch = launch.owner_terminal().on_machine(machine); // ticket 1008 round 2
     }
@@ -312,6 +340,7 @@ fn hold_session_start(
                             folder,
                             start_env,
                             admission,
+                            None,
                         )
                     })
                     .and_then(|reply| match reply {

@@ -16,6 +16,8 @@ pub mod breaker;
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
 pub mod close;
 mod coordinate;
+mod routing;
+pub use routing::{StaffingReceipt, WriterFact};
 mod defaults;
 pub mod goal;
 mod item;
@@ -66,8 +68,9 @@ pub use redact::{REDACTED, redact_secrets};
 pub use review::{
     BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
 };
+use staff::reviewer_kind_prefer_other;
 pub use staff::seat_up;
-pub(crate) use staff::{StaffFor, reviewer_kind_prefer_other, seat_args, staff_plan};
+pub(crate) use staff::{StaffFor, seat_args, staff_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
 pub(crate) use view::{digest, live_project_leader, views, working_now};
 
@@ -1135,10 +1138,16 @@ impl Ledger {
                     briefed_by: None,
                     keep_open: false,
                     caps: None,
+                    route: None,
                     verdict: if writes { None } else { verdict },
                 });
                 self.stamp_skills(t);
-                t.staff_receipt = None;
+                if let Some(old) = t.staff_receipt.take()
+                    && let Some(r) = t.staffing.iter_mut().find(|r| r.receipt == old)
+                {
+                    r.assigned = true;
+                    r.session = Some(session.into());
+                }
                 t.updated = now;
                 Ok(((), true))
             },
@@ -1255,6 +1264,7 @@ impl Ledger {
                 } else if let Some(prev) = prev {
                     let mut moved = prev.clone();
                     moved.session = next.into();
+                    moved.route = None;
                     moved.writes |= !read_only;
                     if moved.writes {
                         moved.verdict = None;
@@ -1631,6 +1641,8 @@ fn build_new_task(
         merge: None,
         granted: vec![],
         granted_into: vec![],
+        writer_facts: vec![],
+        staffing: vec![],
         staff_receipt: None,
         closed: None,
         stall: None,
@@ -1672,7 +1684,10 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
     for task in tasks {
         match before.get(&task.id) {
             None => task.redact_text(),
+            // A reservation alone changes no work item state. Keep the hand-off snapshot valid.
+            Some(prev) if task.staffing != prev.staffing && routing::only_receipts(task, prev) => {}
             Some(prev) if task != prev => {
+                routing::remember(task, prev);
                 if task.review != prev.review
                     && !task.worktrees.is_empty()
                     && task.review.as_ref().is_some_and(|r| r.pass && !r.lead)

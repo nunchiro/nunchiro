@@ -12,9 +12,9 @@ nunchiro task loops [--json] (the Home lead and the user: the open loops kept by
 nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD] (the Home lead: asks the user on a card to keep it; the user's own shell keeps it at once)\n\
 nunchiro task loop-close <id> [\"<why>\"] (the Home lead: asks the user on a card to close it; the user's own shell closes it at once)\n\
 nunchiro task attach <id> --path <worktree> | assign <id> <session>\n\
-nunchiro task staff <id> <role> [--path <worktree>] [--prompt \"<first words>\"] [--level light|standard|deep] [--effort <effort>] [--account <label>] (starts a seat of that role; --account: the lead's own account or the place's)\n\
+nunchiro task staff <id> <role> [--request <id>] [--path <worktree>] [--prompt \"<first words>\"] [--level light|standard|deep] [--effort <effort>] [--account <label>] (starts a seat of that role; --account: the lead's own account or the place's)\n\
 nunchiro task settle [<id>] --outcome done|failed|blocked [--note \"<one line>\"] [--request <id>] (records an explicit outcome signal on the item)\n\
-nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note \"<author claim>\"] (starts an independent core-briefed read-only review seat)\n\
+nunchiro task review <id> [--request <id>] [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note \"<author claim>\"] (starts an independent core-briefed read-only review seat)\n\
 nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note \"<1..200 chars>\" (marks the item waiting on an external event)\n\
 nunchiro task resume <id> (clears the open wait on the item)\n\
 nunchiro task ask <id> \"<question>\" [--accept \"<option>\"]... (raises an owner decision question on the item)\n\
@@ -86,6 +86,36 @@ const TEXT_OPS: &[&str] = &[
     "direction",
     "heavy",
 ];
+pub const BAD_REQUEST: &str =
+    "--request is only supported on task new, task settle, task staff and task review";
+pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--json]";
+pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
+    if args[0] == "task" {
+        return run(home, &args[1..]);
+    }
+    if args.get(1).is_none_or(|a| a != "explain") {
+        return Err(LEAD.into());
+    }
+    let mut it = args[2..].iter();
+    let (mut role, mut task, mut json) = (None, None, false);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--role" if role.is_none() => role = it.next(),
+            "--task" if task.is_none() => task = it.next(),
+            "--json" => json = true,
+            _ => return Err(LEAD.into()),
+        }
+    }
+    let mut translated = vec![
+        "explain".to_string(),
+        task.ok_or(LEAD)?.clone(),
+        role.ok_or(LEAD)?.clone(),
+    ];
+    if json {
+        translated.push("--json".into());
+    }
+    run(home, &translated)
+}
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     if let Some(first) = args.first()
         && super::task_m2::is_m2_op(first)
@@ -170,7 +200,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             id = plain.next().or(id);
             session = plain.next();
         }
-        "staff" => {
+        "staff" | "explain" => {
             id = plain.next().or(id);
             text = plain.next().unwrap_or_default();
         }
@@ -218,8 +248,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let list = matches!(operation.as_str(), "list" | "list-all");
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
-    if operation != "new" && request_id.is_some() {
-        return Err("--request is only supported on task new and task settle".into());
+    if !matches!(operation.as_str(), "new" | "staff") && request_id.is_some() {
+        return Err(BAD_REQUEST.into());
     }
     if !matches!(operation.as_str(), "done" | "drop") && receipt.is_some() {
         return Err("--receipt is only supported on task done and task drop".into());
@@ -314,6 +344,18 @@ fn print_task_reply(
         return print_staff_reply(home, reply, prompt);
     }
     match reply {
+        Reply::StaffExplanation { explanation } => {
+            if json {
+                println!("{explanation}");
+            } else {
+                println!("{}", explanation["line"].as_str().unwrap_or_default());
+                for field in ["ranked", "rejected"] {
+                    for row in explanation[field].as_array().into_iter().flatten() {
+                        println!("{field} {row}");
+                    }
+                }
+            }
+        }
         Reply::Text { text } if !json => println!("{text}"),
         // Ticket 1003: the counts first (the core's, for a brief), then one line per open loop.
         Reply::Loops {

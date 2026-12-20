@@ -809,10 +809,7 @@ impl Sessions {
         // Ticket 358: a restart runs what is approved now, and a refusal comes before the agent is stopped. An agent's
         // child never gets approved arguments (`Launch::prepare`).
         let command = crate::approval::check_command(&self.home, meta.kind)?;
-        let approved_args = command
-            .as_ref()
-            .filter(|_| meta.parent.is_none())
-            .map_or(vec![], |c| c.args().to_vec());
+        let approved_args = restart_args(command.as_ref(), &meta);
         let resume = meta
             .agent_session_id
             .clone()
@@ -845,6 +842,7 @@ impl Sessions {
             &mut daily_sandbox,
         )?;
         let mut launch = Launch {
+            routing: None,
             env: Default::default(), // never stored (ticket 573): a start with --env has no launch record and is refused
             origin: meta.token_origin.clone(), // a switch keeps it (and `spawn` refuses it)
             home: self.home.clone(),
@@ -1177,6 +1175,12 @@ fn sandbox_kept(launch: &Launch, name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn restart_args(command: Option<&crate::approval::CommandProof>, meta: &Session) -> Vec<String> {
+    command
+        .filter(|_| meta.parent.is_none())
+        .map_or(vec![], |c| c.args().to_vec())
 }
 
 #[cfg(test)]

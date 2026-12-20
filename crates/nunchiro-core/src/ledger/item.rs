@@ -89,6 +89,10 @@ pub struct Task {
     pub granted_into: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staff_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writer_facts: Vec<super::WriterFact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub staffing: Vec<super::StaffingReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
@@ -753,6 +757,8 @@ pub struct Seat {
     /// seats, which fall back to `!writes && role.eq_ignore_ascii_case("reviewer")` via `counts_as_verdict`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<nunchiro_vocab::RouteStamp>,
 }
 
 impl Seat {

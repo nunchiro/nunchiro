@@ -696,14 +696,11 @@ impl Sessions {
             model: start
                 .model
                 .clone()
-                .or_else(|| claude_modes::named_model(start)), // W35-picker2 S3
+                .or_else(|| claude_modes::named_model(start)),
             effort: start.effort.clone(),
             pending_switch: None,
             // v1b-11: a resumed conversation keeps the start of the conversation it continues.
-            start_commit: prior_ids
-                .iter()
-                .find_map(|id| self.entries[id].meta.start_commit.clone())
-                .or(start_commit),
+            start_commit: inherited_commit(&self.entries, &prior_ids, start_commit),
             artifacts: artifacts.and_then(|(folder_id, _)| folder_id), // v1b-07
             blocked: None,                                             // v1a-33
             holder_status: None,                                       // V2-1b
@@ -725,6 +722,9 @@ impl Sessions {
             placed_by: prior_placed_by(&self.entries, &prior_ids),
             browser_epoch: None,
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
+            route: None,
+            model_strict: false,
+            maker_seen: None,
             start_receipt: None,
             remote_worker: false,
             machine_access: super::start::prior_machine_access(&self.entries, &prior_ids),
@@ -877,6 +877,16 @@ pub(super) type FolderProbe = (
     std::time::Instant,
     std::sync::mpsc::Receiver<std::io::Result<()>>,
 );
+fn inherited_commit(
+    entries: &BTreeMap<String, Entry>,
+    prior_ids: &[String],
+    start: Option<crate::diff::Base>,
+) -> Option<crate::diff::Base> {
+    prior_ids
+        .iter()
+        .find_map(|id| entries[id].meta.start_commit.clone())
+        .or(start)
+}
 pub(super) fn side_parent(start: &StartSession) -> Option<String> {
     let at = start.args.iter().position(|arg| arg == SIDE_CHAT_ARG)?;
     start.args.get(at + 1).cloned()

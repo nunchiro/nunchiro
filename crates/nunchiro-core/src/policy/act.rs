@@ -4,6 +4,7 @@
 use super::run::{WriterView, who};
 use super::*;
 use crate::ledger::{By, Task, TaskAsk};
+use crate::sessions::launch_plan;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -353,25 +354,19 @@ pub(crate) fn tree_dirty(cwd: &Path) -> bool {
 /// without retrying in a loop (`Did::Skipped` spends the episode).
 fn failover(
     registry: &Registry,
-    home: &Path,
+    _home: &Path,
     task: &Task,
     writer: Option<&WriterView>,
 ) -> Result<Did, String> {
     let Some(w) = writer.filter(|w| w.live) else {
         return Ok(Did::Skipped("the writer does not run".into()));
     };
-    let place = crate::ledger::Ledger::open(home).place(&task.place);
-    let (kind, current_account, tried) = {
-        let mut sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())?;
-        let Ok(meta) = sessions.session_of(&w.session) else {
-            return Ok(Did::Skipped("the writer does not run".into()));
-        };
-        let tried = crate::sessions::failover::lineage_accounts(&sessions, task, &w.session);
-        (meta.kind, meta.account, tried)
-    };
-    let Some(agent) = crate::accounts::agent_of(kind) else {
+    let kind = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .session_of(&w.session)?
+        .kind;
+    if crate::accounts::agent_of(kind).is_none() {
         raise(
             registry,
             task,
@@ -384,34 +379,12 @@ fn failover(
             "account failover unsupported for this agent; raised for the owner".into(),
         ));
     };
-    let Some(next_account) = crate::sessions::failover::next_failover_account(
-        home,
-        agent,
-        current_account.as_deref(),
-        &place.failover,
-        &tried,
-    ) else {
-        raise(
-            registry,
-            task,
-            &format!(
-                "{} reached its usage limit and no permitted failover account is available; move it to another account or wait for the reset",
-                w.name
-            ),
-        );
-        return Ok(Did::Skipped(
-            "no permitted failover account available; raised for the owner".into(),
-        ));
-    };
-    match crate::sessions::failover::run_policy(registry, &task.place, &w.session, &next_account) {
+    match crate::sessions::failover::run_policy(registry, &task.place, &w.session, "") {
         Ok(crate::api::Reply::Started { session, .. }) => Ok(Did::Done(format!(
-            "failed over {} to account {next_account} as {}",
+            "failed over {} as {}",
             w.name, session.id
         ))),
-        Ok(_) => Ok(Did::Done(format!(
-            "failed over {} to account {next_account}",
-            w.name
-        ))),
+        Ok(_) => Ok(Did::Done(format!("failed over {}", w.name))),
         Err(e) => Err(e),
     }
 }
@@ -621,7 +594,8 @@ fn start_follows(
     )?;
     let crate::api::Reply::Staff {
         folder,
-        session: start,
+        session: mut start,
+        receipt,
         level,
         ..
     } = reply
@@ -644,9 +618,18 @@ fn start_follows(
                 project,
             })
         });
-        sessions
+        let reservation = launch_plan::take(
+            &mut sessions,
+            receipt.as_deref(),
+            lead.as_deref(),
+            &start,
+            folder.as_deref(),
+        )?;
+        start.account = None;
+        let launch = sessions
             .launch_as(caller.as_ref(), start, false)?
-            .with_folder(folder.clone())
+            .with_folder(folder.clone());
+        launch_plan::attach(launch, reservation)?
     };
     let mut prepared = launch.prepare()?;
     let ledger = crate::ledger::Ledger::open(home);
@@ -727,6 +710,7 @@ fn start_follows_locked(
         id != session.id && sessions.seat_now(id).live
     }) {
         let _ = sessions.close(&session.id, false, false);
+        ledger.retire_unassigned(&task.id, &session.id);
         return Err(e);
     }
     Ok(session)
@@ -760,6 +744,7 @@ fn follows_seat(
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     }
 }

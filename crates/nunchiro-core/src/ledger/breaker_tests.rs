@@ -26,6 +26,7 @@ fn seat(id: &str, follows: Option<&str>, at: u64) -> Seat {
         briefed_by: None,
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     }
 }

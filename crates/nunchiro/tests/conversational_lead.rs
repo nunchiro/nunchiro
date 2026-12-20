@@ -35,7 +35,7 @@ fn write_fake_claude(bin_dir: &Path) {
         "  i=$((i+1))\n",
         "done\n",
     );
-    fs::write(&fake_claude, script).unwrap();
+    fs::write(&fake_claude, home::signed_in_fake(script)).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -56,6 +56,9 @@ fn spawn_core_with_fake_claude(tag: &str) -> (home::ServeGuard, PathBuf) {
         std::env::var("PATH").unwrap_or_default()
     );
     let guard = home::spawn_serve(&h, &[("PATH", &path_env)]);
+    // `task staff` picks a signed-in plan account that trusts the folder.
+    home::claude_lists(&h.join("user/.claude"), &proj);
+    home::own_plans(&h);
     (guard, proj)
 }
 

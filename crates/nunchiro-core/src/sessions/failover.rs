@@ -129,7 +129,7 @@ pub(crate) fn run_policy(
             place: place.to_path_buf(),
         },
         id,
-        Some(account.to_string()),
+        (!account.is_empty()).then(|| account.to_string()),
         None,
     )
 }
@@ -138,7 +138,7 @@ struct Plan {
     home: PathBuf,
     old_id: String,
     target_account: String,
-    switched_account: bool,
+    owner_move: bool,
     read_only: bool,
     parent: Option<String>,
     teammate: Option<String>,
@@ -224,6 +224,15 @@ enum PlanResult {
     Account(Box<Plan>),
 }
 
+impl PlanResult {
+    fn model_only(id: &str, model: String) -> Self {
+        Self::ModelOnly {
+            id: id.to_string(),
+            model,
+        }
+    }
+}
+
 fn build_plan(
     registry: &Mutex<Sessions>,
     auth: &Authority<'_>,
@@ -231,6 +240,11 @@ fn build_plan(
     account: Option<String>,
     model: Option<String>,
 ) -> Result<PlanResult, String> {
+    let rows = if account.is_none() && model.is_some() {
+        Vec::new()
+    } else {
+        super::launch_plan::current_rows(registry)?
+    };
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
@@ -250,20 +264,19 @@ fn build_plan(
         .map_or_else(|| meta.project.clone(), |t| t.place.clone());
     let place = ledger.place(&place_path);
     check_caller(&sessions, auth, &meta, task.as_ref(), &place_path)?;
+    check_strict_model(&meta, model.as_deref())?;
     if let Some(m) = &model {
         validate_model(&sessions, meta.kind, m)?;
     }
     if account.is_none()
         && let Some(m) = model
     {
-        return Ok(PlanResult::ModelOnly {
-            id: id.to_string(),
-            model: m,
-        });
+        return Ok(PlanResult::model_only(id, m));
     }
     let agent = crate::accounts::agent_of(meta.kind)
         .ok_or("account failover is supported for Claude and Codex sessions")?;
-    let target_account = resolve_target_account(
+    let owner_move = matches!(auth, Authority::Owner) && account.is_some();
+    let (target_account, reservation) = route_target(
         &mut sessions,
         &ledger,
         auth,
@@ -272,14 +285,12 @@ fn build_plan(
         &place,
         agent,
         account,
+        model.as_deref(),
+        &rows,
     )?;
-    let switched = is_different_account(meta.account.as_deref(), &target_account);
-    if !switched {
+    if !is_different_account(meta.account.as_deref(), &target_account) {
         if let Some(m) = model {
-            return Ok(PlanResult::ModelOnly {
-                id: id.to_string(),
-                model: m,
-            });
+            return Ok(PlanResult::model_only(id, m));
         }
         return Err("failover_same_account: seat is already on that account".into());
     }
@@ -302,6 +313,7 @@ fn build_plan(
         read_only,
         keep_open,
     )?;
+    let launch = attach_replacement(launch, reservation)?;
     let asker = match auth {
         Authority::Owner => crate::plugins::Asker::Owner,
         Authority::Session(_) | Authority::Policy { .. } => crate::plugins::Asker::Agent,
@@ -311,7 +323,7 @@ fn build_plan(
         home,
         old_id: id.to_string(),
         target_account,
-        switched_account: switched,
+        owner_move,
         read_only,
         parent: meta.parent.clone(),
         teammate: meta.teammate.clone(),
@@ -358,10 +370,7 @@ fn resolve_target_account(
                     if let Some(t) = task {
                         raise_no_account(sessions, ledger, t, &meta.label);
                     }
-                    Err(
-                        "failover_no_account: no permitted failover account is available; add failover accounts as owner or pass --model <m>"
-                            .into(),
-                    )
+                    no_account()
                 }
             }
         }
@@ -374,6 +383,19 @@ fn is_different_account(current: Option<&str>, requested: &str) -> bool {
         (Some(cur), req) if cur == req => false,
         _ => true,
     }
+}
+
+fn check_strict_model(meta: &Session, model: Option<&str>) -> Result<(), String> {
+    let pinned = meta.route.as_ref().and_then(|r| r.model.as_deref());
+    let running = meta.model.as_deref();
+    if meta.model_strict
+        && (model.is_some() && model != pinned.or(running) || pinned.is_some() && pinned != running)
+    {
+        return Err(
+            "staffing_model_conflict: the running model does not match the staffed seat".into(),
+        );
+    }
+    Ok(())
 }
 
 fn validate_model(sessions: &Sessions, kind: AgentKind, model: &str) -> Result<(), String> {
@@ -688,6 +710,31 @@ fn restore_failover_permission(
     Ok(rl)
 }
 
+fn precheck_replacement(
+    sessions: &Sessions,
+    meta: &Session,
+    prepared: &Launch,
+    plan: &Plan,
+    task: Option<&Task>,
+) -> Result<(), String> {
+    check_strict_model(meta, prepared.start.model.as_deref())?;
+    sessions.start_checks(prepared)?;
+    let reach = sessions.derive_start_reach(prepared, Some(&plan.old_id))?;
+    if let Some(r) = &prepared.routing {
+        let t = task
+            .filter(|t| t.id == r.plan.task)
+            .ok_or("operation not granted")?;
+        super::launch_plan::checked_stamp(sessions, prepared, reach)?;
+        t.bindable_route(&r.receipt)?;
+    } else {
+        if task.is_some() {
+            return Err("operation not granted".into());
+        }
+        super::launch_plan::standalone_plan(sessions, prepared, plan.owner_move)?;
+    }
+    Ok(())
+}
+
 /// TOCTOU re-check + atomic stop-old / start-new / reseat under `registry.lock()` -> `ledger::CHANGE`.
 fn commit_failover(
     registry: &Mutex<Sessions>,
@@ -741,10 +788,11 @@ fn commit_failover(
         }
         crate::ledger::under_limit(&all, &t.place, &live_other, &|l: &str| sessions.seat_of(l))?;
     }
-    // Check everything `start` validates before stopping the running seat.
-    sessions.start_checks(prepared)?;
-    sessions.derive_start_reach(prepared, Some(&plan.old_id))?;
+    precheck_replacement(&sessions, &meta, prepared, plan, task)?;
     stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
+    if sessions.seat_now(&plan.old_id).live {
+        return Err("session holder did not answer; the agent still runs".into());
+    }
     let mut session = prepared.replace(&mut sessions, &plan.old_id)?;
     prepared.committed = true;
     restore_failover_meta(&mut sessions, &mut session, plan);
@@ -752,23 +800,34 @@ fn commit_failover(
         std::slice::from_ref(&plan.old_id),
         &session.id,
         plan.read_only,
-        plan.switched_account,
+        true,
         is_owner,
         &|s| s != plan.old_id && sessions.seat_now(s).live,
     ) {
         Ok(reset) => reset,
         Err(e) => {
             let _ = sessions.close(&session.id, false, false);
+            if let Some(t) = task {
+                ledger.retire_unassigned(&t.id, &session.id);
+            }
             return Err(e);
         }
     };
+    if !plan.owner_move
+        && let Some(old) = super::launch_plan::session_pool(&meta)
+    {
+        let retry = sessions
+            .quota_until(&meta.id)
+            .and_then(|n| u64::try_from(n).ok())
+            .map(|n| n.saturating_mul(1000))
+            .unwrap_or_else(|| queue::now_ms().saturating_add(60_000));
+        sessions.worker_slots.cooldowns.block(old, retry);
+    }
     if let Some(t) = task {
         if breaker_reset {
             let _ = sessions.retire_item_ask(&t.id);
         }
-        if plan.switched_account {
-            send_continuation_line(&mut sessions, &session, t, &plan.target_account);
-        }
+        send_continuation_line(&mut sessions, &session, t, &plan.target_account);
         crate::events::tasks(&t.place);
     }
     Ok(Reply::Started {
@@ -921,7 +980,15 @@ fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &
     let _ = sessions.save();
 }
 
-fn raise_no_account(sessions: &mut Sessions, ledger: &Ledger, task: &Task, seat_name: &str) {
+pub(super) fn no_account<T>() -> Result<T, String> {
+    Err("failover_no_account: no permitted failover account is available; add failover accounts as owner or pass --model <m>".into())
+}
+pub(super) fn raise_no_account(
+    sessions: &mut Sessions,
+    ledger: &Ledger,
+    task: &Task,
+    seat_name: &str,
+) {
     if task.ask.is_some() {
         return;
     }
@@ -950,3 +1017,69 @@ fn raise_no_account(sessions: &mut Sessions, ledger: &Ledger, task: &Task, seat_
         crate::events::tasks(&updated.place);
     }
 }
+
+#[allow(clippy::too_many_arguments)]
+fn route_target(
+    sessions: &mut Sessions,
+    ledger: &Ledger,
+    auth: &Authority,
+    meta: &Session,
+    task: Option<&Task>,
+    place: &crate::ledger::Place,
+    agent: crate::accounts::Agent,
+    account: Option<String>,
+    model: Option<&str>,
+    rows: &[crate::usage::Row],
+) -> Result<(String, Option<super::launch_plan::Reservation>), String> {
+    if let Some(a) = &account
+        && !is_different_account(meta.account.as_deref(), a)
+    {
+        check_account_authority(sessions, auth, a.trim(), place)?;
+        return Ok((a.trim().to_owned(), None));
+    }
+    let (target_account, reservation) = if let Some(t) = task {
+        let caller = match auth {
+            Authority::Session(c) => Some(c.id.as_str()),
+            _ => None,
+        };
+        if let Some(a) = &account {
+            check_account_authority(sessions, auth, a.trim(), place)?;
+        }
+        let (label, r) = super::launch_plan::replacement(
+            sessions,
+            t,
+            meta,
+            place,
+            account.as_deref().map(str::trim),
+            model,
+            caller,
+            matches!(auth, Authority::Owner) && account.is_some(),
+            rows,
+        )?;
+        check_account_authority(sessions, auth, &label, place)?;
+        (label, Some(r))
+    } else {
+        (
+            resolve_target_account(sessions, ledger, auth, meta, task, place, agent, account)?,
+            None,
+        )
+    };
+    Ok((target_account, reservation))
+}
+
+fn attach_replacement(
+    launch: Launch,
+    mut reservation: Option<super::launch_plan::Reservation>,
+) -> Result<Launch, String> {
+    if let Some(r) = &mut reservation {
+        if !r.plan.strict {
+            r.plan.stamp.model.clone_from(&launch.start.model);
+        }
+        r.plan.stamp.effort.clone_from(&launch.start.effort);
+        r.plan.start = serde_json::to_value(&launch.start).map_err(|e| e.to_string())?;
+    }
+    super::launch_plan::attach(launch, reservation)
+}
+
+#[cfg(test)]
+mod tests;

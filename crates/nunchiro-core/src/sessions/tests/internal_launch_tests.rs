@@ -468,18 +468,13 @@ const SITES: &[(&str, &str, Site)] = &[
         }),
     ),
     (
-        "ledger/review.rs",
-        r#"let start = crate::api::StartSession {"#,
+        "sessions/launch_plan.rs",
+        r#"let mut start = StartSession {"#,
         In(READ_ONLY_SEAT),
     ),
     (
         "ledger/review.rs",
         r#".launch_as_review(caller.as_ref(), start, false)?"#,
-        In(READ_ONLY_SEAT),
-    ),
-    (
-        "ledger/staff.rs",
-        r#"session: crate::api::StartSession {"#,
         In(READ_ONLY_SEAT),
     ),
     (
@@ -514,7 +509,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "server/start.rs",
-        r#".launch_as(caller, session.clone(), false)?"#,
+        r#".launch_as(caller, request, false)?"#,
         In(SideChat),
     ),
     (

@@ -1,0 +1,2 @@
+- The default Reviewer can use Codex to review Claude work even when the place has a Claude account selected.
+- Owners can move a session to a metered or unprobed account by naming it in `agent failover --account`. Automatic moves still require a verified plan enabled for Auto.

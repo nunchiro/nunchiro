@@ -2,6 +2,8 @@
 use super::ops::{Ask as TaskAsk, Who};
 use super::redact;
 use super::*;
+use crate::sessions::launch_plan;
+type Registry = std::sync::Mutex<crate::sessions::Sessions>;
 use std::path::{Path, PathBuf};
 
 /// Built-in review prompt instructions; user's `~/.nunchiro/skills/orchestration/review.md` wins when present.
@@ -159,7 +161,7 @@ pub fn compose_review_brief(
 
 /// Serves `nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep]`.
 pub(crate) fn op_review(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &Registry,
     home: &Path,
     who: &Who,
     ask: &TaskAsk,
@@ -181,8 +183,16 @@ pub(crate) fn op_review(
     }
     super::goal::seat_gate(&ledger.place(&task.place), now)?;
     check_safety_limit(registry, &ledger, &task)?;
-    let (kind, fallback, acp_agent) = pick_review_kind(registry, home, &task, ask);
-    let spec = resolve_review_spec(registry, home, &task, kind, acp_agent.as_deref(), ask)?;
+    let explicit = ask.item.as_ref().and_then(|p| p.kind);
+    let role = review_role(registry, home, &task, ask)?;
+    let key = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.request_id.as_deref())
+        .unwrap_or_default();
+    if let Some(reply) = launch_plan::recover(registry, &task, &role, key)? {
+        return Ok(reply);
+    }
     let folder = task.worktrees.first().cloned();
     let rev = (!task.worktrees.is_empty())
         .then(|| revision_of(&task))
@@ -206,50 +216,47 @@ pub(crate) fn op_review(
         writer_note,
     );
     request_review(&ledger, &task, now)?;
-    let first = launch_review_seat(
+    let caller = who.session.clone();
+    let reply = launch_plan::plan(
+        registry,
+        home,
+        launch_plan::Request {
+            role: &role,
+            task: &task,
+            folder: folder.clone(),
+            caller: caller.as_deref(),
+            prior: None,
+            level: ask.level,
+            effort: ask.effort.clone(),
+            account: ask.account.clone(),
+            pin: explicit.is_some(),
+            key,
+        },
+    )?;
+    let crate::api::Reply::Staff {
+        session: start,
+        level,
+        receipt,
+        ..
+    } = reply
+    else {
+        return Err("no seat to start".into());
+    };
+    let session = launch_review_seat(
         registry,
         home,
         &ledger,
         &task,
         ReviewLaunch {
-            kind,
-            acp_agent,
-            model: spec.model,
-            effort: spec.effort,
-            account: spec.account,
-            level: spec.level,
-            folder: folder.clone(),
-            brief: brief.clone(),
+            start,
+            receipt,
+            level,
+            folder,
+            brief,
             now,
-            caller: who.session.clone(),
+            caller,
         },
-    );
-    let session = match first {
-        Ok(s) => s,
-        Err(_) if fallback.is_some_and(|fb| fb != kind) => {
-            let fb = fallback.unwrap();
-            let fb_spec = resolve_review_spec(registry, home, &task, fb, None, ask)?;
-            launch_review_seat(
-                registry,
-                home,
-                &ledger,
-                &task,
-                ReviewLaunch {
-                    kind: fb,
-                    acp_agent: None,
-                    model: fb_spec.model,
-                    effort: fb_spec.effort,
-                    account: fb_spec.account,
-                    level: fb_spec.level,
-                    folder,
-                    brief,
-                    now,
-                    caller: who.session.clone(),
-                },
-            )?
-        }
-        Err(e) => return Err(e),
-    };
+    )?;
     crate::events::tasks(&task.place);
     Ok(crate::api::Reply::Started {
         session,
@@ -258,11 +265,8 @@ pub(crate) fn op_review(
 }
 
 struct ReviewLaunch {
-    kind: crate::api::AgentKind,
-    acp_agent: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
-    account: Option<String>,
+    start: crate::api::StartSession,
+    receipt: Option<String>,
     level: Option<crate::team::Level>,
     folder: Option<PathBuf>,
     brief: String,
@@ -271,11 +275,7 @@ struct ReviewLaunch {
     caller: Option<String>,
 }
 
-fn check_safety_limit(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    ledger: &Ledger,
-    task: &Task,
-) -> Result<(), String> {
+fn check_safety_limit(registry: &Registry, ledger: &Ledger, task: &Task) -> Result<(), String> {
     let all = ledger.list()?;
     let sessions = registry
         .lock()
@@ -285,7 +285,7 @@ fn check_safety_limit(
 }
 
 pub(super) fn pick_review_kind(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &Registry,
     home: &Path,
     task: &Task,
     ask: &TaskAsk,
@@ -305,110 +305,30 @@ pub(super) fn pick_review_kind(
     (picked, Some(same), None)
 }
 
-struct ReviewSpec {
-    level: Option<crate::team::Level>,
-    model: Option<String>,
-    effort: Option<String>,
-    account: Option<String>,
-}
-
-fn resolve_review_spec(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    task: &Task,
-    kind: crate::api::AgentKind,
-    acp_agent: Option<&str>,
-    ask: &TaskAsk,
-) -> Result<ReviewSpec, String> {
-    let role_name = verdict_role_name(home);
-    let mut sessions = registry
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?;
-    let workers = sessions
-        .feature::<crate::team::Workers>(crate::team::WORKERS_KEY)
-        .unwrap_or_default();
-    let writer_levels: Vec<crate::team::Level> = task
-        .seats
-        .iter()
-        .filter(|s| s.writes)
-        .filter_map(|s| sessions.session_of(&s.session).ok()?.level)
-        .collect();
-    let (level, _) = review_level_floor_for(
-        &role_name,
-        &writer_levels,
-        workers.level,
-        workers.level_max,
-        ask.level,
-    );
-    let table = sessions.feature::<serde_json::Value>(crate::team::LEVELS_KEY);
-    drop(sessions);
-    let (model, effort) = if matches!(
-        kind,
-        crate::api::AgentKind::Claude | crate::api::AgentKind::Codex
-    ) || (kind == crate::api::AgentKind::Acp && acp_agent.is_some())
-    {
-        let agent = crate::team::agent_key(kind, acp_agent);
-        let pick = crate::team::level_pick(table.as_ref(), &agent, level);
-        (pick.model, ask.effort.clone().or(pick.effort))
-    } else {
-        (None, None)
-    };
-    let place = Ledger::open(home).place(&task.place);
-    let account = crate::accounts::agent_of(kind).and_then(|agent| {
-        place
-            .account
-            .clone()
-            .filter(|l| crate::accounts::folder_by_label(home, agent, l).is_ok())
-            .or_else(|| crate::accounts::default_label(home, agent))
-    });
-    Ok(ReviewSpec {
-        level: Some(level),
-        model,
-        effort,
-        account,
-    })
-}
-
 fn launch_review_seat(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    registry: &Registry,
     home: &Path,
     ledger: &Ledger,
     task: &Task,
     spec: ReviewLaunch,
 ) -> Result<crate::api::Session, String> {
-    let in_home = crate::home_lock::in_home(home, &task.place);
-    // Read-only enforcement (FINAL-SPEC §1.4 & §8.6): Claude runs under `--permission-mode plan`;
-    // Codex (`--sandbox read-only` via `seat_args`) and ACP `--read-only` (`READ_ONLY_ARG`) are
-    // soft-enforced until O2-08's Seatbelt probe lands (core records `writes = false` + K5 checks).
-    let mut args = if spec.kind == crate::api::AgentKind::Acp {
-        let name = spec
-            .acp_agent
-            .clone()
-            .ok_or("acp review requires acp:<name>")?;
-        vec![name, crate::api::READ_ONLY_ARG.into()]
-    } else {
-        let mut a = seat_args(spec.kind, false, &ledger.place(&task.place).seats, in_home);
-        a.push(crate::api::READ_ONLY_ARG.into());
-        a
-    };
-    let start = crate::api::StartSession {
-        kind: spec.kind,
-        project: task.place.clone(),
-        worktree: false,
-        label: crate::roles::seat_name("Reviewer", &task.title),
-        args: std::mem::take(&mut args),
-        model: spec.model,
-        effort: spec.effort,
-        resume: None,
-        account: spec.account,
-        permission_mode: None,
-    };
+    let mut start = spec.start;
+    let reservation = launch_plan::take(
+        &mut *registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?,
+        spec.receipt.as_deref(),
+        spec.caller.as_deref(),
+        &start,
+        spec.folder.as_deref(),
+    )?;
     let asker = if spec.caller.is_some() {
         crate::plugins::Asker::Agent
     } else {
         crate::plugins::Asker::Owner
     };
     crate::plugins::check_start(home, asker, &start)?;
+    start.account = None;
     let launch = {
         let mut sessions = registry
             .lock()
@@ -428,7 +348,7 @@ fn launch_review_seat(
             .launch_as_review(caller.as_ref(), start, false)?
             .with_folder(spec.folder.clone())
     };
-    let mut prepared = launch.prepare()?;
+    let mut prepared = launch_plan::attach(launch, reservation)?.prepare()?;
     let (session, known) = {
         let mut sessions = registry
             .lock()
@@ -468,6 +388,7 @@ fn launch_review_seat(
     ) {
         if let Ok(mut sessions) = registry.lock() {
             let _ = sessions.close(&session.id, false, false);
+            ledger.retire_unassigned(&task.id, &session.id);
         }
         return Err(e);
     }
@@ -535,6 +456,7 @@ fn record_review_seat(
             briefed_by: Some(BriefBy::Core),
             keep_open: false,
             caps: None,
+            route: None,
             verdict: Some(true),
         });
         t.updated = now;
@@ -1629,4 +1551,34 @@ fn merge_policy_empty_diff_does_not_create_a_line_count() {
         );
         assert_eq!(ledger.list().unwrap()[0].proof_lines, None);
     });
+}
+
+fn review_role(
+    registry: &Registry,
+    home: &Path,
+    task: &Task,
+    ask: &TaskAsk,
+) -> Result<crate::roles::Role, String> {
+    if ask
+        .item
+        .as_ref()
+        .is_some_and(|p| p.kind == Some(crate::api::AgentKind::Acp) && p.acp_agent.is_none())
+    {
+        return Err("acp review requires acp:<name>".into());
+    }
+    let mut role = super::staff::staff_role(
+        home,
+        &verdict_role_name(home),
+        ask.item.as_ref().and_then(|p| p.kind),
+        ask.item.as_ref().and_then(|p| p.acp_agent.as_deref()),
+    )?;
+    if role.route == nunchiro_vocab::RouteRule::Follow
+        && role.model.is_none()
+        && role.kind != crate::api::AgentKind::Acp
+    {
+        role.kind = pick_review_kind(registry, home, task, ask).0;
+    }
+    role.writes = false;
+    role.verdict = true;
+    Ok(role)
 }

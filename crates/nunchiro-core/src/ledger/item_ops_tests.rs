@@ -273,11 +273,18 @@ fn may_verdict_enforces_all_k5_invariants() {
         briefed_by,
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     };
 
     let (mut task, _) = Ledger::open(&home)
         .make(&proj, None, "Verify K5", &[], false, 1)
+        .unwrap();
+    Ledger::open(&home)
+        .set_rule(&proj, |p| {
+            p.reviewer_family = false;
+            Ok(())
+        })
         .unwrap();
     let writer = mk_seat("w1", true, None, Some(BriefBy::Owner), Some("bot-a"));
     let follows_writer = mk_seat("r-follow", false, Some("w1"), Some(BriefBy::Core), None);
@@ -384,6 +391,7 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
                 briefed_by: Some(BriefBy::Owner),
                 keep_open: false,
                 caps: None,
+                route: None,
                 verdict: None,
             });
             t.seats.push(Seat {
@@ -401,6 +409,7 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
                 briefed_by: Some(BriefBy::Owner),
                 keep_open: true,
                 caps: None,
+                route: None,
                 verdict: None,
             });
             Ok(true)
@@ -1013,6 +1022,7 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     crate::approval::command_grant(&home, AgentKind::Claude, check.hash.as_deref().unwrap())
         .unwrap();
 
+    crate::sessions::launch_plan::tests::verified(&home, &proj, crate::accounts::Agent::Claude);
     let mut core = Sessions::open(&home).unwrap();
     let s_bare = start_shell(&mut core, &home, &proj, "bare-seat");
     let reg = Mutex::new(core);
@@ -1576,4 +1586,58 @@ fn pushed_only_removal_keeps_waiter_blocked() {
     git(&project, &["merge", "--ff-only", &wt.branch]);
     assert!(!close::pending_done(&retry()));
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn explicit_acp_review_starts_the_named_adapter_and_checks_live_model() {
+    let (home, ledger, task) = crate::sessions::launch_plan::tests::fixture("review-adapter");
+    let script = home.join("adapter.py");
+    let source = include_str!("../../tests/fixtures/acp/fake_agent.py");
+    std::fs::write(&script, source.replace("\"fast\"", "\"gemini-pro\"")).unwrap();
+    let log = home.join("adapter.log");
+    std::fs::write(home.join("agents.toml"),format!(
+        "[[agent]]\nname = \"antigravity\"\ncommand = \"/usr/bin/python3\"\nargs = [{script:?}, {log:?}]\nenv = []\n"
+    )).unwrap();
+    let approval = crate::approval::agent_status(&home, "antigravity").unwrap();
+    crate::approval::grant_agent(&home, "antigravity", &approval.hash).unwrap();
+    let cell = serde_json::json!({"model":"gemini-pro"});
+    std::fs::write(
+        home.join("settings.json"),
+        serde_json::json!({"features":{"team.levels":{
+            "acp:antigravity":{"light":cell,"standard":cell,"deep":cell}
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let reg = Mutex::new(Sessions::open(&home).unwrap());
+    let request = task_req(
+        "review",
+        Some(&task.id),
+        "",
+        &task.place,
+        Some(ItemParams {
+            kind: Some(AgentKind::Acp),
+            acp_agent: Some("antigravity".into()),
+            ..Default::default()
+        }),
+    );
+    let Reply::Started { session, .. } = dispatch(&reg, None, request).unwrap() else {
+        panic!()
+    };
+    let mut core = reg.lock().unwrap();
+    let saved = ledger.of_seat(&session.id).unwrap();
+    let seat = saved.seats.last().unwrap();
+    assert_eq!(session.acp_agent.as_deref(), Some("antigravity"));
+    assert_eq!(seat.kind, Some(AgentKind::Acp));
+    assert!(session.model_strict);
+    assert_eq!(
+        session.route.unwrap().billing,
+        nunchiro_vocab::Billing::Unknown
+    );
+    crate::sessions::launch_plan::tests::wait_for_acp_model(&mut core, &session.id, "gemini-pro");
+    let verdict = may_verdict(&saved, seat, &core, false);
+    let seen = core.session_of(&session.id).unwrap().maker_seen;
+    let _ = core.handle(Request::Stop);
+    assert_eq!(seen.unwrap().as_str(), "google");
+    verdict.unwrap();
 }

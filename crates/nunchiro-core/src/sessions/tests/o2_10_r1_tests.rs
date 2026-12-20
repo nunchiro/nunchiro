@@ -82,6 +82,7 @@ fn mk_seat(id: &str, writes: bool, wt: Option<PathBuf>, at: u64) -> crate::ledge
         briefed_by: None,
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     }
 }

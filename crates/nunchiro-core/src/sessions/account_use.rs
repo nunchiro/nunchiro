@@ -211,3 +211,51 @@ impl Sessions {
         launch
     }
 }
+
+/// A local, non-serializable capability. Its pool id includes the harness and stable account id.
+pub(super) struct AccountPermit {
+    task: String,
+    receipt: String,
+    pool: nunchiro_vocab::PoolId,
+    expires: std::time::Instant,
+    used: bool,
+}
+impl AccountPermit {
+    pub(super) fn mint(
+        task: &str,
+        receipt: &str,
+        pool: &crate::staffing::PoolFacts,
+        owner_move: bool,
+    ) -> Option<Self> {
+        ((owner_move
+            || (pool.auto
+                && pool.billing == nunchiro_vocab::Billing::Plan
+                && pool.signed_in == crate::accounts::SignedIn::Yes))
+            && !task.is_empty()
+            && !receipt.is_empty())
+        .then(|| Self {
+            task: task.into(),
+            receipt: receipt.into(),
+            pool: pool.id.clone(),
+            expires: std::time::Instant::now() + crate::machines::admission::SLOT_LEASE,
+            used: false,
+        })
+    }
+    pub(super) fn consume(
+        &mut self,
+        task: &str,
+        receipt: &str,
+        pool: &nunchiro_vocab::PoolId,
+    ) -> bool {
+        if self.used
+            || self.task != task
+            || self.receipt != receipt
+            || &self.pool != pool
+            || std::time::Instant::now() >= self.expires
+        {
+            return false;
+        }
+        self.used = true;
+        true
+    }
+}

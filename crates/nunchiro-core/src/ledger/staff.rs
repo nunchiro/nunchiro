@@ -1,9 +1,11 @@
 //! Staffing a task: what to start for a seat, the account it runs on, and the steps that seat it.
 use super::*;
-use crate::team::rule_level;
+use crate::sessions::launch_plan;
+pub(super) use launch_plan::{attach, take};
 
 #[derive(Clone, Copy)]
 pub(crate) enum StaffFor<'a> {
+    Keyed(Option<&'a str>, &'a str),
     Request(Option<&'a str>),
     Hand { replacing: Option<&'a String> },
 }
@@ -28,15 +30,15 @@ pub(crate) fn staff_plan(
     // (the user's `task staff` and the core's own Reviewers alike).
     let ledger = Ledger::open(home);
     super::goal::seat_gate(&ledger.place(&task.place), crate::queue::now_ms())?;
-    let lock = || {
-        registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())
-    };
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
     let role = staff_role(home, role, asked_kind, None)?;
+    if let StaffFor::Keyed(_, key) = purpose
+        && let Some(reply) = launch_plan::recover(registry, task, &role, key)?
+    {
+        return Ok(reply);
+    }
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
     if role.writes {
@@ -57,104 +59,30 @@ pub(crate) fn staff_plan(
             purpose,
         },
     )?;
-    // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
-    // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
-    // was the agent's own default before, the strongest and dearest model).
-    // Ticket 1055: the seat follows Settings > Team > Worker models (`team::Workers`), as a teammate follows
-    // its own rule. Rule 2: a seat that does not write (a Reviewer) never opens below the level the task's
-    // writing seats (its Builder) opened at; that floor goes over the upper limit too.
-    let workers = lock()?
-        .feature::<crate::team::Workers>(crate::team::WORKERS_KEY)
-        .unwrap_or_default();
-    let floor = if role.writes {
-        None
-    } else {
-        let mut sessions = lock()?;
-        task.seats
-            .iter()
-            .filter(|s| s.writes)
-            .filter_map(|s| sessions.session_of(&s.session).ok()?.level)
-            .max()
+    let (caller, prior, key) = match purpose {
+        StaffFor::Request(by) => (by, None, ""),
+        StaffFor::Keyed(by, key) => (by, None, key),
+        StaffFor::Hand { replacing } => (None, replacing.map(String::as_str), ""),
     };
-    let (level, why) = match role.model {
-        Some(_) => (None, None),
-        None => {
-            let want = asked_level.or(role.level);
-            let (level, why) = rule_level(&role.name, workers.level, workers.level_max, want);
-            match floor {
-                Some(floor) if floor > level => (
-                    Some(floor),
-                    Some(format!(
-                        "{} opens at {}, the level its task's builder opened at",
-                        role.name,
-                        floor.word()
-                    )),
-                ),
-                _ => (Some(level), why),
-            }
-        }
-    };
-    let (model, effort) = match (&role.model, level) {
-        (Some(model), _) => (
-            Some(model.clone()),
-            asked_effort.clone().or(role.effort.clone()),
-        ),
-        (None, level) => {
-            let table = lock()?.feature::<serde_json::Value>(crate::team::LEVELS_KEY);
-            let level = level.unwrap_or(crate::team::Level::Standard);
-            let agent = crate::team::agent_key(role.kind, role.agent.as_deref());
-            let pick = crate::team::level_pick(table.as_ref(), &agent, level);
-            (
-                pick.model,
-                asked_effort.clone().or(pick.effort).or(role.effort.clone()),
-            )
-        }
-    };
-    // Ticket 1120: an asked account must exist for the role's agent; the place's account applies where that agent has
-    // one by that label (a Codex Reviewer in a place set to a Claude account runs on the lead's own). Whether the
-    // caller may use it is `Sessions::launch_as`'s check (ACCOUNTPICK), at the start.
-    let account = match (asked_account, crate::accounts::agent_of(role.kind)) {
-        (Some(_), None) => return Err("an account is only for claude or codex seats".into()),
-        (Some(label), Some(agent)) => {
-            crate::accounts::folder_by_label(home, agent, &label).map_err(|e| {
-                format!(
-                    "{e}; the {} accounts are: {}",
-                    crate::accounts::agent_name(agent),
-                    labels_of(home, Some(agent))
-                )
-            })?;
-            Some(label)
-        }
-        (None, agent) => seat_account(home, &ledger.place(&task.place), agent),
-    };
-    // Ticket 1054: an asked effort is one of this agent's (and this model's) own.
-    if asked_effort.is_some() {
-        crate::sessions::check_model(role.kind, model.as_deref(), effort.as_deref())?;
-    }
-    // A direct hand starts its own seat. An unused receipt would change
-    // the task sequence between planning and the stop/start checks.
-    let receipt = match purpose {
-        StaffFor::Request(_) => ledger.ensure_staff_receipt(&task.id, &role.name).ok(),
-        StaffFor::Hand { .. } => None,
-    };
-    Ok(crate::api::Reply::Staff {
-        task: task.id.clone(),
-        folder,
-        session: crate::api::StartSession {
-            label: crate::roles::seat_name(&role.name, &task.title),
-            args: staff_args(home, &ledger, task, &role),
-            model,
-            effort,
-            account,
-            ..crate::api::StartSession::empty(role.kind, task.place.clone())
+    launch_plan::plan(
+        registry,
+        home,
+        launch_plan::Request {
+            role: &role,
+            task,
+            folder,
+            caller,
+            prior,
+            level: asked_level,
+            effort: asked_effort,
+            account: asked_account,
+            pin: asked_kind.is_some(),
+            key,
         },
-        level,
-        why,
-        receipt,
-    })
+    )
 }
 
-fn staff_role(
+pub(super) fn staff_role(
     home: &Path,
     role: &str,
     asked_kind: Option<crate::api::AgentKind>,
@@ -209,7 +137,12 @@ fn staff_role(
 /// A staffed role's launch args. MF-4: a role that does not write also carries `READ_ONLY_ARG`, so every agent kind
 /// starts read-only by its launch (Codex has no flag of its own): the core records it, refuses its ACP file writes and,
 /// with `orch.seatbelt` on, wraps it in Seatbelt, as `task review` does.
-fn staff_args(home: &Path, ledger: &Ledger, task: &Task, role: &crate::roles::Role) -> Vec<String> {
+pub(crate) fn staff_args(
+    home: &Path,
+    ledger: &Ledger,
+    task: &Task,
+    role: &crate::roles::Role,
+) -> Vec<String> {
     let place = ledger.place(&task.place);
     if role.kind == crate::api::AgentKind::Acp {
         let mut args: Vec<String> = role.agent.clone().into_iter().collect();
@@ -487,7 +420,7 @@ fn seat_gates(
     }: SeatGates<'_>,
 ) -> Result<(), String> {
     let (by, replacing) = match purpose {
-        StaffFor::Request(by) => (by, None),
+        StaffFor::Request(by) | StaffFor::Keyed(by, _) => (by, None),
         StaffFor::Hand { replacing } => (None, replacing),
     };
     if by.is_some() && task.watch.breaker_open {
@@ -573,6 +506,7 @@ pub fn seat_up(
         level,
         why,
         receipt,
+        ..
     } = staff
     else {
         return Err("no seat to start".into());

@@ -89,7 +89,9 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let claude = home.join("bin/claude");
     fs::write(
         &claude,
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        home::signed_in_fake(
+"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -97,9 +99,9 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let codex = home.join("bin/codex");
     fs::write(
         &codex,
-        home::codex_fake(
+        home::signed_in_fake(&home::codex_fake(
             "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit; fi\nprintf '\\342\\200\\272 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
-        ),
+        )),
     )
     .unwrap();
     fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
@@ -111,8 +113,10 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     fs::write(proj.join("tax.py"), "def tax(x):\n    return x\n").unwrap();
     git(&proj, &["add", "."]);
     git(&proj, &["commit", "-q", "-m", "first"]);
+    // Once: `codex_lists` adds its entry, and a second one would make the config no valid TOML.
+    home::codex_lists(&home.join("codex-home"), &proj);
     let serve = || {
-        home::spawn_serve(
+        let core = home::spawn_serve(
             &home,
             &[
                 ("PATH", path.as_str()),
@@ -122,7 +126,10 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
                 ),
                 ("CODEX_HOME", &home.join("codex-home").to_string_lossy()),
             ],
-        )
+        );
+        home::claude_lists(&home.join("claude-home"), &proj);
+        home::own_plans(&home);
+        core
     };
     let mut core = serve();
     // A session in the project, so the core knows it; then the project's lead, opened by a schedule as in the app.
@@ -508,6 +515,13 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .collect::<Vec<_>>(),
         ["Builder", "Reviewer", "Lead", "Scout"]
     );
+    // The writers here are Claudes, and "a reviewer from another model family" (on by default) lets no Claude
+    // review their work. The Reviewer seats from here on are Claudes, so the owner turns that rule off for the place.
+    let off = task(
+        owner,
+        json!({"operation":"reviewer-family","project":proj,"text":"off"}),
+    );
+    assert!(off["Ok"].is_object(), "{off}");
     let staff = task(
         &lead,
         json!({"operation":"staff","id":"t1","text":"reviewer"}),
@@ -862,7 +876,13 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         &lead,
         json!({"operation":"staff","id":docs,"text":"builder"}),
     );
-    assert!(s["Ok"]["why"].is_null(), "{s}");
+    // Nothing set the asked level aside: the route's own line, with no note before it.
+    assert!(
+        s["Ok"]["why"]
+            .as_str()
+            .is_some_and(|why| why.starts_with("standard · ")),
+        "{s}"
+    );
     assert!(workers(json!({}))["Err"].is_null());
     // The floor: the builder's seat opened at deep, so a reviewer asked at light (or at nothing) opens at deep.
     let assigned = task(
@@ -884,11 +904,10 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             "{s}"
         );
     }
-    let shown =
-        |t: &Value| nunchiro_core::ledger::lines(&serde_json::from_value(t.clone()).unwrap(), true);
     let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
     assert!(t["floor"].is_null(), "{t}");
-    // A Reviewer role with its own model keeps it; the task says in one line that the floor could not apply.
+    // A Reviewer role with its own model keeps it, and the floor judges that model: sonnet is below the level its
+    // builder opened at (deep), so the seat is not started.
     let own =
         json!({"name":"Reviewer","job":"Reviews.","kind":"claude","model":"sonnet","writes":false});
     let saved = raw(
@@ -901,18 +920,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         &lead,
         json!({"operation":"staff","id":"t1","text":"reviewer"}),
     );
-    assert_eq!(
-        (&s["Ok"]["level"], &s["Ok"]["session"]["model"]),
-        (&Value::Null, &json!("sonnet")),
-        "{s}"
-    );
-    let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
-    assert!(
-        shown(&t).contains(
-            "note: Reviewer · review-tax runs its role's own model, so it did not open at its builder's level"
-        ),
-        "{t}"
-    );
+    assert!(s["Err"].is_string(), "{s}");
     let plain = json!({"name":"Reviewer","job":"Reviews.","kind":"claude","writes":false});
     let saved = raw(
         &home,
@@ -937,7 +945,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert_eq!(
         set["Ok"]["place"],
-        json!({"way":"strict","seats":"auto"}),
+        json!({"way":"strict","seats":"auto","reviewer_family":false}),
         "{set}"
     );
     let staff = task(
@@ -993,7 +1001,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let listed = task(&lead, json!({"operation":"list"}));
     assert_eq!(
         listed["Ok"]["place"],
-        json!({"way":"strict","seats":"edits"}),
+        json!({"way":"strict","seats":"edits","reviewer_family":false}),
         "{listed}"
     );
 

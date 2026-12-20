@@ -61,6 +61,62 @@ pub fn codex_fake(script: &str) -> String {
     format!("{first}\n{asked}{rest}")
 }
 
+/// A fake `claude` or `codex` script (sh) made to answer the agent's own status command (`claude auth status --json`,
+/// `codex login status`) as an account signed in on a subscription. The core staffs a seat by itself only on an
+/// account whose status command said so; a fake that drops into its prompt there leaves the account unknown.
+#[allow(dead_code)]
+pub fn signed_in_fake(script: &str) -> String {
+    let (first, rest) = script.split_once('\n').expect("a script");
+    let status = concat!(
+        "case \"$1 $2\" in\n",
+        "'auth status') echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"subscriptionType\":\"max\"}'; exit 0;;\n",
+        "'login status') echo 'Logged in using ChatGPT' >&2; exit 0;;\n",
+        "esac\n",
+    );
+    format!("{first}\n{status}{rest}")
+}
+
+/// Claude's config in `config` lists `folder` as one the owner accepted, as `codex_lists` does for Codex: the core
+/// staffs a seat by itself only in a folder its agent already trusts.
+#[allow(dead_code)]
+pub fn claude_lists(config: &Path, folder: &Path) {
+    fs::create_dir_all(config).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let entry = format!(
+        "{{\"projects\":{{{:?}:{{\"hasTrustDialogAccepted\":true}}}}}}",
+        folder.to_str().unwrap()
+    );
+    fs::write(config.join(".claude.json"), entry).unwrap();
+}
+
+/// Both "Your own" accounts as a signed-in owner's Mac has them, for a test that has the core staff a seat by
+/// itself. The owner's check of each, as the Accounts page asks it: a test core runs no status command by itself,
+/// and the answers are kept in memory only, so call this after every core start (the core's fake agents answer
+/// through `signed_in_fake`). And Claude's limits as its status line last told them, with all of both windows left:
+/// an account whose limits were never seen takes one running seat only.
+#[allow(dead_code)]
+pub fn own_plans(home: &Path) {
+    use nunchiro_core::accounts::Agent;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let window = |secs: u64| format!("{{\"left_pct\":100,\"resets_at\":{}}}", now + secs);
+    let told = format!(
+        "{{\"own\":{{\"at\":{now},\"session\":{},\"weekly\":{},\"session_at\":{now},\"weekly_at\":{now}}}}}",
+        window(5 * 3600),
+        window(7 * 24 * 3600)
+    );
+    fs::write(home.join("claude-limits.json"), told).unwrap();
+    for agent in [Agent::Claude, Agent::Codex] {
+        nunchiro_core::server::call(
+            home,
+            nunchiro_core::api::Request::AccountCheck { agent, force: true },
+        )
+        .unwrap();
+    }
+}
+
 /// A fresh, canonical `ns-<tag>-<pid>-<n>` folder under the system temp dir. Panics when its `core.sock` would not
 /// fit, so a long tag fails here instead of as a core that never becomes ready.
 pub fn short(tag: &str) -> PathBuf {

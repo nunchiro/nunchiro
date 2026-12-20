@@ -196,6 +196,13 @@ pub struct Session {
     pub home_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<nunchiro_vocab::RouteStamp>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub model_strict: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker_seen: Option<nunchiro_vocab::Maker>,
+
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_worker: bool,
     /// Inbound `MachineAccess` ceiling captured when this session was started via `MachineStart`.

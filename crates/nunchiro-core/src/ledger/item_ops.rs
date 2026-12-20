@@ -418,7 +418,14 @@ pub fn may_verdict(
         .seats
         .iter()
         .any(|s| s.writes && lineage_root(s.session.as_str(), &index) == root);
-    if lineage_wrote {
+    if lineage_wrote
+        || task.writer_facts.iter().any(|w| {
+            w.session == root
+                || w.root == root
+                || w.session == seat.session
+                || seat.bot.is_some() && w.bot == seat.bot
+        })
+    {
         return Err(format!(
             "a seat whose lineage held write capability on task {} cannot record a verdict",
             task.id
@@ -431,13 +438,18 @@ pub fn may_verdict(
         .map(|s| s.session.as_str())
         .collect();
     if let Some(BriefBy::Session(briefer)) = &seat.briefed_by
-        && writers.contains(&briefer.as_str())
+        && (writers.contains(&briefer.as_str())
+            || task.writer_facts.iter().any(|w| &w.session == briefer))
     {
         return Err(format!(
             "a seat briefed by a writer of task {} cannot record a verdict; use `nunchiro task review {}`",
             task.id, task.id
         ));
     }
+    let cross = Ledger::open(sessions.home())
+        .try_place(&task.place)?
+        .reviewer_family;
+    crate::sessions::launch_plan::verify_reviewer(sessions, task, seat, cross)?;
     let same_bot = seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot);
     let own = if seat.briefed_by == Some(BriefBy::Core) {
         same_bot
@@ -971,6 +983,7 @@ fn op_hand(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::a
             if let Some(seat) = &resolved.new_seat {
                 hand_failure(ctx, &task, seat.follows.as_deref(), err);
                 writer::rollback(|| registry.lock().ok(), &seat.session);
+                ledger.retire_unassigned(&task.id, &seat.session);
             }
         })?;
     reply_task(registry, home, updated)
@@ -1063,15 +1076,23 @@ fn start_hand_seat(
     let crate::api::Reply::Staff {
         folder,
         session: start,
+        receipt,
         level,
         ..
     } = reply
     else {
         return Err("no seat to start".into());
     };
+    let reservation = super::staff::take(
+        &mut *lock()?,
+        receipt.as_deref(),
+        None,
+        &start,
+        folder.as_deref(),
+    )?;
     let launch =
         writer::hand_launch(&*lock()?, start, follows.as_deref())?.with_folder(folder.clone());
-    let mut prepared = writer::prepare_hand_launch(launch)?;
+    let mut prepared = writer::prepare_hand_launch(super::staff::attach(launch, reservation)?)?;
     if let Some(from) = &follows {
         writer::check_hand_launch(&mut *lock()?, task, Some(from), &seats, &mut prepared, true)?;
         writer::stop_hand_writer(registry, task, from)?;
@@ -1100,6 +1121,7 @@ fn start_hand_seat(
         if let Err(err) = sessions.seated(&session.id, level) {
             drop(sessions);
             writer::rollback(|| registry.lock().ok(), &session.id);
+            ledger.retire_unassigned(&task.id, &session.id);
             return Err(err);
         }
         let known = sessions.seat_bot(&session.id);
@@ -1107,6 +1129,16 @@ fn start_hand_seat(
     };
     let (session, known) =
         start().inspect_err(|err| hand_failure(ctx, task, follows.as_deref(), err))?;
+    Ok(build_hand_target(session, known, folder, follows, now))
+}
+
+fn build_hand_target(
+    session: crate::api::Session,
+    known: Option<(Option<String>, String)>,
+    folder: Option<PathBuf>,
+    follows: Option<String>,
+    now: u64,
+) -> HandTarget {
     let seat = Seat {
         session: session.id.clone(),
         name: session.label.clone(),
@@ -1122,14 +1154,15 @@ fn start_hand_seat(
         briefed_by: Some(BriefBy::Owner),
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     };
-    Ok(HandTarget {
+    HandTarget {
         new_lead: None,
         wake_to: session.id.clone(),
         by_label: session.id,
         new_seat: Some(seat),
-    })
+    }
 }
 
 fn format_links_brief(links: &[Link]) -> String {

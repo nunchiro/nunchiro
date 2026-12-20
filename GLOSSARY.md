@@ -131,4 +131,4 @@
 - **Takeover** (이어받기, needs 13): internal/docs term; the UI does not say "Takeover" and instead shows "You have control" with a "Hand back" button (and "Take over and open full size" in the side-pane browser). The user's own click or typing in a tab the agent drives; the agent pauses and shows it until the user hands the tab back.
 - **Dev web-load** (needs 151, ticket 172): internal debug-only mode (no web UI label; only debug builds add the menu item Develop > Reload UI when `NUNCHIRO_WEB` is set) in which the app window loads the web UI from a checkout
   folder or a loopback dev server named by `NUNCHIRO_WEB` instead of its embedded copy (`app/src-tauri/src/dev_load.rs`). Release builds refuse the variable.
-- **Phone and web access**: lets a paired phone or another browser reach this Mac. The Desktop's Settings has no page for it. Not the In-app browser.
+- **Phone and web access**: the optional listener for device pairing and authenticated WebSocket connections. It serves no web pages and is separate from the In-app browser.

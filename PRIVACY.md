@@ -74,8 +74,9 @@ Calendar or Reminders entries you approve for writing can also sync through your
 
 ## Optional listeners
 
-Browser access is off by default. When enabled, it serves paired browsers over plain HTTP on loopback and this
-Mac's Tailscale addresses. Tailscale protects traffic between devices. The webhook listener is local only.
+Browser access is off by default. When enabled, the listener accepts pairing requests and authenticated WebSocket
+connections over plain HTTP on loopback and this Mac's Tailscale addresses. It serves no web pages.
+Tailscale protects traffic between devices. The webhook listener is local only.
 
 ## What Nunchiro does not control
 

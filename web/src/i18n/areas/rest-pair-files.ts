@@ -1,5 +1,4 @@
-// Korean rest 508: the browser pairing page and sheet (pairing/*), the file viewer and Files tree (files/*).
-// The browser role's page (BrowserApp, Pairing) reads <html lang>, which only the Mac window sets: it shows English there.
+// Mac pairing sheet, file viewer and Files tree.
 declare module '../index' {
   interface AreaKeys {
     'rest.pf.fv.loadingViewer': true;
@@ -27,24 +26,6 @@ declare module '../index' {
     'rest.pf.tree.link': true;
     'rest.pf.tree.gone': true;
     'rest.pf.tree.empty': true;
-    'rest.pf.browser.output': true;
-    'rest.pf.browser.isWaiting': true;
-    'rest.pf.browser.inTerminal': true;
-    'rest.pf.browser.replyTo': true;
-    'rest.pf.browser.send': true;
-    'rest.pf.browser.sent': true;
-    'rest.pf.browser.notSent': true;
-    'rest.pf.browser.notSentOffline': true;
-    'rest.pf.browser.connected': true;
-    'rest.pf.browser.reconnecting': true;
-    'rest.pf.browser.notConnected': true;
-    'rest.pf.browser.pairAgain': true;
-    'rest.pf.browser.notConnectedEnd': true;
-    'rest.pf.browser.waitingTitle': true;
-    'rest.pf.browser.noneWaiting': true;
-    'rest.pf.browser.sessions': true;
-    'rest.pf.browser.noSessions': true;
-    'rest.pf.browser.session': true;
     'rest.pf.sheet.label': true;
     'rest.pf.sheet.asks': true;
     'rest.pf.sheet.loopback': true;
@@ -57,20 +38,6 @@ declare module '../index' {
     'rest.pf.sheet.actions': true;
     'rest.pf.sheet.answered': true;
     'rest.pf.sheet.replied': true;
-    'rest.pf.pair.title': true;
-    'rest.pf.pair.revoked': true;
-    'rest.pf.pair.lede': true;
-    'rest.pf.pair.device': true;
-    'rest.pf.pair.pair': true;
-    'rest.pf.pair.code': true;
-    'rest.pf.pair.onMac': true;
-    'rest.pf.pair.waiting': true;
-    'rest.pf.pair.refused': true;
-    'rest.pf.pair.tryAgain': true;
-    'rest.pf.pair.paired': true;
-    'rest.pf.pair.refusedStatus': true;
-    'rest.pf.pair.unreachable': true;
-    'rest.pf.pair.noStorage': true;
   }
 }
 
@@ -100,24 +67,6 @@ export const en = {
   'rest.pf.tree.link': "link",
   'rest.pf.tree.gone': "This session’s folder is gone (its worktree may have been removed).",
   'rest.pf.tree.empty': "This folder is empty.",
-  'rest.pf.browser.output': "Session output",
-  'rest.pf.browser.isWaiting': "{name} is waiting",
-  'rest.pf.browser.inTerminal': "In the terminal: {list}",
-  'rest.pf.browser.replyTo': "Reply to {name}",
-  'rest.pf.browser.send': "Send",
-  'rest.pf.browser.sent': "Sent.",
-  'rest.pf.browser.notSent': "Not sent: {reason}",
-  'rest.pf.browser.notSentOffline': "Not sent: the Mac is not connected.",
-  'rest.pf.browser.connected': "Connected",
-  'rest.pf.browser.reconnecting': "Disconnected · reconnecting",
-  'rest.pf.browser.notConnected': "Not connected. If this browser's pairing was revoked,",
-  'rest.pf.browser.pairAgain': "pair it again",
-  'rest.pf.browser.notConnectedEnd': ".",
-  'rest.pf.browser.waitingTitle': "Waiting for you",
-  'rest.pf.browser.noneWaiting': "No agent is waiting.",
-  'rest.pf.browser.sessions': "Sessions",
-  'rest.pf.browser.noSessions': "No session is running.",
-  'rest.pf.browser.session': "Session {name}",
   'rest.pf.sheet.label': "Browser pairing request",
   'rest.pf.sheet.asks': "A browser asks to pair: {name}",
   'rest.pf.sheet.loopback': "From this Mac (same-computer request). An agent could have sent it. Allow it only if you just opened this page yourself.",
@@ -130,20 +79,6 @@ export const en = {
   'rest.pf.sheet.actions': "Browser actions",
   'rest.pf.sheet.answered': "from browser: {name} answered an agent",
   'rest.pf.sheet.replied': "from browser: {name} sent a reply",
-  'rest.pf.pair.title': "Pair this browser",
-  'rest.pf.pair.revoked': "This browser's pairing was revoked or has expired. Pair it again.",
-  'rest.pf.pair.lede': "A paired browser can watch your Nunchiro sessions and answer agents. Starting sessions stays on the Mac.",
-  'rest.pf.pair.device': "Device name",
-  'rest.pf.pair.pair': "Pair",
-  'rest.pf.pair.code': "Pairing code",
-  'rest.pf.pair.onMac': "On your Mac, Nunchiro shows a pairing request. Allow it only if it shows this code:",
-  'rest.pf.pair.waiting': "Waiting for the Mac…",
-  'rest.pf.pair.refused': "The pairing was denied or expired.",
-  'rest.pf.pair.tryAgain': "Try again",
-  'rest.pf.pair.paired': "Paired.",
-  'rest.pf.pair.refusedStatus': "pairing refused ({status})",
-  'rest.pf.pair.unreachable': "Could not reach Nunchiro. Check that your Mac is on and its network is up, then try again.",
-  'rest.pf.pair.noStorage': "This browser blocks site storage, so it cannot keep the pairing. Allow storage for this page and pair again.",
 };
 export const ko = {
   'rest.pf.fv.loadingViewer': "뷰어 불러오는 중…",
@@ -171,24 +106,6 @@ export const ko = {
   'rest.pf.tree.link': "링크",
   'rest.pf.tree.gone': "이 세션의 폴더가 없습니다. 워크트리가 제거되었을 수 있습니다.",
   'rest.pf.tree.empty': "이 폴더는 비어 있습니다.",
-  'rest.pf.browser.output': "세션 출력",
-  'rest.pf.browser.isWaiting': "{name} 대기 중",
-  'rest.pf.browser.inTerminal': "터미널에서: {list}",
-  'rest.pf.browser.replyTo': "{name}에게 답장",
-  'rest.pf.browser.send': "보내기",
-  'rest.pf.browser.sent': "보냈습니다.",
-  'rest.pf.browser.notSent': "보내지 못했습니다: {reason}",
-  'rest.pf.browser.notSentOffline': "보내지 못했습니다: Mac이 연결되어 있지 않습니다.",
-  'rest.pf.browser.connected': "연결됨",
-  'rest.pf.browser.reconnecting': "연결 끊김 · 다시 연결 중",
-  'rest.pf.browser.notConnected': "연결되지 않았습니다. 이 브라우저의 페어링이 취소되었다면",
-  'rest.pf.browser.pairAgain': "다시 페어링하세요",
-  'rest.pf.browser.notConnectedEnd': ".",
-  'rest.pf.browser.waitingTitle': "내 답 대기",
-  'rest.pf.browser.noneWaiting': "기다리는 에이전트가 없습니다.",
-  'rest.pf.browser.sessions': "세션",
-  'rest.pf.browser.noSessions': "실행 중인 세션이 없습니다.",
-  'rest.pf.browser.session': "세션 {name}",
   'rest.pf.sheet.label': "브라우저 페어링 요청",
   'rest.pf.sheet.asks': "브라우저가 페어링을 요청합니다: {name}",
   'rest.pf.sheet.loopback': '이 Mac에서 온 요청입니다(같은 컴퓨터 요청). 에이전트가 보냈을 수도 있습니다. 이 페이지를 방금 직접 열었을 때만 허용하세요.',
@@ -201,20 +118,6 @@ export const ko = {
   'rest.pf.sheet.actions': "브라우저 동작",
   'rest.pf.sheet.answered': "브라우저에서: {name}이(가) 에이전트에 응답했습니다",
   'rest.pf.sheet.replied': "브라우저에서: {name}이(가) 답장을 보냈습니다",
-  'rest.pf.pair.title': "이 브라우저 페어링",
-  'rest.pf.pair.revoked': "이 브라우저의 페어링이 취소되었거나 만료되었습니다. 다시 페어링하세요.",
-  'rest.pf.pair.lede': "페어링된 브라우저는 Nunchiro 세션을 보고 에이전트에 응답할 수 있습니다. 세션 시작은 Mac에서만 합니다.",
-  'rest.pf.pair.device': "기기 이름",
-  'rest.pf.pair.pair': "페어링",
-  'rest.pf.pair.code': "페어링 코드",
-  'rest.pf.pair.onMac': "Mac의 Nunchiro에 페어링 요청이 표시됩니다. 이 코드가 보일 때만 허용하세요:",
-  'rest.pf.pair.waiting': "Mac 응답 기다리는 중…",
-  'rest.pf.pair.refused': "페어링이 거부되었거나 만료되었습니다.",
-  'rest.pf.pair.tryAgain': "다시 시도",
-  'rest.pf.pair.paired': "페어링되었습니다.",
-  'rest.pf.pair.refusedStatus': "페어링 거부됨 ({status})",
-  'rest.pf.pair.unreachable': "Nunchiro에 연결할 수 없습니다. Mac이 켜져 있고 네트워크가 연결되어 있는지 확인한 뒤 다시 시도하세요.",
-  'rest.pf.pair.noStorage': "이 브라우저는 사이트 저장소를 막고 있어 페어링을 유지할 수 없습니다. 이 페이지의 저장소를 허용하고 다시 페어링하세요.",
 };
 export const ja = {
   'rest.pf.fv.loadingViewer': "ビューアを読み込み中…",
@@ -242,24 +145,6 @@ export const ja = {
   'rest.pf.tree.link': "リンク",
   'rest.pf.tree.gone': "このセッションのフォルダーがありません（ワークツリーが削除された可能性があります）。",
   'rest.pf.tree.empty': "このフォルダーは空です。",
-  'rest.pf.browser.output': "セッションの出力",
-  'rest.pf.browser.isWaiting': "{name} が待っています",
-  'rest.pf.browser.inTerminal': "ターミナルで：{list}",
-  'rest.pf.browser.replyTo': "{name} に返信",
-  'rest.pf.browser.send': "送信",
-  'rest.pf.browser.sent': "送信しました。",
-  'rest.pf.browser.notSent': "送信できませんでした：{reason}",
-  'rest.pf.browser.notSentOffline': "送信できませんでした：Mac に接続されていません。",
-  'rest.pf.browser.connected': "接続済み",
-  'rest.pf.browser.reconnecting': "切断 · 再接続中",
-  'rest.pf.browser.notConnected': "接続されていません。このブラウザのペアリングが取り消された場合は、",
-  'rest.pf.browser.pairAgain': "もう一度ペアリング",
-  'rest.pf.browser.notConnectedEnd': "してください。",
-  'rest.pf.browser.waitingTitle': "あなたの対応待ち",
-  'rest.pf.browser.noneWaiting': "待っているエージェントはありません。",
-  'rest.pf.browser.sessions': "セッション",
-  'rest.pf.browser.noSessions': "実行中のセッションはありません。",
-  'rest.pf.browser.session': "セッション {name}",
   'rest.pf.sheet.label': "ブラウザのペアリング要求",
   'rest.pf.sheet.asks': "ブラウザがペアリングを求めています：{name}",
   'rest.pf.sheet.loopback': "この Mac から（同じコンピューターからの要求）。エージェントが送った可能性があります。自分で開いた直後の場合のみ許可してください。",
@@ -272,20 +157,6 @@ export const ja = {
   'rest.pf.sheet.actions': "ブラウザの操作",
   'rest.pf.sheet.answered': "ブラウザから：{name} がエージェントに応答しました",
   'rest.pf.sheet.replied': "ブラウザから：{name} が返信を送りました",
-  'rest.pf.pair.title': "このブラウザをペアリング",
-  'rest.pf.pair.revoked': "このブラウザのペアリングは取り消されたか期限切れです。もう一度ペアリングしてください。",
-  'rest.pf.pair.lede': "ペアリングしたブラウザは Nunchiro のセッションを閲覧し、エージェントに応答できます。セッションの開始は Mac でのみ行います。",
-  'rest.pf.pair.device': "デバイス名",
-  'rest.pf.pair.pair': "ペアリング",
-  'rest.pf.pair.code': "ペアリングコード",
-  'rest.pf.pair.onMac': "Mac の Nunchiro にペアリング要求が表示されます。このコードが表示されている場合のみ許可してください：",
-  'rest.pf.pair.waiting': "Mac を待っています…",
-  'rest.pf.pair.refused': "ペアリングは拒否されたか期限切れです。",
-  'rest.pf.pair.tryAgain': "再試行",
-  'rest.pf.pair.paired': "ペアリングしました。",
-  'rest.pf.pair.refusedStatus': "ペアリングが拒否されました（{status}）",
-  'rest.pf.pair.unreachable': "Nunchiro に接続できません。Mac の電源とネットワークを確認してから、もう一度お試しください。",
-  'rest.pf.pair.noStorage': "このブラウザはサイトのストレージをブロックしているため、ペアリングを保持できません。このページのストレージを許可して、もう一度ペアリングしてください。",
 };
 export const zhHans = {
   'rest.pf.fv.loadingViewer': "正在加载查看器…",
@@ -313,24 +184,6 @@ export const zhHans = {
   'rest.pf.tree.link': "链接",
   'rest.pf.tree.gone': "此会话的文件夹已不存在（其工作树可能已被移除）。",
   'rest.pf.tree.empty': "此文件夹为空。",
-  'rest.pf.browser.output': "会话输出",
-  'rest.pf.browser.isWaiting': "{name} 正在等待",
-  'rest.pf.browser.inTerminal': "在终端中：{list}",
-  'rest.pf.browser.replyTo': "回复 {name}",
-  'rest.pf.browser.send': "发送",
-  'rest.pf.browser.sent': "已发送。",
-  'rest.pf.browser.notSent': "未发送：{reason}",
-  'rest.pf.browser.notSentOffline': "未发送：Mac 未连接。",
-  'rest.pf.browser.connected': "已连接",
-  'rest.pf.browser.reconnecting': "已断开 · 正在重新连接",
-  'rest.pf.browser.notConnected': "未连接。如果此浏览器的配对已被撤销，",
-  'rest.pf.browser.pairAgain': "请重新配对",
-  'rest.pf.browser.notConnectedEnd': "。",
-  'rest.pf.browser.waitingTitle': '等你处理',
-  'rest.pf.browser.noneWaiting': "没有代理在等待。",
-  'rest.pf.browser.sessions': "会话",
-  'rest.pf.browser.noSessions': "没有正在运行的会话。",
-  'rest.pf.browser.session': "会话 {name}",
   'rest.pf.sheet.label': "浏览器配对请求",
   'rest.pf.sheet.asks': "有浏览器请求配对：{name}",
   'rest.pf.sheet.loopback': "来自此 Mac（本机请求）：可能是代理发出的。仅当你刚刚亲自打开了此页面时才允许。",
@@ -343,20 +196,6 @@ export const zhHans = {
   'rest.pf.sheet.actions': "浏览器操作",
   'rest.pf.sheet.answered': "来自浏览器：{name} 回答了一个代理",
   'rest.pf.sheet.replied': "来自浏览器：{name} 发送了回复",
-  'rest.pf.pair.title': "配对此浏览器",
-  'rest.pf.pair.revoked': "此浏览器的配对已被撤销或已过期。请重新配对。",
-  'rest.pf.pair.lede': "已配对的浏览器可以查看你的 Nunchiro 会话并回答代理。启动会话仍只能在 Mac 上进行。",
-  'rest.pf.pair.device': "设备名称",
-  'rest.pf.pair.pair': "配对",
-  'rest.pf.pair.code': "配对代码",
-  'rest.pf.pair.onMac': "你的 Mac 上的 Nunchiro 会显示配对请求。仅当它显示此代码时才允许：",
-  'rest.pf.pair.waiting': "正在等待 Mac…",
-  'rest.pf.pair.refused': "配对被拒绝或已过期。",
-  'rest.pf.pair.tryAgain': "重试",
-  'rest.pf.pair.paired': "已配对。",
-  'rest.pf.pair.refusedStatus': "配对被拒绝（{status}）",
-  'rest.pf.pair.unreachable': "无法连接 Nunchiro。请确认 Mac 已开机且网络正常，然后重试。",
-  'rest.pf.pair.noStorage': "此浏览器阻止了网站存储，因此无法保留配对。请允许此页面使用存储并重新配对。",
 };
 export const zhHant = {
   'rest.pf.fv.loadingViewer': "正在載入檢視器…",
@@ -384,24 +223,6 @@ export const zhHant = {
   'rest.pf.tree.link': "連結",
   'rest.pf.tree.gone': "此工作階段的資料夾已不存在（其工作樹可能已被移除）。",
   'rest.pf.tree.empty': "此資料夾是空的。",
-  'rest.pf.browser.output': "工作階段輸出",
-  'rest.pf.browser.isWaiting': "{name} 正在等待",
-  'rest.pf.browser.inTerminal': "在終端中：{list}",
-  'rest.pf.browser.replyTo': "回覆 {name}",
-  'rest.pf.browser.send': "傳送",
-  'rest.pf.browser.sent': "已傳送。",
-  'rest.pf.browser.notSent': "未傳送：{reason}",
-  'rest.pf.browser.notSentOffline': "未傳送：Mac 未連線。",
-  'rest.pf.browser.connected': "已連線",
-  'rest.pf.browser.reconnecting': "已中斷 · 正在重新連線",
-  'rest.pf.browser.notConnected': "未連線。如果此瀏覽器的配對已被撤銷，",
-  'rest.pf.browser.pairAgain': "請重新配對",
-  'rest.pf.browser.notConnectedEnd': "。",
-  'rest.pf.browser.waitingTitle': "等你處理",
-  'rest.pf.browser.noneWaiting': "沒有代理在等待。",
-  'rest.pf.browser.sessions': "工作階段",
-  'rest.pf.browser.noSessions': "沒有正在執行的工作階段。",
-  'rest.pf.browser.session': "工作階段 {name}",
   'rest.pf.sheet.label': "瀏覽器配對請求",
   'rest.pf.sheet.asks': "有瀏覽器請求配對：{name}",
   'rest.pf.sheet.loopback': '來自此 Mac（本機請求）。可能是代理傳送的。僅在你剛剛親自開啟此頁面時才允許。',
@@ -414,20 +235,6 @@ export const zhHant = {
   'rest.pf.sheet.actions': "瀏覽器操作",
   'rest.pf.sheet.answered': "來自瀏覽器：{name} 回答了一個代理",
   'rest.pf.sheet.replied': "來自瀏覽器：{name} 傳送了回覆",
-  'rest.pf.pair.title': "配對此瀏覽器",
-  'rest.pf.pair.revoked': "此瀏覽器的配對已被撤銷或已過期。請重新配對。",
-  'rest.pf.pair.lede': "已配對的瀏覽器可以檢視你的 Nunchiro 工作階段並回答代理。啟動工作階段仍只能在 Mac 上進行。",
-  'rest.pf.pair.device': "裝置名稱",
-  'rest.pf.pair.pair': "配對",
-  'rest.pf.pair.code': "配對代碼",
-  'rest.pf.pair.onMac': "你的 Mac 上的 Nunchiro 會顯示配對請求。僅在它顯示此代碼時才允許：",
-  'rest.pf.pair.waiting': "正在等待 Mac…",
-  'rest.pf.pair.refused': "配對被拒絕或已過期。",
-  'rest.pf.pair.tryAgain': "重試",
-  'rest.pf.pair.paired': "已配對。",
-  'rest.pf.pair.refusedStatus': "配對被拒絕（{status}）",
-  'rest.pf.pair.unreachable': "無法連線 Nunchiro。請確認 Mac 已開機且網路正常，然後重試。",
-  'rest.pf.pair.noStorage': "此瀏覽器封鎖了網站儲存空間，因此無法保留配對。請允許此頁面使用儲存空間並重新配對。",
 };
 export const es = {
   'rest.pf.fv.loadingViewer': "Cargando visor…",
@@ -455,24 +262,6 @@ export const es = {
   'rest.pf.tree.link': "enlace",
   'rest.pf.tree.gone': "La carpeta de esta sesión ya no existe (puede que se haya eliminado su árbol de trabajo).",
   'rest.pf.tree.empty': "Esta carpeta está vacía.",
-  'rest.pf.browser.output': "Salida de la sesión",
-  'rest.pf.browser.isWaiting': "{name} está esperando",
-  'rest.pf.browser.inTerminal': "En el terminal: {list}",
-  'rest.pf.browser.replyTo': "Responder a {name}",
-  'rest.pf.browser.send': "Enviar",
-  'rest.pf.browser.sent': "Enviado.",
-  'rest.pf.browser.notSent': "No enviado: {reason}",
-  'rest.pf.browser.notSentOffline': "No enviado: el Mac no está conectado.",
-  'rest.pf.browser.connected': "Conectado",
-  'rest.pf.browser.reconnecting': "Desconectado · reconectando",
-  'rest.pf.browser.notConnected': "No conectado. Si se revocó el emparejamiento de este navegador,",
-  'rest.pf.browser.pairAgain': "vuelve a emparejarlo",
-  'rest.pf.browser.notConnectedEnd': ".",
-  'rest.pf.browser.waitingTitle': "Esperándote",
-  'rest.pf.browser.noneWaiting': "Ningún agente está esperando.",
-  'rest.pf.browser.sessions': "Sesiones",
-  'rest.pf.browser.noSessions': "No hay ninguna sesión en ejecución.",
-  'rest.pf.browser.session': "Sesión {name}",
   'rest.pf.sheet.label': "Solicitud de emparejamiento del navegador",
   'rest.pf.sheet.asks': "Un navegador pide emparejarse: {name}",
   'rest.pf.sheet.loopback': "Desde este Mac (solicitud del mismo equipo). Podría haberla enviado un agente. Permítela solo si acabas de abrir esta página tú.",
@@ -485,20 +274,6 @@ export const es = {
   'rest.pf.sheet.actions': "Acciones del navegador",
   'rest.pf.sheet.answered': "desde el navegador: {name} respondió a un agente",
   'rest.pf.sheet.replied': "desde el navegador: {name} envió una respuesta",
-  'rest.pf.pair.title': "Emparejar este navegador",
-  'rest.pf.pair.revoked': "El emparejamiento de este navegador se revocó o caducó. Vuelve a emparejarlo.",
-  'rest.pf.pair.lede': "Un navegador emparejado puede ver tus sesiones de Nunchiro y responder a agentes. Iniciar sesiones sigue siendo cosa del Mac.",
-  'rest.pf.pair.device': "Nombre del dispositivo",
-  'rest.pf.pair.pair': "Emparejar",
-  'rest.pf.pair.code': "Código de emparejamiento",
-  'rest.pf.pair.onMac': "En tu Mac, Nunchiro muestra una solicitud de emparejamiento. Permítela solo si muestra este código:",
-  'rest.pf.pair.waiting': "Esperando al Mac…",
-  'rest.pf.pair.refused': "El emparejamiento se denegó o caducó.",
-  'rest.pf.pair.tryAgain': "Reintentar",
-  'rest.pf.pair.paired': "Emparejado.",
-  'rest.pf.pair.refusedStatus': "emparejamiento rechazado ({status})",
-  'rest.pf.pair.unreachable': "No se pudo conectar con Nunchiro. Comprueba que el Mac está encendido y con red, y vuelve a intentarlo.",
-  'rest.pf.pair.noStorage': "Este navegador bloquea el almacenamiento del sitio, así que no puede conservar el emparejamiento. Permite el almacenamiento para esta página y vuelve a emparejarlo.",
 };
 export const fr = {
   'rest.pf.fv.loadingViewer': "Chargement de la visionneuse…",
@@ -526,24 +301,6 @@ export const fr = {
   'rest.pf.tree.link': "lien",
   'rest.pf.tree.gone': "Le dossier de cette session n’existe plus (son arbre de travail a peut-être été supprimé).",
   'rest.pf.tree.empty': "Ce dossier est vide.",
-  'rest.pf.browser.output': "Sortie de la session",
-  'rest.pf.browser.isWaiting': "{name} attend",
-  'rest.pf.browser.inTerminal': "Dans le terminal : {list}",
-  'rest.pf.browser.replyTo': "Répondre à {name}",
-  'rest.pf.browser.send': "Envoyer",
-  'rest.pf.browser.sent': "Envoyé.",
-  'rest.pf.browser.notSent': "Non envoyé : {reason}",
-  'rest.pf.browser.notSentOffline': "Non envoyé : le Mac n’est pas connecté.",
-  'rest.pf.browser.connected': "Connecté",
-  'rest.pf.browser.reconnecting': "Déconnecté · reconnexion",
-  'rest.pf.browser.notConnected': "Non connecté. Si l’appairage de ce navigateur a été révoqué,",
-  'rest.pf.browser.pairAgain': "appairez-le à nouveau",
-  'rest.pf.browser.notConnectedEnd': ".",
-  'rest.pf.browser.waitingTitle': 'En attente de votre réponse',
-  'rest.pf.browser.noneWaiting': "Aucun agent n’attend.",
-  'rest.pf.browser.sessions': "Sessions",
-  'rest.pf.browser.noSessions': "Aucune session en cours.",
-  'rest.pf.browser.session': "Session {name}",
   'rest.pf.sheet.label': "Demande d’appairage d’un navigateur",
   'rest.pf.sheet.asks': "Un navigateur demande l’appairage : {name}",
   'rest.pf.sheet.loopback': "Depuis ce Mac (demande du même ordinateur) : il peut s’agir d’un agent. N’autorisez que si vous venez d’ouvrir cette page vous-même.",
@@ -556,20 +313,6 @@ export const fr = {
   'rest.pf.sheet.actions': "Actions du navigateur",
   'rest.pf.sheet.answered': "depuis le navigateur : {name} a répondu à un agent",
   'rest.pf.sheet.replied': "depuis le navigateur : {name} a envoyé une réponse",
-  'rest.pf.pair.title': "Appairer ce navigateur",
-  'rest.pf.pair.revoked': "L’appairage de ce navigateur a été révoqué ou a expiré. Appairez-le à nouveau.",
-  'rest.pf.pair.lede': "Un navigateur appairé peut suivre vos sessions Nunchiro et répondre aux agents. Le lancement des sessions reste sur le Mac.",
-  'rest.pf.pair.device': "Nom de l’appareil",
-  'rest.pf.pair.pair': "Appairer",
-  'rest.pf.pair.code': "Code d’appairage",
-  'rest.pf.pair.onMac': "Sur votre Mac, Nunchiro affiche une demande d’appairage. N’autorisez que si elle affiche ce code :",
-  'rest.pf.pair.waiting': "En attente du Mac…",
-  'rest.pf.pair.refused': "L’appairage a été refusé ou a expiré.",
-  'rest.pf.pair.tryAgain': "Réessayer",
-  'rest.pf.pair.paired': "Appairé.",
-  'rest.pf.pair.refusedStatus': "appairage refusé ({status})",
-  'rest.pf.pair.unreachable': "Impossible de joindre Nunchiro. Vérifiez que le Mac est allumé et connecté au réseau, puis réessayez.",
-  'rest.pf.pair.noStorage': "Ce navigateur bloque le stockage du site et ne peut donc pas conserver l’appairage. Autorisez le stockage pour cette page et appairez à nouveau.",
 };
 export const pt = {
   'rest.pf.fv.loadingViewer': "Carregando visualizador…",
@@ -597,24 +340,6 @@ export const pt = {
   'rest.pf.tree.link': "link",
   'rest.pf.tree.gone': "A pasta desta sessão não existe mais (a árvore de trabalho pode ter sido removida).",
   'rest.pf.tree.empty': "Esta pasta está vazia.",
-  'rest.pf.browser.output': "Saída da sessão",
-  'rest.pf.browser.isWaiting': "{name} está aguardando",
-  'rest.pf.browser.inTerminal': "No terminal: {list}",
-  'rest.pf.browser.replyTo': "Responder a {name}",
-  'rest.pf.browser.send': "Enviar",
-  'rest.pf.browser.sent': "Enviado.",
-  'rest.pf.browser.notSent': "Não enviado: {reason}",
-  'rest.pf.browser.notSentOffline': "Não enviado: o Mac não está conectado.",
-  'rest.pf.browser.connected': "Conectado",
-  'rest.pf.browser.reconnecting': "Desconectado · reconectando",
-  'rest.pf.browser.notConnected': "Não conectado. Se o pareamento deste navegador foi revogado,",
-  'rest.pf.browser.pairAgain': "pareie-o novamente",
-  'rest.pf.browser.notConnectedEnd': ".",
-  'rest.pf.browser.waitingTitle': "Aguardando você",
-  'rest.pf.browser.noneWaiting': "Nenhum agente está aguardando.",
-  'rest.pf.browser.sessions': "Sessões",
-  'rest.pf.browser.noSessions': "Nenhuma sessão em execução.",
-  'rest.pf.browser.session': "Sessão {name}",
   'rest.pf.sheet.label': "Solicitação de pareamento do navegador",
   'rest.pf.sheet.asks': "Um navegador pede pareamento: {name}",
   'rest.pf.sheet.loopback': 'Deste Mac (pedido do mesmo computador). Um agente pode tê-lo enviado. Permita apenas se você mesmo acabou de abrir esta página.',
@@ -627,18 +352,4 @@ export const pt = {
   'rest.pf.sheet.actions': "Ações do navegador",
   'rest.pf.sheet.answered': "do navegador: {name} respondeu a um agente",
   'rest.pf.sheet.replied': "do navegador: {name} enviou uma resposta",
-  'rest.pf.pair.title': "Parear este navegador",
-  'rest.pf.pair.revoked': "O pareamento deste navegador foi revogado ou expirou. Pareie-o novamente.",
-  'rest.pf.pair.lede': "Um navegador pareado pode acompanhar suas sessões do Nunchiro e responder a agentes. Iniciar sessões continua no Mac.",
-  'rest.pf.pair.device': "Nome do dispositivo",
-  'rest.pf.pair.pair': "Parear",
-  'rest.pf.pair.code': "Código de pareamento",
-  'rest.pf.pair.onMac': "No seu Mac, o Nunchiro mostra uma solicitação de pareamento. Permita apenas se ela mostrar este código:",
-  'rest.pf.pair.waiting': "Aguardando o Mac…",
-  'rest.pf.pair.refused': "O pareamento foi negado ou expirou.",
-  'rest.pf.pair.tryAgain': "Tentar novamente",
-  'rest.pf.pair.paired': "Pareado.",
-  'rest.pf.pair.refusedStatus': "pareamento recusado ({status})",
-  'rest.pf.pair.unreachable': "Não foi possível acessar o Nunchiro. Confira se o Mac está ligado e com rede e tente de novo.",
-  'rest.pf.pair.noStorage': "Este navegador bloqueia o armazenamento do site, então não consegue manter o pareamento. Permita o armazenamento para esta página e pareie novamente.",
 };

@@ -1,7 +1,7 @@
 // Phase 4 p15 (web bundle): English is bundled with the window, every other language is its own chunk that loads on demand
 // (vite.config.ts `i18nLocales`, i18n/index.ts `loadLocale`). The build graph (every key of every language, and no other
-// language's rows anywhere), the saved language at boot (no English first paint), a language picked in Settings, a chunk
-// that fails to load, and a paired browser's boot are checked here against the page this run built (fixtures.ts DIST).
+// language's rows anywhere), the saved language at boot (no English first paint), a language picked in Settings and a chunk
+// that fails to load are checked here against the page this run built (fixtures.ts DIST).
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -232,38 +232,5 @@ test.describe('window', () => {
     await expect(app.locator('html')).toHaveAttribute('lang', 'ko');
     await expect(app.getByRole('status').filter({ hasText: common.ko['chrome.connected'] })).toBeVisible();
     expect(asked.slice(refused), 'after the network is back: Japanese, then Korean again').toEqual(['ja', 'ko']);
-  });
-
-  test('lazy_locales_paired_browser_boots_in_its_own_language_not_the_windows', async ({ browser }) => {
-    const chunks = names(localeChunks());
-    const ctx = await browser.newContext({ locale: 'ko-KR' });
-    const phone = await ctx.newPage();
-    // The window's saved choice (Japanese) lives in the window's storage: a paired browser never reads it (main.tsx isBrowserRole).
-    await phone.addInitScript(
-      ([key]) => {
-        localStorage.setItem(key!, JSON.stringify({ language: 'ja' }));
-        (window as unknown as { firstTitle: string | null }).firstTitle = null;
-        new MutationObserver(() => {
-          const w = window as unknown as { firstTitle: string | null };
-          const title = document.getElementById('pair-title')?.textContent;
-          if (title && w.firstTitle === null) w.firstTitle = title;
-        }).observe(document, { childList: true, subtree: true });
-      },
-      [SETTINGS],
-    );
-    const asked = watchChunks(phone, chunks);
-    // The page the core's browser listener serves carries this mark (pairing/boot.ts isBrowserRole).
-    await phone.route('**/', async (r) => {
-      const res = await r.fetch();
-      await r.fulfill({ response: res, body: (await res.text()).replace('<head>', '<head><meta name="nunchiro-browser">') });
-    });
-    await phone.goto(new URL('/', test.info().project.use.baseURL).href);
-    const title = expected('ko')['rest.pf.pair.title']!;
-    expect(title).toMatch(/[가-힣]/);
-    await expect(phone.getByRole('heading', { name: title })).toBeVisible();
-    await expect(phone.locator('html')).toHaveAttribute('lang', 'ko');
-    expect(await phone.evaluate(() => (window as unknown as { firstTitle: string | null }).firstTitle), 'the first draw is already Korean').toBe(title);
-    expect(asked, "only the browser's own language was fetched").toEqual(['ko']);
-    await ctx.close();
   });
 });

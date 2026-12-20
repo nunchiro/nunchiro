@@ -1,5 +1,5 @@
 //! V2.5-15: the browser listener (docs/design/v25-web-access.md). Off by default; when on, one socket per address
-//! (127.0.0.1 and this Mac's Tailscale addresses), plain HTTP serving the embedded web bundle, `/pair` and `/ws`.
+//! (127.0.0.1 and this Mac's Tailscale addresses), plain HTTP for `/pair` and `/ws` only.
 //! A browser connection runs the window frame loop with the browser role: watch and answer, nothing else (`allowed`).
 //! The window listener, its token and its gates are untouched; the window token is never accepted here.
 #[cfg(test)]
@@ -40,12 +40,6 @@ const MAX_BODY: usize = 1 << 10;
 const MAX_NOTICES: usize = 20;
 /// W1: every response, 404 included. Inline style stays allowed as on the window (xterm and React style attributes).
 pub(crate) const CSP: &str = "default-src 'self'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
-/// Marks the served page as the browser role (the window's copy never carries it).
-const ROLE_META: &str = r#"<meta name="nunchiro-browser" content="1">"#;
-
-// build.rs: `ASSETS: &[(path, content type, bytes)]` from web/dist, empty when the bundle was not built.
-include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
-
 #[derive(Clone, Serialize, Deserialize)]
 struct Settings {
     enabled: bool,
@@ -690,19 +684,6 @@ fn json(stream: &mut TcpStream, status: &str, value: serde_json::Value) {
     );
 }
 
-/// W2: only the embedded bundle, matched exactly; no file path, no decoding, no listing.
-pub(crate) fn asset(path: &str) -> Option<(&'static str, std::borrow::Cow<'static, [u8]>)> {
-    let path = path.split('?').next().unwrap_or("");
-    let path = if path == "/" { "/index.html" } else { path };
-    let (_, ctype, bytes) = ASSETS.iter().find(|(p, _, _)| *p == path)?;
-    if path == "/index.html" {
-        let html =
-            String::from_utf8_lossy(bytes).replacen("<head>", &format!("<head>{ROLE_META}"), 1);
-        return Some((ctype, html.into_bytes().into()));
-    }
-    Some((ctype, (*bytes).into()))
-}
-
 struct Count<'a>(&'a AtomicUsize);
 impl Drop for Count<'_> {
     fn drop(&mut self) {
@@ -852,20 +833,7 @@ fn connection(
             };
             json(&mut stream, "200 OK", value);
         }
-        ("GET", p) => serve_get(&mut stream, p),
         _ => text(&mut stream, "404 Not Found", "not found"),
-    }
-}
-
-fn serve_get(stream: &mut TcpStream, path: &str) {
-    match asset(path) {
-        Some((ctype, bytes)) => respond(stream, "200 OK", ctype, &bytes, &[]),
-        None if ASSETS.is_empty() && path == "/" => text(
-            stream,
-            "503 Service Unavailable",
-            "this Nunchiro was built without its web bundle",
-        ),
-        None => text(stream, "404 Not Found", "not found"),
     }
 }
 

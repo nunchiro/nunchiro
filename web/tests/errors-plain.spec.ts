@@ -21,7 +21,6 @@ import * as own from '../src/i18n/areas/own-sentences';
 import * as stepCards from '../src/i18n/areas/step-cards';
 import { openRow } from './accounts-rows';
 import { expect, grantClipboard, openWindow, REPO, test } from './fixtures';
-import { enable, freePort, phone } from './web-access-shared';
 import { openAt, setup, view } from './fixtures/files/harness';
 import { openQuiet } from './tree-seed';
 import { panel, search, setup as searchSetup } from './fixtures/search/harness';
@@ -233,7 +232,7 @@ test('errors_plain_core_reply: the known core replies map to their lines, anythi
   }
   // Anchored on the whole sentence: a longer reply that only contains one is not taken for it.
   expect(explainError(t, 'too many groups in tree.toml').known).toBe(false);
-  // A one-line place with no Details (pairing page, theme line) shows a known line, else the raw words.
+  // A one-line place with no Details (theme line) shows a known line, else the raw words.
   expect(knownOrRaw(t, 'codex did not answer in time')).toBe('Codex did not answer in time. Try again in a moment.');
   expect(knownOrRaw(t, 'exit status 3')).toBe('exit status 3');
   expect(explainError(t, 'exit status 3')).toEqual({ what: t('err.failed'), todo: t('err.failed.todo'), details: 'exit status 3', known: false });
@@ -526,26 +525,6 @@ test('own_sentences_scan: no UI code writes one of the catalogue sentences of ti
   expect(fs.readFileSync(path.join(src, 'queue/answer.ts'), 'utf8')).not.toMatch(/label: '/);
   expect(found).toEqual([]);
 });
-
-// Ticket 559 (F3, found by the 552 sweep): a pairing request the page cannot read says one plain line; the browser's own words
-// ("Unexpected token '<'...", "Failed to fetch") only sit under the closed Details line.
-for (const [name, fail] of [
-  ['an answer that is not JSON', (r: import('@playwright/test').Route) => r.fulfill({ status: 200, contentType: 'text/html', body: '<html>proxy error</html>' })],
-  ['a dropped connection', (r: import('@playwright/test').Route) => r.abort('connectionrefused')],
-] as const)
-  test(`errors_plain_pairing_unreachable_559: ${name} shows a plain line, not the browser's message`, async ({ app, core, browser }) => {
-    const port = await freePort();
-    await enable(app, core, port);
-    const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
-    await page.route('**/pair', (r) => (r.request().method() === 'POST' ? fail(r) : r.fallback()));
-    await page.getByRole('button', { name: 'Pair' }).click();
-    const alert = page.getByRole('alert');
-    await expect(alert.locator('p')).toHaveText('Could not reach Nunchiro. Check that your Mac is on and its network is up, then try again.');
-    await expect(alert.locator('p')).not.toContainText(/token|JSON|fetch|Failed|Unexpected/i);
-    await alert.getByText('Details').click();
-    await expect(alert).toContainText(name === 'a dropped connection' ? /fetch|Load failed/i : /JSON|token|expected pattern/i); // WebKit words a bad JSON answer as "did not match the expected pattern"
-    await page.context().close();
-  });
 
 test('hands_unsaved_stop tells the owner what holds before and after restart', async () => {
   const { explainError } = await import('../src/errors');

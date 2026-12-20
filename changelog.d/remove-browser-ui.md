@@ -1,0 +1,1 @@
+- The command-line tool is about 20 MB smaller because it no longer bundles or serves the browser interface. The desktop app still includes its own interface.

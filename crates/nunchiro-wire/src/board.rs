@@ -16,6 +16,8 @@ use std::fmt;
 /// Exact list of valid `op` discriminator values for `BoardReq`.
 pub const BOARD_ALL_OPS: &[&str] = &[
     "board_snapshot",
+    "board_brief",
+    "board_pin",
     "board_seen",
     "board_put",
     "board_delete",
@@ -95,6 +97,14 @@ pub struct Attachment {
 pub enum BoardReq {
     // v1b-15
     BoardSnapshot,
+    BoardBrief {
+        id: String,
+    },
+    BoardPin {
+        id: String,
+        kind: Option<nunchiro_vocab::AgentKind>,
+        expected: Option<nunchiro_vocab::AgentKind>,
+    },
     BoardSeen {
         id: String,
         completion_seq: u64,
@@ -229,6 +239,8 @@ impl BoardReq {
     pub const fn op_name(&self) -> &'static str {
         match self {
             Self::BoardSnapshot => "board_snapshot",
+            Self::BoardBrief { .. } => "board_brief",
+            Self::BoardPin { .. } => "board_pin",
             Self::BoardSeen { .. } => "board_seen",
             Self::BoardPut { .. } => "board_put",
             Self::BoardDelete { .. } => "board_delete",
@@ -250,6 +262,8 @@ impl BoardReq {
     pub const fn variant_name(&self) -> &'static str {
         match self {
             Self::BoardSnapshot => "BoardSnapshot",
+            Self::BoardBrief { .. } => "BoardBrief",
+            Self::BoardPin { .. } => "BoardPin",
             Self::BoardSeen { .. } => "BoardSeen",
             Self::BoardPut { .. } => "BoardPut",
             Self::BoardDelete { .. } => "BoardDelete",
@@ -271,6 +285,7 @@ impl BoardReq {
     pub const fn access(&self) -> AccessRow {
         match self {
             Self::BoardSnapshot => AGENT_BOARD_SNAPSHOT,
+            Self::BoardBrief { .. } | Self::BoardPin { .. } => HUMAN_ONLY,
             Self::BoardSelf => AGENT_BOARD_SELF,
             Self::BoardPut { .. }
             | Self::BoardMove { .. }
@@ -295,6 +310,14 @@ impl BoardReq {
     ) -> Result<Self, E> {
         match op {
             "board_snapshot" => Ok(BoardReq::BoardSnapshot),
+            "board_brief" => Ok(BoardReq::BoardBrief {
+                id: take_typed(fields, "id")?,
+            }),
+            "board_pin" => Ok(BoardReq::BoardPin {
+                id: take_typed(fields, "id")?,
+                kind: take_opt(fields, "kind")?,
+                expected: take_opt(fields, "expected")?,
+            }),
             "board_seen" => Ok(BoardReq::BoardSeen {
                 id: take_typed(fields, "id")?,
                 completion_seq: take_typed(fields, "completion_seq")?,
@@ -389,4 +412,48 @@ impl<'de> Deserialize<'de> for BoardReq {
 
         deserializer.deserialize_map(BoardReqVisitor)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FactBy {
+    Core,
+    Owner,
+    Lead,
+    Seat,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Fact<T> {
+    pub value: T,
+    pub by: FactBy,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LineageHop {
+    pub item: String,
+    pub session: Option<String>,
+    pub parent: Option<String>,
+    pub label: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Dependency {
+    pub id: String,
+    pub stage: String,
+    pub title: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Briefing {
+    pub title: Fact<String>,
+    pub route_line: Fact<nunchiro_vocab::RouteLine>,
+    pub review_stale: Fact<bool>,
+    pub review_pending: Fact<bool>,
+    pub lineage: Vec<LineageHop>,
+    pub blocked: Vec<Fact<Dependency>>,
+    pub waiting: Option<Fact<String>>,
+    pub outcome: Option<Fact<String>>,
+    pub review_pin: Option<nunchiro_vocab::AgentKind>,
 }

@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore, type Dispatch, type SetStateAction } f
 import type { CoreClient } from '../api';
 import type { OverlayKind } from '../chrome/Overlay';
 import { kindOf, leaves, type Node } from '../layout/model';
-import type { Snapshot } from './model';
+import { keyOf, type Snapshot } from './model';
 import { bucketOf } from './watch';
 import { BOARD_OPEN } from '../decisions/useDecisionJump';
 
@@ -18,6 +18,32 @@ export const needsYouCount = (snap: Pick<Snapshot, 'cards' | 'columns'>) => snap
 // `narrowed`: the Board widget's chips, project or search hide a card that needs the owner, so its shown number is lower.
 type Rail = { n: number; narrowed: boolean };
 let rail: Rail = { n: 0, narrowed: false };
+export const snapshotRequest = { op: 'board_snapshot' } as const;
+let links = new Map<string, string>();
+let requested: string | null = null;
+const linkListeners = new Set<() => void>();
+function indexItems(snap: Pick<Snapshot, 'cards'>) {
+  const next = new Map<string, string>();
+  for (const c of snap.cards) {
+    if (c.source !== 'item') continue;
+    for (const a of c.attachments ?? []) next.set(a.session_id, keyOf(c));
+    if (c.session_id) next.set(c.session_id, keyOf(c));
+  }
+  links = next;
+  linkListeners.forEach(f => f());
+}
+
+export const useSessionCard = (id?: string) => useSyncExternalStore(
+  f => { linkListeners.add(f); return () => { linkListeners.delete(f); }; },
+  () => id && links.get(id)
+);
+export function returnToCard(key: string) {
+  requested = key;
+  window.dispatchEvent(new Event(BOARD_OPEN));
+}
+export function requestedCard() { return requested; }
+export function clearRequest() { requested = null; }
+
 let sharedAt = 0; // when the Board widget last handed over its snapshot
 let askedAt = 0; // when the rail last asked the core itself
 /** The rail asks on its own at most this often (ms) while the Board widget is not polling: each ask reads the board files. */
@@ -36,6 +62,7 @@ export const useNeedsYou = () => useSyncExternalStore((l) => (listeners.add(l), 
  * again while the widget keeps polling. `shown` is what the widget's chips, project and search leave on screen.
  */
 export function shareBoard(snap: Pick<Snapshot, 'cards' | 'columns'>, shown: Snapshot['cards']) {
+  indexItems(snap);
   sharedAt = Date.now();
   const n = needsYouCount(snap);
   publish(n, needsYouCount({ cards: shown, columns: snap.columns }) !== n);
@@ -117,10 +144,10 @@ export function useBoardRail({ core, setOverlay }: Deps) {
       lastActivity: () => Math.max(sharedAt, askedAt),
       ask: () => {
         askedAt = Date.now();
-        return core.request({ op: 'board_snapshot' }).then(
+        return core.request(snapshotRequest).then(
           (r) => {
             const board = (r as { board?: Snapshot }).board; // a reply without a board keeps the last count
-            if (live && board) publish(needsYouCount(board));
+            if (live && board) { indexItems(board); publish(needsYouCount(board)); }
           },
           () => {
             // keep the last count; the next tick tries again
@@ -135,6 +162,7 @@ export function useBoardRail({ core, setOverlay }: Deps) {
       live = false;
       sched.stop();
       document.removeEventListener('visibilitychange', onVisibility);
+      links.clear();
       publish(0);
     };
   }, [core]);

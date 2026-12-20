@@ -21,7 +21,7 @@ pub(crate) fn granted_of(ledger: &Ledger, place: &Path, tip: &str) -> Result<Vec
 }
 
 /// The project checkout's HEAD commit; `None` when it has none or does not read.
-pub(super) fn head_of(project: &Path) -> Option<String> {
+pub(crate) fn head_of(project: &Path) -> Option<String> {
     crate::process::git_read(
         project,
         &["rev-parse", "HEAD"],
@@ -793,4 +793,137 @@ fn diff_stats_keep_literal_paths_and_reject_partial_results() {
     ] {
         assert!(parse_changes(names, stats).is_none());
     }
+}
+
+// Keep unreviewed stretches separate: a reviewed landing must neither add its paths
+// to another task nor hide a protected touch made just before or after it.
+pub(crate) fn checkout_changes(task: &Task, pin: Option<&str>, all: &[Task]) -> Diff {
+    checkout_files(task, pin, all).map_or(Diff::Unknown, |files| Diff::Known { files })
+}
+
+fn checkout_read(task: &Task, args: &[&str]) -> Option<String> {
+    String::from_utf8(
+        crate::process::git_read(&task.place, args, std::time::Duration::from_secs(10)).ok()?,
+    )
+    .ok()
+}
+
+fn checkout_files(task: &Task, pin: Option<&str>, all: &[Task]) -> Option<Vec<FileChange>> {
+    let tip = pin.filter(|p| crate::diff::valid_sha(p))?;
+    let base = task
+        .checkout_base
+        .as_deref()
+        .filter(|p| crate::diff::valid_sha(p))?;
+    if base == tip {
+        return Some(vec![]);
+    }
+    let here = super::super::checkout::branch_at(&task.place, tip);
+    let accounted = |sha: &str| {
+        all.iter()
+            .filter(|t| {
+                t.place == task.place && t.id != task.id && t.checkout_base.as_deref() != Some(sha)
+            })
+            .any(|t| {
+                review::passed(t, Some(sha))
+                    || t.granted.iter().any(|s| s == sha)
+                    || t.granted_into
+                        .iter()
+                        .any(|(s, b)| s == sha && here.as_ref() == Some(b))
+            })
+    };
+    let history = checkout_read(
+        task,
+        &[
+            "log",
+            "--first-parent",
+            "--format=%H %P",
+            &format!("{base}..{tip}"),
+            "--",
+        ],
+    )?;
+    let mut end = tip;
+    let mut files = vec![];
+    let mut previous = tip;
+    for row in history.lines() {
+        let mut fields = row.split_whitespace();
+        let commit = fields.next()?;
+        let parent = fields.next()?;
+        if commit != previous {
+            return None;
+        }
+        previous = parent;
+        // A merge may carry edits beyond the reviewed side. Compare against Git's
+        // automatic remerge, and keep the entire merge on conflict or probe failure.
+        let covered = accounted(commit)
+            || fields.next().is_some_and(|side| {
+                fields.next().is_none()
+                    && accounted(side)
+                    && checkout_read(task, &["merge-tree", "--write-tree", parent, side])
+                        .is_some_and(|merged| {
+                            checkout_read(task, &["rev-parse", &format!("{commit}^{{tree}}")])
+                                .is_some_and(|tree| merged == tree)
+                        })
+            });
+        if covered {
+            if end != commit {
+                files.extend(checkout_span(task, commit, end)?);
+            }
+            end = parent;
+        }
+    }
+    if previous != base {
+        return None;
+    }
+    if end != base {
+        files.extend(checkout_span(task, base, end)?);
+    }
+    Some(files)
+}
+
+fn checkout_span(task: &Task, base: &str, tip: &str) -> Option<Vec<FileChange>> {
+    let read = |args: &[&str]| checkout_read(task, args);
+    let diff = |format| {
+        read(&[
+            "diff",
+            "--no-renames",
+            "-z",
+            format,
+            "--no-relative",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            base,
+            tip,
+            "--",
+        ])
+    };
+    let mut files = parse_changes(&diff("--name-status")?, &diff("--numstat")?)?;
+    let range = format!("{base}..{tip}");
+    let touched = read(&[
+        "log",
+        "--first-parent",
+        "--diff-merges=first-parent",
+        "--format=",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        "--no-relative",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        &range,
+        "--",
+    ])?;
+    let mut seen: std::collections::BTreeSet<_> = files.iter().map(|f| f.path.clone()).collect();
+    for path in touched.split_terminator('\0').filter(|s| !s.is_empty()) {
+        if seen.insert(path.to_owned()) {
+            files.push(FileChange {
+                path: path.into(),
+                status: 'M',
+                lines: 0,
+                binary: false,
+            });
+        }
+    }
+    Some(files)
 }

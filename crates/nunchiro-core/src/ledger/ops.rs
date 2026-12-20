@@ -3,7 +3,7 @@ use super::*;
 #[path = "route.rs"]
 mod route;
 pub(crate) use route::*;
-use route::{Ruled, branch_tip, head_of, route_here, route_line, ruled};
+use route::{Ruled, branch_tip, route_here, route_line, ruled};
 
 const KEYED: &[&str] = &["new", "settle", "staff", "review"];
 
@@ -1347,12 +1347,12 @@ pub(crate) fn serve(
             // the writer's bot, or the place coordinator / item lead.
             let (by, lead) = super::item_ops::check_verdict(&task, &who, &lock, &leads_it)?;
             // Read now, with no lock: the review speaks for exactly these files.
-            let revision = revision_of(&task).ok_or(
+            let revision = round::current(&task).ok_or(
                 "the task's files cannot be read as one revision now: no review can bind to them",
             )?;
             let rev_short: String = revision.chars().take(9).collect();
-            let updated = ledger.review(
-                &task.id,
+            let updated = ledger.review_shown(
+                &task,
                 Review {
                     revision,
                     pass: verdict == "pass",
@@ -1596,7 +1596,7 @@ fn close_task_op(
     let enforce_close_guard = registry
         .lock()
         .ok()
-        .is_some_and(|s| s.close_guard_enforced());
+        .is_none_or(|s| s.close_guard_enforced());
     let receipt = ask.item.as_ref().and_then(|p| p.receipt.clone());
     let (closed, blockers) = super::close::close_item_guarded(
         registry,
@@ -1892,14 +1892,14 @@ fn protected_seen_blocks_post_merge_empty_diff_bypass() {
                 .contains("required review path")
         );
         let reviewed = ledger
-            .review(
+            .fixture_review(
                 &task.id,
                 Review {
                     revision: pin,
                     pass: true,
                     lead: false,
                     name: "Reviewer".into(),
-                    by: "review".into(),
+                    by: "reviewer".into(),
                     at: 4,
                     note: String::new(),
                 },

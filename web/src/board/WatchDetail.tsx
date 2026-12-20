@@ -9,6 +9,7 @@ import { sessionName } from '../Sidebar';
 import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
+import { CoreBrief } from './Route';
 import { Briefing } from './Briefing';
 import { startCard } from './CardEditor';
 import { agentSession } from './CardView';
@@ -104,6 +105,7 @@ export function WatchDetail({
   onUndo,
   onRename,
   onClose,
+  onItem,
   onOpenSession,
   onEdit,
 }: {
@@ -120,10 +122,12 @@ export function WatchDetail({
   onUndo: (card: Card) => Promise<void>;
   onRename?: (card: Card, title: string) => Promise<void>;
   onClose: () => void;
+  onItem: (id: string) => void;
   onOpenSession: (id: string) => void;
   onEdit?: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
   // Ticket 297 item 3: the width is dragged (or keyed) from the edge and kept in this window; maximise is for this open only.
   const [width, setWidth] = useState<number | null>(loadDetailWidth);
   const [max, setMax] = useState(false);
@@ -196,7 +200,7 @@ export function WatchDetail({
   return (
     <>
       {!max && <div className="wdiv" role="separator" aria-orientation="vertical" aria-label={t('board.watch.resize')} aria-valuenow={width ?? DETAIL_W} aria-valuemin={DETAIL_MIN} tabIndex={0} title={t('board.watch.resizeTip')} onPointerDown={drag} onKeyDown={nudge} onDoubleClick={reset} />}
-      <aside ref={panel} className="wdetail" role="complementary" aria-label={t('board.watch.detail')} data-detail={key} data-max={max ? '' : undefined} data-sized={width ? '' : undefined} style={width && !max ? { width } : undefined}>
+      <aside ref={panel} tabIndex={-1} className="wdetail" role="complementary" aria-label={t('board.watch.detail')} data-detail={key} data-max={max ? '' : undefined} data-sized={width ? '' : undefined} style={width && !max ? { width } : undefined}>
         <header className="wdh">
           {renaming && card.source === 'manual' && onRename ? (
             <InlineTitle
@@ -241,6 +245,7 @@ export function WatchDetail({
           historyPanelId={historyPanelId}
         />
         <div role="tabpanel" id={detailsPanelId} aria-labelledby={detailsTabId} className="wdb" hidden={tab !== 'details'}>
+          {card.source === 'item' && <CoreBrief t={t} core={core} card={card} sessions={sessions} open={onOpenSession} jump={onItem} />}
           <Briefing t={t} core={core} card={card} session={session} agent={agent} role={role} column={column} columns={columns} sid={sid} place={place} kind={column ? columnIconKind(column) : BUCKET_ICON[bucket]} done={done} since={since} created={created} now={now} pr={pr} />
         </div>
         <div role="tabpanel" id={historyPanelId} aria-labelledby={historyTabId} className="wdb wdb-hist" hidden={tab !== 'history'}>

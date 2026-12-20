@@ -101,7 +101,7 @@ import { load as loadWindow, save as saveWindow } from './chrome/windowState'; /
 import { useDecisionJump } from './decisions/useDecisionJump'; // needs 183
 import { useGlobalKeys, useKeySink } from './chrome/useGlobalKeys'; // needs 183
 import { usePaneMode } from './layout/usePaneMode'; // needs 183
-import { useBoardRail } from './board/useBoardRail'; // needs 183
+import { useBoardRail, useSessionCard, returnToCard } from './board/useBoardRail'; // needs 183
 import { useRailFold, useRails } from './layout/useRails'; // needs 183
 import { useSplitGlue } from './split/useSplitGlue'; // needs 183
 import { useCoreLink, useTurnCue } from './chrome/useCoreLink'; // needs 183
@@ -464,6 +464,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   }, []);
   useQuoteHost({ sessions, current, connected, termComposer, open, composer, setComposerHidden }); // Diff and file lines to the composer
   const { bodyRef, fold, foldKey, foldName, foldOf } = useRailFold({ layout, editing, settings, active, bars }); // v1a-60
+  const sessionCard = useSessionCard(current?.id);
   const { toggleBoard } = useBoardRail({ core, setOverlay }); // V2.5-54 A7; v25f: the Board modal
   // v1b-28: each kind's window view is its registry entry (layout/windows.tsx); this is what the window hands it.
   // Ticket 1038: My browser's notes go to the session in front, else the last focused one that still takes a message.
@@ -591,6 +592,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
             <span className="sp" />
             <span className="kbd">{label(bindings['palette.open']?.[0] ?? '', bindings)}</span>
           </button>
+          {sessionCard && <button type="button" className="btag" onClick={() => returnToCard(sessionCard)}>{t('board.brief.back')}</button>}
           <button type="button" className="titleprs" data-hint-skip aria-label={t('prQueue.title')} data-tip={t('prQueue.title')} onClick={openPrQueue}>
             <Icon name="git-branch" size={14} />
           </button>

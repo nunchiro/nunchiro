@@ -91,3 +91,8 @@ export const peekPrView = (core: CoreClient, url: string): PrView | null => {
   const c = caches.get(core);
   return c?.merged.get(url) ?? c?.recent.get(url)?.view ?? null;
 };
+
+export async function readChip(core: CoreClient, id: string) {
+  const reply = await core.request({ op: 'pr_chip', id }) as { chip: PrChipData | null };
+  return reply.chip;
+}

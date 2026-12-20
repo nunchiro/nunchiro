@@ -2906,6 +2906,97 @@
       ],
       "type": "object"
     },
+    "BriefDelivery": {
+      "description": "Delivery is credited only for this exact send on this reviewer session.",
+      "properties": {
+        "acked": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "send": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "acked"
+      ],
+      "type": "object"
+    },
+    "Briefing": {
+      "properties": {
+        "blocked": {
+          "items": {
+            "$ref": "#/$defs/Fact4"
+          },
+          "type": "array"
+        },
+        "lineage": {
+          "items": {
+            "$ref": "#/$defs/LineageHop"
+          },
+          "type": "array"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review_pending": {
+          "$ref": "#/$defs/Fact3"
+        },
+        "review_pin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review_stale": {
+          "$ref": "#/$defs/Fact3"
+        },
+        "route_line": {
+          "$ref": "#/$defs/Fact2"
+        },
+        "title": {
+          "$ref": "#/$defs/Fact"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "route_line",
+        "review_stale",
+        "review_pending",
+        "lineage",
+        "blocked"
+      ],
+      "type": "object"
+    },
     "BrowserStatus": {
       "description": "Settings > Browser access: what the window shows and changes (window only, `BrowserFrame`).",
       "properties": {
@@ -4411,6 +4502,25 @@
       ],
       "type": "object"
     },
+    "Dependency": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "stage",
+        "title"
+      ],
+      "type": "object"
+    },
     "Detail": {
       "properties": {
         "active_days": {
@@ -5397,6 +5507,66 @@
       "type": "string"
     },
     "Fact": {
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/FactBy"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "by"
+      ],
+      "type": "object"
+    },
+    "Fact2": {
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/FactBy"
+        },
+        "value": {
+          "$ref": "#/$defs/RouteLine"
+        }
+      },
+      "required": [
+        "value",
+        "by"
+      ],
+      "type": "object"
+    },
+    "Fact3": {
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/FactBy"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "by"
+      ],
+      "type": "object"
+    },
+    "Fact4": {
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/FactBy"
+        },
+        "value": {
+          "$ref": "#/$defs/Dependency"
+        }
+      },
+      "required": [
+        "value",
+        "by"
+      ],
+      "type": "object"
+    },
+    "Fact5": {
       "description": "One index line. `date` and `from` are absent on a line someone wrote by hand.",
       "properties": {
         "date": {
@@ -5423,6 +5593,15 @@
         "text"
       ],
       "type": "object"
+    },
+    "FactBy": {
+      "enum": [
+        "core",
+        "owner",
+        "lead",
+        "seat"
+      ],
+      "type": "string"
     },
     "Failed": {
       "description": "Ticket 373: one failing check, outside text: the window shows it as text and a link, and the fix prompt wraps it as\nuntrusted data.",
@@ -7483,6 +7662,17 @@
             "null"
           ]
         },
+        "brief_delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BriefDelivery"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Receipt for a revision-specific independent review."
+        },
         "briefed": {
           "description": "Slice h: its first prompt from the lead carried the notes it reads.",
           "type": "boolean"
@@ -7496,7 +7686,7 @@
               "type": "null"
             }
           ],
-          "description": "Who authored this seat's brief; absent on pre-M2 seats (strictly read as briefed by a session; §2.1, §5.3)."
+          "description": "Who authored this seat's brief."
         },
         "caps": {
           "anyOf": [
@@ -7648,6 +7838,13 @@
             "$ref": "#/$defs/Blocker"
           },
           "type": "array"
+        },
+        "checkout_base": {
+          "description": "Project HEAD at creation for tasks that use the checkout directly.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "close_warning": {
           "description": "One-line confirmation note when the owner closes an item with open work (§3.5).",
@@ -8416,6 +8613,33 @@
       "required": [
         "label",
         "value"
+      ],
+      "type": "object"
+    },
+    "LineageHop": {
+      "properties": {
+        "item": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "label"
       ],
       "type": "object"
     },
@@ -11549,7 +11773,7 @@
       "properties": {
         "added": {
           "items": {
-            "$ref": "#/$defs/Fact"
+            "$ref": "#/$defs/Fact5"
           },
           "type": "array"
         },
@@ -11592,7 +11816,7 @@
         },
         "removed": {
           "items": {
-            "$ref": "#/$defs/Fact"
+            "$ref": "#/$defs/Fact5"
           },
           "type": "array"
         },
@@ -11877,6 +12101,12 @@
           "description": "\"Heavy work on this Mac: One at a time\" (`task heavy one|auto`, auto): one heavy job of this place at a time.",
           "type": "boolean"
         },
+        "pins": {
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentKind"
+          },
+          "type": "object"
+        },
         "policy": {
           "description": "The owner's `[[policy]]` rows in force (`policy.rs`); empty: the profile's bundle. Written only from Settings or\na playbook edit the owner said yes to (K2).",
           "items": {
@@ -11939,12 +12169,12 @@
           "type": "string"
         },
         "way": {
+          "default": "auto",
           "description": "Review policy: auto, team (Always, also legacy strict), or solo (Manual).",
           "type": "string"
         }
       },
       "required": [
-        "way",
         "seats"
       ],
       "type": "object"
@@ -14818,6 +15048,22 @@
           "required": [
             "type",
             "pins"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "briefing": {
+              "$ref": "#/$defs/Briefing"
+            },
+            "type": {
+              "const": "board_brief",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "briefing"
           ],
           "type": "object"
         },
@@ -19149,6 +19395,60 @@
         },
         {
           "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "board_brief",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "expected": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "op": {
+              "const": "board_pin",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
             "completion_seq": {
               "format": "uint64",
               "minimum": 0,
@@ -23254,6 +23554,10 @@
           "type": "string"
         }
       ]
+    },
+    "RouteLine": {
+      "description": "Compact one-line core-composed route explanation (at most `ROUTE_LINE_MAX` chars) shown on board cards.",
+      "type": "string"
     },
     "RouteRule": {
       "description": "Whether a role lets the router switch harness/model (`Follow`) or stays pinned (`Pinned`).",
@@ -27457,7 +27761,7 @@
         "facts": {
           "description": "The index, newest first.",
           "items": {
-            "$ref": "#/$defs/Fact"
+            "$ref": "#/$defs/Fact5"
           },
           "type": "array"
         },

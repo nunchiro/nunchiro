@@ -23,6 +23,7 @@ fn seat(id: &str, follows: Option<&str>, at: u64) -> Seat {
         family: None,
         kind: None,
         follows: follows.map(String::from),
+        brief_delivery: None,
         briefed_by: None,
         keep_open: false,
         caps: None,

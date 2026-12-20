@@ -3,6 +3,7 @@
 // Column layout and "None" for an empty column follow Orca's agent board (dashboard-popout, MIT, Lovecast Inc.; notice and
 // commit in watch.ts).
 import { Fragment, useEffect, useState, type KeyboardEvent } from 'react';
+import { Route } from './Route';
 import type { CoreClient } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
 import { Icon } from '../icons/Icon';
@@ -17,7 +18,7 @@ import { RefLink, WaitsOn } from './CardParts';
 import { keyOf, type Card } from './model';
 import { startCard } from './CardEditor';
 import { elapsed, morph, summaryOf, type Bucket } from './watch';
-import { kindOfChip, STATE_PRESENTATION } from './prFacts';
+import { kindOfChip, readChip, STATE_PRESENTATION } from './prFacts';
 import { Archive, DoneDays } from './Archive';
 import { ColIcon, type ColIconKind } from './Columns';
 import './watch.css';
@@ -49,8 +50,8 @@ export function usePrChip(core: CoreClient, card: Card, on = true): { chip: PrCh
     setChip(null);
     if (!on || !sid) return;
     let active = true;
-    void core.request({ op: 'pr_chip', id: sid }).then(
-      (reply) => active && setChip((reply as { chip: PrChipData | null }).chip),
+    void readChip(core, sid).then(
+      (value) => active && setChip(value),
       () => {},
     );
     return () => {
@@ -189,6 +190,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
           {showProject && card.project && <span className="btag" title={card.project}> {base(card.project)}</span>}
         </span>
       </div>
+      <Route t={t} core={core} card={card} sessions={ctx.sessions} />
       {(ref || waits.length > 0) && (
         <span className="bmt wmt">
           {ref && <RefLink t={t} card={card} fallback={ctx.coordinator} />}

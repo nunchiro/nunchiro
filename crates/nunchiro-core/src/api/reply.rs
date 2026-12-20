@@ -350,6 +350,9 @@ pub enum Reply {
         pins: Vec<String>,
     },
     // v1b-15
+    BoardBrief {
+        briefing: Box<crate::api::Briefing>,
+    },
     BoardSnapshot {
         board: crate::board::Snapshot,
     },

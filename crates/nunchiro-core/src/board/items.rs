@@ -27,6 +27,7 @@ pub(super) struct Derived {
     pub next_actor: &'static str,
     pub wait_note: Option<String>,
     pub stale: bool,
+    pub review_stale: bool,
 }
 
 /// Derives a code item's status via the shared §3.3 ledger derivation function:
@@ -42,6 +43,7 @@ pub(super) fn derive_code(
     let stale = seat_is_stale(task, sessions);
     let seat_needs_you = seat_needs_decision(task, sessions);
     let (phase, any_working, writer_unsettled) = derive_phase(task, sessions);
+    let review_stale = crate::ledger::round::stale(task);
     let core = derive_item_status(
         task,
         &DeriveFacts {
@@ -51,7 +53,7 @@ pub(super) fn derive_code(
             any_working,
             writer_unsettled,
             in_review: phase == State::Review,
-            review_stale: false,
+            review_stale,
         },
     );
     let board_state = status_board_state(core.status);
@@ -60,7 +62,11 @@ pub(super) fn derive_code(
         "needs_you" => State::NeedsDecision,
         _ => phase,
     };
-    let why = derive_reason(task, sessions, seen, core.status).map_or(core.why, String::from);
+    let why = if review_stale && matches!(core.status, "review" | "planned") {
+        "review out of date".into()
+    } else {
+        derive_reason(task, sessions, seen, core.status).map_or(core.why, String::from)
+    };
     Derived {
         status: core.status,
         phase,
@@ -68,6 +74,7 @@ pub(super) fn derive_code(
         why,
         next_actor: core.next_actor,
         wait_note: core.wait_note,
+        review_stale,
         stale: task.closed.is_none() && stale,
     }
 }
@@ -702,6 +709,9 @@ fn build_item_card(
         "id": task.id, "source": "item", "title": task.title, "note": display.note,
         "text": display.text, "task": task.id,
         "session_id": collapsed.first().map(|w| w.current.clone()),
+        "parent":task.parent, "route_line":super::brief::route(task,sessions), "review_stale":derived.review_stale,
+        "review_pending":crate::ledger::round::pending(task),
+        "route_session":task.seats.last().map(|s|&s.session),
         "project": task.place, "column": col.id, "state": state, "stale": derived.stale,
         "updated_at": task.updated, "group": display.group, "ref": display.reference,
         "receipt": receipt, "waits_on": task.after, "attachments": attachments,

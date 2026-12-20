@@ -52,20 +52,25 @@ fn stage(t: &Task) -> &str {
     }
 }
 
-/// What `t` still waits for among `all`: each id of `after` whose task has not landed. An id the ledger no longer
-/// holds waits for nothing.
-/// shortcut: a dropped blocker pruned with the oldest closed tasks (`CLOSED_KEPT`) stops holding its waiter; a
-/// tombstone when a place closes that many tasks while one waits.
+/// A missing record carries no proof of landing. Keep its id until the owner clears the edge.
 pub fn blockers(t: &Task, all: &[Task]) -> Vec<Blocker> {
     t.after
         .iter()
-        .filter_map(|id| all.iter().find(|b| b.id == *id))
-        .filter(|b| !landed(b))
-        .map(|b| Blocker {
-            id: b.id.clone(),
-            title: b.title.clone(),
-            stage: stage(b).into(),
-            dropped: b.closed.as_ref().is_some_and(|c| c.how != "done"),
+        .filter_map(|id| {
+            let Some(b) = all.iter().find(|b| b.id == *id && b.place == t.place) else {
+                return Some(Blocker {
+                    id: id.clone(),
+                    title: id.clone(),
+                    stage: "missing".into(),
+                    dropped: true,
+                });
+            };
+            (!landed(b)).then(|| Blocker {
+                id: b.id.clone(),
+                title: b.title.clone(),
+                stage: stage(b).into(),
+                dropped: b.closed.as_ref().is_some_and(|c| c.how != "done"),
+            })
         })
         .collect()
 }

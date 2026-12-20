@@ -78,6 +78,11 @@ export interface ItemEvent {
 }
 export type ItemStatus = 'planned' | 'working' | 'review' | 'waiting' | 'needs_you' | 'done' | 'dropped';
 export interface Card {
+  parent?: string | null;
+  route_session?: string | null;
+  route_line?: string;
+  review_stale?: boolean;
+  review_pending?: boolean;
   id: string;
   /** `integration` cards come from ticket 17's sources; this widget shows them but does not move them. */
   source: 'session' | 'manual' | 'item' | 'integration';

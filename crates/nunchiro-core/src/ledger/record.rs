@@ -5,7 +5,29 @@ use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
 impl Ledger {
     /// The review of what the worktrees hold now. A later review replaces it.
     pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
-        let kind = self.kind(id, Some(&review.revision));
+        let task = self
+            .list()?
+            .into_iter()
+            .find(|t| t.id == id)
+            .ok_or("board item not found")?;
+        self.review_shown(&task, review)
+    }
+
+    pub(super) fn review_shown(&self, task: &Task, review: Review) -> Result<Task, String> {
+        let kind = super::ops::changed(task, Some(&review.revision)).kind();
+        if super::round::current(task).as_ref() != Some(&review.revision) {
+            return Err("review requires an acknowledged brief for the current revision".into());
+        }
+        self.record_verdict(&task.id, review, kind, task.seq)
+    }
+
+    pub(super) fn record_verdict(
+        &self,
+        id: &str,
+        review: Review,
+        kind: Option<String>,
+        seq: u64,
+    ) -> Result<Task, String> {
         self.change_then(
             |s| {
                 let t = s
@@ -13,6 +35,11 @@ impl Ledger {
                     .iter_mut()
                     .find(|t| t.id == id && t.closed.is_none())
                     .ok_or_else(|| format!("no open task {id}"))?;
+                if t.seq != seq || !super::round::valid(t, &review) {
+                    return Err(
+                        "review requires an acknowledged brief for the current revision".into(),
+                    );
+                }
                 t.updated = review.at;
                 t.merge = None; // the yes was for the earlier review's files
                 fixed(t, &review);

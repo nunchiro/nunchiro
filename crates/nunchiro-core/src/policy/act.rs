@@ -219,7 +219,11 @@ fn review(registry: &Registry, task: &Task, rev: Option<&str>) -> Result<Did, St
     if task.watch.breaker_open {
         return Ok(Did::Skipped("start breaker is open".into()));
     }
-    if rev.is_some_and(|r| task.review.as_ref().is_some_and(|v| v.revision == r)) {
+    if rev.is_some_and(|r| {
+        task.review
+            .as_ref()
+            .is_some_and(|v| v.revision == r && crate::ledger::round::valid(task, v))
+    }) {
         return Ok(Did::Skipped("a verdict exists at this revision".into()));
     }
     let reviewing = {
@@ -241,11 +245,9 @@ fn forward(
     writer: Option<&WriterView>,
     rev: Option<&str>,
 ) -> Result<Did, String> {
-    let Some(review) = task
-        .review
-        .as_ref()
-        .filter(|r| !r.pass && Some(r.revision.as_str()) == rev)
-    else {
+    let Some(review) = task.review.as_ref().filter(|r| {
+        !r.pass && Some(r.revision.as_str()) == rev && crate::ledger::round::valid(task, r)
+    }) else {
         return Ok(Did::Skipped("no verdict changes at this revision".into()));
     };
     let Some(w) = writer.filter(|w| w.live) else {
@@ -741,6 +743,7 @@ fn follows_seat(
         family: known.map(|k| k.1),
         kind: Some(session.kind),
         follows: Some(spec.p.old.clone()),
+        brief_delivery: None,
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
         caps: None,

@@ -23,7 +23,7 @@ const READ_ONLY: [&str; 2] = ["-c", "log.showSignature=false"];
 
 /// `git` in `dir`, read only: no optional locks (no index refresh), no fsmonitor hook, unquoted paths,
 /// no prompt, no lazy fetch of a missing object (a promisor remote), nothing in `READ_ONLY`, no filter (`drivers`)
-/// and no `merge-tree` while a merge driver is configured. The stdout of a successful run, else git's error.
+/// and no `merge-tree` or `--remerge-diff` while a merge driver is configured. The stdout of a successful run, else git's error.
 /// Ticket 403 item 16b: stdout that reaches `OUTPUT_CAP` may be cut, so the read is refused (unknown, never a partial
 /// answer); `git_read_cut` is for the callers that handle a cut listing themselves.
 pub(crate) fn git_read(
@@ -51,8 +51,8 @@ fn read(
     let deadline = Instant::now() + timeout;
     let recurse = RECURSES.contains(&subcommand(args));
     let (filters, merge_driver) = drivers(dir, recurse, deadline, LISTING_CAP)?;
-    if merge_driver && subcommand(args) == "merge-tree" {
-        return Err("git merge-tree: the folder configures a merge driver".into());
+    if merge_driver && (subcommand(args) == "merge-tree" || args.contains(&"--remerge-diff")) {
+        return Err("git: the folder configures a merge driver".into());
     }
     let args = fetch_args(args);
     let mut c = git_in(dir);

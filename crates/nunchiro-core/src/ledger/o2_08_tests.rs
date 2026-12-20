@@ -565,6 +565,8 @@ fn o2_08_task_prove_and_proof_core_rule_enforce_sandbox_receipt_at_current_revis
     // Owner sets judge and proof = "core" (agents cannot set proof rule).
     let place = ledger
         .set_rule(&repo, |p| {
+            // Isolate the explicit proof rule from Auto's independent judge-input review.
+            p.way = "solo".into();
             super::ops::rule(p, "judge", "grep -q pass ok.txt", None)?;
             super::ops::rule(p, "proof", "core", None)?;
             Ok(())
@@ -1018,10 +1020,10 @@ fn k9_compute_unmerged_fails_closed_when_place_head_unreadable() {
 }
 
 #[test]
-fn k9_warn_mode_default_logs_and_allows_while_still_refusing_item_changed_and_proof_core() {
-    // 1) Feature parser defaults to warn (false) unless explicitly `"enforce"`.
+fn k9_explicit_warn_mode_logs_and_allows_while_still_refusing_item_changed_and_proof_core() {
+    // 1) Enforcement is on unless explicitly set to warn.
     let mut features = std::collections::BTreeMap::new();
-    assert!(!super::close::close_guard_enforced(&features));
+    assert!(super::close::close_guard_enforced(&features));
     features.insert(
         super::close::CLOSE_GUARD_FEATURE.into(),
         serde_json::json!("warn"),
@@ -1132,7 +1134,7 @@ fn k9_warn_mode_default_logs_and_allows_while_still_refusing_item_changed_and_pr
         &|_| std::collections::BTreeMap::new(),
         &|_| Ok(std::collections::BTreeMap::new()),
     )
-    .expect("warn mode (Phase 1 default) must allow close with open work");
+    .expect("explicit warn mode must allow close with open work");
     assert!(closed.closed.is_some());
     assert_eq!(
         blockers,
@@ -1271,14 +1273,17 @@ fn close_prerequisite(how: &str, is_owner: bool, dirty: bool) -> Task {
             .set_place(&task.place, Some("solo"), None, None)
             .unwrap();
     } else if !is_owner {
-        // An empty diff still needs an exact pass under the default Always policy.
+        // An empty diff still needs an exact pass under an explicit Always policy.
+        ledger
+            .set_place(&task.place, Some("team"), None, None)
+            .unwrap();
         assert!(
             agent_done(&ledger, &task)
                 .unwrap_err()
                 .contains("not approved")
         );
         ledger
-            .review(
+            .fixture_review(
                 &task.id,
                 Review {
                     revision: revision_of(&task).unwrap(),
@@ -1607,7 +1612,7 @@ fn agent_done_on_protected_path_without_pass_is_refused() {
                 "expected review refusal, got {refusal:?}"
             );
             ledger
-                .review(
+                .fixture_review(
                     &task.id,
                     Review {
                         revision: revision_of(&task).unwrap(),
@@ -1682,7 +1687,7 @@ fn an_old_pass_cannot_cover_new_or_unreadable_changes() {
         })
         .unwrap();
     ledger
-        .review(
+        .fixture_review(
             &task.id,
             Review {
                 revision: revision_of(&task).unwrap(),
@@ -1765,21 +1770,25 @@ fn check_landed_risk(expected: Reason, edit: impl FnOnce(&Path)) {
         );
         let verdict = |lead, pass| {
             ledger
-                .review(
+                .fixture_review(
                     &moved.id,
                     Review {
                         revision: pin.clone(),
                         pass,
                         lead,
                         name: "Reviewer".into(),
-                        by: "review".into(),
+                        by: "reviewer".into(),
                         at: 6,
                         note: String::new(),
                     },
                 )
                 .unwrap()
         };
-        assert_eq!(policy(&verdict(true, true), &empty), risk);
+        let Need::Review(mut reasons) = policy(&verdict(true, true), &empty) else {
+            panic!()
+        };
+        assert_eq!(reasons.pop(), Some(Reason::Requested));
+        assert_eq!(Need::Review(reasons), risk);
         let failed = verdict(false, false);
         let Need::Review(reasons) = policy(&failed, &empty) else {
             panic!()

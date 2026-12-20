@@ -1,6 +1,23 @@
 // ORCH-2 O2-07: Work Item (`Source::Item`) board card chips, Waiting column state, and Details/History panel rows.
 declare module '../index' {
   interface AreaKeys {
+    "board.brief.missions": true;
+    "board.brief.back": true;
+    "board.brief.change": true;
+    "board.brief.continue": true;
+    "board.brief.none": true;
+    "board.brief.always": true;
+    "board.brief.pinned": true;
+    "board.brief.undo": true;
+    "board.brief.core": true;
+    "board.brief.lead": true;
+    "board.brief.seat": true;
+    "board.brief.owner": true;
+    "board.brief.stale": true;
+    "board.brief.pending": true;
+    "board.brief.missing": true;
+    "board.brief.blocked": true;
+    "board.brief.lineage": true;
     "board.state.waiting": true;
     "board.item.waitingChip": true;
     "board.item.prChip": true;
@@ -32,6 +49,23 @@ declare module '../index' {
 }
 
 export const en = {
+  "board.brief.missions": "Active missions",
+  "board.brief.back": "Back to card",
+  "board.brief.change": "Change",
+  "board.brief.continue": "Continue on…",
+  "board.brief.none": "No other account",
+  "board.brief.always": "Always for reviews here",
+  "board.brief.pinned": "Reviewer pinned",
+  "board.brief.undo": "Undo",
+  "board.brief.core": "Core verified",
+  "board.brief.lead": "Lead claim",
+  "board.brief.seat": "Seat claim",
+  "board.brief.owner": "Owner",
+  "board.brief.stale": "Review out of date",
+  "board.brief.pending": "Brief delivery pending",
+  "board.brief.missing": "Missing dependency",
+  "board.brief.blocked": "Blocked by",
+  "board.brief.lineage": "Lineage",
   "board.state.waiting": "waiting",
   "board.item.waitingChip": "waiting · {note}",
   "board.item.prChip": "PR #{n}",
@@ -62,6 +96,23 @@ export const en = {
 };
 
 export const ko = {
+  "board.brief.missions": "진행 중인 미션",
+  "board.brief.back": "카드로 돌아가기",
+  "board.brief.change": "변경",
+  "board.brief.continue": "다른 계정에서 계속…",
+  "board.brief.none": "다른 계정 없음",
+  "board.brief.always": "여기에서 항상 검토에 사용",
+  "board.brief.pinned": "검토자 고정됨",
+  "board.brief.undo": "실행 취소",
+  "board.brief.core": "코어 확인",
+  "board.brief.lead": "리드 보고",
+  "board.brief.seat": "작업자 보고",
+  "board.brief.owner": "소유자",
+  "board.brief.stale": "검토 후 변경됨",
+  "board.brief.pending": "브리프 전송 대기 중",
+  "board.brief.missing": "누락된 의존 항목",
+  "board.brief.blocked": "차단 원인",
+  "board.brief.lineage": "계보",
   "board.state.waiting": "대기",
   "board.item.waitingChip": "대기 · {note}",
   "board.item.prChip": "PR #{n}",
@@ -92,6 +143,23 @@ export const ko = {
 };
 
 export const ja = {
+  "board.brief.missions": "進行中のミッション",
+  "board.brief.back": "カードに戻る",
+  "board.brief.change": "変更",
+  "board.brief.continue": "別のアカウントで続行…",
+  "board.brief.none": "他のアカウントなし",
+  "board.brief.always": "ここでのレビューに常に使用",
+  "board.brief.pinned": "レビュアーを固定しました",
+  "board.brief.undo": "元に戻す",
+  "board.brief.core": "コアが確認",
+  "board.brief.lead": "リードの報告",
+  "board.brief.seat": "担当者の報告",
+  "board.brief.owner": "所有者",
+  "board.brief.stale": "レビューが古くなっています",
+  "board.brief.pending": "依頼の配信待ち",
+  "board.brief.missing": "依存先が見つかりません",
+  "board.brief.blocked": "ブロック中",
+  "board.brief.lineage": "親子関係",
   "board.state.waiting": "待機中",
   "board.item.waitingChip": "待機 · {note}",
   "board.item.prChip": "PR #{n}",
@@ -122,6 +190,23 @@ export const ja = {
 };
 
 export const zhHans = {
+  "board.brief.missions": "进行中的任务",
+  "board.brief.back": "返回卡片",
+  "board.brief.change": "更改",
+  "board.brief.continue": "切换账号继续…",
+  "board.brief.none": "没有其他账号",
+  "board.brief.always": "始终在此使用此工具审核",
+  "board.brief.pinned": "已固定审核者",
+  "board.brief.undo": "撤销",
+  "board.brief.core": "核心已验证",
+  "board.brief.lead": "负责人报告",
+  "board.brief.seat": "执行者报告",
+  "board.brief.owner": "所有者",
+  "board.brief.stale": "审核已过期",
+  "board.brief.pending": "等待发送简报",
+  "board.brief.missing": "缺少依赖项",
+  "board.brief.blocked": "受阻于",
+  "board.brief.lineage": "沿袭关系",
   "board.state.waiting": "等待中",
   "board.item.waitingChip": "等待 · {note}",
   "board.item.prChip": "PR #{n}",
@@ -152,6 +237,23 @@ export const zhHans = {
 };
 
 export const zhHant = {
+  "board.brief.missions": "進行中的任務",
+  "board.brief.back": "返回卡片",
+  "board.brief.change": "變更",
+  "board.brief.continue": "切換帳號繼續…",
+  "board.brief.none": "沒有其他帳號",
+  "board.brief.always": "一律在此使用此工具審查",
+  "board.brief.pinned": "已固定審查者",
+  "board.brief.undo": "復原",
+  "board.brief.core": "核心已驗證",
+  "board.brief.lead": "負責人報告",
+  "board.brief.seat": "執行者報告",
+  "board.brief.owner": "擁有者",
+  "board.brief.stale": "審查已過期",
+  "board.brief.pending": "等待傳送簡報",
+  "board.brief.missing": "缺少相依項目",
+  "board.brief.blocked": "受阻於",
+  "board.brief.lineage": "沿襲關係",
   "board.state.waiting": "等待中",
   "board.item.waitingChip": "等待 · {note}",
   "board.item.prChip": "PR #{n}",
@@ -182,6 +284,23 @@ export const zhHant = {
 };
 
 export const es = {
+  "board.brief.missions": "Misiones activas",
+  "board.brief.back": "Volver a la tarjeta",
+  "board.brief.change": "Cambiar",
+  "board.brief.continue": "Continuar en…",
+  "board.brief.none": "No hay otra cuenta",
+  "board.brief.always": "Usar siempre para revisar aquí",
+  "board.brief.pinned": "Revisor fijado",
+  "board.brief.undo": "Deshacer",
+  "board.brief.core": "Verificado por el núcleo",
+  "board.brief.lead": "Informe del líder",
+  "board.brief.seat": "Informe del agente",
+  "board.brief.owner": "Propietario",
+  "board.brief.stale": "Cambios tras la revisión",
+  "board.brief.pending": "Envío pendiente",
+  "board.brief.missing": "Dependencia ausente",
+  "board.brief.blocked": "Bloqueado por",
+  "board.brief.lineage": "Linaje",
   "board.state.waiting": "esperando",
   "board.item.waitingChip": "esperando · {note}",
   "board.item.prChip": "PR #{n}",
@@ -212,6 +331,23 @@ export const es = {
 };
 
 export const fr = {
+  "board.brief.missions": "Missions en cours",
+  "board.brief.back": "Retour à la carte",
+  "board.brief.change": "Modifier",
+  "board.brief.continue": "Continuer sur…",
+  "board.brief.none": "Aucun autre compte",
+  "board.brief.always": "Toujours utiliser pour les revues ici",
+  "board.brief.pinned": "Relecteur épinglé",
+  "board.brief.undo": "Annuler",
+  "board.brief.core": "Vérifié par le noyau",
+  "board.brief.lead": "Bilan du responsable",
+  "board.brief.seat": "Bilan de l’agent",
+  "board.brief.owner": "Propriétaire",
+  "board.brief.stale": "Revue obsolète",
+  "board.brief.pending": "Envoi en attente",
+  "board.brief.missing": "Dépendance manquante",
+  "board.brief.blocked": "Bloqué par",
+  "board.brief.lineage": "Filiation",
   "board.state.waiting": "en attente",
   "board.item.waitingChip": "en attente · {note}",
   "board.item.prChip": "PR #{n}",
@@ -242,6 +378,23 @@ export const fr = {
 };
 
 export const pt = {
+  "board.brief.missions": "Missões ativas",
+  "board.brief.back": "Voltar ao cartão",
+  "board.brief.change": "Alterar",
+  "board.brief.continue": "Continuar em…",
+  "board.brief.none": "Nenhuma outra conta",
+  "board.brief.always": "Sempre usar para revisões aqui",
+  "board.brief.pinned": "Revisor fixado",
+  "board.brief.undo": "Desfazer",
+  "board.brief.core": "Verificado pelo núcleo",
+  "board.brief.lead": "Relato do líder",
+  "board.brief.seat": "Relato do agente",
+  "board.brief.owner": "Proprietário",
+  "board.brief.stale": "Revisão desatualizada",
+  "board.brief.pending": "Envio pendente",
+  "board.brief.missing": "Dependência ausente",
+  "board.brief.blocked": "Bloqueado por",
+  "board.brief.lineage": "Linhagem",
   "board.state.waiting": "aguardando",
   "board.item.waitingChip": "aguardando · {note}",
   "board.item.prChip": "PR #{n}",

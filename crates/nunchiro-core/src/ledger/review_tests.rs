@@ -147,3 +147,268 @@ fn a_custom_read_only_role_without_verdict_is_no_review() {
     );
     let _ = std::fs::remove_dir_all(&home);
 }
+
+fn round_seat(revision: &str, acked: bool) -> Seat {
+    serde_json::from_value(serde_json::json!({
+        "session":"reader", "name":"Reader", "role":"reviewer", "writes":false,
+        "verdict":true, "at":2, "brief_delivery":{"revision":revision,"acked":acked}
+    }))
+    .unwrap()
+}
+
+fn approval(revision: String) -> Review {
+    Review {
+        revision,
+        by: "reader".into(),
+        name: "Reader".into(),
+        pass: true,
+        lead: false,
+        at: 3,
+        note: String::new(),
+    }
+}
+
+#[test]
+fn board_review_pending_delivery_has_no_credit() {
+    let mut task = policy_task();
+    task.seats.push(round_seat("current", false));
+    task.review = Some(approval("current".into()));
+    assert!(!passed(&task, Some("current")));
+}
+
+#[test]
+fn board_review_rejects_advanced_head() {
+    policy_worktree("team", |home, ledger, task| {
+        let shown = revision_of(task).unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.seats.push(round_seat(&shown, true));
+                Ok(true)
+            })
+            .unwrap();
+        policy_git(
+            &task.worktrees[0],
+            &["commit", "--allow-empty", "-qm", "advance"],
+        );
+        let current = revision_of(task).unwrap();
+        assert_ne!(shown, current);
+        let refused = ledger.review(&task.id, approval(current)).is_err();
+        assert!(ledger.review(&task.id, approval(shown)).is_err());
+        let crate::api::Reply::BoardSnapshot { board } =
+            crate::board::handle(home, &[], crate::api::BoardReq::BoardSnapshot.into()).unwrap()
+        else {
+            panic!()
+        };
+        let card = board.cards.iter().find(|c| c["id"] == task.id).unwrap();
+        assert!(refused && card["review_stale"] == true);
+    });
+}
+
+#[test]
+fn board_review_missing_dependency_never_releases() {
+    let mut task = policy_task();
+    task.after.push("gone".into());
+    let pending = blockers(&task, &[]);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].stage, "missing");
+    assert_eq!(pending[0].id, "gone");
+}
+
+#[test]
+fn board_review_auto_and_guard_defaults() {
+    assert_eq!(Place::default().way, "auto");
+    assert!(close::close_guard_enforced(&Default::default()));
+    let mut value = serde_json::to_value(Place::default()).unwrap();
+    value.as_object_mut().unwrap().remove("way");
+    assert_eq!(serde_json::from_value::<Place>(value).unwrap().way, "auto");
+}
+
+#[test]
+fn board_review_only_the_delivered_round_can_pass() {
+    policy_worktree("team", |_, ledger, task| {
+        let pin = revision_of(task).unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                let mut seat = round_seat(&pin, false);
+                seat.brief_delivery.as_mut().unwrap().send = Some("brief".into());
+                t.seats.push(seat);
+                Ok(true)
+            })
+            .unwrap();
+        round::delivered(ledger, "reader", "other");
+        assert!(ledger.review(&task.id, approval(pin.clone())).is_err());
+        round::delivered(ledger, "reader", "brief");
+        let reviewed = ledger.review(&task.id, approval(pin.clone())).unwrap();
+        assert!(passed(&reviewed, Some(&pin)));
+        let next = ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                let mut seat = round_seat(&pin, false);
+                seat.session = "second".into();
+                t.seats.push(seat);
+                Ok(true)
+            })
+            .unwrap();
+        assert!(!passed(&next, Some(&pin)));
+        assert!(ledger.review(&task.id, approval(pin)).is_err());
+        ledger.reseat(&["reader".into()], "resumed", true).unwrap();
+        let moved = ledger.of_seat("resumed").unwrap();
+        let seat = moved.seats.iter().find(|s| s.session == "resumed").unwrap();
+        assert!(!seat.brief_delivery.as_ref().unwrap().acked);
+    });
+}
+
+#[test]
+fn board_review_size_floor_in_every_mode() {
+    for way in ["team", "auto", "solo"] {
+        let rules = Place {
+            way: way.into(),
+            ..Default::default()
+        };
+        for (count, lines) in [(6, 1), (1, 81)] {
+            let files = (0..count)
+                .map(|i| FileChange {
+                    path: i.to_string(),
+                    status: 'M',
+                    lines,
+                    binary: false,
+                })
+                .collect();
+            let Need::Review(reasons) = need(
+                &policy_task(),
+                &rules,
+                Some("tip"),
+                &Diff::Known { files },
+                Some(0),
+                Some("true"),
+            ) else {
+                panic!()
+            };
+            assert!(reasons.iter().any(|r| matches!(r, Reason::Large { .. })));
+        }
+    }
+}
+
+#[test]
+fn deleting_a_manual_prerequisite_keeps_the_waiter_blocked() {
+    let home = temp_home("missing-edge");
+    let ledger = Ledger::open(&home);
+    let place = home.join("repo");
+    let (before, _) = ledger.make(&place, None, "before", &[], false, 1).unwrap();
+    let (after, _) = ledger.make(&place, None, "after", &[], false, 2).unwrap();
+    ledger
+        .set_after(&after.id, std::slice::from_ref(&before.id), "owner", 3)
+        .unwrap();
+    assert!(ledger.remove_manual_item(&before.id).unwrap());
+    let all = ledger.list().unwrap();
+    let waiting = blockers(all.iter().find(|t| t.id == after.id).unwrap(), &all);
+    assert_eq!(waiting[0].id, before.id);
+    assert_eq!(waiting[0].stage, "missing");
+    assert!(crate::ledger::after::releases(&all).is_empty());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn regression_owner_pass_ends_pending() {
+    let mut t = policy_task();
+    t.seats.push(round_seat("pin", false));
+    t.review = Some(Review {
+        by: "user".into(),
+        ..approval("pin".into())
+    });
+    assert!(!round::pending(&t));
+}
+#[test]
+fn regression_direct_lines() {
+    let mut t = policy_task();
+    record_lines(&mut t, Some("pin"), Some(80));
+    assert_eq!(t.proof_lines, Some(80));
+}
+#[test]
+fn regression_manual_sibling_floor() {
+    let mut t = policy_task();
+    t.proof_lines = Some(80);
+    let other = Task {
+        id: "other".into(),
+        proof_lines: Some(81),
+        ..t.clone()
+    };
+    for way in ["solo", "team", "auto"] {
+        let rules = Place {
+            way: way.into(),
+            ..Default::default()
+        };
+        let n = assess(
+            &t,
+            &rules,
+            Some("pin"),
+            &Diff::Known { files: vec![] },
+            Some("true"),
+            || Some([other.clone()]),
+        );
+        assert!(matches!(n,Need::Review(r) if r.contains(&Reason::SiblingLarge{lines:161})));
+    }
+}
+#[test]
+fn regression_landed_dependency_survives_pruning() {
+    let home = temp_home("prune");
+    let ledger = Ledger::open(&home);
+    let mut t = policy_task();
+    t.after.push("done0".into());
+    ledger
+        .change_then(
+            |s| {
+                s.tasks.push(t.clone());
+                for i in 0..=CLOSED_KEPT {
+                    s.tasks.push(Task {
+                        id: format!("done{i}"),
+                        closed: Some(Closed {
+                            how: "merged".into(),
+                            at: 2,
+                            open_work: false,
+                        }),
+                        ..policy_task()
+                    });
+                }
+                Ok(((), true))
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap();
+    assert!(blockers(&t, &ledger.list().unwrap()).is_empty());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn board_review_observation_survives_metadata_only_writes() {
+    policy_worktree("team", |home, ledger, task| {
+        let pin = revision_of(task).unwrap();
+        let mut t = ledger.fixture_review(&task.id, approval(pin)).unwrap();
+        let _scope = round::observe_board(home).unwrap();
+        assert!(!round::stale(&t));
+        t.seq += 1;
+        t.title = "renamed".into();
+        assert!(!round::stale(&t));
+        t.worktrees.clear();
+        assert!(round::stale(&t));
+    });
+}
+
+#[test]
+fn canceled_brief_releases_pending_without_credit() {
+    policy_worktree("team", |_, ledger, task| {
+        let pin = revision_of(task).unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                let mut seat = round_seat(&pin, false);
+                seat.brief_delivery.as_mut().unwrap().send = Some("queued".into());
+                t.seats.push(seat);
+                Ok(true)
+            })
+            .unwrap();
+        round::failed(ledger, "reader", "queued");
+        round::delivered(ledger, "reader", "queued");
+        let t = ledger.of_seat("reader").unwrap();
+        assert!(!round::pending(&t));
+        assert!(!round::valid(&t, &approval(pin)));
+    });
+}

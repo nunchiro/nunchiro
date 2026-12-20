@@ -352,6 +352,15 @@ fn serve_fast_path(
 ) -> Result<Result<Reply, Request>, String> {
     let session = matches!(writer, Writer::Session(_));
     match request {
+        Request::Board(BoardReq::BoardBrief { .. } | BoardReq::BoardPin { .. }) if session => {
+            return Err("operation not granted".into());
+        }
+        Request::Board(BoardReq::BoardBrief { id }) => {
+            return super::brief::serve(home, sessions, &id, None).map(Ok);
+        }
+        Request::Board(BoardReq::BoardPin { id, kind, expected }) => {
+            return super::brief::serve(home, sessions, &id, Some((kind, expected))).map(Ok);
+        }
         Request::Board(BoardReq::BoardSnapshot) => {
             return handle_as_merging(home, sessions, request, actor, merging).map(Ok);
         }

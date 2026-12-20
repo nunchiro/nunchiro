@@ -625,6 +625,9 @@ impl Sessions {
             return;
         }
         self.board.observed = Some((fast, std::time::Instant::now()));
+        if !self.core_rows.is_empty() {
+            super::seats::reconcile_briefs(self);
+        }
         // Rows are built again only when what the board reads of them moved.
         let mut cached = self.board.rows.take().filter(|(k, _)| *k == key);
         let error = crate::board::observe(&self.home, || {

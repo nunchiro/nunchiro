@@ -22,7 +22,7 @@ identity api 1
 identity server 1
 import sessions 1
 keep_awake sessions 1
-ledger sessions 49
+ledger sessions 47
 liveness sessions 8
 machines server 3
 machines sessions 7

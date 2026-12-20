@@ -1214,12 +1214,12 @@ fn s2_s4_s1_narrow_widen_preserves_folders_caps_over_64_and_legacy_forget_read_o
         load_v2(h.path()).unwrap().this_machine.max_workers,
         Some(96)
     );
-    let suggested = machines::health::collect_counts(h.path(), 0, 0)
+    let limit = machines::health::collect_counts(h.path(), 0, 0)
         .capacity
-        .suggested;
+        .limit;
     assert_eq!(
         machines::admission::effective_cap(h.path(), None).unwrap(),
-        Some(96.min(suggested))
+        Some(96.min(limit))
     );
 
     // Carbon N3 & C4: validate_role_note strips invisible Unicode Tag/BiDi/zero-width chars;

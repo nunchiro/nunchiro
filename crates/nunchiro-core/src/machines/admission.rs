@@ -19,6 +19,7 @@ pub(crate) enum Admission<'a> {
     /// An automatic coordinator change neither staffs a worker nor resumes staffing.
     Turnover,
     Worker,
+    PlainChild,
     Reserved,
     Replacement(&'a str),
 }
@@ -205,17 +206,13 @@ pub(crate) fn min_some(a: Option<u32>, b: Option<u32>) -> Option<u32> {
     }
 }
 
-/// Bound destination and origin policy by the same RAM and kernel limits as machine health.
+/// Bound destination and origin policy by the same kernel limits as machine health.
 /// Reads v2 policy store directly so caps > 64 are never dropped; fails closed on corrupt/symlink store.
 pub(crate) fn effective_cap(home: &Path, admit_cap: Option<u32>) -> Result<Option<u32>, String> {
     let file = super::policy::load_v2(home)?;
     let owner = min_some(admit_cap, file.this_machine.max_workers);
-    let suggested = crate::probe::hardware()
-        .1
-        .unwrap_or(4)
-        .max(4)
-        .min(crate::probe::seat_ceiling().0);
-    Ok(Some(owner.unwrap_or(suggested).min(suggested)))
+    let limit = crate::probe::seat_ceiling().0;
+    Ok(min_some(owner, Some(limit)))
 }
 
 /// Unwrap `Request::Admit { cap, start }` on the destination core (owner/SSH-relay only, never nested).
@@ -917,9 +914,7 @@ mod tests {
 fn a_non_owner_start_never_has_unbounded_cap() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
-    let suggested = super::health::collect_counts(&home, 0, 0)
-        .capacity
-        .suggested;
-    assert_eq!(effective_cap(&home, None).unwrap(), Some(suggested));
+    let limit = super::health::collect_counts(&home, 0, 0).capacity.limit;
+    assert_eq!(effective_cap(&home, None).unwrap(), Some(limit));
     assert_eq!(effective_cap(&home, Some(1)).unwrap(), Some(1));
 }

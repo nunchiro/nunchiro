@@ -507,15 +507,18 @@ fn orchestration_guide_start_commands_parse_cleanly() {
         Ok(())
     };
 
-    // Guardrail: `--parent` and `--after` are task-new flags, rejected by `agent start`.
     for flag in ["--parent", "--after"] {
-        let err = parse_agent_start_tail(&[flag, "item-1"])
-            .expect_err(&format!("agent start must reject {flag}"));
-        assert!(
-            err.contains("unknown option"),
-            "unexpected error for {flag}: {err}"
+        parse_agent_start_tail(&[flag, "item-1"]).unwrap();
+        assert_eq!(
+            parse_agent_start_tail(&[flag]).unwrap_err(),
+            format!("missing value for {flag}")
         );
     }
+    assert!(
+        parse_agent_start_tail(&["--unknown", "item-1"])
+            .unwrap_err()
+            .contains("unknown option")
+    );
 
     let guide = include_str!("../guides/orchestration/guide.md");
     let section = guide

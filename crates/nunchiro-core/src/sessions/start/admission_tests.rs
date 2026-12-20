@@ -71,7 +71,7 @@ fn replacement_and_owner_tabs_are_not_refused_at_worker_cap() {
 }
 
 #[test]
-fn refusing_a_child_leaves_root_budget_and_depth_refusal_intact() {
+fn plain_children_keep_global_depth_while_staffing_requires_a_shallow_coordinator() {
     let dir = tempfile::tempdir().unwrap();
     let place = dir.path().canonicalize().unwrap();
     let mut sessions = Sessions::open(&place).unwrap();
@@ -90,11 +90,49 @@ fn refusing_a_child_leaves_root_budget_and_depth_refusal_intact() {
         project: place.clone(),
     };
     let request = |id: &str| sessions.launch_as(Some(&caller(id)), worker_request(&place), false);
-    assert!(request("a").is_err());
+    let staff = |id: &str| {
+        sessions
+            .task_caller(Some(&caller(id)), None)?
+            .check_staffing(sessions.session_depth(id))
+    };
+    assert!(request("a").is_ok());
+    assert!(staff("a").is_err());
+    let ledger = crate::ledger::Ledger::open(&place);
+    for id in ["a", "b"] {
+        ledger
+            .set_rule(&place, |rule| {
+                rule.coordinator = Some(id.into());
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            sessions
+                .task_caller(Some(&caller(id)), None)
+                .unwrap()
+                .decides
+        );
+        assert_eq!(staff(id).is_ok(), id == "a");
+    }
+    assert!(request("b").is_ok());
     assert!(request("root").is_ok());
     assert!(!place.join("place-starts.json").exists());
-    std::fs::write(place.join("place-starts.json"), "{").unwrap();
-    assert!(request("c").err().unwrap().starts_with("depth_limit:"));
+    let launch = request("b").unwrap();
+    for now in 0..24 {
+        ledger
+            .admit_place_start(&place, true, queue::now_ms() - 24 + now)
+            .unwrap();
+    }
+    let err = sessions
+        .admit_delegation(&launch, Some("b"), Admission::PlainChild)
+        .unwrap_err();
+    assert!(err.contains("start_breaker_open"), "{err}");
+    assert!(
+        sessions
+            .launch_as(Some(&caller("c")), worker_request(&place), false)
+            .err()
+            .unwrap()
+            .starts_with("depth_limit:")
+    );
 }
 
 #[test]

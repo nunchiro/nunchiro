@@ -738,7 +738,7 @@ impl Sessions {
         launch: &Launch,
         remote: bool,
     ) -> Result<Session, String> {
-        self.start_granted_as(caller, launch, remote, Admission::Worker, |_| Ok(()))
+        self.start_granted_as(caller, launch, remote, Admission::PlainChild, |_| Ok(()))
     }
 
     pub(crate) fn start_granted_as(
@@ -751,7 +751,7 @@ impl Sessions {
     ) -> Result<Session, String> {
         // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` on all non-shell starts (including resume).
         if launch.start.kind != AgentKind::Shell {
-            check_delegator(self, caller)?;
+            self.check_depth(&caller.id)?;
         }
         let worktree = launch.project != caller.project;
         if worktree && remote && !self.created_worktree(caller, &launch.project)? {
@@ -777,6 +777,10 @@ impl Sessions {
             .as_ref()
             .filter(|(t, _)| lead.is_some() && t.lead == lead)
             .map(|(_, cwd)| cwd.clone());
+        if seat_in.is_some() {
+            self.task_caller(Some(caller), None)?
+                .check_staffing(self.session_depth(&caller.id))?;
+        }
         if launch.start.kind != AgentKind::Shell {
             let in_task = ledger.of_worktree(&launch.cwd).map(|t| t.place);
             let project =

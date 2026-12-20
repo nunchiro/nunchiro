@@ -3,6 +3,41 @@ use super::*;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+impl Who {
+    /// Task staffing has a stricter depth limit than a plain child start.
+    pub(crate) fn check_staffing(&self, depth: u8) -> Result<(), String> {
+        if !self.decides || depth >= 2 {
+            return Err("only the place coordinator or core may staff, up to depth 2".into());
+        }
+        Ok(())
+    }
+}
+
+/// `task staff`: the seat the caller asked for, on the role's own agent.
+pub(super) fn staff_asked(
+    ctx: TaskContext<'_>,
+    task: &Task,
+    ask: &TaskAsk,
+    by: Option<&str>,
+) -> crate::api::Response {
+    task.check_claim(by, None, crate::queue::now_ms())?;
+    if by.is_some() {
+        ctx.ledger.check_place_start(&task.place)?;
+    }
+    staff_plan(
+        ctx.registry,
+        ctx.home,
+        task,
+        &ask.text,
+        ask.path.clone(),
+        ask.level,
+        ask.effort.clone(),
+        ask.account.clone(),
+        None,
+        StaffFor::Request(by),
+    )
+}
+
 /// Bounded timeout for computing a checkout's real git dir outside the ledger lock (§3.4).
 const CHECKOUT_KEY_TIMEOUT: Duration = Duration::from_secs(5);
 

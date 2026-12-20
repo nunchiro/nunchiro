@@ -248,10 +248,7 @@ pub(crate) fn serve_item_op(
         let sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
-        (
-            sessions.home().to_path_buf(),
-            caller.who(&sessions, ask.project.as_deref())?,
-        )
+        (sessions.home().to_path_buf(), caller.who(&sessions, &ask)?)
     };
     let ledger = Ledger::open(&home);
     let ctx = TaskContext {

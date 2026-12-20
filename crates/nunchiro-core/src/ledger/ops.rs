@@ -35,12 +35,21 @@ impl By<'_> {
     pub(crate) fn who(
         self,
         sessions: &crate::sessions::Sessions,
-        project: Option<&std::path::Path>,
+        ask: &Ask,
     ) -> Result<Who, String> {
-        match self {
-            By::Caller(caller) => sessions.task_caller(caller, project),
-            By::Policy(who) => Ok(*who),
+        let who = match self {
+            By::Caller(caller) => sessions.task_caller(caller, ask.project.as_deref())?,
+            By::Policy(who) => *who,
+        };
+        if matches!(
+            ask.operation.as_str(),
+            "check_staff" | "staff" | "assign" | "attach" | "fanout"
+        ) && let Some(id) = &who.session
+        {
+            sessions.check_depth(id)?;
+            who.check_staffing(sessions.session_depth(id))?;
         }
+        Ok(who)
     }
 }
 
@@ -332,10 +341,8 @@ pub(crate) fn serve(
     let now = crate::queue::now_ms();
     let (home, who) = {
         let sessions = lock()?;
-        (
-            sessions.home().to_path_buf(),
-            caller.who(&sessions, ask.project.as_deref())?,
-        )
+        let who = caller.who(&sessions, &ask)?;
+        (sessions.home().to_path_buf(), who)
     };
     let ledger = Ledger::open(&home);
     let ctx = TaskContext {
@@ -1171,6 +1178,7 @@ pub(crate) fn serve(
             });
         }
         "claim" => writers::claim(ctx, &who, &ask, now)?,
+        "check_staff" => return Ok(crate::api::Reply::Ack),
         "fanout" => ledger.fanout(&who, &ask.text, ask.all, now)?,
         "new" => super::item_ops::create_task(&ledger, &who, &ask, orderer, now)?,
         // What a task waits for, set as a whole; none clears it. The lead of the place and the user.
@@ -1523,7 +1531,7 @@ pub(crate) fn serve(
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            return staff_asked(ctx, &named(&ask.id)?, &ask, who.session.as_deref());
+            return writers::staff_asked(ctx, &named(&ask.id)?, &ask, who.session.as_deref());
         }
         how @ ("done" | "drop") => {
             decides("close")?;
@@ -1632,31 +1640,6 @@ fn cap(word: &str) -> String {
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
         .unwrap_or_default()
-}
-
-/// `task staff`: the seat the caller asked for, on the role's own agent.
-fn staff_asked(
-    ctx: TaskContext<'_>,
-    task: &Task,
-    ask: &Ask,
-    by: Option<&str>,
-) -> crate::api::Response {
-    task.check_claim(by, None, crate::queue::now_ms())?;
-    if by.is_some() {
-        ctx.ledger.check_place_start(&task.place)?;
-    }
-    staff_plan(
-        ctx.registry,
-        ctx.home,
-        task,
-        &ask.text,
-        ask.path.clone(),
-        ask.level,
-        ask.effort.clone(),
-        ask.account.clone(),
-        None,
-        StaffFor::Request(by),
-    )
 }
 
 /// The agent the seated session started as, kept on its seat (`Ledger::seat_kind`) and in the task returned.

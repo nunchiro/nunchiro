@@ -912,7 +912,7 @@ fn balanced_picks_largest_free_share_within_tier() {
     assert_eq!(dec.rule, "balanced");
     assert_eq!(dec.machine, MachineRef::alias("mini"));
 
-    // Automatic uses the suggested budget even without an owner override.
+    // Automatic balances by suggested capacity but admits up to the machine limit.
     let fleet_auto = base_fleet(vec![
         facts_local(snap("local", 12, 0, 8, None)), // over budget
         facts_peer("studio", LinkAccess::Auto, snap("studio", 2, 0, 10, None)), // free_share = 0.8
@@ -930,8 +930,8 @@ fn balanced_picks_largest_free_share_within_tier() {
         .iter()
         .find(|c| c.machine == MachineRef::Local)
         .unwrap();
-    assert!(!local.eligible);
-    assert!(local.blocked_by.contains(&"full".to_string()));
+    assert!(local.eligible);
+    assert_eq!(local.owner_max, Some(256));
 }
 
 #[test]

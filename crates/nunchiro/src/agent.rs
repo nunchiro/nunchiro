@@ -1506,6 +1506,14 @@ fn resolve_start_item(
 ) -> Result<(Option<String>, bool), String> {
     let linked = options.parent.is_some() || !options.after.is_empty();
     let spec = options.item.as_deref();
+    // Item creation and seat assignment are separate requests. Refuse before either
+    // creating a waiting item or launching a session that cannot be assigned.
+    if linked || spec.is_some() {
+        super::call_local(
+            home,
+            work_request("check_staff", None, String::new(), project.clone()),
+        )?;
+    }
     if linked && spec.is_some_and(|item| !item.starts_with("new:")) {
         return Err("--parent and --after require a new item".into());
     }

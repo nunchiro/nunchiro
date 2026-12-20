@@ -17,9 +17,9 @@ impl Launch {
     ) -> Result<(), String> {
         guard.commit(sessions, cap)?;
         if let Some(caller) = caller {
-            check_delegator(sessions, caller)?;
+            sessions.check_depth(&caller.id)?;
         }
-        sessions.charge_worker(self, caller.map(|c| c.id.as_str()))
+        sessions.charge_worker(self, caller.map(|c| c.id.as_str()), true)
     }
 
     pub(crate) fn start_as(
@@ -45,25 +45,6 @@ impl Launch {
         }
         Ok(session)
     }
-}
-
-pub(super) fn check_delegator(
-    sessions: &Sessions,
-    caller: &crate::grants::Caller,
-) -> Result<(), String> {
-    sessions.check_depth(&caller.id)?;
-    let place = sessions
-        .session_place(&caller.id)
-        .unwrap_or_else(|_| caller.project.clone());
-    let depth = sessions.session_depth(&caller.id);
-    let authorized = match sessions.coordinator_key(&place) {
-        Some(key) => sessions.seat_of(&key).as_deref() == Some(&caller.id),
-        None => depth == 0,
-    };
-    if !authorized || depth >= 2 {
-        return Err("only the place coordinator or core may staff, up to depth 2".into());
-    }
-    Ok(())
 }
 
 impl Sessions {
@@ -204,7 +185,7 @@ impl Sessions {
             // ORCH-2 K7 (§2.3): depth fence (orch.depth, 1..=6, default 3) blocks runaway spawn trees
             // including resumed starts (`start.resume.is_some()`).
             if check_caller_depth && start.kind != AgentKind::Shell {
-                check_delegator(self, caller)?;
+                self.check_depth(&caller.id)?;
             }
             // Design first (project_notes.rs): no seat of the place starts until the user approves a direction.
             crate::project_notes::hold_for(self, &caller.id, &start.project)?;
@@ -330,22 +311,28 @@ impl Sessions {
                     .is_some_and(|e| admission::is_worker_entry(&e.meta, true)));
             }
             Admission::Reserved => return Ok(false),
-            Admission::Worker => {}
+            Admission::Worker | Admission::PlainChild => {}
         }
         if let Some(id) = parent {
             self.check_depth(id)?;
         }
         let cap = admission::effective_cap(&self.home, None)?;
         admission::check_commit_slot(self, cap)?;
-        self.charge_worker(launch, parent)?;
+        let depth_ok = matches!(admission, Admission::PlainChild)
+            || parent.is_none_or(|p| self.session_depth(p) < 2);
+        self.charge_worker(launch, parent, depth_ok)?;
         Ok(true)
     }
 
-    fn charge_worker(&self, launch: &Launch, parent: Option<&str>) -> Result<(), String> {
+    fn charge_worker(
+        &self,
+        launch: &Launch,
+        parent: Option<&str>,
+        depth_ok: bool,
+    ) -> Result<(), String> {
         let place = parent
             .and_then(|p| self.session_place(p).ok())
             .unwrap_or_else(|| launch.project.clone());
-        let depth_ok = parent.is_none_or(|p| self.session_depth(p) < 2);
         crate::ledger::Ledger::open(&self.home).admit_place_start(&place, depth_ok, queue::now_ms())
     }
 

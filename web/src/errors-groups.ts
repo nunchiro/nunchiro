@@ -273,7 +273,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.missing': ["{} was not found.", '{} was not found', "{}'s folder is gone; resume it from the session"],
   'err.session': ['Side chat parent is not running', 'session has no live replay after restart'],
   'err.git': [
-    'git: the read timed out', 'git {}: the listing is too long to read safely', 'git: submodules nested too deep to read safely', 'git: too many filters configured to switch off safely', 'git {}: {}', 'origin/HEAD is not on origin',
+    'git: the read timed out', 'git {}: the listing is too long to read safely', 'git: submodules nested too deep to read safely', 'git: too many filters configured to switch off safely', 'git: the folder configures a merge driver', 'git {}: {}', 'origin/HEAD is not on origin',
     'checkout key lookup timed out', 'read-only checkout discovery timed out', 'read-only checkout discovery timed out: {}',
   ],
   'err.g.notGit': ['not a git top level'],

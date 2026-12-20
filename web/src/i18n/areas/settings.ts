@@ -149,6 +149,7 @@ export const ko = {
   'field.notifyDefault': '새 세션의 알림 수준',
   'field.onboarding': '온보딩 단계',
   'settings.kbd.cmd.knock.open': '대기 중인 메시지 열기',
+  'settings.kbd.cmd.theme.toggle': '라이트와 다크 전환',
   'settings.kbd.cmd.terminal.direct': '터미널에 입력 또는 완료',
   'settings.onboarding.navLabel': '시작하기, {all}단계 중 {done}단계 완료',
   'settings.scope.label': '범위',
@@ -212,6 +213,7 @@ export const ja = {
   'field.notifyDefault': '新しいセッションの通知レベル',
   'field.onboarding': 'オンボーディングの手順',
   'settings.kbd.cmd.knock.open': '待機中のメッセージを開く',
+  'settings.kbd.cmd.theme.toggle': 'ライトとダークを切り替え',
   'settings.kbd.cmd.terminal.direct': 'ターミナルで入力、または完了',
   'settings.onboarding.navLabel': 'オンボーディング、{all} ステップ中 {done} 完了',
   'settings.scope.label': 'スコープ',
@@ -275,6 +277,7 @@ export const zhHans = {
   'field.notifyDefault': '新会话的通知级别',
   'field.onboarding': '新手引导步骤',
   'settings.kbd.cmd.knock.open': '打开等待中的消息',
+  'settings.kbd.cmd.theme.toggle': '切换浅色和深色',
   'settings.kbd.cmd.terminal.direct': '在终端中输入，或完成',
   'settings.onboarding.navLabel': '新手引导，已完成 {done}/{all} 步',
   'settings.scope.label': '范围',
@@ -338,6 +341,7 @@ export const zhHant = {
   'field.notifyDefault': '新工作階段的通知層級',
   'field.onboarding': '新手引導步驟',
   'settings.kbd.cmd.knock.open': '開啟等待中的訊息',
+  'settings.kbd.cmd.theme.toggle': '切換淺色和深色',
   'settings.kbd.cmd.terminal.direct': '在終端中輸入，或完成',
   'settings.onboarding.navLabel': '新手引導，已完成 {done}/{all} 步',
   'settings.scope.label': '範圍',
@@ -401,6 +405,7 @@ export const es = {
   'field.notifyDefault': 'Nivel de notificación de las sesiones nuevas',
   'field.onboarding': 'Pasos iniciales',
   'settings.kbd.cmd.knock.open': 'Abrir el mensaje en espera',
+  'settings.kbd.cmd.theme.toggle': 'Cambiar entre claro y oscuro',
   'settings.kbd.cmd.terminal.direct': 'Escribir en el terminal, o Listo',
   'settings.onboarding.navLabel': 'Primeros pasos, {done} de {all} pasos listos',
   'settings.scope.label': 'Alcance',
@@ -464,6 +469,7 @@ export const fr = {
   'field.notifyDefault': 'Niveau de notification des nouvelles sessions',
   'field.onboarding': 'Étapes de la prise en main',
   'settings.kbd.cmd.knock.open': 'Ouvrir le message en attente',
+  'settings.kbd.cmd.theme.toggle': 'Basculer entre clair et sombre',
   'settings.kbd.cmd.terminal.direct': 'Taper dans le terminal, ou Terminé',
   'settings.onboarding.navLabel': 'Prise en main, {done} étapes sur {all} terminées',
   'settings.scope.label': 'Portée',
@@ -527,6 +533,7 @@ export const pt = {
   'field.notifyDefault': 'Nível de notificação das novas sessões',
   'field.onboarding': 'Etapas de Primeiros passos',
   'settings.kbd.cmd.knock.open': 'Abrir a mensagem em espera',
+  'settings.kbd.cmd.theme.toggle': 'Alternar entre claro e escuro',
   'settings.kbd.cmd.terminal.direct': 'Digitar no terminal, ou Concluído',
   'settings.onboarding.navLabel': 'Primeiros passos, {done} de {all} etapas concluídas',
   'settings.scope.label': 'Escopo',
@@ -1915,6 +1922,7 @@ declare module '../index' {
     "settings.kbd.cmd.search.sessions": true;
     "settings.kbd.cmd.focus.composer": true;
     "settings.kbd.cmd.knock.open": true;
+    "settings.kbd.cmd.theme.toggle": true;
     "settings.kbd.cmd.terminal.direct": true;
     "settings.kbd.cmd.focus.terminal": true;
     "settings.kbd.cmd.focus.tree": true;
@@ -2066,6 +2074,7 @@ function r3En() {
     "settings.kbd.cmd.search.sessions": "Search sessions (the chats of every session started in Nunchiro)",
     "settings.kbd.cmd.focus.composer": "Focus the composer",
     "settings.kbd.cmd.knock.open": "Open the waiting message",
+    "settings.kbd.cmd.theme.toggle": "Switch between light and dark",
     "settings.kbd.cmd.terminal.direct": "Type in terminal, or Done",
     "settings.kbd.cmd.focus.terminal": "Focus the terminal",
     "settings.kbd.cmd.focus.tree": "Focus the tree",

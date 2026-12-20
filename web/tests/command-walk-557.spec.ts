@@ -12,6 +12,7 @@ const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c
 
 /** Ids that never reach the palette of a test window, each with the reason. */
 const ABSENT: Record<string, string> = {
+  'palette.open': 'the palette does not list itself; the keys page does',
   'rc.update.check': 'only an RC build lists it (rcUpdates() is false in the test build)',
   // #677: the bundle is written by the desktop app. about-page.spec.ts checks the row there and its absence in a browser.
   'diagnostics.bundle': 'only the desktop app lists it (inApp() is false in a test window)',

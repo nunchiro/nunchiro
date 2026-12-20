@@ -224,6 +224,7 @@ export const AREA: Record<string, Area> = {
   'pane.swap': PANES,
   'layout.edit': PANES,
   'titlebar.show': PANES, // LAYOUT D5b A33
+  'theme.toggle': WINDOW,
   'layout.done': PANES,
   'layout.cancel': PANES,
   'layout.reset': PANES,

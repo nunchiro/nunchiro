@@ -19,6 +19,11 @@ async function openFiles(page: Page, id: string) {
   await expect(field(page)).toBeEnabled();
 }
 
+async function fromPalette(page: Page, id: string) {
+  await page.keyboard.press('Meta+KeyK');
+  await page.locator(`#palette-list [data-command="${id}"]`).click();
+}
+
 test('search_query_survives_scope_switch: the words typed in Files are in Sessions after the switch, and back', async ({ page, chatCore: core }) => {
   const s = core.chat('alpha');
   append(s.file, rec.user('Fix the purple login button'));
@@ -53,4 +58,52 @@ test('files_empty_offers_sessions: a Files "No matches" offers Search sessions, 
   await panel(page).getByRole('radio', { name: 'Files' }).click();
   await field(page).fill('');
   await expect(offer).toHaveCount(0);
+});
+
+test('Find in Files forces files scope and palette excludes palette.open', async ({ page, chatCore: core }) => {
+  const s = core.chat('gamma');
+  append(s.file, rec.user('Fix the purple login button'));
+  await openFiles(page, s.id);
+  const radio = (name: string) => panel(page).getByRole('radio', { name });
+  await fromPalette(page, 'search.sessions');
+  await expect(radio('Sessions')).toHaveAttribute('aria-checked', 'true');
+  // Edit > Find in Files… while Sessions shows.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:command', { detail: 'search.open' }))); // as the menu bar sends it
+  await expect(radio('Files')).toHaveAttribute('aria-checked', 'true');
+  await expect(field(page)).toBeFocused();
+  // The panel closed on Files and opened again from its icon: the earlier "Search sessions" does not take it back.
+  await fromPalette(page, 'search.sessions');
+  await expect(radio('Sessions')).toHaveAttribute('aria-checked', 'true');
+  await radio('Files').click();
+  await expect(radio('Files')).toHaveAttribute('aria-checked', 'true');
+  const icon = page.getByRole('button', { name: 'Search', exact: true });
+  await icon.click();
+  await expect(panel(page)).toHaveCount(0);
+  await icon.click();
+  await expect(panel(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(radio('Files')).toHaveAttribute('aria-checked', 'true');
+  // The palette does not list itself; the Team view and the theme switch are there.
+  await page.keyboard.press('Meta+KeyK');
+  const rows = page.locator('#palette-list');
+  await expect(rows.locator('[data-command="palette.open"]')).toHaveCount(0);
+  await expect(rows.locator('[data-command="room.open"]')).toHaveCount(1);
+  await expect(rows.locator('[data-command="theme.toggle"]')).toHaveCount(1);
+});
+
+test('theme_toggle_goes_to_the_other_theme_and_back', async ({ page, chatCore: core }) => {
+  core.chat('delta');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  const html = page.locator('html');
+  const toggle = () => fromPalette(page, 'theme.toggle');
+  await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await toggle();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  // Back on what the system asks for, the window follows the system again.
+  await toggle();
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(html).toHaveAttribute('data-theme', 'dark');
 });

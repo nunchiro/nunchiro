@@ -5,7 +5,7 @@
 // V2-7: scope chips switch to the Sessions scope (Sessions.tsx); both stay mounted. Ticket 493: the words typed in one
 // scope go with the switch to the other, and a Files "No matches" offers the Sessions search for them.
 import { PLAIN } from '../plainText';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { CoreClient } from '../api';
 import { on } from '../files/api';
 import { baseName, openFileAt } from '../files/open';
@@ -31,6 +31,8 @@ interface Match {
 type Shown = { id: string; cwd: string; machine?: string } | null;
 type Found = { matches: Match[]; truncated: boolean; skipped_ignore_files?: string[] };
 type Result = Found | { error: string; plain?: string } | { over: true } | null;
+/** `files`: the Files scope; else the Sessions scope, with `only` (Q7 point 15) for one chat. */
+export type SearchAsk = { n: number; only?: string; files?: boolean };
 type Ask = { root: string; query: string; machine?: string };
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
@@ -70,6 +72,7 @@ export function Search({
   sessions = [],
   onOpenSession,
   sessionsAsk,
+  asked,
 }: {
   core: CoreClient;
   connected: boolean;
@@ -78,8 +81,10 @@ export function Search({
   action?: ReactNode;
   sessions?: Session[];
   onOpenSession?: (id: string) => void;
-  /** v2-7: the palette's "Search sessions": each new value shows the Sessions scope with its field focused. */
-  sessionsAsk?: { n: number; only?: string };
+  /** v2-7: the palette's "Search sessions" and Edit > Find in Files: each new value shows that scope with its field focused. */
+  sessionsAsk?: SearchAsk;
+  /** The last ask acted on. It is the window's, so a panel closed and opened again does not act on an old one. */
+  asked?: RefObject<number>;
 }) {
   const t = useHtmlLangT(); // ticket 492: the panel gets no catalogue from its zone
   const root = session?.id ?? null;
@@ -241,8 +246,11 @@ export function Search({
     // which can land after a single requestAnimationFrame on WebKit).
     setWantFocus((w) => ({ scope: to, n: (w?.n ?? 0) + 1 }));
   };
+  const ask = sessionsAsk?.n && sessionsAsk.n !== asked?.current ? sessionsAsk : undefined;
   useEffect(() => {
-    if (sessionsAsk?.n) pick('sessions');
+    if (!ask) return;
+    if (asked) asked.current = ask.n;
+    pick(ask.files ? 'files' : 'sessions');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionsAsk?.n]);
   const chips = (
@@ -368,7 +376,7 @@ export function Search({
           onOpen={(id) => onOpenSession?.(id)}
           onFiles={() => pick('files')}
           seed={seed}
-          ask={sessionsAsk}
+          ask={ask?.files ? undefined : ask}
           onText={(q) => void (sessionsText.current = q)}
         />
       </div>

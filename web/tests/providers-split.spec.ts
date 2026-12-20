@@ -107,8 +107,8 @@ test('providers_split_core_invariants: T-10 assertions at 1440x900 with 4 agents
   await expect(detail.locator('.psplit-dname')).toHaveText('Agent catalogue');
   const catSearch = detail.getByRole('searchbox', { name: 'Search agents' });
   await expect(catSearch).toBeVisible();
-  await catSearch.fill('copilot');
-  await expect(detail.locator('[data-tile="copilot"]')).toBeVisible();
+  await catSearch.fill('hermes');
+  await expect(detail.locator('[data-tile="hermes"]')).toBeVisible();
   await catSearch.fill('');
   await detail.getByRole('button', { name: /Custom command/ }).click();
   await expect(detail.getByRole('textbox').first()).toBeVisible();

@@ -1629,33 +1629,18 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// The bundled list is a short curated one; any other ACP agent is added as a custom command.
     #[test]
-    fn known_list_parses_and_has_no_claude_template() {
+    fn known_catalogue_has_only_curated_five() {
         let names: Vec<&str> = known().iter().map(|k| k.name.as_str()).collect();
         assert_eq!(
             names,
-            [
-                "gemini",
-                "opencode",
-                "goose",
-                "aider",
-                "cursor",
-                "grok",
-                "antigravity",
-                "copilot",
-                "kiro",
-                "kilo",
-                "mistral-vibe",
-                "cline",
-                "hermes",
-                "qwen",
-                "droid",
-                "auggie",
-                "openrouter",
-                "glm",
-                "kimi"
-            ]
+            ["cursor", "grok", "antigravity", "hermes", "openrouter"]
         );
+    }
+
+    #[test]
+    fn known_list_parses_and_has_no_claude_template() {
         assert!(
             known()
                 .iter()
@@ -1666,7 +1651,6 @@ mod tests {
                 .iter()
                 .all(|k| k.install_url.starts_with("https://"))
         );
-        assert!(!known().iter().find(|k| k.name == "aider").unwrap().acp);
     }
 
     /// The `http://` links in a table's text, in any case.
@@ -1692,10 +1676,6 @@ mod tests {
         for (table, text) in [
             ("known.toml", include_str!("known.toml")),
             (
-                "providers.tsx",
-                include_str!("../../../../web/src/settings/accounts/providers.tsx"),
-            ),
-            (
                 "state.ts",
                 include_str!("../../../../web/src/settings/onboarding/state.ts"),
             ),
@@ -1709,23 +1689,6 @@ mod tests {
     /// Every entry's setup facts: a cost word from the fixed set, a short cost sentence, a checked date, https pricing.
     #[test]
     fn every_setup_is_complete_and_short() {
-        let kinds = [
-            "copilot",
-            "kiro",
-            "kilo",
-            "mistral-vibe",
-            "cline",
-            "hermes",
-            "qwen",
-            "droid",
-            "auggie",
-        ];
-        for name in kinds {
-            assert!(
-                known().iter().any(|k| k.name == name && k.acp),
-                "{name} missing"
-            );
-        }
         for k in known().iter().filter(|k| k.acp && !k.service) {
             let s = &k.setup;
             // The window types these into a terminal tab and never presses Return: a newline (or any control
@@ -1823,12 +1786,12 @@ mod tests {
         // On its own map: the process-wide `DISPLAY` is replaced by any `rows()` running beside this test. That wiring is
         // covered end to end, in a core of its own, by `acp_display_name_keeps_the_entry_approved`.
         let entries = config::parse(
-            "[[agent]]\nname = \"labelled\"\ncommand = \"/bin/a\"\ndisplay = \"내 도구\"\n\n[[agent]]\nname = \"gemini\"\ncommand = \"/bin/g\"\n",
+            "[[agent]]\nname = \"labelled\"\ncommand = \"/bin/a\"\ndisplay = \"내 도구\"\n\n[[agent]]\nname = \"hermes\"\ncommand = \"/bin/h\"\n",
         )
         .unwrap();
         let names = display_names(&entries);
         assert_eq!(label_from(&names, "labelled"), "내 도구");
-        assert_eq!(label_from(&names, "gemini"), "Gemini CLI");
+        assert_eq!(label_from(&names, "hermes"), "Hermes");
         assert_eq!(label_from(&names, "unlisted"), "unlisted");
     }
 

@@ -104,11 +104,6 @@
   background: var(--select-bg);
   color: var(--select-text);
 }
-/* V1A-60: a folded panel's icon stays the open one, one step lighter (its sidebar is out of sight; the name says
-   "folded" and the status bar says why). No dashed ring: A has no outlines. */
-.ib .ai[data-folded] {
-  background: var(--tint-1);
-}
 /* Placement (the owner on docs/design/v25-placement): the last slot is each bar's foot, Settings bottom-left and Layout
    bottom-right by default. */
 .ib .slot[data-slot='9'] {

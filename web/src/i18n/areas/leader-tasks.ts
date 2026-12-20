@@ -98,6 +98,7 @@ declare module '../index' {
     'lead.team.toTab': true;
     'lead.team.toSide': true;
     'lead.team.open': true;
+    'lead.room.open': true;
     'lead.team.parts': true;
     'lead.task.mergeAsk': true;
     'lead.task.mergeSoon': true;
@@ -206,6 +207,7 @@ export const en = {
   'lead.team.toTab': 'Open as a tab',
   'lead.team.toSide': 'Back to the side',
   'lead.team.open': 'Open Team',
+  'lead.room.open': 'Open the Room',
   'lead.team.parts': 'Team views',
   'lead.task.mergeAsk': 'asks you to merge',
   'lead.task.mergeSoon': 'You said yes. The lead merges it next.',
@@ -261,6 +263,7 @@ export const ko = {
   'lead.team.toTab': '탭으로 열기',
   'lead.team.toSide': '옆으로 되돌리기',
   'lead.team.open': '팀 열기',
+  'lead.room.open': '대화방 열기',
   'lead.team.parts': '팀 보기',
   'lead.task.mergeAsk': '병합 여부를 묻습니다',
   'lead.task.mergeSoon': '승인함 · 리더가 다음에 병합합니다',
@@ -355,6 +358,7 @@ export const ja = {
   'lead.team.toTab': 'タブで開く',
   'lead.team.toSide': 'サイドに戻す',
   'lead.team.open': 'チームを開く',
+  'lead.room.open': 'ルームを開く',
   'lead.team.parts': 'チームの表示',
   'lead.task.mergeAsk': 'マージするか確認しています',
   'lead.task.mergeSoon': '承認済み。次にリーダーがマージします',
@@ -449,6 +453,7 @@ export const zhHans = {
   'lead.team.toTab': '在选项卡中打开',
   'lead.team.toSide': '放回侧边栏',
   'lead.team.open': '打开团队',
+  'lead.room.open': '打开聊天室',
   'lead.team.parts': '团队视图',
   'lead.task.mergeAsk': '请你决定是否合并',
   'lead.task.mergeSoon': '已同意；负责人接下来会合并。',
@@ -543,6 +548,7 @@ export const zhHant = {
   'lead.team.toTab': '在選項卡中開啟',
   'lead.team.toSide': '放回側邊欄',
   'lead.team.open': '開啟團隊',
+  'lead.room.open': '開啟聊天室',
   'lead.team.parts': '團隊檢視',
   'lead.task.mergeAsk': '請你決定是否合併',
   'lead.task.mergeSoon': '你已同意。負責人接下來會合併。',
@@ -637,6 +643,7 @@ export const es = {
   'lead.team.toTab': 'Abrir como pestaña',
   'lead.team.toSide': 'Volver al lateral',
   'lead.team.open': 'Abrir Equipo',
+  'lead.room.open': 'Abrir la Sala',
   'lead.team.parts': 'Vistas del equipo',
   'lead.task.mergeAsk': 'te pide fusionar',
   'lead.task.mergeSoon': 'Aprobado; el líder la fusiona a continuación.',
@@ -731,6 +738,7 @@ export const fr = {
   'lead.team.toTab': 'Ouvrir dans un onglet',
   'lead.team.toSide': 'Remettre sur le côté',
   'lead.team.open': 'Ouvrir Équipe',
+  'lead.room.open': 'Ouvrir la Salle',
   'lead.team.parts': 'Vues de l’équipe',
   'lead.task.mergeAsk': 'vous demande de fusionner',
   'lead.task.mergeSoon': 'Vous avez dit oui. Le responsable la fusionne ensuite.',
@@ -825,6 +833,7 @@ export const pt = {
   'lead.team.toTab': 'Abrir como aba',
   'lead.team.toSide': 'Voltar para a lateral',
   'lead.team.open': 'Abrir Equipe',
+  'lead.room.open': 'Abrir a Sala',
   'lead.team.parts': 'Visões da equipe',
   'lead.task.mergeAsk': 'pergunta se deve mesclar',
   'lead.task.mergeSoon': 'Você aprovou; o líder mescla em seguida',

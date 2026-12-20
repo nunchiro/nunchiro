@@ -127,14 +127,14 @@ test.describe('first run', () => {
 
   test('onboarding_providers_done_from_real_state: a signed-in Claude finishes step 2 with no click, no default agent stored', async ({ app, core }) => {
     signedIn(core);
-    fakeAcp(core, 'gemini', 'gemini 0.11.2');
+    fakeAcp(core, 'hermes', 'hermes 0.11.2');
     await launch(app);
     await step(app, 'providers').click();
     const panel = app.locator('.ob-panel[data-panel="providers"]');
     await expect(panel.locator('[data-row="claude"]')).toContainText('Signed in', { timeout: 15_000 });
     // Look 1117 v10 C-N10: an ACP agent found but not added reads "Installed", as on Providers' Add tile.
-    await expect(panel.locator('[data-row="gemini"]')).toContainText('Installed');
-    await expect(panel.locator('[data-row="gemini"]')).not.toContainText('Needs approval');
+    await expect(panel.locator('[data-row="hermes"]')).toContainText('Installed');
+    await expect(panel.locator('[data-row="hermes"]')).not.toContainText('Needs approval');
     await expect(step(app, 'providers')).toHaveAttribute('data-done', 'true');
     // Codex is not on the path: its card says so and offers the install page.
     await expect(panel.locator('[data-row="codex"]')).toContainText('Not installed');

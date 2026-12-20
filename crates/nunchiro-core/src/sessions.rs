@@ -31,8 +31,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-// Ticket 1143: the registry split by responsibility; each child says its own in one `//!` line.
-mod account_use;
+mod account_use; // Ticket 1143: each child describes its responsibility in one `//!` line.
 mod acp_steer;
 mod agent_calls;
 pub(crate) mod answer;
@@ -50,6 +49,7 @@ pub(crate) mod hands;
 pub(crate) mod hands_steer;
 mod home;
 mod launch;
+mod launch_args;
 mod mac; // the Mac's line for heavy work
 pub(crate) mod machine_links;
 mod machines;

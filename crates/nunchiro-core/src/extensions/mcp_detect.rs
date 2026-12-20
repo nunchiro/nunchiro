@@ -141,20 +141,20 @@ fn enabled_names(val: Option<&serde_json::Value>) -> Result<Vec<String>, ()> {
 }
 
 fn format_private_names(list: &[String], location: &str) -> Private {
-    let mut found: Vec<&str> = Vec::new();
+    const MAX_SHOWN: usize = 4;
+    let mut seen = std::collections::HashSet::new();
+    let mut shown: Vec<&str> = Vec::with_capacity(MAX_SHOWN);
     for name in list {
         let s = name.as_str();
-        if name_is_private(s) && !found.contains(&s) {
-            found.push(s);
+        if name_is_private(s) && seen.insert(s) && shown.len() < MAX_SHOWN {
+            shown.push(s);
         }
     }
-    if found.is_empty() {
+    if seen.is_empty() {
         return None;
     }
-    const MAX_SHOWN: usize = 4;
-    let extra = found.len().saturating_sub(MAX_SHOWN);
-    found.truncate(MAX_SHOWN);
-    let joined = found
+    let extra = seen.len().saturating_sub(MAX_SHOWN);
+    let joined = shown
         .iter()
         .map(|n| format!("\"{}\"", cap_name(n)))
         .collect::<Vec<_>>()

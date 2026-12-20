@@ -2559,14 +2559,24 @@ fn team_save_private_reach_is_explicit_opt_in_and_clears_sealed_web() {
         })
     );
 
-    // 3. Explicit disable when returning to Reach::default() deletes reach.json (restoring default reach).
+    // 3. Explicit disable on an existing (non-toggle-created) sidecar persists private=false and keeps reach.json.
     let Reply::Team { reaches, .. } =
         window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
     else {
         panic!("expected Reply::Team");
     };
-    assert_eq!(reaches.get(&id), None);
-    assert_eq!(reach::load(&home, &id).unwrap(), None);
+    assert_eq!(
+        reaches.get(&id),
+        Some(&crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+    assert_eq!(
+        reach::load(&home, &id).unwrap(),
+        Some(crate::caps::Reach::default())
+    );
 
     let _ = fs::remove_dir_all(home);
 }
@@ -2778,6 +2788,166 @@ fn concurrent_team_save_applies_private_reach_to_exact_bot() {
             "concurrent non-private bot must never receive misdirected private reach (round {round})"
         );
     }
+
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn template_installed_reach_sidecar_is_never_deleted_when_private_reach_toggled_off() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-template-reach-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    let user = home.join("user");
+    let proj = home.join("proj");
+    fs::create_dir_all(&user).unwrap();
+    fs::create_dir_all(&proj).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let user = fs::canonicalize(&user).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    let mut sessions = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&user);
+    sessions
+        .handle(crate::api::Request::QuitSettings {
+            patch: crate::api::LifetimePatch {
+                features: Some(
+                    [(crate::caps::REACH_KEY.to_string(), serde_json::json!("on"))].into(),
+                ),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let reg = std::sync::Mutex::new(sessions);
+
+    let save_bot = |id: Option<String>, name: &str, private_reach: Option<bool>| {
+        window(
+            &reg,
+            &home,
+            Op::TeamSave {
+                id,
+                name: name.into(),
+                job: "Helps with tasks.".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                agent: None,
+                private_reach,
+            },
+        )
+        .unwrap()
+    };
+
+    // (a) Template-installed bot with { private: true, web: None, hands: false } (e.g. morning-chief):
+    // toggling Private Reach off must keep reach.json with private = false (NEVER delete it).
+    let Reply::Team { teammates, .. } = save_bot(None, "ChiefTemplate", None) else {
+        panic!("expected Reply::Team");
+    };
+    let chief_id = teammates
+        .iter()
+        .find(|t| t.name == "ChiefTemplate")
+        .unwrap()
+        .id
+        .clone();
+    reach::save(
+        &home,
+        &chief_id,
+        crate::caps::Reach {
+            private: true,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        },
+    )
+    .unwrap();
+    let chief_sidecar = reach::path(&home, &chief_id).unwrap();
+    let Reply::Team { reaches, .. } =
+        save_bot(Some(chief_id.clone()), "ChiefTemplate", Some(false))
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        chief_sidecar.exists(),
+        "template-installed reach.json (private=true -> false) must NOT be deleted"
+    );
+    assert_eq!(
+        reach::load(&home, &chief_id).unwrap(),
+        Some(crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+    assert_eq!(
+        reaches.get(&chief_id),
+        Some(&crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+
+    // (b) Template-installed bot with { private: false, web: None, hands: false } (20/28 templates):
+    // toggling Private Reach on then off must keep reach.json on disk with private = false.
+    let Reply::Team { teammates, .. } = save_bot(None, "DefaultTemplate", None) else {
+        panic!("expected Reply::Team");
+    };
+    let tpl_id = teammates
+        .iter()
+        .find(|t| t.name == "DefaultTemplate")
+        .unwrap()
+        .id
+        .clone();
+    reach::save(&home, &tpl_id, crate::caps::Reach::default()).unwrap();
+    let tpl_sidecar = reach::path(&home, &tpl_id).unwrap();
+    let _ = save_bot(Some(tpl_id.clone()), "DefaultTemplate", Some(true));
+    assert_eq!(
+        reach::load(&home, &tpl_id).unwrap().map(|r| r.private),
+        Some(true)
+    );
+    let Reply::Team { reaches, .. } =
+        save_bot(Some(tpl_id.clone()), "DefaultTemplate", Some(false))
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        tpl_sidecar.exists(),
+        "template-installed reach.json (private=false -> true -> false) must NOT be deleted"
+    );
+    assert_eq!(
+        reach::load(&home, &tpl_id).unwrap(),
+        Some(crate::caps::Reach::default())
+    );
+    assert_eq!(reaches.get(&tpl_id), Some(&crate::caps::Reach::default()));
+
+    // (c) Plain hand-made bot with no initial sidecar toggled on then off deletes the toggle-created sidecar.
+    let Reply::Team { teammates, .. } = save_bot(None, "PlainBot", None) else {
+        panic!("expected Reply::Team");
+    };
+    let plain_id = teammates
+        .iter()
+        .find(|t| t.name == "PlainBot")
+        .unwrap()
+        .id
+        .clone();
+    let plain_sidecar = reach::path(&home, &plain_id).unwrap();
+    assert!(!plain_sidecar.exists());
+    let _ = save_bot(Some(plain_id.clone()), "PlainBot", Some(true));
+    assert!(plain_sidecar.exists());
+    let Reply::Team { reaches, .. } = save_bot(Some(plain_id.clone()), "PlainBot", Some(false))
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        !plain_sidecar.exists(),
+        "toggle-created reach.json on plain bot must be deleted when toggled back off"
+    );
+    assert_eq!(reach::load(&home, &plain_id).unwrap(), None);
+    assert!(!reaches.contains_key(&plain_id));
 
     let _ = fs::remove_dir_all(home);
 }

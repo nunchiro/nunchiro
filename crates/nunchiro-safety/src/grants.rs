@@ -33,8 +33,11 @@ pub struct LaunchGrantsInput {
     pub skills: Vec<String>,
     /// Legacy `home.connectors_off` feature setting (clamps Home connectors off when true).
     pub legacy_home_connectors_off: bool,
-    /// Explicit no-owner-MCP request (`NO_MCP_ARG`, side chat outside Home, etc.).
+    /// No-owner-MCP request (`NO_MCP_ARG`, `without_owner_mcp`, side chat outside Home, etc.).
     pub request_no_mcp: bool,
+    /// True only when explicit `--no-mcp` (`NO_MCP_ARG`) was passed on this launch (not internal
+    /// `without_owner_mcp` for `private = false` bots or non-Home side chat).
+    pub explicit_no_mcp: bool,
     /// Human-readable ACP runtime variant label for refusal diagnostics.
     pub acp_variant: String,
     /// True only when runtime isolation (`native_mcp == Off`) was behaviorally proved for this
@@ -111,7 +114,11 @@ fn is_sealed(sealed: &[String], name: &str) -> bool {
 }
 
 fn resolve_home_connectors(input: &LaunchGrantsInput) -> bool {
-    if !input.home_lock || input.legacy_home_connectors_off || input.request_no_mcp {
+    if !input.home_lock
+        || input.legacy_home_connectors_off
+        || input.request_no_mcp
+        || input.explicit_no_mcp
+    {
         return false;
     }
     if !input.is_bot {
@@ -124,8 +131,9 @@ fn resolve_home_connectors(input: &LaunchGrantsInput) -> bool {
 }
 
 fn resolve_native_mcp(input: &LaunchGrantsInput, home_connectors: bool) -> NativeMcp {
+    let no_mcp = input.request_no_mcp || input.explicit_no_mcp;
     if input.home_lock {
-        if input.legacy_home_connectors_off || input.request_no_mcp {
+        if input.legacy_home_connectors_off || no_mcp {
             return NativeMcp::Off;
         }
         if !input.is_bot {
@@ -139,7 +147,7 @@ fn resolve_native_mcp(input: &LaunchGrantsInput, home_connectors: bool) -> Nativ
         } else {
             NativeMcp::Off
         }
-    } else if input.request_no_mcp || input.bot_native_mcp == Some(NativeMcp::Off) {
+    } else if no_mcp || input.bot_native_mcp == Some(NativeMcp::Off) {
         if input.kind == AgentKind::Acp && !input.acp_isolation_proved {
             NativeMcp::Inherit
         } else {
@@ -151,10 +159,11 @@ fn resolve_native_mcp(input: &LaunchGrantsInput, home_connectors: bool) -> Nativ
 }
 
 fn resolve_mcp_servers(input: &LaunchGrantsInput) -> Vec<String> {
+    let no_mcp = input.request_no_mcp || input.explicit_no_mcp;
     let mut out = Vec::new();
     if input.home_lock {
         if input.legacy_home_connectors_off
-            || input.request_no_mcp
+            || no_mcp
             || (input.is_bot && input.bot_private == Some(false))
         {
             return out;
@@ -176,7 +185,7 @@ fn resolve_mcp_servers(input: &LaunchGrantsInput) -> Vec<String> {
             }
         }
     } else {
-        if input.request_no_mcp {
+        if no_mcp {
             return out;
         }
         for name in &input.bot_mcp {
@@ -235,7 +244,7 @@ pub fn resolve_launch_grants(
     }
     if !input.home_lock
         && input.kind == AgentKind::Acp
-        && input.request_no_mcp
+        && input.explicit_no_mcp
         && !input.acp_isolation_proved
     {
         return Err(GrantsRefusal::AcpNoMcpUnsupported {

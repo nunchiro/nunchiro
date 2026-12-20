@@ -173,15 +173,22 @@ pub fn browser_control(webview: tauri::Webview, space: String) -> Result<Value, 
     Ok(state(&space))
 }
 
-/// Whether `browser_hand_back` should proceed to end any lease and release `space`.
+/// Whether `browser_hand_back` should proceed to release `space`.
 /// When `only_handoff` is true, only a space currently held for a hand-off reason proceeds.
 fn should_hand_back(space: &str, only_handoff: bool) -> bool {
     !only_handoff || held_for_handoff(space)
 }
 
+/// Whether `browser_hand_back` should ask the core to end any browser lease on `space`.
+/// Closing a pay hand-off card (`only_handoff == true`) skips `end_lease` unconditionally so it
+/// never terminates a separate browser lease.
+fn should_end_lease(only_handoff: bool) -> bool {
+    !only_handoff
+}
+
 /// The side pane's Hand back button. Window chrome only: no agent verb maps here (A11).
-/// When `only_handoff` is `Some(true)` (closing a pay hand-off card), returns without ending a lease
-/// or releasing control unless `space` is currently held for a hand-off reason (`reason: Some(_)`).
+/// When `only_handoff` is `Some(true)` (closing a pay hand-off card), skips `end_lease`
+/// unconditionally and releases only a hand-off hold (`reason: Some(_)`) via `hand_back_if_handoff`.
 #[tauri::command(rename_all = "snake_case")]
 pub fn browser_hand_back(
     app: AppHandle,
@@ -194,18 +201,15 @@ pub fn browser_hand_back(
     if !should_hand_back(&space, only_handoff) {
         return Ok(());
     }
+    if !should_end_lease(only_handoff) {
+        hand_back_if_handoff(&app, &space);
+        return Ok(());
+    }
     // The agent gets the page back only once the core has ended the space's lease (retried until it answers): a lost
     // Take control note never leaves a lease alive. If the core never answers, the owner keeps the page.
     std::thread::spawn(move || {
-        if !should_hand_back(&space, only_handoff) {
-            return;
-        }
         if super::agent::end_lease(&space) {
-            if only_handoff {
-                hand_back_if_handoff(&app, &space);
-            } else {
-                hand_back(&app, &space);
-            }
+            hand_back(&app, &space);
         } else {
             tell(&app, &space, false);
         }

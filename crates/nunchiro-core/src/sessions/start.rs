@@ -84,6 +84,7 @@ impl Sessions {
             home_lock,
             home_mode: None,
             no_mcp,
+            explicit_no_mcp: false,
             read_only,
             keep_open: false,
             hands_requested,

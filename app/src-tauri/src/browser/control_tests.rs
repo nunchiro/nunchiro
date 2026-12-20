@@ -41,10 +41,12 @@ fn handoff_only_release_keeps_manual_owner_hold_and_unheld_space() {
         "unheld space must not get a synthetic hand-back timestamp"
     );
 
-    // 3. Hand-off hold (`reason: Some(_)`) IS released and drops pre-release queued jobs.
+    // 3. Hand-off hold (`reason: Some(_)`) IS released without ending any lease, and drops pre-release queued jobs.
+    assert!(!should_end_lease(true));
+    assert!(should_end_lease(false));
     let stale = Turn {
         space: handoff.into(),
-        queued: now_micros(),
+        queued: now_micros().saturating_sub(1),
     };
     give(handoff, Some("pay by hand"));
     assert!(held_for_handoff(handoff));
@@ -58,7 +60,9 @@ fn handoff_only_release_keeps_manual_owner_hold_and_unheld_space() {
     );
     let fresh = Turn {
         space: handoff.into(),
-        queued: now_micros() + 1_000,
+        queued: now_micros() + 1,
     };
     assert!(gate(&fresh).is_ok());
+    owner().retain(|(s, _)| s != handoff);
+    back().retain(|(s, _)| s != handoff);
 }

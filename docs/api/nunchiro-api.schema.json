@@ -4134,6 +4134,31 @@
       ],
       "type": "object"
     },
+    "ConfigProposal": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "const": "team.style",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Style"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Context": {
       "additionalProperties": false,
       "description": "`context.json`: project display names and the session list with states; no paths, ids, transcripts or tokens.",
@@ -8131,6 +8156,147 @@
       ],
       "type": "object"
     },
+    "LibraryReq": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "list",
+              "type": "string"
+            },
+            "project": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "stage",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "apply",
+              "type": "string"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "item",
+            "expected"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "dismiss",
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "bot",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "delegate",
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "id",
+            "project",
+            "expected",
+            "enabled"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "simulate",
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "project"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LibsEntry": {
       "additionalProperties": false,
       "description": "One pinned file.",
@@ -9957,6 +10123,73 @@
     "OwnerAsk": {
       "description": "v1a-23: what an owner item asks the owner to do, with what the core saw when the session asked.",
       "oneOf": [
+        {
+          "properties": {
+            "bundle": {
+              "type": "string"
+            },
+            "ceiling": {
+              "type": "string"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "findings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "type": {
+              "const": "skill_install",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "bundle",
+            "source",
+            "expected",
+            "findings",
+            "ceiling"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "after": {
+              "$ref": "#/$defs/Style"
+            },
+            "before": {
+              "$ref": "#/$defs/Style"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "type": {
+              "const": "config_change",
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "before",
+            "after",
+            "why",
+            "expected"
+          ],
+          "type": "object"
+        },
         {
           "description": "Approve a widget or integration source folder at the hash shown when it was asked.",
           "properties": {
@@ -19952,6 +20185,40 @@
         },
         {
           "properties": {
+            "action": {
+              "$ref": "#/$defs/LibraryReq"
+            },
+            "op": {
+              "const": "library",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "action"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "config_propose",
+              "type": "string"
+            },
+            "proposal": {
+              "$ref": "#/$defs/ConfigProposal"
+            }
+          },
+          "required": [
+            "op",
+            "proposal"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
             "op": {
               "const": "queue_connect",
               "type": "string"
@@ -25598,6 +25865,14 @@
         "text"
       ],
       "type": "object"
+    },
+    "Style": {
+      "enum": [
+        "balanced",
+        "one-plan",
+        "all-plans"
+      ],
+      "type": "string"
     },
     "SubjectKind": {
       "oneOf": [

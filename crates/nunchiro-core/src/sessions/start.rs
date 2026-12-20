@@ -760,6 +760,9 @@ impl Sessions {
         launch: &Launch,
         parent: Option<&str>,
     ) -> Result<Option<crate::caps::Reach>, String> {
+        if launch.runtime.vaulted {
+            return Ok(Some(crate::caps::Reach::default()));
+        }
         let lineage = self.lineage_metas(launch, parent);
         let bot_id = effective_bot_id(launch, &lineage);
         let bot_reach = match bot_id {

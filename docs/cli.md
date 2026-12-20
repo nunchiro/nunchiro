@@ -346,7 +346,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off`
 restores the default. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--parent <id>] [--after <id[,id...]>] [--read-only] [--no-mcp] [--skill <name>]... [--mcp <name>]... [--hat <bot-id>] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--parent <id>] [--after <id[,id...]>] [--read-only] [--no-mcp] [--skill <name>]... [--skills <name,...>] [--mcp <name>]... [--hat <bot-id>] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -357,6 +357,8 @@ from warning: a due schedule (its run reads "held", not failed, with the reason)
 again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
 core's log. A session's held start waits and goes by itself, but only the start is kept: the seat starts with no first
 prompt (a `task staff --prompt` included), and the session's line names the seat's id to send it one.
+`--skills review,docs` selects the same scoped mounts as `--skill review --skill docs`. Unknown, reserved or disallowed names stop the start. Approved third-party mounts require read-only access and block outbound Reach.
+
 Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). `--machine <m>` starts it on that linked machine and `--machine local` on this Mac, or refuses with the reason; neither
 moves it to another machine. `--machine auto` picks the machine: of This Mac and the linked machines that are online, have a folder for the project,
 meet the needs and have room, it takes the best ranked one, and refuses when none is ready. A project set to run on one machine
@@ -836,7 +838,13 @@ session carries `"level"` with the `"model"` and `"effort"` it resolved to (tick
 agent, an ACP agent's too), and `"why"` says in plain words when the level used is not the asked one, or when an ACP
 agent no longer reports the level's model. A lead's own seat keeps its level: a task's `--level` is not used for it.
 
-### `nunchiro lead explain --role NAME --task ID [--json]`
+### `nunchiro lead propose-style <balanced|one-plan|all-plans> --why <reason>`
+
+Suggest a staffing style with a one-line reason of up to 160 characters. Decisions shows the current and proposed styles. Only the owner window can apply the change, and editing settings invalidates the proposal.
+
+### `nunchiro lead explain --role NAME --task ID [--simulate] [--json]`
+
+Explain always simulates the choice without reserving capacity. Settings previews a Builder seat for the selected project.
 
 Preview staffing for a task as its coordinator or owner. The first line explains the choice.
 The ranked and rejected candidates show each harness, pool, model and machine with any demotion
@@ -1276,8 +1284,8 @@ and `progress.md`) are the only files of the project a clean check (the automati
 - `small-fixes on|off` (on).
 - `reviewer-family on|off` (on): the Reviewer the core starts runs on another model family than the task's writer
   (Codex for work Claude wrote, Claude for Codex's) when one is signed in (the account picked for new sessions of that
-  agent, or its own sign-in once checked) and already trusted in the folder the Reviewer starts in. Else a fresh
-  session of the writer's family reviews, and the project's room says once why. A writer never reviews its own task.
+  agent, or its own sign-in once checked) and already trusted in the folder the Reviewer starts in. Otherwise staffing refuses the review.
+  Sign in to a second provider and trust the folder, or explicitly turn off cross-family review for this project. A writer never reviews its own task.
 - `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
   free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a

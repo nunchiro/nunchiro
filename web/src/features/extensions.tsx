@@ -8,6 +8,7 @@
 // The user widgets are on Settings > Layout (LayoutPage.tsx).
 // Lift: Orca McpConfigSection.tsx (read-only list shape, its write path dropped) and PluginDevelopmentSection.tsx (a
 // custom folder row), MIT License, Copyright (c) 2026 Lovecast Inc. Only the row shapes were taken; no code fit as-is.
+import { SkillLibrary } from '../features/SkillLibrary';
 import { PLAIN } from '../plainText';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
@@ -634,6 +635,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   return (
     <div className="ssec-group ext-page">
       <ErrorLine t={t} error={error || featureError} />
+      <SkillLibrary core={core} t={t} project={current?.project || projects[0]} />
       <ExtTabs t={t} tab={tab} onPick={pick} />
       <p className="ext-legend">{t('extTabs.legend')}</p>
       {/* Every tab stays drawn, so a typed name or an open sheet keeps its state, and a Settings search can show a match

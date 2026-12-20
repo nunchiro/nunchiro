@@ -4,6 +4,7 @@
 // before approval, and "Approve and add" compares what the core stored with what was shown before it grants that hash
 // (threat 1). Only variable names are ever saved: a value typed into the name field is refused and cleared, never echoed.
 import { PLAIN } from '../../plainText';
+import { useCoreFeature } from '../useFeatureSetting';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type {
   AcpCheck,
@@ -128,7 +129,18 @@ export function OpenRouterCard({
   const [details, setDetails] = useState('');
   const [auth, setAuth] = useState<{ attemptId: string; url: string; phase: OpenrouterAuthPhase } | null>(null);
   const [capMode, setCapMode] = useState<'off' | 'per_run' | 'per_day'>('off');
-  const [capDollars, setCapDollars] = useState('5');
+  const [limits, saveLimits, limitError, , limitsReady] = useCoreFeature<{
+    enabled: boolean; per_run_micro_usd: number; per_day_micro_usd: number; harness?: OpenrouterHarness;
+  }>('team.overflow', { enabled: false, per_run_micro_usd: 0, per_day_micro_usd: 0 }, core);
+  const [run, setRun] = useState('');
+  const [day, setDay] = useState('');
+  useEffect(() => {
+    if (!limitsReady) return;
+    const enabled = limits.enabled && limits.per_run_micro_usd > 0 && limits.per_day_micro_usd > 0;
+    setCapMode(enabled ? (status?.overflow_cap.mode === 'per_day' ? 'per_day' : 'per_run') : 'off');
+    setRun(enabled ? String(limits.per_run_micro_usd / 1_000_000) : '');
+    setDay(enabled ? String(limits.per_day_micro_usd / 1_000_000) : '');
+  }, [limitsReady, limits, status?.overflow_cap.mode]);
   const mounted = useRef(true);
   const pollTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -139,10 +151,6 @@ export function OpenRouterCard({
 
   const applyStatus = useCallback((next: OpenrouterStatus) => {
     setStatus(next);
-    setCapMode(next.overflow_cap.mode);
-    if (next.overflow_cap.mode !== 'off') {
-      setCapDollars((next.overflow_cap.micro_usd / 1_000_000).toFixed(2).replace(/\.00$/, ''));
-    }
   }, []);
 
   const loadStatus = useCallback(
@@ -247,6 +255,7 @@ export function OpenRouterCard({
     setDetails('');
     try {
       const res = await core.openrouterConfigure({ harness });
+      if (limits.enabled) await saveLimits({ ...limits, harness });
       if (mounted.current) applyStatus(res.status);
     } catch (e) {
       if (mounted.current) fail(e);
@@ -255,22 +264,25 @@ export function OpenRouterCard({
     }
   };
 
-  const saveCap = async (mode: 'off' | 'per_run' | 'per_day', dollarsText = capDollars) => {
-    if (busy) return;
+  const dollars = (amount: string) => /^\d+(?:\.\d{1,6})?$/.test(amount) ? Math.round(Number(amount) * 1_000_000) : 0;
+  const perRun = dollars(run);
+  const perDay = dollars(day);
+  const valid = [perRun, perDay].every((v) => Number.isSafeInteger(v) && v > 0) && perRun <= perDay;
+  const saveCap = async (mode: 'off' | 'per_run' | 'per_day') => {
+    if (busy || !limitsReady || (mode !== 'off' && !valid)) return;
     setBusy(true);
     setError('');
     setDetails('');
     try {
-      let overflow_cap: OpenrouterOverflowCap = { mode: 'off' };
-      if (mode !== 'off') {
-        const parsed = Number.parseFloat(dollarsText);
-        if (!Number.isFinite(parsed) || parsed <= 0) {
-          setBusy(false);
-          return;
-        }
-        overflow_cap = { mode, micro_usd: Math.round(parsed * 1_000_000) };
-      }
+      if (mode === 'off' && !(await saveLimits({ ...limits, enabled: false }))) return;
+      const overflow_cap: OpenrouterOverflowCap = mode === 'off' ? { mode } : { mode, micro_usd: mode === 'per_run' ? perRun : perDay };
       const res = await core.openrouterConfigure({ overflow_cap });
+      if (mode !== 'off') {
+        await saveLimits({
+          ...limits, enabled: true, harness: limits.enabled ? limits.harness ?? 'claude' : res.status.harness,
+          per_run_micro_usd: perRun, per_day_micro_usd: perDay,
+        });
+      }
       if (mounted.current) applyStatus(res.status);
     } catch (e) {
       if (mounted.current) fail(e);
@@ -384,7 +396,7 @@ export function OpenRouterCard({
       <Ln k={t('providers.openrouter.harness')} sp>
         <div role="radiogroup" aria-label={t('providers.openrouter.harness')} className="acts2">
           {harnesses.map(([id, labelKey]) => {
-            const active = (status?.harness ?? 'claude') === id;
+            const active = (limits.enabled ? limits.harness ?? 'claude' : status?.harness ?? 'claude') === id;
             const unavailable = id === 'hermes' && status !== null && !status.hermes_installed;
             return (
               <button
@@ -393,7 +405,7 @@ export function OpenRouterCard({
                 role="radio"
                 aria-checked={active}
                 className={`btn${active ? ' p' : ''}`}
-                disabled={busy || unavailable}
+                disabled={busy || !limitsReady || unavailable}
                 onClick={() => void selectHarness(id)}
               >
                 {t(labelKey)}
@@ -423,7 +435,7 @@ export function OpenRouterCard({
                 role="radio"
                 aria-checked={active}
                 className={`btn${active ? ' p' : ''}`}
-                disabled={busy}
+                disabled={busy || !limitsReady}
                 onClick={() => {
                   setCapMode(mode);
                   if (mode === 'off') void saveCap('off');
@@ -436,28 +448,18 @@ export function OpenRouterCard({
         </div>
       </Ln>
 
-      {capMode !== 'off' && (
-        <Ln k={<label htmlFor="or-cap-usd">{t('providers.openrouter.capAmount')}</label>}>
-          <input
-            {...PLAIN}
-            id="or-cap-usd"
-            type="number"
-            min="0.50"
-            step="0.50"
-            className="prv-inp mono"
-            value={capDollars}
-            onChange={(e) => setCapDollars(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn p"
-            disabled={busy}
-            onClick={() => void saveCap(capMode, capDollars)}
-          >
+      {capMode !== 'off' && <>
+        <Ln k={<label htmlFor="or-run">{t('providers.openrouter.capPerRun')}</label>}>
+          <input {...PLAIN} id="or-run" className="prv-inp mono" type="number" min="0" step="0.01" value={run} onChange={(e) => setRun(e.target.value)} />
+        </Ln>
+        <Ln k={<label htmlFor="or-day">{t('providers.openrouter.capPerDay')}</label>}>
+          <input {...PLAIN} id="or-day" className="prv-inp mono" type="number" min="0" step="0.01" value={day} onChange={(e) => setDay(e.target.value)} />
+          <button type="button" className="btn p" disabled={busy || !limitsReady || !valid} onClick={() => void saveCap(capMode)}>
             {t('providers.openrouter.capSave')}
           </button>
         </Ln>
-      )}
+      </>}
+      <ErrorLine t={t} error={limitError} />
       <p className="prv-note">{t('providers.openrouter.capNote')}</p>
 
       {error && (

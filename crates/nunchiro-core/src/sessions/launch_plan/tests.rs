@@ -1457,3 +1457,66 @@ fn openrouter_restart_persisted_crash() {
     openrouter::test_balance(&home, 98, false);
     assert!(spend(&home)["holds"].get(dead).is_none());
 }
+
+#[test]
+fn library_scoped_start_enforces_vault_and_refuses_unknown_mounts() {
+    let (home, _, task) = fixture("vault-seat");
+    let dir = home.join("inspect");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), "Inspect").unwrap();
+    let crate::queue::OwnerAsk::SkillInstall {
+        bundle,
+        name,
+        expected,
+        ..
+    } = crate::library::vault::stage(&home, &dir).unwrap()
+    else {
+        panic!()
+    };
+    crate::library::vault::install(&home, &bundle, &name, &expected).unwrap();
+    let s = Sessions::open(&home).unwrap();
+    let mount = |name: &str| -> Result<_, String> {
+        let mut launch = s.launch(StartSession::empty(AgentKind::Claude, task.place.clone()));
+        launch.project = task.place.clone();
+        launch.cwd = task.place.clone();
+        launch.id = "worker".into();
+        launch.start.args.push(format!("--nunchiro-skill={name}"));
+        take_scope(&mut launch)?;
+        launch.take_no_mcp_arg();
+        prepare_scope(&mut launch)?;
+        launch.resolve_launch_grants()?;
+        apply_scope(&mut launch)?;
+        launch.prepare_checkout_keys()?;
+        verify_scope(&launch)?;
+        Ok(launch)
+    };
+    assert!(mount("unknown").is_err());
+    assert!(mount("nunchiro").is_err());
+    let mut launch = mount("inspect").unwrap();
+    launch.hands_requested = true;
+    assert!(prepare_scope(&mut launch).is_err());
+    launch.hands_requested = false;
+    let sandbox = launch.readonly_sandbox.as_ref().unwrap();
+    assert!(
+        crate::sandbox::readonly_checkout_policy(sandbox)
+            .unwrap()
+            .contains("(deny network-outbound)")
+    );
+    assert!(launch.read_only && launch.no_mcp);
+    assert_eq!(
+        s.derive_start_reach(&launch, None).unwrap(),
+        Some(Default::default())
+    );
+    let grants = launch.effective_grants.as_ref().unwrap();
+    assert_eq!(grants.skills, ["inspect"]);
+    assert!(grants.mcp_servers.is_empty() && !grants.home_connectors);
+    assert_eq!(grants.native_mcp, crate::api::NativeMcp::Off);
+}
+#[test]
+fn library_simulation_has_no_ledger_effect() {
+    let (home, ledger, task) = fixture("simulate");
+    let s = Sessions::open(&home).unwrap();
+    let before = ledger.list().unwrap();
+    assert!(simulate(&s, &task.place).unwrap()["pools"].is_array());
+    assert_eq!(before, ledger.list().unwrap());
+}

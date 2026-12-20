@@ -8,6 +8,20 @@ use crate::hands::signin::card_text;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OwnerAsk {
+    SkillInstall {
+        name: String,
+        bundle: String,
+        source: PathBuf,
+        expected: String,
+        findings: Vec<String>,
+        ceiling: String,
+    },
+    ConfigChange {
+        before: nunchiro_wire::staffing::Style,
+        after: nunchiro_wire::staffing::Style,
+        why: String,
+        expected: String,
+    },
     /// Approve a widget or integration source folder at the hash shown when it was asked.
     Approval {
         subject: crate::approval::SubjectKind,
@@ -452,6 +466,8 @@ impl OwnerAsk {
             OwnerAsk::ItemAsk { .. }
             | OwnerAsk::SealAgentBrowser
             | OwnerAsk::FaceOffer { .. }
+            | OwnerAsk::SkillInstall { .. }
+            | OwnerAsk::ConfigChange { .. }
             | OwnerAsk::SkillDiff { .. }
             | OwnerAsk::Install { .. }
             | OwnerAsk::Step { .. }
@@ -553,6 +569,8 @@ fn owner_text(ask: &OwnerAsk) -> String {
             ),
         },
         OwnerAsk::EffectUnknown { .. } => effect_unknown_text(ask),
+        OwnerAsk::SkillInstall { name, .. } => format!("Install skill {name}?"),
+        OwnerAsk::ConfigChange { .. } => "Change staffing style?".into(),
         _ => owner_text_more(ask),
     }
 }
@@ -709,6 +727,8 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "item_ask",
     "seal_agent_browser",
     "face_offer",
+    "skill_install",
+    "config_change",
     "skill_diff",
     "install",
     "step",

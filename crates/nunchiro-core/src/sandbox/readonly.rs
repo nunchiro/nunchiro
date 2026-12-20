@@ -30,6 +30,8 @@ pub fn seatbelt_enabled(features: &std::collections::BTreeMap<String, serde_json
 /// Configuration for the read-only checkout macOS Seatbelt wrapper (§1.4).
 #[derive(Debug, Clone)]
 pub struct ReadOnlyCheckout {
+    /// Vault mounts require an enforced network deny in addition to checkout protection.
+    pub no_outbound: bool,
     /// Working tree directory to protect against all `file-write*` operations.
     pub checkout: PathBuf,
     /// Distinct `.git` directory and/or git common directory (e.g. for git worktrees).
@@ -85,6 +87,7 @@ impl ReadOnlyCheckout {
             agent_config_dirs.push(dir.to_path_buf());
         }
         Self {
+            no_outbound: false,
             checkout: checkout.to_path_buf(),
             git_dirs,
             cargo_target_dir: std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
@@ -364,6 +367,9 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
 
     allow_subpaths.retain(|p| !holds_home(p));
     let mut sbpl = String::from("(version 1)\n(allow default)\n");
+    if spec.no_outbound {
+        sbpl.push_str("(deny network-outbound)\n");
+    }
     for home in &homes {
         sbpl.push_str(&format!(
             "(deny file-write* (subpath {}))\n",

@@ -175,7 +175,9 @@ impl Sessions {
             }
             // Needs 225 & managed skills: remote sessions never propose skills or use Codex resets;
             // explicit-account Codex resets are already `AgentAccess::Deny` in `access_row`.
-            Request::SkillPropose { .. } | Request::CodexResetUse { .. }
+            Request::Approval(ApprovalReq::ConfigPropose { .. })
+            | Request::SkillPropose { .. }
+            | Request::CodexResetUse { .. }
                 if self.grants.remote.contains(&caller.id) =>
             {
                 Err("operation not granted".into())
@@ -1056,6 +1058,9 @@ impl Sessions {
             }) => return self.answer_as_agent(caller, item, answer, *confirmed),
             // Ticket 993: only what the caller may read (`check_agent` refused every session that is no lead's seat).
             req if is_agent_schedule(req) => return self.handle_agent_schedule(caller, &request),
+            Request::Approval(ApprovalReq::ConfigPropose { proposal }) => {
+                return super::library::propose(self, &caller.id, proposal.clone());
+            }
             Request::SkillPropose { .. } => {
                 return crate::team::skills::propose_from_agent(self, caller, &request);
             }

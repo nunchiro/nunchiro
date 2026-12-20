@@ -1,0 +1,62 @@
+//! Owner library operations and the closed set of agent-proposable preferences.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum Style {
+    #[default]
+    Balanced,
+    OnePlan,
+    AllPlans,
+}
+
+impl Style {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::OnePlan => "one-plan",
+            Self::AllPlans => "all-plans",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "key", deny_unknown_fields)]
+pub enum ConfigProposal {
+    #[serde(rename = "team.style")]
+    Style { value: Style, why: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LibraryReq {
+    List {
+        project: Option<PathBuf>,
+    },
+    Stage {
+        path: PathBuf,
+    },
+    Apply {
+        item: String,
+        expected: String,
+    },
+    Dismiss {
+        item: String,
+    },
+    Bot {
+        id: String,
+    },
+    Delegate {
+        id: String,
+        project: PathBuf,
+        expected: String,
+        enabled: bool,
+    },
+    Simulate {
+        project: PathBuf,
+    },
+}

@@ -6,6 +6,7 @@ import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { refreshTeam } from '../lead/lead';
+import { installedBot } from './installed';
 import { openBots } from './bots';
 import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
@@ -94,7 +95,10 @@ export function InstallSheet({ core, t, template, projects, front, onBack, onClo
       })) as { installed: boolean; bot_id?: string };
       if (reply.installed) await refreshTeam(core);
       onClose();
-      if (reply.installed && reply.bot_id) openBots(reply.bot_id);
+      if (reply.installed && reply.bot_id) {
+        installedBot(reply.bot_id);
+        openBots(reply.bot_id);
+      }
     } catch (err) {
       setError(err);
       setBusy(false);

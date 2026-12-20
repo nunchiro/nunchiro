@@ -770,3 +770,202 @@ fn bot_hat_refuses_home_or_private_bot_and_soul_sha256_mismatch() {
 fn bot_hat_creates_immutable_snapshot_and_sets_launch_hat_not_teammate() {
     crate::sessions::launch_plan::tests::check_hat();
 }
+
+use crate::{
+    api::{Reply, Request},
+    sessions::Sessions,
+};
+use serde_json::{Value, json};
+
+fn library_call(s: &mut Sessions, action: Value) -> Result<String, String> {
+    let req = serde_json::from_value(json!({"op":"library","action":action})).unwrap();
+    match s.handle(req)? {
+        Reply::Text { text } => Ok(text),
+        _ => panic!("expected receipt"),
+    }
+}
+fn pending(s: &Sessions, id: &str) -> Value {
+    json!(s.queue.owner_decision(id).unwrap().owner.unwrap())
+}
+fn approve(s: &mut Sessions, id: &str) -> Result<String, String> {
+    let card = pending(s, id);
+    library_call(
+        s,
+        json!({"do":"apply","item":id,"expected":card["expected"]}),
+    )
+}
+#[test]
+fn library_quarantine_pin_blocks_changed_payload() {
+    let fx = TempFixture::new("pin");
+    let h = fx.path();
+    let dir = write_skill(h, "inspect", "Review", &[("extra", "a")]);
+    let mut s = Sessions::open(h).unwrap();
+    let id = library_call(&mut s, json!({"do":"stage","path":dir})).unwrap();
+    let scan = || SkillIndex::scan(&SkillRoots::for_paths(h, None, None));
+    assert!(scan().get("inspect").is_none());
+    let card = pending(&s, &id);
+    assert_eq!(card["expected"].as_str().unwrap().len(), 64);
+    let file = h
+        .join("library/quarantine")
+        .join(card["bundle"].as_str().unwrap())
+        .join("extra");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        file.parent()
+            .unwrap()
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    fs::write(file, "b").unwrap();
+    assert_eq!(approve(&mut s, &id).unwrap_err(), "skill_changed");
+    assert!(scan().get("inspect").is_none());
+}
+#[test]
+fn library_static_audit_refuses_escape_without_running_scripts() {
+    let fx = TempFixture::new("audit");
+    let h = fx.path();
+    let dir = write_skill(
+        h,
+        "inspect",
+        "Review",
+        &[(
+            "hooks/run.sh",
+            &format!("#!/bin/sh\ntouch {}/ran", h.display()),
+        )],
+    );
+    let mut s = Sessions::open(h).unwrap();
+    symlink(h, dir.join("escape")).unwrap();
+    let stage = |s: &mut Sessions, path: &Path| library_call(s, json!({"do":"stage","path":path}));
+    assert!(stage(&mut s, &dir).is_err());
+    fs::remove_file(dir.join("escape")).unwrap();
+    fs::write(dir.join("hooks/artifacts"), "reserved").unwrap();
+    assert!(stage(&mut s, &dir).is_err());
+    fs::remove_file(dir.join("hooks/artifacts")).unwrap();
+    fs::write(
+        dir.join("large"),
+        vec![0; super::MAX_BUNDLE_FILE_BYTES as usize + 1],
+    )
+    .unwrap();
+    assert!(stage(&mut s, &dir).is_err());
+    fs::remove_file(dir.join("large")).unwrap();
+    assert!(stage(&mut s, &dir.join("../inspect")).is_err());
+    assert!(stage(&mut s, &write_skill(h, "nunchiro", "bad", &[])).is_err());
+    let id = stage(&mut s, &dir).unwrap();
+    assert!(!pending(&s, &id)["findings"].as_array().unwrap().is_empty());
+    assert!(!h.join("ran").exists());
+}
+#[test]
+fn library_vault_restricts_authority_and_rechecks_pin() {
+    let fx = TempFixture::new("reach");
+    let h = fx.path();
+    let dir = write_skill(h, "inspect", "Review", &[]);
+    let mut s = Sessions::open(h).unwrap();
+    let id = library_call(&mut s, json!({"do":"stage","path":dir})).unwrap();
+    let card = pending(&s, &id);
+    approve(&mut s, &id).unwrap();
+    assert!(s.queue.owner_decision(&id).is_none());
+    let scan = || SkillIndex::scan(&SkillRoots::for_paths(h, None, None));
+    let index = scan();
+    let entry = index.get("inspect").unwrap();
+    assert_eq!(card["expected"], entry.sha256);
+    assert_eq!(card["ceiling"], "read_only_no_outbound");
+    fs::write(entry.skill_md_path.clone(), "changed").unwrap();
+    assert!(scan().get("inspect").is_none());
+}
+#[test]
+fn library_config_rejects_escalation_and_stale_apply() {
+    let fx = TempFixture::new("config");
+    let h = fx.path();
+    let mut s = Sessions::open(h).unwrap();
+    let req = |key: &str, why: &str| {
+        serde_json::from_value::<Request>(
+            json!({"op":"config_propose","proposal":{"key":key,"value":"one-plan","why":why}}),
+        )
+    };
+    for key in [
+        "team.overflow",
+        "accounts.auto",
+        "BotDelegate",
+        "reach",
+        "hands",
+        "reviewer_family",
+        "close_guard",
+        "way",
+    ] {
+        assert!(req(key, "why").is_err());
+    }
+    assert!(
+        s.handle(req("team.style", &"a".repeat(161)).unwrap())
+            .is_err()
+    );
+    let Reply::Text { text: id } = s
+        .handle(req("team.style", "Use this plan").unwrap())
+        .unwrap()
+    else {
+        panic!()
+    };
+    let card = pending(&s, &id);
+    assert_eq!(card["before"], "balanced");
+    assert_eq!(card["after"], "one-plan");
+    fs::write(
+        h.join("settings.json"),
+        r#"{"features":{"team.style":"all-plans"}}"#,
+    )
+    .unwrap();
+    assert_eq!(approve(&mut s, &id).unwrap_err(), "config_changed");
+}
+
+#[test]
+fn library_config_confirmation_bound_to_exact_card() {
+    let fx = TempFixture::new("apply");
+    let h = fx.path();
+    let mut s = Sessions::open(h).unwrap();
+    let req:Request=serde_json::from_value(json!({"op":"config_propose","proposal":{"key":"team.style","value":"all-plans","why":"a".repeat(160)}})).unwrap();
+    let Reply::Text { text: id } = s.handle(req).unwrap() else {
+        panic!()
+    };
+    let answer = serde_json::from_value(
+        json!({"op":"answer","item":id,"confirmed":true,"answer":{"type":"allow_once"}}),
+    )
+    .unwrap();
+    assert!(s.handle(answer).is_err());
+    assert!(library_call(&mut s, json!({"do":"apply","item":id,"expected":"wrong"})).is_err());
+    approve(&mut s, &id).unwrap();
+    let file: Value = serde_json::from_slice(&fs::read(h.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(file["features"]["team.style"], "all-plans");
+    assert!(s.queue.owner_decision(&id).is_none());
+}
+
+#[test]
+fn library_delegation_requires_current_soul_and_only_reviews() {
+    let fx = TempFixture::new("delegate");
+    let h = fx.path();
+    let place = h.join("project");
+    fs::create_dir(&place).unwrap();
+    let team = crate::team::Team::open(h);
+    let bot = serde_json::from_value(
+        json!({"id":"","name":"Editor","kind":"claude","job":"Inspect","project":place}),
+    )
+    .unwrap();
+    let id = team.save(None, bot).unwrap()[0].id.clone();
+    let mut s = Sessions::open(h).unwrap();
+    let read = |s: &mut Sessions| -> Value {
+        serde_json::from_str(&library_call(s, json!({"do":"bot","id":id})).unwrap()).unwrap()
+    };
+    let status = read(&mut s);
+    assert_eq!(status["enabled"], false);
+    let enable = json!({"do":"delegate","id":id,"project":place,"expected":status["expected"],"enabled":true});
+    library_call(&mut s, enable.clone()).unwrap();
+    assert!(crate::team::hat::candidates(h, &place, "Builder", false).is_empty());
+    assert_eq!(
+        crate::team::hat::candidates(h, &place, "Reviewer", true).len(),
+        1
+    );
+    fs::write(team.soul(&id), "Updated").unwrap();
+    assert_eq!(read(&mut s)["changed"], true);
+    assert_eq!(library_call(&mut s, enable).unwrap_err(), "soul_changed");
+}

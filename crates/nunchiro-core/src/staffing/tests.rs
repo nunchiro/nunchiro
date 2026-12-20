@@ -935,3 +935,18 @@ fn openrouter_config_needs_consent_and_both_caps() {
         assert!(read(bad).is_none());
     }
 }
+
+#[test]
+fn library_cross_family_refusal_has_action() {
+    let mut w = World::new();
+    w.place.different_maker = true;
+    w.pools.retain(|pool| pool.id.as_str() == "claude:own");
+    let refusal = w.choose().unwrap_err();
+    assert!(refusal.message.contains("second provider"));
+    assert!(
+        refusal
+            .rejected
+            .iter()
+            .any(|r| r.codes.contains(&"same_maker".into()))
+    );
+}

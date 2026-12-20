@@ -41,6 +41,15 @@ impl Sessions {
         {
             return Err(ON_ITS_CARD.into());
         }
+        if matches!(
+            self.queue.owner_decision(id).and_then(|d| d.owner),
+            Some(queue::OwnerAsk::SkillInstall { .. } | queue::OwnerAsk::ConfigChange { .. })
+        ) {
+            if yes {
+                return Err(ON_ITS_CARD.into());
+            }
+            return super::library::dismiss(self, id);
+        }
         if let Some(reply) = crate::project_notes::answer_card(self, id, &answer) {
             return reply;
         }

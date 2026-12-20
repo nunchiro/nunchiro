@@ -336,3 +336,25 @@ test('modal_focus_template_gallery: Escape closes at once, Tab stays inside, foc
   await gallery.getByRole('button', { name: 'Close' }).click();
   await expect(gallery).toHaveCount(0);
 });
+
+test('project install toast only stages delegation until the owner confirms', async ({ app, core }) => {
+  const place = repo(core, 'notes');
+  core.shell(place, 'notes');
+  await openWindow(app, {}, core);
+  await openBots(app);
+  await app.locator('[data-bots] [data-bots-templates]').click();
+  await app.locator('[data-template-pick="release-notes"]').click();
+  const sheet = app.locator('[data-template-sheet="release-notes"]');
+  await sheet.locator('select').selectOption(place);
+  await sheet.locator('[data-template-stage]').click();
+  const action = app.getByRole('button', { name: 'Let Lead use it for reviews here' });
+  await expect(action).toBeVisible();
+  const file = path.join(core.home, 'team', readBots(core)[0]!.id, 'delegation.json');
+  await expect(app.getByText('Pinned skills', { exact: false })).toHaveCount(0);
+  await action.click();
+  await expect(app.getByText('Allow review delegation in ' + place + '?')).toBeVisible();
+  expect(fs.existsSync(file)).toBe(false);
+  await app.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(() => fs.existsSync(file)).toBe(true);
+  expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ enabled: true, reviews_only: true, project: place });
+});

@@ -108,7 +108,7 @@ export const KNOWN_OWNER_TYPES = new Set([
   'trigger',
   'design',
   'seal_agent_browser',
-  'skill_diff',
+  'skill_install', 'config_change', 'skill_diff',
   'step',
   'lease',
   'handoff',

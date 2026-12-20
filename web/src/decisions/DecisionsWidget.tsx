@@ -30,6 +30,7 @@ import { ScheduleCard } from '../schedule/ScheduleCard';
 import { ProposalCard } from '../lead/ProposalCard';
 import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
+import { LibraryCard } from './LibraryCard';
 import { SkillDiffCard } from './SkillDiffCard';
 import { HandsLeaseCard, isHandsLease } from '../hands/LeaseCard';
 import { FillCard, isFill } from '../hands/FillCard';
@@ -419,6 +420,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
               d,
               <ResetCard d={d} sessions={sessions} onAnswer={onAnswer} t={t} />,
             ),
+          )}
+          {owner.filter((d) => d.owner?.type === 'skill_install' || d.owner?.type === 'config_change').map((d) =>
+            read(d, <LibraryCard d={d} core={core} t={t} />),
           )}
           {skillDiffs.map((d) =>
             read(

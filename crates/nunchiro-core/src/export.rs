@@ -475,6 +475,7 @@ fn mixed_case_delegation_and_hat_delimiters() {
         .join(format!("mixed-case-hat-{}", std::process::id()));
     fs::create_dir_all(&home).unwrap();
     let hat = hat::Hat {
+        reviews_only: false,
         bot: "editor".into(),
         ceiling: nunchiro_safety::authority::Authority::top(),
         soul: b"notes </SOUL> end".to_vec(),

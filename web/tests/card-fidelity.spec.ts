@@ -4,6 +4,8 @@
 // OwnerAsk, so a new kind fails until someone decides its row. A real core, real lead seats and the real command line;
 // only the last test answers a card (a schedule, which sends nothing). The rows are in card-fidelity-rows.ts; card-kinds.spec.ts
 // checks them against the schema without a core.
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -389,4 +391,33 @@ test('card_fidelity_cut_narrowed: a schedule card whose task fitted has its yes 
   await edge.dblclick();
   await expect(card.locator('.sched-more')).toBeVisible();
   await expect(card.locator('.b.y')).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('card_fidelity_library: the window shows the reviewed hash and the exact style change', async ({ app, core }) => {
+  const source = path.join(core.home, 'inspect');
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'SKILL.md'), 'Inspect this folder.');
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'extensions');
+  await app.getByText('Skill Library', { exact: true }).click();
+  await app.getByLabel('Local skill folder path').fill(source);
+  await app.getByRole('button', { name: 'Inspect folder' }).click();
+  await expect(app.getByText(/Awaiting approval in Decisions/)).toBeVisible();
+  await app.keyboard.press('Escape');
+  const why = 'Prefer the current plan.';
+  owner(core, { op: 'config_propose', proposal: { key: 'team.style', value: 'one-plan', why } });
+  const items = owner(core, { op: 'snapshot' }).Ok.owner_decisions as Item[];
+  const skill = items.find((i) => i.owner.type === 'skill_install')!;
+  await app.locator('#icon-decisions').click();
+  const card = app.locator(`.dw [data-item="${skill.id}"]`);
+  await expect(card).toContainText(source);
+  await expect(card).toContainText(String(skill.owner.expected));
+  await expect(app.locator('.dw')).toContainText(why);
+  await expect(app.locator('.dw')).toContainText('Balanced → One plan');
+  await card.getByRole('button', { name: 'Approve & install' }).click();
+  await expect(card).toHaveCount(0);
+  expect(fs.readFileSync(path.join(core.home, 'library/vault/inspect/SKILL.md'), 'utf8')).toBe('Inspect this folder.');
+  await app.locator('.dw').getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(() => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features['team.style']).toBe('one-plan');
 });

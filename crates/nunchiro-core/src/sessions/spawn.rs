@@ -1441,7 +1441,10 @@ fn apply_readonly_sandbox(
             id,
             artifacts.map(|(_, folder)| folder.as_path()),
         );
-        let _ = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
+        let enforced = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
+        if spec.no_outbound && !enforced {
+            return Err(crate::library::plan::REFUSED.into());
+        }
     }
     Ok(())
 }

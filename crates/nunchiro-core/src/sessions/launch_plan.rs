@@ -481,7 +481,12 @@ fn decide(
         &Facts {
             pools: &world.pools,
             harnesses: &world.harnesses,
-            bots: &hat::candidates(&s.home, &req.task.place, &role.name),
+            bots: &hat::candidates(
+                &s.home,
+                &req.task.place,
+                &role.name,
+                role.verdict && !role.writes,
+            ),
             machines: &machines(place),
             ads: &[],
             in_flight: &in_flight(s, req.prior),
@@ -1282,6 +1287,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Runtime {
+    pub(super) vaulted: bool,
     pub(super) paid: Option<metered::Seat>,
     pub(super) defer_codex: bool,
     pub(super) row: Option<crate::api::SkillSeat>,
@@ -1325,11 +1331,37 @@ pub(super) fn take_scope(launch: &mut Launch) -> Result<(), String> {
             launch.start.args.push(arg)
         }
     }
+    runtime.vaulted = runtime
+        .wanted
+        .iter()
+        .any(|n| crate::library::vault::restricted(&launch.home, n));
+    if runtime.vaulted {
+        if !launch.session_preset_mcp.is_empty()
+            || launch.start.kind == AgentKind::Acp
+            || launch
+                .routing
+                .as_ref()
+                .is_some_and(|r| r.plan.authority.write)
+        {
+            return Err(REFUSED.into());
+        }
+        launch.read_only = true;
+        launch.no_mcp = true;
+    }
     Ok(())
 }
 
 pub(super) fn prepare_scope(launch: &mut Launch) -> Result<(), String> {
     let runtime = &mut launch.runtime;
+    if runtime.vaulted
+        && (launch.home_lock
+            || launch.daily_sandbox.is_some()
+            || launch.hands_requested
+            || launch.hands_carried
+            || launch.machine.is_some())
+    {
+        return Err(REFUSED.into());
+    }
     if let Some(row) = &runtime.row {
         if launch.start.resume.is_none() {
             launch.codex_seat_key = None;
@@ -1349,6 +1381,14 @@ pub(super) fn prepare_scope(launch: &mut Launch) -> Result<(), String> {
             return Err("delegation_binding".into());
         }
         let h = hat::load(&launch.home, &launch.project, bot)?;
+        if h.reviews_only
+            && launch
+                .routing
+                .as_ref()
+                .is_none_or(|r| r.plan.authority.write || r.plan.stamp.bot.as_ref() != Some(bot))
+        {
+            return Err("delegation_binding".into());
+        }
         if launch.grants_bot.as_ref().is_some_and(|id| id != bot) {
             return Err("delegation_binding".into());
         }
@@ -1410,6 +1450,19 @@ pub(super) fn limit_scope(
         .map_or_else(Authority::top, |r| r.plan.authority.clone());
     seat.write &= !launch.read_only
         && !crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+    if launch.runtime.vaulted {
+        seat = nunchiro_safety::authority::meet(
+            &seat,
+            &Authority::top(),
+            &Authority::top(),
+            None,
+            None,
+            &[facts::vault_ceiling()],
+            &Need::default(),
+        )
+        .map_err(|_| REFUSED)?;
+        grants.home_connectors = false;
+    }
     let bot = launch.hat.as_ref().map(|h| &h.ceiling);
     let native = grants.native_mcp;
     let a = nunchiro_safety::grants::meet_servers(
@@ -1453,6 +1506,15 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
     let mut mounts = vec![];
     for name in names {
         let entry = index.get(name).ok_or(REFUSED)?;
+        if crate::library::vault::restricted(&launch.home, name)
+            && (!launch.runtime.vaulted
+                || !launch.read_only
+                || !launch.no_mcp
+                || entry.root_dir != launch.home.join("library/vault").join(name)
+                || !crate::library::vault::valid(&launch.home.join("library"), entry))
+        {
+            return Err(REFUSED.into());
+        }
         if entry.root_dir.file_name() != Some(std::ffi::OsStr::new(name)) {
             return Err(REFUSED.into());
         }
@@ -1541,6 +1603,16 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
 
 pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
     if let Some(plan) = &launch.runtime.plan {
+        if launch.runtime.vaulted
+            && (!launch.read_only
+                || !launch.no_mcp
+                || !launch
+                    .readonly_sandbox
+                    .as_ref()
+                    .is_some_and(|spec| spec.no_outbound))
+        {
+            return Err(REFUSED.into());
+        }
         if scope_override(launch.start.kind, &launch.start.args, launch.hat.is_some())
             || scope_override(
                 launch.start.kind,
@@ -1552,7 +1624,11 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
         }
         if let Some(h) = &launch.hat {
             let live = hat::load(&launch.home, &launch.project, &h.bot)?;
-            if live.soul != h.soul || live.skills != h.skills || live.ceiling != h.ceiling {
+            if live.reviews_only != h.reviews_only
+                || live.soul != h.soul
+                || live.skills != h.skills
+                || live.ceiling != h.ceiling
+            {
                 return Err("soul_changed".into());
             }
         }
@@ -1567,6 +1643,14 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
         }
         let dir = launch.runtime.plugin.as_ref().ok_or(REFUSED)?;
         for entry in &plan.mounts {
+            if entry
+                .root_dir
+                .starts_with(launch.home.join("library/vault"))
+                && (!launch.runtime.vaulted
+                    || !crate::library::vault::valid(&launch.home.join("library"), entry))
+            {
+                return Err(REFUSED.into());
+            }
             project::verify(entry.root_dir.parent().ok_or(REFUSED)?, entry)?
         }
         if !launch.session_preset_mcp.is_empty() {
@@ -1674,4 +1758,58 @@ fn routed_role(
         _ => return Err("operation not granted".into()),
     };
     Ok(role)
+}
+
+/// A preview uses the ordinary chooser without taking a slot or reserving a spend lease.
+pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
+    let team = crate::team::Team::open(&s.home);
+    let home = team.home();
+    let project = if project.as_os_str().is_empty() {
+        home.as_path()
+    } else {
+        project
+    };
+    let lead = if project == home {
+        team.lead_of(None).map(|mate| mate.id)
+    } else {
+        crate::ledger::live_project_leader(s, &team, project)
+    };
+    let caller = lead.as_deref().and_then(|id| s.seat_of(id));
+    let now = crate::queue::now_ms();
+    let task: Task = serde_json::from_value(json!({
+        "id": "preview", "title": "Preview", "place": project, "lead": lead,
+        "created": now, "updated": now,
+    }))
+    .map_err(|_| "operation not granted")?;
+    let role = crate::roles::Roles::open(&s.home).preview("Builder")?;
+    let req = Request {
+        task: &task,
+        role: &role,
+        folder: None,
+        caller: caller.as_deref(),
+        prior: None,
+        level: None,
+        effort: None,
+        account: None,
+        pin: false,
+        key: "",
+    };
+    let place = Ledger::open(&s.home).try_place(project)?;
+    let world = supply(s, project, &load_rows(&s.home)?, now);
+    let flight = in_flight(s, None);
+    let pools = world
+        .pools
+        .iter()
+        .map(|pool| {
+            json!({
+                "pool": pool.id,
+                "freshness": pools::headroom(&pool.windows).freshness,
+                "running": flight.count(&pool.id, pool.fingerprint.as_deref()),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(match decide(s, &req, &place, &world, now, false) {
+        Ok(choice) => json!({"winner":choice.stamp,"pools":pools}),
+        Err(e) => json!({"winner":null,"code":e.code,"pools":pools}),
+    })
 }

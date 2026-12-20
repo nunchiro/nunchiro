@@ -20,6 +20,7 @@ pub mod refusal;
 pub mod schedule;
 pub mod session;
 pub mod settings;
+pub mod staffing;
 pub mod step;
 pub mod token;
 pub mod tree;

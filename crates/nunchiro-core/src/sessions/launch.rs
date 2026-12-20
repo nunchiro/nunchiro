@@ -926,7 +926,9 @@ impl Launch {
                 spec.read_only = true;
                 return Ok(());
             }
-            if self.is_acp_side_chat() || crate::sandbox::seatbelt_enabled(&self.settings.features)
+            if self.runtime.vaulted
+                || self.is_acp_side_chat()
+                || crate::sandbox::seatbelt_enabled(&self.settings.features)
             {
                 let canon_home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
                 let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
@@ -942,8 +944,14 @@ impl Launch {
                         super::refresh::ended_marker(&self.home, &self.id),
                         self.home.join("artifacts").join(&self.id),
                     ]);
+                    spec.no_outbound = self.runtime.vaulted;
                     self.readonly_sandbox = Some(spec);
                 }
+            }
+            if self.runtime.vaulted
+                && (self.readonly_sandbox.is_none() || !crate::sandbox::seatbelt_available())
+            {
+                return Err(crate::library::plan::REFUSED.into());
             }
             return self.check_acp_side_chat_sandbox();
         }

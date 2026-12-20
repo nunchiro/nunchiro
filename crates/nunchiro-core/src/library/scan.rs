@@ -133,6 +133,11 @@ impl SkillRoots {
                 proj,
             ));
         }
+        roots.push(SkillRoot::untrusted_within(
+            nunchiro_home.join("library/vault"),
+            SkillSource::Nunchiro,
+            nunchiro_home.join("library"),
+        ));
         roots.push(SkillRoot::untrusted(
             nunchiro_home.join("library/skills"),
             SkillSource::Nunchiro,
@@ -289,6 +294,28 @@ pub fn scan_roots(roots: &SkillRoots) -> Vec<SkillEntry> {
 
     for root in ordered_roots {
         for entry in scan_single_root(root) {
+            if entry
+                .root_dir
+                .ancestors()
+                .any(|p| p.ends_with("library/quarantine"))
+            {
+                continue;
+            }
+            if let Some(vault) = entry
+                .root_dir
+                .parent()
+                .filter(|dir| dir.ends_with("library/vault"))
+            {
+                if root.path.is_symlink()
+                    || !vault
+                        .parent()
+                        .is_some_and(|library| super::vault::valid(library, &entry))
+                {
+                    continue;
+                }
+            } else if root.path.ends_with("library/vault") {
+                continue;
+            }
             by_name.entry(entry.name.clone()).or_insert(entry);
         }
     }

@@ -79,6 +79,7 @@ CodexResetLog | owner=any agent=deny token=never home_lock=deny browser=deny pee
 CodexResetRead | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 CodexResetUse | owner=any agent=allow_check token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 CommitDraft | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
+ConfigPropose | owner=any agent=allow_check token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 DiffFile | owner=any agent=deny token=never home_lock=deny browser=watch peer=writable_only hands=deny route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true
 DiffList | owner=any agent=deny token=never home_lock=deny browser=watch peer=writable_only hands=deny route=forwardable lock=off_lock nested=none filter=none idle_read=true holds_active=true
 Direct | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
@@ -117,6 +118,7 @@ Hook | owner=socket_only agent=allow_check token=never home_lock=allow browser=d
 ImagePut | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 Label | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 Layout | owner=any agent=allow token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true
+Library | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 LibsEntry | owner=socket_only agent=deny_transport token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=true
 LibsResolve | owner=socket_only agent=deny_transport token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=true
 LimitResume | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true

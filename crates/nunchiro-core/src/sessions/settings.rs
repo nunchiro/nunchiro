@@ -5,28 +5,12 @@ pub(super) mod linked_worktree; // which project's switches a session reads, a l
 impl Sessions {
     // v1a-09: edits the file as it is now (not the copy read at start), changes only the patched keys and keeps
     // any other key, then writes atomically; the running core follows only after the write succeeded.
-    pub(crate) fn quit_settings(&mut self, patch: LifetimePatch) -> Response {
-        let override_dir = self.home.join("skills/orchestration");
-        let reply = |s: &Settings| {
-            Ok(Reply::QuitSettings {
-                settings: LifetimeSettings {
-                    lifetime: s.session_lifetime,
-                    start_at_login: s.start_at_login,
-                    disable_hook_injection: s.disable_hook_injection,
-                    keep_history: s.history().is_some(),
-                    mask_history: s.mask_history,
-                    auto_clean_worktrees: s.auto_clean_worktrees,
-                    keep_awake: s.keep_awake,
-                    script_widgets: s.script_widgets,
-                    orchestration: s.orchestration,
-                    orchestration_override: override_dir.clone(),
-                    features: s.features.clone(),
-                    worktrees_dir: s.worktrees_dir.clone(),
-                    shell_env_error: crate::user_env::error(), // ticket 260
-                    secret_env_names: crate::user_env::secret_names(), // ticket 1008
-                },
-            })
+    pub(crate) fn quit_settings(&mut self, edit: impl Into<Edit>) -> Response {
+        let (patch, expected) = match edit.into() {
+            Edit::Direct(patch) => (patch, None),
+            Edit::Reviewed(patch, hash) => (patch, Some(hash)),
         };
+        let override_dir = self.home.join("skills/orchestration");
         // The window's read on opening Settings: nothing to write.
         if patch.lifetime.is_none()
             && patch.start_at_login.is_none()
@@ -41,7 +25,7 @@ impl Sessions {
             && patch.features.is_none()
             && patch.worktrees_dir.is_none()
         {
-            return reply(&self.settings);
+            return settings_reply(&self.settings, &override_dir);
         }
         self.check_feature_patch(&patch)?;
         let (rewritten_features, browser_bindings_changed) = match patch.features {
@@ -65,6 +49,12 @@ impl Sessions {
         let path = self.home.join("settings.json");
         let creating = !path.exists();
         let mut file = settings_file(&path)?;
+        if expected
+            .as_deref()
+            .is_some_and(|hash| crate::queue::library::etag(&file) != hash)
+        {
+            return Err("config_changed".into());
+        }
         self.seed_new_install_agent_default(&mut file, creating);
         let mut next = self.settings.clone();
         if let Some(v) = patch.lifetime {
@@ -210,7 +200,7 @@ impl Sessions {
                 Err(e) => eprintln!("scrollback mask: {e}"),
             }
         }
-        reply(&self.settings)
+        settings_reply(&self.settings, &override_dir)
     }
     fn check_feature_patch(&self, patch: &LifetimePatch) -> Result<(), String> {
         let next_allow_full = patch
@@ -659,4 +649,34 @@ pub(super) fn settings_file(path: &Path) -> Result<serde_json::Value, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({})),
         Err(e) => Err(e.to_string()),
     }
+}
+
+pub(crate) enum Edit {
+    Direct(LifetimePatch),
+    Reviewed(LifetimePatch, String),
+}
+impl From<LifetimePatch> for Edit {
+    fn from(patch: LifetimePatch) -> Self {
+        Self::Direct(patch)
+    }
+}
+fn settings_reply(s: &Settings, override_dir: &Path) -> Response {
+    Ok(Reply::QuitSettings {
+        settings: LifetimeSettings {
+            lifetime: s.session_lifetime,
+            start_at_login: s.start_at_login,
+            disable_hook_injection: s.disable_hook_injection,
+            keep_history: s.history().is_some(),
+            mask_history: s.mask_history,
+            auto_clean_worktrees: s.auto_clean_worktrees,
+            keep_awake: s.keep_awake,
+            script_widgets: s.script_widgets,
+            orchestration: s.orchestration,
+            orchestration_override: override_dir.to_owned(),
+            features: s.features.clone(),
+            worktrees_dir: s.worktrees_dir.clone(),
+            shell_env_error: crate::user_env::error(), // ticket 260
+            secret_env_names: crate::user_env::secret_names(), // ticket 1008
+        },
+    })
 }

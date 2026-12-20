@@ -318,3 +318,13 @@ test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio sup
     .toContain('Sunlit PixelBot');
   expect(prompts.find((p) => p.id === startedId)?.text).toContain('nunchiro bot face propose');
 });
+
+test('non_lead_project_bot_shows_portrait_in_sidebar_without_lead_attributes', async ({ app, core }) => {
+  await office(app, core);
+  const oriId = await openSeat(app, core, 'Ori');
+  const row = app.locator(`.tree button.row.wt2[data-menu-session="${oriId}"]`);
+  await expect(row).toBeVisible();
+  await expect(row.locator('.lface .face')).toHaveCount(1);
+  await expect(row.locator('.pm')).toHaveCount(0);
+  await expect(row).not.toHaveAttribute('data-lead', '');
+});

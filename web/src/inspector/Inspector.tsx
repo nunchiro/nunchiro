@@ -6,7 +6,7 @@
 // focus, or a pin) and holds the 📌 and the wide-window switch (auto.ts).
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Boot, CoreClient } from '../api';
-import { contextFillPercent, useSessionContext } from '../chat/ContextRing';
+import { contextWindowPercent, useSessionContext } from '../chat/ContextRing';
 import { ContextWidget, count } from '../layout/ContextWidget';
 import type { T } from '../tree/state';
 import { sessionName } from '../sessionNames';
@@ -23,7 +23,7 @@ import './inspector.css';
 function ContextSection({ core, session, t, open, setOpen }: { core: CoreClient; session: Session; t: T; open: boolean; setOpen: (o: boolean) => void }) {
   const value = useSessionContext(core, session, true, true);
   const known = value?.type === 'session_context' && value.window > 0 ? value : null;
-  const head = known ? `${Math.round(contextFillPercent(known))}% · ${count(known.used)} / ${count(known.window)}` : undefined;
+  const head = known ? `${Math.round(contextWindowPercent(known))}% · ${count(known.used)} / ${count(known.window)}` : undefined;
   return (
     <Section id="context" title={t('inspector.context')} open={open} onToggle={setOpen} count={head}>
       <ContextWidget core={core} session={session} t={t} />

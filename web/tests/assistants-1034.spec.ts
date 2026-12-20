@@ -44,9 +44,9 @@ test('set_up_row (1032): with no assistant the tree shows the Assistants group w
   const heights = await row.evaluate((e) => [e.getBoundingClientRect().height, parseFloat(getComputedStyle(e).getPropertyValue('--row'))]);
   expect(heights[0]).toBe(heights[1]);
 
-  // The whole row is the button: it opens New bot with the office notes chosen, and starts nothing.
+  // The whole row is the button: it opens Chief setup with the office notes chosen, and starts nothing.
   await row.click();
-  const made = app.getByRole('dialog', { name: 'New bot' });
+  const made = app.getByRole('dialog', { name: 'Set up Chief' });
   await expect(made.locator('[data-template="chief"]')).toHaveAttribute('aria-pressed', 'true');
   expect(sessions(core).filter((s) => s.teammate)).toEqual([]);
 

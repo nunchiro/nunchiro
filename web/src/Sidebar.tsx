@@ -494,6 +494,7 @@ export function Tree(p: Props) {
     const isLead = !!info;
     const now = Date.now();
     const lead = info && own ? { ring: ringOf(own, info.kidList, now), face: faceOf(own) } : undefined;
+    const botFace = !info && own && botOf(own) ? faceOf(own) : undefined;
     const pill = info && own && info.n ? { n: info.n, tone: pillTone(info.kidList, now, own.children), label: t('treeView.kids', { n: info.n }), onOpen: () => showLineage(own) } : undefined;
     // The machine pill: only with two or more machines, never on a Lead, never on the context machine.
     const where = live[0] ? machineOf(live[0]) : '';
@@ -504,7 +505,7 @@ export function Tree(p: Props) {
     const pinned = own && ctxNow.pinned.has(own.id) ? t('treeView.pinTip', { n: onCtx, lead: where || t('tree.thisMac'), machine: ctxNow.machine || t('tree.thisMac') }) : undefined;
     const readySession = rowSlot(live, now).ready ? live.find((s) => shownStatus(s) === 'ready') : undefined;
     const slotLabel = readySession ? readyLine(t, readySession, isLeadRole(readySession)) : undefined;
-    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} lead={lead} pill={pill} machine={machine} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
+    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} lead={lead} face={botFace} pill={pill} machine={machine} pinned={pinned} slotLabel={slotLabel} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
     const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));
     // V2-CF3: the row's menu from a visible, labelled control (a right-click is not the only way in); Q6 A14: every row with a menu.
     const more = (

@@ -18,6 +18,7 @@ import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsPage, type PageContext } from './registry';
 import { OpenBots } from '../bots/BotsMoved';
 import { askNewBot, openBots } from '../bots/bots';
+import { ChiefTitlePick } from '../bots/ChiefRole';
 import { useChiefTitle } from '../bots/chiefTitle';
 import { PauseRow } from '../settings/approvals/PauseRow';
 import { MacApps } from '../settings/approvals/MacApps';
@@ -107,6 +108,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
       </Sec>
       <Sec id="h-home-chief" title={t('approvals.chief.section', { title })}>
         <ErrorLine t={t} error={teamError} retry={loadTeam} className="err" />
+        <Row label={t('bots.role.label')} desc={t('bots.role.desc')} control={<ChiefTitlePick t={t} />} />
         {/* Ticket 1034: the chief's job; with no chief yet, its set-up. The name is on the chief's Bot page. */}
         {lead ? (
           <Row

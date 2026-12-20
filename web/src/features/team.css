@@ -66,9 +66,13 @@
 }
 .settings[role='region'] .team-level[data-col] .sseg {
   display: inline-grid;
+  height: auto;
+  min-height: var(--seg-h);
 }
 .settings[role='region'] .team-level[data-col] .sseg label {
   min-width: 0;
+  height: auto;
+  min-height: 24px;
 }
 /* Ticket 992: the level rule, one segmented choice; off (a custom model) it dims and says why on its own line. */
 .settings[role='region'] .team-level[data-off] .sseg {

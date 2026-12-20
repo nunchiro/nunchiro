@@ -26745,6 +26745,14 @@
           ],
           "description": "The 5-hour style window's remaining share and reset, from the newest local record; none when no source has one."
         },
+        "session_at": {
+          "description": "When `session` was last seen (Unix seconds). Each window has its own time: a record may carry one window and\nnot the other, so a newer `session` says nothing about how old `weekly` is.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "today": {
           "format": "uint64",
           "minimum": 0,
@@ -26770,6 +26778,14 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "weekly_at": {
+          "description": "When `weekly` was last seen (Unix seconds).",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
           ]
         }
       },

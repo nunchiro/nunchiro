@@ -622,10 +622,13 @@ fn folder_account_id(folder: Option<&Path>) -> String {
         .unwrap_or_else(|| OWN.to_string())
 }
 
+/// Forgets who `(agent, id)` was signed in as, and with it how that sign-in is billed: after a sign-in, a sign-out
+/// or a removal, neither answer describes the account until a new status check does.
 fn clear_fingerprint(agent: Agent, id: &str) {
     if let Ok(mut map) = FINGERPRINTS.lock() {
         map.remove(&(agent_name(agent), id.to_string()));
     }
+    billing::clear(agent, id);
 }
 
 fn record_fingerprint(agent: Agent, id: String, state: SignedIn, fp: Option<String>) {

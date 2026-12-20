@@ -245,3 +245,35 @@ fn the_pool_lists_hold_pool_ids_and_auto_defaults_to_verified_plan_defaults() {
         vec![]
     );
 }
+
+#[test]
+fn a_cleared_account_is_no_longer_a_plan() {
+    // The account signs out, is removed, or signs in again as another one: the old answer must not stay.
+    let dir = scratch("clear");
+    let id = "billing-clear-test";
+    record(
+        Agent::Claude,
+        id.into(),
+        SignedIn::Yes,
+        SignIn::Subscription,
+    );
+    let none = BTreeMap::new();
+    if env_overrides(Agent::Claude, &effective_env).is_empty() {
+        assert_eq!(
+            of(&none, Agent::Claude, id, Some(&dir), None),
+            Billing::Plan
+        );
+    }
+    clear(Agent::Claude, id);
+    assert_eq!(sign_in_of(Agent::Claude, id), SignIn::Unknown);
+    assert_ne!(
+        of(&none, Agent::Claude, id, Some(&dir), None),
+        Billing::Plan
+    );
+    // Another account's answer stays.
+    record(Agent::Codex, id.into(), SignedIn::Yes, SignIn::Subscription);
+    clear(Agent::Claude, id);
+    assert_eq!(sign_in_of(Agent::Codex, id), SignIn::Subscription);
+    clear(Agent::Codex, id);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -133,3 +133,54 @@ fn a_snapshot_from_an_older_core_reads_with_no_pools() {
     assert_eq!(old.provides, snap.provides);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_added_account_with_no_safe_folder_is_never_advertised_as_a_plan() {
+    use crate::accounts::{Agent, SignedIn, billing};
+    let dir = std::env::temp_dir().join(format!("ns-ad-folder-{}", store::new_id().unwrap()));
+    std::fs::create_dir_all(dir.join("accounts/claude")).unwrap();
+    std::fs::write(
+        dir.join("settings.json"),
+        r#"{"features":{"accounts.default.claude":"ad-no-folder"}}"#,
+    )
+    .unwrap();
+    let (agent, id) = (Agent::Claude, "ad-no-folder");
+    billing::record(
+        agent,
+        id.into(),
+        SignedIn::Yes,
+        billing::SignIn::Subscription,
+    );
+    let tags = ["runtime:claude".to_string()];
+    // No folder: the account's own config cannot be read, and "Your own" config says nothing about it.
+    let missing = pool_ads(&dir, &tags);
+    assert_ne!(missing[0].billing, nunchiro_vocab::Billing::Plan);
+    // A link in its place is not the account's folder.
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("accounts/claude").join(id)).unwrap();
+    let linked = pool_ads(&dir, &tags);
+    assert_ne!(linked[0].billing, nunchiro_vocab::Billing::Plan);
+    billing::clear(agent, id);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn settings_that_cannot_be_read_are_never_advertised_as_a_plan() {
+    use crate::accounts::{Agent, OWN, SignedIn, billing};
+    let dir = std::env::temp_dir().join(format!("ns-ad-settings-{}", store::new_id().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // The owner's "this costs money" list is in this file: one that cannot be parsed may hold the pool.
+    std::fs::write(dir.join("settings.json"), "{ not json").unwrap();
+    billing::record(
+        Agent::Codex,
+        OWN.into(),
+        SignedIn::Yes,
+        billing::SignIn::Subscription,
+    );
+    let ads = pool_ads(&dir, &["runtime:codex".to_string()]);
+    assert_eq!(ads[0].billing, nunchiro_vocab::Billing::Unknown);
+    billing::clear(Agent::Codex, OWN);
+    let _ = std::fs::remove_dir_all(&dir);
+}

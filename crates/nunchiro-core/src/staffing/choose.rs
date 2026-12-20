@@ -2,10 +2,10 @@
 //! (`Ask.now_ms` is the caller's), and the same facts in another order give the same answer.
 //!
 //! Four steps. Every candidate is listed; each hard rule that fails is recorded by its closed code and removes the
-//! candidate; the rest are ranked by nine keys, smaller first; the best one is the decision, and no survivor is a
+//! candidate; the rest are ranked by ten keys, smaller first; the best one is the decision, and no survivor is a
 //! refusal that says why.
 use super::facts::{Ask, BotFacts, Facts, HarnessFacts, ModelFacts, Pin, PoolFacts, Style};
-use super::makers::{binds, level_of, maker_of, reserve_pct};
+use super::makers::{binds, level_by_effort, level_of, maker_of, reserve_pct};
 use crate::accounts::SignedIn;
 use crate::machines::place::{Candidate, MachineRef};
 use crate::team::Level;
@@ -13,11 +13,14 @@ use crate::usage::pools::{WindowFacts, headroom};
 use nunchiro_safety::authority::{self, Authority};
 use nunchiro_vocab::{Billing, Freshness, Harness, Maker, PoolId, RouteLine, RouteStamp};
 
-/// Under this many points left, a pool is ranked last in its group (`low_headroom`).
+/// Under this many points left, a pool goes after every plan with more room, whatever the style and however fresh
+/// its numbers are (`low_headroom`).
 pub const LOW_HEADROOM: u8 = 10;
 /// A pool whose quota was never seen takes at most this many running seats until an observation arrives.
 pub const UNKNOWN_SEATS: u32 = 1;
 const LOCAL: &str = "local";
+/// The codes that mean "out of room for now": only these have a moment the candidate comes back.
+const QUOTA: [&str; 3] = ["exhausted", "cooldown", "unknown_busy"];
 
 /// One candidate, and the stable order of step 1.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -43,8 +46,8 @@ pub struct Cand {
     pub headroom_pct: u8,
     /// What lowered it without removing it: `provider_unverified`, `low_headroom`.
     pub demoted_by: Vec<&'static str>,
-    /// Rank keys 1 to 8, smaller first. Key 9 is `key`.
-    pub rank: [u32; 8],
+    /// Rank keys 1 to 9, smaller first. Key 10 is `key`.
+    pub rank: [u32; 9],
 }
 
 /// A candidate a hard rule removed, with every code that failed.
@@ -184,14 +187,21 @@ fn pick_model(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts) -> Mode
         .iter()
         .filter(|m| m.level == Some(level))
         .min_by(|a, b| (&a.model, &a.effort).cmp(&(&b.model, &b.effort)));
+    let model = cell.and_then(|c| c.model.clone());
+    // Where the effort is the level, an asked effort names the level the seat would run at: the floor judges that
+    // one, never the cell the floor raised.
+    let level = match ask.asked.effort.as_deref() {
+        Some(effort) if level_by_effort(name) => level_of(name, model.as_deref(), Some(effort)),
+        _ => Some(level),
+    };
     ModelFacts {
-        model: cell.and_then(|c| c.model.clone()),
+        model,
         effort: ask
             .asked
             .effort
             .clone()
             .or(cell.and_then(|c| c.effort.clone())),
-        level: Some(level),
+        level,
     }
 }
 
@@ -230,7 +240,8 @@ fn pin_codes(ctx: &Ctx, key: &CandKey, codes: &mut Vec<String>) {
 }
 
 /// Installed and signed in, on the machine the seat would run on. This Mac is judged by the pool's own facts.
-/// Another Mac is judged by what its own core sent; a core that sent nothing is unverified, not refused.
+/// Another Mac is judged by what its own core sent. A core that sent nothing verified nothing: its sign-in and
+/// billing are unknown, this pool's windows say nothing about it, and unknown billing counts as paid.
 fn provider<'a>(ctx: &Ctx<'a>, row: &Row<'a>, codes: &mut Vec<String>) -> Provider<'a> {
     let pool = row.pool;
     let mut out = Provider {
@@ -250,7 +261,16 @@ fn provider<'a>(ctx: &Ctx<'a>, row: &Row<'a>, codes: &mut Vec<String>) -> Provid
             ads.iter()
                 .find(|ad| ad.harness == row.harness.harness.as_str())
         }) {
-            None => out.unverified = true,
+            None => {
+                out.unverified = true;
+                out.billing = match pool.billing {
+                    Billing::Metered => Billing::Metered,
+                    _ => Billing::Unknown,
+                };
+                signed_in = SignedIn::Unknown;
+                out.fingerprint = None;
+                out.shared = false;
+            }
             Some(None) => codes.push("no_provider".into()),
             Some(Some(ad)) => {
                 signed_in = ad.signed_in;
@@ -460,7 +480,7 @@ fn maker_key(ctx: &Ctx, maker: &Maker) -> u32 {
     }
 }
 
-fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u32; 8] {
+fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u32; 9] {
     let ask = ctx.ask;
     let style = match ask.style {
         Style::Balanced => u32::from(row.harness.harness != ask.role.harness),
@@ -483,6 +503,7 @@ fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u
         u32::from(!ctx.owner_pin),
         maker_key(ctx, maker),
         u32::from(seat.billing != Billing::Plan),
+        u32::from(low_headroom(room)),
         style,
         freshness,
         10 - u32::from(room.left.min(100)) / 10,
@@ -490,6 +511,11 @@ fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u
         machine.saturating_add(if seat.unverified { machines } else { 0 }),
         hat,
     ]
+}
+
+/// A pool whose numbers were seen and that is nearly empty. A pool never seen is not low: it is unknown.
+fn low_headroom(room: &Room) -> bool {
+    matches!(room.freshness, Freshness::Fresh | Freshness::Stale) && room.left < LOW_HEADROOM
 }
 
 /// The one line that says why this candidate, from the keys that ranked it.
@@ -573,10 +599,9 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
         &row.pool.id,
         row.harness.declared_maker.as_deref(),
     );
-    let known = matches!(room.freshness, Freshness::Fresh | Freshness::Stale);
     let demoted_by = [
         (seat.unverified, "provider_unverified"),
-        (known && room.left < LOW_HEADROOM, "low_headroom"),
+        (low_headroom(&room), "low_headroom"),
     ];
     let cand = Cand {
         rank: rank(ctx, row, &seat, &room, &maker),
@@ -604,7 +629,6 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
 /// Why nothing passed, from the candidates that came nearest: one that only its quota stopped, then one that only
 /// money stopped, then authority, then the provider.
 fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> RouteRefusal {
-    const QUOTA: [&str; 3] = ["exhausted", "cooldown", "unknown_busy"];
     const MONEY: [&str; 4] = [
         "metered",
         "overflow_off",
@@ -693,8 +717,14 @@ fn judge_all(ctx: &Ctx) -> (Vec<Passed>, Vec<Rejected>, Option<u64>) {
                     match judge(ctx, &row) {
                         Judged::Pass(pass) => passed.push(*pass),
                         Judged::Out(reject, at) => {
-                            // The soonest moment a candidate comes back.
-                            retry = [retry, at].into_iter().flatten().min();
+                            // The soonest moment a candidate comes back. One that another rule also removed
+                            // does not come back when its quota does.
+                            let quota_only =
+                                reject.codes.iter().all(|c| QUOTA.contains(&c.as_str()));
+                            retry = [retry, at.filter(|_| quota_only)]
+                                .into_iter()
+                                .flatten()
+                                .min();
                             rejected.push(reject);
                         }
                     }

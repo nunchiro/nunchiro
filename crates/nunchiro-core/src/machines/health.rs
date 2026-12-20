@@ -363,12 +363,20 @@ fn add_labels(provides: &mut Vec<String>, labels: &std::collections::BTreeSet<St
 /// config); nothing is started here. An ACP agent's sign-in is its own: unknown.
 fn pool_ads(home: &Path, provides: &[String]) -> Vec<PoolAd> {
     use crate::accounts::{Agent, OWN, SignedIn, billing};
-    let features: BTreeMap<String, serde_json::Value> =
-        store::read_settings(&home.join("settings.json"))
+    // None: `settings.json` is there and could not be read or parsed. The owner's "this costs money" list is in
+    // it, so no pool is a plan.
+    let stored = match store::read_settings(&home.join("settings.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+        Err(_) => None,
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
             .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-            .and_then(|v| serde_json::from_value(v["features"].clone()).ok())
-            .unwrap_or_default();
+            .and_then(|v| match v.get("features") {
+                None | Some(serde_json::Value::Null) => Some(BTreeMap::new()),
+                Some(features) => serde_json::from_value(features.clone()).ok(),
+            }),
+    };
+    let readable = stored.is_some();
+    let features: BTreeMap<String, serde_json::Value> = stored.unwrap_or_default();
     let mut ads = Vec::new();
     for tag in provides {
         let Some(harness) = tag.strip_prefix("runtime:") else {
@@ -383,10 +391,13 @@ fn pool_ads(home: &Path, provides: &[String]) -> Vec<PoolAd> {
             Some(agent) => {
                 let pool = billing::default_pool(&features, agent);
                 let id = pool.as_str().split_once(':').map_or(OWN, |(_, id)| id);
-                let folder = (id != OWN)
-                    .then(|| crate::accounts::real_folder(home, agent, id, false).ok())
-                    .flatten();
-                let config = crate::accounts::config_home(agent_kind(agent), folder.as_deref());
+                // An added account whose folder is missing or unsafe has no config to read: "Your own" folder
+                // says nothing about it, so its billing stays unproved.
+                let config = if id == OWN {
+                    crate::accounts::config_home(agent_kind(agent), None)
+                } else {
+                    crate::accounts::real_folder(home, agent, id, false).ok()
+                };
                 let signed_in = match (id == OWN, crate::accounts::fingerprint(agent, id)) {
                     (true, _) => crate::accounts::own_state_now(home, agent),
                     // A fingerprint is kept only while the account's status check says signed in.
@@ -396,7 +407,11 @@ fn pool_ads(home: &Path, provides: &[String]) -> Vec<PoolAd> {
                 (
                     crate::accounts::fingerprint(agent, id),
                     signed_in,
-                    billing::of(&features, agent, id, config.as_deref(), None),
+                    if readable {
+                        billing::of(&features, agent, id, config.as_deref(), None)
+                    } else {
+                        nunchiro_vocab::Billing::Unknown
+                    },
                 )
             }
             None => (None, SignedIn::Unknown, nunchiro_vocab::Billing::Unknown),

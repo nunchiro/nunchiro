@@ -161,6 +161,13 @@ pub struct Row {
     /// `session` and `weekly` of a Claude row come from that record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits_at: Option<i64>,
+    /// When `session` was last seen (Unix seconds). Each window has its own time: a record may carry one window and
+    /// not the other, so a newer `session` says nothing about how old `weekly` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_at: Option<i64>,
+    /// When `weekly` was last seen (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_at: Option<i64>,
     /// Ticket 211: the user's own default folder is a link; where it points and whether it was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
@@ -506,6 +513,10 @@ fn rows_with(
                 .into_iter()
                 .flatten()
                 .max();
+            // A window is as old as the record it came from: a scanned one its own, a told one the status line's.
+            let told_at = told.as_ref().map(|t| t.at);
+            let told_session = ahead(told.as_ref().and_then(|t| t.session));
+            let told_weekly = ahead(told.as_ref().and_then(|t| t.weekly));
             rows.push(Row {
                 agent,
                 id,
@@ -518,16 +529,12 @@ fn rows_with(
                 limit_resets,
                 last_24h: found.last_24h,
                 last_7d: found.last_7d,
-                session: found
-                    .session
-                    .map(|l| l.1)
-                    .or(ahead(told.as_ref().and_then(|t| t.session))),
-                weekly: found
-                    .weekly
-                    .map(|l| l.1)
-                    .or(ahead(told.as_ref().and_then(|t| t.weekly))),
+                session: found.session.map(|l| l.1).or(told_session),
+                weekly: found.weekly.map(|l| l.1).or(told_weekly),
                 extra_limits,
-                limits_at: scanned_limits_at.or_else(|| told.as_ref().map(|t| t.at)),
+                limits_at: scanned_limits_at.or(told_at),
+                session_at: found.session.map(|l| l.0).or(told_session.and(told_at)),
+                weekly_at: found.weekly.map(|l| l.0).or(told_weekly.and(told_at)),
                 link,
                 unpriced_models: found.unpriced_models.into_iter().collect(),
                 account_fingerprint,

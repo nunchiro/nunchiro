@@ -495,7 +495,7 @@ fn choose_never_mixes_plan_and_metered_and_demotes_unknown_and_low_headroom() {
         ["metered_local_only", "overflow_off"]
     );
 
-    // Among plans of one harness: a pool never seen goes after a seen one, and a nearly empty one goes last.
+    // Among plans of one harness: a pool never seen goes after a seen one, and a nearly empty one goes last of all.
     let unseen = PoolFacts {
         windows: vec![],
         ..pool("claude:a", 0)
@@ -510,7 +510,7 @@ fn choose_never_mixes_plan_and_metered_and_demotes_unknown_and_low_headroom() {
         .into_iter()
         .map(|c| c.key.pool.0)
         .collect();
-    assert_eq!(order, ["claude:c", "claude:b", "claude:a"]);
+    assert_eq!(order, ["claude:c", "claude:a", "claude:b"]);
     // A pool never seen takes one running seat, not more; a pool not in Auto is used only when pinned.
     w.in_flight = InFlight::from_seats([(&p("claude:a"), None)]);
     assert_eq!(w.codes("claude:a"), ["unknown_busy"]);
@@ -526,10 +526,11 @@ fn a_machine_or_provider_that_is_not_ready_is_a_named_reason() {
     let macbook = MachineRef::alias("macbook");
     w.pools = vec![pool("codex:own", 60)];
     w.machines = vec![machine(macbook.clone()), machine(MachineRef::Local)];
-    // An older core sends no facts: it may run the seat, after every machine that did.
+    // An older core sends no facts: nothing says its account is this plan, so the seat runs on this Mac.
     let old = w.choose().unwrap();
     assert_eq!(old.stamp.machine, "local");
-    assert_eq!(old.ranked[1].demoted_by, ["provider_unverified"]);
+    assert_eq!(old.ranked.len(), 1);
+    assert_eq!(w.codes("codex:own"), ["metered_local_only", "overflow_off"]);
     let ad = |harness: &str, signed_in| PoolAd {
         harness: harness.into(),
         fingerprint: None,
@@ -650,10 +651,6 @@ fn the_maker_table_is_closed_and_unknown_is_neither_same_nor_other() {
     );
     assert_eq!(level_of(&h("codex"), Some("gpt-x"), None), None);
     assert_eq!(
-        level_of(&h("claude"), Some("fable"), None),
-        Some(Level::Deep)
-    );
-    assert_eq!(
         [Level::Light, Level::Standard, Level::Deep].map(reserve_pct),
         [1, 3, 6]
     );
@@ -740,4 +737,74 @@ fn a_role_and_a_seat_become_an_authority_that_only_lowers() {
     };
     assert_eq!(reach_of(reach).web, Web::Sealed);
     assert!(reach_of(reach).private);
+}
+
+#[test]
+fn another_mac_that_sent_no_facts_never_runs_as_a_plan() {
+    // Nothing verified the other Mac's sign-in or billing: this Mac's plan says nothing about it.
+    let mut w = World::new();
+    w.pools = vec![pool("codex:own", 60)];
+    w.machines = vec![machine(MachineRef::alias("macbook"))];
+    let refusal = w
+        .choose()
+        .expect_err("an unverified Mac must not run a plan seat");
+    assert_eq!(refusal.code, "overflow_off");
+    assert_eq!(w.codes("codex:own"), ["metered_local_only", "overflow_off"]);
+    // The owner's cap for this pool does not open it either: paid capacity never runs on another Mac.
+    w.overflow = Some(OverflowFacts {
+        pool: p("codex:own"),
+        harness: h("codex"),
+        per_run_micro_usd: 2_000_000,
+        per_day_micro_usd: 10_000_000,
+        spent_micro_usd: 0,
+        reserved_micro_usd: 0,
+    });
+    assert_eq!(w.codes("codex:own"), ["metered_local_only"]);
+}
+
+#[test]
+fn an_asked_effort_below_the_review_floor_is_refused() {
+    // On Codex the thinking level is the level: asking for "low" does not keep the deep cell the floor raised.
+    let mut w = World::new();
+    w.asked.effort = Some("low".into());
+    assert_eq!(w.codes("codex:own"), ["below_floor"]);
+    assert_eq!(w.choose().unwrap().stamp.harness, h("claude"));
+    // An asked effort at the floor passes, and is the one the seat gets.
+    w.asked.effort = Some("xhigh".into());
+    let deep = w.choose().unwrap();
+    assert_eq!(deep.stamp.harness, h("codex"));
+    assert_eq!(
+        (deep.stamp.level.as_deref(), deep.stamp.effort.as_deref()),
+        (Some("deep"), Some("xhigh"))
+    );
+}
+
+#[test]
+fn a_nearly_empty_pool_yields_to_a_healthy_plan_before_style_and_freshness() {
+    // Balanced, cross-maker off: the role's own harness at 5% gives way to another verified plan at 80%.
+    let mut w = World::new();
+    w.place.cross_maker = false;
+    w.pools = vec![pool("claude:own", 5), pool("codex:own", 80)];
+    let decision = w.choose().unwrap();
+    assert_eq!(decision.stamp.pool, p("codex:own"));
+    assert_eq!(decision.ranked[1].demoted_by, ["low_headroom"]);
+    // A fresh 5% gives way to a stale 80%.
+    let mut stale = pool("claude:b", 80);
+    stale.windows[1] = window("weekly", 80, Freshness::Stale);
+    w.pools = vec![pool("claude:a", 5), stale];
+    assert_eq!(w.choose().unwrap().stamp.pool, p("claude:b"));
+
+    // The retry time comes only from a candidate that its quota alone stopped.
+    let mut w = World::new();
+    w.asked.pin.harness = Some(h("claude"));
+    w.pools[0].windows[1] = window("weekly", 0, Freshness::Exhausted);
+    w.cooldowns = vec![Cooldown {
+        pool: p("codex:own"),
+        family: None,
+        until_ms: NOW_MS + 5_000,
+    }];
+    assert_eq!(w.codes("codex:own"), ["pinned_elsewhere", "cooldown"]);
+    let out = w.choose().unwrap_err();
+    assert_eq!(out.code, "plans_exhausted");
+    assert_eq!(out.retry_at_ms, Some((NOW as u64 + 3600) * 1000));
 }

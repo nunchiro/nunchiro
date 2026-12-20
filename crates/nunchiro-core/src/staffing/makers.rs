@@ -80,7 +80,7 @@ pub fn maker_of(
 
 /// The model family a model name belongs to, where a quota window can be named after one.
 pub fn family_of(model: &str) -> Option<&'static str> {
-    ["fable", "opus", "sonnet", "haiku"]
+    ["opus", "sonnet", "haiku"]
         .into_iter()
         .find(|family| model.contains(family))
 }
@@ -108,7 +108,7 @@ pub fn binds(key: &str, model: Option<&str>) -> bool {
 /// model family. Codex and ACP agents: by the thinking level, as their level cells are. None: not known, which the
 /// floor reads as the lowest level.
 pub fn level_of(harness: &Harness, model: Option<&str>, effort: Option<&str>) -> Option<Level> {
-    if harness.as_str() == "claude" {
+    if !level_by_effort(harness) {
         return match family_of(model?)? {
             "haiku" => Some(Level::Light),
             "sonnet" => Some(Level::Standard),
@@ -121,6 +121,11 @@ pub fn level_of(harness: &Harness, model: Option<&str>, effort: Option<&str>) ->
         "high" | "xhigh" => Some(Level::Deep),
         _ => None,
     }
+}
+
+/// Whether a harness's level is its thinking level (Codex and ACP agents) and not its model family (Claude).
+pub fn level_by_effort(harness: &Harness) -> bool {
+    harness.as_str() != "claude"
 }
 
 /// The share of a pool's window one running seat is counted to hold, in points, by its level.

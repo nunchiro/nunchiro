@@ -93,13 +93,32 @@ pub fn seat_folders(home: &Path, live: &[SeatRow<'_>]) -> Vec<SeatFolder> {
     out
 }
 
-/// The newest limits record the seats of one account wrote.
+/// What the seats of one account last wrote about its limits: each window from the newest record that has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeatLimits {
+    /// The time of the newest record.
     pub at: i64,
     pub session: Option<Limit>,
     pub weekly: Option<Limit>,
+    /// When each window was seen. A record may carry one window and not the other, so the two times differ.
+    pub session_at: Option<i64>,
+    pub weekly_at: Option<i64>,
     pub overage: Overage,
+}
+
+impl SeatLimits {
+    /// Takes from `other` each window it saw later, and its overage when its newest record is the later one.
+    fn merge(&mut self, other: SeatLimits) {
+        if other.session_at > self.session_at {
+            (self.session, self.session_at) = (other.session, other.session_at);
+        }
+        if other.weekly_at > self.weekly_at {
+            (self.weekly, self.weekly_at) = (other.weekly, other.weekly_at);
+        }
+        if other.at > self.at {
+            (self.at, self.overage) = (other.at, other.overage);
+        }
+    }
 }
 
 /// The newest limits record in `file`, by the record's own time.
@@ -139,6 +158,8 @@ fn newest_in(file: &Path, now: i64) -> Option<SeatLimits> {
         at,
         session: session.map(|s| s.1),
         weekly: weekly.map(|w| w.1),
+        session_at: session.map(|s| s.0),
+        weekly_at: weekly.map(|w| w.0),
         overage: overage.1,
     })
 }
@@ -158,8 +179,7 @@ pub fn seat_limits(folders: &[SeatFolder], now: i64) -> BTreeMap<String, SeatLim
             continue;
         };
         match out.get_mut(&seat.account) {
-            Some(kept) if kept.at >= found.at => {}
-            Some(kept) => *kept = found,
+            Some(kept) => kept.merge(found),
             None => {
                 out.insert(seat.account.clone(), found);
             }
@@ -168,22 +188,29 @@ pub fn seat_limits(folders: &[SeatFolder], now: i64) -> BTreeMap<String, SeatLim
     out
 }
 
-/// Puts each account's newer seat record into its Codex row, so the row shows what its staffed seats last saw.
+/// Puts each window an account's seats saw later into its Codex row, so the row shows what its staffed seats last
+/// saw. Each window keeps its own time: a seat record with one window never makes the other one look newer.
 pub fn with_seat_limits(rows: &mut [Row], seats: &BTreeMap<String, SeatLimits>) {
+    fn later(limit: &mut Option<Limit>, at: &mut Option<i64>, seat: (Option<Limit>, Option<i64>)) {
+        if seat.0.is_some() && seat.1 >= *at {
+            (*limit, *at) = seat;
+        }
+    }
     for row in rows.iter_mut().filter(|r| r.agent == Agent::Codex) {
         let Some(seat) = seats.get(&row.id) else {
             continue;
         };
-        if row.limits_at.is_some_and(|at| at > seat.at) {
-            continue;
-        }
-        if seat.session.is_some() {
-            row.session = seat.session;
-        }
-        if seat.weekly.is_some() {
-            row.weekly = seat.weekly;
-        }
-        row.limits_at = Some(seat.at);
+        later(
+            &mut row.session,
+            &mut row.session_at,
+            (seat.session, seat.session_at),
+        );
+        later(
+            &mut row.weekly,
+            &mut row.weekly_at,
+            (seat.weekly, seat.weekly_at),
+        );
+        row.limits_at = row.limits_at.max(Some(seat.at));
     }
 }
 
@@ -247,11 +274,12 @@ fn window(key: &str, limit: Option<Limit>, seen_at: Option<i64>, seen: Seen) -> 
 }
 
 /// A usage row's windows: `session` and `weekly` always (unknown when the row has none), then each extra window.
+/// `session` and `weekly` are judged by their own times; an extra window comes with the row's status record.
 /// A limit mark ahead (the agent printed "limit reached" on a session's screen) makes every window exhausted.
 pub fn row_windows(row: &Row, seen: Seen) -> Vec<WindowFacts> {
     let mut out = vec![
-        window("session", row.session, row.limits_at, seen),
-        window("weekly", row.weekly, row.limits_at, seen),
+        window("session", row.session, row.session_at, seen),
+        window("weekly", row.weekly, row.weekly_at, seen),
     ];
     out.extend(
         row.extra_limits

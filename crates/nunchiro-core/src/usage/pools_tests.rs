@@ -28,6 +28,8 @@ fn row(agent: Agent, id: &str) -> Row {
         weekly: None,
         extra_limits: vec![],
         limits_at: None,
+        session_at: None,
+        weekly_at: None,
         link: None,
         unpriced_models: vec![],
         account_fingerprint: None,
@@ -80,6 +82,7 @@ fn a_staffed_codex_seats_limits_are_seen() {
     rows[1].session = limit(90, NOW + 3600);
     rows[1].weekly = limit(80, NOW + 5 * DAY);
     rows[1].limits_at = Some(NOW - 7200);
+    (rows[1].session_at, rows[1].weekly_at) = (Some(NOW - 7200), Some(NOW - 7200));
     // A staffed seat wrote a newer one in its own home, a minute ago.
     write_rollout(
         &h,
@@ -192,6 +195,7 @@ fn unknown_is_never_unlimited_and_disabled_agy_bucket_is_unavailable() {
     let mut half = row(Agent::Claude, "own");
     half.session = limit(80, NOW + 3600);
     half.limits_at = Some(NOW - 60);
+    half.session_at = Some(NOW - 60);
     let h = headroom(&row_windows(&half, SEEN));
     assert_eq!(h.freshness, Freshness::Unknown);
     assert_eq!(h.left_pct, Some(80));
@@ -229,6 +233,7 @@ fn unknown_is_never_unlimited_and_disabled_agy_bucket_is_unavailable() {
     // A model's own window counts when it is among the windows that bind: 5% of Opus is 5%.
     let mut full = half.clone();
     full.weekly = limit(70, NOW + 5 * DAY);
+    full.weekly_at = Some(NOW - 60);
     full.extra_limits = vec![ExtraLimit {
         key: "seven_day_opus".into(),
         limit: Limit {
@@ -267,4 +272,44 @@ fn unknown_is_never_unlimited_and_disabled_agy_bucket_is_unavailable() {
     assert_eq!(of("3p-5h").freshness, Freshness::Exhausted);
     assert_eq!(of("3p-5h").left_pct, Some(0));
     assert_eq!(headroom([of("3p-weekly"), of("3p-5h")]).usable_pct(), 0);
+}
+
+#[test]
+fn a_session_only_record_leaves_an_old_weekly_window_stale() {
+    let h = home("per-window");
+    // Two hours ago the seat saw both windows; a minute ago it saw the session window only.
+    let session_only = serde_json::json!({
+        "timestamp": "2026-10-28T11:59:00Z",
+        "type": "event_msg",
+        "payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 40, "window_minutes": 300, "resets_at": NOW + 3600}
+        }}
+    })
+    .to_string();
+    write_rollout(
+        &h,
+        "seat-1",
+        "rollout-a.jsonl",
+        &[rollout_line("2026-10-28T10:00:00Z", 20, 60), session_only],
+    );
+    let live = [SeatRow {
+        key: "seat-1",
+        config_dir: None,
+    }];
+    let mut rows = vec![row(Agent::Codex, "own")];
+    with_seat_limits(&mut rows, &seat_limits(&seat_folders(&h, &live), NOW));
+    assert_eq!(rows[0].session, limit(60, NOW + 3600));
+    assert_eq!(rows[0].weekly, limit(40, NOW + 5 * DAY));
+    let windows = row_windows(&rows[0], SEEN);
+    assert_eq!(
+        (windows[0].seen_at, windows[0].freshness),
+        (Some(NOW - 60), Freshness::Fresh)
+    );
+    assert_eq!(
+        (windows[1].seen_at, windows[1].freshness),
+        (Some(NOW - 7200), Freshness::Stale),
+        "a newer session record says nothing about the week"
+    );
+    assert_eq!(headroom(&windows).freshness, Freshness::Stale);
+    let _ = fs::remove_dir_all(&h);
 }

@@ -121,6 +121,14 @@ pub(crate) fn sign_in_of(agent: Agent, id: &str) -> SignIn {
         .unwrap_or_default()
 }
 
+/// Forgets the sign-in method kept for `(agent, id)`. The account signed in again, signed out or was removed: the
+/// next sign-in may be another account, so the old answer proves nothing until a new probe answers.
+pub(crate) fn clear(agent: Agent, id: &str) {
+    if let Ok(mut map) = METHODS.lock() {
+        map.remove(&(agent_name(agent), id.to_string()));
+    }
+}
+
 /// What decides one pool's billing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
@@ -271,7 +279,8 @@ fn layer(file: &Path) -> Result<Option<Vec<u8>>, ()> {
 }
 
 /// The overrides in the agent's own config files under `config` (its config folder) and, for Claude, the seat's
-/// folder `cwd`. The second value is true when a layer is there and could not be read or parsed.
+/// folder `cwd`. The second value is true when a layer is there and could not be read or parsed, and when the
+/// agent's config folder is not known: its config may hold an override.
 pub fn config_overrides(
     agent: Agent,
     config: Option<&Path>,
@@ -286,7 +295,7 @@ pub fn config_overrides(
             .collect(),
         Agent::Codex => config.map(|c| c.join("config.toml")).into_iter().collect(),
     };
-    let (mut found, mut unread) = (Vec::new(), false);
+    let (mut found, mut unread) = (Vec::new(), config.is_none());
     for file in files {
         let bytes = match layer(&file) {
             Ok(Some(bytes)) => bytes,

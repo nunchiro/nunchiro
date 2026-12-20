@@ -165,6 +165,28 @@ pub(crate) fn requires_remote_chat(request: &Request) -> bool {
     )
 }
 
+/// True when `request` carries a `StartSession` with an explicit typed `permission_mode`.
+/// Peers below `START_PERMISSION_MODE_PROTOCOL` silently ignore unknown fields on `StartSession`,
+/// so callers must refuse to relay these requests to older or unverified peers.
+pub(crate) fn requires_start_permission_mode(request: &Request) -> bool {
+    match request {
+        Request::Session(crate::api::SessionReq::Start { session, .. }) => {
+            session.permission_mode.is_some()
+        }
+        Request::Session(crate::api::SessionReq::StartAnyway { start })
+        | Request::Machine(crate::api::MachineReq::MachineStart { start, .. })
+        | Request::Machine(crate::api::MachineReq::Admit { start, .. })
+        | Request::Machine(crate::api::MachineReq::PlaceStart { start, .. }) => {
+            requires_start_permission_mode(start)
+        }
+        Request::Machine(crate::api::MachineReq::Forwarded { request, .. })
+        | Request::Machine(crate::api::MachineReq::Remote { request, .. }) => {
+            requires_start_permission_mode(request)
+        }
+        _ => false,
+    }
+}
+
 /// Untrusted remote `ChatPage` validation: schema version 1 and bounded serialized size (<= 2 MiB).
 /// Errors intentionally omit `"machine {alias}: "` so invalid payloads terminate the watch cleanly.
 pub(crate) fn validate_chat_page(page: &crate::chat::Page) -> Result<usize, String> {

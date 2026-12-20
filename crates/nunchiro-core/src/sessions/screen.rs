@@ -322,9 +322,7 @@ pub(super) fn footer_mode(screen: &str, kind: AgentKind) -> FooterMode {
             continue;
         };
         saw_mode_row = true;
-        let Some(name) = r.split(" on").next() else {
-            continue;
-        };
+        let name = r.split_once(" on").map_or(r, |(n, _)| n);
         if let Some(m) = [
             "manual",
             "accept edits",

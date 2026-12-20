@@ -259,7 +259,7 @@ mod tests {
             .join(format!("codex-cfg-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let cfg = dir.join("config.toml");
-        let clean = "model = \"gpt-5\"\nmodel_reasoning_effort = \"high\"\nmodel_reasoning_summary = \"auto\"\nmodel_verbosity = \"medium\"\npersonality = \"pragmatic\"\nservice_tier = \"default\"\napprovals_reviewer = \"user\"\ncheck_for_update_on_startup = false\n[tui]\nstatus_line = [\"model\"]\nstatus_line_use_colors = true\nscreen_reader_detection_done = true\n[projects.\"/tmp/demo\"]\ntrust_level = \"trusted\"\n";
+        let clean = "model = \"example-model\"\nmodel_reasoning_effort = \"high\"\nmodel_reasoning_summary = \"auto\"\nmodel_verbosity = \"medium\"\npersonality = \"pragmatic\"\nservice_tier = \"default\"\napprovals_reviewer = \"user\"\ncheck_for_update_on_startup = false\n[tui]\nstatus_line = [\"model\"]\nstatus_line_use_colors = true\nscreen_reader_detection_done = true\n[projects.\"/tmp/demo\"]\ntrust_level = \"trusted\"\n";
         fs::write(&cfg, clean).unwrap();
         assert!(
             codex_written_config(&cfg),

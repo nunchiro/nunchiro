@@ -603,18 +603,17 @@ impl Sessions {
             .entries
             .get(&meta.id)
             .filter(|_| live && meta.kind == AgentKind::Claude);
-        let screen_mode = claude_entry.and_then(|e| {
+        let cached_footer = claude_entry.and_then(|e| {
             e.observer
                 .screen
-                .read_once(|screen| permission_mode(screen, meta.kind))
+                .read_once(|screen| match footer_mode(screen, meta.kind) {
+                    FooterMode::Known(m) => Some(m),
+                    FooterMode::Unknown => Some(String::new()),
+                    FooterMode::Absent => None,
+                })
         });
-        let claude_footer_absent = screen_mode.is_none()
-            && claude_entry.is_some_and(|e| {
-                matches!(
-                    footer_mode(&e.observer.screen.text(), meta.kind),
-                    FooterMode::Absent
-                )
-            });
+        let claude_footer_absent = claude_entry.is_some() && cached_footer.is_none();
+        let screen_mode = cached_footer.filter(|m| !m.is_empty());
         meta.permission_mode = screen_mode
             // Look 11-17 v3 P5: a resume, before this core read any footer of it, shows the mode it ran in. From the first
             // footer on, a screen without one (a dialog over it) gives none, as before. An explicit unknown footer mode

@@ -755,3 +755,323 @@ fn chat_untested_fallback_enforces_page_bytes_disjoint_gen_no_stop_flip_and_comm
 
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn chat_untested_user_only_transcript_stop_never_drops_prompts() {
+    let home = home("codex-untested-user-only-stop");
+    let rollout = home.join("rollout.jsonl");
+    // Transcript has ONLY a user prompt (no assistant message indexed yet).
+    let lines = [
+        json!({"type":"session_meta","payload":{"id":"conv-201","cwd":"/project","cli_version":"0.199.0","source":"cli"}}),
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t-1"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"User prompt before reply"}]}}),
+    ];
+    fs::write(
+        &rollout,
+        lines
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let before_stop = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    assert!(
+        before_stop
+            .events
+            .iter()
+            .any(|e| e.data["kind"] == "message" && e.data["text"] == "User prompt before reply"),
+        "user prompt should be visible before Stop fires"
+    );
+
+    // Stop hook fires before any assistant message is indexed in the transcript.
+    store.stop("t-1", "Stop hook reply").unwrap();
+    let after_stop = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        after_stop.generation, before_stop.generation,
+        "Stop hook on user-only transcript must not flip generation and wipe prompts"
+    );
+    assert!(
+        after_stop
+            .events
+            .iter()
+            .any(|e| e.data["kind"] == "message" && e.data["text"] == "User prompt before reply"),
+        "user prompt must never be dropped when Stop fires before assistant is indexed"
+    );
+
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn chat_stale_before_cursor_resets_cleanly_after_rotation_and_source_switch() {
+    let home = home("stale-before-cursor");
+    let seat_codex = home.join("seat-codex");
+    fs::create_dir_all(seat_codex.join("sessions")).unwrap();
+    let rollout = seat_codex.join("sessions/rollout-conv-stale.jsonl");
+    let make_lines = |count: usize, prefix: &str| {
+        let mut lines = vec![
+            json!({"type":"session_meta","payload":{"id":"conv-stale","cwd":"/project","cli_version":"0.199.0","source":"cli"}})
+                .to_string(),
+        ];
+        for i in 0..count {
+            lines.push(
+                json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":format!("{prefix}-{i}")}]}})
+                    .to_string(),
+            );
+        }
+        lines.join("\n") + "\n"
+    };
+    let meta = |version: &str| -> Session {
+        let mut s: Session = serde_json::from_value(json!({
+            "id": "session-stale",
+            "kind": "codex",
+            "project": home,
+            "cwd": home,
+            "label": "stale",
+            "state": "running",
+            "agent_session_id": "conv-stale",
+            "agent_version": version,
+            "untested": false,
+            "pid": null,
+            "pending": []
+        }))
+        .unwrap();
+        s.codex_home = Some(seat_codex.clone());
+        s
+    };
+
+    // 1. Tested mode: write 10 prompts, rotate/shrink to 1 prompt, query with stale before=10 and old gen.
+    fs::write(&rollout, make_lines(10, "old")).unwrap();
+    let mut cache = nunchiro_core::chat::Cache::new(&home);
+    let tested_meta = meta("codex-cli 0.178.0");
+    let first = cache
+        .plan_source(&tested_meta, Some(rollout.clone()), None, None)
+        .unwrap()
+        .read_live(None)
+        .unwrap();
+    let old_gen = first.generation;
+    let old_before = first.end; // 10 (> new end + 1 after shrink to 1)
+    assert!(old_before > 2);
+
+    fs::write(&rollout, make_lines(1, "fresh")).unwrap();
+    let reset = cache
+        .plan_source(&tested_meta, Some(rollout.clone()), Some(old_before), None)
+        .unwrap()
+        .read_live(Some(old_gen))
+        .expect("stale before cursor with old generation must return a reset page, not invalid chat cursor");
+    assert_ne!(reset.generation, old_gen);
+    assert!(reset.events.iter().any(|e| e.data["text"] == "fresh-0"));
+
+    // 2. Untested fallback mode: rotate/shrink from 10 prompts to 1 prompt and send stale before + old gen.
+    let untested_meta = meta("codex-cli 0.199.0");
+    fs::write(&rollout, make_lines(10, "untested-old")).unwrap();
+    let u_first = cache
+        .plan_source(&untested_meta, Some(rollout.clone()), None, None)
+        .unwrap()
+        .read_live(None)
+        .unwrap();
+    let u_old_gen = u_first.generation;
+    let u_old_before = u_first.end; // 11 (> new end + 1 after shrink to 1)
+
+    fs::write(&rollout, make_lines(1, "untested-fresh")).unwrap();
+    let u_reset = cache
+        .plan_source(
+            &untested_meta,
+            Some(rollout.clone()),
+            Some(u_old_before),
+            None,
+        )
+        .unwrap()
+        .read_live(Some(u_old_gen))
+        .expect("stale before cursor in untested fallback must reset cleanly");
+    assert_ne!(u_reset.generation, u_old_gen);
+    assert!(
+        u_reset
+            .events
+            .iter()
+            .any(|e| e.data["text"] == "untested-fresh-0")
+    );
+
+    // 3. Source switch (stops -> messages): 5 Stop finals give end=6; once a 1-prompt transcript
+    //    switches the source to `messages` (end=2), sending stale before=6 with the old stops gen
+    //    must cleanly return the fresh messages page rather than `invalid chat cursor`.
+    let sw_meta: Session = {
+        let mut s = meta("codex-cli 0.199.0");
+        s.id = "session-switch".into();
+        s.agent_session_id = Some("conv-switch".into());
+        s
+    };
+    let sw_rollout = seat_codex.join("sessions/rollout-conv-switch.jsonl");
+    for i in 0..5 {
+        cache
+            .stop_plan(&sw_meta, format!("t-{i}"), format!("stop-{i}"))
+            .unwrap()
+            .persist_bounded()
+            .unwrap();
+    }
+    let stops_first = cache
+        .plan_source(&sw_meta, None, None, None)
+        .unwrap()
+        .read_live(None)
+        .unwrap();
+    assert_eq!(stops_first.end, 6);
+    fs::write(&sw_rollout, make_lines(1, "switched-prompt")).unwrap();
+    let sw_reset = cache
+        .plan_source(&sw_meta, Some(sw_rollout), Some(stops_first.end), None)
+        .unwrap()
+        .read_live(Some(stops_first.generation))
+        .expect("stale before cursor across stops->messages source switch must reset cleanly");
+    assert_ne!(sw_reset.generation, stops_first.generation);
+    assert!(
+        sw_reset
+            .events
+            .iter()
+            .any(|e| e.data["text"] == "switched-prompt-0")
+    );
+
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn chat_untested_messages_page_enforces_exact_page_bytes_after_cursor_rollover() {
+    const PAGE_BYTES: usize = 2 * 1024 * 1024;
+    let home = home("exact-page-bytes-rollover");
+    let rollout = home.join("rollout.jsonl");
+
+    // Measure exact serialized framing size of a message event at a given cursor and text length.
+    let record_bytes = |cursor: u64, text_len: usize| -> usize {
+        let ev = nunchiro_core::chat::Event {
+            schema_version: 1,
+            cursor,
+            data: json!({"kind":"message","role":"user","text":"a".repeat(text_len)}),
+        };
+        serde_json::to_vec(&ev).unwrap().len() + 8
+    };
+
+    // Build 10 messages (stored cursors 1..=10, each well under transcript line limits) so:
+    // - stored cursors 2..=10 (9 events) sum to EXACTLY PAGE_BYTES (fit in Log::range before +1).
+    // - stored cursor 1 pushes total over PAGE_BYTES so Log::range drops it (reached_start == false -> NO banner).
+    // - after messages_page increments cursors (2..=10 -> 3..=11), cursor 9 -> 10 adds +1 byte,
+    //   making shifted total = PAGE_BYTES + 1 with NO banner prepended!
+    let mut lengths = [0usize; 11]; // 1-indexed
+    let mut used = 0usize;
+    for c in 2..=9u64 {
+        let overhead = record_bytes(c, 0);
+        let slice = PAGE_BYTES / 9;
+        lengths[c as usize] = slice - overhead;
+        used += record_bytes(c, lengths[c as usize]);
+    }
+    let overhead_10 = record_bytes(10, 0);
+    lengths[10] = (PAGE_BYTES - used) - overhead_10;
+    let stored_sum: usize = (2..=10u64)
+        .map(|c| record_bytes(c, lengths[c as usize]))
+        .sum();
+    let shifted_sum: usize = (2..=10u64)
+        .map(|c| record_bytes(c + 1, lengths[c as usize]))
+        .sum();
+    assert_eq!(
+        stored_sum, PAGE_BYTES,
+        "stored cursors 2..=10 must equal exact PAGE_BYTES"
+    );
+    assert_eq!(
+        shifted_sum,
+        PAGE_BYTES + 1,
+        "cursor 9 -> 10 rollover must push shifted page 1 byte over PAGE_BYTES"
+    );
+
+    let mut lines = vec![
+        json!({"type":"session_meta","payload":{"id":"conv-exact","cwd":"/project","cli_version":"0.199.0","source":"cli"}})
+            .to_string(),
+    ];
+    for c in 1..=10u64 {
+        let text = if c == 1 {
+            "short-1".to_string()
+        } else {
+            "a".repeat(lengths[c as usize])
+        };
+        lines.push(
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}})
+                .to_string(),
+        );
+    }
+    fs::write(&rollout, lines.join("\n") + "\n").unwrap();
+
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let page = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    let serialized: usize = page
+        .events
+        .iter()
+        .map(|e| serde_json::to_vec(e).unwrap().len() + 8)
+        .sum();
+    assert!(
+        serialized <= PAGE_BYTES,
+        "messages_page exceeded PAGE_BYTES after cursor rollover: {serialized} > {PAGE_BYTES}"
+    );
+    // Oldest event (stored cursor 2 -> shifted cursor 3) had to be trimmed so shifted cursors 4..=11
+    // (8 events) remain, and `before` must accurately point to 4 so backward pagination retrieves cursor 3.
+    assert_eq!(page.events.len(), 8);
+    assert_eq!(page.events.first().map(|e| e.cursor), Some(4));
+    assert_eq!(page.events.last().map(|e| e.cursor), Some(11));
+    assert_eq!(page.before, Some(4));
+
+    let older = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            page.before,
+        )
+        .unwrap();
+    assert_eq!(
+        older.events.last().map(|e| e.cursor),
+        Some(3),
+        "paginating backward from before=4 must retrieve trimmed cursor 3 without gaps"
+    );
+
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn chat_open_rejects_generation_at_or_above_untested_namespace_bit() {
+    let home = home("bad-gen-bit");
+    let mut s = Store::open(&home, "session-1").unwrap();
+    s.stop("turn-1", "done").unwrap();
+    drop(s);
+    let path = home.join("chat/session-1.json");
+    let mut disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    disk["generation"] = json!(1u64 << 48);
+    let bytes = serde_json::to_vec(&disk).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert!(
+        Store::open(&home, "session-1").is_err(),
+        "stored generation >= (1 << 48) must be rejected on open"
+    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::remove_dir_all(home).unwrap();
+}

@@ -966,6 +966,10 @@ fn prepare_remote_attempt<'a>(
     if let Some(cached) = prepared.borrow().get(alias) {
         return Ok(cached.clone());
     }
+    if req.session.permission_mode.is_some() {
+        let s = lock()?;
+        crate::machines::check_remote_start_permission_mode(&s, alias)?;
+    }
     let remote_project = mapped.get(alias).cloned().ok_or_else(|| {
         crate::api::RefusalCode::ProjectNotAllowed.format(&format!(
             "No folder on {alias} for this project. Map it in Settings > Projects > Folders."

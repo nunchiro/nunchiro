@@ -33,8 +33,6 @@ pub(super) struct State {
     pub(super) skipped: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) messages: Option<Position>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) has_assistant: bool,
     #[serde(flatten)]
     pub(super) extra: BTreeMap<String, Value>,
 }
@@ -164,16 +162,11 @@ impl Stops {
         for event in &mut events {
             event.cursor += 1;
         }
-        if start == 0 {
+        let reached_start = events.first().is_none_or(|e| e.cursor == 2);
+        if start == 0 && reached_start {
             events.insert(0, banner.clone());
-            if events.len() > 200 {
-                if newest {
-                    events.remove(0);
-                } else {
-                    events.pop();
-                }
-            }
         }
+        enforce_page_bounds(&mut events, newest)?;
         let before = events
             .first()
             .and_then(|e| (e.cursor > 1).then_some(e.cursor));
@@ -249,12 +242,12 @@ impl Store {
                     },
                     skipped: 0,
                     messages: None,
-                    has_assistant: false,
                     extra: BTreeMap::new(),
                 },
             }
         };
         if state.version != 2
+            || state.generation >= UNTESTED_MESSAGES_GEN_BIT
             || state.extra.contains_key("feed")
             || state.extra.contains_key("finals")
             || (state.key.is_empty() && (state.offset != 0 || state.discarding))
@@ -412,7 +405,7 @@ impl Store {
             if skipped > 0 {
                 values.push(json!({"kind":"skipped","count":skipped}));
             }
-            append_messages(&mut messages, &values, &mut state.has_assistant)?;
+            append_messages(&mut messages, &values)?;
             if !values.is_empty() {
                 events.append(values)?;
             }
@@ -442,7 +435,6 @@ impl Store {
         state.discarding = false;
         state.fingerprint = None;
         state.skipped = 0;
-        state.has_assistant = false;
         state.extra.remove("turn_files"); // ticket 222: a re-read starts with no open turn
         let events = Log::fresh(&self.dir)?;
         let messages = Log::fresh(&self.dir)?;
@@ -480,35 +472,26 @@ impl Store {
         client_generation: Option<u64>,
     ) -> Result<Page, String> {
         if !tested(kind, version, versions) {
-            if self.messages.position.count > 0 && self.state.has_assistant {
+            if self.messages.position.count > 0 {
                 return self.messages_page(kind, version, before, after, client_generation);
             }
-            let stops_page = self.with_stops(|s| {
-                if s.log.position.count > 0 || self.messages.position.count == 0 {
-                    let generation = self.state.generation;
-                    let eff_after =
-                        after.filter(|_| client_generation.is_none_or(|g| g == generation));
-                    let eff_before = if eff_after.is_some() { None } else { before };
-                    Ok(Some(s.page(
-                        kind,
-                        version,
-                        eff_before,
-                        eff_after,
-                        generation,
-                        self.state.skipped,
-                    )?))
-                } else {
-                    Ok(None)
-                }
-            })?;
-            if let Some(page) = stops_page {
-                return Ok(page);
-            }
-            return self.messages_page(kind, version, before, after, client_generation);
+            return self.with_stops(|s| {
+                let generation = self.state.generation;
+                let (eff_before, eff_after) =
+                    effective_cursors(generation, client_generation, before, after);
+                s.page(
+                    kind,
+                    version,
+                    eff_before,
+                    eff_after,
+                    generation,
+                    self.state.skipped,
+                )
+            });
         }
         let generation = self.state.generation;
-        let eff_after = after.filter(|_| client_generation.is_none_or(|g| g == generation));
-        let eff_before = if eff_after.is_some() { None } else { before };
+        let (eff_before, eff_after) =
+            effective_cursors(generation, client_generation, before, after);
         let end = self.events.position.count;
         let (start, stop, newest) = bounds(end, eff_before, eff_after)?;
         let events = self.events.range(start, stop, newest)?;
@@ -535,8 +518,8 @@ impl Store {
         client_generation: Option<u64>,
     ) -> Result<Page, String> {
         let generation = self.state.generation | UNTESTED_MESSAGES_GEN_BIT;
-        let eff_after = after.filter(|_| client_generation.is_none_or(|g| g == generation));
-        let eff_before = if eff_after.is_some() { None } else { before };
+        let (eff_before, eff_after) =
+            effective_cursors(generation, client_generation, before, after);
         let end = self.messages.position.count + 1;
         let banner = Event {
             schema_version: 1,
@@ -552,29 +535,9 @@ impl Store {
         }
         let reached_start = events.first().is_none_or(|e| e.cursor == 2);
         if start == 0 && reached_start {
-            let banner_bytes = serde_json::to_vec(&banner)
-                .map_err(|e| e.to_string())?
-                .len()
-                + 8;
-            let mut total: usize = events
-                .iter()
-                .map(|e| serde_json::to_vec(e).map(|b| b.len() + 8).unwrap_or(0))
-                .sum();
             events.insert(0, banner.clone());
-            total += banner_bytes;
-            while events.len() > 200 || (total > super::log::PAGE_BYTES && events.len() > 1) {
-                let dropped = if newest {
-                    events.remove(0)
-                } else {
-                    events.pop().unwrap()
-                };
-                total = total.saturating_sub(
-                    serde_json::to_vec(&dropped)
-                        .map(|b| b.len() + 8)
-                        .unwrap_or(0),
-                );
-            }
         }
+        enforce_page_bounds(&mut events, newest)?;
         let before = events
             .first()
             .and_then(|e| (e.cursor > 1).then_some(e.cursor));
@@ -593,17 +556,44 @@ impl Store {
         self.state.generation
     }
 }
-fn append_messages(
-    messages: &mut Log,
-    values: &[Value],
-    has_assistant: &mut bool,
-) -> Result<(), String> {
+fn effective_cursors(
+    generation: u64,
+    client_generation: Option<u64>,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    let stale = client_generation.is_some_and(|g| g != generation);
+    let eff_after = after.filter(|_| !stale);
+    let eff_before = before.filter(|_| !stale && eff_after.is_none());
+    (eff_before, eff_after)
+}
+/// Enforces the 200-record and `PAGE_BYTES` serialized byte ceilings after cursor shifting
+/// (decimal rollover `9 -> 10`, etc.) and optional banner insertion.
+fn enforce_page_bounds(events: &mut Vec<Event>, newest: bool) -> Result<(), String> {
+    let mut sizes: std::collections::VecDeque<usize> = events
+        .iter()
+        .map(|e| {
+            serde_json::to_vec(e)
+                .map(|b| b.len() + 8)
+                .map_err(|e| e.to_string())
+        })
+        .collect::<Result<_, _>>()?;
+    let mut total: usize = sizes.iter().sum();
+    while events.len() > 200 || (total > super::log::PAGE_BYTES && events.len() > 1) {
+        if newest {
+            events.remove(0);
+            total = total.saturating_sub(sizes.pop_front().unwrap_or(0));
+        } else {
+            events.pop();
+            total = total.saturating_sub(sizes.pop_back().unwrap_or(0));
+        }
+    }
+    Ok(())
+}
+fn append_messages(messages: &mut Log, values: &[Value]) -> Result<(), String> {
     let mut batch = Vec::new();
     for v in values {
         if matches!(v["kind"].as_str(), Some("message" | "final_text")) {
-            if v["kind"] == "final_text" || v["role"] == "assistant" {
-                *has_assistant = true;
-            }
             batch.push(v.clone());
         }
     }

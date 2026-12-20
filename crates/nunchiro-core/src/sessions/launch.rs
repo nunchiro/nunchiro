@@ -778,6 +778,12 @@ impl Launch {
                 "{flag}: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken"
             ));
         }
+        if self.start.permission_mode.is_some() {
+            return Err(
+                "permission_mode: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken"
+                    .into(),
+            );
+        }
         self.approved_args = approved;
         let strict_empty =
             grants.native_mcp == crate::api::NativeMcp::Off && grants.mcp_servers.is_empty();
@@ -828,6 +834,18 @@ impl Launch {
         // A resume of a conversation that still runs changes nothing, the seat's own Codex home included.
         if self.conversation_running {
             return Err("conversation is already running".into());
+        }
+        if self.start.kind == AgentKind::Codex && self.start.permission_mode.is_some() {
+            return Err(
+                "permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken"
+                    .into(),
+            );
+        }
+        if self.start.kind == AgentKind::Acp
+            && self.start.permission_mode.is_some()
+            && !(self.owner || self.machine.is_some())
+        {
+            return Err("operation not granted".into());
         }
         crate::sandbox::daily::require_daily_seatbelt().map_err(home_refusal)?;
         if self.start.kind == AgentKind::Codex {
@@ -1015,8 +1033,16 @@ impl Launch {
         };
         // An internal Codex session keeps the Ask mode `settle_no_mcp` gives, also when the owner resumes it; a capped
         // machine's start is capped all the same.
-        if self.no_mcp && self.start.kind == AgentKind::Codex && self.capped().is_none() {
-            return Ok(());
+        if self.no_mcp && self.start.kind == AgentKind::Codex {
+            if self.start.permission_mode.is_some() {
+                return Err(
+                    "permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken"
+                        .into(),
+                );
+            }
+            if self.capped().is_none() {
+                return Ok(());
+            }
         }
         let stored = self
             .settings
@@ -1139,7 +1165,7 @@ impl Launch {
                 || crate::caps::rank(req_choice) > crate::caps::rank(cap)
             {
                 return Err(
-                    "this machine is capped below Full access; its start arguments set their own permission"
+                    "this machine is capped below Full access; the requested permission mode exceeds its cap"
                         .into(),
                 );
             }

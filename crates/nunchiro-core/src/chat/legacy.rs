@@ -136,14 +136,7 @@ impl<'de> Visitor<'de> for Records<'_> {
         Ok(())
     }
 }
-const LEGACY_CONFLICTS: [&str; 6] = [
-    "generation",
-    "fingerprint",
-    "events",
-    "skipped",
-    "messages",
-    "has_assistant",
-];
+const LEGACY_CONFLICTS: [&str; 5] = ["generation", "fingerprint", "events", "skipped", "messages"];
 
 pub fn migrate(dir: &Path, id: &str, path: &Path, stops: &Arc<StopSlot>) -> Result<State, String> {
     let mut events = Log::fresh(dir)?;
@@ -259,7 +252,6 @@ pub fn migrate(dir: &Path, id: &str, path: &Path, stops: &Arc<StopSlot>) -> Resu
             events: events.position.clone(),
             skipped,
             messages: None,
-            has_assistant: false,
             extra: fields,
         };
         store::atomic_write(

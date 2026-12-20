@@ -6,7 +6,7 @@ use super::{HandoffStopGuard, OffLockStop, Sessions, StopHandlesResult, stop_tak
 use crate::ledger::{Ledger, Task};
 use std::sync::Mutex;
 
-pub(crate) use handoff::record_handoff_failure;
+pub(crate) use handoff::{prepare_hand_launch, record_handoff_failure};
 
 #[cfg(test)]
 pub(crate) fn after_writer_stop(hook: impl FnOnce(&Sessions) + 'static) {

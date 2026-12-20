@@ -1074,7 +1074,7 @@ fn start_hand_seat(
     };
     let launch =
         writer::hand_launch(&*lock()?, start, follows.as_deref())?.with_folder(folder.clone());
-    let mut prepared = launch.prepare()?;
+    let mut prepared = writer::prepare_hand_launch(launch)?;
     if let Some(from) = &follows {
         writer::check_hand_launch(&mut *lock()?, task, Some(from), &seats, &mut prepared, true)?;
         writer::stop_hand_writer(registry, task, from)?;
@@ -1089,8 +1089,8 @@ fn start_hand_seat(
             &mut prepared,
             false,
         )?;
-        let parent = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
-        let parent = parent.as_deref().or(follows.as_deref());
+        let lead_seat = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
+        let parent = follows.as_deref().or(lead_seat.as_deref());
         let session = sessions.start_with_parent(&prepared, parent)?;
         prepared.committed = true;
         if let Some(parent) = parent {

@@ -14,6 +14,7 @@ declare module '../index' {
     'err.h.agentStart': true;
     'err.h.inside': true;
     'err.h.io': true;
+    'err.h.mergeLead': true;
     'err.h.changed': true;
     'err.h.widgetBad': true;
     'err.h.machineFail': true;
@@ -52,6 +53,7 @@ export const en = {
   'err.h.agentStart': "The agent did not start or did not answer. Details below say why. Check its command in a terminal, then run the check again.",
   'err.h.inside': "Something inside Nunchiro is not ready. Wait a moment, then try again. If it stays, restart Nunchiro.",
   'err.h.io': "A file operation failed. Details below say why. Check the folder’s permissions and free space, then try again.",
+  'err.h.mergeLead': 'No lead or coordinator is available to merge this task. In the project, choose “Lead from this session”, then approve again.',
   'err.h.changed': "Something changed while you were working. Refresh, then try again.",
   'err.h.widgetBad': "The widget’s folder or widget.toml has a problem. Details below say what. Fix it, then check the widget again.",
   'err.h.machineFail': "Nunchiro could not reach that machine over SSH. Details below say why. Check the machine and your network, then try again.",

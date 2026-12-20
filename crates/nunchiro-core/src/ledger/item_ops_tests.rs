@@ -1122,7 +1122,7 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     caps.permission = crate::api::PermissionChoice::Ask;
     ledger
         .change_task_with_wakes(&tid, |t, _| {
-            t.lead = None;
+            t.lead = Some(s_bare.clone());
             t.seats.last_mut().unwrap().caps = Some(caps);
             Ok(true)
         })

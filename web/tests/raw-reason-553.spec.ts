@@ -1,13 +1,11 @@
 // Ticket 553 (review raw-words-errors-551 r1): a refusal's raw reason is not only a tooltip. The sandbox line in the
-// widget gallery and on a placed widget carries it as its accessible description (a screen reader hears it), and the
-// pairing page shows an unknown refusal's own words under a Details line below the plain one.
+// widget gallery and on a placed widget carries it as its accessible description (a screen reader hears it).
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Rollup } from 'vite';
 import { expect as pwExpect, test as pwTest } from '@playwright/test';
 import { buildQuiet } from './vite-build';
-import { DIST, expect, test } from './fixtures';
-import { enable, freePort, phone } from './web-access-shared';
+import { DIST } from './fixtures';
 
 const WEB = path.resolve(import.meta.dirname, '..');
 const HARNESS = '/__widgets-553/';
@@ -39,19 +37,4 @@ pwTest.describe('raw reason on widget lines', () => {
     await pwExpect(placed).toHaveAccessibleDescription(RAW);
     await pwExpect(placed).not.toContainText('sandbox-exec', { useInnerText: true });
   });
-});
-
-test('raw_reason_pairing_553: an unknown pairing refusal keeps the plain line and shows its own words under Details', async ({ app, core, browser }) => {
-  const port = await freePort();
-  await enable(app, core, port);
-  const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
-  await page.route('**/pair', (route) =>
-    route.request().method() === 'POST' ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'could not save the pairing: disk I/O' }) }) : route.fallback(),
-  );
-  await page.getByRole('button', { name: 'Pair' }).click();
-  const alert = page.getByRole('alert');
-  await expect(alert).toContainText('That did not work.');
-  await alert.getByText('Details').click();
-  await expect(alert).toContainText('could not save the pairing: disk I/O');
-  await page.context().close();
 });

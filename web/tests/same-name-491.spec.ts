@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { enable, freePort, pair, phone } from './web-access-shared';
 
 // As realapp-detail-473.spec.ts: the fake waits for its trigger file (the --model value), then draws its text as its screen.
 const FAKE = `#!/bin/sh
@@ -74,24 +73,6 @@ test('same_name_card_and_strip: an asking unlabeled session is named as its tab,
   const card = app.locator(`.deccard[data-session="${asker.id}"]`);
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute('aria-label', new RegExp(shown));
-});
-
-test('same_name_paired_browser: two unlabeled askers read apart on the paired browser page too', async ({ app, core, browser }) => {
-  test.setTimeout(60_000);
-  fs.writeFileSync(path.join(core.home, 'bin/claude'), FAKE, { mode: 0o700 });
-  const dir = core.project('pair491');
-  unlabeled(core, dir, 'go-a');
-  unlabeled(core, dir, 'go-b');
-  const port = await freePort();
-  await enable(app, core, port);
-  const { page } = await phone(browser, `http://127.0.0.1:${port}/`);
-  await pair(app, page);
-  for (const t of ['go-a', 'go-b']) fs.writeFileSync(path.join(dir, t), QUESTION);
-  const cards = page.getByRole('article', { name: /is waiting$/ });
-  await expect(cards).toHaveCount(2, { timeout: 10_000 });
-  const names = (await cards.evaluateAll((as) => as.map((a) => a.getAttribute('aria-label')!))).sort();
-  expect(names).toEqual(['New Claude session 2 is waiting', 'New Claude session is waiting']);
-  await expect(page.locator('body')).not.toContainText(ID_NAME);
 });
 
 test('same_name_shells: two unlabeled terminals of one project are numbered too', async ({ app, core }) => {

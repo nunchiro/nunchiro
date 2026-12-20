@@ -8,7 +8,6 @@ import type { Page } from '@playwright/test';
 import { openWindow } from './fixtures';
 import { expect, openChat, test } from './fixtures/chat/harness';
 import { icon, sidebar } from './d5b';
-import { enable, freePort, pair } from './web-access-shared';
 
 type Request = { op: string; [k: string]: unknown };
 type Frame = { id: number; request?: Request };
@@ -190,20 +189,6 @@ test('a_sign_in_on_another_mac_is_not_started_from_here', async ({ page, chatCor
   await expect(docked(page).getByRole('button', { name: 'I’ll do it' })).toBeDisabled();
   await expect(docked(page).getByRole('button', { name: 'Not now' })).toBeEnabled();
   expect(sent).toEqual([]);
-});
-
-test('a_paired_device_says_answer_on_the_mac', async ({ app, core, browser }) => {
-  const s = core.shell(core.project('demo'), 'Release Bot');
-  const port = await freePort();
-  await enable(app, core, port);
-  const page = await (await browser.newContext()).newPage();
-  await wire(page, (m) => (m.asks = [remote(s.id)]), signIn().reply);
-  await page.goto(`http://127.0.0.1:${port}/`);
-  await pair(app, page);
-  const ask = page.locator('[data-mac-ask="hs1"]');
-  await expect(ask).toContainText('sign in to Slack by hand');
-  await expect(ask).toContainText('Answer on Mac mini');
-  await expect(ask.getByRole('button')).toHaveText(['Deny']);
 });
 
 /** The window with the Hands pane open beside the terminal. */

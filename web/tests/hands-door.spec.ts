@@ -1,5 +1,5 @@
 // The doors to Mac apps on screen: the request card (one click allows the app and starts its time), the line in the
-// head's chat that points to a waiting child, the same request seen from another device, and the one macOS permission
+// head's chat that points to a waiting child, and the one macOS permission
 // (the Mac apps list: mac-apps.spec.ts). Who may ask and who may answer is the core's (crates/nunchiro-core/src/server/hands_door_tests.rs);
 // here the cards are put into the snapshot frames and every Hands call is caught on the socket.
 import type { Page } from '@playwright/test';
@@ -8,10 +8,9 @@ import { expect, openChat, test } from './fixtures/chat/harness';
 import { icon, sidebar } from './d5b';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
-import { enable, freePort, pair } from './web-access-shared';
 
 type Frame = { id: number; request?: { op: string; [k: string]: unknown } };
-type Snapshot = { sessions?: { id: string; parent?: string; side_parent?: string }[]; owner_decisions?: object[]; asks?: object[] };
+type Snapshot = { sessions?: { id: string; parent?: string; side_parent?: string }[]; owner_decisions?: object[] };
 
 const NOTES = { bundle_id: 'com.apple.Notes', team_id: 'APPLE', app_name: 'Notes', maker: 'Apple', first_use: true, personal: true, wants_read: true };
 const SLACK = { bundle_id: 'com.tinyspeck.slackmacgap', team_id: 'BQR82RBBHL', app_name: 'Slack', maker: 'Slack Technologies, Inc.', first_use: true, electron: true };
@@ -188,29 +187,6 @@ for (const link of ['parent', 'side_parent'] as const) test(`the_head_sees_one_l
   await line.getByRole('button', { name: 'Open' }).click();
   await expect(docked(page)).toHaveAccessibleName('Calendar Bot wants to control Notes');
   await expect(line).toHaveCount(0); // the child's own chat has the card, not a line about it
-});
-
-test('another_device_says_answer_on_the_mac_and_can_only_refuse', async ({ app, core, browser }) => {
-  const s = core.shell(core.project('demo'), 'Calendar Bot');
-  const port = await freePort();
-  await enable(app, core, port);
-  const page = await (await browser.newContext()).newPage();
-  const ask = {
-    v: 1, id: 'hl1', shape: 'confirm', tier: 'mac_only', title: 'use Notes for up to 1 hour', says: 'To move three meeting notes.', bound: 'b',
-    actions: [{ type: 'no' }, { type: 'handle_on_mac' }], who: { session: s.id }, kind: 'lease', mac: 'Mac mini',
-  };
-  const sent = await wire(page, (m) => (m.asks = [ask]), answers);
-  await page.goto(`http://127.0.0.1:${port}/`);
-  await pair(app, page);
-  const card = page.locator('[data-mac-ask="hl1"]');
-  await expect(card).toContainText('Calendar Bot');
-  await expect(card).toContainText('The bot says: To move three meeting notes.');
-  await expect(card).toContainText('Answer on Mac mini');
-  await expect(card).toContainText('Mac mini only · never approved remotely');
-  await expect(card.getByRole('button')).toHaveText(['Deny']);
-  await expect(card.getByRole('checkbox')).toHaveCount(0);
-  await card.getByRole('button', { name: 'Deny' }).click();
-  await expect.poll(() => sent).toMatchObject([{ op: 'answer', item: 'hl1', answer: { type: 'deny' } }]);
 });
 
 for (const [profile, limit, yes] of [

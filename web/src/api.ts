@@ -250,8 +250,6 @@ export interface Boot {
   coreKept?: boolean;
   /** 11-20 guard: this run does not update or stop the core (another copy started it, or no CLI of its own); `logs/core.log` says why. */
   coreForeign?: boolean;
-  /** V2.5-15: a paired browser on the core's browser listener; the socket goes to this page's own host. */
-  browser?: boolean;
 }
 
 /** V2.5-15: the Mac window's `browser` event: pairings waiting for Allow and what browsers did. */
@@ -790,8 +788,7 @@ export class CoreClient {
 
   private socket() {
     this.boot = window.__NUNCHIRO__ ?? this.boot; // F24: a replaced core has a new port and token; the shell hands them over
-    const host = this.boot.browser ? location.host : `127.0.0.1:${this.boot.port}`;
-    const ws = new WebSocket(`ws://${host}/ws`, ['nunchiro.v1', `nunchiro.token.${this.boot.token}`]);
+    const ws = new WebSocket(`ws://127.0.0.1:${this.boot.port}/ws`, ['nunchiro.v1', `nunchiro.token.${this.boot.token}`]);
     ws.binaryType = 'arraybuffer';
     return ws;
   }

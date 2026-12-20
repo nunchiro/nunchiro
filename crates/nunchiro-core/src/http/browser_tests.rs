@@ -990,31 +990,23 @@ fn browser_responses_carry_csp() {
 }
 
 #[test]
-fn browser_bundle_has_no_inline_script() {
-    let source = include_str!("../../../../web/index.html");
-    let mut htmls: Vec<String> = vec![source.to_string()];
-    htmls.extend(
-        ASSETS
-            .iter()
-            .filter(|(p, _, _)| p.ends_with(".html"))
-            .map(|(_, _, b)| String::from_utf8_lossy(b).to_string()),
-    );
-    for html in &htmls {
-        for tag in html.split("<script").skip(1) {
-            let open = &tag[..tag.find('>').unwrap()];
-            assert!(open.contains("src="), "inline script: <script{open}>");
-            let after = &tag[tag.find('>').unwrap() + 1..];
-            assert!(after.trim_start().starts_with("</script>"), "script body");
-        }
-        assert!(
-            !html.contains(" onload=") && !html.contains(" onclick="),
-            "inline handler"
-        );
+fn browser_pairs_without_serving_web_ui() {
+    let c = core("no-ui");
+    let addr = c.enable();
+    assert_eq!(status_of(browser_ws(addr, "wrong").unwrap_err()), 401);
+    let token = c.pair(addr, "Phone");
+    assert!(browser_ws(addr, &token).is_ok());
+
+    for path in ["/", "/index.html", "/?query", "/assets/index.js"] {
+        let (status, headers, body) = get(addr, &addr.to_string(), path, &[]);
+        assert_eq!(status, "HTTP/1.1 404 Not Found", "GET {path}");
+        assert!(headers.contains("content-type: text/plain"));
+        assert_eq!(body, "not found");
     }
 }
 
 #[test]
-fn browser_serves_only_embedded_assets() {
+fn browser_serves_no_local_files() {
     let c = core("assets");
     let addr = c.enable();
     let host = addr.to_string();
@@ -1040,28 +1032,11 @@ fn browser_serves_only_embedded_assets() {
     }
     let (status, _, _) = raw(addr, &format!("DELETE / HTTP/1.1\r\nHost: {host}\r\n\r\n"));
     assert!(status.contains("404"));
-    let (status, headers, body) = get(addr, &host, "/", &[]);
-    if ASSETS.is_empty() {
-        assert!(status.contains("503"), "{status}");
-    } else {
-        assert!(status.contains("200"), "{status}");
-        assert!(headers.contains("text/html"));
-        assert!(body.contains(r#"<meta name="nunchiro-browser" content="1">"#));
-        let (path, ctype, bytes) = ASSETS.iter().find(|(p, _, _)| p.ends_with(".js")).unwrap();
-        let (status, headers, _) = get(addr, &host, path, &[]);
-        assert!(status.contains("200") && headers.contains(ctype), "{path}");
-        assert!(!bytes.is_empty());
-    }
 }
 
 #[test]
 fn browser_origin_serves_no_artifacts() {
     // W1, C3: artifacts and web widgets stay on `nunchiro-artifact` in the app; this origin serves none.
-    assert!(
-        ASSETS
-            .iter()
-            .all(|(p, _, _)| !p.contains("artifact") || p.starts_with("/assets/"))
-    );
     let c = core("artifacts");
     let addr = c.enable();
     for path in [

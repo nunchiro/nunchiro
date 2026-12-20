@@ -75,7 +75,7 @@ const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   terminal: (c, at) => c.terminal(Boolean(at.hostChat), at.pin),
   composer: (c, at) => c.composer(at.first, at.pin),
   // v1b-11: a placed Diff follows the focused session, or its pinned one.
-  diff: (c, { session: s }) => <DiffDock core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} owner={s} focus={c.diff} t={c.t} machine={s?.machine} browser={c.boot.browser} quote={s && s.id === c.current?.id ? c.quote : undefined} />, // ticket 373: owner
+  diff: (c, { session: s }) => <DiffDock core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} owner={s} focus={c.diff} t={c.t} machine={s?.machine} quote={s && s.id === c.current?.id ? c.quote : undefined} />, // ticket 373: owner
   files: (c) => c.files(), // v1b-09
   preview: (_, at) => <Preview session={at.session?.id ?? null} label={at.session ? sessionName(at.session) : ''} onClose={at.close} />, // v1b-06; V2-10c: label; 1084: onClose
   search: (c, at) => c.search(at.pin ? at.session : c.filesSession), // v1b-10

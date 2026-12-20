@@ -47,11 +47,10 @@ settings-search.spec.ts
 settings-one-head.spec.ts
 settings-rail-fit.spec.ts | phone_and_web_access_is_gone
 
-# the existing gate's pixel and dead-click checks and the browser-access pair
+# the existing gate's pixel and dead-click checks and the Mac pairing sheet
 visual-conformance.spec.ts
 dead-click.spec.ts
-web-access-browser.spec.ts
-web-access-insecure.spec.ts
+pair-sheet-keys.spec.ts
 
 # layout ratchet: no two visible controls overlap (ticket 291 overlap baseline; joined the core set in ticket 428)
 overlap-check.spec.ts

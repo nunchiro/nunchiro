@@ -125,12 +125,12 @@ async function settingsPages(app: Page, found: string[]) {
 }
 
 for (const scheme of SCHEMES)
-  test(`inputs_one_style ${scheme}: every text input, textarea and select on settings, board, search and pairing has the kit's field look`, async ({ app, core, browser }) => {
+  test(`inputs_one_style ${scheme}: every text input, textarea and select on settings, board and search has the kit's field look`, async ({ app, core }) => {
     test.setTimeout(120_000);
     core.shell(core.project('demo'), 'one');
     seed(core, [{ id: 'c1', title: 'A card', column: 'todo' }]);
     await app.emulateMedia({ colorScheme: scheme });
-    await pickNunchiro(app); // the paired phone page applies no theme: it paints the Nunchiro tokens, so the window does too
+    await pickNunchiro(app);
     await openWindow(app);
     const found: string[] = [];
     const want = await settingsPages(app, found);
@@ -167,20 +167,6 @@ for (const scheme of SCHEMES)
     await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
     await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
     found.push(...(await offenders(app, 'card editor', want)));
-
-    // The pairing page a browser sees before it is paired: the core's listener marks its copy of the page (pairing/boot.ts).
-    const ctx = await browser.newContext({ colorScheme: scheme });
-    const phone = await ctx.newPage();
-    await phone.route('**/', async (r) => {
-      const res = await r.fetch();
-      r.fulfill({ response: res, body: (await res.text()).replace('<head>', '<head><meta name="nunchiro-browser">') });
-    });
-    await phone.goto(app.url());
-    await expect(phone.locator('.pairing input').first()).toBeVisible();
-    // The phone page sets its whole text one step larger (pairing.css): its field keeps the look at that size.
-    const size = await phone.locator('.pairing').evaluate((e) => getComputedStyle(e).fontSize);
-    found.push(...(await offenders(phone, 'pairing', { ...want, size })));
-    await ctx.close();
 
     expect(found).toEqual([]);
   });
@@ -312,49 +298,34 @@ for (const scheme of SCHEMES)
     expect(found).toEqual([]);
   });
 
-// Ticket 563: four fields that need data or a paired phone to open: the first-run import search, the PR merge-method select, the
-// paired phone's reply box and the Browser pane's profile picker. Each is drawn with the markup its component renders (the
-// wrapper classes that carry its own CSS), in the real page with the real stylesheets, and compared like every other field.
+// For fields that need extra data to open, copy each component's markup and wrapper classes into the real page
+// and compare the field with the same stylesheets as every other field.
 // The drift check below fails when a component's field no longer carries the wrapper named here, so a copy cannot go stale.
 const UNOPENED: { file: string; wrapper: string; html: string }[] = [
   { file: 'firstrun/ImportStep.tsx', wrapper: 'className="fr-import-search"', html: '<div class="fr-import-search"><input aria-label="probe import" /></div>' },
   { file: 'pr/PrView.tsx', wrapper: 'className="pr-merge"', html: '<div class="pr-merge"><select aria-label="probe merge"><option>Merge commit</option></select></div>' },
-  { file: 'pairing/BrowserApp.tsx', wrapper: 'className="browser-reply"', html: '<main class="browser-app"><form class="browser-reply"><label>Reply <textarea rows="2"></textarea></label></form></main>' },
   { file: 'pane/browser/view/BrowserView.tsx', wrapper: 'className="bprofile"', html: '<div class="bview"><div class="bslot"><div class="empty"><label class="bprofile">Profile <select><option>Default</option></select></label></div></div></div>' },
   { file: 'room/RoomView.tsx', wrapper: 'className="room-composer"', html: '<div class="room-composer"><select aria-label="To"><option>Lead</option></select><select aria-label="Thread"><option>Thread: main</option></select><input aria-label="Message"></div>' },
   { file: 'bots/BotsView.tsx', wrapper: 'className="bot-card" data-bot-soul', html: '<section class="bot-card" data-bot-soul><form><textarea aria-label="probe soul"></textarea></form></section>' },
 ];
 for (const scheme of SCHEMES)
-  test(`inputs_one_style_unopened ${scheme}: the import search, merge-method select, phone reply box, profile picker, room composer and bot soul box have the kit's field look`, async ({ app, core, browser }) => {
+  test(`inputs_one_style_unopened ${scheme}: the import search, merge-method select, profile picker, room composer and bot soul box have the kit's field look`, async ({ app, core }) => {
     test.setTimeout(120_000);
     core.shell(core.project('demo'), 'one');
     await app.emulateMedia({ colorScheme: scheme });
-    await pickNunchiro(app); // the paired phone page applies no theme: it paints the Nunchiro tokens, so the window does too
+    await pickNunchiro(app);
     await openWindow(app);
     const want = await settingsPages(app, []);
     const found: string[] = [];
-    for (const u of UNOPENED.filter((u) => !u.file.startsWith('pairing/'))) {
+    for (const u of UNOPENED) {
       await app.evaluate((html) => document.body.insertAdjacentHTML('beforeend', `<div id="probe-563">${html}</div>`), u.html);
       found.push(...(await offenders(app, u.file, want)));
       await app.evaluate(() => document.getElementById('probe-563')!.remove());
     }
-    // The paired phone's page: its own browser context, as in inputs_one_style.
-    const ctx = await browser.newContext({ colorScheme: scheme });
-    const phone = await ctx.newPage();
-    await phone.route('**/', async (r) => {
-      const res = await r.fetch();
-      r.fulfill({ response: res, body: (await res.text()).replace('<head>', '<head><meta name="nunchiro-browser">') });
-    });
-    await phone.goto(app.url());
-    await expect(phone.locator('.pairing input').first()).toBeVisible();
-    await phone.evaluate((html) => document.body.insertAdjacentHTML('beforeend', html), UNOPENED.find((u) => u.file.startsWith('pairing/'))!.html);
-    const size = await phone.locator('.browser-app').evaluate((e) => getComputedStyle(e).fontSize);
-    found.push(...(await offenders(phone, 'phone reply box', { ...want, size })));
-    await ctx.close();
     expect(found).toEqual([]);
   });
 
-test('inputs_one_style_unopened_drift: each of the six components still draws its field inside the wrapper the probe copies', () => {
+test('inputs_one_style_unopened_drift: each component still draws its field inside the wrapper the probe copies', () => {
   const src = path.join(import.meta.dirname, '../src');
   for (const u of UNOPENED) expect(fs.readFileSync(path.join(src, u.file), 'utf8'), u.file).toContain(u.wrapper);
 });
@@ -383,7 +354,6 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'features/setup-scripts.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the script box needs a project chosen in Git & Worktrees, ticket 259)' },
   'features/wt-files.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the sparse-checkout box needs a project chosen in Git & Worktrees)' },
   'history/HistoryView.tsx': { count: 1, by: 'exception: the project filter pill (EXCEPTIONS); tests/history-rail-1029.spec.ts history_filter_row picks from it' },
-  'pairing/BrowserApp.tsx': { count: 1, by: 'inputs_one_style_unopened: phone reply box' },
   'lead/goal.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the done lines box of the goal card opens on Edit; named by its aria-label)' },
   'pages/PromptBar.tsx': { count: 1, by: 'the shared :where(textarea) rule (pages.css:20); not walked (inline prompt bar textarea)' },
   'pane/browser/annotate/Annotate.tsx': { count: 1, by: 'inputs_one_style_browser: annotation note' },

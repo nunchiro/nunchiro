@@ -14,11 +14,6 @@ export function fakeAcp(core: Core, name: string, version: string, modes: string
   fs.writeFileSync(path.join(core.home, 'bin', name), script, { mode: 0o700 });
   return path.join(core.home, 'bin', name);
 }
-/** A terminal-only CLI (no ACP): answers `--version`, else idles like `cat`. */
-export function fakeTerminalCli(core: Core, name: string, version: string) {
-  fs.writeFileSync(path.join(core.home, 'bin', name), `#!/bin/sh\n[ "$1" = --version ] && { echo '${version}'; exit 0; }\nprintf '${name} ready\\r\\n'\nexec /bin/cat\n`, { mode: 0o700 });
-  return path.join(core.home, 'bin', name);
-}
 
 const OWNER = `const net = require('net'), fs = require('fs'), path = require('path'); const [h, req] = process.argv.slice(1);
 const s = net.connect(path.join(h, 'core.sock')); let b = '';

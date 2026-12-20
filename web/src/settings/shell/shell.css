@@ -151,14 +151,15 @@
 .settings[role='region'] > nav .sgrp button:hover {
   background: var(--tint-1);
 }
-/* Selected: the select step and medium weight (aria-current carries it for a screen reader); no shadow, no blue icon. */
+/* Selected: the theme's accent as a calm wash with its icon in the accent, and medium weight (aria-current carries it for a
+   screen reader). The words keep the text ink: accent-coloured words can fall under 4.5:1 in an imported theme. */
 .settings[role='region'] > nav .sgrp button[aria-current='page'] {
-  background: var(--select-bg);
+  background: color-mix(in srgb, var(--accent-fill) 14%, transparent);
   color: var(--select-text);
   font-weight: 500;
   box-shadow: none;
 }
-/* Bare 16 px stroke icon: --muted idle, --select-text active, no tile or tone. */
+/* Bare 16 px stroke icon: --muted idle, the accent active, no tile. */
 .settings[role='region'] > nav .sgrp button .nico {
   flex: none;
   display: inline-grid;
@@ -168,7 +169,7 @@
   color: var(--muted);
 }
 .settings[role='region'] > nav .sgrp button[aria-current='page'] .nico {
-  color: var(--select-text);
+  color: var(--accent-fill);
 }
 /* Section 4.6: 6 px red dot at the right edge of a rail row (Providers default agent error, missing required permission). */
 .settings[role='region'] > nav .sgrp button .sdot {

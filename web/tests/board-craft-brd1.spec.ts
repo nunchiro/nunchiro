@@ -44,11 +44,11 @@ test('board_craft_3tier_card_anatomy: 4px live-state dot + mono meta row, 13px h
   await openBoard(app, core);
 
   const live = cardOf(app, 'Live agent task');
-  // Tier 1: quiet 11px mono top meta row with crisp 4px live-state dot + #id · agent.
+  // Tier 1: quiet 11px mono top meta row with 12px live-state mark + #id · agent.
   const dot = live.locator('.btop .bdot');
   await expect(dot).toHaveAttribute('data-s', 'working');
-  await expect(dot).toHaveCSS('width', '4px');
-  await expect(dot).toHaveCSS('height', '4px');
+  await expect(dot).toHaveCSS('width', '12px');
+  await expect(dot.locator('svg[data-mark="work"]')).toBeVisible();
   await expect(live.locator('.btop .bid')).toHaveText('#t201');
   await expect(live.locator('.btop .bagent')).toHaveText('codex-1');
   await expect(live.locator('.btop')).toHaveCSS('font-size', '11px');
@@ -65,7 +65,7 @@ test('board_craft_3tier_card_anatomy: 4px live-state dot + mono meta row, 13px h
   expect(titleBox!.y).toBeGreaterThanOrEqual(topBox!.y + topBox!.height - 1);
   expect(chipsBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height - 1);
 
-  // Left status rail bars are replaced by the 4px live-state dot.
+  // Left status rail bars are replaced by the live-state mark.
   for (const name of ['Live agent task', 'Needs decision card', 'Shipped work item']) {
     const beforeContent = await cardOf(app, name).evaluate((el) => getComputedStyle(el, '::before').content);
     expect(beforeContent, name).toBe('none');
@@ -84,7 +84,7 @@ test('board_craft_geometric_column_icons: 14px distinct geometric icons on all 5
   const board = await openBoard(app, core);
 
   // Columns view: 5 default columns each have a crisp 14px geometric icon with unique shape (WCAG 1.4.1).
-  const colIcons = board.locator('.bch svg.bcol-ic');
+  const colIcons = board.locator('.bch .bcol-ic');
   await expect(colIcons).toHaveCount(5);
   await expect(colIcons.nth(0)).toHaveAttribute('data-col-icon', 'todo');
   await expect(colIcons.nth(1)).toHaveAttribute('data-col-icon', 'working');
@@ -105,7 +105,7 @@ test('board_craft_geometric_column_icons: 14px distinct geometric icons on all 5
   await app.getByRole('menuitemradio', { name: 'View: watch' }).click();
   await app.getByRole('menuitemcheckbox', { name: 'Show idle' }).click();
   await app.keyboard.press('Escape');
-  const watchIcons = board.locator('.wch svg.bcol-ic');
+  const watchIcons = board.locator('.wch .bcol-ic');
   await expect(watchIcons).toHaveCount(5);
   await expect(watchIcons.nth(0)).toHaveAttribute('data-col-icon', 'needs_decision');
   await expect(watchIcons.nth(1)).toHaveAttribute('data-col-icon', 'working');
@@ -284,18 +284,18 @@ test('board_craft_state_glyphs_never_fold: your turn and broken show their glyph
   });
   const board = await openBoard(app, core);
 
-  // Columns: the meta row draws the 12 px hand / x-circle glyph instead of the 4 px dot, before any +N is pressed.
+  // Columns: the meta row draws the 12 px shield / x-circle mark instead of the 4 px dot, before any +N is pressed.
   const you = cardOf(app, 'Asks you card');
   const bad = cardOf(app, 'Broken card');
   await expect(you.locator('.bchip-more')).toHaveAttribute('aria-expanded', 'false');
   await expect(bad.locator('.bchip-more')).toHaveAttribute('aria-expanded', 'false');
-  const hand = you.locator('.btop .bdot[data-g="hand"] svg');
-  await expect(hand).toBeVisible();
-  expect(Math.round((await hand.boundingBox())!.width)).toBe(12);
+  const shield = you.locator('.btop .bdot[data-g="need"] svg');
+  await expect(shield).toBeVisible();
+  expect(Math.round((await shield.boundingBox())!.width)).toBe(12);
   await expect(bad.locator('.btop .bdot[data-g="fail"] svg')).toBeVisible();
   // The your-turn words are pinned first in the chip row, never folded behind +N.
   const turn = you.locator('.bchips > .bchip-slot').first().locator('.bra');
-  await expect(turn).toHaveText('qaHaiku ◆ needs you');
+  await expect(turn).toHaveText('qaHaiku needs you');
   await expect(turn).toBeVisible();
   await expect(you.locator('.bchip-more')).not.toHaveAttribute('title', /needs you/);
 
@@ -305,7 +305,7 @@ test('board_craft_state_glyphs_never_fold: your turn and broken show their glyph
   await app.keyboard.press('Escape');
   const wYou = board.locator('.wcard').filter({ hasText: 'Asks you card' });
   const wBad = board.locator('.wcard').filter({ hasText: 'Broken card' });
-  await expect(wYou.locator('.wt .bdot[data-g="hand"] svg')).toBeVisible();
+  await expect(wYou.locator('.wt .bdot[data-g="need"] svg')).toBeVisible();
   await expect(wBad).toHaveAttribute('data-bad', 'true');
   await expect(wBad.locator('.wt .bdot[data-g="fail"] svg')).toBeVisible();
 });
@@ -338,7 +338,7 @@ test('board_craft_column_widths_and_todo_fold: columns 240-280 px, shared down t
   await expect.poll(async () => Math.round((await todo.boundingBox())!.width)).toBe(40);
   const expand = todo.getByRole('button', { name: 'Expand To do' });
   await expect(expand).toHaveAttribute('aria-expanded', 'false');
-  await expect(expand.locator('svg.bcol-ic[data-col-icon="todo"]')).toBeVisible();
+  await expect(expand.locator('.bcol-ic[data-col-icon="todo"]')).toBeVisible();
   await expect(expand.locator('.bcount')).toHaveText('1');
   await expect(cardOf(app, 'Folded away')).toHaveCount(0);
   await expect(cardOf(app, 'Still shown')).toBeVisible();

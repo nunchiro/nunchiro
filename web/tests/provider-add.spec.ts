@@ -3,7 +3,7 @@
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { agentsToml, entryHash, fakeAcp, fakeTerminalCli, ownerOk, tomlEntry } from './acp-fakes';
+import { agentsToml, entryHash, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { openAdd, openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { openSettings } from './settings-modal';
@@ -187,40 +187,29 @@ test('control_characters_are_escaped_and_nothing_is_cut', async ({ app, core }) 
 });
 
 test('tiles_route_by_what_each_tool_can_do', async ({ app, core }) => {
-  fakeTerminalCli(core, 'aider', 'aider 0.86');
-  fakeAcp(core, 'gemini', 'gemini 0.11.2');
+  fakeAcp(core, 'grok', 'grok 0.2.1');
   await app.addInitScript(() => ((window as any).open = (u: string) => (((window as any).__opened = u), null)));
   await accounts(app);
   await openCatalogue(app);
-  // Terminal only: no ACP form for Aider.
-  await expect(tile(app, 'aider')).toContainText('Terminal only');
-  await expect(tile(app, 'aider').getByRole('button')).toHaveCount(0);
+  // The short curated list: three agent tiles and one key tile; Antigravity is the pinned row, not a tile.
+  expect(await app.locator('#s-accounts .psplit-cat-row').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tile))).toEqual(['cursor', 'hermes', 'grok', 'openrouter']);
+  // A listed agent's row says what it costs, and every row says its action.
+  await expect(tile(app, 'hermes')).toContainText('Your own model');
+  for (const st of await app.locator('#s-accounts .psplit-cat-row .psplit-cat-act').allTextContents()) expect(st.trim()).not.toBe('');
   // A listed agent: its four steps with the install command, no page opened and no bare form.
   await tile(app, 'cursor').getByRole('button').click();
   expect(await app.evaluate(() => (window as any).__opened)).toBeUndefined();
   await expect(app.locator('[data-field="acp-steps"]')).toContainText('curl https://cursor.com/install -fsS | bash');
   await expect(form(app, 'Cursor').getByRole('textbox', { name: 'Command' })).toHaveCount(0);
-  // No confirmed ACP switch: the install page and the blank form.
+  // Already on this Mac: the same steps, named Set up, with nothing to install.
   await openCatalogue(app);
-  await tile(app, 'pi').getByRole('button').click();
-  expect(await app.evaluate(() => (window as any).__opened)).toBe('https://pi.dev');
-  await expect(form(app, 'Pi').getByRole('textbox', { name: 'Command' })).toHaveValue('');
-  // GLM names no variable in its own docs: prefilled blank.
+  await tile(app, 'grok').getByRole('button', { name: 'Set up Grok' }).click();
+  await expect(app.locator('[data-field="acp-steps"]')).toContainText('grok agent stdio');
+  // A key service runs through another agent: the form, filled with its command and variable.
   await openCatalogue(app);
-  await tile(app, 'glm').getByRole('button').click();
-  await expect(form(app, 'GLM').locator('.prv-tag')).toHaveCount(0);
-  await openCatalogue(app);
-  await tile(app, 'kimi').getByRole('button').click();
-  await expect(form(app, 'Kimi').locator('.prv-tag')).toHaveText(['MOONSHOT_API_KEY×']);
-  // No "new" chips from the mock, and every group is complete.
-  await openCatalogue(app);
-  await expect(app.locator('#s-accounts')).not.toContainText('새로 필요');
-  await expect(app.locator('#s-accounts .psplit-cat-row')).toHaveCount(20); // 17 agent tiles + 3 key tiles; Antigravity is the pinned row, not a tile (#398)
-  // A listed agent's row says what it costs.
-  await expect(tile(app, 'gemini')).toContainText('Paid key');
-  // vc-4 (look 1117): every catalogue row says its state/action; Muse Code (no install page known) is set up by hand.
-  await expect(tile(app, 'muse').getByRole('button')).toHaveText('Set up');
-  for (const st of await app.locator('#s-accounts .psplit-cat-row .psplit-cat-act').allTextContents()) expect(st.trim()).not.toBe('');
+  await tile(app, 'openrouter').getByRole('button', { name: 'Set up OpenRouter' }).click();
+  await expect(form(app, 'OpenRouter').locator('.prv-tag')).toHaveText(['OPENROUTER_API_KEY×']);
+  expect(await app.evaluate(() => (window as any).__opened)).toBeUndefined();
 });
 
 test('terminal_login_that_ends_unsigned_says_so_on_its_row', async ({ app, core }) => {
@@ -236,4 +225,31 @@ test('terminal_login_that_ends_unsigned_says_so_on_its_row', async ({ app, core 
   await expect(row.locator('.psplit-dpill')).toContainText('team failed');
   await expect(app.locator('#s-accounts [role="option"][data-agent="codex"] .psplit-row-sub')).toContainText('team failed');
   await expect(row.getByRole('button', { name: 'Sign in again' })).toBeVisible();
+});
+
+test('installed grok shows Set up instead of Install', async ({ app, core }) => {
+  fakeAcp(core, 'grok', 'grok 0.2.1');
+  await accounts(app);
+  await openCatalogue(app);
+  await expect(tile(app, 'grok').getByRole('button', { name: 'Set up Grok' })).toHaveText('Set up');
+  // Not on this Mac: its first step is the install.
+  await expect(tile(app, 'cursor').getByRole('button', { name: 'Install Cursor' })).toHaveText('Install');
+});
+
+test('OpenRouter form shows OpenCode ACP helper note', async ({ app }) => {
+  await accounts(app);
+  await openCatalogue(app);
+  await tile(app, 'openrouter').getByRole('button').click();
+  const note = form(app, 'OpenRouter').locator('[data-field="service-note"]');
+  await expect(note).toHaveText('OpenRouter runs through OpenCode ACP here — install OpenCode and set OPENROUTER_API_KEY.');
+  // One short sentence (two lines at most in this pane), right above the Command field.
+  const box = (await note.boundingBox())!;
+  const command = (await form(app, 'OpenRouter').getByRole('textbox', { name: 'Command' }).boundingBox())!;
+  expect(box.height).toBeLessThan(40);
+  expect(box.y + box.height).toBeLessThanOrEqual(command.y);
+  expect(command.y - (box.y + box.height)).toBeLessThan(24);
+  // A custom command has no such service to explain.
+  await openCatalogue(app);
+  await app.getByRole('button', { name: 'Custom command…' }).click();
+  await expect(app.locator('#s-accounts [data-field="service-note"]')).toHaveCount(0);
 });

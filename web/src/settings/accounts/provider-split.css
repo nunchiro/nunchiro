@@ -47,8 +47,9 @@
 .psplit-opt:hover {
   background: var(--tint-1);
 }
+/* Selected: the same accent wash as the selected page in the rail. Brand marks keep their own colour, as in the tree. */
 .psplit-opt.on {
-  background: var(--select-bg);
+  background: color-mix(in srgb, var(--accent-fill) 14%, transparent);
   color: var(--select-text);
 }
 .psplit-opt:focus-visible {
@@ -91,16 +92,12 @@
   height: 18px;
   padding: 0 var(--sp-6);
   border-radius: var(--r-pill);
-  background: var(--tint-2);
+  background: color-mix(in srgb, var(--accent-fill) 14%, transparent);
   color: var(--text);
   font-size: var(--fs-11);
   font-weight: 500;
   line-height: 18px;
   white-space: nowrap;
-}
-.psplit-opt.on .psplit-upd-badge {
-  background: var(--tint-1);
-  color: var(--select-text);
 }
 .psplit-autoupd {
   flex: none;
@@ -179,6 +176,9 @@
   height: 24px;
   font-size: var(--fs-14);
   line-height: 1;
+}
+.psplit-opt-add.on .psplit-add-plus {
+  color: var(--accent-fill);
 }
 
 .psplit-perm-summary {

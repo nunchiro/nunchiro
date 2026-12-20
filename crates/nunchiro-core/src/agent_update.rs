@@ -321,7 +321,21 @@ fn acp_command(home: &Path, name: &str) -> Option<String> {
     {
         return Some(entry.command);
     }
-    crate::acp::config::known_command(name).map(str::to_string)
+    crate::acp::config::known_command(name)
+        .or_else(|| legacy_known_command(name))
+        .map(str::to_string)
+}
+
+/// Names that left `known.toml`. A live session can still carry one with no `agents.toml`, and its tool must not be
+/// updated under it.
+fn legacy_known_command(name: &str) -> Option<&'static str> {
+    match name {
+        "gemini" => Some("gemini"),
+        "goose" => Some("goose"),
+        "aider" => Some("aider"),
+        "opencode" | "kimi" | "glm" => Some("opencode"),
+        _ => None,
+    }
 }
 
 fn command_basename(command: &str) -> Option<&str> {
@@ -354,7 +368,7 @@ fn tool_matches_session_with_cmd(
 
 /// Whether a session of `(kind, acp_agent)` runs `tool` (so updating `tool` must wait until idle).
 /// Looks up live ACP agents in `agents.toml` (falling back to `known.toml`) and compares command
-/// basenames against `entry(tool).binary`, so `kimi`, `glm`, `openrouter`, or custom agents running
+/// basenames against `entry(tool).binary`, so `openrouter` or custom agents running
 /// a shared binary block updates of that tool.
 pub(crate) fn tool_matches_session(
     home: &Path,

@@ -3,7 +3,7 @@
 import { Fragment, useMemo, useState, type KeyboardEvent } from 'react';
 import type { Session } from '../types';
 import { sessionName } from '../Sidebar';
-import { Bdot } from './CardView';
+import { agentSession, Bdot, Logo } from './CardView';
 import { columnTitle, isTaskLike, keyOf, type Card, type Column } from './model';
 import type { T } from './Board';
 import { broken, isDone, shortId, taskDot, yourTurn, type Lane } from './tasks';
@@ -59,6 +59,7 @@ export function ListView({ t, columns, lanes, old, now, sessions, onOpen, onKey 
   function row(card: Card) {
     const session = card.session_id == null ? undefined : bySession.get(card.session_id);
     const column = byColumn.get(card.column);
+    const named = agentSession(card, bySession);
     const title = card.source === 'session' && session ? sessionName(session) : card.title;
     const you = yourTurn(card, session);
     const bad = broken(card, session);
@@ -70,6 +71,7 @@ export function ListView({ t, columns, lanes, old, now, sessions, onOpen, onKey 
         <button type="button" className="bli" data-card={keyOf(card)} data-menu="board" data-menu-arg={keyOf(card)} data-you={you || undefined} data-bad={bad || undefined} aria-label={t('board.card.aria', { title, word: [column && columnTitle(t, column), word].filter(Boolean).join(', ') })} onClick={() => onOpen(card)} onKeyDown={(e) => onKey(e, card, column ?? columns[0])}>
           <Bdot s={dot} />
           {isTaskLike(card) && <span className="bid">#{shortId(card.id)}</span>}
+          {named && <Logo s={named} />}
           <span className="bltt">{title}</span>
           <span className="blcol">{column && columnTitle(t, column)}</span>
         </button>

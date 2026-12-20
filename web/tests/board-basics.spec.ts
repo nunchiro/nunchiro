@@ -98,7 +98,7 @@ test('chip_opens_session: a live chip is a button that opens its session (click 
   await expect(more).toHaveAttribute('title', /docs · session gone/);
   await more.click();
   const gone = card.locator('.bra').filter({ hasText: 'session gone' });
-  await expect(gone).toHaveText('docs ○ session gone');
+  await expect(gone).toHaveText('docs session gone');
   await expect(card.getByRole('button', { name: /session gone/ })).toHaveCount(0);
 });
 

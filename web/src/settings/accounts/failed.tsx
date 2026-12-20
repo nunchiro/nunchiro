@@ -1,6 +1,6 @@
 // Ticket 358, mock #failed2: the actions under a failed row of Settings > Accounts. Mounted one
 // line per place from AccountsPage. An ACP row's diagnostics text comes whole from the core (acp/mod.rs `diagnostics`); links
-// come only from the fixed tables (known.toml, UNCONFIRMED, DOCS), never from an agent or a settings file.
+// come only from the fixed tables (known.toml, DOCS), never from an agent or a settings file.
 import { useState } from 'react';
 import type { AcpRow, CoreClient, TerminalAgent } from '../../api';
 import { reveal } from '../../files/open';
@@ -11,7 +11,7 @@ import { RefreshIcon } from '../git/logos';
 import { inApp } from '../lifetime/tauri';
 import { StrokeIcon } from '../shell/NavIcon';
 import { ErrorLine } from '../../errors';
-import { UNCONFIRMED, type T } from './providers';
+import type { T } from './providers';
 
 const COPIED_MS = 1500;
 /** The check where a link leaves for the browser: anything but https draws no button at all. */
@@ -90,15 +90,14 @@ export function FailedActions({ t, core, diagnostics, docs, onRecheck }: { t: T;
 
 /** Info popover with https-only Docs and Source links for a catalogue entry. */
 export function TileLinks({ t, id, row }: { t: T; id: string; row?: AcpRow }) {
-  const known = UNCONFIRMED.find((u) => u.name === id);
   const links: [string, string | null | undefined][] = [
-    [t('providersFailed.docs'), https(row?.docs_url ?? known?.docs)],
-    [t('providersFailed.source'), https(row?.source_url ?? known?.source)],
+    [t('providersFailed.docs'), https(row?.docs_url)],
+    [t('providersFailed.source'), https(row?.source_url)],
   ];
   if (!links.some(([, url]) => url)) return null;
   return (
     <details className="acct-more prv-info">
-      <summary aria-label={t('providersFailed.tileLinks', { label: row?.label ?? known?.label ?? id })}>
+      <summary aria-label={t('providersFailed.tileLinks', { label: row?.label ?? id })}>
         <Icon name="info" size={13} />
       </summary>
       <div className="acct-menu">

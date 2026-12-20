@@ -43,20 +43,20 @@ function approve(core: Core, name: string) {
 }
 
 test('failed_row_actions: diagnostics name the failure and carry no value; logs and docs open', async ({ app, core }) => {
-  const cmd = path.join(core.home, 'bin/gemini');
-  fs.writeFileSync(cmd, `#!/bin/sh\necho "gemini 0.9.1 ${PLANTED}"\n`, { mode: 0o700 });
-  fs.writeFileSync(agentsToml(core), tomlEntry('gemini', cmd, ['--experimental-acp', `--key=${PLANTED}`], ['ACCOUNTS_PLANTED', 'GEMINI_API_KEY']));
-  approve(core, 'gemini');
+  const cmd = path.join(core.home, 'bin/hermes');
+  fs.writeFileSync(cmd, `#!/bin/sh\necho "hermes 0.9.1 ${PLANTED}"\n`, { mode: 0o700 });
+  fs.writeFileSync(agentsToml(core), tomlEntry('hermes', cmd, ['acp', `--key=${PLANTED}`], ['ACCOUNTS_PLANTED', 'MODEL_API_KEY']));
+  approve(core, 'hermes');
   await accounts(app);
-  await openRow(app, 'gemini');
-  const r = row(app, 'gemini');
+  await openRow(app, 'hermes');
+  const r = row(app, 'hermes');
   await expect(r.locator('.psplit-dhead')).toContainText('Failed');
-  await expect(r.locator('[data-field="env-missing"]')).toContainText('GEMINI_API_KEY missing');
+  await expect(r.locator('[data-field="env-missing"]')).toContainText('MODEL_API_KEY missing');
   await r.getByRole('button', { name: 'Copy diagnostics' }).click();
   await expect(r.getByRole('button', { name: 'Copied' })).toBeVisible();
   const [text] = await clip(app);
   expect(text).toContain('failure: variable missing');
-  expect(text).toContain('GEMINI_API_KEY: unset');
+  expect(text).toContain('MODEL_API_KEY: unset');
   expect(text).toContain('ACCOUNTS_PLANTED: set');
   expect(text).toContain('version: 0.9.1');
   expect(text).not.toContain(PLANTED);
@@ -64,7 +64,7 @@ test('failed_row_actions: diagnostics name the failure and carry no value; logs 
   await r.getByRole('button', { name: 'Open logs' }).click();
   await expect(r.locator('[data-field="logs-path"]')).toContainText(path.join(fs.realpathSync(core.home), 'logs'));
   await r.getByRole('button', { name: 'Open docs' }).click();
-  await expect.poll(() => opened(app)).toEqual(['https://geminicli.com/docs/']);
+  await expect.poll(() => opened(app)).toEqual(['https://hermes-agent.nousresearch.com/docs/user-guide/features/acp']);
 });
 
 test('failed_row_recheck: the cause fixed outside the app, Check again returns the row to Approved', async ({ app, core }) => {
@@ -112,18 +112,18 @@ test('failed_login_row: Codex after a login tab ended unsigned has the same acti
 test('tile_info: the mark sits beside the tile button and opens Docs and Source, every link https', async ({ app }) => {
   await accounts(app);
   await openCatalogue(app);
-  const pi = tile(app, 'pi');
+  const hermes = tile(app, 'hermes');
   // A sibling: the action button cannot hold another control.
-  await expect(pi.locator('> .psplit-cat-act > button').locator('summary, button')).toHaveCount(0);
+  await expect(hermes.locator('> .psplit-cat-act > button').locator('summary, button')).toHaveCount(0);
   const marks = app.locator('#s-accounts .prv-info');
-  await expect.poll(() => marks.count()).toBeGreaterThan(8);
-  await pi.getByLabel('Links for Pi').click();
-  await pi.getByRole('button', { name: 'Docs' }).click();
-  await pi.getByRole('button', { name: 'Source' }).click();
-  await expect.poll(() => opened(app)).toEqual(['https://pi.dev/docs/latest', 'https://github.com/earendil-works/pi']);
+  await expect.poll(() => marks.count()).toBe(4);
+  await hermes.getByLabel('Links for Hermes').click();
+  await hermes.getByRole('button', { name: 'Docs' }).click();
+  await hermes.getByRole('button', { name: 'Source' }).click();
+  await expect.poll(() => opened(app)).toEqual(['https://hermes-agent.nousresearch.com/docs/user-guide/features/acp', 'https://github.com/NousResearch/hermes-agent']);
   // The press opened the links only: no install page and no form.
   await expect(app.locator('#s-accounts .psplit-cat-form')).toHaveCount(0);
-  await pi.getByLabel('Links for Pi').click();
+  await hermes.getByLabel('Links for Hermes').click();
   // Every link on the page.
   for (const mark of await marks.all()) {
     await mark.locator('summary').click();
@@ -134,52 +134,52 @@ test('tile_info: the mark sits beside the tile button and opens Docs and Source,
 });
 
 test('display_name: the row and New session show it, the entry stays approved with no second approval', async ({ app, core }) => {
-  const cmd = fakeAcp(core, 'gemini', 'gemini 0.9.1');
-  fs.writeFileSync(agentsToml(core), tomlEntry('gemini', cmd, ['--experimental-acp']));
-  approve(core, 'gemini');
-  const hash = entryHash({ name: 'gemini', command: cmd, args: ['--experimental-acp'], env: [] });
+  const cmd = fakeAcp(core, 'hermes', 'hermes 0.9.1');
+  fs.writeFileSync(agentsToml(core), tomlEntry('hermes', cmd, ['acp']));
+  approve(core, 'hermes');
+  const hash = entryHash({ name: 'hermes', command: cmd, args: ['acp'], env: [] });
   core.shell(core.project('demo'), 'alpha');
   await accounts(app);
-  await openRow(app, 'gemini');
-  const r = row(app, 'gemini');
+  await openRow(app, 'hermes');
+  const r = row(app, 'hermes');
   await r.getByRole('button', { name: 'Change' }).click();
   const field = r.getByRole('textbox', { name: 'Display name' });
-  await expect(field).toHaveValue('Gemini CLI');
+  await expect(field).toHaveValue('Hermes');
   await expect(field).toBeFocused();
-  await field.fill('내 제미니');
+  await field.fill('내 헤르메스');
   // A name change needs no check and no approval.
   await expect(r.getByRole('button', { name: 'Approve and add' })).toHaveCount(0);
   await r.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(r.locator('.psplit-dname')).toHaveText('내 제미니');
+  await expect(r.locator('.psplit-dname')).toHaveText('내 헤르메스');
   await expect(r.locator('.psplit-dhead')).toContainText('Ready');
-  expect(ownerOk(core, { op: 'acp_agent_status', name: 'gemini' }).view).toMatchObject({ state: 'approved', hash });
-  expect(fs.readFileSync(agentsToml(core), 'utf8')).toContain('display = "내 제미니"');
+  expect(ownerOk(core, { op: 'acp_agent_status', name: 'hermes' }).view).toMatchObject({ state: 'approved', hash });
+  expect(fs.readFileSync(agentsToml(core), 'utf8')).toContain('display = "내 헤르메스"');
   await app.keyboard.press('Escape');
   await app.keyboard.press('Meta+KeyT');
-  await expect(app.locator('#newtab-list .nt-name').filter({ hasText: '내 제미니' })).toBeVisible();
+  await expect(app.locator('#newtab-list .nt-name').filter({ hasText: '내 헤르메스' })).toBeVisible();
 });
 
 test('links_checked_at_the_button: an http link that reaches the window draws no button', async ({ app, core }) => {
-  const cmd = fakeAcp(core, 'gemini', 'gemini 0.9.1');
-  fs.writeFileSync(agentsToml(core), tomlEntry('gemini', cmd, ['--experimental-acp'], ['GEMINI_API_KEY']));
-  approve(core, 'gemini');
+  const cmd = fakeAcp(core, 'hermes', 'hermes 0.9.1');
+  fs.writeFileSync(agentsToml(core), tomlEntry('hermes', cmd, ['acp'], ['MODEL_API_KEY']));
+  approve(core, 'hermes');
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => server.send(m));
     server.onMessage((m) => {
       const reply = typeof m === 'string' ? JSON.parse(m) : null;
       if (reply?.response?.Ok?.type !== 'acp_agents') return ws.send(m);
-      for (const r of reply.response.Ok.acp) if (r.name === 'gemini') Object.assign(r, { docs_url: 'http://evil.example/', source_url: 'http://evil.example/src' });
+      for (const r of reply.response.Ok.acp) if (r.name === 'hermes') Object.assign(r, { docs_url: 'http://evil.example/', source_url: 'http://evil.example/src' });
       ws.send(JSON.stringify(reply));
     });
   });
   await accounts(app);
-  await openRow(app, 'gemini');
-  const r = row(app, 'gemini');
+  await openRow(app, 'hermes');
+  const r = row(app, 'hermes');
   await expect(r.getByRole('button', { name: 'Copy diagnostics' })).toBeVisible();
   await expect(r.getByRole('button', { name: 'Open docs' })).toHaveCount(0);
   await openCatalogue(app);
-  await expect(tile(app, 'gemini')).toBeVisible();
-  await expect(tile(app, 'opencode').locator('.prv-info')).toBeVisible();
-  await expect(tile(app, 'gemini').locator('.prv-info')).toHaveCount(0);
+  await expect(tile(app, 'hermes')).toBeVisible();
+  await expect(tile(app, 'cursor').locator('.prv-info')).toBeVisible();
+  await expect(tile(app, 'hermes').locator('.prv-info')).toHaveCount(0);
 });

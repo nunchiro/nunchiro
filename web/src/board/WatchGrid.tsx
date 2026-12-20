@@ -12,7 +12,7 @@ import { REFRESH_MS, wordOf } from '../tree/kids';
 import { status, type Kid, type Session } from '../types';
 import type { T } from './Board';
 import { base, broken, unmark, yourTurn, type Lane } from './tasks';
-import { Bdot, type CardCtx } from './CardView';
+import { agentSession, Bdot, hasGlyph, Logo, type CardCtx } from './CardView';
 import { RefLink, WaitsOn } from './CardParts';
 import { keyOf, type Card } from './model';
 import { startCard } from './CardEditor';
@@ -22,13 +22,16 @@ import { Archive, DoneDays } from './Archive';
 import { ColIcon, type ColIconKind } from './Columns';
 import './watch.css';
 
-const BUCKET_ICON: Record<Bucket, ColIconKind> = {
+export const BUCKET_ICON: Record<Bucket, ColIconKind> = {
   attention: 'needs_decision',
   working: 'working',
   next: 'todo',
   done: 'done',
   idle: 'idle',
 };
+
+/** A subagent's mark; `unknown` with a start time reads as working, as its word does (tree/kids.tsx). */
+const KID_MARK: Record<Kid['state'], string> = { working: 'working', done: 'done', failed: 'failed', unknown: 'working' };
 
 export const bucketWord = (t: T, b: Bucket) => t(`board.watch.col.${b}`);
 /** "1 card", "2 cards": the singular form for one, the plural otherwise (other languages pick by their own rules in `t`). */
@@ -106,13 +109,14 @@ export function useCardKids(core: CoreClient, session: Session | undefined): Kid
   return kids;
 }
 
-export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'coordinator' | 'fields'>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
+export function WatchCard({ t, core, card, session, bucket, open, showProject, ctx, onOpen, onKeyDown }: { t: T; core: CoreClient; card: Card; session?: Session; bucket: Bucket; open: boolean; showProject: boolean; ctx: Pick<CardCtx, 'cards' | 'coordinator' | 'fields' | 'sessions'>; onOpen: () => void; onKeyDown: (e: KeyboardEvent) => void }) {
   const key = keyOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
   const pr = usePrChip(core, card, bucket === 'done');
   const live = card.source === 'session' && session ? status(session) : null;
-  const dot = live ?? (card.stale ? 'stale' : card.state ?? (card.source === 'manual' ? 'todo' : undefined));
+  const dot = live ?? (card.stale ? 'stale' : card.state ?? (bucket === 'done' || bucket === 'working' ? BUCKET_ICON[bucket] : card.source === 'manual' ? 'todo' : undefined));
   const you = yourTurn(card, session);
+  const named = agentSession(card, ctx.sessions);
   const bad = broken(card, session);
   // The one fact line of a Done card (V2.5-34h keeps the outcome): the PR's state and number, else the receipt.
   const prFact = pr && `${t(STATE_PRESENTATION[kindOfChip(pr.chip).kind].label)} #${pr.number}`;
@@ -161,10 +165,10 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
         onKeyDown={press}
       >
         <span className="wt">
-          {/* Inventory N011: your turn is the hand the columns view and the tree row draw (CardView, V2.5-82), also for a task
+          {/* Inventory N011: your turn is the shield the columns view and the tree row draw (CardView, V2.5-82), also for a task
               under Needs you, which has no state of its own. Broken is the x-circle: with the left edge gone (BRD-1) the
               glyph is its non-colour cue. */}
-          {bad ? <Bdot s="bad" /> : you || bucket === 'attention' ? <Bdot s="you" /> : dot && <i className="st" data-s={dot} aria-hidden />}
+          {bad ? <Bdot s="bad" /> : you || bucket === 'attention' ? <Bdot s="you" /> : dot && (hasGlyph(dot) && (live || dot !== 'waiting') ? <Bdot s={dot} /> : <i className="st" data-s={dot} aria-hidden />)}
           <span className="wtt" title={title}>
             {title}
           </span>
@@ -180,6 +184,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
           </span>
         )}
         <span className="wmeta dim">
+          {named && <Logo s={named} />}
           {meta}
           {showProject && card.project && <span className="btag" title={card.project}> {base(card.project)}</span>}
         </span>
@@ -207,6 +212,8 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
         <ul className="wkids" aria-label={t('board.watch.subs.list', { title })}>
           {kids.map((k) => (
             <li key={k.id} className="wkid" data-state={k.state} title={k.label}>
+              {(k.state !== 'unknown' || k.started_at !== undefined) && <Bdot s={KID_MARK[k.state]} />}
+              {session && <Logo s={session} />}
               <span className="wkn">{k.label}</span>
               <span className="wks dim">{wordOf(k, Date.now(), t)}</span>
             </li>

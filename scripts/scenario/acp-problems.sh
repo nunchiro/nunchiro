@@ -113,10 +113,10 @@ def card(s, case):
 def not_installed():
     c = Core("ni")
     try:
-        c.add("gemini", "/nonexistent/gemini", ["--experimental-acp"], ["GEMINI_API_KEY"])
-        s = c.start("gemini")  # the failed row comes back at once
+        c.add("hermes", "/nonexistent/hermes", ["acp"], [])
+        s = c.start("hermes")  # the failed row comes back at once
         p = card(s, "not_installed")
-        check(s["state"] == "failed" and p["cause"] == "Gemini CLI is not installed.", p)
+        check(s["state"] == "failed" and p["cause"] == "Hermes is not installed.", p)
         check(s["pid"] is None, s)
     finally:
         c.close()

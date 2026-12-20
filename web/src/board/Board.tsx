@@ -433,6 +433,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     columns: shown?.columns ?? [],
     cards: live?.cards ?? [],
     now,
+    sessions: new Map(sessions.map((s) => [s.id, s])),
     openSession: onOpen,
     setPr,
     coordinator: coord?.session.id ?? null,
@@ -626,7 +627,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
           core={core}
           card={detailCard}
           session={sessions.find((s) => s.id === detailCard.session_id)}
-          sessions={sessions}
+          sessions={ctx.sessions}
           bucket={bucketFor(detailCard)}
           column={watching ? undefined : shown.columns.find((c) => c.id === detailCard.column)}
           columns={shown.columns}

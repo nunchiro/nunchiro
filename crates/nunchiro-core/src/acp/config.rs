@@ -172,7 +172,7 @@ pub fn find(home: &Path, name: &str) -> Result<Entry, String> {
         .ok_or_else(|| format!("no agent {name:?} in agents.toml"))
 }
 
-/// Bundled default command name for a known agent (from `known.toml`), e.g. `"opencode"` for `"kimi"`.
+/// Bundled default command name for a known agent (from `known.toml`), e.g. `"opencode"` for `"openrouter"`.
 pub(crate) fn known_command(name: &str) -> Option<&'static str> {
     super::known()
         .iter()
@@ -264,10 +264,10 @@ mod tests {
             vec![("mine", "Claude Code")],
             vec![("mine", "claude")],
             vec![("mine", "CODEX")],
-            vec![("mine", "Gemini CLI")],
-            vec![("mine", " gemini cli ")],
-            vec![("mine", "gemini")],
-            vec![("gemini", "OpenCode")],
+            vec![("mine", "OpenRouter")],
+            vec![("mine", " openrouter ")],
+            vec![("mine", "hermes")],
+            vec![("hermes", "OpenRouter")],
             vec![("a", "b"), ("b", "other")],
             vec![("a", "Same"), ("b", "same")],
         ] {
@@ -290,8 +290,8 @@ mod tests {
         parse_for_write(&text, "b").unwrap();
         parse_for_write(&text, "removed").unwrap();
         for rows in [
-            vec![("gemini", "Gemini CLI")],
-            vec![("gemini", "내 제미니")],
+            vec![("hermes", "Hermes")],
+            vec![("hermes", "내 헤르메스")],
             vec![("mine", "mine")],
             vec![("a", "one"), ("b", "two")],
         ] {

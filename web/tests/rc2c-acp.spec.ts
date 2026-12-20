@@ -42,9 +42,9 @@ test.describe('acp_list_survives_busy_core', () => {
   test.beforeEach(({ core }) => stripOnTop(core));
 
   test('the Install page button of a not-installed agent', async ({ app, core }) => {
-    fs.writeFileSync(agentsToml(core), tomlEntry('gemini', '/nonexistent/gemini', ['--experimental-acp']));
-    approve(core, 'gemini');
-    expect(owner(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['gemini'], model: null, effort: null, resume: null } }).Ok?.session.state).toBe('failed');
+    fs.writeFileSync(agentsToml(core), tomlEntry('hermes', '/nonexistent/hermes', ['acp']));
+    approve(core, 'hermes');
+    expect(owner(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['hermes'], model: null, effort: null, resume: null } }).Ok?.session.state).toBe('failed');
     const busy = await busyOnce(app);
     await openWindow(app);
     busy.armed = true;
@@ -57,9 +57,9 @@ test.describe('acp_list_survives_busy_core', () => {
 
   test("the picker's ACP agent row", async ({ app, core }) => {
     fs.copyFileSync(path.join(REPO, 'crates/nunchiro/tests/fixtures/claude-picker'), path.join(core.home, 'bin/claude'));
-    const cmd = fakeAcp(core, 'gemini', 'gemini 0.11.2');
-    fs.writeFileSync(agentsToml(core), tomlEntry('gemini', cmd, ['--experimental-acp']));
-    approve(core, 'gemini');
+    const cmd = fakeAcp(core, 'hermes', 'hermes 0.11.2');
+    fs.writeFileSync(agentsToml(core), tomlEntry('hermes', cmd, ['acp']));
+    approve(core, 'hermes');
     const s = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude', '--model', 'opus').session as { id: string };
     core.turn(s.id);
     const busy = await busyOnce(app);
@@ -67,21 +67,21 @@ test.describe('acp_list_survives_busy_core', () => {
     await expect.poll(() => core.read(s.id)).toContain('❯');
     busy.armed = true;
     await app.locator('[data-picker="model"]').click();
-    await app.locator('.pk-pop').getByRole('tab', { name: /Gemini/ }).click(); // another agent's hand-off is in its own tab
-    await expect(app.locator('[data-menu="model"] [data-item="handoff-acp:gemini"]')).toBeVisible();
+    await app.locator('.pk-pop').getByRole('tab', { name: /Hermes/ }).click(); // another agent's hand-off is in its own tab
+    await expect(app.locator('[data-menu="model"] [data-item="handoff-acp:hermes"]')).toBeVisible();
     expect(busy.refused).toBe(1);
   });
 
   test.describe('the onboarding list', () => {
   test.use({ firstRun: true });
   test('the first-run list', async ({ app, core }) => {
-    const cmd = fakeAcp(core, 'gemini', 'gemini 0.11.2');
-    fs.writeFileSync(agentsToml(core), tomlEntry('gemini', cmd, ['--experimental-acp']));
+    const cmd = fakeAcp(core, 'hermes', 'hermes 0.11.2');
+    fs.writeFileSync(agentsToml(core), tomlEntry('hermes', cmd, ['acp']));
     const busy = await busyOnce(app, { armed: true, n: 2 });
     await openWindow(app);
     // Ticket 305: the agent list moved to Settings > Onboarding; ticket 391: step 2, one card per agent.
     await app.locator('.ob-step[data-step="providers"]').click();
-    await expect(app.locator('.ob-panel [data-row="gemini"]')).toBeVisible();
+    await expect(app.locator('.ob-panel [data-row="hermes"]')).toBeVisible();
     expect(busy.refused).toBe(2);
   });
   });

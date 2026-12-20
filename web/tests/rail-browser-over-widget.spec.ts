@@ -77,10 +77,16 @@ test('browser_over_widget: folded narrow sidebar reveals covered widget instead 
   await expect(sidebar(app, 'right')).toHaveAttribute('data-widget', 'browser');
 
   // Make the left sidebar the newest panel so narrowing folds the right sidebar (oldest-shown-first).
+  // It is shown beside Browser (a wide Diff may have folded it a moment before), then closed and opened again.
   const tree = app.locator('#icon-tree');
-  if ((await tree.getAttribute('aria-pressed')) === 'true') await tree.click();
-  await tree.click();
-  await expect(sidebar(app, 'left')).toBeVisible();
+  const makeNewest = async () => {
+    await expect(sidebar(app, 'left')).toBeVisible();
+    await tree.click();
+    await expect(sidebar(app, 'left')).toHaveCount(0);
+    await tree.click();
+    await expect(sidebar(app, 'left')).toBeVisible();
+  };
+  await makeNewest();
 
   // Narrow the window so the right sidebar folds (left sidebar + terminal leave < MAIN_MIN_COLS).
   await app.setViewportSize({ width: 640, height: 600 });
@@ -100,9 +106,7 @@ test('browser_over_widget: folded narrow sidebar reveals covered widget instead 
   await expect(sidebar(app, 'right')).toHaveAttribute('data-widget', 'artifacts');
   await browser.click();
   await expect(sidebar(app, 'right')).toHaveAttribute('data-widget', 'browser');
-  if ((await tree.getAttribute('aria-pressed')) === 'true') await tree.click();
-  await tree.click();
-  await expect(sidebar(app, 'left')).toBeVisible();
+  await makeNewest();
 
   await app.setViewportSize({ width: 640, height: 600 });
   await expect(sidebar(app, 'right')).toBeHidden();

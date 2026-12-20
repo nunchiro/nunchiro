@@ -8,7 +8,7 @@ import { Icon } from '../../icons/Icon';
 import { openExternal } from '../../sandbox/link';
 import { AcpSteps, costWord } from './steps';
 import { TileLinks } from './failed';
-import { AGENT_TILES, KEY_TILES, Mark, ProviderForm, UNCONFIRMED } from './providers';
+import { AGENT_TILES, KEY_TILES, Mark, ProviderForm } from './providers';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
@@ -18,9 +18,9 @@ const CHECK_MARK = (
   </svg>
 );
 
-/** The tile whose form is showing: a known row, a name from UNCONFIRMED, or 'custom' for the Custom form. `steps`: a listed
+/** The tile whose form is showing: a known row, or 'custom' for the Custom form. `steps`: a listed
  *  agent's four add steps (steps.tsx); its Change, and every other tile, is the form. */
-export type AddForm = { row: AcpRow | null; start?: { name: string; label: string }; id: string; steps?: boolean } | null;
+export type AddForm = { row: AcpRow | null; id: string; steps?: boolean } | null;
 
 /** Single-column searchable Agent catalogue shown in the detail pane when "+ Add agent" is selected (§4.10). */
 export function AddAgentCatalogue({
@@ -47,15 +47,14 @@ export function AddAgentCatalogue({
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
 
-  const agentIds = AGENT_TILES.filter((id) => rows.some((r) => r.name === id) || UNCONFIRMED.some((u) => u.name === id));
+  const agentIds = AGENT_TILES.filter((id) => rows.some((r) => r.name === id));
   const keyIds = KEY_TILES.filter((id) => rows.some((r) => r.name === id));
   const allIds = [...agentIds, ...keyIds];
 
   const items = allIds
     .map((id) => {
-      const unconfirmed = UNCONFIRMED.find((u) => u.name === id);
       const r = rows.find((x) => x.name === id);
-      const name = r?.label ?? unconfirmed?.label ?? id;
+      const name = r?.label ?? id;
       const service = KEY_TILES.includes(id);
       const steps = !!r?.setup && r.acp && !service;
       const subtitle = service
@@ -67,12 +66,12 @@ export function AddAgentCatalogue({
             : r?.found_path
               ? t('providers.installed')
               : id;
-      return { id, unconfirmed, r, name, service, steps, subtitle };
+      return { id, r, name, service, steps, subtitle };
     })
     .filter((item) => !needle || item.name.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle) || item.subtitle.toLowerCase().includes(needle));
 
   if (form) {
-    const formTitle = form.row?.label ?? form.start?.label ?? t('providersPage.customCommand');
+    const formTitle = form.row?.label ?? t('providersPage.customCommand');
     return (
       <div className="psplit-cat-form" data-add-body="">
         <div className="psplit-cat-bar">
@@ -102,10 +101,9 @@ export function AddAgentCatalogue({
             t={t}
             core={core}
             row={form.row}
-            start={form.start}
             taken={entries.map((r) => r.name)}
             onClose={() => setForm(null)}
-            onApproved={(view) => onApproved(form.row?.label ?? form.start?.label ?? view.name, view.name)}
+            onApproved={(view) => onApproved(form.row?.label ?? view.name, view.name)}
           />
         )}
       </div>
@@ -130,14 +128,14 @@ export function AddAgentCatalogue({
       </div>
       <div className="psplit-rows">
         {items.length === 0 && <p className="psplit-empty">{t('providersPage.noMatches')}</p>}
-        {items.map(({ id, unconfirmed, r, name, service, steps, subtitle }) => {
+        {items.map(({ id, r, name, service, steps, subtitle }) => {
           const added = r?.state != null;
           const terminalOnly = !!r && !r.acp && !!r.found_path;
-          const install = !service && (r ? !r.found_path : !!unconfirmed?.url);
-          const url = r?.install_url ?? unconfirmed?.url;
+          const install = !service && !r?.found_path;
+          const url = r?.install_url;
           const opensExternal = !steps && install && !!url;
-          const pick = () => setForm({ row: r ?? null, start: unconfirmed && { name: unconfirmed.name, label: unconfirmed.label }, id, steps });
-          const actionLabel = steps || install ? t('providers.install') : t('providers.setUp');
+          const pick = () => setForm({ row: r ?? null, id, steps });
+          const actionLabel = install ? t('providers.install') : t('providers.setUp');
           return (
             <div key={id} className={`psplit-row psplit-cat-row${added ? ' done' : ''}`} data-tile={id}>
               <Mark name={id} service={service} />

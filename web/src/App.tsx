@@ -118,6 +118,7 @@ import './pane/browser/view/browser-view.css'; // ticket 379: the startup failur
 import { useCacheTrack } from './tree/CacheTimer'; // ticket 257
 import './palette.css'; // the palette's scope chips and session row
 import './pr/pr.css'; // V2.5-8: the PR view dialog (PrChip.tsx is loaded by node tests, so the sheet loads here)
+import type { SearchAsk } from './search/Search';
 import { BotsView, PairSheetHost, PaletteHost, QuickOpen, scheduleIdlePrefetch, Search, SettingsView, useFixtureSettingsPrefetch } from './chrome/lazyOverlays';
 
 export function App({ core, boot }: { core: CoreClient; boot: Boot }) {
@@ -414,11 +415,12 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // end v1b-09
   // v1b-10: Search searches the session the Files tree shows.
   const [searchFocus, setSearchFocus] = useState(0);
-  const [sessionsAsk, setSessionsAsk] = useState<{ n: number; only?: string }>({ n: 0 }); // v2-7; Q7 point 15: `only` scopes it to one chat
+  const [sessionsAsk, setSessionsAsk] = useState<SearchAsk>({ n: 0 }); // v2-7; Q7 point 15: `only` scopes it to one chat
+  const asked = useRef(0);
   // v2-7: its Sessions scope searches every session and opens a hit's tab.
-  const search = (s: Session | null, focus?: number, action?: ReactNode, ask?: { n: number; only?: string }) => (
+  const search = (s: Session | null, focus?: number, action?: ReactNode, ask?: SearchAsk) => (
     <Suspense fallback={null}>
-      <Search core={core} connected={connected} session={s} autoFocus={focus} action={action} sessions={sessions} onOpenSession={open} sessionsAsk={ask} />
+      <Search core={core} connected={connected} session={s} autoFocus={focus} action={action} sessions={sessions} onOpenSession={open} sessionsAsk={ask} asked={asked} />
     </Suspense>
   );
   // end v1b-10
@@ -530,7 +532,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // v25-shell-chrome (ticket 283): a dot on the icon of a widget that holds something waiting: Decisions (a pending ask), Board (a board or owner item).
   const waitingOn = (w: string) => (kindOf(w) === 'decisions' ? deciding.some((s) => asks(s.pending).length > 0) || ownerList.some(hasCard) : kindOf(w) === 'board' ? waitingOrder(ordered, board, ownerList).some((d) => !d.session_id) : false);
   const paneTerm = (id: string, on: boolean, peek = false) => { const s = byId.get(id); return s ? <TerminalView key={id} core={core} id={id} active={on} fontSize={settings.termFontSize} fontFamily={settings.termFont} theme={termTheme} connected={connected} name={sessionName(s)} kind={s.kind} copyOnSelect={settings.copyOnSelect} osc52={settings.osc52} peek={peek} atBox={!!s.at_box} remote={!!s.machine} /> : null; };
-  const { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */, paneTerm, insert: insertQuote(composer), canAutoOpenRef });
+  const { overFold, moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */, paneTerm, insert: insertQuote(composer), canAutoOpenRef });
   openDiffRef.current = openCmd('diff');
   openHandsRef.current = openCmd('hands');
   const dropSplit = useCallback((side: Dir) => peek && splitRef.current.drop(side, peek), [peek, splitRef]);
@@ -541,7 +543,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const registryVersion = useRegistry(); // ticket 170: a page registered later adds its palette entries
   const notesOff = useNotesBridge(ownerList); // project notes: the owner cards they show, and the places whose notes are off
   const commands: Command[] = useMemo(
-    () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSearchFocus, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify }),
+    () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
   );
@@ -659,7 +661,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
           />
         )}
       </div>
-      <StatusBar {...{ current, t, core, sessions, ordered, open, store, editing, moved1, pane, paneNote, setPaneNote, fold, foldName, connected, manageAccounts, addTab }} plugins={plugins.status} run={run} />
+      <StatusBar {...{ current, t, core, sessions, ordered, open, store, editing, moved1, pane, paneNote, setPaneNote, fold, foldName: (k: string) => overFold(k) ?? foldName(k), connected, manageAccounts, addTab }} plugins={plugins.status} run={run} />
       {arrange.toast && (
         <div className="toast" role="status" key={arrange.toast.n}>
           <span>{arrange.toast.text}</span>

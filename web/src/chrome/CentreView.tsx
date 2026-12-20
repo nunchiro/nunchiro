@@ -265,8 +265,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const [wantTab, setWantTab] = useState<string | null>(null);
   useEffect(() => onShowTeamTab((folder) => folder === project && setWantTab(folder)), [project]);
   useEffect(() => {
-    if (wantTab && teamTab && wantTab === project) (setActive(roomTabId(wantTab)), setWantTab(null));
-  }, [wantTab, teamTab, project, setActive]);
+    if (wantTab && roomTab && wantTab === project) (setActive(roomTabId(wantTab)), setWantTab(null));
+  }, [wantTab, roomTab, project, setActive]);
   // "Back to the side" (or a stale active tab): the Team tab is gone, so the lead's seat (or the first tab) shows instead.
   const leadSeat = tabLead ? seatOf(sessions, tabLead.id)?.id : undefined;
   useEffect(() => {

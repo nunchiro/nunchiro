@@ -75,10 +75,10 @@ test('providers_brand_logos_in_list_detail_and_catalogue', async ({ app, core })
   await expect(acmeHead).toHaveText('A');
   await expect(acmeHead.locator('svg.agent-logo')).toHaveCount(0);
 
-  // "+ Add agent" catalogue keeps monograms for other providers (Gemini, OpenCode, Goose).
+  // "+ Add agent" catalogue keeps monograms for other providers (Cursor, Hermes).
   await listbox.locator('[role="option"][data-agent="__add__"]').click();
   await expect(detail.locator('[data-agent-detail="__add__"]')).toBeVisible();
-  for (const [id, mono] of [['gemini', 'Gm'], ['opencode', 'O'], ['goose', 'Gs']] as const) {
+  for (const [id, mono] of [['cursor', 'Cu'], ['hermes', 'He']] as const) {
     const mark = detail.locator(`[data-tile="${id}"] .prv-mark`);
     await expect(mark).toHaveText(mono);
     await expect(mark.locator('svg.agent-logo')).toHaveCount(0);
@@ -132,4 +132,26 @@ test('plus_popover_renders_antigravity_vector_mark', async ({ app, core }) => {
   await expect(acmeRow).toHaveCount(1);
   await expect(acmeRow.locator('span.agent-logo.letter')).toHaveText('A');
   await expect(acmeRow.locator('svg.agent-logo')).toHaveCount(0);
+});
+
+test('Settings keeps Claude logo colour', async ({ app, core }) => {
+  setupAgents(core, ['acme']);
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await openProviders(app);
+  const logo = app.locator('#s-accounts [role="option"][data-agent="claude"] svg.agent-logo.claude');
+  await expect(logo).toBeVisible();
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await app.emulateMedia({ colorScheme });
+    await expect(app.locator('html')).toHaveAttribute('data-theme', colorScheme);
+    const want = await app.evaluate(() => {
+      const e = document.createElement('i');
+      e.style.color = 'var(--you)';
+      document.body.append(e);
+      const c = getComputedStyle(e).color;
+      e.remove();
+      return c;
+    });
+    await expect(logo, colorScheme).toHaveCSS('color', want);
+  }
 });

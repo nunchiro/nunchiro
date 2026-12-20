@@ -49,7 +49,7 @@ test('antigravity card: pinned after Codex before it is added, and it has no til
   const before = await agy.evaluate((el) => el.previousElementSibling?.getAttribute('data-agent') ?? el.previousElementSibling?.getAttribute('data-row'));
   expect(before).toBe('codex');
   await app.locator('#s-accounts [role="listbox"] [role="option"][data-agent="__add__"]').click();
-  await expect(app.locator('#s-accounts [data-tile="opencode"]')).toBeVisible();
+  await expect(app.locator('#s-accounts [data-tile="cursor"]')).toBeVisible();
   await expect(app.locator('#s-accounts [data-tile="antigravity"]')).toHaveCount(0);
 });
 

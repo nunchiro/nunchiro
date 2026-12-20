@@ -164,3 +164,74 @@ test('settings_primary_is_accent_not_ember: the Settings primary button is the a
   expect(look.bg, 'not the ember --primary of the main window').not.toBe(t.primary);
   expect(contrast(hex(look.fg), hex(look.bg))).toBeGreaterThanOrEqual(4.5);
 });
+
+// The selected Settings page and the selected provider row carry the active theme's accent as a 14% wash, with every word on
+// them still at 4.5:1 and the page's icon (the accent) at 3:1; the "New version" badge is the same accent as a tint.
+const ACCENT_WASH = 'color-mix(in srgb, var(--accent-fill) 14%, transparent)';
+const washLook = (app: Page, sel: string, parts: string[]) =>
+  app.locator(sel).first().evaluate(
+    (el, { wash, parts }) => {
+      const cx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const px = () => `#${[...cx.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+      const on = (colours: string[]) => {
+        for (const c of colours) ((cx.fillStyle = c), cx.fillRect(0, 0, 1, 1));
+        return px();
+      };
+      // What is under an element, as painted: its own and its ancestors' backgrounds, the furthest first.
+      const ground = (e: Element | null): string[] => (e ? [...ground(e.parentElement), getComputedStyle(e).backgroundColor] : ['#fff']);
+      const probe = document.createElement('i');
+      probe.style.background = wash;
+      probe.style.color = 'var(--accent-fill)';
+      el.append(probe);
+      const s = getComputedStyle(probe);
+      const want = { wash: s.backgroundColor, accent: s.color };
+      probe.remove();
+      return {
+        bg: getComputedStyle(el).backgroundColor,
+        ...want,
+        parts: parts.map((p) => {
+          const e = p ? el.querySelector(p)! : el;
+          const g = ground(e);
+          return { part: p, raw: getComputedStyle(e).color, ground: on(g), fg: on([...g, getComputedStyle(e).color]) };
+        }),
+      };
+    },
+    { wash: ACCENT_WASH, parts },
+  );
+
+for (const pick of PICKS) {
+  test(`settings_selection_takes_theme_accent: ${pick.name} washes the selected page, provider row and update badge, 4.5:1 words`, async ({ app, core }) => {
+    core.shell(core.project('demo'), 'one');
+    await app.addInitScript((p) => localStorage.getItem('nunchiro.settings.v1') ?? localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ themeMode: 'fixed', themeFixed: p })), pick);
+    await openWindow(app);
+    await openSettings(app);
+    await goPage(app, 'providers');
+    const row = '#s-accounts .psplit-opt[aria-selected="true"]';
+    await expect(app.locator(row)).toBeVisible();
+    await app.mouse.move(2, 2); // no hover tint on what is measured
+
+    const nav = await washLook(app, '.settings[role="region"] > nav button[aria-current="page"]', ['.lab', '.nico']);
+    expect(nav.bg, 'the selected page').toBe(nav.wash);
+    expect(contrast(nav.parts[0].fg, nav.parts[0].ground), 'page name').toBeGreaterThanOrEqual(4.5);
+    expect(nav.parts[1].raw, 'page icon').toBe(nav.accent);
+    expect(contrast(nav.parts[1].fg, nav.parts[1].ground), 'page icon').toBeGreaterThanOrEqual(3);
+
+    // The badge shows only with a newer version out, so the same markup is put in the selected row and in one beside it.
+    await app.evaluate(() => {
+      for (const top of document.querySelectorAll('#s-accounts .psplit-opt .psplit-row-top')) {
+        const b = document.createElement('span');
+        b.className = 'psplit-upd-badge';
+        b.textContent = 'New version';
+        top.append(b);
+      }
+    });
+    const on = await washLook(app, row, ['.psplit-row-name', '.psplit-row-sub', '.psplit-upd-badge']);
+    expect(on.bg, 'the selected provider row').toBe(on.wash);
+    for (const p of on.parts) expect(contrast(p.fg, p.ground), p.part).toBeGreaterThanOrEqual(4.5);
+    for (const sel of [row, '#s-accounts .psplit-opt[aria-selected="false"]']) {
+      const badge = await washLook(app, `${sel} .psplit-upd-badge`, ['']);
+      expect(badge.bg, `${sel}: badge`).toBe(badge.wash);
+      expect(contrast(badge.parts[0].fg, badge.parts[0].ground), `${sel}: badge`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}

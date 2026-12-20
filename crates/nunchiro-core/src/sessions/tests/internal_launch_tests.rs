@@ -326,6 +326,33 @@ fn an_internal_session_keeps_its_flags_on_every_relaunch() {
             false,
             &core.restart_words(&id, &project).unwrap(),
         );
+        let replaced = core.launch_args(&id).unwrap();
+        let (turn_args, _, turn_codex_home) =
+            prepared_full(core.launch(start(kind, replaced, None, None)));
+        note(format!("{kind:?} turnover"), kind, false, &turn_args);
+        if kind == AgentKind::Codex {
+            let cfg = fs::read_to_string(
+                turn_codex_home
+                    .expect("Codex turnover keeps isolated CODEX_HOME")
+                    .join("config.toml"),
+            )
+            .unwrap_or_default();
+            assert!(!cfg.contains("mcp_servers"), "Codex turnover: {cfg}");
+        }
+        if kind == AgentKind::Codex {
+            let Err(reason) = core
+                .launch(start(kind, vec![], Some(&conversation), None))
+                .prepare()
+            else {
+                panic!("Codex allowed a resume while the seat was running");
+            };
+            assert!(
+                reason.contains("conversation is already running"),
+                "{reason}"
+            );
+        }
+        core.close(&id, true, true).unwrap();
+
         let resume = core.launch(start(kind, vec![], Some(&conversation), None));
         let (resume_args, _, resume_codex_home) = prepared_full(resume.owner_start());
         note(format!("{kind:?} resume"), kind, true, &resume_args);
@@ -361,20 +388,6 @@ fn an_internal_session_keeps_its_flags_on_every_relaunch() {
                 "{lead:?}"
             );
         }
-        let replaced = core.launch_args(&id).unwrap();
-        let (turn_args, _, turn_codex_home) =
-            prepared_full(core.launch(start(kind, replaced, None, None)));
-        note(format!("{kind:?} turnover"), kind, false, &turn_args);
-        if kind == AgentKind::Codex {
-            let cfg = fs::read_to_string(
-                turn_codex_home
-                    .expect("Codex turnover keeps isolated CODEX_HOME")
-                    .join("config.toml"),
-            )
-            .unwrap_or_default();
-            assert!(!cfg.contains("mcp_servers"), "Codex turnover: {cfg}");
-        }
-        core.close(&id, true, false).unwrap();
     }
     // Continued on another account (Claude only): from account A, where the conversation's record is, to account B.
     let agent = crate::accounts::Agent::Claude;

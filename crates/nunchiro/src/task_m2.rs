@@ -77,8 +77,8 @@ fn parse_m2_flags(args: &[String]) -> Result<M2Parsed, String> {
 pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
     let op = args.first().map(String::as_str).unwrap_or("");
     let mut p = parse_m2_flags(&args[1..])?;
-    if op != "settle" && p.params.request_id.is_some() {
-        return Err("--request is only supported on task new and task settle".into());
+    if !matches!(op, "settle" | "review") && p.params.request_id.is_some() {
+        return Err(super::task::BAD_REQUEST.into());
     }
     let mut plain = p.plain.into_iter();
     match op {
@@ -276,6 +276,9 @@ pub fn print_m2_reply(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "task_review_tests.rs"]
+mod review_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

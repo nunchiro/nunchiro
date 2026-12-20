@@ -183,6 +183,7 @@ impl Pin {
 pub struct PlaceFacts {
     /// A verdict seat prefers another maker than the latest writer's. Off: every maker ranks the same.
     pub cross_maker: bool,
+    pub different_maker: bool,
     /// The owner's pin for this role in this place.
     pub pin: Pin,
     /// The pool the place's Lead runs on (`one-plan` puts it first).
@@ -224,6 +225,7 @@ pub struct HarnessFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolFacts {
+    pub folder_trusted: bool,
     pub id: PoolId,
     /// The harnesses this pool serves.
     pub harnesses: Vec<Harness>,
@@ -336,6 +338,11 @@ impl InFlight {
         out
     }
 
+    pub(crate) fn include(&mut self, counts: BTreeMap<String, u32>) {
+        for (key, n) in counts {
+            *self.0.entry(key).or_default() += n;
+        }
+    }
     pub fn count(&self, pool: &PoolId, fingerprint: Option<&str>) -> u32 {
         self.0
             .get(&Self::key(pool, fingerprint))

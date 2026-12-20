@@ -5,6 +5,8 @@ mod route;
 pub(crate) use route::*;
 use route::{Ruled, branch_tip, head_of, route_here, route_line, ruled};
 
+const KEYED: &[&str] = &["new", "settle", "staff", "review"];
+
 /// Resources shared by the operations on a single task request.
 #[derive(Clone, Copy)]
 pub(super) struct TaskContext<'a> {
@@ -276,14 +278,14 @@ pub(crate) fn dispatch(
                 after,
                 item,
             };
-            if !matches!(ask.operation.as_str(), "new" | "settle")
+            if !KEYED.contains(&ask.operation.as_str())
                 && ask
                     .item
                     .as_ref()
                     .and_then(|p| p.request_id.as_deref())
                     .is_some_and(|s| !s.trim().is_empty())
             {
-                return Err("--request is only supported on task new and task settle".into());
+                return Err("--request is only supported on task new, task settle, task staff and task review".into());
             }
             if super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
                 return super::item_ops::serve_item_op(registry, By::Caller(caller), ask);
@@ -1529,7 +1531,7 @@ pub(crate) fn serve(
         }
         // Slice i: what to start for a seat of `text` (a role's name) on this task. The caller then sends the start
         // itself, so every start check holds; the seat is recorded there by its name.
-        "staff" => {
+        "staff" | "explain" => {
             decides("staff")?;
             return writers::staff_asked(ctx, &named(&ask.id)?, &ask, who.session.as_deref());
         }

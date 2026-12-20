@@ -50,6 +50,7 @@ pub(crate) mod hands_steer;
 mod home;
 mod launch;
 mod launch_args;
+pub(crate) mod launch_plan;
 mod mac; // the Mac's line for heavy work
 pub(crate) mod machine_links;
 mod machines;
@@ -88,7 +89,6 @@ use {
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
-    /// Ticket 1083: holds the unset `nunchiro/worktrees`, set at open: `$HOME`, or beside a core's own home (`worktree_user_home`).
     #[serde(skip)]
     user_home: PathBuf,
     machines: BTreeMap<String, crate::machines::Config>, // v1a-06
@@ -120,7 +120,6 @@ struct Settings {
     usage_link_roots: Vec<PathBuf>,
     triggers_port: Option<u16>, // the webhook port, absent 47800; `schedule/webhook.rs` reads the file itself
     triggers_poll_secs: Option<u64>, // GitHub triggers' read interval, absent 120 s; `schedule/github.rs` reads it
-    // Ticket 250: absorb features' own values by dotted key (`quit_settings` checks key and size); read with `feature`.
     features: BTreeMap<String, serde_json::Value>,
 }
 impl Settings {
@@ -868,11 +867,11 @@ impl Sessions {
         self.finish_close(close_clock()); // V2-6d
         let tick_now = queue::now_ms();
         self.expire_outbox(tick_now); // ticket 1002 lane 2
+        launch_plan::tick(self, tick_now);
         hands::expire_cards(self, tick_now);
         self.loops_overdue(queue::now_ms()); // ticket 1003
         self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.
-        // N12-S2-3: so is a box shown after an interrupt, until it has stayed long enough to end the turn.
         for entry in self.entries.values_mut() {
             if entry.observer.at_box.is_some() {
                 entry.observer.recheck = true;

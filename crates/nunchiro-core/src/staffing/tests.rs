@@ -34,6 +34,7 @@ fn window(key: &str, left: u8, freshness: Freshness) -> WindowFacts {
 
 fn pool(id: &str, left: u8) -> PoolFacts {
     PoolFacts {
+        folder_trusted: true,
         id: p(id),
         harnesses: vec![h(id.split(':').next().unwrap())],
         billing: Billing::Plan,
@@ -147,6 +148,7 @@ impl World {
             task: built(),
             place: PlaceFacts {
                 cross_maker: true,
+                different_maker: false,
                 pin: Pin::default(),
                 lead_pool: None,
             },

@@ -406,6 +406,7 @@ fn staff_seat_up_emits_non_empty_core_receipt_on_start() {
     }))
     .unwrap();
     let staff_reply = Reply::Staff {
+        route: None,
         task: "t1".into(),
         folder: Some(PathBuf::from("/tmp/p")),
         session: dummy_start(PathBuf::from("/tmp/p"), AgentKind::Claude),
@@ -821,7 +822,7 @@ fn durable_staff_receipt_reused_across_retries_and_cleared_on_assign() {
         r1, r2,
         "retry before assign must reuse the exact persisted staff receipt"
     );
-    assert!(r1.starts_with("staff-builder-"));
+    assert!(!r1.contains("builder"));
 
     // Assigning a seat clears staff_receipt so a later role staffing gets a fresh receipt.
     ledger
@@ -842,7 +843,7 @@ fn durable_staff_receipt_reused_across_retries_and_cleared_on_assign() {
         r3, r1,
         "seat_as must clear staff_receipt so re-staffing the same role gets a fresh receipt"
     );
-    assert!(r3.starts_with("staff-builder-"));
+    assert!(!r3.contains("builder"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -19,6 +19,18 @@
           "at": 3
         }
       ],
+      "writer_facts": [
+        {
+          "session": "s1",
+          "maker": "unknown",
+          "harness": "",
+          "account_fingerprint": null,
+          "role_id": "builder",
+          "bot": null,
+          "level": null,
+          "root": "s1"
+        }
+      ],
       "created": 1,
       "updated": 3,
       "seq": 1

@@ -418,7 +418,14 @@ pub fn may_verdict(
         .seats
         .iter()
         .any(|s| s.writes && lineage_root(s.session.as_str(), &index) == root);
-    if lineage_wrote {
+    if lineage_wrote
+        || task.writer_facts.iter().any(|w| {
+            w.session == root
+                || w.root == root
+                || w.session == seat.session
+                || seat.bot.is_some() && w.bot == seat.bot
+        })
+    {
         return Err(format!(
             "a seat whose lineage held write capability on task {} cannot record a verdict",
             task.id
@@ -431,12 +438,30 @@ pub fn may_verdict(
         .map(|s| s.session.as_str())
         .collect();
     if let Some(BriefBy::Session(briefer)) = &seat.briefed_by
-        && writers.contains(&briefer.as_str())
+        && (writers.contains(&briefer.as_str())
+            || task.writer_facts.iter().any(|w| &w.session == briefer))
     {
         return Err(format!(
             "a seat briefed by a writer of task {} cannot record a verdict; use `nunchiro task review {}`",
             task.id, task.id
         ));
+    }
+    if let Some(r) = task
+        .staffing
+        .iter()
+        .find(|r| r.session.as_ref() == Some(&seat.session) && r.strict)
+    {
+        let seen = crate::sessions::launch_plan::runtime_route(sessions, &seat.session)
+            .and_then(|s| s.maker_seen.as_ref())
+            .ok_or("operation not granted")?;
+        if !r.route.as_ref().is_some_and(|s| s.maker.matches(seen))
+            || task
+                .writer_facts
+                .iter()
+                .any(|w| !w.maker.differs_from(seen))
+        {
+            return Err("operation not granted".into());
+        }
     }
     let same_bot = seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot);
     let own = if seat.briefed_by == Some(BriefBy::Core) {
@@ -1063,15 +1088,23 @@ fn start_hand_seat(
     let crate::api::Reply::Staff {
         folder,
         session: start,
+        receipt,
         level,
         ..
     } = reply
     else {
         return Err("no seat to start".into());
     };
+    let reservation = super::staff::take(
+        &mut *lock()?,
+        receipt.as_deref(),
+        None,
+        &start,
+        folder.as_deref(),
+    )?;
     let launch =
         writer::hand_launch(&*lock()?, start, follows.as_deref())?.with_folder(folder.clone());
-    let mut prepared = writer::prepare_hand_launch(launch)?;
+    let mut prepared = writer::prepare_hand_launch(super::staff::attach(launch, reservation)?)?;
     if let Some(from) = &follows {
         writer::check_hand_launch(&mut *lock()?, task, Some(from), &seats, &mut prepared, true)?;
         writer::stop_hand_writer(registry, task, from)?;
@@ -1107,6 +1140,16 @@ fn start_hand_seat(
     };
     let (session, known) =
         start().inspect_err(|err| hand_failure(ctx, task, follows.as_deref(), err))?;
+    Ok(build_hand_target(session, known, folder, follows, now))
+}
+
+fn build_hand_target(
+    session: crate::api::Session,
+    known: Option<(Option<String>, String)>,
+    folder: Option<PathBuf>,
+    follows: Option<String>,
+    now: u64,
+) -> HandTarget {
     let seat = Seat {
         session: session.id.clone(),
         name: session.label.clone(),
@@ -1122,14 +1165,15 @@ fn start_hand_seat(
         briefed_by: Some(BriefBy::Owner),
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     };
-    Ok(HandTarget {
+    HandTarget {
         new_lead: None,
         wake_to: session.id.clone(),
         by_label: session.id,
         new_seat: Some(seat),
-    })
+    }
 }
 
 fn format_links_brief(links: &[Link]) -> String {

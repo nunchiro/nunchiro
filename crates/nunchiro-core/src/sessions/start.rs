@@ -86,6 +86,7 @@ impl Sessions {
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
         Launch {
+            routing: None,
             home: self.home.clone(),
             settings: self.settings.clone(),
             start,
@@ -364,6 +365,7 @@ impl Sessions {
         // `prepare` built; a path that skipped it is refused here, under the lock that starts.
         check_home_lock_present(&self.home, launch)?;
         let reach = self.derive_start_reach(launch, parent)?;
+        super::launch_plan::bind(self, launch, reach)?;
         let browser_epoch = self.derive_start_browser_epoch(launch, parent, reach);
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
@@ -893,6 +895,7 @@ impl Sessions {
         }
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch, worker: bool) {
+        super::launch_plan::stamp(self, session, launch);
         // Core-created seats (including parentless review seats) need durable
         // staffing provenance too. A caller receipt, when present, supersedes
         // this one under the same registry lock and its parent is persisted.

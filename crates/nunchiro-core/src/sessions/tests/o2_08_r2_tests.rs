@@ -211,6 +211,7 @@ fn mf2_unreadable_checkout_refuses_a_writer() {
 fn mf4_staffed_codex_reader_and_resumed_reader_stay_read_only() {
     let home = scratch("mf4-ro");
     let repo = repo_in(&home);
+    crate::sessions::launch_plan::tests::verified(&home, &repo, crate::accounts::Agent::Codex);
     let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     let (task, _) = crate::ledger::Ledger::open(&home)
         .make(&repo, None, "Read", &[], false, 1)
@@ -340,6 +341,7 @@ fn r2_mf2_a_seated_reader_is_no_unseated_writer() {
         briefed_by: None,
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     });
     let all = vec![task];

@@ -326,6 +326,11 @@ impl Sessions {
         effort: Option<String>,
     ) -> Response {
         let meta = self.entry(id)?.meta.clone();
+        if meta.model_strict && model.is_some() && model != meta.model {
+            return Err(
+                "staffing_model_conflict: the running model does not match the staffed seat".into(),
+            );
+        }
         // Ticket 358: an ACP agent's model is its own config option, set over ACP and only to a value it reported.
         // Ticket 994: its thinking level likewise, only to a value it listed (any other keeps the old refusal).
         if meta.kind == AgentKind::Acp {

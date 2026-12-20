@@ -601,6 +601,9 @@ fn pump_acp_entry(
     let linked = entry.linked.as_deref();
     let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
     let state = match acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)? {
+        Ok(true) if acp.handshaken() && super::launch_plan::conflicting(&entry.meta) => {
+            SessionState::Failed
+        }
         Ok(true) => {
             if acp.handshaken() && acp_loading.contains_key(&entry.meta.id) {
                 acp_settled.push((entry.meta.id.clone(), true));

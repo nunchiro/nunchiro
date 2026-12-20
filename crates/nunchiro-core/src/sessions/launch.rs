@@ -82,6 +82,7 @@ impl WorktreeCreated {
     }
 }
 pub struct Launch {
+    pub(super) routing: Option<super::launch_plan::Reservation>,
     pub(super) home: PathBuf,
     pub(super) settings: Settings,
     pub(super) start: StartSession,
@@ -756,7 +757,16 @@ impl Launch {
         };
         let resolved =
             nunchiro_safety::grants::resolve_launch_grants(&input).map_err(|e| e.to_string())?;
-        Ok((resolved.effective, acp_proved_args))
+        let mut grants = resolved.effective;
+        if let Some(r) = &self.routing {
+            let a = &r.plan.authority;
+            grants.mcp_servers.retain(|name| a.mcp.allows(name));
+            grants.skills.retain(|name| a.skills.allows(name));
+            if a.native_mcp == crate::api::NativeMcp::Off {
+                grants.native_mcp = a.native_mcp;
+            }
+        }
+        Ok((grants, acp_proved_args))
     }
     fn prepare_home_lock(
         &mut self,
@@ -1072,7 +1082,8 @@ impl Launch {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
         let explicit = crate::agent_permission::has_stored_choice(stored, agent);
-        let mut choice = crate::agent_permission::stored_choice(stored, agent);
+        let stored_choice = crate::agent_permission::stored_choice(stored, agent);
+        let mut choice = super::launch_plan::permission(self, stored_choice);
         // A Codex Home seat runs at Accept edits or lower: a stored Full access, Auto or Codex's own setting comes
         // down to it; Ask stays Ask.
         if self.home_lock && self.start.kind == AgentKind::Codex {
@@ -1592,6 +1603,15 @@ impl Drop for Launch {
                 crate::events::worktree("created", &self.project, &self.cwd);
             }
             return;
+        }
+        if let Some(r) = &self.routing
+            && !self.id.is_empty()
+        {
+            crate::ledger::Ledger::open(&self.home).release_route(
+                &r.plan.task,
+                &r.receipt,
+                &self.id,
+            );
         }
         let _ = fs::remove_file(self.home.join(format!("hooks-{}.json", self.id)));
         crate::sandbox::daily::remove_daily_profile(&self.home, &self.id);

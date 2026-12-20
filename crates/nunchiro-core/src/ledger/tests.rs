@@ -942,6 +942,7 @@ fn a_task_with_no_package_prints_as_before() {
             briefed_by: None,
             keep_open: false,
             caps: None,
+            route: None,
             verdict: None,
         }],
         told: vec![],
@@ -961,6 +962,8 @@ fn a_task_with_no_package_prints_as_before() {
         merge: None,
         granted: vec![],
         granted_into: vec![],
+        writer_facts: vec![],
+        staffing: vec![],
         staff_receipt: None,
         closed: None,
         stall: None,
@@ -1884,6 +1887,7 @@ fn a_bot_never_reviews_its_own_task() {
         briefed_by: None,
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     };
     let home = std::env::temp_dir().join(format!(

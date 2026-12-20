@@ -739,6 +739,9 @@ pub enum Reply {
         roles: Vec<crate::roles::Role>,
     },
     /// Ticket 990 slice i: what to start for a seat of a role on a task (`task staff`): the caller sends the start.
+    StaffExplanation {
+        explanation: serde_json::Value,
+    },
     Staff {
         task: String,
         folder: Option<PathBuf>,
@@ -750,6 +753,8 @@ pub enum Reply {
         /// Ticket 1055: why the seat does not open at the asked level (a Worker models rule, its Builder's level).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        route: Option<nunchiro_vocab::RouteStamp>,
         /// SET-2: durable receipt persisted on the task before sending Start so retries deduplicate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         receipt: Option<String>,

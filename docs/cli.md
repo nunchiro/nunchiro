@@ -822,6 +822,15 @@ session carries `"level"` with the `"model"` and `"effort"` it resolved to (tick
 agent, an ACP agent's too), and `"why"` says in plain words when the level used is not the asked one, or when an ACP
 agent no longer reports the level's model. A lead's own seat keeps its level: a task's `--level` is not used for it.
 
+### `nunchiro lead explain --role NAME --task ID [--json]`
+
+Preview staffing for a task as its coordinator or owner. The first line explains the choice.
+The ranked and rejected candidates show each harness, pool, model and machine with any demotion
+or rejection codes. Use `--json` for the full decision, including effort and the next quota reset
+when known. A preview reserves no quota and starts no session. Automatic staffing uses signed-in,
+verified subscription plans. Without an account list it uses each harness’s default account.
+Use `task staff ID ROLE --request KEY` or `task review ID --request KEY` to retry the same request.
+
 ## Tasks, notes and roles
 
 The job ledger (ticket 990, 리더와 방). The core keeps the record of a lead's work; a lead only decides. A task is an

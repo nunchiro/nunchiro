@@ -1234,6 +1234,15 @@ impl Acp {
 
     fn show_in_effect(&self, meta: &mut Session) {
         meta.model.clone_from(&self.in_effect.model);
+        if let Some(agent) = meta.acp_agent.as_deref() {
+            let harness = nunchiro_vocab::Harness(format!("acp:{agent}"));
+            let pool = nunchiro_vocab::PoolId(harness.0.clone());
+            let seen = crate::staffing::maker_of(&harness, meta.model.as_deref(), &pool, None);
+            meta.maker_seen = Some(seen.clone());
+            if let Some(route) = &mut meta.route {
+                route.maker_seen = Some(seen);
+            }
+        }
         meta.effort.clone_from(&self.in_effect.effort);
     }
 

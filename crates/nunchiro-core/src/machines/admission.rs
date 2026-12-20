@@ -43,6 +43,10 @@ struct Reservation {
 /// Destination core's in-memory worker slot arbiter, always accessed under `Mutex<Sessions>`.
 #[derive(Debug, Default)]
 pub(crate) struct SlotTable {
+    pub(crate) pools: PoolLeases,
+    pub(crate) cooldowns: crate::staffing::cooldown::Cooldowns,
+    pub(crate) check_wakes_at: u64,
+    pub(crate) pending: BTreeMap<String, crate::staffing::Pending>,
     next_token: u64,
     slots: BTreeMap<u64, Reservation>,
 }
@@ -909,7 +913,6 @@ mod tests {
         assert!(unwrap_admit(zero, true).is_err());
     }
 }
-
 #[test]
 fn a_non_owner_start_never_has_unbounded_cap() {
     let dir = tempfile::tempdir().unwrap();
@@ -917,4 +920,47 @@ fn a_non_owner_start_never_has_unbounded_cap() {
     let limit = super::health::collect_counts(&home, 0, 0).capacity.limit;
     assert_eq!(effective_cap(&home, None).unwrap(), Some(limit));
     assert_eq!(effective_cap(&home, Some(1)).unwrap(), Some(1));
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct PoolLeases(std::sync::Arc<Mutex<BTreeMap<String, u32>>>);
+
+#[derive(Debug)]
+pub(crate) struct PoolLease {
+    counts: std::sync::Arc<Mutex<BTreeMap<String, u32>>>,
+    key: String,
+}
+impl Drop for PoolLease {
+    fn drop(&mut self) {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = counts.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                counts.remove(&self.key);
+            }
+        }
+    }
+}
+impl PoolLeases {
+    pub(crate) fn reserve(
+        &self,
+        pool: &nunchiro_vocab::PoolId,
+        fp: Option<&str>,
+        limit: u32,
+    ) -> Option<PoolLease> {
+        let key = crate::staffing::InFlight::key(pool, fp);
+        let mut counts = self.0.lock().ok()?;
+        let n = counts.entry(key.clone()).or_default();
+        if *n >= limit {
+            return None;
+        }
+        *n += 1;
+        Some(PoolLease {
+            counts: self.0.clone(),
+            key,
+        })
+    }
+    pub(crate) fn snapshot(&self) -> BTreeMap<String, u32> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }

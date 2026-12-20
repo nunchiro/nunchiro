@@ -1,0 +1,1064 @@
+//! Core-owned routing. Only an exact local start can take the reservation prepared for it.
+use super::{Launch, Sessions, account_use::AccountPermit};
+use crate::{
+    accounts::{self, Agent, SignedIn, billing},
+    api::{AgentKind, Reply, Session, StartSession},
+    ledger::{Ledger, Place, Task},
+    machines::{
+        admission::SLOT_LEASE,
+        place::{Candidate, MachineRef},
+    },
+    staffing::*,
+    team::Level,
+    usage::pools,
+};
+use nunchiro_safety::authority::{Authority, Need};
+use nunchiro_vocab::{Billing, Harness, Maker, PoolId};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Instant,
+};
+#[cfg(test)]
+pub(crate) mod tests;
+
+fn observe(
+    h: &Harness,
+    p: &PoolId,
+    expected: Option<&str>,
+    actual: Option<&str>,
+    strict: bool,
+) -> Result<Maker, String> {
+    let maker = maker_of(h, actual, p, None);
+    if strict && (maker.is_unknown() || expected.is_some() && expected != actual) {
+        return Err(
+            "staffing_model_conflict: the running model does not match the staffed seat".into(),
+        );
+    }
+    Ok(maker)
+}
+
+pub(super) fn wait_quota(ledger: &Ledger, task: &Task, to: &str, retry: u64) -> Result<(), String> {
+    use crate::ledger::{OwedWake, Wait, WaitOn};
+    ledger.change_task_with_wakes(&task.id, |t, owed| {
+        let id = format!("quota-{}", t.id);
+        if t.closed.is_some() || t.wait.as_ref().is_some_and(|w| w.by != "quota") {
+            return Ok(false);
+        }
+        if t.wait
+            .as_ref()
+            .is_some_and(|w| w.on == WaitOn::Until(retry))
+            && owed
+                .iter()
+                .any(|w| w.id == id && w.at == retry && w.to == to)
+        {
+            return Ok(false);
+        }
+        t.set_wait(Wait::new(
+            WaitOn::Until(retry),
+            "Waiting for quota",
+            "quota",
+            crate::queue::now_ms(),
+        )?)?;
+        owed.retain(|w| w.id != id);
+        owed.push(OwedWake {
+            id,
+            to: to.into(),
+            line: format!("Task {} can retry staffing after the quota window.", t.id),
+            at: retry,
+        });
+        Ok(true)
+    })?;
+    Ok(())
+}
+
+fn kind(agent: Agent) -> AgentKind {
+    match agent {
+        Agent::Claude => AgentKind::Claude,
+        Agent::Codex => AgentKind::Codex,
+    }
+}
+fn identity(agent: Agent, config: Option<&Path>) -> PoolId {
+    billing::pool_id(
+        agent,
+        config
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .unwrap_or(accounts::OWN),
+    )
+}
+pub(super) fn session_pool(meta: &Session) -> Option<PoolId> {
+    Some(identity(
+        accounts::agent_of(meta.kind)?,
+        meta.config_dir.as_deref(),
+    ))
+}
+fn fingerprint(pool: &PoolId) -> Option<String> {
+    let (h, id) = pool.as_str().split_once(':')?;
+    accounts::fingerprint(
+        match h {
+            "claude" => Agent::Claude,
+            "codex" => Agent::Codex,
+            _ => return None,
+        },
+        id,
+    )
+}
+fn load_rows(home: &Path) -> Result<Vec<crate::usage::Row>, String> {
+    let Reply::AccountUsage { rows, .. } = crate::usage::reply(home, true, false, true)? else {
+        return Err("operation not granted".into());
+    };
+    Ok(rows)
+}
+// Snapshot just the live account paths. Reading rollout files must not hold the registry lock.
+fn current_rows(registry: &Registry, home: &Path) -> Result<Vec<crate::usage::Row>, String> {
+    let folders = {
+        let s = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let live = s
+            .entries
+            .values()
+            .filter(|e| e.agent_live())
+            .filter_map(|e| pools::SeatRow::of(&e.meta))
+            .collect::<Vec<_>>();
+        pools::seat_folders(home, &live)
+    };
+    let mut rows = load_rows(home)?;
+    let limits = pools::seat_limits(&folders, (crate::queue::now_ms() / 1000) as i64);
+    pools::with_seat_limits(&mut rows, &limits);
+    Ok(rows)
+}
+struct Supply {
+    pools: Vec<PoolFacts>,
+    harnesses: Vec<HarnessFacts>,
+    labels: std::collections::BTreeMap<PoolId, Option<String>>,
+}
+// ACP reports models, not a verified subscription. Show the candidate and its actual level
+// even when the billing proof needed by automatic staffing is missing.
+fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
+    if req.role.kind != AgentKind::Acp {
+        return;
+    }
+    let h = RoleFacts::of(req.role).harness;
+    let models = cells(s.settings.features.get(crate::team::LEVELS_KEY), h.as_str());
+    world.harnesses.push(HarnessFacts {
+        harness: h.clone(),
+        models,
+        folder_trusted: true,
+        isolation_proved: false,
+        declared_maker: None,
+    });
+    let id = PoolId(h.0.clone());
+    let auto =
+        billing::listed(&s.settings.features, billing::AUTO_KEY).is_some_and(|p| p.contains(&id));
+    world.pools.push(PoolFacts {
+        folder_trusted: true,
+        id,
+        harnesses: vec![h],
+        billing: Billing::Unknown,
+        signed_in: SignedIn::Unknown,
+        windows: vec![],
+        fingerprint: None,
+        auto,
+        overage: billing::Overage::Unknown,
+    });
+}
+fn cells(table: Option<&Value>, name: &str) -> Vec<ModelFacts> {
+    [Level::Light, Level::Standard, Level::Deep]
+        .into_iter()
+        .map(|level| {
+            let pick = crate::team::level_pick(table, name, level);
+            ModelFacts {
+                level: Some(level),
+                model: pick.model,
+                effort: pick.effort,
+            }
+        })
+        .collect()
+}
+fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> Supply {
+    let features = &s.settings.features;
+    let table = features.get(crate::team::LEVELS_KEY);
+    let mut out = Supply {
+        pools: vec![],
+        harnesses: vec![],
+        labels: Default::default(),
+    };
+    for agent in [Agent::Claude, Agent::Codex] {
+        let name = accounts::agent_name(agent);
+        let harness = Harness(name.into());
+        let models = cells(table, name);
+        out.harnesses.push(HarnessFacts {
+            harness: harness.clone(),
+            models,
+            folder_trusted: true,
+            isolation_proved: false,
+            declared_maker: None,
+        });
+        for row in rows.iter().filter(|r| r.agent == agent) {
+            let id = billing::pool_id(agent, &row.id);
+            let (config, label) = if row.id == accounts::OWN {
+                (accounts::config_home(kind(agent), None), None)
+            } else {
+                let Ok((dir, label)) = accounts::by_id(&s.home, agent, &row.id) else {
+                    continue;
+                };
+                (Some(dir), Some(label))
+            };
+            let bill = billing::of(features, agent, &row.id, config.as_deref(), Some(folder));
+            let signed_in = if billing::sign_in_of(agent, &row.id) == billing::SignIn::Subscription
+            {
+                SignedIn::Yes
+            } else {
+                SignedIn::No
+            };
+            let auto = billing::auto_pools(features, &|_| {
+                bill == Billing::Plan && signed_in == SignedIn::Yes
+            })
+            .contains(&id);
+            let windows = pools::row_windows(
+                row,
+                pools::Seen {
+                    now: (now / 1000) as i64,
+                    last_start: None,
+                },
+            );
+            let trusted = crate::folder_trust::trusts(agent, folder, config.as_deref());
+            out.labels.insert(id.clone(), label);
+            out.pools.push(PoolFacts {
+                fingerprint: fingerprint(&id),
+                id,
+                harnesses: vec![harness.clone()],
+                billing: bill,
+                signed_in,
+                auto,
+                windows,
+                overage: billing::Overage::Unknown,
+                folder_trusted: trusted,
+            });
+        }
+    }
+    out
+}
+fn in_flight(s: &Sessions, replacing: Option<&str>) -> InFlight {
+    let live: Vec<_> = s
+        .entries
+        .values()
+        .filter(|e| replacing != Some(&e.meta.id) && s.agent_running(e))
+        .filter_map(|e| session_pool(&e.meta))
+        .map(|p| {
+            let fp = fingerprint(&p);
+            (p, fp)
+        })
+        .collect();
+    let mut counts = InFlight::from_seats(live.iter().map(|(p, f)| (p, f.as_deref())));
+    counts.include(s.worker_slots.pools.snapshot());
+    counts
+}
+fn task_facts(s: &Sessions, t: &Task) -> TaskFacts {
+    let mut writers: Vec<_> = t
+        .writer_facts
+        .iter()
+        .map(|w| Writer {
+            session: w.session.clone(),
+            bot: w.bot.clone(),
+            maker: w.maker.clone(),
+            level: w.level.or_else(|| s.entries.get(&w.session)?.meta.level),
+        })
+        .collect();
+    for seat in t.seats.iter().filter(|seat| seat.writes) {
+        if writers.iter().any(|w| w.session == seat.session) {
+            continue;
+        }
+        let m = s.entries.get(&seat.session).map(|e| &e.meta);
+        let maker = match seat.kind.or_else(|| m.map(|m| m.kind)) {
+            Some(AgentKind::Claude) => Maker("anthropic".into()),
+            Some(AgentKind::Codex) => Maker("openai".into()),
+            _ => Maker::unknown(),
+        };
+        writers.push(Writer {
+            session: seat.session.clone(),
+            bot: seat.bot.clone(),
+            maker,
+            level: m.and_then(|m| m.level),
+        });
+    }
+    TaskFacts { writers }
+}
+
+pub(crate) struct Request<'a> {
+    pub role: &'a crate::roles::Role,
+    pub task: &'a Task,
+    pub folder: Option<PathBuf>,
+    pub caller: Option<&'a str>,
+    pub prior: Option<&'a str>,
+    pub level: Option<Level>,
+    pub effort: Option<String>,
+    pub account: Option<String>,
+    pub pin: bool,
+    pub key: &'a str,
+}
+fn machines(place: &Place) -> [Candidate; 1] {
+    // The account permit cannot cross a core boundary. A pinned peer must never fall back locally.
+    let local = place.default_machine.is_none() || place.runs_on.as_deref() == Some("this");
+    [Candidate {
+        machine: MachineRef::Local,
+        eligible: local,
+        blocked_by: if local {
+            vec![]
+        } else {
+            vec!["local_only".into()]
+        },
+        tier: 0,
+        demoted_by: vec![],
+        applied_conditions: vec![],
+        free_share: 1.,
+        active: None,
+        starting: None,
+        owner_max: None,
+        suggested: None,
+        missing_needs: vec![],
+    }]
+}
+fn ceiling(s: &Sessions, task: &Task, place: &Place, id: Option<&str>) -> Authority {
+    let Some(id) = id else {
+        return Authority::top();
+    };
+    let mut cap = task
+        .seats
+        .iter()
+        .find(|seat| seat.session == id)
+        .map(|seat| facts::authority_of(&crate::caps::of_seat(seat, place)))
+        .unwrap_or_else(Authority::top);
+    if let Some(e) = s.entries.get(id) {
+        cap.write &= !s.launched_read_only(id);
+        cap.machine = e.meta.machine_access.map(facts::machine_of);
+        cap.reach = facts::reach_of(e.meta.reach.unwrap_or_default());
+        if let Some(g) = &e.meta.effective_grants {
+            cap.native_mcp = g.native_mcp;
+            cap.mcp = cap.mcp.meet(&nunchiro_safety::authority::Allow::only(
+                g.mcp_servers.clone(),
+            ));
+            cap.skills = nunchiro_safety::authority::Allow::only(g.skills.clone());
+        }
+    }
+    cap
+}
+fn decide(
+    s: &Sessions,
+    req: &Request,
+    place: &Place,
+    world: &Supply,
+    now: u64,
+) -> Result<RouteDecision, RouteRefusal> {
+    let role = RoleFacts::of(req.role);
+    let workers = s
+        .feature::<crate::team::Workers>(crate::team::WORKERS_KEY)
+        .unwrap_or_default();
+    let (level, _) = crate::team::rule_level(
+        &role.name,
+        workers.level,
+        workers.level_max,
+        req.level.or(role.level),
+    );
+    let mut asked = Asked {
+        level: Some(level),
+        effort: req.effort.clone(),
+        ..Default::default()
+    };
+    if req.pin || role.model.is_some() || req.role.kind == AgentKind::Acp {
+        asked.pin.harness = Some(role.harness.clone());
+    }
+    if let Some(label) = req.account.as_ref().or(place.account.as_ref()) {
+        asked.pin.pool = Some(
+            world
+                .labels
+                .iter()
+                .find(|(p, l)| {
+                    p.as_str()
+                        .starts_with(&format!("{}:", role.harness.as_str()))
+                        && l.as_deref().unwrap_or_default() == label
+                })
+                .map(|(p, _)| p.clone())
+                .unwrap_or_else(|| PoolId(String::new())),
+        );
+    }
+    asked.follows.extend(req.prior.map(String::from));
+    let task = task_facts(s, req.task);
+    let cross = role.verdict && place.reviewer_family;
+    let place_facts = PlaceFacts {
+        cross_maker: cross,
+        different_maker: cross,
+        pin: Pin::default(),
+        lead_pool: req
+            .task
+            .lead
+            .as_deref()
+            .and_then(|id| s.seat_of(id))
+            .and_then(|id| session_pool(&s.entries.get(&id)?.meta)),
+    };
+    let slot = facts::slot_authority(&role, []);
+    let limits = facts::authority_of(&crate::caps::staffed(req.role.kind, role.writes, place));
+    let parent = ceiling(s, req.task, place, req.caller);
+    let prior = req.prior.map(|id| ceiling(s, req.task, place, Some(id)));
+    let ask = Ask {
+        role: &role,
+        task: &task,
+        place: &place_facts,
+        asked: &asked,
+        style: facts::style(&s.settings.features),
+        slot: &slot,
+        place_authority: &limits,
+        parent: &parent,
+        prior: prior.as_ref(),
+        need: &Need {
+            write: role.writes,
+            ..Default::default()
+        },
+        now_ms: now,
+    };
+    choose(
+        &ask,
+        &Facts {
+            pools: &world.pools,
+            harnesses: &world.harnesses,
+            bots: &[],
+            machines: &machines(place),
+            ads: &[],
+            in_flight: &in_flight(s, req.prior),
+            cooldowns: &s.worker_slots.cooldowns.active(now),
+            overflow: None,
+        },
+    )
+}
+
+fn rejected(rows: &[Rejected]) -> Vec<Value> {
+    rows.iter()
+        .map(|r| {
+            json!({
+                "harness": r.cand.harness, "pool": r.cand.pool, "model": r.cand.model,
+                "machine": r.cand.machine, "effort": r.effort, "codes": r.codes
+            })
+        })
+        .collect()
+}
+type Registry = Mutex<Sessions>;
+pub(crate) fn explain(
+    registry: &Registry,
+    home: &Path,
+    task: &Task,
+    role: &str,
+    caller: Option<&str>,
+) -> Result<Value, String> {
+    let role = crate::roles::Roles::open(home).preview(role)?;
+    if role.coordinates {
+        return Err(format!(
+            "{} coordinates a place; open it with `nunchiro team open`",
+            role.name
+        ));
+    }
+    let req = Request {
+        task,
+        role: &role,
+        folder: task.worktrees.first().cloned(),
+        caller,
+        prior: None,
+        level: None,
+        effort: None,
+        account: None,
+        pin: false,
+        key: "",
+    };
+    let place = Ledger::open(home).try_place(&task.place)?;
+    let rows = current_rows(registry, home)?;
+    let s = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let now = crate::queue::now_ms();
+    let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
+    include_acp(&s, &req, &mut world);
+    Ok(match decide(&s, &req, &place, &world, now) {
+        Ok(d) => {
+            let ranked = d
+                .ranked
+                .iter()
+                .map(|c| {
+                    json!({
+                        "pool": c.key.pool, "harness": c.key.harness, "model": c.key.model,
+                        "effort": c.effort, "machine": c.key.machine, "demoted_by": c.demoted_by
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({"winner":d.stamp, "line":d.stamp.why, "rejected":rejected(&d.rejected), "ranked":ranked})
+        }
+        Err(e) => {
+            json!({"winner":null,"code":e.code,"line":e.message,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
+        }
+    })
+}
+
+pub(crate) fn recover(
+    registry: &Mutex<Sessions>,
+    task: &Task,
+    role: &crate::roles::Role,
+    key: &str,
+) -> Result<Option<Reply>, String> {
+    let role_id = role.id.as_deref().unwrap_or(&role.name);
+    let Some(receipt) = task
+        .staffing
+        .iter()
+        .find(|r| r.key == key && r.role == role_id && (!key.is_empty() || !r.assigned))
+    else {
+        return Ok(None);
+    };
+    let Some(id) = &receipt.session else {
+        return Ok(None);
+    };
+    let mut s = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let mut session = s.session_of(id).map_err(|_| {
+        format!("start_receipt_stale: this receipt already started session {id} before the origin core restarted; close that session or use a new receipt")
+    })?;
+    session.route.clone_from(&receipt.route);
+    if !receipt.assigned && role.verdict {
+        // Never promote an interrupted launch to a core-briefed reviewer.
+        return Err("operation not granted".into());
+    }
+    if !receipt.assigned {
+        let ledger = Ledger::open(&s.home);
+        let folder = task.worktrees.iter().find(|p| **p == session.cwd);
+        ledger.seat_as(
+            &task.id,
+            id,
+            &session.label,
+            folder.map(PathBuf::as_path),
+            crate::queue::now_ms(),
+            &|other| s.seat_now(other).live,
+            s.launched_read_only(id),
+            s.seat_bot(id),
+        )?;
+        ledger.seat_kind(id, session.kind)?;
+    }
+    Ok(Some(Reply::Started {
+        session,
+        placed: None,
+    }))
+}
+pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> crate::api::Response {
+    let ledger = Ledger::open(home);
+    let task = req.task;
+    let place = ledger.try_place(&task.place)?;
+    let rows = current_rows(registry, home)?;
+    let mut s = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let now = crate::queue::now_ms();
+    if req.role.kind == AgentKind::Acp && req.account.is_some() {
+        return Err("an account is only for claude or codex seats".into());
+    }
+    let role_id = req.role.id.as_deref().unwrap_or(&req.role.name);
+    if !req.key.is_empty() {
+        crate::machines::admission::check_receipt(req.key)?;
+    }
+    let receipt = ledger.staffing_key(&task.id, role_id, req.key)?;
+    s.worker_slots
+        .pending
+        .retain(|_, p| p.expires > Instant::now());
+    if let Some(p) = s.worker_slots.pending.get(&receipt) {
+        if p.caller.as_deref() != req.caller || p.folder != req.folder {
+            return Err("operation not granted".into());
+        }
+        return reply(p, &receipt);
+    }
+    let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
+    include_acp(&s, &req, &mut world);
+    let d = match decide(&s, &req, &place, &world, now) {
+        Ok(d) => d,
+        Err(e) => {
+            if let Some(retry) = e.retry_at_ms {
+                wait_quota(
+                    &ledger,
+                    task,
+                    req.caller.or(task.lead.as_deref()).unwrap_or("owner"),
+                    retry,
+                )?;
+            }
+            return Err(e.message);
+        }
+    };
+    let stamp = d.stamp;
+    let mut role = req.role.clone();
+    role.kind = match stamp.harness.as_str() {
+        "claude" => AgentKind::Claude,
+        "codex" => AgentKind::Codex,
+        _ => return Err("operation not granted".into()),
+    };
+    let account = world.labels.get(&stamp.pool).cloned().flatten();
+    let mut start = StartSession {
+        label: crate::roles::seat_name(&role.name, &task.title),
+        ..StartSession::empty(role.kind, task.place.clone())
+    };
+
+    start.model = stamp.model.clone();
+    start.effort = stamp.effort.clone();
+    start.account = account;
+    start.args = crate::ledger::staff_args(home, &ledger, task, &role);
+    if req.effort.is_some() {
+        super::check_model(role.kind, start.model.as_deref(), start.effort.as_deref())?;
+    }
+    let pool = world
+        .pools
+        .into_iter()
+        .find(|p| p.id == stamp.pool && p.auto)
+        .ok_or("operation not granted")?;
+    let lease = reserve(&s, &pool)?;
+    let strict = role.model.is_some() || role.verdict && place.reviewer_family;
+    let pending = Pending {
+        task: task.id.clone(),
+        caller: req.caller.map(String::from),
+        folder: req.folder,
+        start: serde_json::to_value(start).map_err(|e| e.to_string())?,
+        pool,
+        stamp,
+        authority: d.authority,
+        strict,
+        expires: Instant::now() + SLOT_LEASE,
+        _lease: lease,
+    };
+    let out = reply(&pending, &receipt)?;
+    s.worker_slots.pending.insert(receipt, pending);
+    Ok(out)
+}
+fn reserve(
+    s: &Sessions,
+    pool: &PoolFacts,
+) -> Result<crate::machines::admission::PoolLease, String> {
+    // Selection and reservation share the registry lock. The chooser already subtracted every prior lease.
+    let key = InFlight::key(&pool.id, pool.fingerprint.as_deref());
+    let limit = s
+        .worker_slots
+        .pools
+        .snapshot()
+        .get(&key)
+        .copied()
+        .unwrap_or_default()
+        + 1;
+    s.worker_slots
+        .pools
+        .reserve(&pool.id, pool.fingerprint.as_deref(), limit)
+        .ok_or_else(|| "operation not granted".into())
+}
+fn reply(p: &Pending, receipt: &str) -> crate::api::Response {
+    Ok(Reply::Staff {
+        task: p.task.clone(),
+        folder: p.folder.clone(),
+        session: serde_json::from_value(p.start.clone()).map_err(|e| e.to_string())?,
+        level: p.stamp.level.as_deref().and_then(Level::parse),
+        why: Some(p.stamp.why.clone()),
+        route: Some(p.stamp.clone()),
+        receipt: Some(receipt.into()),
+    })
+}
+
+pub(crate) struct Reservation {
+    pub(super) plan: Pending,
+    pub(super) receipt: String,
+}
+pub(crate) fn take(
+    s: &mut Sessions,
+    receipt: Option<&str>,
+    caller: Option<&str>,
+    start: &StartSession,
+    folder: Option<&Path>,
+) -> Result<Option<Reservation>, String> {
+    let Some(r) = receipt.filter(|r| r.starts_with("route-")) else {
+        return Ok(None);
+    };
+    let pending = s
+        .worker_slots
+        .pending
+        .get(r)
+        .ok_or("operation not granted")?;
+    if pending.caller.as_deref() != caller
+        || pending.expires <= Instant::now()
+        || pending.folder.as_deref() != folder
+        || pending.start != serde_json::to_value(start).map_err(|e| e.to_string())?
+    {
+        return Err("operation not granted".into());
+    }
+    let plan = s
+        .worker_slots
+        .pending
+        .remove(r)
+        .ok_or("operation not granted")?;
+    Ok(Some(Reservation {
+        plan,
+        receipt: r.into(),
+    }))
+}
+pub(crate) fn attach(
+    mut launch: Launch,
+    reservation: Option<Reservation>,
+) -> Result<Launch, String> {
+    if let Some(r) = reservation {
+        let p = &r.plan;
+        let mut permit =
+            AccountPermit::mint(&p.task, &r.receipt, &p.pool).ok_or("operation not granted")?;
+        let agent = accounts::agent_of(launch.start.kind).ok_or("operation not granted")?;
+        let start: StartSession =
+            serde_json::from_value(p.start.clone()).map_err(|e| e.to_string())?;
+        let config = start
+            .account
+            .as_deref()
+            .filter(|a| !a.is_empty())
+            .map(|l| accounts::folder_by_label(&launch.home, agent, l))
+            .transpose()?;
+        let id = identity(agent, config.as_ref().map(|(d, _)| d.as_path()));
+        if !permit.consume(&p.task, &r.receipt, &id) {
+            return Err("operation not granted".into());
+        }
+        launch.start.account = start.account;
+        launch.read_only |= !p.authority.write;
+        let cap = match p.authority.permission {
+            crate::api::PermissionChoice::Ask => {
+                Some(crate::machines::MachineAccess::ApprovalRequired)
+            }
+            crate::api::PermissionChoice::AcceptEdits => {
+                Some(crate::machines::MachineAccess::AutoAcceptEdits)
+            }
+            crate::api::PermissionChoice::Auto => Some(crate::machines::MachineAccess::Auto),
+            _ => None,
+        };
+        launch = launch.with_inherited_machine_cap(cap);
+        launch.routing = Some(r);
+    }
+    Ok(launch)
+}
+/// A standalone account switch carries no task permit. Still require a verified plan
+/// before stopping the existing process.
+pub(super) fn standalone_plan(s: &Sessions, launch: &Launch) -> Result<(), String> {
+    let agent = accounts::agent_of(launch.start.kind).ok_or("operation not granted")?;
+    let config = launch.config.as_ref().map(|(_, p)| p.as_path());
+    let pool = identity(agent, config);
+    let (_, id) = pool
+        .as_str()
+        .split_once(':')
+        .ok_or("operation not granted")?;
+    let folder = accounts::config_home(launch.start.kind, config);
+    if billing::of(
+        &s.settings.features,
+        agent,
+        id,
+        folder.as_deref(),
+        Some(&launch.cwd),
+    ) != Billing::Plan
+        || s.worker_slots
+            .cooldowns
+            .active(crate::queue::now_ms())
+            .iter()
+            .any(|c| c.pool == pool)
+    {
+        return Err("operation not granted".into());
+    }
+    Ok(())
+}
+
+pub(super) fn validate(s: &Sessions, launch: &Launch) -> Result<(), String> {
+    let Some(r) = &launch.routing else {
+        return Ok(());
+    };
+    let p = &r.plan;
+    let agent = accounts::agent_of(launch.start.kind).ok_or("operation not granted")?;
+    let config = launch.config.as_ref().map(|(_, p)| p.as_path());
+    let id = identity(agent, config);
+    if id != p.pool.id
+        || p.expires <= Instant::now()
+        || fingerprint(&id) != p.pool.fingerprint
+        || !billing::auto_pools(&s.settings.features, &|_| true).contains(&id)
+    {
+        return Err("operation not granted".into());
+    }
+    standalone_plan(s, launch)
+}
+pub(super) fn bind(
+    s: &Sessions,
+    launch: &Launch,
+    reach: Option<crate::caps::Reach>,
+) -> Result<(), String> {
+    validate(s, launch)?;
+    if let Some(r) = &launch.routing
+        && !facts::reach_of(reach.unwrap_or_default()).le(r.plan.authority.reach)
+    {
+        return Err("operation not granted".into());
+    }
+
+    if let Some(r) = &launch.routing {
+        let p = &r.plan;
+        let mut stamp = p.stamp.clone();
+        if launch.start.kind != AgentKind::Acp {
+            let seen = observe(
+                &stamp.harness,
+                &stamp.pool,
+                stamp.model.as_deref(),
+                launch.start.model.as_deref(),
+                p.strict,
+            )?;
+            if p.strict && !stamp.maker.matches(&seen) {
+                return Err("operation not granted".into());
+            }
+            stamp.maker_seen = Some(seen);
+        }
+        Ledger::open(&launch.home).bind_route(
+            &p.task,
+            &r.receipt,
+            &launch.id,
+            &stamp,
+            p.pool.fingerprint.clone(),
+            p.strict,
+        )?;
+    }
+    Ok(())
+}
+pub(super) fn stamp(s: &mut Sessions, session: &mut Session, launch: &Launch) {
+    let Some(r) = &launch.routing else { return };
+    let mut stamp = r.plan.stamp.clone();
+    stamp.maker_seen = Some(
+        observe(
+            &stamp.harness,
+            &stamp.pool,
+            stamp.model.as_deref(),
+            session.model.as_deref(),
+            r.plan.strict,
+        )
+        .unwrap_or_else(|_| Maker::unknown()),
+    );
+    session.model_strict = r.plan.strict;
+    session.maker_seen.clone_from(&stamp.maker_seen);
+    session.route = Some(stamp);
+    session.start_receipt = Some(r.receipt.clone());
+    if let Some(e) = s.entries.get_mut(&session.id) {
+        e.meta.model_strict = session.model_strict;
+        e.meta.maker_seen.clone_from(&session.maker_seen);
+        e.meta.route.clone_from(&session.route);
+        e.meta.start_receipt.clone_from(&session.start_receipt);
+    }
+}
+
+/// Continue only on the same harness, preserving the conversation and every prior capability ceiling.
+pub(super) fn replacement(
+    s: &mut Sessions,
+    task: &Task,
+    meta: &Session,
+    place: &Place,
+    account: Option<&str>,
+    model: Option<&str>,
+    caller: Option<&str>,
+) -> Result<(String, Reservation), String> {
+    let now = crate::queue::now_ms();
+    let ledger = Ledger::open(&s.home);
+    let old = session_pool(meta).ok_or("operation not granted")?;
+    let seat = task
+        .seats
+        .iter()
+        .find(|seat| seat.session == meta.id)
+        .ok_or("operation not granted")?;
+    let mut role = crate::roles::Roles::open(&s.home).preview(&seat.role)?;
+    role.kind = meta.kind;
+    role.writes = seat.writes;
+    role.verdict = seat.counts_as_verdict();
+    role.model = model.map(String::from).or_else(|| meta.model.clone());
+    role.effort = meta.effort.clone();
+    let req = Request {
+        role: &role,
+        task,
+        caller,
+        prior: Some(&meta.id),
+        folder: Some(meta.cwd.clone()),
+        level: meta.level,
+        effort: meta.effort.clone(),
+        account: account.map(String::from),
+        pin: true,
+        key: &meta.id,
+    };
+    let mut world = supply(s, &meta.cwd, &load_rows(&s.home)?, now);
+    let tried = super::failover::lineage_accounts(s, task, &meta.id);
+    world.pools.retain(|p| {
+        let label = world
+            .labels
+            .get(&p.id)
+            .and_then(|a| a.as_deref())
+            .unwrap_or("");
+        p.id == old
+            || account.map_or_else(
+                || place.failover.iter().any(|a| a == label) && !tried.iter().any(|a| a == label),
+                |a| a == label,
+            )
+    });
+    if account.is_none()
+        && !world
+            .pools
+            .iter()
+            .any(|p| p.auto && p.billing == Billing::Plan)
+    {
+        super::failover::raise_no_account(s, &ledger, task, &meta.label);
+        return super::failover::no_account();
+    }
+    let retry = s
+        .quota_until(&meta.id)
+        .and_then(|n| u64::try_from(n).ok())
+        .map(|n| n.saturating_mul(1000))
+        .unwrap_or_else(|| now.saturating_add(60_000));
+    s.worker_slots.cooldowns.block(old, retry);
+    let mut limits = place.clone();
+    limits.account = None;
+    let d = decide(s, &req, &limits, &world, now).map_err(|e| {
+        if let Some(at) = e.retry_at_ms {
+            let to = caller
+                .or(meta.parent.as_deref())
+                .or(task.lead.as_deref())
+                .unwrap_or("owner");
+            if let Err(err) = wait_quota(&ledger, task, to, at) {
+                return err;
+            }
+        }
+        e.message
+    })?;
+    let pool = world
+        .pools
+        .into_iter()
+        .find(|p| p.id == d.stamp.pool && p.auto)
+        .ok_or("operation not granted")?;
+    let label = world.labels.remove(&pool.id).flatten().unwrap_or_default();
+    let lease = reserve(s, &pool)?;
+    let receipt = ledger.staffing_key(&task.id, &seat.role, &format!("replace-{}", meta.id))?;
+    let plan = Pending {
+        task: task.id.clone(),
+        caller: caller.map(String::from),
+        folder: req.folder,
+        start: Value::Null,
+        pool,
+        stamp: d.stamp,
+        authority: d.authority,
+        strict: role.verdict && place.reviewer_family
+            || meta.route.as_ref().is_some_and(|r| r.model.is_some()),
+        expires: Instant::now() + SLOT_LEASE,
+        _lease: lease,
+    };
+    Ok((label, Reservation { plan, receipt }))
+}
+
+pub(crate) fn runtime_route<'a>(
+    s: &'a Sessions,
+    id: &str,
+) -> Option<&'a nunchiro_vocab::RouteStamp> {
+    let meta = &s.entries.get(id)?.meta;
+    if conflicting(meta) {
+        return None;
+    }
+    meta.route.as_ref()
+}
+
+pub(super) fn permission(
+    launch: &Launch,
+    choice: crate::api::PermissionChoice,
+) -> crate::api::PermissionChoice {
+    launch.routing.as_ref().map_or(choice, |r| {
+        nunchiro_safety::caps::meet(choice, r.plan.authority.permission)
+    })
+}
+
+pub(super) fn conflicting(meta: &Session) -> bool {
+    if !meta.model_strict {
+        return false;
+    }
+    let Some(route) = &meta.route else {
+        return true;
+    };
+    observe(
+        &route.harness,
+        &route.pool,
+        route.model.as_deref(),
+        meta.model.as_deref(),
+        true,
+    )
+    .is_err()
+        || !meta
+            .maker_seen
+            .as_ref()
+            .is_some_and(|m| route.maker.matches(m))
+}
+
+/// Deliver only due quota wakes. A busy recipient keeps its wake and is tried on a later tick.
+pub(super) fn tick(s: &mut Sessions, now: u64) {
+    s.worker_slots
+        .pending
+        .retain(|_, p| p.expires > Instant::now());
+    if now < s.worker_slots.check_wakes_at {
+        return;
+    }
+    s.worker_slots.check_wakes_at = now.saturating_add(5000);
+    let ledger = Ledger::open(&s.home);
+    let Ok(wakes) = ledger.owed_wakes() else {
+        return;
+    };
+    for wake in wakes.into_iter().filter(|w| w.at <= now) {
+        let Some(id) = wake.id.strip_prefix("quota-") else {
+            continue;
+        };
+        let Ok(all) = ledger.list() else { return };
+        let Some(t) = all.iter().find(|t| t.id == id) else {
+            continue;
+        };
+        if t.closed.is_none() && t.wait.as_ref().is_some_and(|w| w.by == "quota") {
+            let target = s.seat_of(&wake.to).unwrap_or_else(|| wake.to.clone());
+            if target != "owner" && s.core_line(&target, wake.line.clone()).is_err() {
+                continue;
+            }
+        }
+        let _ =
+            ledger.change_task_with_wakes(id, |task, owed| {
+                if !owed.contains(&wake) {
+                    return Ok(false);
+                }
+                owed.retain(|w| w != &wake);
+                if task.wait.as_ref().is_some_and(|w| {
+                    w.by == "quota" && w.on == crate::ledger::WaitOn::Until(wake.at)
+                }) {
+                    task.wait = None;
+                }
+                Ok(true)
+            });
+        crate::events::tasks(&t.place);
+    }
+}
+
+pub(super) fn observe_quota(
+    store: &mut cooldown::Cooldowns,
+    home: &Path,
+    meta: &Session,
+    text: &str,
+    now: u64,
+) {
+    crate::usage::observe_limit(
+        home,
+        &meta.id,
+        meta.kind,
+        meta.config_dir.as_deref(),
+        text,
+        (now / 1000) as i64,
+        &crate::usage::local_offset,
+    );
+    let Some(pool) = session_pool(meta) else {
+        return;
+    };
+    let reset = crate::usage::session_mark(home, &meta.id)
+        .filter(|(_, _, shown)| *shown)
+        .and_then(|(_, until, _)| u64::try_from(until).ok())
+        .map(|at| at.saturating_mul(1000));
+    if let Some(at) = cooldown::retry_at_ms(text, reset, now) {
+        store.block(pool, at);
+    }
+}

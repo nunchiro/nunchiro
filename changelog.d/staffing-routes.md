@@ -1,0 +1,1 @@
+Task staffing and reviews can choose among verified subscription accounts. Use `nunchiro lead explain --role Builder --task ID` to preview the choice and see why other accounts were skipped. Tasks retain writer history across replacements and can wait for quota to return.

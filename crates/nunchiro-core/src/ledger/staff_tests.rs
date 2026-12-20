@@ -78,27 +78,26 @@ fn an_acp_role_reads_its_own_level_row_not_codex() {
         None,
         StaffFor::Request(None),
     )
-    .expect("staff_plan succeeds for ACP role");
-
-    let crate::api::Reply::Staff { session, .. } = reply else {
-        panic!("expected Reply::Staff, got {reply:?}");
-    };
-    assert_eq!(session.kind, crate::api::AgentKind::Acp);
-    assert_eq!(
-        session.model.as_deref(),
-        Some("model-deep"),
-        "ACP role must read acp:antigravity level row, not codex"
+    .expect_err("an ACP model list alone is not proof of plan billing");
+    assert!(reply.contains("Agy reviewer"));
+    let preview = launch_plan::explain(&sessions, &home, &task, "Agy reviewer", None).unwrap();
+    let candidate = preview["rejected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["harness"] == "acp:antigravity")
+        .unwrap();
+    assert_eq!(candidate["model"], "model-deep");
+    assert_eq!(candidate["effort"], "high");
+    assert!(
+        candidate["codes"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("overflow_off"))
     );
-    assert_eq!(
-        session.effort.as_deref(),
-        Some("high"),
-        "ACP role must read acp:antigravity effort, not codex"
-    );
-    assert_eq!(
-        session.args.first().map(String::as_str),
-        Some("antigravity"),
-        "ACP role launch args must start with its agent name"
-    );
+    let role = staff_role(&home, "Agy reviewer", None, None).unwrap();
+    let args = staff_args(&home, &Ledger::open(&home), &task, &role);
+    assert_eq!(args.first().map(String::as_str), Some("antigravity"));
     let _ = std::fs::remove_dir_all(&home);
 }
 

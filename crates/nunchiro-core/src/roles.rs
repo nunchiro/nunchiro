@@ -384,6 +384,12 @@ impl Roles {
         Ok(roles)
     }
 
+    pub(crate) fn preview(&self, name: &str) -> Result<Role, String> {
+        self.list_unlocked(false, false)?
+            .into_iter()
+            .find(|r| r.name.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| format!("no role named {}", name.trim()))
+    }
     pub fn get(&self, name: &str) -> Option<Role> {
         let name = name.trim().to_lowercase();
         self.list()

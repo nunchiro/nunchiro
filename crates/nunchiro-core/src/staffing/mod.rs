@@ -16,5 +16,21 @@ pub use facts::{
 };
 pub use makers::{maker_of, reserve_pct};
 
+pub(crate) mod cooldown;
 #[cfg(test)]
 mod tests;
+
+/// Held across the two requests of a CLI start. Never deserialized from a caller.
+#[derive(Debug)]
+pub(crate) struct Pending {
+    pub task: String,
+    pub caller: Option<String>,
+    pub start: serde_json::Value,
+    pub folder: Option<std::path::PathBuf>,
+    pub pool: PoolFacts,
+    pub stamp: nunchiro_vocab::RouteStamp,
+    pub authority: nunchiro_safety::authority::Authority,
+    pub strict: bool,
+    pub expires: std::time::Instant,
+    pub _lease: crate::machines::admission::PoolLease,
+}

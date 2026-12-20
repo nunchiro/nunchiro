@@ -273,6 +273,7 @@ fn may_verdict_enforces_all_k5_invariants() {
         briefed_by,
         keep_open: false,
         caps: None,
+        route: None,
         verdict: None,
     };
 
@@ -384,6 +385,7 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
                 briefed_by: Some(BriefBy::Owner),
                 keep_open: false,
                 caps: None,
+                route: None,
                 verdict: None,
             });
             t.seats.push(Seat {
@@ -401,6 +403,7 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
                 briefed_by: Some(BriefBy::Owner),
                 keep_open: true,
                 caps: None,
+                route: None,
                 verdict: None,
             });
             Ok(true)
@@ -1013,6 +1016,7 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     crate::approval::command_grant(&home, AgentKind::Claude, check.hash.as_deref().unwrap())
         .unwrap();
 
+    crate::sessions::launch_plan::tests::verified(&home, &proj, crate::accounts::Agent::Claude);
     let mut core = Sessions::open(&home).unwrap();
     let s_bare = start_shell(&mut core, &home, &proj, "bare-seat");
     let reg = Mutex::new(core);

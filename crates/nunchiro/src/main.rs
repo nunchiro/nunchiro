@@ -198,7 +198,7 @@ fn run() -> Result<(), String> {
         ); // ticket 990
         println!("{}", bot::USAGE);
         println!("{}", bot_face::USAGE);
-        println!("{}", task::USAGE); // ticket 990 slice g
+        println!("{}\n{}", task::USAGE, task::LEAD); // ticket 990 slice g
         println!("{}", schedule::USAGE); // ticket 993
         println!("{}", routine::USAGE);
         println!("{}\n{}", page::USAGE, provider::USAGE);
@@ -308,8 +308,8 @@ fn run() -> Result<(), String> {
         return bot::run(&home, &args[1..]);
     }
     // Ticket 990 slice g: the job ledger.
-    if args.first().map(String::as_str) == Some("task") {
-        return task::run(&home, &args[1..]);
+    if matches!(args.first().map(String::as_str), Some("task" | "lead")) {
+        return task::dispatch(&home, &args);
     }
     // Ticket 993: schedules, read by the user and a place's lead; a lead's proposal is the user's card.
     if args.first().map(String::as_str) == Some("schedule") {

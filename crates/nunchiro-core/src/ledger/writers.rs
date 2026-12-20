@@ -20,6 +20,17 @@ pub(super) fn staff_asked(
     ask: &TaskAsk,
     by: Option<&str>,
 ) -> crate::api::Response {
+    if ask.operation == "explain" {
+        return Ok(crate::api::Reply::StaffExplanation {
+            explanation: crate::sessions::launch_plan::explain(
+                ctx.registry,
+                ctx.home,
+                task,
+                &ask.text,
+                by,
+            )?,
+        });
+    }
     task.check_claim(by, None, crate::queue::now_ms())?;
     if by.is_some() {
         ctx.ledger.check_place_start(&task.place)?;
@@ -34,7 +45,13 @@ pub(super) fn staff_asked(
         ask.effort.clone(),
         ask.account.clone(),
         None,
-        StaffFor::Request(by),
+        StaffFor::Keyed(
+            by,
+            ask.item
+                .as_ref()
+                .and_then(|i| i.request_id.as_deref())
+                .unwrap_or_default(),
+        ),
     )
 }
 

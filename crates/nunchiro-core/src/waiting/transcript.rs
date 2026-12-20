@@ -63,7 +63,7 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
         // Claude's own record of an interrupt ends the turn; it is not a new prompt.
         Record::Interrupt => return event("Interrupted"),
         Record::TurnEnd => return event("Stop"),
-        class @ (Record::Prompt | Record::ToolResult) => {
+        class @ (Record::Prompt | Record::SkillPrompt | Record::ToolResult) => {
             if let Some(id) = v["toolUseResult"]["backgroundTaskId"].as_str().or_else(|| {
                 v["toolUseResult"]["agentId"]
                     .as_str()

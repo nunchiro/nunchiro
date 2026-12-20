@@ -91,9 +91,6 @@ export function createParkGuard(scheduleClear: (fn: () => void) => void = (fn) =
 
 const guard = createParkGuard();
 
-/** True while the page is parked in a still-key window. */
-export const isIdleParked = () => guard.isParked();
-
 /** True during a park-induced blur or wake-induced focus event dispatch. */
 export const isIdleParkEvent = () => guard.isParkEvent();
 

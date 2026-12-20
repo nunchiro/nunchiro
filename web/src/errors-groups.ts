@@ -44,6 +44,7 @@ export const GROUPS: Record<string, string[]> = {
     "plugin {} has no panel, command or check {}", "plugin {} has no setting {}", "plugin {} has no command {}", "no run of {} to read", "no plugin {}", // plugins.rs: a plugin or part that left since the window read the list
     "no trigger {}", "install card is no longer waiting", // schedule/triggers.rs: Pause on a trigger's card after the trigger was removed
     'this question is no longer open', // ledger/item_ops.rs: an item question answered after its task asked another
+    'unknown skill: {}', // library/index.rs: skill lookup in library index
   ],
   'err.h.fileBad': [
     '{}: not a regular file', 'the outward hook could not be written', // events.rs: a journal day file; sessions/spawn.rs: Codex's hooks file has no hook list
@@ -59,7 +60,7 @@ export const GROUPS: Record<string, string[]> = {
     '{}; fix agents.toml, then run the check again', '{} command: {}', 'unsupported approvals store version', 'invalid approvals store relationship',
     'settings.stale_minutes must be 1 to 1440', 'settings.done_days must be 1, 7 or 30', 'invalid board store: {}', 'unsupported board store version', 'invalid board seen markers', 'invalid board held drag relationship', 'invalid board resolutions', 'invalid board store columns', 'invalid board store column relationship', 'duplicate board store state', 'invalid board manual card relationship', 'invalid board card history', 'invalid board waits_on relationship', 'board.toml disappeared during reload', 'board store exceeds 8 MiB', 'invalid or oversized {}', 'board file exceeds limit',
     'unsupported sources version', 'line 1: {}', 'line 1: integration source must be a regular file', 'line 1: integration source exceeds 1 MiB', 'line {}: {}', 'line 1: at most 4096 cards', 'line 1: invalid or duplicate card id', 'line 1: invalid card text', 'line 1: invalid card URL', 'line 1: URL must use http or https with a host',
-    'board.toml: settings is not a table', 'board.toml: {}', 'board.toml would exceed 1 MiB', 'invalid chat cache file', 'invalid legacy metadata', 'legacy extension conflicts with new metadata', 'oversized legacy extension metadata',
+    'board.toml: settings is not a table', 'board.toml: {}', 'board.toml would exceed 1 MiB',
     'chat log is not a regular file', 'oversized chat log record', 'invalid chat log event', 'invalid chat log identity', 'invalid empty chat log', 'chat log count overflow', 'incomplete chat log', 'invalid chat append event', 'oversized chat append event', 'invalid chat log range', 'invalid chat data offset', 'invalid chat cursor relation',
     'invalid or oversized chat metadata', 'invalid chat metadata: {}', 'unsupported Stop store version', 'invalid Stop lock', 'invalid or unsupported chat metadata', 'transcript is not a regular file',
     'the log is too large', 'trust_level for {} is not trusted or untrusted', 'cannot read {} ({})', 'over {} bytes', 'sandbox_mode in {} is not a string', 'send log limit exceeded', 'invalid send log relationship', 'invalid send queue relationship',
@@ -80,6 +81,7 @@ export const GROUPS: Record<string, string[]> = {
     "skill folder unreadable: {}", "skill file unreadable: {}", "existing skill file is unsafe or oversized", "existing skill file unreadable: {}", // team/bot_skills.rs: bot-scoped skill I/O
     "local skill is not a readable directory", "local skill is not a readable directory: {}", "local skill entry is neither a directory nor a symlink", "skill file not found: {}", "disabled global backup metadata mismatch", "backup metadata missing symlink target", // team/bot_skills.rs: local skill and backup validation
     "unsupported bot reach version: {}", "bot reach folder is a symlink or file: {}", "bot reach folder unreadable: {}", "bot reach folder unsafe: {}", "bot reach sidecar is a symlink or non-regular file", "bot reach sidecar unreadable: {}", "bot reach sidecar exceeds size limit", "bot reach sidecar invalid: {}", "bot reach sidecar not removed: {}", // team/reach.rs: bot reach sidecar I/O
+    "skill {}: unreadable SKILL.md: {}", "skill {}: SKILL.md escapes bundle root", "skill {}: SKILL.md is not valid UTF-8", "skill {}: file {} unreadable: {}", "skill {}: file {} escapes bundle root", "skill {}: file {} is not valid UTF-8", "skill {}: unreadable root_dir: {}", "{}: exceeds max size ({} bytes > {} bytes)", "{}: exceeds max size ({} bytes)", // library/{index,project,scan}.rs: skill library bundle validation and scanning
   ],
   'err.h.limit': [
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
@@ -119,13 +121,13 @@ export const GROUPS: Record<string, string[]> = {
     'start folder is not a managed worktree of this project', 'folder cannot be combined with worktree or resume', 'invalid repository name', 'the repository has no parent folder', 'worktrees_dir must be absolute', 'invalid project',
     'project must be an absolute path of at most {} bytes without NUL', 'duplicate in {}', 'a project is in two groups', '{} is not a folder', 'invalid widget name: use a-z, 0-9, - and _ (up to 64, not starting with - or _)', 'invalid network host "{}"',
     '{}: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken', 'shared path "{}" {}', // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
-    'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions
     "fast mode runs on Opus 5.5 or Fable 5.2; pick one of them first", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'project: a full folder path', 'a server named {} is already added for {}; remove it first or pick another name', // extensions.rs: an MCP server added for one project
     "not a \"{}\" value", // plugins.rs: a plugin setting's value
     "the repository is owner/name", "a labeled trigger needs the label", "template reach refused: {}", "routines require the bot part to be checked or already installed", "routines require an installed bot", "skills require the bot part to be checked or already installed", "skills require an installed bot", "template bot.seat chief is only allowed in Home", "connect a GitHub origin remote before installing a GitHub trigger", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
   ],
   'err.h.notFor': [
+    'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions
     'a sandboxed writer must stay in its checkout', "the replacement exceeds the writer's permissions",
     'not a repository of a PR an agent created or you watch', 'no project here has this GitLab project as its origin', "no config folder for the agent's own account", 'only Claude and Codex have a command to approve', 'this service has no sign-in command', 'this service has no sign-out command', 'merge is only for a PR an agent made or you pinned', 'a shell session has no model picker', "an ACP agent has no model picker here", "an ACP agent's effort is set in the agent",
     'only Claude, Codex, and ACP agents have a permission setting', 'only Claude sessions have a live permission-mode cycle', 'this agent does not support that mode', 'launch-only mode changes are only available on local owner sessions', 'skip permissions is not in this session\'s mode cycle: {}', 'this session\'s mode cycle has no {}', 'Side chat requires Claude, Codex, or an ACP agent', 'ACP Side chat requires macOS Seatbelt read-only enforcement', 'ACP Side chat cannot run read-only when Nunchiro home is inside the project folder', 'an account is only for claude or codex sessions', 'an account is only for claude or codex seats',
@@ -178,6 +180,7 @@ export const GROUPS: Record<string, string[]> = {
     'account folder: {}', 'could not make {}: {}', 'logout status: {}', 'account trash: {}', 'account remove: {}', 'agents.toml: {}', '{} could not be saved: {}', '{} is unreadable: {}', 'could not save the library: {}', 'worktree start failed: {}', 'worktree metadata failed: {}; inspect {}',
     'the home\'s path cannot be named to the keychain', 'secrets not encoded', 'could not run curl: {}',
     'could not resolve local skill directory: {}', 'could not inspect local skill directory: {}', 'could not read local skill directory', 'could not read local skill symlink: {}', 'could not disable global symlink: {}', 'could not move global skill to backup: {}', 'could not remove skill file: {}', 'could not recreate global skills folder: {}', 'could not restore global skill symlink: {}', 'could not restore global skill directory: {}', // team/bot_skills.rs: local skill filesystem I/O
+    'codex auth.json symlink failed: {}', // library/project.rs: projected Codex home auth symlink
   ],
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [

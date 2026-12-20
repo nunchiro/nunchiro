@@ -38,6 +38,33 @@ fn output(home: &Path, id: &str) -> String {
         _ => String::new(),
     }
 }
+fn staff_reviewer(home: &Path, token: &str, id: &str) -> (String, String) {
+    let staff = raw(
+        home,
+        token,
+        json!({"op":"task","operation":"staff","id":id,"text":"Reviewer"}),
+    );
+    let started = raw(
+        home,
+        token,
+        json!({"op":"start","session":staff["Ok"]["session"],"folder":staff["Ok"]["folder"]}),
+    );
+    let sid = started["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("staff: {staff}\nstart: {started}"))
+        .to_string();
+    let mut seat_token = String::new();
+    wait("no token printed", || {
+        output(home, &sid)
+            .split("TOKEN=")
+            .nth(1)
+            .and_then(|t| t.split('.').next())
+            .filter(|t| !t.is_empty())
+            .map(|t| seat_token = t.to_string())
+            .is_some()
+    });
+    (sid, seat_token)
+}
 
 const USER_ONLY: &str = "only the user changes this place's rules";
 
@@ -626,8 +653,21 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
             .is_some_and(|e| e.contains("src/tax.py, under a required review path")),
         "{no}"
     );
-    // A reviewer seat passes it.
-    let (_, review_token) = start(&coord_token, wt, "review-tax");
+    // An ad-hoc read-only session (not staffed as a verdict-capable role) cannot pass a task.
+    let (adhoc, adhoc_token) = start(&coord_token, wt, "review-tax");
+    let refused = task(
+        &adhoc_token,
+        json!({"operation":"pass","id":"t1","text":"fine"}),
+    );
+    assert!(
+        refused["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only a reviewer seat of task t1")),
+        "{refused}"
+    );
+    raw(&home, owner, json!({"op":"close","id":adhoc}));
+    // A staffed Reviewer seat passes it.
+    let (_, review_token) = staff_reviewer(&home, &coord_token, "t1");
     let pass = task(
         &review_token,
         json!({"operation":"pass","id":"t1","text":"fine"}),
@@ -858,7 +898,7 @@ impl Gaps {
         }
         git(&g.wt, &["add", "."]);
         git(&g.wt, &["commit", "-q", "-m", "tax"]);
-        g.review_token = g.start(&g.coord_token, &g.wt, "review-tax").1;
+        g.review_token = staff_reviewer(&g.home, &g.coord_token, "t1").1;
         let pass = g.task(
             &g.review_token,
             json!({"operation":"pass","id":"t1","text":"fine"}),
@@ -1535,7 +1575,7 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
     assert!(user("coordinator", &beta)["Ok"].is_object());
     let listed = task(owner, json!({"operation":"list","project":proj}));
     assert_eq!(listed["Ok"]["tasks"][0]["lead"], json!(beta), "{listed}");
-    let (_, review_token) = start(&beta_token, wt, "review-tax");
+    let (_, review_token) = staff_reviewer(&home, &beta_token, "t1");
     let pass = task(
         &review_token,
         json!({"operation":"pass","id":"t1","text":"fine"}),

@@ -115,6 +115,7 @@ pub mod extensions;
 // v2-10c
 mod judge; // the user's judge, sandboxed, never with the owner's authority
 pub mod ledger; // ticket 990 slice g: the job ledger
+pub mod library;
 pub mod libs;
 pub mod liveness; // ORCH-2 O2-05: seat state and the item stall watch (Phase 0b: shadow only)
 pub mod notes; // ticket 990 slice h: accepted notes

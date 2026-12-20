@@ -1,6 +1,6 @@
 //! Shown-only live working activity (`attention.activity`) and in-memory subagent tracking.
 use crate::api::AgentKind;
-use crate::chat::kids::fold;
+use crate::chat::kids::{KidState, Kids, fold};
 use crate::queue::{Queue, child_counts::running_subagents};
 use serde_json::Value;
 use std::sync::atomic::Ordering;
@@ -345,10 +345,14 @@ impl Queue {
                     .hook_subagents
                     .remove(id)
                     .is_some_and(|s| !s.is_empty());
-                let had_kids = self
-                    .subagents
-                    .remove(id)
-                    .is_some_and(|k| running_subagents(&k) > 0);
+                // A background agent can outlive its parent's turn.
+                let had_kids = self.subagents.get_mut(id).is_some_and(|k| {
+                    let before = running_subagents(k);
+                    k.kids.retain(|child| child.state == KidState::Working);
+                    k.launches
+                        .retain(|_, launch| k.kids.iter().any(|child| &child.id == launch));
+                    before != running_subagents(k)
+                });
                 if had_hooks || had_kids {
                     self.revision.fetch_add(1, Ordering::SeqCst);
                 }
@@ -383,6 +387,41 @@ impl Queue {
             fold(kind, record, entry);
         }
         if running_subagents(entry) != before {
+            self.revision.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Only unresolved launches need a child transcript check. Copy no finished history.
+    pub(crate) fn pending_children(&self, id: &str) -> Option<Kids> {
+        let known = self.subagents.get(id)?;
+        let mut pending = Kids::default();
+        pending.kids.extend(
+            known
+                .kids
+                .iter()
+                .filter(|k| matches!(k.state, KidState::Working | KidState::Unknown))
+                .cloned(),
+        );
+        (!pending.kids.is_empty()).then_some(pending)
+    }
+
+    pub(crate) fn apply_child_ends(&mut self, id: &str, checked: Kids) {
+        let Some(known) = self.subagents.get_mut(id) else {
+            return;
+        };
+        let before = running_subagents(known);
+        for child in checked.kids {
+            if matches!(child.state, KidState::Done | KidState::Failed)
+                && let Some(kid) = known
+                    .kids
+                    .iter_mut()
+                    .find(|k| k.id == child.id && k.started_at == child.started_at)
+                && matches!(kid.state, KidState::Working | KidState::Unknown)
+            {
+                kid.state = child.state;
+            }
+        }
+        if running_subagents(known) != before {
             self.revision.fetch_add(1, Ordering::SeqCst);
         }
     }

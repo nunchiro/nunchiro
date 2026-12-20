@@ -526,8 +526,12 @@ impl Sessions {
     pub(super) fn clear_box_first(&mut self, id: &str) -> Result<(), String> {
         // An automatic line left typed after its dropped Enter is the core's own words; words typed by hand
         // since then (`edited`) are the owner's, and nothing is cleared.
+        // Ctrl+U is a request. Only a later empty screen confirms the paste is gone.
+        if self.entry(id)?.delivery.left_typed && self.box_empty(id) {
+            self.entry(id)?.delivery.left_typed = false;
+        }
         let entry = self.entry(id)?;
-        let left = std::mem::take(&mut entry.delivery.left_typed) && !entry.delivery.input.edited();
+        let left = entry.delivery.left_typed && !entry.delivery.input.edited();
         if !std::mem::take(&mut entry.observer.clear_box) && !left {
             return Ok(());
         }
@@ -994,19 +998,17 @@ pub(super) fn retire_send(
     log.push(send);
 }
 /// `screen` (a `Screen::text`) with line `at`, the input box row, cut to its mark: the box read as empty. Only when that
-/// row is also the one `Input::prepare` reads (the last line led by a mark at any indent); else `screen` as it is.
+/// row is also the one `Input::prepare` reads. An indented mark below it can still hold a command.
 pub(super) fn suggestion_cleared(screen: &str, at: usize) -> String {
-    let marked = |l: &&str| l.trim_start().starts_with(['❯', '›']);
     let mut lines: Vec<&str> = screen.lines().collect();
-    match lines.get(at).copied() {
-        Some(row) if lines.iter().rposition(marked) == Some(at) && row.starts_with(['❯', '›']) =>
-        {
-            let mark = &row[..row.chars().next().map_or(0, char::len_utf8)];
-            lines[at] = mark;
-            lines.join("\n")
-        }
-        _ => screen.into(),
+    if let Some((row, text)) = crate::delivery::input_row(screen)
+        && row == at
+        && lines[at].starts_with(['❯', '›', '>'])
+    {
+        lines[at] = &lines[at][..lines[at].len() - text.len()];
+        return lines.join("\n");
     }
+    screen.into()
 }
 
 pub(super) fn handle_chat_knock(sessions: &mut Sessions, chat: ChatReq) -> Response {
@@ -1101,6 +1103,32 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
     Ok(Reply::Ack)
 }
 
+/// Only an intact queued paste can be cleared inline. Take Back covers other senders,
+/// while a dropped owner paste must match the specific row we still track.
+fn replaceable_copy(sessions: &Sessions, id: &str) -> bool {
+    let entry = &sessions.entries[id];
+    let Some(copy) = &entry.delivery.dropped_copy else {
+        return sessions
+            .taken_back_row(id)
+            .is_some_and(|row| !sessions.send_meta.clean_wait.contains_key(&row));
+    };
+    if !entry.delivery.left_typed
+        || entry.observer.behind
+        || entry.delivery.input.edited()
+        || copy.hand_typed.as_deref() != Some("")
+        || sessions.send_meta.clean_wait.contains_key(&copy.send_id)
+    {
+        return false;
+    }
+    let shown = box_text(&entry.observer.screen.text(), entry.meta.kind);
+    entry.meta.send_queue.iter().any(|row| {
+        row.id == copy.send_id
+            && row.sender == "user"
+            && row.status == "queued"
+            && shown.as_deref() == Some(row.content.as_str())
+    })
+}
+
 /// Composer-mode gate for `SendText`: handles ACP, dialogs, pending Enters, and gap-rule queuing.
 /// Returns `Ok(Some(reply))` when the text was handled or queued without writing raw PTY bytes.
 fn composer_send_text(
@@ -1152,7 +1180,9 @@ fn composer_send_text(
     let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
     let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
     if !words.trim().is_empty()
-        && (sessions.owner_text(id) || joinable(&words) && sessions.has_attached(id))
+        && (sessions.owner_text(id)
+            || sessions.unread_copy(id) && !replaceable_copy(sessions, id)
+            || joinable(&words) && sessions.has_attached(id))
     {
         crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;
         sessions.begin_send("user", id, words, vec![], true, "queued")?;

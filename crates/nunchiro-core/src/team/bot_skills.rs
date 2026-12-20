@@ -271,9 +271,12 @@ pub fn load_bot_skills(team_dir: &Path, bot_id: &str) -> Vec<(String, String)> {
         .collect();
     names.sort();
     let mut out = Vec::new();
-    for name in names.into_iter().take(MAX_BOT_SKILLS) {
+    for name in names.into_iter().take(MAX_SCAN_ENTRIES) {
         if let Some(text) = read_verified_skill(&skills_fd, &name) {
             out.push((name, text));
+            if out.len() >= MAX_BOT_SKILLS {
+                break;
+            }
         }
     }
     out

@@ -6,8 +6,6 @@
 # reused), and prints the app path. It never installs: (~)/Applications is the owner's.
 #   build-rc.sh            builds .scratch/rc/Nunchiro RC.app, the app you start
 #   build-rc.sh --verify APP  checks a built APP's RC identity (verify below) and builds nothing
-#   build-rc.sh --publish  G2: leaves that app alone (it may be running) and puts a newer signed build in
-#                          .scratch/rc/update/; the running RC offers it in its status bar (app/src-tauri/src/rc_update.rs)
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd -P)
@@ -46,15 +44,13 @@ if [ "${1:-}" = --verify ] && [ $# = 2 ]; then
   verify "$app"
   exit 0
 fi
-publish=
 case "$*" in
   "") ;;
-  --publish) publish=1 ;;
-  *) die "usage: build-rc.sh [--publish | --verify APP]" ;;
+  *) die "usage: build-rc.sh [--verify APP]" ;;
 esac
 
 # Refused before anything is made: a link here could lead to (~)/Applications, where the owner's Nunchiro.app lives.
-for d in .scratch .scratch/rc .scratch/rc/update .scratch/rc/publish; do
+for d in .scratch .scratch/rc; do
   if [ -L "$d" ]; then die "refused: $d is a symlink (to $(readlink "$d")); the RC builds only into $root/.scratch/rc"; fi
 done
 mkdir -p .scratch/rc
@@ -94,14 +90,7 @@ built="$CARGO_TARGET_DIR/release/bundle/macos/Nunchiro RC.app"
 [ -f "$built/Contents/Info.plist" ] || die "tauri made no $built"
 id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$built/Contents/Info.plist")
 [ "$id" = "$RC_ID" ] || die "refused: the bundle id is $id, not $RC_ID"
-# A publish must not touch .scratch/rc/Nunchiro RC.app: that is the build about to be updated.
-dest=$out
-if [ -n "$publish" ]; then
-  dest=$out/publish
-  rm -rf "$dest"
-  mkdir "$dest"
-fi
-app="$dest/Nunchiro RC.app"
+app="$out/Nunchiro RC.app"
 rm -rf "$app"
 cp -R "$built" "$app"
 # The window prefers the CLI next to it; one found on PATH would be the owner's install.
@@ -110,30 +99,4 @@ mkdir -p "$app/Contents/Helpers"
 sh "$root/helper/build-helper.sh" --out "$app/Contents/Helpers" --channel rc --version "$version" --build "$stamp" >&2 || die "could not build RC Nunchiro Hands.app"
 scripts/local-signing.sh sign "$app" >&2
 verify "$app"
-if [ -z "$publish" ]; then
-  echo "$app"
-  exit 0
-fi
-
-# The archive is made here, from the final app: Tauri's own artifact has no CLI inside and the wrong code signature.
-update=$out/update
-mkdir -p "$update"
-case $(uname -m) in
-  arm64) arch=aarch64 ;;
-  x86_64) arch=x86_64 ;;
-  *) die "no updater platform for $(uname -m)" ;;
-esac
-tmp=$update/.incoming
-rm -rf "$tmp"
-mkdir "$tmp"
-COPYFILE_DISABLE=1 tar --no-mac-metadata -C "$dest" -czf "$tmp/Nunchiro-RC.app.tar.gz" "Nunchiro RC.app"
-signer sign -f "$KEY" -p "" --app-version "$version" "$tmp/Nunchiro-RC.app.tar.gz" || die "could not sign the archive"
-# Port 0 is a placeholder: the running RC serves this file and puts in the port it bound (rc_update.rs `answer`).
-printf '{\n  "version": "%s",\n  "pub_date": "%s",\n  "platforms": {\n    "darwin-%s": {\n      "signature": "%s",\n      "url": "http://127.0.0.1:0/Nunchiro-RC.app.tar.gz"\n    }\n  }\n}\n' \
-  "$version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$arch" "$(cat "$tmp/Nunchiro-RC.app.tar.gz.sig")" > "$tmp/latest.json"
-# The manifest last: until it moves, a check still sees the previous complete publish.
-mv -f "$tmp/Nunchiro-RC.app.tar.gz" "$tmp/Nunchiro-RC.app.tar.gz.sig" "$update/"
-mv -f "$tmp/latest.json" "$update/latest.json"
-rm -rf "$tmp" "$dest"
-echo "build-rc: published $version" >&2
-echo "$update/latest.json"
+echo "$app"

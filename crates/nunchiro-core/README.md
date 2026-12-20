@@ -346,8 +346,8 @@ Reads use the same 1 MiB batch/partial-line handling and validated agent path. T
 history on disk, with append-only length-prefixed event records (`<uuid>.events`) and fixed-width
 8-byte offsets (`<uuid>.index`). Small version-2 `<conversation>.json` metadata commits source
 identity, byte cursor, generation and log positions atomically; uncommitted log tails are trimmed
-on the next append. Version-1 caches upgrade by streaming events and Stop texts. Invalid/newer
-metadata remains untouched. Stop text has its own version-1 `<conversation>.stops.json`, event log
+on the next append. Invalid, older or newer metadata remains untouched.
+Stop text has its own version-1 `<conversation>.stops.json`, event log
 and `.stops.lock`; a successful hook acknowledgment follows fsync and atomic metadata commit.
 The Stop queue/waiting effects retain their existing order under the registry lock; only the
 chat append runs afterward, with a 750 ms wait. A timeout is an error, leaving the hook journal

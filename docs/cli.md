@@ -1975,10 +1975,14 @@ live skill before approval: stages the proposed bytes and raises a Skill Diff ca
 Applying uses compare-and-swap on the live file's SHA-256 hash and saves a 30-day rollback backup before replacing
 the live skill.
 
-### `nunchiro skill list`
-Lists built-in skills (`orchestration`, `classic`, `nunchiro`, `team`) and active managed skills under
-`$NUNCHIRO_HOME/skills/<name>/SKILL.md` with their 8-character content hash. Any active managed skill can be read
-with `nunchiro skill get <name>` (built-in names are never shadowed). Needs no core.
+### `nunchiro skill get <name> [--file <path>] [--project <dir>] [--json]`
+Resolves a skill by name in one unified order across both plain text and `--json`: built-ins (`orchestration`, `classic`, `nunchiro`, `team`) > the current seat's bot skills > managed skills (`$NUNCHIRO_HOME/skills/<name>/SKILL.md`) > read-through multi-file Skill Library bundles (precedence: project-local `.claude/skills`, `.agents/skills`, `.codex/skills` > `$NUNCHIRO_HOME/library/skills` > `~/.agents/skills` > `~/.claude/skills` > `~/.codex/skills` > `~/.gemini/*/skills` and `~/.gemini/skills`). When `--project` is omitted, project-local roots default to the current working directory; symlinked project roots that resolve outside the project folder are ignored. For library bundles, prints `SKILL.md` together with its bundle directory path and sibling files (`references/`, `scripts/`, `templates/`); pass `--file <relpath>` to read one sibling file inside the bundle (path traversal, control characters, and symlinks escaping the bundle are refused; `--file` on non-bundle bot or managed skills returns an error rather than falling through). Pass `--json` for structured metadata and content (`source` is `"built-in"`, `"bot"`, `"managed"`, or the library root origin). Needs no core.
+
+### `nunchiro skill list [--project <dir>] [--json]`
+Lists all resolved skills in the same unified order across plain text and `--json` (deduplicated by highest-precedence source): built-in skills (`orchestration`, `classic`, `nunchiro`, `team`), the current seat's bot skills, active managed skills under `$NUNCHIRO_HOME/skills/<name>/SKILL.md` with their 8-character content hash, and read-through Skill Library bundles (including `~/.gemini/skills` and `~/.gemini/*/skills`) with their source origin, bundle file count, and description. When `--project` is omitted, project-local roots default to the current working directory. Pass `--json` for machine-readable output with a `source` field on every entry. Needs no core.
+
+### `nunchiro skill find <query> [--project <dir>] [--limit <n>] [--json]`
+Searches discovered Skill Library bundles (including `~/.gemini/skills` and `~/.gemini/*/skills`) by name, description, and YAML frontmatter tags (case-insensitive multi-term match, deterministic relevance ranking). Defaults to 20 results and uses the current working directory when `--project` is omitted; pass `--limit <n>` to cap results, `--project <dir>` to override the project folder, or `--json` for structured output. Needs no core.
 
 ### `nunchiro skill undo <name>`
 Restores the latest saved backup of `$NUNCHIRO_HOME/skills/<name>/SKILL.md` (or removes a newly created skill whose

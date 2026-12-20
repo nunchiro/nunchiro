@@ -1363,3 +1363,14 @@ fn an_owner_prompt_over_a_faint_suggestion_keeps_the_deadline_enter() {
     assert_eq!(got(&f), [paste_1085("my words"), b"\r".to_vec()].concat());
     assert_eq!(status(&f, &mine.id), "delivered");
 }
+
+#[test]
+fn faint_vim_suggestion_accepts_paste_but_refuses_bare_enter() {
+    let screen = claude_box(&faint("/model"))
+        .replace('❯', ">")
+        .replace("footer", "-- INSERT --");
+    let mut f = seat("faint-vim", AgentKind::Claude, &screen);
+    slash_refused(write_row(&mut f, "", &["enter"], false));
+    assert_eq!(got(&f), b"");
+    assert_eq!(write_row(&mut f, "worker done", &[], true), Ok(true));
+}

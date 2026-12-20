@@ -112,7 +112,7 @@ class VerifyStep(unittest.TestCase):
 
     def test_every_build_runs_the_verify_step_on_its_app(self):
         text = SCRIPT.read_text()
-        self.assertLess(text.index('scripts/local-signing.sh sign "$app"'), text.index('verify "$app"\nif [ -z "$publish" ]'))
+        self.assertLess(text.index('scripts/local-signing.sh sign "$app"'), text.index('verify "$app"\necho "$app"'))
         self.assertIn('[ "$id" = "$RC_ID" ] || die "refused: the bundle id is $id, not $RC_ID"', text)
 
 

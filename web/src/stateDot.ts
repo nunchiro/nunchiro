@@ -1,15 +1,10 @@
 // Design book (tree rows and the five states): a session's state is one 8 px dot (`.sdot`, light-glass.css) plus its word.
-import type { RowState } from './tree';
 
 export type DotKind = 'run' | 'you' | 'bad' | 'warn' | 'done' | 'idle';
 
 /** A status word (`shownStatus`, a tab's or the header's `data-s`) as its dot. Asked and stale rest as idle rings. */
 const BY_STATUS: Record<string, DotKind> = { working: 'run', waiting: 'you', failed: 'bad', limited: 'warn', done: 'done' };
 export const dotOfStatus = (s: string): DotKind => BY_STATUS[s] ?? 'idle';
-
-/** A tree row's tone as its dot: an open PR or a merged branch is done; a finished row that still shows (`rest`) too. */
-const BY_TONE: Record<RowState['tone'], DotKind> = { you: 'you', bad: 'bad', run: 'run', warn: 'warn', ok: 'done', done: 'done', idle: 'idle' };
-export const dotOfRow = (r: Pick<RowState, 'tone' | 'rest'>): DotKind => (r.tone === 'idle' && r.rest ? 'done' : BY_TONE[r.tone]);
 
 /** A working row's elapsed time, tabular: "0:42", "4:12", "1:04:12". */
 export const clock = (ms: number) => {

@@ -273,6 +273,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const wait = id ? sendWaits[id] : undefined;
     if (wait === 'stopping') return t('chat.held.stopping');
     if (wait === 'stop_slow') return t('chat.held.stopSlow');
+    if (wait === 'terminal_text') return t('knock.why.terminal_text');
     if (wait === 'switch') return t('chat.held.switch');
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.

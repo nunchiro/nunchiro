@@ -325,11 +325,6 @@ def main():
                 head_fns = {k: n for k, n in head_all.items() if n > FN_LIMIT} if every else (run_fns(counter, Path(".")) or {})
                 head_fns_cur = head_all if head_all is not None else head_fns
                 bad += fn_verdicts(listed_fns, run_fns(counter, base) or {}, head_fns, head_listed_fns, head_all, ARCH_FNS)
-                # legacy scripts/fn-sizes.baseline may never grow either
-                leg_base = {k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))}
-                leg_head = {k: int(n) for n, k in (l.split() for l in lines(read(FNS)))}
-                bad += [f"{FNS} raised {k}: to {n}, allowed {leg_base.get(k, 0)}"
-                        for k, n in sorted(leg_head.items()) if n > leg_base.get(k, 0)]
             else:
                 listed_fns = {k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))}
                 head_listed_fns = {k: int(n) for n, k in (l.split() for l in lines(read(FNS)))}

@@ -117,6 +117,14 @@ test('self_update_about_without_a_folder_is_off', async ({ app }) => {
   await openWindow(app, SELF);
   await openAbout(app);
   await expect(row(app).locator('.sds').first()).toHaveText('Off: no update folder is set.');
+  // Clicking Check now without a folder must stay off instead of claiming "No newer build".
+  await row(app).getByRole('button', { name: 'Check now' }).click();
+  await expect
+    .poll(async () => (await calls(app)).some((c) => c.cmd === 'rc_update_check' && c.args?.manual === true))
+    .toBe(true);
+  await expect(row(app).getByRole('button', { name: 'Check now' })).toBeEnabled();
+  await expect(row(app).locator('.sds').first()).toHaveText('Off: no update folder is set.');
+  await expect(row(app)).not.toContainText('No newer build');
   // Setting the folder sends it to the shell and checks at once.
   const field = row(app).getByRole('textbox', { name: 'Update folder' });
   await field.fill(BUILDS);
@@ -247,4 +255,28 @@ test('about_updates_check_now_shows_checking_feedback_then_up_to_date', async ({
   await expect(btn).toBeEnabled();
   await expect(btn).not.toHaveAttribute('aria-busy', 'true');
   await expect(row(app).locator('.sds').first()).toHaveText('No newer build');
+});
+
+test('about_updates_folder_input_waits_for_in_flight_check', async ({ app }) => {
+  await shell(app, '', null, { checkDefer: true });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  const field = row(app).getByRole('textbox', { name: 'Update folder' });
+  const btn = row(app).getByRole('button', { name: 'Check now' });
+  await btn.click();
+  await expect(btn).toBeDisabled();
+  await expect(field).toBeDisabled();
+  await expect.poll(() => app.evaluate(() => typeof (window as unknown as W).__resolveCheck)).toBe('function');
+  await app.evaluate(() => (window as unknown as W).__resolveCheck?.(null));
+  await expect(field).toBeEnabled();
+  await expect(row(app).locator('.sds').first()).toHaveText('Off: no update folder is set.');
+  // Once the in-flight check finishes, saving a folder triggers a fresh check for that folder.
+  await app.evaluate(() => {
+    const w = window as unknown as W;
+    w.__checkDefer = false;
+    w.__ready = 'def456abc';
+  });
+  await field.fill(BUILDS);
+  await field.press('Enter');
+  await expect(row(app).locator('.sds').first()).toHaveText('New build def456abc ready');
 });

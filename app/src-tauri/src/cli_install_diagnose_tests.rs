@@ -304,12 +304,14 @@ fn diagnose_summary_uses_passive_permissions_without_volumes_probe() {
         code.contains("O_NOFOLLOW") && code.contains("openat"),
         "validate_bundle_path must use descriptor-relative O_NOFOLLOW validation"
     );
+    let expected_full_disk = format!(
+        "full_disk={}",
+        crate::cli_install::full_disk_word(crate::permissions::full_disk_passive())
+    );
     let line = crate::cli_install::passive_permissions_line();
     assert!(
-        line.contains("full_disk=granted")
-            || line.contains("full_disk=not_granted")
-            || line.contains("full_disk=unknown"),
-        "{line}"
+        line.contains(&expected_full_disk),
+        "expected {expected_full_disk} in {line}"
     );
     assert!(line.contains("notifications="), "{line}");
     assert!(line.contains("camera="), "{line}");

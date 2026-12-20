@@ -736,7 +736,7 @@ fn media_word(m: crate::permissions::Media) -> &'static str {
     }
 }
 
-fn full_disk_word(v: Option<bool>) -> &'static str {
+pub(crate) fn full_disk_word(v: Option<bool>) -> &'static str {
     match v {
         Some(true) => "granted",
         Some(false) => "not_granted",

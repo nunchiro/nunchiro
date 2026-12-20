@@ -6,7 +6,7 @@
 // T3 Code's About row (apps/web/src/components/settings/SettingsPanels.tsx `AboutVersionTitle` row, idea only; MIT,
 // Copyright (c) 2026 T3 Tools Inc.); the install states follow Orca (see cli_install.rs).
 import { PLAIN } from '../plainText';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageContext } from './registry';
 import { registerSettingsPage } from './registry';
 import { Row, Sec, Switch, tilde, Why } from '../settings/shell/Row';
@@ -142,22 +142,30 @@ function Updates({ t }: { t: T }) {
     if (!v) return setDetails(null);
     void releaseDetails().then(setDetails, () => setDetails(null));
   };
-  const check = () => {
-    if (checking) return;
+  const checkSeq = useRef(0);
+  const check = (force = false) => {
+    if (checking && !force) return;
+    const seq = ++checkSeq.current;
     setChecking(true);
     setNone(false);
     setError('');
     void checkNow()
       .then(
         (v) => {
+          if (seq !== checkSeq.current) return;
           setFound(v);
           setNone(!v);
           setError('');
           loadDetails(v);
         },
-        setError,
+        (e) => {
+          if (seq !== checkSeq.current) return;
+          setError(e);
+        },
       )
-      .finally(() => setChecking(false));
+      .finally(() => {
+        if (seq === checkSeq.current) setChecking(false);
+      });
   };
   useEffect(() => {
     if (!on) return;
@@ -191,9 +199,19 @@ function Updates({ t }: { t: T }) {
     };
   }, [on]);
   const save = () => {
-    if (folder === null || draft.trim() === folder) return;
+    if (folder === null || checking || draft.trim() === folder) return;
     void updateSource(draft).then(
-      (f) => (setFolder(f), setDraft(f), setFound(null), setDetails(null), setNone(false), setError(''), f && check()),
+      (f) => {
+        checkSeq.current += 1;
+        setFolder(f);
+        setDraft(f);
+        setFound(null);
+        setDetails(null);
+        setNone(false);
+        setError('');
+        if (f) check(true);
+        else setChecking(false);
+      },
       (e) => setError(rawError(e)),
     );
   };
@@ -226,10 +244,10 @@ function Updates({ t }: { t: T }) {
     t('perms.checking')
   ) : found ? (
     t('selfUpdate.ready', { version: found })
-  ) : none ? (
-    t('rc.update.none')
   ) : !hasFeed && folder === '' ? (
     t('selfUpdate.off')
+  ) : none ? (
+    t('rc.update.none')
   ) : (
     t('about.updates.desc')
   );
@@ -273,7 +291,7 @@ function Updates({ t }: { t: T }) {
               {showFolder && (
                 <label className="sds" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
                   {t('selfUpdate.folderDesc')}
-                  <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())} />
+                  <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null || checking} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())} />
                 </label>
               )}
             </div>
@@ -294,7 +312,7 @@ function Updates({ t }: { t: T }) {
               {t('selfUpdate.install')}
             </button>
           ) : (
-            <button className="btn" disabled={!on || checking} aria-busy={checking || undefined} aria-describedby={on ? undefined : 'why-updates'} onClick={check}>
+            <button className="btn" disabled={!on || checking} aria-busy={checking || undefined} aria-describedby={on ? undefined : 'why-updates'} onClick={() => check()}>
               {t('about.updates.check')}
             </button>
           )

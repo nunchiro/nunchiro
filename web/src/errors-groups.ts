@@ -44,6 +44,7 @@ export const GROUPS: Record<string, string[]> = {
     "plugin {} has no panel, command or check {}", "plugin {} has no setting {}", "plugin {} has no command {}", "no run of {} to read", "no plugin {}", // plugins.rs: a plugin or part that left since the window read the list
     "no trigger {}", "install card is no longer waiting", // schedule/triggers.rs: Pause on a trigger's card after the trigger was removed
     'this question is no longer open', // ledger/item_ops.rs: an item question answered after its task asked another
+    'unknown skill: {}', // library/index.rs: skill lookup in library index
   ],
   'err.h.fileBad': [
     '{}: not a regular file', 'the outward hook could not be written', // events.rs: a journal day file; sessions/spawn.rs: Codex's hooks file has no hook list
@@ -80,6 +81,7 @@ export const GROUPS: Record<string, string[]> = {
     "skill folder unreadable: {}", "skill file unreadable: {}", "existing skill file is unsafe or oversized", "existing skill file unreadable: {}", // team/bot_skills.rs: bot-scoped skill I/O
     "local skill is not a readable directory", "local skill is not a readable directory: {}", "local skill entry is neither a directory nor a symlink", "skill file not found: {}", "disabled global backup metadata mismatch", "backup metadata missing symlink target", // team/bot_skills.rs: local skill and backup validation
     "unsupported bot reach version: {}", "bot reach folder is a symlink or file: {}", "bot reach folder unreadable: {}", "bot reach folder unsafe: {}", "bot reach sidecar is a symlink or non-regular file", "bot reach sidecar unreadable: {}", "bot reach sidecar exceeds size limit", "bot reach sidecar invalid: {}", "bot reach sidecar not removed: {}", // team/reach.rs: bot reach sidecar I/O
+    "skill {}: unreadable SKILL.md: {}", "skill {}: SKILL.md escapes bundle root", "skill {}: SKILL.md is not valid UTF-8", "skill {}: file {} unreadable: {}", "skill {}: file {} escapes bundle root", "skill {}: file {} is not valid UTF-8", "skill {}: unreadable root_dir: {}", "{}: exceeds max size ({} bytes > {} bytes)", "{}: exceeds max size ({} bytes)", // library/{index,project,scan}.rs: skill library bundle validation and scanning
   ],
   'err.h.limit': [
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
@@ -174,6 +176,7 @@ export const GROUPS: Record<string, string[]> = {
     'account folder: {}', 'could not make {}: {}', 'logout status: {}', 'account trash: {}', 'account remove: {}', 'agents.toml: {}', '{} could not be saved: {}', '{} is unreadable: {}', 'could not save the library: {}', 'worktree start failed: {}', 'worktree metadata failed: {}; inspect {}',
     'the home\'s path cannot be named to the keychain', 'secrets not encoded', 'could not run curl: {}',
     'could not resolve local skill directory: {}', 'could not inspect local skill directory: {}', 'could not read local skill directory', 'could not read local skill symlink: {}', 'could not disable global symlink: {}', 'could not move global skill to backup: {}', 'could not remove skill file: {}', 'could not recreate global skills folder: {}', 'could not restore global skill symlink: {}', 'could not restore global skill directory: {}', // team/bot_skills.rs: local skill filesystem I/O
+    'codex auth.json symlink failed: {}', // library/project.rs: projected Codex home auth symlink
   ],
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [

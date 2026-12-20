@@ -428,6 +428,7 @@ pub(super) fn sweep_seat_profiles(home: &Path) {
 /// Adjusted Seatbelt specs and per-seat profile guard for a confined managed Antigravity session.
 #[derive(Default)]
 pub(super) struct ConfinedSeat {
+    pub(super) skills_mounted: bool,
     pub(super) daily: Option<crate::sandbox::DailyLock>,
     pub(super) readonly: Option<crate::sandbox::ReadOnlyCheckout>,
     pub(super) guard: Option<SeatProfile>,
@@ -484,6 +485,7 @@ fn create_seat_dir(home: &Path, seat_id: &str) -> Result<(PathBuf, SeatProfile),
 /// For a managed Antigravity runtime running under `DailyLock` or `ReadOnlyCheckout`, redirects `--gemini-dir` and
 /// `GEMINI_HOME` to a fresh per-seat folder under core-owned `<home>/antigravity-seats/` seeded with auth/config files
 /// from `<home>/providers/antigravity/profile` (refusing symlinks), keeping `<home>/providers` strictly non-writable.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_confined_seat(
     home: &Path,
     entry: &Entry,
@@ -492,15 +494,17 @@ pub(super) fn prepare_confined_seat(
     env: &mut Vec<(String, String)>,
     readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
     daily_sandbox: Option<&crate::sandbox::DailyLock>,
+    plan: Option<&crate::library::ProjectionPlan>,
 ) -> Result<ConfinedSeat, String> {
+    let native = plan.filter(|_| native_skills(home, entry, command));
     if !applies(home, entry, command)
         || !is_runtime(command)
-        || (daily_sandbox.is_none() && readonly_sandbox.is_none())
+        || (daily_sandbox.is_none() && readonly_sandbox.is_none() && native.is_none())
     {
         return Ok(ConfinedSeat::default());
     }
     let seat_id = store::new_id()?;
-    prepare_confined_seat_with_id(
+    let mut seat = prepare_confined_seat_with_id(
         home,
         command,
         &seat_id,
@@ -508,7 +512,25 @@ pub(super) fn prepare_confined_seat(
         env,
         readonly_sandbox,
         daily_sandbox,
-    )
+    )?;
+    if let (Some(plan), Some(guard)) = (native, &seat.guard) {
+        crate::library::project::mount(&guard.0.join("config/skills"), plan)?;
+        seat.skills_mounted = true;
+    }
+    Ok(seat)
+}
+
+fn native_skills(home: &Path, entry: &Entry, command: &Path) -> bool {
+    applies(home, entry, command)
+        && matches!(runtime::layout(command), Some(Layout::Current))
+        && !file_token_profile(home)
+}
+
+pub(crate) fn file_token_profile(home: &Path) -> bool {
+    let profile = home.join("providers").join(NAME).join("profile");
+    ["acp_token.json", "antigravity-acp/acp_token.json"]
+        .iter()
+        .any(|p| profile.join(p).exists())
 }
 
 fn prepare_confined_seat_with_id(
@@ -558,6 +580,7 @@ fn prepare_confined_seat_with_id(
         None
     };
     Ok(ConfinedSeat {
+        skills_mounted: false,
         daily,
         readonly,
         guard: Some(guard),

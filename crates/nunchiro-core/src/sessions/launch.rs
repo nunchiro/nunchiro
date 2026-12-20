@@ -179,6 +179,8 @@ pub struct Launch {
     pub(super) seat_home_made: Option<String>,
     /// Teammate (bot) id when this launch opens or resumes a bot seat, used to resolve Named Bot Profile bindings.
     pub(crate) teammate: Option<String>,
+    pub(crate) hat: Option<crate::team::hat::Hat>,
+    pub(super) runtime: super::launch_plan::Runtime,
     /// Effective bot id resolved from session lineage (child/side-chat/resumed child of a bot) for
     /// grants policy without granting teammate-seat ownership.
     pub(super) grants_bot: Option<String>,
@@ -445,6 +447,7 @@ impl Launch {
         crate::agent_update::check_not_updating_start(&self.home, &self.start)
     }
     pub fn prepare(mut self) -> Result<Self, String> {
+        super::launch_plan::take_scope(&mut self)?;
         self.take_no_mcp_arg();
         if self.read_only
             && self.start.kind == AgentKind::Codex
@@ -459,19 +462,7 @@ impl Launch {
         }
         // Ticket 358: refused here, before any worktree exists; `start` reads it again under the lock.
         self.command = crate::approval::check_command(&self.home, self.start.kind)?;
-        // v1a-10: a model or effort is one argv value after `--model`/`-m`; it can never read as a flag.
-        if [&self.start.model, &self.start.effort]
-            .into_iter()
-            .flatten()
-            .any(|v| {
-                v.is_empty()
-                    || v.len() > 100
-                    || v.starts_with('-')
-                    || v.chars().any(|c| c.is_whitespace() || c.is_control())
-            })
-        {
-            return Err("invalid model or effort".into());
-        }
+        check_picks(&self.start)?;
         // v25f F10: a shell needs no project; none given starts it in the user's home (the window does not know $HOME).
         if self.start.kind == AgentKind::Shell && self.start.project.as_os_str().is_empty() {
             self.start.project = std::env::var_os("HOME").ok_or("no HOME")?.into();
@@ -631,7 +622,9 @@ impl Launch {
                     .into(),
             );
         }
+        super::launch_plan::prepare_scope(&mut self)?;
         self.settle_grants_and_lock(limits)?;
+        super::launch_plan::apply_scope(&mut self)?;
         self.read_codex_sandbox();
         self.ask_codex()?;
         self.prepare_checkout_keys()?;
@@ -642,6 +635,7 @@ impl Launch {
         limits: crate::agent_permission::ClaudeLimits,
     ) -> Result<(), String> {
         let (grants, acp_proved_args) = self.resolve_launch_grants()?;
+        super::launch_plan::refresh_source(self, &grants)?;
         if self.home_lock {
             self.prepare_home_lock(limits)?;
         } else if self.permission.is_empty()
@@ -690,7 +684,7 @@ impl Launch {
             }
             None => (None, Default::default(), Vec::new()),
         };
-        let (sealed_servers, project_servers) = if self.home_lock {
+        let (mut sealed_servers, project_servers) = if self.home_lock {
             (
                 crate::extensions::sealed_home_only_names(&self.home)
                     .into_iter()
@@ -702,6 +696,7 @@ impl Launch {
             let scoped = crate::extensions::own_server_names_for(&self.home, &project);
             (scoped.clone(), scoped)
         };
+        let skills = super::launch_plan::scope_inputs(self, skills, &mut sealed_servers)?;
         let (acp_variant, acp_isolation_proved, acp_proved_args) = if self.start.kind
             == AgentKind::Acp
         {
@@ -758,14 +753,7 @@ impl Launch {
         let resolved =
             nunchiro_safety::grants::resolve_launch_grants(&input).map_err(|e| e.to_string())?;
         let mut grants = resolved.effective;
-        if let Some(r) = &self.routing {
-            let a = &r.plan.authority;
-            grants.mcp_servers.retain(|name| a.mcp.allows(name));
-            grants.skills.retain(|name| a.skills.allows(name));
-            if a.native_mcp == crate::api::NativeMcp::Off {
-                grants.native_mcp = a.native_mcp;
-            }
-        }
+        super::launch_plan::limit_scope(self, &mut grants)?;
         Ok((grants, acp_proved_args))
     }
     fn prepare_home_lock(
@@ -1342,6 +1330,10 @@ impl Launch {
         codex_source_home_for(account_dir)
     }
     pub(super) fn prepare_isolated_codex_home(&mut self) -> Result<(), String> {
+        // A rejected resume must not scrub the running seat's skills or authentication.
+        if self.conversation_running {
+            return Err("conversation is already running".into());
+        }
         if self.effective_codex_home().is_some() {
             return Ok(());
         }
@@ -1354,7 +1346,11 @@ impl Launch {
             &self.home,
             key,
             source.as_deref(),
-            true,
+            self.no_mcp
+                || self
+                    .effective_grants
+                    .as_ref()
+                    .is_none_or(|g| g.native_mcp == crate::api::NativeMcp::Off),
         )?;
         crate::sandbox::daily::empty_seat_trash(&self.home, key);
         self.isolated_codex_home = Some(made_home);
@@ -1613,6 +1609,7 @@ impl Drop for Launch {
                 &self.id,
             );
         }
+        super::launch_plan::cleanup(&self.home, &self.id);
         let _ = fs::remove_file(self.home.join(format!("hooks-{}.json", self.id)));
         crate::sandbox::daily::remove_daily_profile(&self.home, &self.id);
         if let Some(key) = &self.seat_home_made {

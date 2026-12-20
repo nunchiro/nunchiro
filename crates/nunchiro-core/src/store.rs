@@ -599,6 +599,19 @@ fn open_checked(path: &Path, flags: i32) -> std::io::Result<fs::File> {
 pub(crate) const READ_MAX: u64 = 1 << 20;
 /// `settings.json`'s cap: room for every feature the limits allow (256 values of 4 KiB, flat) and the rest of the file.
 pub(crate) const SETTINGS_READ_MAX: u64 = 4 << 20;
+/// Managed accounts refuse links. A user dotfile may point to an owner-controlled regular file.
+pub(crate) fn read_dotfile(path: &Path, managed: bool) -> std::io::Result<Vec<u8>> {
+    use std::os::unix::fs::MetadataExt;
+    if managed {
+        return read_regular(path);
+    }
+    let file = open_regular_following(path)?;
+    let m = file.metadata()?;
+    if m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o022 != 0 {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    read_capped(file, READ_MAX)
+}
 /// `fs::read` through `open_regular`: a link, FIFO, device or folder is refused instead of read (or waited on), and a
 /// file over `READ_MAX` is an error.
 pub(crate) fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {

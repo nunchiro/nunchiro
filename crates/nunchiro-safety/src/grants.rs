@@ -265,3 +265,23 @@ pub fn resolve_launch_grants(
     }
     Ok(ResolvedLaunchGrants { effective })
 }
+
+/// Only declared readers can participate in the meet of a non-writing seat.
+pub fn meet_servers(
+    seat: &crate::authority::Authority,
+    bot: Option<&crate::authority::Authority>,
+    requested: &[String],
+    readers: impl IntoIterator<Item = String>,
+) -> Result<crate::authority::Authority, crate::authority::AuthorityShort> {
+    use crate::authority::{self, Allow, Authority, Need};
+    let mut scope = Authority::top();
+    if !seat.write || bot.is_some_and(|b| !b.write) {
+        scope.mcp = Allow::only(readers);
+        scope.native_mcp = NativeMcp::Off;
+    }
+    let need = Need {
+        mcp: requested.iter().cloned().collect(),
+        ..Need::default()
+    };
+    authority::meet(seat, &scope, &Authority::top(), bot, None, &[], &need)
+}

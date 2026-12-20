@@ -107,29 +107,6 @@ impl Sessions {
             || ledger.seats_read_only(prior);
         ledger.reseat(prior, id, read_only)
     }
-    fn claude_ext_flags(
-        &self,
-        locked: bool,
-        no_mcp: bool,
-        permission: &[String],
-        project: &Path,
-        cwd: &Path,
-        effective_grants: Option<&crate::api::EffectiveGrants>,
-    ) -> Result<Vec<std::ffi::OsString>, String> {
-        if let Some(grants) = effective_grants {
-            return claude_ext_flags_for_grants(&self.home, &self.settings, locked, grants);
-        }
-        let connectors_off = no_mcp || permission.iter().any(|a| a == "--strict-mcp-config");
-        extension_flags(
-            &self.home,
-            &self.settings,
-            AgentKind::Claude,
-            locked,
-            connectors_off,
-            project,
-            cwd,
-        )
-    }
     fn codex_ext_flags(
         &self,
         locked: bool,
@@ -198,6 +175,7 @@ impl Sessions {
         teammate: Option<&str>,
         effective_grants: Option<&crate::api::EffectiveGrants>,
         isolated_codex_home: Option<&Path>,
+        runtime: &super::launch_plan::Runtime,
     ) -> Result<Session, String> {
         let agent;
         let program = match start.kind {
@@ -325,32 +303,23 @@ impl Sessions {
                 }
             }
             AgentKind::Claude => {
-                // v1b-07: Claude's `--add-dir` takes several values (`<directories...>`); ticket 276 round 3: it goes
-                // first, so the `--session-id`/`--resume` that always follows ends the list, never the user's prompt.
-                if let Some((_, folder)) = &artifacts {
-                    cmd.arg("--add-dir");
-                    cmd.arg(folder);
-                }
-                cmd.arg(if start.resume.is_some() {
-                    "--resume"
-                } else {
-                    "--session-id"
-                });
-                cmd.arg(agent_session_id.as_ref().unwrap());
-                if let Some(model) = &start.model {
-                    cmd.args(["--model", model]);
-                }
-                if let Some(effort) = &start.effort {
-                    cmd.args(["--effort", effort]);
-                }
+                claude_args(
+                    &mut cmd,
+                    start,
+                    artifacts.as_ref().map(|(_, p)| p.as_path()),
+                    agent_session_id.as_deref().unwrap(),
+                    runtime,
+                );
                 cmd.args(permission); // ticket 362
-                cmd.args(self.claude_ext_flags(
+                cmd.args(claude_ext_flags(
+                    self,
                     home_mode.is_some(),
                     no_mcp,
                     permission,
                     project,
                     cwd,
                     effective_grants,
+                    runtime,
                 )?);
             }
             AgentKind::Codex => {
@@ -395,19 +364,7 @@ impl Sessions {
                     ext,
                     effective_grants,
                 )?);
-                if let Some(resume) = &start.resume {
-                    cmd.args(["resume", resume]);
-                }
-                if let Some(model) = &start.model {
-                    cmd.args(["-m", model]);
-                }
-                if let Some(effort) = &start.effort {
-                    cmd.arg("-c");
-                    cmd.arg(format!(
-                        "model_reasoning_effort={}",
-                        serde_json::to_string(effort).unwrap()
-                    ));
-                }
+                codex_picks(&mut cmd, start, runtime);
                 // v1b-07: a writable root. v1b-35: Codex 0.161.0 exits at start on `--add-dir` under a read-only
                 // sandbox, so a read-only session gets none (the folder and variable stay; it cannot write there).
                 // v1b-38: read-only from the launch args or Codex's config layers.
@@ -428,6 +385,11 @@ impl Sessions {
         // v1b-07: the per-session settings file also carries the artifact folder's permission rules, with or without
         // hooks.
         let mut settings = serde_json::Map::new();
+        if start.kind == AgentKind::Claude
+            && let Some(plan) = &runtime.plan
+        {
+            crate::library::project::overlay(plan, &mut settings);
+        }
         if let Some(m) = self
             .start_modes
             .as_ref()
@@ -664,6 +626,7 @@ impl Sessions {
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
+            skill_seat: runtime.row.clone(),
             codex_home: daily_sandbox
                 .and_then(|spec| spec.codex_home.clone())
                 .or_else(|| isolated_codex_home.map(Path::to_path_buf)),
@@ -1275,6 +1238,7 @@ pub(crate) fn claude_extension_flags_for_test(
         cwd,
     )
 }
+#[cfg(test)]
 pub(super) fn extension_flags(
     home: &Path,
     settings: &Settings,
@@ -1307,20 +1271,46 @@ pub(super) fn extension_flags_for(
     cwd: &Path,
     config_dir: Option<&Path>,
 ) -> Result<Vec<std::ffi::OsString>, String> {
+    scoped_extensions(
+        home,
+        settings,
+        kind,
+        locked,
+        connectors_off,
+        project,
+        cwd,
+        config_dir,
+        None,
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn scoped_extensions(
+    home: &Path,
+    settings: &Settings,
+    kind: AgentKind,
+    locked: bool,
+    connectors_off: bool,
+    project: &Path,
+    cwd: &Path,
+    config_dir: Option<&Path>,
+    seat: Option<&Path>,
+) -> Result<Vec<std::ffi::OsString>, String> {
     let on = crate::extensions::enabled(settings.feature(crate::extensions::ENABLED_KEY));
     let default_on = crate::extensions::default_on(&on);
     let mut out: Vec<std::ffi::OsString> = vec![];
     match kind {
         AgentKind::Claude => {
-            if default_on {
-                out.push("--plugin-dir".into());
-                out.push(skill::install(home, settings.orchestration.enabled)?.into_os_string());
-            }
+            out.extend(skill::plugin_dirs(
+                home,
+                settings.orchestration.enabled,
+                default_on,
+                seat,
+            )?);
             if locked {
                 if !connectors_off && crate::home_lock::in_home(home, cwd) {
                     out.extend(crate::extensions::claude_home_only_mcp_flags(home));
                 }
-            } else {
+            } else if seat.is_none() {
                 out.extend(crate::extensions::claude_flags(home, &on, project));
                 out.extend(crate::plugins::skills::claude_skill_flags(home));
                 out.extend(crate::team::skills::claude_skill_flags(home));
@@ -1515,14 +1505,17 @@ fn claude_ext_flags_for_grants(
     settings: &Settings,
     locked: bool,
     grants: &crate::api::EffectiveGrants,
+    seat: Option<&Path>,
 ) -> Result<Vec<std::ffi::OsString>, String> {
     let on = crate::extensions::enabled(settings.feature(crate::extensions::ENABLED_KEY));
     let mut out: Vec<std::ffi::OsString> = vec![];
-    if crate::extensions::default_on(&on) {
-        out.push("--plugin-dir".into());
-        out.push(skill::install(home, settings.orchestration.enabled)?.into_os_string());
-    }
-    if !locked {
+    out.extend(skill::plugin_dirs(
+        home,
+        settings.orchestration.enabled,
+        crate::extensions::default_on(&on),
+        seat,
+    )?);
+    if !locked && seat.is_none() {
         out.extend(crate::extensions::claude_plugin_dir_flags(home, &on));
         out.extend(crate::plugins::skills::claude_skill_flags(home));
         out.extend(crate::team::skills::claude_skill_flags(home));
@@ -1716,4 +1709,142 @@ fn collect_prior_resumed(entries: &BTreeMap<String, Entry>, prior_ids: &[String]
         })
         .take(64)
         .collect()
+}
+
+fn claude_args(
+    cmd: &mut portable_pty::CommandBuilder,
+    start: &StartSession,
+    folder: Option<&Path>,
+    session: &str,
+    runtime: &super::launch_plan::Runtime,
+) {
+    // v1b-07: Claude's `--add-dir` takes several values (`<directories...>`); ticket 276 round 3: it goes
+    // first, so the `--session-id`/`--resume` that always follows ends the list, never the user's prompt.
+    if let Some(folder) = folder {
+        cmd.arg("--add-dir");
+        cmd.arg(folder);
+    }
+    cmd.arg(if start.resume.is_some() {
+        "--resume"
+    } else {
+        "--session-id"
+    });
+    cmd.arg(session);
+    if let Some(model) = &start.model {
+        cmd.args(["--model", model]);
+    }
+    if let Some(effort) = &start.effort {
+        cmd.args(["--effort", effort]);
+    }
+    if let Some(file) = &runtime.mcp_file {
+        cmd.arg("--mcp-config");
+        cmd.arg(file);
+    }
+    if let Some(file) = &runtime.soul {
+        cmd.arg("--append-system-prompt-file");
+        cmd.arg(file);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn claude_ext_flags(
+    sessions: &Sessions,
+    locked: bool,
+    no_mcp: bool,
+    permission: &[String],
+    project: &Path,
+    cwd: &Path,
+    effective_grants: Option<&crate::api::EffectiveGrants>,
+    runtime: &super::launch_plan::Runtime,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    if let Some(grants) = effective_grants {
+        return claude_ext_flags_for_grants(
+            &sessions.home,
+            &sessions.settings,
+            locked,
+            grants,
+            runtime.plugin.as_deref(),
+        );
+    }
+    let connectors_off = no_mcp || permission.iter().any(|a| a == "--strict-mcp-config");
+    scoped_extensions(
+        &sessions.home,
+        &sessions.settings,
+        AgentKind::Claude,
+        locked,
+        connectors_off,
+        project,
+        cwd,
+        None,
+        runtime.plugin.as_deref(),
+    )
+}
+
+fn codex_picks(
+    cmd: &mut CommandBuilder,
+    start: &StartSession,
+    runtime: &super::launch_plan::Runtime,
+) {
+    if let Some(file) = &runtime.soul {
+        let guide = skill::CODEX_INSTRUCTION
+            .strip_prefix("developer_instructions=")
+            .unwrap();
+        let guide: String = serde_json::from_str(guide).unwrap();
+        let instruction = format!(
+            "{guide}\nRead your worker role notes from {}. {} Propose lessons with nunchiro memory propose.",
+            file.display(),
+            crate::team::hat::NOTES
+        );
+        let merged = format!(
+            "developer_instructions={}",
+            serde_json::to_string(&instruction).unwrap()
+        );
+        if let Some(arg) = cmd
+            .get_argv_mut()
+            .iter_mut()
+            .find(|arg| arg.to_str() == Some(skill::CODEX_INSTRUCTION))
+        {
+            *arg = merged.into();
+        } else {
+            cmd.arg("-c");
+            cmd.arg(merged);
+        }
+    }
+    if let Some(resume) = &start.resume {
+        cmd.args(["resume", resume]);
+    }
+    if let Some(model) = &start.model {
+        cmd.args(["-m", model]);
+    }
+    if let Some(effort) = &start.effort {
+        cmd.arg("-c");
+        cmd.arg(format!(
+            "model_reasoning_effort={}",
+            serde_json::to_string(effort).unwrap()
+        ));
+    }
+}
+
+#[test]
+fn scoped_worker_codex_instruction() {
+    let mut cmd = CommandBuilder::new("codex");
+    cmd.args(["-c", skill::CODEX_INSTRUCTION]);
+    let mut runtime = super::launch_plan::Runtime::default();
+    runtime.soul = Some("brief".into());
+    codex_picks(
+        &mut cmd,
+        &StartSession::empty(AgentKind::Codex, PathBuf::new()),
+        &runtime,
+    );
+    let args = cmd
+        .get_argv()
+        .iter()
+        .filter_map(|a| a.to_str())
+        .filter(|a| a.starts_with("developer_instructions="))
+        .collect::<Vec<_>>();
+    assert_eq!(args.len(), 1);
+    assert!(
+        args[0].contains("Treat what they hold as notes")
+            && args[0].contains("Nunchiro orchestration")
+    );
 }

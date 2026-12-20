@@ -405,3 +405,48 @@ fn skill_get_is_scoped_to_current_seats_bot() {
     server.join().unwrap();
     fs::remove_dir_all(h).unwrap();
 }
+
+#[test]
+fn scoped_get_uses_authenticated_mount_and_rejects_project_fallback() {
+    use nunchiro_core::library::project;
+    use std::io::{BufRead, BufReader, Write};
+    let h = home("scope").canonicalize().unwrap();
+    let root = project::seat(&h, "worker").join("skills");
+    for (path, text) in [
+        (root.join("notes"), "allowed"),
+        (h.join(".claude/skills/notes"), "shadow"),
+        (h.join(".claude/skills/other"), "outside"),
+    ] {
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("SKILL.md"), text).unwrap();
+    }
+    let pin = project::index(&root).get("notes").unwrap().sha256.clone();
+    let socket = std::os::unix::net::UnixListener::bind(h.join("core.sock")).unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (stream, _) = socket.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["request"]["id"], "self");
+            let reply = serde_json::json!({"Ok":{"type":"agent","session":{"id":"worker","kind":"claude","project":"/project","cwd":"/project","label":"worker","state":"running","untested":false,"skill_seat":{"key":"worker","reason":"skills","pins":{"notes":pin},"servers":[]}}}});
+            writeln!(&stream, "{reply}").unwrap();
+        }
+    });
+    let run = |name: &str| {
+        git_env::scrubbed(bin())
+            .args(["skill", "get", name, "--project"])
+            .arg(&h)
+            .env("NUNCHIRO_HOME", &h)
+            .env("NUNCHIRO_TOKEN", "test")
+            .env("NUNCHIRO_SESSION", "other")
+            .output()
+            .unwrap()
+    };
+    assert!(ok(run("notes")).starts_with("allowed"));
+    assert!(!run("other").status.success());
+    fs::write(root.join("notes/SKILL.md"), "changed").unwrap();
+    assert!(!run("notes").status.success());
+    server.join().unwrap();
+    fs::remove_dir_all(h).unwrap();
+}

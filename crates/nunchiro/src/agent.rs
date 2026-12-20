@@ -654,7 +654,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `nunchiro agent`, `agent --help` and `agent <verb> ... --help` print this (look v10 Home S2-3: a lead's
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
-pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--parent <item>] [--after <item,...>] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--skill <name>]... [--mcp <name>]... [--hat <bot-id>] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--parent <item>] [--after <item,...>] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
 nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--model <m>] [--effort <level>] [--receipt <id>]
 nunchiro agent fanout --plan <file.toml> [--max-parallel <n>] [--preview]
 nunchiro agent failover <seat> [--account <label>] [--model <m>]

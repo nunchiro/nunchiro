@@ -649,7 +649,8 @@ fn scrub_seat_home(home: &Path, key: &str, dir: &Path) -> Result<(), String> {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        let planted = name == "hooks.json" || name == "plugins" || kind.is_symlink();
+        let planted =
+            name == "hooks.json" || name == "plugins" || name == "skills" || kind.is_symlink();
         if !planted {
             continue;
         }

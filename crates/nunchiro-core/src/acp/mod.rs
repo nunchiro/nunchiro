@@ -2,6 +2,7 @@
 //! a human approved. Requests become decision queue items; the chat comes from `session/update`.
 pub(crate) mod add;
 mod antigravity;
+
 pub(crate) mod antigravity_runtime;
 mod client;
 #[cfg(test)]
@@ -598,6 +599,8 @@ pub(crate) struct Acp {
     /// Consecutive chunks of one kind, shown as one chat message once another kind or the turn's end arrives.
     chunk: Option<(&'static str, String, bool)>,
     prompting: bool,
+    scope_sent: bool,
+    pub(crate) skills_mounted: bool,
     prompt_id: u64,
     steer: Option<steer::Steer>,
     steer_dirty: bool,
@@ -634,7 +637,7 @@ fn check_spawn_entry(
 impl Acp {
     /// `home` is the core's home: it and the agents' config folders stay out of reach of the agent's file requests.
     #[allow(clippy::too_many_arguments)]
-    pub fn spawn_with_readonly(
+    pub(crate) fn spawn_with_readonly(
         proof: &crate::approval::AgentProof,
         root: &Path,
         home: &Path,
@@ -644,6 +647,7 @@ impl Acp {
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
         extra_permission_args: &[String],
         mcp_servers: Vec<Value>,
+        plan: Option<&crate::library::ProjectionPlan>,
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -676,6 +680,7 @@ impl Acp {
                 &mut env,
                 readonly_sandbox,
                 daily_sandbox.map(|(s, _)| s),
+                plan,
             )?,
             None => Default::default(),
         };
@@ -725,6 +730,8 @@ impl Acp {
             tool_kinds: BTreeMap::new(),
             chunk: None,
             prompting: false,
+            scope_sent: false,
+            skills_mounted: confined.skills_mounted,
             prompt_id: 0,
             steer: None,
             steer_dirty: false,
@@ -1296,7 +1303,9 @@ impl Acp {
         self.flush();
         self.push(json!({"kind":"turn","turn_id":null,"state":"started"}));
         self.push(json!({"kind":"message","role":"user","text":text}));
-        let prompt_id = self.client.prompt(&session, text)?;
+        let scoped = crate::library::project::acp_prompt(&self.home, meta, text, !self.scope_sent)?;
+        let prompt_id = self.client.prompt(&session, &scoped)?;
+        self.scope_sent = true;
         self.prompt_id = prompt_id;
         self.prompting = true;
         self.ended = false;

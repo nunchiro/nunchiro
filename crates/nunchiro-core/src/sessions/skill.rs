@@ -89,6 +89,24 @@ pub(crate) fn claude_always_loaded() -> usize {
     sum
 }
 
+pub(super) fn plugin_dirs(
+    home: &Path,
+    orchestration: bool,
+    builtin: bool,
+    seat: Option<&Path>,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    let mut args = Vec::new();
+    if builtin || seat.is_some() {
+        args.push("--plugin-dir".into());
+        args.push(install(home, orchestration)?.into_os_string());
+    }
+    if let Some(plugin) = seat {
+        args.push("--plugin-dir".into());
+        args.push(plugin.as_os_str().to_owned());
+    }
+    Ok(args)
+}
+
 /// CT3 (docs/measure/rubric.md): what Nunchiro puts in every agent's context stays under 4 KB. A Claude session loads
 /// the nunchiro skill (its file) and the other skills' name and description (their frontmatter; a body loads only when
 /// used); a Codex session gets `CODEX_INSTRUCTION`. The reference files (`nunchiro skill get nunchiro`) are read on

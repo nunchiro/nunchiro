@@ -1,0 +1,2 @@
+- Settings > About > Updates now recognizes signed GitHub Releases builds without showing "Off: no update folder is set." or the local-folder input when no local override is configured, and "Check now" shows live checking feedback before reporting whether the app is up to date.
+- Diagnostics summary and bundle exports launched from the macOS app now resolve CLI tools using the user's login shell `PATH` so installed `claude` and `codex` binaries are detected, and report passive Full Disk Access status consistently with Settings > macOS permissions.

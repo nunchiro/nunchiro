@@ -56,6 +56,20 @@ fn volume_of(home: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Strictly passive Full Disk Access probe (`~/Library/Safari` directory listing only; never touches `/Volumes`
+/// or triggers a TCC dialog).
+pub(crate) fn full_disk_with(
+    user_home: Option<&Path>,
+    list: impl Fn(&Path) -> io::Result<()>,
+) -> Option<bool> {
+    user_home.and_then(|h| state(list(&h.join("Library/Safari"))))
+}
+
+/// Strictly passive Full Disk Access probe for the account's real home (matching `permission_status`).
+pub(crate) fn full_disk_passive() -> Option<bool> {
+    full_disk_with(crate::passwd::passwd_home().as_deref(), list)
+}
+
 /// The probes with the lister passed in, so the tests see exactly which directories are touched.
 fn status_with(
     user_home: Option<&Path>,
@@ -63,7 +77,7 @@ fn status_with(
     list: impl Fn(&Path) -> io::Result<()>,
 ) -> Status {
     Status {
-        full_disk: user_home.and_then(|h| state(list(&h.join("Library/Safari")))),
+        full_disk: full_disk_with(user_home, &list),
         volumes: match nunchiro_home.map(volume_of) {
             None => Volumes::Unknown,
             Some(None) => Volumes::NotNeeded,

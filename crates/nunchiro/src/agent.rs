@@ -654,7 +654,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `nunchiro agent`, `agent --help` and `agent <verb> ... --help` print this (look v10 Home S2-3: a lead's
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
-pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--skill <name>]... [--mcp <name>]... [--hat <bot-id>] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--parent <item>] [--after <item,...>] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--no-mcp] [--skill <name>]... [--skills <name,...>] [--mcp <name>]... [--hat <bot-id>] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--parent <item>] [--after <item,...>] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
 nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--no-mcp] [--machine <m>|local] [--needs <x,y>] [--model <m>] [--effort <level>] [--receipt <id>]
 nunchiro agent fanout --plan <file.toml> [--max-parallel <n>] [--preview]
 nunchiro agent failover <seat> [--account <label>] [--model <m>]
@@ -1085,6 +1085,7 @@ struct StartM2 {
     prompt: Option<String>,
     machine: Option<String>,
     needs: Vec<String>,
+    skills: Vec<String>,
     tail: Vec<String>,
 }
 
@@ -1207,7 +1208,7 @@ fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
             "--read-only" => out.read_only = true,
             "--keep-open" => out.keep_open = true,
             flag @ ("--parent" | "--after" | "--item" | "--preset" | "--follows" | "--prompt"
-            | "--machine" | "--needs") => {
+            | "--machine" | "--needs" | "--skills") => {
                 i += 1;
                 let val = *tail
                     .get(i)
@@ -1230,6 +1231,7 @@ fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
                     "--follows" => out.follows = Some(val.into()),
                     "--prompt" => out.prompt = Some(val.into()),
                     "--machine" => out.machine = Some(val.into()),
+                    "--skills" => out.skills.extend(nunchiro::skill_names(val)?),
                     "--needs" => {
                         for part in val.split(',') {
                             out.needs.push(validate_need(part)?);
@@ -1375,6 +1377,9 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
         "--label".into(),
         name.into(),
     ];
+    for skill in &m2.skills {
+        args.extend(["--skill".into(), skill.clone()]);
+    }
     args.extend(m2.tail.iter().cloned());
     if let Some(preset) = m2.preset.clone() {
         apply_preset(home, &preset, &mut m2, &mut args)?;
@@ -1694,3 +1699,13 @@ mod tests {
 #[cfg(test)]
 #[path = "agent_tests.rs"]
 mod extra_tests;
+
+#[test]
+fn library_start_skills_parse_scoped_names() {
+    let parsed = parse_start_m2(&["--skills", "review,docs"]).unwrap();
+    assert!(parsed.tail.is_empty());
+    assert_eq!(parsed.skills, ["review", "docs"]);
+    for bad in ["nunchiro", "../escape", "review,", "artifacts"] {
+        assert!(parse_start_m2(&["--skills", bad]).is_err());
+    }
+}

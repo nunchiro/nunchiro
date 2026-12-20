@@ -95,6 +95,8 @@ export const ROWS: Record<string, Row> = {
   // An agent's SKILL.md text. A skill diff card has no place, and Decisions with a lead's tab in front shows only that
   // place's cards, while the core refuses a skill diff from the Home lead's seat: so the project lead raises it with a
   // teammate's tab in front (SKILL_DIFF below).
+  skill_install: { test: 'card_fidelity_library' },
+  config_change: { test: 'card_fidelity_library' },
   skill_diff: { test: 'card_fidelity_skill_diff_any_place' },
   roadmap: { later: 'an agent writes the text' },
   design: { later: 'an agent writes the question and the options' },

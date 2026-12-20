@@ -375,7 +375,7 @@ impl Launch {
     }
     /// Synced `Allow Full access` master unlock, honoring `settings.json` first and legacy `machine-meta.v2.json`.
     fn allow_full_access(&self) -> bool {
-        super::settings::allow_full_access(&self.settings, &self.home)
+        !self.runtime.vaulted && super::settings::allow_full_access(&self.settings, &self.home)
     }
     /// Checks temporary Side chat launch invariants and enforces `Allow Full access` OFF against bypass and widening flags.
     fn check_start_args(&self) -> Result<(), String> {
@@ -539,7 +539,7 @@ impl Launch {
         {
             return Err("invalid resume session id".into());
         }
-        if let Some(prior) = self.carry_from.take() {
+        if let Some(prior) = self.carry_from.take().filter(|_| !self.runtime.vaulted) {
             if self.start.kind != AgentKind::Claude {
                 return Err("continuing on another account is for Claude sessions for now".into());
             }
@@ -821,7 +821,7 @@ impl Launch {
         Ok(())
     }
     /// A Home Codex seat's permission, approved and start arguments without any that states a permission.
-    fn strip_codex_stated_args(&mut self) {
+    pub(super) fn strip_codex_stated_args(&mut self) {
         for args in [
             &mut self.permission,
             &mut self.approved_args,
@@ -907,6 +907,20 @@ impl Launch {
         self.daily_sandbox = Some(spec);
         Ok(())
     }
+    fn prepare_vault_claude(&self) -> Result<PathBuf, String> {
+        let dir = self.runtime.claude_vault_dir(&self.home)?;
+        store::private_dir(&self.home.join("vault-seats"))?;
+        store::private_dir(&dir)?;
+        let state = dir.join(".claude.json");
+        if !state
+            .try_exists()
+            .map_err(|_| crate::library::plan::REFUSED)?
+        {
+            store::atomic_write(&state, br#"{"hasCompletedOnboarding":true,"theme":"dark"}"#)?;
+        }
+        Ok(dir)
+    }
+
     /// ORCH-2 K4 (§3.4) & Amendment 1 (§1.4): computes checkout keys (for writers) or read-only
     /// Seatbelt checkout spec (for read-only seats) outside both registry and ledger locks,
     /// sharing one `CHECKOUT_KEYS_BUDGET` deadline and failing closed on budget exhaustion.
@@ -926,7 +940,9 @@ impl Launch {
                 spec.read_only = true;
                 return Ok(());
             }
-            if self.is_acp_side_chat() || crate::sandbox::seatbelt_enabled(&self.settings.features)
+            if self.runtime.vaulted
+                || self.is_acp_side_chat()
+                || crate::sandbox::seatbelt_enabled(&self.settings.features)
             {
                 let canon_home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
                 let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
@@ -938,12 +954,31 @@ impl Launch {
                         account_dir,
                         deadline,
                     )?;
-                    spec.home_writable.extend([
-                        super::refresh::ended_marker(&self.home, &self.id),
-                        self.home.join("artifacts").join(&self.id),
-                    ]);
+                    if self.runtime.vaulted {
+                        spec.no_outbound = true;
+                        spec.agent_config_dirs.clear();
+                        spec.cargo_target_dir = None;
+                        let dir = if self.start.kind == AgentKind::Codex {
+                            self.effective_codex_home()
+                                .ok_or(crate::library::plan::REFUSED)?
+                                .to_path_buf()
+                        } else {
+                            self.prepare_vault_claude()?
+                        };
+                        spec.home_writable.push(dir);
+                    } else {
+                        spec.home_writable
+                            .push(self.home.join("artifacts").join(&self.id));
+                    }
+                    spec.home_writable
+                        .push(super::refresh::ended_marker(&self.home, &self.id));
                     self.readonly_sandbox = Some(spec);
                 }
+            }
+            if self.runtime.vaulted
+                && (self.readonly_sandbox.is_none() || !crate::sandbox::seatbelt_available())
+            {
+                return Err(crate::library::plan::REFUSED.into());
             }
             return self.check_acp_side_chat_sandbox();
         }
@@ -1069,6 +1104,9 @@ impl Launch {
         {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
+        if self.runtime.vaulted && self.start.kind == AgentKind::Claude {
+            return super::launch_plan::clamp_vault_claude(self);
+        }
         let explicit = crate::agent_permission::has_stored_choice(stored, agent);
         let stored_choice = crate::agent_permission::stored_choice(stored, agent);
         let mut choice = super::launch_plan::permission(self, stored_choice);
@@ -1120,18 +1158,26 @@ impl Launch {
             // Keep `--allow-dangerously-skip-permissions` out of Claude's cycle while Allow Full access is off.
             limits.bypass_disabled = true;
         }
+        self.set_launch_permission(choice, &user, side, limits);
+        Ok(())
+    }
+    fn set_launch_permission(
+        &mut self,
+        choice: PermissionChoice,
+        user: &[String],
+        side: bool,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) {
         let resumed = self
             .ran_mode
             .as_deref()
             .filter(|_| self.start.kind == AgentKind::Claude && !side)
-            .and_then(|ran| {
-                crate::agent_permission::claude_resume_args(ran, choice, &user, limits)
-            });
+            .and_then(|ran| crate::agent_permission::claude_resume_args(ran, choice, user, limits));
         self.permission = resumed.unwrap_or_else(|| {
-            crate::agent_permission::launch_args(self.start.kind, choice, &user, side, limits)
+            crate::agent_permission::launch_args(self.start.kind, choice, user, side, limits)
         });
         if self.start.kind == AgentKind::Codex && !side {
-            self.ran_mode = crate::agent_permission::codex_mode(choice, &user).map(String::from);
+            self.ran_mode = crate::agent_permission::codex_mode(choice, user).map(String::from);
         }
         // Look 1117 v9 N-S3-3: a new Claude start names its mode before the first footer (a trust question, then a
         // turn, can hide it for the whole first turn).
@@ -1139,7 +1185,6 @@ impl Launch {
             self.ran_mode =
                 crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
         }
-        Ok(())
     }
     /// Applies a typed `StartSession.permission_mode` without raw CLI flags in `start.args`,
     /// preserving `ran_mode`, handoff ceilings, and Nunchiro's Codex hooks while enforcing
@@ -1449,7 +1494,14 @@ impl Launch {
         let program = agent_program("codex", self.command.as_ref());
         let cmd = self.codex_seat_command(&program);
         let daily = (self.daily_sandbox.as_ref()).map(|spec| (spec, self.home.as_path()));
-        let ask = codex_ask(&cmd, &program, &self.cwd, self.home_lock, daily)?;
+        let ask = codex_ask(
+            &cmd,
+            &program,
+            &self.cwd,
+            self.home_lock,
+            self.runtime.vaulted,
+            daily,
+        )?;
         ask.runs_hook()?;
         self.codex_asked = Some(ask);
         Ok(())
@@ -1664,3 +1716,7 @@ fn home_deny_servers_for_grants(home: &Path, grants: &crate::api::EffectiveGrant
     }
     denied
 }
+
+#[cfg(test)]
+#[path = "launch_vault_tests.rs"]
+mod vault_tests;

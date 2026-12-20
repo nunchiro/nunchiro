@@ -607,6 +607,16 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             },
         ),
         (
+            "ConfigPropose",
+            crate::api::ApprovalReq::ConfigPropose {
+                proposal: nunchiro_wire::staffing::ConfigProposal::Style {
+                    value: nunchiro_wire::staffing::Style::Balanced,
+                    why: "Balance plans".into(),
+                },
+            }
+            .into(),
+        ),
+        (
             "DiffFile",
             Request::Chat(crate::api::ChatReq::DiffFile {
                 session: "s1".into(),
@@ -840,6 +850,13 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             }),
         ),
         ("Layout", Request::Layout { args: vec![] }),
+        (
+            "Library",
+            crate::api::ApprovalReq::Library {
+                action: nunchiro_wire::staffing::LibraryReq::List { project: None },
+            }
+            .into(),
+        ),
         (
             "LibsEntry",
             Request::LibsEntry {
@@ -1889,7 +1906,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
         "corpus variant count ({}) must equal schema Request.oneOf count ({schema_variants})",
         seen.len()
     );
-    assert_eq!(seen.len(), 234, "expected 234 wire operations");
+    assert_eq!(seen.len(), 236, "expected 236 wire operations");
 
     // Verify dynamic sub-cases are sorted and round-trip cleanly too.
     let mut prev_dyn: Option<&str> = None;

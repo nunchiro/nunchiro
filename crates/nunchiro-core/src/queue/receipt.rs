@@ -44,6 +44,8 @@ pub fn is_receipt_ask(ask: &OwnerAsk) -> bool {
         | OwnerAsk::ItemAsk { .. }
         | OwnerAsk::SealAgentBrowser
         | OwnerAsk::FaceOffer { .. }
+        | OwnerAsk::SkillInstall { .. }
+        | OwnerAsk::ConfigChange { .. }
         | OwnerAsk::SkillDiff { .. }
         | OwnerAsk::Install { .. }
         | OwnerAsk::Step { .. }
@@ -84,6 +86,8 @@ pub fn has_outward_effect(ask: &OwnerAsk) -> bool {
         | OwnerAsk::Bot { .. }
         | OwnerAsk::SealAgentBrowser
         | OwnerAsk::FaceOffer { .. }
+        | OwnerAsk::SkillInstall { .. }
+        | OwnerAsk::ConfigChange { .. }
         | OwnerAsk::SkillDiff { .. }
         | OwnerAsk::Install { .. }
         | OwnerAsk::Step { .. }

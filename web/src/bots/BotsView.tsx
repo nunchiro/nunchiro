@@ -26,6 +26,7 @@ import { FaceCreator } from './FaceCreator';
 import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { BotDetails, BotRemove } from './BotDetails';
+import { Advanced } from './Advanced';
 import { BotMacApps } from './BotMacApps';
 import { MemoryRows, MemoryTab } from './BotMemory';
 import { familiesLine, sinceLine, TrackCard } from './TrackRecord';
@@ -356,6 +357,7 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
                 </div>
               )}
             </details>
+            {mate && <Advanced key={mate.id} core={core} t={t} mate={mate} />}
             {mate && <BotRemove core={core} t={t} mate={mate} sessions={sessions} schedules={schedules} onRemoved={back} />}
           </>
         )}

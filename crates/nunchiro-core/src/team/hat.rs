@@ -10,12 +10,13 @@ use std::{
 #[derive(Clone, Debug)]
 pub(crate) struct Hat {
     pub bot: String,
+    pub reviews_only: bool,
     pub ceiling: Authority,
     pub soul: Vec<u8>,
     pub skills: Vec<(String, String)>,
 }
 pub(crate) fn load(home: &Path, project: &Path, id: &str) -> Result<Hat, String> {
-    let soul = super::delegation::soul(home, project, id)?;
+    let (soul, reviews_only) = super::delegation::load(home, project, id)?;
     let skills = super::bot_skills::load_bot_skills(&home.join("team"), id);
     let grants = super::grants::load(home, id)?.unwrap_or_default();
     let ceiling = Authority {
@@ -26,6 +27,7 @@ pub(crate) fn load(home: &Path, project: &Path, id: &str) -> Result<Hat, String>
         ..Authority::top()
     };
     Ok(Hat {
+        reviews_only,
         bot: id.into(),
         ceiling,
         soul,
@@ -113,6 +115,7 @@ pub(crate) fn candidates(
     home: &Path,
     project: &Path,
     role: &str,
+    review: bool,
 ) -> Vec<crate::staffing::BotFacts> {
     super::Team::open(home)
         .list()
@@ -123,6 +126,9 @@ pub(crate) fn candidates(
                 return None;
             }
             let hat = load(home, project, &bot.id).ok()?;
+            if hat.reviews_only && !review {
+                return None;
+            }
             Some(crate::staffing::BotFacts {
                 harness: nunchiro_vocab::Harness(bot.agent_key()),
                 id: bot.id,
@@ -139,7 +145,12 @@ pub(crate) fn candidates(
                 },
                 needs_mcp: hat.ceiling.native_mcp == NativeMcp::Off,
                 authority: hat.ceiling,
-                skill_ceilings: vec![],
+                skill_ceilings: hat
+                    .skills
+                    .iter()
+                    .filter(|(name, _)| crate::library::vault::restricted(home, name))
+                    .map(|_| crate::staffing::facts::vault_ceiling())
+                    .collect(),
                 refusals: vec![],
             })
         })

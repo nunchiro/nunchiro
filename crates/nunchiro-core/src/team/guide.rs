@@ -4,7 +4,7 @@
 /// The place's "Reviewer from another model family" in words.
 pub(crate) fn reviewer_family(on: bool) -> &'static str {
     if on {
-        "The Reviewer the core starts runs on another model family than the task's writer when one is signed in and already trusted in the folder, else a fresh session of the same family; a writer never reviews its own task."
+        "The Reviewer the core starts runs on another model family than the task's writer when one is signed in and already trusted in the folder, else staffing stops until you sign in to a second provider or turn off cross-family review; a writer never reviews its own task."
     } else {
         "The Reviewer the core starts runs on the Reviewer role's own agent; a writer never reviews its own task."
     }

@@ -39,6 +39,7 @@ mod child_waits;
 mod commands;
 mod hooks;
 pub mod journal;
+pub(crate) mod library;
 mod once;
 mod owner;
 pub mod receipt;

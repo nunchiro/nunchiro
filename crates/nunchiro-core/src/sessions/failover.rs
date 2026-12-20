@@ -205,7 +205,9 @@ fn recheck_model_only(
 
 fn recheck_caller_live(sessions: &Sessions, auth: &Authority<'_>) -> Result<(), String> {
     if let Authority::Session(caller) = auth {
-        if sessions.token_of(caller).is_some() {
+        if sessions.token_of(caller).is_some()
+            || super::start::lineage_vaulted(sessions, &caller.id)
+        {
             return Err("operation not granted".into());
         }
         if !sessions
@@ -301,7 +303,9 @@ fn build_plan(
     {
         return Err(crate::ledger::breaker::open_refusal(&t.id));
     }
-    let read_only = sessions.launched_read_only(id) || ledger.seats_read_only(&[id.to_string()]);
+    let read_only = super::start::lineage_vaulted(&sessions, id)
+        || sessions.launched_read_only(id)
+        || ledger.seats_read_only(&[id.to_string()]);
     let (launch, carried_args) = build_failover_launch(
         &sessions,
         auth,
@@ -425,7 +429,9 @@ fn check_caller(
             Ok(())
         }
         Authority::Session(caller) => {
-            if sessions.token_of(caller).is_some() {
+            if sessions.token_of(caller).is_some()
+                || super::start::lineage_vaulted(sessions, &caller.id)
+            {
                 return Err("operation not granted".into());
             }
             if meta.home_lock && !sessions.locked(&caller.id) {

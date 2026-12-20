@@ -27,3 +27,6 @@ pub use select::{
     MAX_CATALOG_TOKENS, SelectionBudget, SkillSelection, estimate_tokens,
     render_generic_acp_catalog, select_skills,
 };
+
+mod oss;
+pub(crate) mod vault;

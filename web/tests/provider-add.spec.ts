@@ -256,3 +256,22 @@ test('OpenRouter tile opens native PKCE card with harness and cap controls', asy
   await app.getByRole('button', { name: 'Custom command…' }).click();
   await expect(app.locator('#s-accounts [data-field="service-note"]')).toHaveCount(0);
 });
+
+test('OpenRouter requires both limits and explicit consent for staffing', async ({ app, core }) => {
+  await accounts(app);
+  await openCatalogue(app);
+  await tile(app, 'openrouter').getByRole('button').click();
+  const card = form(app, 'OpenRouter');
+  const read = () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features['team.overflow'];
+  await card.getByRole('radio', { name: 'Codex' }).click();
+  await card.getByRole('radio', { name: '$ per day' }).click();
+  await card.getByRole('spinbutton', { name: '$ per run' }).fill('0.10');
+  const save = card.getByRole('button', { name: 'Save cap' });
+  await expect(save).toBeDisabled();
+  await card.getByRole('spinbutton', { name: '$ per day' }).fill('1.25');
+  expect(read()).toBeUndefined();
+  await save.click();
+  await expect.poll(read).toMatchObject({ enabled: true, mode: 'per_day', harness: 'codex', per_run_micro_usd: 100000, per_day_micro_usd: 1250000 });
+  await card.getByRole('radio', { name: 'Off', exact: true }).click();
+  await expect.poll(() => read()?.enabled).toBe(false);
+});

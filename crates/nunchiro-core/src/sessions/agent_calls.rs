@@ -4,6 +4,26 @@ use crate::api::{
     ApprovalReq, BoardReq, ChatReq, MachineReq, PermissionReq, ScheduleReq, SessionReq,
 };
 
+fn starts_seat(request: &Request) -> bool {
+    match request {
+        Request::TeamOpen { .. }
+        | Request::Session(SessionReq::Start { .. } | SessionReq::AgentFailover { .. })
+        | Request::Machine(MachineReq::PlaceStart { .. }) => true,
+        Request::Task { operation, .. } => matches!(
+            operation.as_str(),
+            "staff" | "hand" | "review" | "fanout" | "check_staff"
+        ),
+        _ => false,
+    }
+}
+
+fn check_vault_start(sessions: &Sessions, caller: &crate::grants::Caller) -> Result<(), String> {
+    if super::start::lineage_vaulted(sessions, &caller.id) {
+        return Err("operation not granted".into());
+    }
+    Ok(())
+}
+
 fn is_agent_schedule(request: &Request) -> bool {
     matches!(
         request,
@@ -109,6 +129,9 @@ impl Sessions {
         if self.grants.remote.contains(&caller.id) {
             self.check_owned(caller, request)?;
         }
+        if starts_seat(request) {
+            check_vault_start(self, caller)?;
+        }
         self.check_token(caller, request)?; // ticket 573
         if self.locked(&caller.id) {
             self.check_locked(caller, request)?; // ticket 1002 lane 1
@@ -165,6 +188,15 @@ impl Sessions {
                 self.check_token_model(session)
             }
             Request::Approval(ApprovalReq::Answer { item, answer, .. }) => {
+                if matches!(
+                    self.queue.owner_decision(item).and_then(|d| d.owner),
+                    Some(
+                        crate::queue::OwnerAsk::SkillInstall { .. }
+                            | crate::queue::OwnerAsk::ConfigChange { .. }
+                    )
+                ) {
+                    return Err("operation not granted".into());
+                }
                 // V2-8e: its risk, for check_answer, and what either session read from outside.
                 let decision = self.annotated_for(&caller.id, self.queue.decision(item)?);
                 crate::grants::check_answer(
@@ -175,7 +207,9 @@ impl Sessions {
             }
             // Needs 225 & managed skills: remote sessions never propose skills or use Codex resets;
             // explicit-account Codex resets are already `AgentAccess::Deny` in `access_row`.
-            Request::SkillPropose { .. } | Request::CodexResetUse { .. }
+            Request::Approval(ApprovalReq::ConfigPropose { .. })
+            | Request::SkillPropose { .. }
+            | Request::CodexResetUse { .. }
                 if self.grants.remote.contains(&caller.id) =>
             {
                 Err("operation not granted".into())
@@ -779,6 +813,7 @@ impl Sessions {
         admission: Admission<'_>,
         commit: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<Session, String> {
+        check_vault_start(self, caller)?;
         // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` on all non-shell starts (including resume).
         if launch.start.kind != AgentKind::Shell {
             self.check_depth(&caller.id)?;
@@ -1056,6 +1091,9 @@ impl Sessions {
             }) => return self.answer_as_agent(caller, item, answer, *confirmed),
             // Ticket 993: only what the caller may read (`check_agent` refused every session that is no lead's seat).
             req if is_agent_schedule(req) => return self.handle_agent_schedule(caller, &request),
+            Request::Approval(ApprovalReq::ConfigPropose { proposal }) => {
+                return super::library::propose(self, &caller.id, proposal.clone());
+            }
             Request::SkillPropose { .. } => {
                 return crate::team::skills::propose_from_agent(self, caller, &request);
             }

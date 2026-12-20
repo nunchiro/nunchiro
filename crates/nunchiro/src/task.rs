@@ -88,10 +88,31 @@ const TEXT_OPS: &[&str] = &[
 ];
 pub const BAD_REQUEST: &str =
     "--request is only supported on task new, task settle, task staff and task review";
-pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--json]";
+pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|one-plan|all-plans> --why <reason>";
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
     if args[0] == "task" {
         return run(home, &args[1..]);
+    }
+    if args.get(1).is_some_and(|a| a == "propose-style") {
+        let [value, flag, why] = &args[2..] else {
+            return Err(LEAD.into());
+        };
+        if flag != "--why" {
+            return Err(LEAD.into());
+        }
+        let proposal =
+            serde_json::from_value(serde_json::json!({"key":"team.style","value":value,"why":why}))
+                .map_err(|_| LEAD)?;
+        super::ensure_core(home)?;
+        let reply = super::call(
+            home,
+            Request::Approval(ApprovalReq::ConfigPropose { proposal }),
+        )?;
+        if let Reply::Text { text } = reply {
+            println!("{text}");
+            return Ok(());
+        }
+        return Err(LEAD.into());
     }
     if args.get(1).is_none_or(|a| a != "explain") {
         return Err(LEAD.into());
@@ -101,6 +122,7 @@ pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--role" if role.is_none() => role = it.next(),
+            "--simulate" => {} // Explain always runs without taking a lease.
             "--task" if task.is_none() => task = it.next(),
             "--json" => json = true,
             _ => return Err(LEAD.into()),

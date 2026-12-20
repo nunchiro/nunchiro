@@ -1,6 +1,7 @@
 // Settings · Usage: 3-tab Cost | Tokens | Limits, clickable provider spotlight, unified Trend | Bars chart,
 // range-synced Breakdown, multi-machine fleet aggregation with bounded offline cache & account-deduped Limits,
 // collapsible Codex reset preferences, and honest Antigravity local/CLI card (ADR 0001: zero billing API calls).
+import { PoolStatus } from '../features/SkillLibrary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from '../i18n';
 import { accountName, type Account, type AgyLimits, type CoreClient } from '../api';
@@ -1105,6 +1106,7 @@ export function UsagePage({
 
   return (
     <section id="s-usage" ref={rootRef} aria-label={t('usage.title')} className="accounts ssec usage4">
+      <PoolStatus core={core} t={t} />
       <PageSummary parts={summaryParts} />
 
       <div className="u5-mode-bar">

@@ -1,10 +1,11 @@
 // SET-PARITY-01: Settings > macOS permissions (the renamed page), Settings > Permissions & Approvals (Allow Full access,
 // Pause everything, the Mac hold, Home chief of staff, which took the Assistants row), the two S5 values that left Git
 // & worktrees, and the Chief's name on its Bot page. A real core and a fake Claude.
+import { navGroups } from '../src/features/registry';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { NAV, RAIL_MAX } from '../src/features/builtin';
+import { BUILTIN_PAGES, FEATURE_PAGES, NAV, RAIL_MAX } from '../src/features/builtin';
 import { KEY, STORE_VERSION } from '../src/settings';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { mates, owner, roster } from './leader-990';
@@ -336,4 +337,48 @@ test('chief_rename_refused: the error line sits after the heading, never inside 
   await expect(head.locator('h2 + [role="alert"]')).toBeVisible();
   await expect(head.locator('h2 [role="alert"], h2 details')).toHaveCount(0);
   await expect(name).toHaveValue('Mina');
+});
+
+const railIds = ['about', 'alerts', 'appearance', 'approvals', 'extensions', 'general', 'git', 'inapp-browser', 'keys', 'layout', 'libraries', 'machines', 'notes', 'onboarding', 'permissions', 'plugins', 'projects', 'providers', 'team', 'terminal', 'usage'];
+
+test('skill library stays inside the same 21 Settings rows', () => {
+  expect(Object.values(NAV).flat().sort()).toEqual([...railIds, 'onboarding'].sort());
+  expect([...new Set(Object.values(NAV).flat())].sort()).toEqual(railIds);
+  expect(railIds).toHaveLength(21);
+  expect(RAIL_MAX).toBe(22);
+  for (const complete of [false, true]) {
+    const groups = navGroups([...BUILTIN_PAGES, ...FEATURE_PAGES], complete);
+    expect(groups.flatMap((g) => g.pages).sort()).toEqual(railIds);
+    expect(groups.find((g) => g.pages.includes('onboarding'))?.group).toBe(complete ? 'system' : 'general');
+  }
+  expect(fs.readFileSync(path.join(REPO, 'web/src/features/extensions.tsx'), 'utf8')).toContain('<SkillLibrary');
+});
+
+for (const complete of [false, true]) {
+  test(`rendered Settings IDs match the rail with onboarding complete=${complete}`, async ({ app }) => {
+    // The macOS permissions page is registered only by the desktop shell.
+    await fakeTauri(app);
+    await app.addInitScript(([key, version, done]) => {
+      localStorage.setItem(key, JSON.stringify({ version, features: { 'onboarding.complete': done } }));
+    }, [KEY, STORE_VERSION, complete] as const);
+    await openWindow(app);
+    await openSettings(app);
+    const buttons = app.locator('.settings > nav button[data-page]');
+    await expect(buttons).toHaveCount(21);
+    const group = app.locator('.settings .sgrp').filter({ has: app.locator('[data-page="onboarding"]') });
+    await expect(group.locator(complete ? '[data-page="about"]' : '[data-page="general"]')).toHaveCount(1);
+    expect(await buttons.evaluateAll((all) => all.map((b) => b.getAttribute('data-page')).sort())).toEqual(railIds);
+  });
+}
+
+test('staffing presets write only the style setting', async ({ app, core }) => {
+  await openWindow(app, {}, core);
+  await openSettings(app);
+  await goPage(app, 'team');
+  const before = features(core);
+  const style = app.getByRole('region', { name: 'Staffing style' });
+  for (const [label, value] of [['One plan', 'one-plan'], ['All plans', 'all-plans'], ['Balanced', 'balanced']]) {
+    await style.getByRole('button', { name: label }).click();
+    await expect.poll(() => features(core)).toEqual({ ...before, 'team.style': value });
+  }
 });

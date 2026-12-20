@@ -44,6 +44,15 @@ fn permission_corpus() -> Vec<PermissionReq> {
 
 fn approval_corpus() -> Vec<ApprovalReq> {
     vec![
+        ApprovalReq::Library {
+            action: nunchiro_wire::staffing::LibraryReq::List { project: None },
+        },
+        ApprovalReq::ConfigPropose {
+            proposal: nunchiro_wire::staffing::ConfigProposal::Style {
+                value: nunchiro_wire::staffing::Style::OnePlan,
+                why: "Stay on one plan".into(),
+            },
+        },
         ApprovalReq::QueueConnect,
         ApprovalReq::Answer {
             item: "d1".into(),

@@ -5,7 +5,38 @@ mod seat_private;
 pub(crate) use crate::machines::admission::Admission;
 use seat_private::SeatSources;
 
+pub(super) fn lineage_vaulted(sessions: &Sessions, id: &str) -> bool {
+    let mut pending = vec![id];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(meta) = sessions.entry_meta(id) {
+            if meta.skill_seat.as_ref().is_some_and(|seat| {
+                seat.reason == "vault"
+                    || seat
+                        .pins
+                        .keys()
+                        .any(|name| crate::library::vault::restricted(&sessions.home, name))
+            }) {
+                return true;
+            }
+            pending.extend(meta.parent.as_deref());
+            pending.extend(meta.side_parent.as_deref());
+        }
+        pending.extend(sessions.grants.parents.get(id).map(String::as_str));
+    }
+    false
+}
+
 impl Launch {
+    fn restrict_to_vault(&mut self) {
+        self.runtime.vaulted = true;
+        self.read_only = true;
+        self.no_mcp = true;
+    }
+
     // The guard must be disarmed before any fallible check under the registry
     // lock. A committed worker consumes one timestamp and needs no second gate.
     pub(crate) fn commit_slot(
@@ -78,6 +109,10 @@ impl Sessions {
         let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
             || (!prior_runs.is_empty()
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
+        let mut runtime =
+            super::launch_plan::runtime_from_row(prior.and_then(|e| e.meta.skill_seat.clone()));
+        runtime.vaulted |= side_parent(&start).is_some_and(|id| lineage_vaulted(self, &id))
+            || prior_runs.iter().any(|id| lineage_vaulted(self, id));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
         Launch {
             routing: None,
@@ -122,9 +157,9 @@ impl Sessions {
             inherited_machine_cap,
             home_lock,
             home_mode: None,
-            no_mcp,
+            no_mcp: no_mcp || runtime.vaulted,
             explicit_no_mcp: false,
-            read_only,
+            read_only: read_only || runtime.vaulted,
             keep_open: false,
             hands_requested,
             hands_carried: false,
@@ -142,9 +177,7 @@ impl Sessions {
             isolated_codex_home: None,
             session_preset_mcp: Vec::new(),
             hat: None,
-            runtime: super::launch_plan::runtime_from_row(
-                prior.and_then(|e| e.meta.skill_seat.clone()),
-            ),
+            runtime,
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
         }
@@ -241,6 +274,12 @@ impl Sessions {
         }
         self.check_side_resume(&start)?;
         let mut launch = self.launch(start);
+        if launch.runtime.vaulted || caller.is_some_and(|c| lineage_vaulted(self, &c.id)) {
+            if remote || matches!(launch.start.kind, AgentKind::Shell | AgentKind::Acp) {
+                return Err(crate::library::plan::REFUSED.into());
+            }
+            launch.restrict_to_vault();
+        }
         launch.origin = caller.and_then(|c| self.token_of(c));
         // Ticket 1002 lane 1 (check MUST 1): a session a locked one starts, in any folder, is locked too.
         launch.home_lock |= caller
@@ -760,6 +799,9 @@ impl Sessions {
         launch: &Launch,
         parent: Option<&str>,
     ) -> Result<Option<crate::caps::Reach>, String> {
+        if launch.runtime.vaulted {
+            return Ok(Some(crate::caps::Reach::default()));
+        }
         let lineage = self.lineage_metas(launch, parent);
         let bot_id = effective_bot_id(launch, &lineage);
         let bot_reach = match bot_id {
@@ -1229,6 +1271,9 @@ pub(super) fn carry_grants_from_meta(sessions: &Sessions, launch: &mut Launch, m
         && let Some(scope) = meta.skill_seat.clone()
     {
         launch.runtime = super::launch_plan::runtime_from_row(Some(scope));
+    }
+    if lineage_vaulted(sessions, &meta.id) {
+        launch.restrict_to_vault();
     }
     if launch.grants_bot.is_none() {
         launch.grants_bot = meta

@@ -351,7 +351,7 @@ const PERMISSION_FLAGS_WITH_VALUE: &[&str] = &[
     "--permission-prompt-tool",
     "--permission-prompts",
 ];
-fn without_permission_flags(args: &[String]) -> Vec<String> {
+pub(super) fn without_permission_flags(args: &[String]) -> Vec<String> {
     let mut value = false;
     args.iter()
         .filter(|a| {

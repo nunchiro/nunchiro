@@ -282,6 +282,26 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
             },
         ),
         (
+            "skill_install",
+            OwnerAsk::SkillInstall {
+                name: "s".into(),
+                bundle: "b".into(),
+                source: "dir".into(),
+                expected: "x".into(),
+                findings: vec![],
+                ceiling: "read_only_no_outbound".into(),
+            },
+        ),
+        (
+            "config_change",
+            OwnerAsk::ConfigChange {
+                before: nunchiro_wire::staffing::Style::Balanced,
+                after: nunchiro_wire::staffing::Style::OnePlan,
+                why: "why".into(),
+                expected: "x".into(),
+            },
+        ),
+        (
             "skill_diff",
             OwnerAsk::SkillDiff {
                 name: "s".into(),

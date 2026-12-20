@@ -203,6 +203,8 @@ pub const PHONE_TIERS: &[(&str, PhoneTier)] = &[
     ("session_close", PhoneTier::T2),
     // T3a: widens, passkey-eligible per class (off by default).
     ("install", PhoneTier::T3a),
+    ("skill_install", PhoneTier::T3b),
+    ("config_change", PhoneTier::T3b),
     ("skill_diff", PhoneTier::T3a),
     // T3b: root grants and everything else that widens or rewrites what the core keeps.
     // A schedule's tier is its change's (`owner_tier`); listed here at the closed end.
@@ -351,6 +353,9 @@ fn owner_shape(
                 }]
             };
             (Shape::Confirm, vec![Yes, No], body, None)
+        }
+        OwnerAsk::SkillInstall { .. } | OwnerAsk::ConfigChange { .. } => {
+            (Shape::Confirm, vec![No], vec![], None)
         }
         OwnerAsk::SkillDiff { hunks, .. } => {
             let body = vec![Block::Diff {

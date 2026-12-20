@@ -141,6 +141,8 @@ pub const ALL_OPS: &[&str] = &[
     "close_undo",
     "label",
     "hook",
+    "library",
+    "config_propose",
     "queue_connect",
     "answer",
     "window_answer",

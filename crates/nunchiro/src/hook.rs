@@ -435,6 +435,8 @@ pub fn outward(home: &Path, args: &[String]) -> ! {
     };
     let locked = args.iter().any(|a| a == "--home-lock");
     let codex = args.iter().any(|a| a == "--codex");
+    let vaulted =
+        args.iter().any(|a| a == "--vaulted") || std::env::var_os("NUNCHIRO_VAULTED").is_some();
     let mut payload = vec![];
     let call = std::io::stdin()
         .take(PAYLOAD_MAX + 1)
@@ -446,7 +448,8 @@ pub fn outward(home: &Path, args: &[String]) -> ! {
         .as_ref()
         .and_then(|v| Some((v.get("tool_name")?.as_str()?, v)))
     {
-        None if codex => Some(hook_output(
+        Some(_) if vaulted => Some(hook_output("deny", "operation not granted")),
+        None if codex || vaulted => Some(hook_output(
             "deny",
             "Nunchiro could not read this tool call, so it is refused",
         )),

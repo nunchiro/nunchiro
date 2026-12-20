@@ -8,6 +8,7 @@
 // The user widgets are on Settings > Layout (LayoutPage.tsx).
 // Lift: Orca McpConfigSection.tsx (read-only list shape, its write path dropped) and PluginDevelopmentSection.tsx (a
 // custom folder row), MIT License, Copyright (c) 2026 Lovecast Inc. Only the row shapes were taken; no code fit as-is.
+import { SkillLibrary } from '../features/SkillLibrary';
 import { PLAIN } from '../plainText';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
@@ -739,6 +740,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
           </div>
         </section>
       </div>
+      <SkillLibrary core={core} t={t} project={current?.project || projects[0]} />
     </div>
   );
 }

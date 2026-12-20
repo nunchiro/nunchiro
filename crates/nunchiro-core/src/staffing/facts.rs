@@ -22,34 +22,14 @@ pub const STYLE_KEY: &str = "team.style";
 /// `settings.json` `features`: the paid capacity the owner allowed ahead of time. Absent, or either cap 0: off.
 pub const OVERFLOW_KEY: &str = "team.overflow";
 
-/// A ranking parameter of `choose`. The three presets in Settings write this one key.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Style {
-    /// The role's own harness first.
-    #[default]
-    Balanced,
-    /// The Lead's own pool first.
-    OnePlan,
-    /// The pool with the fewest running seats first.
-    AllPlans,
-}
-
-impl Style {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Balanced => "balanced",
-            Self::OnePlan => "one-plan",
-            Self::AllPlans => "all-plans",
-        }
-    }
-}
+pub use nunchiro_wire::staffing::Style;
 
 /// Both limits and explicit consent are required. No account or key belongs here.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Overflow {
     pub enabled: bool,
+    pub mode: Option<String>,
     pub per_run_micro_usd: u64,
     pub per_day_micro_usd: u64,
     pub harness: Option<String>,
@@ -82,6 +62,9 @@ impl Overflow {
 
     fn valid(&self) -> bool {
         matches!(
+            self.mode.as_deref(),
+            None | Some("off" | "per_run" | "per_day")
+        ) && matches!(
             self.harness.as_deref(),
             None | Some("claude" | "codex" | "hermes")
         ) && [Level::Light, Level::Standard, Level::Deep]
@@ -487,6 +470,19 @@ pub fn authority_of(caps: &crate::caps::Caps) -> Authority {
         } else {
             Allow::none()
         },
+        ..Authority::top()
+    }
+}
+
+/// Imported instructions cannot grant writes, browser access, private data, Hands or connectors.
+pub(crate) fn vault_ceiling() -> Authority {
+    Authority {
+        write: false,
+        permission: PermissionChoice::Ask,
+        reach: Default::default(),
+        mcp: Allow::none(),
+        native_mcp: NativeMcp::Off,
+        folders: Allow::none(),
         ..Authority::top()
     }
 }

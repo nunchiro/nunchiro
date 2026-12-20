@@ -1388,3 +1388,42 @@ button.bot-sched:hover {
   font-size: var(--fs-12);
   color: var(--muted);
 }
+
+/* Advanced: the last card of a bot's page, closed until asked for. Its rows, switch and buttons follow the sibling cards. */
+.bots-levels.bot-adv-body.settings[role='region'] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding-top: var(--sp-12);
+  min-width: 0;
+}
+.bot-adv-val {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.bot-adv-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  font-size: var(--fs-12);
+}
+.bot-adv-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.bot-adv-review p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* A long line (a Korean SOUL line, a 64-character hash) wraps inside the box and never scrolls sideways. */
+.bot-adv-review .sd-diff {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+}
+.bot-adv-body .bot-acts {
+  flex-wrap: wrap;
+}

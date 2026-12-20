@@ -2,6 +2,7 @@
 // Bots themselves live in the Bots view (bots/BotsView.tsx); the shared level/model form controls
 // exported below (`Draft`, `draftOf`, `saveOp`, `UpTo`, `LevelRule`, `LevelTable`, `MatePicks`)
 // are reused by the Bots view, New bot dialog, and Leader dialog.
+import { StylePresets } from './SkillLibrary';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AcpRow } from '../api';
 import { ErrorLine } from '../errors';
@@ -70,6 +71,7 @@ function TeamPage({ core, t, projects, sessions }: Pick<PageContext, 'core' | 't
       </PageActions>
       <PageSummary parts={[[t('summary.teammates'), team.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Project rules: how each project's lead works. */}
+      <StylePresets core={core} t={t} project={scopeProject || placeSum?.project || projects[0]} />
       <PlaceSection core={core} t={t} projects={projects} sessions={sessions ?? []} onSummary={setPlaceSum} />
       {/* The level table and Worker models are in the Bots view (Models and limits): one line that goes there. */}
       <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>

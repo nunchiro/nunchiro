@@ -263,16 +263,12 @@ impl Sessions {
             program,
             cwd,
             is_home_locked,
+            runtime.vaulted,
             codex_asked,
             daily_sandbox.map(|s| (s, self.home.as_path())),
         )?;
         let token = session_token()?;
-        cmd.env("NUNCHIRO_SESSION", id);
-        cmd.env("NUNCHIRO_TOKEN", &token);
-        // v1b-07
-        if let Some((_, folder)) = &artifacts {
-            cmd.env("NUNCHIRO_ARTIFACTS", folder);
-        }
+        seat_identity(&mut cmd, id, &token, runtime.vaulted, artifacts.as_ref());
         set_zsh_marks(&mut cmd, &self.home, start.kind, program);
         match start.kind {
             // V2-4a: an ACP start returned above (`AgentKind::Acp` has no PTY).
@@ -383,31 +379,15 @@ impl Sessions {
                 }
             }
         }
-        // v1b-07: the per-session settings file also carries the artifact folder's permission rules, with or without
-        // hooks.
         let mut settings = serde_json::Map::new();
-        if start.kind == AgentKind::Claude
-            && let Some(plan) = &runtime.plan
-        {
-            crate::library::project::overlay(plan, &mut settings);
-        }
-        if let Some(m) = self
-            .start_modes
-            .as_ref()
-            .filter(|_| start.kind == AgentKind::Claude)
-        {
-            claude_modes::settings(&mut settings, m); // W35
-        }
-        if let Some(rules) = artifacts
-            .as_ref()
-            .filter(|_| start.kind == AgentKind::Claude)
-            .and_then(|(_, folder)| folder_permissions(folder))
-        {
-            settings.insert("permissions".into(), rules);
-        }
-        // end v1b-07
         if start.kind == AgentKind::Claude {
-            memory::deny_memory(&mut settings, &self.home);
+            claude_settings(
+                &mut settings,
+                runtime,
+                self.start_modes.as_ref(),
+                artifacts.as_ref(),
+                &self.home,
+            );
         }
         // Round 4 (security MUST 1): a run that continues a token session (a resume by anyone, a problem restart) or a
         // side chat of one is a token session too.
@@ -497,7 +477,7 @@ impl Sessions {
         }
         if start.kind == AgentKind::Claude {
             let mac = !self.settings.disable_hook_injection && !without_hooks;
-            claude_own_hooks(&mut settings, home_mode.is_some(), mac)?;
+            claude_own_hooks(&mut settings, home_mode.is_some(), mac, runtime.vaulted)?;
         }
         // Ticket 1149: and in every Codex session, whatever its arguments, its config or the hook setting. Codex has no
         // "ask", so its hook holds for Nunchiro's own card and refuses the call unless the owner allowed it
@@ -511,9 +491,14 @@ impl Sessions {
             ));
         }
         // v1b-07
-        if let Some(seat) = &runtime.paid {
-            seat.apply(&mut cmd, &mut settings, &self.home)?;
-        }
+        apply_provider(
+            &mut cmd,
+            &mut settings,
+            &self.home,
+            start.kind,
+            config,
+            runtime,
+        )?;
         if !settings.is_empty() {
             let path = self.home.join(format!("hooks-{id}.json"));
             store::atomic_write(&path, &serde_json::to_vec(&settings).unwrap())?;
@@ -1022,19 +1007,21 @@ pub(super) fn seat_command(
 /// that program, in that folder and environment, with the outward hook every Codex session gets. `|| exit 2`: Codex
 /// has no `onFailure`, and a hook that cannot run (this binary replaced by an update, a crash) lets the tool run;
 /// exit 2 is the one failure Codex treats as a refusal (probe 2026-11-26).
+#[allow(clippy::too_many_arguments)]
 fn verify_codex_hook(
     kind: AgentKind,
     cmd: &CommandBuilder,
     program: &str,
     cwd: &Path,
     home_lock: bool,
+    vaulted: bool,
     codex_asked: Option<&crate::outward::CodexAsk>,
     daily: Option<(&crate::sandbox::DailyLock, &Path)>,
 ) -> Result<Option<String>, String> {
     if kind != AgentKind::Codex {
         return Ok(None);
     }
-    let ask = codex_ask(cmd, program, cwd, home_lock, daily)?;
+    let ask = codex_ask(cmd, program, cwd, home_lock, vaulted, daily)?;
     if codex_asked != Some(&ask) {
         return Err("this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again".into());
     }
@@ -1046,6 +1033,7 @@ pub(super) fn codex_ask(
     program: &str,
     cwd: &Path,
     home_lock: bool,
+    vaulted: bool,
     daily: Option<(&crate::sandbox::DailyLock, &Path)>,
 ) -> Result<crate::outward::CodexAsk, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1054,6 +1042,7 @@ pub(super) fn codex_ask(
         .transpose()
         .map_err(super::launch::home_refusal)?;
     let lock = if home_lock { " --home-lock" } else { "" };
+    let vault = if vaulted { " --vaulted" } else { "" };
     Ok(crate::outward::CodexAsk {
         program: program.into(),
         cwd: cwd.into(),
@@ -1062,7 +1051,7 @@ pub(super) fn codex_ask(
             .map(|(k, v)| (k.into(), v.into()))
             .collect(),
         command: format!(
-            "{} hook outward --codex{lock} || exit 2",
+            "{} hook outward --codex{lock}{vault} || exit 2",
             shell_quote(&exe.to_string_lossy())
         ),
         sandbox,
@@ -1332,6 +1321,90 @@ fn scoped_extensions(
     }
     Ok(out)
 }
+fn claude_settings(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    runtime: &super::launch_plan::Runtime,
+    modes: Option<&Modes>,
+    artifacts: Option<&(Option<String>, PathBuf)>,
+    home: &Path,
+) {
+    if let Some(plan) = &runtime.plan {
+        crate::library::project::overlay(plan, settings);
+    }
+    if let Some(m) = modes {
+        claude_modes::settings(settings, m);
+    }
+    if !runtime.vaulted
+        && let Some(rules) = artifacts.and_then(|(_, folder)| folder_permissions(folder))
+    {
+        settings.insert("permissions".into(), rules);
+    }
+    memory::deny_memory(settings, home);
+}
+
+pub(super) fn apply_provider(
+    cmd: &mut CommandBuilder,
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    home: &Path,
+    kind: AgentKind,
+    config: Option<&(&'static str, PathBuf)>,
+    runtime: &super::launch_plan::Runtime,
+) -> Result<(), String> {
+    if let Some(seat) = &runtime.paid {
+        seat.apply(cmd, settings, home)?;
+    }
+    if runtime.vaulted && kind == AgentKind::Claude {
+        // Paid seats use only their key helper. Account seats keep their Keychain identity.
+        if runtime.paid.is_none() {
+            let source = config
+                .map(|(_, dir)| dir.clone())
+                .or_else(|| {
+                    std::env::var_os("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+                        .filter(|p| !p.is_empty())
+                        .map(PathBuf::from)
+                })
+                .or_else(|| crate::accounts::config_home(kind, None))
+                .ok_or(crate::library::plan::REFUSED)?;
+            cmd.env("CLAUDE_SECURESTORAGE_CONFIG_DIR", source);
+        }
+        cmd.env("CLAUDE_CONFIG_DIR", runtime.claude_vault_dir(home)?);
+    }
+    Ok(())
+}
+
+fn seat_identity(
+    cmd: &mut CommandBuilder,
+    id: &str,
+    token: &str,
+    vaulted: bool,
+    artifacts: Option<&(Option<String>, PathBuf)>,
+) {
+    if vaulted {
+        cmd.env("NUNCHIRO_VAULTED", "1");
+    }
+    cmd.env("NUNCHIRO_SESSION", id);
+    cmd.env("NUNCHIRO_TOKEN", token);
+    // v1b-07
+    if let Some((_, folder)) = artifacts {
+        cmd.env("NUNCHIRO_ARTIFACTS", folder);
+    }
+}
+
+pub(super) fn deny_vault_tools(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let deny = &mut settings
+        .entry("permissions")
+        .or_insert_with(|| serde_json::json!({}))["deny"];
+    if deny.is_null() {
+        *deny = serde_json::json!([]);
+    }
+    deny.as_array_mut()
+        .ok_or(crate::library::plan::REFUSED)?
+        .extend(["WebFetch", "WebSearch", "Bash", "Agent", "Task"].map(serde_json::Value::from));
+    Ok(())
+}
+
 /// Ticket 1130 S1: outward actions ask in every Claude session, with or without Nunchiro's other hooks, decided in the
 /// hook process (`nunchiro_core::outward`); a failed run blocks the call, as the lock's does. Round 2 (Codex 3): no
 /// project, local or user layer may turn it off; `--settings` outranks them all but managed settings.
@@ -1342,10 +1415,15 @@ fn claude_own_hooks(
     settings: &mut serde_json::Map<String, serde_json::Value>,
     home_lock: bool,
     mac: bool,
+    vaulted: bool,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = shell_quote(&exe.to_string_lossy());
     let lock = if home_lock { " --home-lock" } else { "" };
+    if vaulted {
+        deny_vault_tools(settings)?;
+    }
+    let lock = if vaulted { " --vaulted" } else { lock };
     let outward = serde_json::json!({"matcher": crate::outward::MATCHER, "hooks": [{"type": "command", "command": format!("{exe} hook outward{lock}"), "timeout": 10, "onFailure": "block"}]});
     let wait = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac"), "timeout": 3600}]});
     let done = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac --done"), "timeout": 5}]});
@@ -1441,7 +1519,10 @@ fn apply_readonly_sandbox(
             id,
             artifacts.map(|(_, folder)| folder.as_path()),
         );
-        let _ = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
+        let enforced = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
+        if spec.no_outbound && !enforced {
+            return Err(crate::library::plan::REFUSED.into());
+        }
     }
     Ok(())
 }
@@ -1648,8 +1729,10 @@ pub(super) fn run_sandbox(
                 .is_some_and(|n| n.starts_with("agent-ended-"))
     });
     spec.home_writable.push(ended_marker(home, id));
-    spec.home_writable
-        .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
+    if !spec.no_outbound {
+        spec.home_writable
+            .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
+    }
     spec
 }
 
@@ -1865,4 +1948,11 @@ fn install_claude_hooks(
                     serde_json::json!({"type": "command", "command": format!("{} hook statusline", shell_quote(&exe.to_string_lossy()))}),
                 );
     Ok(())
+}
+
+#[test]
+fn vault_guard_codex_hook_argument() {
+    let cmd = CommandBuilder::new("codex");
+    let ask = codex_ask(&cmd, "codex", Path::new("/tmp"), false, true, None).unwrap();
+    assert!(ask.command.split_whitespace().any(|arg| arg == "--vaulted"));
 }

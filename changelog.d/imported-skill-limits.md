@@ -1,0 +1,1 @@
+- Imported skills now reject commands and hooks. Their read-only limits follow side chats and account changes, and Claude can resume with the same isolated history.

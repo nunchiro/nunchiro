@@ -58,8 +58,12 @@ export const knownPlaces = (team: Team) => [...new Set([...team.teammates.map((m
 
 /** Ticket 990: the core finds the teammate's seat or starts it with its brief (`team_open`); the caller shows its tab. */
 /** `anyway`: the owner's Start anyway, past a low-memory hold. */
+function startSeat(core: CoreClient, id: string, options: { anyway?: boolean; fresh?: 'now' | 'handover' | 'close' }) {
+  return core.request({ op: 'team_open', id, ...options }) as Promise<{ session: Session; started: boolean }>;
+}
+
 export async function openSeat(core: CoreClient, id: string, anyway = false) {
-  return (await core.request({ op: 'team_open', id, ...(anyway ? { anyway } : {}) })) as { session: Session; started: boolean };
+  return startSeat(core, id, anyway ? { anyway } : {});
 }
 
 /** Ticket 1096, ticket 1130 B-L3: a new conversation as a teammate's seat (never the old one resumed). `now` (owner 11-25,
@@ -68,7 +72,7 @@ export async function openSeat(core: CoreClient, id: string, anyway = false) {
  *  own way (never mid-turn), still used for a Lead whose seat gets no one-press. Uses the window's core. */
 export async function openFresh(id: string, how: 'now' | 'handover' | 'close') {
   if (!client) throw new Error('core disconnected');
-  return (await client.request({ op: 'team_open', id, fresh: how })) as { session: Session; started: boolean };
+  return startSeat(client, id, { fresh: how });
 }
 /** Ticket 1130 B-L3: Undo of a new conversation: session `old` is the teammate's seat again, in place of `seat`, the one
  *  the new conversation opened. That one is closed as any seat and stays in History (round 4: an Undo deletes nothing);

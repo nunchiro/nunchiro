@@ -133,6 +133,11 @@ impl SkillRoots {
                 proj,
             ));
         }
+        roots.push(SkillRoot::untrusted_within(
+            nunchiro_home.join("library/vault"),
+            SkillSource::Nunchiro,
+            nunchiro_home.join("library"),
+        ));
         roots.push(SkillRoot::untrusted(
             nunchiro_home.join("library/skills"),
             SkillSource::Nunchiro,
@@ -289,6 +294,28 @@ pub fn scan_roots(roots: &SkillRoots) -> Vec<SkillEntry> {
 
     for root in ordered_roots {
         for entry in scan_single_root(root) {
+            if entry
+                .root_dir
+                .ancestors()
+                .any(|p| p.ends_with("library/quarantine"))
+            {
+                continue;
+            }
+            if let Some(vault) = entry
+                .root_dir
+                .parent()
+                .filter(|dir| dir.ends_with("library/vault"))
+            {
+                if root.path.is_symlink()
+                    || !vault
+                        .parent()
+                        .is_some_and(|library| super::vault::valid(library, &entry))
+                {
+                    continue;
+                }
+            } else if root.path.ends_with("library/vault") {
+                continue;
+            }
             by_name.entry(entry.name.clone()).or_insert(entry);
         }
     }
@@ -361,7 +388,8 @@ pub(super) fn scan_skill_bundle(
 
     let md_bytes = read_capped_file(&canon_md, MAX_SKILL_MD_BYTES).ok()?;
     let md_text = std::str::from_utf8(&md_bytes).ok()?;
-    if let Some(front) = md_text
+    let normalized = md_text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    if let Some(front) = normalized
         .strip_prefix("---")
         .and_then(|body| body.split_once("\n---").map(|p| p.0))
         && front
@@ -373,12 +401,12 @@ pub(super) fn scan_skill_bundle(
     }
     let (description, tags) = parse_frontmatter_meta(md_text);
 
-    let extra_files = collect_extra_files(&canon_dir, (!root.trusted).then_some(canon_root))?;
+    let paths = collect_extra_files(&canon_dir, (!root.trusted).then_some(canon_root))?;
+    let (sha256, extra_files) = compute_bundle_sha256(&md_bytes, paths)?;
     let size_bytes = md_bytes.len() as u64
         + extra_files
             .iter()
             .fold(0u64, |acc, f| acc.saturating_add(f.size_bytes));
-    let sha256 = compute_bundle_sha256(&md_bytes, &extra_files);
 
     Some(SkillEntry {
         name: name.to_string(),
@@ -397,7 +425,7 @@ pub(super) fn scan_skill_bundle(
 fn collect_extra_files(
     canon_dir: &Path,
     confine_root: Option<&Path>,
-) -> Option<Vec<SkillBundleFile>> {
+) -> Option<Vec<(String, PathBuf)>> {
     let root_meta = fs::metadata(canon_dir).ok()?;
     let mut visited_dirs: HashSet<(u64, u64)> = HashSet::new();
     visited_dirs.insert((root_meta.dev(), root_meta.ino()));
@@ -442,18 +470,13 @@ fn collect_extra_files(
                 if !is_safe_rel_path(&rel_str) {
                     return None;
                 }
-                let bytes = read_capped_file(&canon, MAX_BUNDLE_FILE_BYTES).ok()?;
-                files.push(SkillBundleFile {
-                    rel_path: rel_str,
-                    size_bytes: bytes.len() as u64,
-                    sha256: sha256_hex(&bytes),
-                });
+                files.push((rel_str, canon));
             } else {
                 return None;
             }
         }
     }
-    files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    files.sort();
     Some(files)
 }
 
@@ -475,23 +498,36 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn compute_bundle_sha256(md_bytes: &[u8], extra_files: &[SkillBundleFile]) -> String {
+fn compute_bundle_sha256(
+    md_bytes: &[u8],
+    paths: Vec<(String, PathBuf)>,
+) -> Option<(String, Vec<SkillBundleFile>)> {
     let mut hasher = Sha256::new();
-    hasher.update(SKILL_MD_NAME.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(md_bytes);
-    hasher.update(b"\n");
-    for f in extra_files {
-        hasher.update(f.rel_path.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(f.sha256.as_bytes());
-        hasher.update(b"\n");
+    let mut frame = |path: &str, bytes: &[u8]| {
+        hasher.update((path.len() as u64).to_be_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update((bytes.len() as u64).to_be_bytes());
+        hasher.update(bytes);
+    };
+    frame(SKILL_MD_NAME, md_bytes);
+    let mut files = Vec::new();
+    for (rel_path, path) in paths {
+        let bytes = read_capped_file(&path, MAX_BUNDLE_FILE_BYTES).ok()?;
+        frame(&rel_path, &bytes);
+        files.push(SkillBundleFile {
+            rel_path,
+            size_bytes: bytes.len() as u64,
+            sha256: sha256_hex(&bytes),
+        });
     }
-    hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    Some((
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        files,
+    ))
 }
 
 fn parse_frontmatter_meta(raw: &str) -> (String, Vec<String>) {

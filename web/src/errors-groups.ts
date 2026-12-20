@@ -281,6 +281,9 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.g.notGit': ['not a git top level'],
   'err.g.diffNoBase': ['no changes to show'],
+  'library.skill_changed': ['skill_changed'],
+  'library.config_changed': ['config_changed'],
+  'library.config_reason_invalid': ['config_reason_invalid'],
   'err.g.themeGone': ['not a valid theme file: {}'],
   'err.g.themeNet': ['the theme index is not UTF-8', 'the theme index lists no themes', 'the theme index has no licence for "{}"'],
 };
@@ -290,3 +293,6 @@ const TODO: Record<string, Key> = { 'err.git': 'err.git.todo', 'err.missing': 'e
 export const GROUP_ROWS: [RegExp, Key, Key?][] = Object.entries(GROUPS)
   .filter(([, t]) => t.length)
   .map(([key, templates]) => row(key as Key, templates, TODO[key]));
+
+// Staffing returns structured refusals through RouteRefusal.
+GROUP_ROWS.unshift(row('library.independent', ['same_maker', 'Sign in to a second provider and trust this folder, or turn off cross-family review in Team settings.']));

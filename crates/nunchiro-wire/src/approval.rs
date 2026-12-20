@@ -16,6 +16,8 @@ use std::path::PathBuf;
 
 /// Exact list of valid `op` discriminator values for `ApprovalReq`.
 pub const APPROVAL_ALL_OPS: &[&str] = &[
+    "library",
+    "config_propose",
     "queue_connect",
     "answer",
     "window_answer",
@@ -70,6 +72,12 @@ pub enum Answer {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ApprovalReq {
+    Library {
+        action: crate::staffing::LibraryReq,
+    },
+    ConfigPropose {
+        proposal: crate::staffing::ConfigProposal,
+    },
     QueueConnect,
     Answer {
         item: String,
@@ -199,6 +207,8 @@ impl ApprovalReq {
     /// Exhaustive flat-wire `op` tag for this request variant.
     pub const fn op_name(&self) -> &'static str {
         match self {
+            Self::Library { .. } => "library",
+            Self::ConfigPropose { .. } => "config_propose",
             Self::QueueConnect => "queue_connect",
             Self::Answer { .. } => "answer",
             Self::WindowAnswer { .. } => "window_answer",
@@ -218,6 +228,8 @@ impl ApprovalReq {
     /// Exhaustive canonical PascalCase variant name.
     pub const fn variant_name(&self) -> &'static str {
         match self {
+            Self::Library { .. } => "Library",
+            Self::ConfigPropose { .. } => "ConfigPropose",
             Self::QueueConnect => "QueueConnect",
             Self::Answer { .. } => "Answer",
             Self::WindowAnswer { .. } => "WindowAnswer",
@@ -237,6 +249,14 @@ impl ApprovalReq {
     /// Co-located exhaustive static access policy (ADR 0002).
     pub const fn access(&self) -> AccessRow {
         match self {
+            Self::Library { .. } => AccessRow {
+                owner: OwnerAccess::WindowOnly,
+                ..HUMAN_ONLY
+            },
+            Self::ConfigPropose { .. } => AccessRow {
+                agent_session: AgentAccess::AllowWithCheck,
+                ..HUMAN_ONLY
+            },
             Self::QueueConnect => OWNER_FWD_IDLE_QUIET,
             Self::Answer { .. } => AGENT_ANSWER,
             Self::WindowAnswer { .. } => RELAY_WINDOW_ANSWER,
@@ -257,6 +277,12 @@ impl ApprovalReq {
         fields: &mut JsonMap<String, Value>,
     ) -> Result<Self, E> {
         match op {
+            "library" => Ok(Self::Library {
+                action: take_typed(fields, "action")?,
+            }),
+            "config_propose" => Ok(Self::ConfigPropose {
+                proposal: take_typed(fields, "proposal")?,
+            }),
             "queue_connect" => Ok(ApprovalReq::QueueConnect),
             "answer" => Ok(ApprovalReq::Answer {
                 item: take_typed(fields, "item")?,
@@ -339,4 +365,16 @@ impl<'de> Deserialize<'de> for ApprovalReq {
 
         deserializer.deserialize_map(ApprovalReqVisitor)
     }
+}
+
+#[test]
+fn library_apply_is_exclusive_to_owner_window() {
+    let req:ApprovalReq=serde_json::from_value(serde_json::json!({"op":"library","action":{"do":"apply","item":"one","expected":"digest"}})).unwrap();
+    assert_eq!(
+        req.access(),
+        AccessRow {
+            owner: OwnerAccess::WindowOnly,
+            ..HUMAN_ONLY
+        }
+    );
 }

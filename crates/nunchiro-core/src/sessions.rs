@@ -51,6 +51,7 @@ mod home;
 mod launch;
 mod launch_args;
 pub(crate) mod launch_plan;
+mod library;
 mod mac; // the Mac's line for heavy work
 pub(crate) mod machine_links;
 mod machines;
@@ -766,15 +767,8 @@ impl Sessions {
             Request::Session(SessionReq::Hook { id, event, payload }) if event.starts_with("Mac") => self.mac_hook(&id, &event, &payload),
             Request::Session(SessionReq::MacRunNow { id }) => Ok(self.mac_run_now(&id)),
             Request::Session(SessionReq::Hook { id, event, payload }) => self.handle_hook(id, event, payload),
-            Request::Approval(ApprovalReq::QueueConnect) => {
-                self.queue.connect(queue::now_ms());
-                Ok(Reply::Ack)
-            }
-            Request::Approval(ApprovalReq::Answer {
-                item,
-                answer,
-                confirmed,
-            }) => hands_steer::owner_answers(self, &item, answer, confirmed),
+            Request::Approval(req @ (ApprovalReq::QueueConnect | ApprovalReq::Answer { .. }
+                | ApprovalReq::Library { .. } | ApprovalReq::ConfigPropose { .. })) => library::owner(self, req),
             Request::Stop => {
                 self.stop()?;
                 Ok(Reply::Ack)

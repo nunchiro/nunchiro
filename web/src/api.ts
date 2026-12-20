@@ -244,6 +244,8 @@ export interface Boot {
   ctrlSpaceTaken?: boolean;
   /** G2: this window is a build that updates itself: an RC or an official release (never set in any other build). */
   rcUpdates?: boolean;
+  /** Official release build with a signed GitHub Releases feed configured (false or omitted on local-folder builds). */
+  hasFeed?: boolean;
   /** F24: an older core was left running because a live session could not survive replacing it. */
   coreKept?: boolean;
   /** 11-20 guard: this run does not update or stop the core (another copy started it, or no CLI of its own); `logs/core.log` says why. */

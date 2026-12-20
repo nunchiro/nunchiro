@@ -458,6 +458,7 @@ fn boot() -> Result<String, Failed> {
         "token": auth["token"],
         "ctrlSpaceTaken": ctrl_space_taken(),
         "rcUpdates": rc_update::active(),
+        "hasFeed": rc_update::has_feed(),
         "coreKept": CORE_KEPT.load(Ordering::Relaxed),
         // 11-20 review SHOULD d: set by `ensure_core` above when this run refused to update or stop the core.
         "coreForeign": FOREIGN_RUN.load(Ordering::Relaxed),

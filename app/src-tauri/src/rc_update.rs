@@ -66,9 +66,15 @@ enum Build {
 
 /// Set by `start` once updates run; `boot` tells the page, so the page of any other build never shows or calls anything.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Set by `start` when this build has a signed GitHub Releases feed (official release build).
+static HAS_FEED: AtomicBool = AtomicBool::new(false);
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
+}
+
+pub fn has_feed() -> bool {
+    HAS_FEED.load(Ordering::Relaxed)
 }
 
 /// `has_key`: the build carries the release update key, which only `build-release.sh` gives. Any other identifier is
@@ -216,6 +222,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, identifier: &str) -> tauri::Result<
     {
         log_line(&format!("cli-sync spawn: {e}"));
     }
+    let has_feed = feed.is_some();
     app.manage(Updates {
         exe,
         cli: crate::own_cli(),
@@ -224,6 +231,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, identifier: &str) -> tauri::Result<
         details: std::sync::Mutex::new(None),
         logged: std::sync::Mutex::new(None),
     });
+    HAS_FEED.store(has_feed, Ordering::Relaxed);
     ACTIVE.store(true, Ordering::Relaxed);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {

@@ -287,24 +287,70 @@ fn diagnose_drain_nonblocking_stops_at_deadline_on_continuous_bytes_and_eintr() 
 }
 
 #[test]
-fn diagnose_summary_uses_passive_permissions_without_safari_probe() {
+fn diagnose_summary_uses_passive_permissions_without_volumes_probe() {
     let src =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli_install.rs"))
             .unwrap();
     let code = &src[..src.find(concat!("#[cfg", "(test)]")).unwrap()];
     assert!(
-        !code.contains("full_disk_access") && !code.contains("Library/Safari"),
-        "diagnose_summary must not probe Safari / Full Disk Access"
+        !code.contains("permission_status") && !code.contains("/Volumes"),
+        "diagnose_summary must stay strictly passive and never probe /Volumes"
+    );
+    assert!(
+        code.contains("full_disk_passive") && !code.contains("full_disk=unknown,"),
+        "passive_permissions_line must report full_disk from permissions::full_disk_passive()"
     );
     assert!(
         code.contains("O_NOFOLLOW") && code.contains("openat"),
         "validate_bundle_path must use descriptor-relative O_NOFOLLOW validation"
     );
     let line = crate::cli_install::passive_permissions_line();
-    assert!(line.contains("full_disk=unknown"), "{line}");
+    assert!(
+        line.contains("full_disk=granted")
+            || line.contains("full_disk=not_granted")
+            || line.contains("full_disk=unknown"),
+        "{line}"
+    );
     assert!(line.contains("notifications="), "{line}");
     assert!(line.contains("camera="), "{line}");
     assert!(line.contains("microphone="), "{line}");
+}
+
+#[test]
+fn diagnose_cli_cmd_uses_login_path() {
+    let src =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli_install.rs"))
+            .unwrap();
+    let code = &src[..src.find(concat!("#[cfg", "(test)]")).unwrap()];
+    let fn_start = code.find("fn diagnose_cli_cmd(").unwrap();
+    let fn_body = &code[fn_start..fn_start + 500.min(code.len() - fn_start)];
+    assert!(
+        fn_body.contains("login_path()"),
+        "diagnose_cli_cmd must use login_path() so Finder-launched apps find claude/codex: {fn_body}"
+    );
+    assert_eq!(
+        crate::cli_install::diagnose_path(
+            Some("/opt/homebrew/bin:/usr/bin:/bin"),
+            Some("/usr/bin:/bin".into()),
+        ),
+        std::ffi::OsString::from("/opt/homebrew/bin:/usr/bin:/bin")
+    );
+    assert_eq!(
+        crate::cli_install::diagnose_path(Some(""), Some("/usr/local/bin:/usr/bin".into())),
+        std::ffi::OsString::from("/usr/local/bin:/usr/bin")
+    );
+    assert_eq!(
+        crate::cli_install::diagnose_path(None, None),
+        std::ffi::OsString::from("/usr/bin:/bin")
+    );
+    assert!(
+        crate::cli_install::passive_permissions_line_with(Some(true)).contains("full_disk=granted")
+    );
+    assert!(
+        crate::cli_install::passive_permissions_line_with(Some(false))
+            .contains("full_disk=not_granted")
+    );
+    assert!(crate::cli_install::passive_permissions_line_with(None).contains("full_disk=unknown"));
 }
 
 #[test]

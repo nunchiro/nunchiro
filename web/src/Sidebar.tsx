@@ -149,17 +149,10 @@ export function Tree(p: Props) {
   const live = useMemo(() => withNames(withListed(withoutClosedHeads(buildTree(treeSessions, p.order, p.board, p.projects.tree.added), p.projects.tree), listed ?? []), named), [treeSessions, p.order, p.board, p.projects.tree, listed, named]); // v1b-18: board; V2-8a: listed worktrees
   const facts = p.wt?.facts ?? p.facts;
   const [held, setHeld] = useState<{ tree: Machine[]; items: Map<string, Decision[]>; pt: TreeState } | null>(null);
-  // V2-8a: a worktree created, renamed or removed is the user's own act: the held rows take it at once.
-  // The core adopting a session's own worktree (V2-CF3) is not the user's act: the row waits like the session does.
-  const before = useRef(listed);
+  // Only explicit edits refresh held rows. Background lists and adoptions can change facts while arrivals wait.
   useEffect(() => {
-    const old = before.current;
-    before.current = listed;
-    const kept = (old ?? []).every((o) => listed?.some((l) => JSON.stringify(l) === JSON.stringify(o)));
-    const added = (listed ?? []).filter((l) => !old?.some((o) => o.path === l.path));
-    if (kept && added.length && added.every((l) => p.sessions.some((x) => x.cwd === l.path))) return;
     setHeld((h) => h && { ...h, tree: live });
-  }, [listed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.wt?.editRevision]); // eslint-disable-line react-hooks/exhaustive-deps
   const [leaving, setLeaving] = useState(false);
   const pointer = useRef(false);
   const focus = useRef(false);

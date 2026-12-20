@@ -8,6 +8,26 @@ import prWatcherPng from './avatars/pr-watcher.png';
 import receiptsClerkPng from './avatars/receipts-clerk.png';
 import releaseNotesPng from './avatars/release-notes.png';
 import researcherPng from './avatars/researcher.png';
+import workspaceCleanupPng from './avatars/workspace-cleanup.png';
+import serviceWatcherPng from './avatars/service-watcher.png';
+import eveningChiefPng from './avatars/evening-chief.png';
+import openLoopsPng from './avatars/open-loops.png';
+import changeWatcherPng from './avatars/change-watcher.png';
+import prCloserPng from './avatars/pr-closer.png';
+import docsSyncPng from './avatars/docs-sync.png';
+import triagePng from './avatars/triage.png';
+import bugInvestigationPng from './avatars/bug-investigation.png';
+import dependencyUpdatesPng from './avatars/dependency-updates.png';
+import designDirectorPng from './avatars/design-director.png';
+import securityRedteamPng from './avatars/security-redteam.png';
+import systemArchitectPng from './avatars/system-architect.png';
+import qaBreakerPng from './avatars/qa-breaker.png';
+import perfSrePng from './avatars/perf-sre.png';
+import productStrategistPng from './avatars/product-strategist.png';
+import deepResearcherPng from './avatars/deep-researcher.png';
+import mediaWriterPng from './avatars/media-writer.png';
+import agentSmithPng from './avatars/agent-smith.png';
+import releaseGuardianPng from './avatars/release-guardian.png';
 
 export type S01Avatar = {
   slug: string;
@@ -27,35 +47,32 @@ export const S01_AVATARS: readonly S01Avatar[] = [
   { slug: 'receipts-clerk', label: 'Receipts Clerk', archetype: 'Cocoa Tanuki Bookkeeper + emerald visor', palette: 'Warm Brown & Emerald', src: receiptsClerkPng },
   { slug: 'errand-runner', label: 'Errand Runner', archetype: 'Coral-Red Messenger Fox + sky neckerchief', palette: 'Coral-Red & Sky-Blue', src: errandRunnerPng },
   { slug: 'researcher', label: 'Researcher', archetype: 'Plum & Brass Clockwork Lens-Automaton + monocle', palette: 'Plum-Violet & Brass', src: researcherPng },
+  { slug: 'workspace-cleanup', label: 'Workspace Cleanup', archetype: 'Dewdrop with leaf cap and broom', palette: 'Mint & Leaf Green', src: workspaceCleanupPng },
+  { slug: 'service-watcher', label: 'Service Watcher', archetype: 'Beacon robot with lantern', palette: 'Cream & Amber', src: serviceWatcherPng },
+  { slug: 'evening-chief', label: 'Evening Chief', archetype: 'Twilight rabbit with lantern', palette: 'Lavender & Peach', src: eveningChiefPng },
+  { slug: 'open-loops', label: 'Open Loops', archetype: 'Red panda with scroll', palette: 'Rust & Cream', src: openLoopsPng },
+  { slug: 'change-watcher', label: 'Change Watcher', archetype: 'Frog with spyglass', palette: 'Mint & Brass', src: changeWatcherPng },
+  { slug: 'pr-closer', label: 'PR Closer', archetype: 'Shiba with stamp', palette: 'Honey & Red', src: prCloserPng },
+  { slug: 'docs-sync', label: 'Docs Sync', archetype: 'Crested bird with pencil', palette: 'Periwinkle & Cream', src: docsSyncPng },
+  { slug: 'triage', label: 'Triage', archetype: 'Hedgehog with flag', palette: 'Chestnut & Orange', src: triagePng },
+  { slug: 'bug-investigation', label: 'Bug Investigation', archetype: 'Antenna bot with magnifier', palette: 'Olive & Gold', src: bugInvestigationPng },
+  { slug: 'dependency-updates', label: 'Dependency Updates', archetype: 'Hooded squirrel with gear', palette: 'Teal & Copper', src: dependencyUpdatesPng },
+  { slug: 'design-director', label: 'Design Director', archetype: 'Flamingo with paintbrush', palette: 'Rose & Peach', src: designDirectorPng },
+  { slug: 'security-redteam', label: 'Security Red Team', archetype: 'Armored robot with shield', palette: 'Crimson & Gold', src: securityRedteamPng },
+  { slug: 'system-architect', label: 'System Architect', archetype: 'Drafting robot with set square', palette: 'Slate & Brass', src: systemArchitectPng },
+  { slug: 'qa-breaker', label: 'QA Breaker', archetype: 'Badger with hard hat and wrench', palette: 'Charcoal & Yellow', src: qaBreakerPng },
+  { slug: 'perf-sre', label: 'Performance SRE', archetype: 'Blue jay with stopwatch', palette: 'Cyan & Silver', src: perfSrePng },
+  { slug: 'product-strategist', label: 'Product Strategist', archetype: 'Llama with compass', palette: 'Cream & Ochre', src: productStrategistPng },
+  { slug: 'deep-researcher', label: 'Deep Researcher', archetype: 'Octopus diver with book', palette: 'Teal & Brass', src: deepResearcherPng },
+  { slug: 'media-writer', label: 'Media Writer', archetype: 'Bird with clapperboard', palette: 'Berry & Cream', src: mediaWriterPng },
+  { slug: 'agent-smith', label: 'Agent Smith', archetype: 'Smith robot with hammer', palette: 'Copper & Gold', src: agentSmithPng },
+  { slug: 'release-guardian', label: 'Release Guardian', archetype: 'Hooded bear with glowing staff', palette: 'Forest Green & Brown', src: releaseGuardianPng },
 ];
 
 const BY_SLUG = new Map(S01_AVATARS.map((a) => [a.slug, a]));
 
-const TEMPLATE_AVATAR_FALLBACK: Readonly<Record<string, string>> = {
-  'workspace-cleanup': 'nightly-audit',
-  'service-watcher': 'pr-watcher',
-  'evening-chief': 'morning-chief',
-  'open-loops': 'receipts-clerk',
-  'change-watcher': 'researcher',
-  'pr-closer': 'pr-watcher',
-  'docs-sync': 'release-notes',
-  triage: 'errand-runner',
-  'bug-investigation': 'nightly-audit',
-  'dependency-updates': 'receipts-clerk',
-  'design-director': 'bot-designer',
-  'security-redteam': 'nightly-audit',
-  'system-architect': 'researcher',
-  'qa-breaker': 'pr-watcher',
-  'perf-sre': 'pr-watcher',
-  'product-strategist': 'morning-chief',
-  'deep-researcher': 'researcher',
-  'media-writer': 'release-notes',
-  'agent-smith': 'bot-designer',
-  'release-guardian': 'receipts-clerk',
-};
-
 export function bundledAvatarFor(slug: string): S01Avatar | undefined {
-  return BY_SLUG.get(slug) ?? BY_SLUG.get(TEMPLATE_AVATAR_FALLBACK[slug] ?? '');
+  return BY_SLUG.get(slug);
 }
 
 /** Builds one shared Sunlit PixelBot portrait prompt for user-chosen agents or external generators. */

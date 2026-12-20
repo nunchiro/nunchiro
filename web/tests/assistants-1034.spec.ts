@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test, type Core, imeKeydown } from './fixtures';
+import { expect, openWindow, test, type Core, imeKeydown, REPO } from './fixtures';
 import { mates, roster, sessions } from './leader-990';
 import { closeSettings, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -23,7 +23,7 @@ async function chiefPage(app: Page) {
   await app.locator('[data-bots] .bot-row', { has: app.locator('[data-seat="chief"]') }).click();
 }
 const closeBots = (app: Page) => app.getByRole('button', { name: 'Close Bots' }).click();
-type Saved = { name: string; job: string; kind: string; lead?: boolean; project?: string };
+type Saved = { id: string; name: string; job: string; kind: string; lead?: boolean; project?: string };
 const team = (core: Core) => roster<Saved>(core); // ticket 1168: the roster as the core keeps it
 const onboarding = async (app: Page) => {
   await openSettings(app);
@@ -48,6 +48,7 @@ test('set_up_row (1032): with no assistant the tree shows the Assistants group w
   await row.click();
   const made = app.getByRole('dialog', { name: 'Set up Chief' });
   await expect(made.locator('[data-template="chief"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(made.locator('[data-new-face] img')).toHaveAttribute('src', /\/kuvis-/);
   expect(sessions(core).filter((s) => s.teammate)).toEqual([]);
 
   // Folding the group leaves only its head.
@@ -96,6 +97,9 @@ test('name_your_assistant (1034): the optional step before the first session sav
   expect(saved).toMatchObject({ name: 'Jarvis', kind: 'claude', lead: true });
   expect(saved.project ?? null).toBeNull();
   expect(saved.job).not.toBe('');
+  expect(fs.readFileSync(path.join(core.home, 'team', saved.id, 'face.png')).equals(
+    fs.readFileSync(path.join(REPO, 'web/src/bots/avatars/kuvis.png')),
+  )).toBe(true);
   expect(sessions(core).length).toBe(before);
 
   // The chief's Bot page changes the name later; the tree row follows.

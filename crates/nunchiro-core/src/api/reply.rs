@@ -705,7 +705,7 @@ pub enum Reply {
     BotTemplates {
         templates: Vec<crate::templates::TemplateInfo>,
     },
-    /// Result of staging or applying a declarative template install card (`Request::BotTemplateInstall`).
+    /// Template install result. A direct built-in install returns an empty `item` because it creates no card.
     BotTemplateInstall {
         item: String,
         hash: String,

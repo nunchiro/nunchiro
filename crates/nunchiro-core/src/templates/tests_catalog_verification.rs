@@ -754,3 +754,20 @@ fn alongside_templates_second_run_and_forced_refresh_preserve_context() {
     verify_second_run_and_forced_refresh("evening-chief", false);
     verify_second_run_and_forced_refresh("open-loops", true);
 }
+
+#[test]
+fn all_28_shipped_templates_have_28_unique_portrait_sha256() {
+    use crate::team::{face, face_presets};
+    let keys = catalog::keys();
+    assert_eq!(keys.len(), 28);
+    let mut hashes = BTreeSet::new();
+    for key in keys {
+        let png = face_presets::bundled_png(key).unwrap_or_else(|| panic!("no portrait for {key}"));
+        hashes.insert(face::sha256_hex(png));
+    }
+    assert_eq!(hashes.len(), 28);
+    assert!(hashes.insert(face::sha256_hex(
+        face_presets::bundled_png("kuvis").unwrap()
+    )));
+    assert_eq!(face_presets::BUNDLED_PORTRAITS.len(), 29);
+}

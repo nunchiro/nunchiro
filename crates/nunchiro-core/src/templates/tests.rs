@@ -940,3 +940,91 @@ fn owner_enabled_morning_brief_is_not_deleted_when_morning_chief_installs_paused
     assert_eq!(after.len(), 3);
     let _ = fs::remove_dir_all(&home);
 }
+
+fn confirmed_install(target: &str, import: bool) -> Request {
+    Request::BotTemplateInstall {
+        target: Some(target.into()),
+        place: None,
+        item: None,
+        parts: Some(vec!["bot".into()]),
+        confirmed: true,
+        import,
+        review_all: false,
+    }
+}
+
+#[test]
+fn owner_builtin_template_confirmed_installs_directly_without_decision_card() {
+    let home = scratch_dir("direct");
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let req = confirmed_install("morning-chief", false);
+    let reply = dispatch::dispatch_off_lock(&registry, None, req.clone()).unwrap();
+    let sessions = &mut *registry.lock().unwrap();
+    assert!(sessions.queue.owner_items().is_empty());
+    let Reply::BotTemplateInstall {
+        installed: true,
+        bot_id: Some(id),
+        item,
+        hash,
+        dropped,
+    } = reply
+    else {
+        panic!("expected an installed bot");
+    };
+    assert!(item.is_empty() && !hash.is_empty() && dropped.is_empty());
+    let dir = home.join("team").join(id);
+    for file in ["SOUL.md", "reach.json", "face.png"] {
+        assert!(dir.join(file).is_file());
+    }
+    assert!(!dir.join("skills").exists());
+    assert!(sessions.schedules.list().unwrap().is_empty());
+    assert!(
+        dispatch::handle_owner(sessions, req)
+            .unwrap_err()
+            .contains("already exists")
+    );
+    assert!(sessions.queue.owner_items().is_empty());
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn external_import_confirmed_without_item_is_refused() {
+    let home = scratch_dir("direct-import");
+    let folder = home.join("bundle");
+    write_bundle_dir(&folder, &minimal_manifest(""), "Writes notes.");
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    for import in [true, false] {
+        let req = confirmed_install(folder.to_str().unwrap(), import);
+        let err = dispatch::dispatch_off_lock(&registry, None, req.clone()).unwrap_err();
+        assert!(err.contains("card"), "{err}");
+        let mut sessions = registry.lock().unwrap();
+        assert_eq!(dispatch::handle_owner(&mut sessions, req).unwrap_err(), err);
+        assert!(sessions.queue.owner_items().is_empty());
+        assert!(Team::open(&home).list().unwrap().is_empty());
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn session_caller_confirmed_builtin_is_refused() {
+    let home = scratch_dir("direct-session");
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let caller = Caller {
+        id: "sess-1".into(),
+        project: home.clone(),
+    };
+    let req = confirmed_install("researcher", false);
+    let err = dispatch::dispatch_off_lock(&registry, Some(&caller), req.clone()).unwrap_err();
+    assert_eq!(
+        err,
+        "only the owner on this Mac may approve a template install card"
+    );
+    let mut sessions = registry.lock().unwrap();
+    assert_eq!(
+        dispatch::handle_agent(&mut sessions, &caller, &req).unwrap_err(),
+        err
+    );
+    assert!(sessions.queue.owner_items().is_empty());
+    assert!(Team::open(&home).list().unwrap().is_empty());
+    fs::remove_dir_all(home).unwrap();
+}

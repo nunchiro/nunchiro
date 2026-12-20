@@ -17,9 +17,12 @@ import { askTemplates, freeFace, onNewBot, onTemplates, openBots, type BotFace }
 import { ChiefTitlePick } from './ChiefRole';
 import { useChiefTitle } from './chiefTitle';
 import { Face } from './Face';
+import { S01_AVATARS, bundledAvatarFor, type S01Avatar } from './s01Avatars';
 import { Gallery } from './Gallery';
 import './bots.css';
 import { imeKey } from '../keys';
+
+declare const __PORTRAIT_HASHES__: Record<string, string>;
 
 /** The six starting-note sets (m5 F2: notes to begin its SOUL.md with, not a job title); `seat` is the seat the first
  *  chat then asks about. */
@@ -56,6 +59,13 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
   const [job, setJob] = useState(() => (chief ? t('bots.tpl.chief.job') : ''));
   // The seat the picked notes ask for. It stays while those notes are edited; only picking other notes replaces it.
   const [seat, setSeat] = useState<'lead' | 'chief' | undefined>(chief ? 'chief' : undefined);
+  const [chosen, setChosen] = useState<S01Avatar>();
+  const used = new Set(Object.values(team.faces ?? {}).flatMap((f) => f.kind === 'image' ? [f.sha256] : []));
+  const avatar = chosen ?? (seat === 'chief' ? bundledAvatarFor('kuvis') : S01_AVATARS.find((a) => !used.has(__PORTRAIT_HASHES__[a.slug]))) ?? S01_AVATARS[0]!;
+  const cyclePortrait = () => {
+    setChosen(S01_AVATARS[(S01_AVATARS.indexOf(avatar) + 1) % S01_AVATARS.length]);
+    setFace(freeFace(taken, face));
+  };
   const [picks, setPicks] = useState<Picks>({ kind: 'claude', agent: '', model: '', effort: '' });
   // A bot works where it is made: the project in front, or Home when none is. The main bot works across all of them: Home.
   const [picked, setPlace] = useState(chief ? '' : (front ?? ''));
@@ -90,6 +100,7 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
         ...(picks.effort ? { effort: picks.effort } : {}),
         ...(place ? { project: place } : {}),
         face,
+        portrait: avatar.slug,
         ...(seat ? { seat } : {}),
       })) as Team & { made?: string };
       setTeam(got);
@@ -129,8 +140,8 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
         <h2>{heading}</h2>
         {chiefMode && <p className="nb-desc">{t('bots.role.desc')}</p>}
         <div className="nb-id">
-          <button type="button" className="nb-face" data-new-face aria-label={t('bots.new.face')} onClick={() => setFace(freeFace(taken, face))}>
-            <Face t={t} face={face} name={name.trim() || t('bots.new.title')} eyes="rest" size={56} />
+          <button type="button" className="nb-face" data-new-face aria-label={t('bots.new.face')} disabled={busy} onClick={cyclePortrait}>
+            <Face t={t} face={face} previewSrc={avatar.src} name={name.trim() || t('bots.new.title')} eyes="rest" size={56} />
           </button>
           <div>
             <input {...PLAIN} className="nb-name" aria-label={t('bots.new.name')} placeholder={t('bots.new.name')} value={name} maxLength={40} autoFocus autoComplete="off" spellCheck={false} disabled={busy} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => {
@@ -154,7 +165,12 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
         </div>
         <div className="nb-tpl" role="group" aria-labelledby="nb-from">
           {TEMPLATES.map((tp) => (
-            <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => (setJob(t(`bots.tpl.${tp.key}.job`)), setSeat('seat' in tp ? tp.seat : undefined))}>
+            <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => {
+              const next = 'seat' in tp ? tp.seat : undefined;
+              if ((next === 'chief') !== chiefMode) setChosen(undefined);
+              setJob(t(`bots.tpl.${tp.key}.job`));
+              setSeat(next);
+            }}>
               {t(`bots.tpl.${tp.key}.set`)}
             </button>
           ))}

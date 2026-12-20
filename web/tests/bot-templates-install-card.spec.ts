@@ -31,7 +31,7 @@ async function openBots(app: Page) {
   await expect(app.locator('[data-bots]')).toBeVisible();
 }
 
-test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages one card, writes nothing until yes, and installs routines paused', async ({ app, core }) => {
+test('InstallSheet installs directly and opens the new bot without a Decisions card', async ({ app, core }) => {
   tokenClaude(core);
   repo(core, 'nunchiro');
   await openWindow(app, {}, core);
@@ -75,6 +75,9 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   const gallery = app.locator('[data-templates-gallery]');
   await expect(gallery).toBeVisible();
   await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
+
+  const portraits = await gallery.locator('img.tpl-card-avatar').evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')));
+  expect(new Set(portraits).size).toBe(28);
 
   // Category filters narrow the gallery cleanly across all groups including Specialists.
   await gallery.locator('[data-template-group="daily"]').click();
@@ -141,16 +144,30 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   await expect(sheetRoutine.locator('input[type="checkbox"]')).not.toBeChecked();
   await expect(sheetRoutine.locator('.tpl-off-badge')).toBeVisible();
 
-  // Stage card in Decisions -> zero writes before owner approval.
+  await expect(sheet.locator('[data-template-stage]')).toHaveText('Install');
   await sheet.locator('[data-template-stage]').click();
   await expect(gallery).toHaveCount(0);
+  await expect.poll(() => readBots(core).length).toBe(1);
+  const bot = readBots(core)[0]!;
+  await expect(app.locator(`[data-bot-page="${bot.id}"]`)).toBeVisible();
+  expect(readSchedules(core)).toHaveLength(0);
+  expect(fs.existsSync(path.join(core.home, 'team', bot.id, 'skills', 'brief-style', 'SKILL.md'))).toBe(true);
+  await app.keyboard.press('Escape');
+  await app.locator('#icon-decisions').click();
+  await expect(app.locator('.dw')).toBeVisible();
+  await expect(app.locator('[data-install-card]')).toHaveCount(0);
+});
+
+test('bot_templates_gallery_stage_refuse_and_approve: staged installs write nothing until yes and install routines paused', async ({ app, core }) => {
+  await openWindow(app, {}, core);
+  nunchiro(core.env, ['bot', 'install', 'morning-chief', '--json']);
   expect(readBots(core)).toHaveLength(0);
   expect(readSchedules(core)).toHaveLength(0);
   expect(fs.existsSync(path.join(core.home, 'skills', 'brief-style', 'SKILL.md'))).toBe(false);
 
-  // Staging opens Decisions by itself; close the Bots overlay to reach the card.
-  await app.keyboard.press('Escape');
-  await expect(app.locator('#icon-decisions .wdot')).toBeVisible();
+  const icon = app.locator('#icon-decisions');
+  await expect(icon.locator('.wdot')).toBeVisible();
+  await icon.click();
 
   const card = app.locator('.dw [data-install-card="morning-chief"]');
   await expect(card).toBeVisible();

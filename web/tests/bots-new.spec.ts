@@ -41,6 +41,28 @@ async function newBot(app: Page) {
 }
 const seatOf = (core: Core, name: string) => sessions(core).find((s) => s.label === name && s.teammate && s.state === 'running');
 
+test('NewBot defaults to the first unused Sunlit portrait and Chief defaults to Kuvis', async ({ app, core }) => {
+  await office(app, core);
+  for (const [name, slug] of [['First', 'kuvis'], ['Second', 'bot-designer'], ['Chief', 'kuvis']] as const) {
+    const dlg = await newBot(app);
+    const form = app.locator('[data-new-bot]');
+    const preview = form.locator('[data-new-face] img');
+    await expect(preview).toBeVisible();
+    if (name === 'Chief') await dlg.locator('[data-template="chief"]').click();
+    await expect(preview).toHaveAttribute('src', new RegExp(`/${slug}-`));
+    await expect(preview).toHaveJSProperty('naturalWidth', 256);
+    await form.locator('.nb-name').fill(name);
+    if (name !== 'Chief') await form.locator('.nb-job').fill(NOTES);
+    await form.locator('[data-new-create]').click();
+    await expect(form).toHaveCount(0);
+    await expect.poll(() => seatOf(core, name)?.id ?? '').not.toBe('');
+    const bot = stored(core).find((b) => b.name === name)!;
+    expect(fs.readFileSync(path.join(core.home, 'team', bot.id, 'face.png')).equals(
+      fs.readFileSync(path.join(REPO, 'web/src/bots/avatars', slug + '.png')),
+    )).toBe(true);
+  }
+});
+
 test('new_bot_one_step: a name and one sentence make a bot with the face shown, and its chat opens', async ({ app, core }) => {
   await office(app, core);
   const dlg = await newBot(app);
@@ -50,8 +72,11 @@ test('new_bot_one_step: a name and one sentence make a bot with the face shown, 
   const face = dlg.locator('[data-new-face] .face');
   const shown = () => face.evaluate((e) => ({ shape: e.getAttribute('data-shape')!, tile: e.getAttribute('data-tile')! }));
   const first = await shown();
+  const firstSrc = await face.locator('img').getAttribute('src');
   await dlg.locator('[data-new-face]').click();
   const second = await shown();
+  await expect(face.locator('img')).not.toHaveAttribute('src', firstSrc!);
+  await expect(face.locator('img')).toHaveJSProperty('naturalWidth', 256);
   expect(second, 'a press gives another face').not.toEqual(first);
   await expect(dlg, 'the band takes the tile of the face').toHaveAttribute('data-tile', second.tile);
   await expect(dlg.locator('.nb-hint')).toHaveText('Click the face for another one');

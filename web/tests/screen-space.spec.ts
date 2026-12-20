@@ -57,7 +57,7 @@ test('main-zone-min-width: at 1280 px with Diff, Board and Files open the termin
 
 test('side-panels-restore: widening the window restores the folded panels in place; layout.toml is not rewritten', async ({ app, core }) => {
   const s = sizer(core);
-  await app.setViewportSize({ width: 1920, height: 800 });
+  await app.setViewportSize({ width: 2240, height: 800 });
   await openWindow(app);
   await openPanels(app, core);
   await expect.poll(() => columns(app, s.id)).toBeGreaterThanOrEqual(80);
@@ -67,7 +67,7 @@ test('side-panels-restore: widening the window restores the folded panels in pla
   await app.setViewportSize({ width: 1280, height: 800 });
   await expect.poll(async () => Object.values(await panelBoxes(app))).toContain('folded');
   await expect.poll(() => columns(app, s.id)).toBeGreaterThanOrEqual(80);
-  await app.setViewportSize({ width: 1920, height: 800 });
+  await app.setViewportSize({ width: 2240, height: 800 });
   await expect.poll(() => panelBoxes(app)).toEqual(wide);
   expect(layoutFile(core)).toBe(file);
 });

@@ -457,20 +457,88 @@ test('split_shell_leaves_no_done_row', async ({ app, core }) => {
   await expect.poll(() => snap(core).filter((s) => s.kind === 'shell').length).toBe(0);
 });
 
-// Look 1117 v11 A S3-9: an idle agent's split closes as a shell's does; it no longer stays behind as a window tab.
-test('split_agent_closed_with_split', async ({ app, core }) => {
+/** Splits the shown session with a new Claude chat and returns the new session's id. */
+async function claudeSplit(app: Page, core: Core) {
+  await app.locator('#composer').focus();
+  await app.keyboard.press('Meta+KeyD');
+  await chooser(app).getByRole('option', { name: /^Claude/ }).click();
+  await expect(splits(app).locator('.chat')).toBeVisible();
+  const id = (await splits(app).locator('.chat').getAttribute('data-session'))!;
+  await expect.poll(() => snap(core).find((s) => s.id === id)?.state).toBe('running');
+  return id;
+}
+
+// Closing a split hides the agent, as closing a tab does: the session runs on and its tree row opens it again.
+test('split_agent_keeps_running_when_its_split_closes', async ({ app, core }) => {
   const a = agent(core, 'a');
   await openWindow(app, {}, core);
   await open(app, a.id);
-  await app.locator('.cbox textarea').focus();
-  await app.keyboard.press('Meta+KeyD');
-  await chooser(app).getByRole('option', { name: /^Claude/ }).click();
-  await expect.poll(() => snap(core).filter((s) => s.kind === 'claude' && s.id !== a.id && s.state === 'running').length).toBe(1);
-  const b = snap(core).find((s) => s.kind === 'claude' && s.id !== a.id)!;
-  await expect(splits(app).locator(`.chat[data-session="${b.id}"]`)).toBeVisible();
+  const b = await claudeSplit(app, core);
   await splits(app).getByRole('button', { name: 'Close split' }).click();
-  await expect.poll(() => snap(core).find((s) => s.id === b.id)?.state ?? 'gone').not.toBe('running');
-  await expect(app.locator(`.tab[data-tab="${b.id}"]`)).toHaveCount(0);
+  await expect(splits(app)).toHaveCount(0);
+  await app.waitForTimeout(500); // a close request would have reached the core by now
+  expect(snap(core).find((s) => s.id === b)?.state).toBe('running');
+  await expect(app.locator(`.tab[data-tab="${b}"]`)).toHaveCount(0); // hidden, as a closed tab is
+  await app.locator(`.tree [data-menu-session="${b}"]`).first().click();
+  await expect(app.locator(`.chat[data-session="${b}"]`)).toBeVisible();
+});
+
+// Cmd+W closes what has the focus: the split first, the tab only once no split has it.
+test('cmd_w_closes_the_focused_split_before_the_tab', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+  await dropOn(app, 'Diff', 'right');
+  await splits(app).focus();
+  await app.keyboard.press('Meta+KeyW');
+  await expect(splits(app)).toHaveCount(0);
+  await expect(tab).toHaveCount(1);
+  await composerFocused(app);
+  // A split that does not have the focus is no reason to keep the tab open.
+  await dropOn(app, 'Diff', 'right');
+  await app.locator('.cbox textarea').focus();
+  await app.keyboard.press('Meta+KeyW');
+  await expect(tab).toHaveCount(0);
+});
+
+// The tab's own menu names the tab, so its Close tab closes that tab even while a split has the focus.
+test('tab_menu_close_closes_the_tab_while_a_split_has_focus', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await dropOn(app, 'Diff', 'right');
+  await splits(app).focus();
+  const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+  await tab.click({ button: 'right' });
+  await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: /^Close tab/ }).first().click();
+  await expect(tab).toHaveCount(0);
+});
+
+// Unsent words in a split come back with it, and Send is lit only over words.
+test('split_composer_keeps_its_unsent_text', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await claudeSplit(app, core);
+  const box = splits(app).locator('.cbox textarea:not(.hoff-edit)');
+  const send = splits(app).locator('.cbox button.send');
+  await box.fill('half a thought');
+  await expect(send).toBeEnabled();
+  await app.locator('#composer').focus();
+  await app.keyboard.press('Meta+KeyW');
+  await expect(app.locator(`.tab[data-tab="${a.id}"]`)).toHaveCount(0);
+  await app.keyboard.press('Shift+Meta+KeyT');
+  await expect(splits(app)).toHaveCount(1);
+  await expect(box).toHaveValue('half a thought');
+  await expect(send).toBeEnabled();
+  await app.reload();
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await open(app, a.id);
+  await expect(box).toHaveValue('half a thought');
+  await expect(send).toBeEnabled();
+  await box.fill('');
+  await expect(send).toBeDisabled();
 });
 
 test('split_no_duplicate_title', async ({ app, core }) => {

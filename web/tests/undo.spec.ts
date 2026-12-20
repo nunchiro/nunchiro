@@ -71,13 +71,13 @@ test.describe('close undo', () => {
     // The composer, the terminal and a text field keep their own undo.
     await app.locator(`.tab[data-tab="${b}"]`).click();
     await showComposer(app); // V2.5-34: a shell's composer is asked for
-    await app.locator('#composer').focus();
+    await app.locator('#composer').fill('words');
     await app.keyboard.press('Meta+KeyZ');
     await app.locator('.xterm-helper-textarea').first().focus();
     await app.keyboard.press('Meta+KeyZ');
     await app.keyboard.press('Meta+KeyK');
     const search = app.getByRole('combobox', { name: 'Command palette search' });
-    await expect(search).toBeFocused();
+    await search.fill('words');
     await app.keyboard.press('Meta+KeyZ');
     await app.waitForTimeout(200);
     expect(stateOf(core, a)).toBeUndefined();
@@ -87,6 +87,49 @@ test.describe('close undo', () => {
     await app.locator(`button.row.wt2[data-menu-session="${b}"]`).focus();
     await app.keyboard.press('Meta+KeyZ');
     await expect.poll(() => stateOf(core, a)).toBeDefined();
+    await expect(line(app)).toHaveCount(0);
+  });
+
+  // Closing a tab leaves the focus in the next tab's composer: empty, it has nothing to undo, so the offered key works.
+  test('undo_cmd_z_from_an_empty_composer', async ({ app, core }) => {
+    const p = core.project('demo');
+    const a = core.agent(p, 'a', 'never-created');
+    core.agent(p, 'b', 'never-created');
+    await openWindow(app);
+    const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+    await tab.click();
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyW');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toContainText('Undo ⌘Z');
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyZ');
+    await expect(tab).toHaveCount(1);
+    await expect(line(app)).toHaveCount(0);
+  });
+
+  // Edit > Undo in the native menu holds Cmd+Z and hands the page `undo.last`.
+  test('undo_native_menu_runs_the_offer_else_the_text_undo', async ({ app, core }) => {
+    const p = core.project('demo');
+    const a = core.agent(p, 'a', 'never-created');
+    core.agent(p, 'b', 'never-created');
+    const menuUndo = () => app.evaluate(() => void window.dispatchEvent(new CustomEvent('nunchiro:command', { detail: 'undo.last' })));
+    await openWindow(app);
+    const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+    await tab.click();
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyW');
+    await expect(tab).toHaveCount(0);
+    // Words in the focused field keep their own undo, offer or not.
+    const box = app.locator('#composer');
+    await box.click();
+    await app.keyboard.type('words');
+    await menuUndo();
+    await expect(box).not.toHaveValue('words');
+    await expect(tab).toHaveCount(0);
+    await box.fill('');
+    await menuUndo();
+    await expect(tab).toHaveCount(1);
     await expect(line(app)).toHaveCount(0);
   });
 

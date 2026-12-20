@@ -49,11 +49,14 @@ pub(crate) fn origin_default_within(project: &Path, timeout: Duration) -> Result
         .ok_or_else(|| "origin/HEAD is not on origin".into())
 }
 
-/// Whether `git status --porcelain` output shows a change, the place's own rules file (`.nunchiro/playbook.toml`,
-/// which Settings writes) and its project notes (the three files `project_notes` writes) aside.
+/// The rules file Settings writes in a project.
+pub(crate) const PLAYBOOK: &str = ".nunchiro/playbook.toml";
+
+/// Whether `git status --porcelain` output shows a change, the place's own rules file (`PLAYBOOK`) and its project notes
+/// (the three files `project_notes` writes) aside.
 pub(crate) fn dirty(status: &str) -> bool {
     const CORE_FILES: [&str; 4] = [
-        ".nunchiro/playbook.toml",
+        PLAYBOOK,
         ".nunchiro/notes/decisions.md",
         ".nunchiro/notes/roadmap.md",
         ".nunchiro/notes/progress.md",

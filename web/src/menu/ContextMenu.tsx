@@ -24,7 +24,7 @@ const probe = import.meta.env.VITE_FEATURE_FIXTURES ? ((window as unknown as { _
 
 // A command may say per target whether it can run (`enabledFor`); else a row with a session ignores `enabled`, which is
 // computed for the active session, and a row with none uses it. The same test runs again on the fresh registry in `run`.
-const argOf = (id: string, o: Open) => (TAKES_PROJECT.has(id) ? (o.project ?? o.arg) : TAKES_WORKTREE.has(id) && o.surface === 'worktree' ? (o.worktree ?? o.arg) : o.arg);
+const argOf = (id: string, o: Open) => (id === 'tab.close' ? 'row' : TAKES_PROJECT.has(id) ? (o.project ?? o.arg) : TAKES_WORKTREE.has(id) && o.surface === 'worktree' ? (o.worktree ?? o.arg) : o.arg);
 const off = (c: Command, o: Open) => (c.enabledFor ? !c.enabledFor({ session: o.session, arg: argOf(c.id, o) }) : o.session ? false : c.enabled === false);
 
 /** Why `c` cannot run on the menu's row: the row's own reason when the command gives one, else the active session's. */

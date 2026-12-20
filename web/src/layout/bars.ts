@@ -40,6 +40,8 @@ export interface Bars {
 
 /** Sidebar width: default, minimum (from t3code's thread sidebar, MIT: 13rem), and the widest a sidebar may be. */
 export const SIDEBAR_W = 250;
+/** Diff opens wider than the rest, code needs it: a share of the window the Icon bars and the other side (`other` px) leave. */
+export const defaultWidth = (id: string | null, window: number, other = 0) => (id === 'diff' ? Math.min(560, Math.max(360, Math.round((window - 2 * BAR_W - other) * 0.38))) : SIDEBAR_W);
 export const SIDEBAR_MIN = 208;
 export const SIDEBAR_MAX = 4000;
 /** One keyboard / palette step of a Sidebar width. */

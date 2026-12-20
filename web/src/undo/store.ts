@@ -81,13 +81,27 @@ export async function run() {
   }
 }
 
-/** Cmd+Z / Ctrl+Z outside the terminal, composer and any text field (they keep their own undo). */
+/** The terminal and a field that holds words keep their own undo; a disabled, read-only or empty field has none to keep. */
+const keepsUndo = (t: HTMLElement | null) => {
+  if (t?.closest('select, .xterm') || t?.isContentEditable) return true;
+  const field = t?.closest<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+  return field ? !field.disabled && !field.readOnly && field.value !== '' : !!t?.closest('[contenteditable]');
+};
+
+/** Cmd+Z / Ctrl+Z runs the pending Undo, unless the focused place keeps its own. */
 export function onKey(e: KeyboardEvent) {
   if (e.code !== 'KeyZ' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.defaultPrevented || !state.entry) return;
-  const t = e.target as HTMLElement | null;
-  if (t?.closest('input, textarea, select, [contenteditable], .xterm') || t?.isContentEditable) return;
+  if (keepsUndo(e.target as HTMLElement | null)) return;
   e.preventDefault();
   void run();
+}
+
+/** Edit > Undo of the native menu. The item holds Cmd+Z, so it also does what the platform's own item did: the text undo
+ *  of the focused field. A terminal gets nothing: undo there would type into the shell. */
+export function fromMenu() {
+  const t = document.activeElement as HTMLElement | null;
+  if (state.entry && !keepsUndo(t)) return void run();
+  if (!t?.closest('.xterm') && (t?.closest('input, textarea') || t?.isContentEditable)) document.execCommand('undo');
 }
 
 export const useUndo = () =>

@@ -142,7 +142,8 @@ test('widget_width_kept_per_widget: two widgets on one side keep their own width
   expect(await wide(right(app))).toBe(w0 + 60);
   await icon(app, 'right', 'Diff').click();
   await expect(right(app)).toHaveAttribute('data-widget', 'diff');
-  expect(await wide(right(app))).toBe(w0); // not the width Decisions was given
+  const diffW = 416; // its own default, 38 % of 1440 less both bars and the tree; not the width Decisions was given
+  expect(await wide(right(app))).toBe(diffW);
   await dragBy(app, edge(app, 'right'), -20);
   await icon(app, 'right', 'Decisions').click();
   await expect.poll(() => wide(right(app))).toBe(w0 + 60);
@@ -152,7 +153,7 @@ test('widget_width_kept_per_widget: two widgets on one side keep their own width
   await palette(app, 'Sidebars wider');
   await expect.poll(() => wide(right(app))).toBe(w0 + 84);
   await icon(app, 'right', 'Diff').click();
-  await expect.poll(() => wide(right(app))).toBe(w0 + 20); // the step was Decisions' alone
+  await expect.poll(() => wide(right(app))).toBe(diffW + 20); // the step was Decisions' alone
   // An arrangement from before per-widget widths: a widget never resized since opens at its side's old width.
   await app.evaluate(() => {
     const k = 'nunchiro.settings.v1';
@@ -275,7 +276,7 @@ test('other_side_opens_at_own_width: a sidebar opened later keeps its own width,
   await openWindow(app);
   const w0 = await wide(left(app));
   await dragBy(app, edge(app, 'left'), 90);
-  await icon(app, 'right', 'Diff').click();
+  await icon(app, 'right', 'Decisions').click();
   await expect(right(app)).toBeVisible();
   expect(await wide(right(app))).toBe(w0);
 });

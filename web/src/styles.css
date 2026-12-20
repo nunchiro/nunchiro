@@ -1642,7 +1642,6 @@ button:disabled {
   right: 0;
   bottom: calc(100% + 2px);
   z-index: 2;
-  /* Opens up over its own card, so the grid's scroll area never clips it. */
   display: flex;
   flex-direction: column;
   gap: 2px;

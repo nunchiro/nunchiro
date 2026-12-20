@@ -1,8 +1,57 @@
 //! Submenu builders split out of `main.rs` to keep the main menu function and entry file compact.
 use tauri::{
-    AppHandle,
+    AppHandle, Manager,
     menu::{IsMenuItem, MenuItem, PredefinedMenuItem, Submenu},
 };
+
+/// Edit > Undo, the page's own command: the platform's undo item took Cmd+Z and knew only text, so the page's Undo offer
+/// (a closed tab, say) never ran.
+pub const UNDO: &str = "undo.last";
+
+/// Runs Edit > Undo: `page` (the page's script) unless another view has the keyboard, such as a browser page's field;
+/// that view gets the platform's own undo, as the predefined item gave it.
+pub fn undo(app: &AppHandle, page: impl FnOnce()) {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        // A menu event is on the main thread, where `with_webview` runs its closure at once.
+        if let Some(main) = app.get_webview("main") {
+            let _ = main.with_webview(move |wv| {
+                let _ = tx.send(undo_outside(wv.inner()));
+            });
+        }
+        if rx.try_recv() == Ok(true) {
+            return;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+    page();
+}
+
+/// Sends `undo:` to the key window's first responder when that is a view outside `page`; false when it is not.
+#[cfg(target_os = "macos")]
+fn undo_outside(page: *mut std::ffi::c_void) -> bool {
+    use objc2_app_kit::{NSApplication, NSView};
+    let Some(mtm) = objc2_foundation::MainThreadMarker::new() else {
+        return false;
+    };
+    if page.is_null() {
+        return false;
+    }
+    // SAFETY: Tauri hands out the live WKWebView of the main page, read here on the main thread.
+    let page = unsafe { &*(page as *const NSView) };
+    let app = NSApplication::sharedApplication(mtm);
+    let outside = app
+        .keyWindow()
+        .and_then(|w| w.firstResponder())
+        .is_some_and(|r| {
+            r.downcast_ref::<NSView>()
+                .is_some_and(|v| !v.isDescendantOf(page))
+        });
+    // SAFETY: `undo:` is the action the platform's own Undo item sends, with no target and no sender to outlive.
+    outside && unsafe { app.sendAction_to_from(objc2::sel!(undo:), None, None) }
+}
 
 pub fn file_and_edit_menus(
     app: &AppHandle,
@@ -22,7 +71,7 @@ pub fn file_and_edit_menus(
     }
     let file = Submenu::with_items(app, "File", true, &file_items)?;
     // Without an Edit menu macOS drops Cmd+C/V/X/A/Z in the webview.
-    let undo = PredefinedMenuItem::undo(app, None)?;
+    let undo = MenuItem::with_id(app, UNDO, "Undo", true, Some("CmdOrCtrl+Z"))?;
     let redo = PredefinedMenuItem::redo(app, None)?;
     let sep_e1 = PredefinedMenuItem::separator(app)?;
     let cut = PredefinedMenuItem::cut(app, None)?;

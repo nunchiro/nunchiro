@@ -581,8 +581,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           id={first ? 'composer' : undefined}
           data-kind={target?.kind}
           ref={(el) => {
-            if (!first) return;
-            composer.current = el;
+            if (first) composer.current = el;
             // V2.5-54 A8: a box meeting another session than the one it last held (a tab switch, or a new box) keeps the old
             // session's text as its draft and shows this one's. The box's own text is the truth at that moment.
             if (el && target && el.dataset.draftFor !== target.id) {

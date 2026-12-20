@@ -15,3 +15,8 @@
   font-size: var(--fs-12);
   color: var(--muted);
 }
+/* The card's menu opens up; with no room above it in the gallery's scroll box it opens down. */
+.tmenu > .tmenu-list[data-down] {
+  top: calc(100% + 2px);
+  bottom: auto;
+}

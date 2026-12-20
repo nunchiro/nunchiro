@@ -612,3 +612,28 @@ test('gallery menu a11y: named per card; Esc closes it and returns focus to its 
   await menu(app, 'Last', 'Remove');
   await expect(card(app, 'Catppuccin Latte').locator('.tpick')).toBeFocused(); // the card before it: the last bundled one
 });
+
+test('gallery menu on the top row stays in view, and Esc closes only the menu', async ({ app }) => {
+  await openWindow(app);
+  await openTheme(app);
+  const first = cards(app).first();
+  const list = first.getByRole('group', { name: /^Options for / });
+  await first.getByRole('button', { name: 'Options' }).click();
+  await expect(list).toBeVisible();
+  const over = await list.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const box = el.closest('.tscroll')!.getBoundingClientRect();
+    return { above: Math.max(0, box.top - r.top), below: Math.max(0, r.bottom - box.bottom) };
+  });
+  expect(over).toEqual({ above: 0, below: 0 });
+  const settings = app.getByRole('dialog', { name: 'Settings' });
+  await settings.evaluate((el) => (el as HTMLElement).focus()); // WebKit leaves the focus here after a click on a button
+  if (!(await list.count())) await first.getByRole('button', { name: 'Options' }).dispatchEvent('click'); // the blur closed it
+  await expect(list).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  await app.waitForTimeout(100); // the modal closes a tick after the key
+  await expect(settings).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+});

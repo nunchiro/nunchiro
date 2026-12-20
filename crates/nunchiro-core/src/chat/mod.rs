@@ -812,7 +812,6 @@ fn patch_edits(patch: &str, call_id: &Value, out: &mut Vec<Value>) {
 pub mod artifacts; // v1b-06
 pub mod handoff; // v2-3a
 pub mod kids; // V2-CF4: a session's sub-agents, read-only
-mod legacy;
 mod log;
 mod persistence;
 pub mod pr; // v2-8b

@@ -1,6 +1,5 @@
-// Lane A of the designer panel (docs/design/v25-bug-sweep/panel.md, needs 149): a theme reaches the controls, not only
-// the surfaces; no visible text is under 11px; text reads at 4.5:1 and control borders at 3:1, light and dark.
-// The real-app half of theme_reaches_controls (pixels in the WKWebView) is scripts/app-click/repro.py theme.
+// A theme reaches the controls, not only the surfaces; no visible text is under 11px; text reads at 4.5:1 and
+// control borders at 3:1, light and dark.
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { THEMES } from '../src/themes/catalog/catalog.gen';

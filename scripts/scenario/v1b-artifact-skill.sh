@@ -152,8 +152,7 @@ def one(agent):
         w = threading.Thread(target=watch, daemon=True)
         w.start()
         try:
-            # `agent prompt` writes text and Enter in one burst, which Claude takes as a paste (general-parity.sh): paste,
-            # pause, then Enter, as quit.sh does.
+            # `agent prompt` writes text and Enter in one burst, which Claude takes as a paste: paste, pause, then Enter.
             cli('session', 'send-text', s['id'], '\x1b[200~' + prompt + '\x1b[201~')
             time.sleep(.8)
             cli('session', 'send-keys', s['id'], 'enter')

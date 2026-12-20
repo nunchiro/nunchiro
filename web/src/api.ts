@@ -35,13 +35,6 @@ export interface TriedAttempt {
   message: string;
 }
 
-export interface PlacedReply {
-  machine: string;
-  rule: string;
-  because: string[];
-  tried: TriedAttempt[];
-}
-
 export interface PlaceCandidate {
   machine: { kind: 'local' } | { kind: 'alias'; alias: string };
   eligible: boolean;
@@ -57,13 +50,6 @@ export interface PlaceCandidate {
   missing_needs?: string[];
 }
 
-export interface PlaceExplainResult {
-  decision?: { machine: PlaceCandidate['machine']; rule: string; candidates: PlaceCandidate[] } | null;
-  refusal?: { code: RefusalCode; message: string; candidates: PlaceCandidate[] } | null;
-  candidates: PlaceCandidate[];
-  reason_texts: Record<string, string>;
-}
-
 export type LinkAccess = 'read-only' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
 
 export interface LinkView {
@@ -74,13 +60,6 @@ export interface LinkView {
   transport: string;
   state: string;
   editable?: boolean;
-}
-
-export interface FleetTotals {
-  writable_machines: number;
-  read_only_machines: number;
-  active_workers: number;
-  capacity: number;
 }
 
 export interface MachinePolicyView {
@@ -108,15 +87,6 @@ export function parseRefusalCode(message: string): RefusalCode | null {
     if (message.startsWith(`${code}: `)) return code;
   }
   return null;
-}
-
-export interface LocalMachineInfo {
-  label: string;
-  display_name?: string | null;
-  local_name?: string | null;
-  role_note?: string | null;
-  max_workers?: number | null;
-  active_workers?: number;
 }
 
 export interface HealthSnapshot {
@@ -216,10 +186,7 @@ export async function busyRetry<R>(send: () => Promise<R>): Promise<R> {
   }
 }
 
-/** v25-sendkeys: the two refusal prefixes the window keys off (crates/nunchiro-core/src/delivery.rs). */
-export const UNCERTAIN = 'uncertain:'; // a write that may have landed partway: never retyped
 export const AGENT_ENDED = 'agent_ended:'; // ticket 286: the agent ended; the composer never types into its shell
-export const NO_INTERRUPT = 'no_interrupt:'; // a kind with no running turn to break: stays queued
 
 import type { Answer } from './queue/answer'; // V2-8e
 import type { Layout } from './layout/model';

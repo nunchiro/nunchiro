@@ -70,8 +70,6 @@ export const TABLES = MERGED as unknown as Tables<Key>;
 const loaded = new Set<Lang>(['en']);
 const loading = new Map<Lang, Promise<void>>();
 const listeners = new Set<() => void>();
-/** True once `lang`'s strings are in TABLES (English always is). */
-export const hasLocale = (lang: Lang) => loaded.has(lang);
 /** Loads one language's catalogue (one chunk) into TABLES in place, so every `TABLES[lang]` reader sees it at call time. Call before the first draw
  *  in that language. Never rejects: a failed load logs and shows English, and the next call tries again. */
 export function loadLocale(lang: Lang): Promise<void> {

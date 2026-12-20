@@ -114,8 +114,7 @@ export function useSeatFollow(sessions: Session[], tabs: string[], follow: (old:
 /** The teammate whose seat this session is, when that teammate leads its place. */
 export const leadSeatMate = (s: Session | null, team: Team) => (s?.teammate ? (team.teammates.find((m) => m.id === s.teammate && m.lead) ?? null) : null);
 
-/** Rule 3 (H2): the worktrees of a lead's team, and the project's independent ones. */
-export const teamWorktrees = (list: ListedWorktree[], lead: Teammate) => list.filter((w) => w.team === lead.id && !w.missing);
+/** Rule 3 (H2): a project's independent worktrees (not owned by a lead's team). */
 export const independent = (list: ListedWorktree[], project: string) => list.filter((w) => w.project === project && !w.team && !w.missing);
 
 /** The lead a session works for, other than its own seat: its worktree is in the lead's team, its parent chain reaches

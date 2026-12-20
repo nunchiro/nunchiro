@@ -482,9 +482,6 @@ export function spoken(binding: Binding, bindings?: Bindings): string {
   return binding.startsWith('prefix ') ? t('a11y.key.then', { first: say(firstPrefix(bindings)), next: say(binding) }) : say(binding);
 }
 
-/** A mode key (copy or pane mode) as typed: lower-case letters, shifted punctuation by its character. */
-export const modeKey = (code: string) => code.split(' ').map((c) => bare(`prefix ${c}`)).join(' ');
-
 /** An icon button's tooltip: its name and its first key (V1A-57; needs 69), or the name alone when unbound. */
 export function tip(name: string, id: string, bindings: Bindings): string {
   const b = bindings[id]?.[0];

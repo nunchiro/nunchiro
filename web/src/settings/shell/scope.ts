@@ -18,8 +18,6 @@ export const MACHINES_CHANGED_EVENT = 'nunchiro:machines-changed';
 export const PROJECT_SCOPED_PAGES: ReadonlySet<string> = new Set(['providers', 'team', 'projects']);
 /** SET-2: Exact 4 pages that support the Machine scope selector (never Appearance, Terminal, Keyboard). */
 export const MACHINE_SCOPED_PAGES: ReadonlySet<string> = new Set(['general', 'providers', 'git', 'extensions']);
-/** Backward-compatible export for project-scoped pages. */
-export const SCOPED_PAGES: ReadonlySet<string> = PROJECT_SCOPED_PAGES;
 
 export const isProjectScopedPage = (pageId: string) => PROJECT_SCOPED_PAGES.has(pageId);
 export const isMachineScopedPage = (pageId: string) => MACHINE_SCOPED_PAGES.has(pageId);

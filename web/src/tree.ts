@@ -377,18 +377,6 @@ export function cleanable(g: Group, facts: ReadonlyMap<string, WorktreeFact>, no
 /** What a head's count pill opens (needs 171): the first decision (oldest first), else the first session that waits with no
  *  item filed; for `failed`, the first failed session. A decision opens as a click on its row does; a session opens its tab. */
 export type FirstRow = { item: Decision } | { session: string };
-export function firstOf(kind: 'waiting' | 'failed', projects: Group[]): FirstRow | null {
-  const sessions = projects.flatMap((g) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)]);
-  if (kind === 'failed') {
-    const s = sessions.find((x) => status(x) === 'failed');
-    return s ? { session: s.id } : null;
-  }
-  const items = projects.flatMap((g) => g.items).sort((a, b) => a.observed_at - b.observed_at);
-  const item = items.find((d) => d.kind !== 'stale' && d.kind !== 'background') ?? items[0];
-  if (item) return { item };
-  const s = sessions.find((x) => status(x) === 'waiting');
-  return s ? { session: s.id } : null;
-}
 
 /** Failed sessions only: the red pill (stale is no longer in it). */
 export const failedIn = (projects: Group[]) =>

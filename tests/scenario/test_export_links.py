@@ -1,8 +1,7 @@
-"""Every relative Markdown link in the public export points at a file the export has (scripts/export-public.sh).
-Exports HEAD into a temp dir and walks its *.md files; links in fenced code blocks and inline code are not links."""
+"""Every relative Markdown link in the repository points at an existing file.
+Walks the checkout's *.md files; links in fenced code blocks and inline code are not links."""
 import os
 import re
-import subprocess
 import tempfile
 import unittest
 
@@ -15,7 +14,7 @@ CODE = re.compile(r"`[^`\n]*`")
 def dead_links(tree):
     out = []
     for d, dirs, files in os.walk(tree):
-        dirs[:] = [x for x in dirs if x not in (".git", "node_modules", "target")]
+        dirs[:] = [x for x in dirs if x not in (".git", ".scratch", "node_modules", "target")]
         for name in files:
             if not name.endswith(".md"):
                 continue
@@ -42,12 +41,7 @@ class ExportLinks(unittest.TestCase):
             self.assertEqual(dead_links(d), ["README.md: docs/gone.md"])
 
     def test_export_has_no_dead_relative_link(self):
-        with tempfile.TemporaryDirectory() as d:
-            out = os.path.join(d, "tree")
-            run = subprocess.run(["sh", os.path.join(ROOT, "scripts", "export-public.sh"), out],
-                                 capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertEqual(dead_links(out), [])
+        self.assertEqual(dead_links(ROOT), [])
 
 
 if __name__ == "__main__":

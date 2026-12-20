@@ -213,29 +213,32 @@ fn chat_replacement_shrink_and_growing_rewrite_start_new_generations() {
 }
 
 #[test]
-fn chat_legacy_cache_streams_history_and_preserves_stop_texts() {
+fn chat_legacy_v1_cache_is_refused_without_rewrite() {
     let home = home("legacy");
     fs::create_dir_all(home.join("chat")).unwrap();
     let path = home.join("chat/session-1.json");
-    fs::write(&path,json!({"version":1,"feed":{"events":[{"schema_version":1,"cursor":1,"data":{"kind":"message","role":"user","text":"old history"}}]},"key":"","offset":0,"discarding":false,"finals":[["turn-1","old final"]],"extension":true}).to_string()).unwrap();
-    let mut s = Store::open(&home, "session-1").unwrap();
-    s.stop("turn-1", "duplicate").unwrap();
-    let page = s
-        .page(
-            AgentKind::Claude,
-            Some("2.1.310 (Claude Code)"),
-            nunchiro_core::chat::TESTED_VERSIONS,
-            None,
-        )
-        .unwrap();
-    assert_eq!(page.events[0].data["text"], "old history");
-    let page = s.page(AgentKind::Claude, None, &[], None).unwrap();
-    assert_eq!(page.events.len(), 2);
-    assert_eq!(page.events[1].data["text"], "old final");
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap()["extension"],
-        true
+    let v1_meta = json!({
+        "version": 1,
+        "generation": 0,
+        "key": "",
+        "offset": 0,
+        "discarding": false,
+        "events": {"id": "log1", "count": 0, "end": 0},
+        "skipped": 0
+    })
+    .to_string();
+    fs::write(&path, &v1_meta).unwrap();
+    let err = Store::open(&home, "session-1").err().unwrap();
+    assert!(
+        err.contains("invalid or unsupported chat metadata"),
+        "{err}"
     );
+    assert_eq!(fs::read_to_string(&path).unwrap(), v1_meta);
+
+    let v1_legacy = json!({"version":1,"feed":{"events":[{"schema_version":1,"cursor":1,"data":{"kind":"message","role":"user","text":"old history"}}]},"key":"","offset":0,"discarding":false,"finals":[["turn-1","old final"]],"extension":true}).to_string();
+    fs::write(&path, &v1_legacy).unwrap();
+    assert!(Store::open(&home, "session-1").is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), v1_legacy);
     fs::remove_dir_all(home).unwrap();
 }
 

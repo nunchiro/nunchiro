@@ -73,7 +73,7 @@ surface = ["AGENTS.md", "crates/nunchiro/guides/classic/brief-template.md",
 for rel in surface:
     path = os.path.join(root, rel)
     if not os.path.isfile(path):
-        if rel == "AGENTS.md":  # the public export (scripts/public-exclude.txt) has no AGENTS.md; the others ship
+        if rel == "AGENTS.md":  # optional in checkouts without AGENTS.md; the shipped guides are required
             continue
         problems.append(f"{rel}: missing")
         continue

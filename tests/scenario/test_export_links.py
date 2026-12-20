@@ -14,7 +14,12 @@ CODE = re.compile(r"`[^`\n]*`")
 def dead_links(tree):
     out = []
     for d, dirs, files in os.walk(tree):
-        dirs[:] = [x for x in dirs if x not in (".git", ".scratch", "node_modules", "target")]
+        rel_dir = os.path.relpath(d, tree)
+        dirs[:] = [
+            x for x in dirs
+            if x not in (".git", ".scratch", "node_modules", "target")
+            and not (rel_dir == "docs" and x == "internal")
+        ]
         for name in files:
             if not name.endswith(".md"):
                 continue
@@ -33,8 +38,10 @@ def dead_links(tree):
 class ExportLinks(unittest.TestCase):
     def test_finds_a_planted_dead_link(self):
         with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "docs"))
+            os.makedirs(os.path.join(d, "docs", "internal"))
             open(os.path.join(d, "docs", "here.md"), "w").close()
+            with open(os.path.join(d, "docs", "internal", "note.md"), "w") as f:
+                f.write("[ignored](missing.md)\n")
             with open(os.path.join(d, "README.md"), "w") as f:
                 f.write("[ok](docs/here.md#top) [gone](docs/gone.md) `[code](x.md)` [web](https://example.com)\n"
                         "```\n[fenced](y.md)\n```\n")

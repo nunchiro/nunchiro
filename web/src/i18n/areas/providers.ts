@@ -17,7 +17,33 @@ declare module '../index' {
     'providers.envNames': true;
     'providers.envAdd': true;
     'providers.envNote': true;
-    'providers.openrouterNote': true;
+    'providers.openrouter.subtitle': true;
+    'providers.openrouter.signIn': true;
+    'providers.openrouter.signingIn': true;
+    'providers.openrouter.exchanging': true;
+    'providers.openrouter.disconnect': true;
+    'providers.openrouter.refresh': true;
+    'providers.openrouter.connected': true;
+    'providers.openrouter.notConnected': true;
+    'providers.openrouter.credits': true;
+    'providers.openrouter.creditsBalance': true;
+    'providers.openrouter.creditsUnverified': true;
+    'providers.openrouter.keyLimitMatches': true;
+    'providers.openrouter.keyLimitSet': true;
+    'providers.openrouter.keyLimitNone': true;
+    'providers.openrouter.harness': true;
+    'providers.openrouter.harnessClaude': true;
+    'providers.openrouter.harnessCodex': true;
+    'providers.openrouter.harnessHermes': true;
+    'providers.openrouter.hermesMissing': true;
+    'providers.openrouter.overflowCap': true;
+    'providers.openrouter.capOff': true;
+    'providers.openrouter.capPerRun': true;
+    'providers.openrouter.capPerDay': true;
+    'providers.openrouter.capAmount': true;
+    'providers.openrouter.capSave': true;
+    'providers.openrouter.capNote': true;
+    'providers.openrouter.openBrowser': true;
     'providers.check': true;
     'providers.checkAgain': true;
     'providers.result': true;
@@ -84,7 +110,33 @@ export const en = {
   'providers.envNames': 'Variable names',
   'providers.envAdd': '+ Name',
   'providers.envNote': 'The key stays in your environment; only its name is saved here.',
-  'providers.openrouterNote': 'OpenRouter runs through OpenCode ACP here — install OpenCode and set OPENROUTER_API_KEY.',
+  'providers.openrouter.subtitle': 'Metered model router · OAuth PKCE',
+  'providers.openrouter.signIn': 'Sign in with OpenRouter',
+  'providers.openrouter.signingIn': 'Waiting for OpenRouter…',
+  'providers.openrouter.exchanging': 'Finishing sign-in…',
+  'providers.openrouter.disconnect': 'Disconnect',
+  'providers.openrouter.refresh': 'Refresh',
+  'providers.openrouter.connected': 'Connected',
+  'providers.openrouter.notConnected': 'Not connected',
+  'providers.openrouter.credits': 'Credits',
+  'providers.openrouter.creditsBalance': '{remaining} remaining of {total}',
+  'providers.openrouter.creditsUnverified': 'Credits not verified yet — automatic overflow stays off.',
+  'providers.openrouter.keyLimitMatches': 'Key limit {limit} matches your cap',
+  'providers.openrouter.keyLimitSet': 'Key limit {limit} ({remaining} remaining)',
+  'providers.openrouter.keyLimitNone': 'This key has no limit on OpenRouter — set a cap below or on OpenRouter.',
+  'providers.openrouter.harness': 'Harness',
+  'providers.openrouter.harnessClaude': 'Claude Code',
+  'providers.openrouter.harnessCodex': 'Codex',
+  'providers.openrouter.harnessHermes': 'Hermes',
+  'providers.openrouter.hermesMissing': 'Install Hermes to use it with OpenRouter.',
+  'providers.openrouter.overflowCap': 'Overflow cap',
+  'providers.openrouter.capOff': 'Off',
+  'providers.openrouter.capPerRun': '$ per run',
+  'providers.openrouter.capPerDay': '$ per day',
+  'providers.openrouter.capAmount': 'Cap amount in USD',
+  'providers.openrouter.capSave': 'Save cap',
+  'providers.openrouter.capNote': 'Automatic overflow stays off until you set a cap and credits are verified.',
+  'providers.openrouter.openBrowser': 'Open sign-in link',
   'providers.check': 'Check',
   'providers.checkAgain': 'Check again',
   'providers.result': 'Check',
@@ -150,7 +202,6 @@ export const ko = {
   'providers.envNames': '환경 변수 이름',
   'providers.envAdd': '+ 이름',
   'providers.envNote': '키는 환경에 두고, 여기엔 이름만 저장합니다.',
-  'providers.openrouterNote': '여기서 OpenRouter는 OpenCode ACP로 실행됩니다. OpenCode를 설치하고 OPENROUTER_API_KEY를 설정하세요.',
   'providers.check': '확인',
   'providers.checkAgain': '다시 확인',
   'providers.result': '확인',
@@ -216,7 +267,6 @@ export const ja = {
   'providers.envNames': '環境変数名',
   'providers.envAdd': '+ 名前',
   'providers.envNote': 'キーは環境に置き、ここには名前だけを保存します。',
-  'providers.openrouterNote': 'ここでは OpenRouter は OpenCode ACP で動きます。OpenCode をインストールし、OPENROUTER_API_KEY を設定してください。',
   'providers.check': '確認',
   'providers.checkAgain': '再確認',
   'providers.result': '確認',
@@ -282,7 +332,6 @@ export const zhHans = {
   'providers.envNames': '环境变量名',
   'providers.envAdd': '+ 名称',
   'providers.envNote': '密钥留在环境中，这里只保存名称。',
-  'providers.openrouterNote': '此处 OpenRouter 通过 OpenCode ACP 运行。请安装 OpenCode 并设置 OPENROUTER_API_KEY。',
   'providers.check': '检查',
   'providers.checkAgain': '重新检查',
   'providers.result': '检查',
@@ -348,7 +397,6 @@ export const zhHant = {
   'providers.envNames': '環境變數名稱',
   'providers.envAdd': '+ 名稱',
   'providers.envNote': '金鑰留在環境中，這裡只儲存名稱。',
-  'providers.openrouterNote': '此處 OpenRouter 透過 OpenCode ACP 執行。請安裝 OpenCode 並設定 OPENROUTER_API_KEY。',
   'providers.check': '檢查',
   'providers.checkAgain': '重新檢查',
   'providers.result': '檢查',
@@ -414,7 +462,6 @@ export const es = {
   'providers.envNames': 'Nombres de variable',
   'providers.envAdd': '+ Nombre',
   'providers.envNote': 'La clave se queda en tu entorno; aquí solo se guarda su nombre.',
-  'providers.openrouterNote': 'Aquí OpenRouter funciona mediante OpenCode ACP: instala OpenCode y define OPENROUTER_API_KEY.',
   'providers.check': 'Comprobar',
   'providers.checkAgain': 'Comprobar de nuevo',
   'providers.result': 'Comprobación',
@@ -480,7 +527,6 @@ export const fr = {
   'providers.envNames': 'Noms de variable',
   'providers.envAdd': '+ Nom',
   'providers.envNote': 'La clé reste dans votre environnement ; seul son nom est enregistré ici.',
-  'providers.openrouterNote': 'Ici, OpenRouter passe par OpenCode ACP : installez OpenCode et définissez OPENROUTER_API_KEY.',
   'providers.check': 'Vérifier',
   'providers.checkAgain': 'Vérifier à nouveau',
   'providers.result': 'Vérification',
@@ -546,7 +592,6 @@ export const pt = {
   'providers.envNames': 'Nomes de variável',
   'providers.envAdd': '+ Nome',
   'providers.envNote': 'A chave fica no seu ambiente; aqui só é guardado o nome dela.',
-  'providers.openrouterNote': 'Aqui o OpenRouter funciona pelo OpenCode ACP: instale o OpenCode e defina OPENROUTER_API_KEY.',
   'providers.check': 'Verificar',
   'providers.checkAgain': 'Verificar novamente',
   'providers.result': 'Verificação',

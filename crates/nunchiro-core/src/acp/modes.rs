@@ -797,16 +797,16 @@ pub(crate) fn supports_skip_permissions_for_name(home: &std::path::Path, name: &
         .ok()
         .and_then(|entries| entries.into_iter().find(|e| e.name == name))
         .or_else(|| {
-            super::known()
-                .iter()
-                .find(|k| k.name == name)
-                .map(|k| super::config::Entry {
-                    name: k.name.clone(),
-                    command: k.command.clone(),
-                    args: k.args.clone(),
-                    env: k.env.clone(),
+            super::known().iter().find_map(|k| match k {
+                super::KnownEntry::Agent(a) if a.name == name => Some(super::config::Entry {
+                    name: a.name.clone(),
+                    command: a.command.clone(),
+                    args: a.args.clone(),
+                    env: a.env.clone(),
                     display: None,
-                })
+                }),
+                _ => None,
+            })
         });
     let Some(entry) = entry else {
         return false;

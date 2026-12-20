@@ -96,6 +96,7 @@ modules = [
   "problems",
   "project_notes",
   "projects",
+  "providers",
   "queue",
   "record",
   "roles",

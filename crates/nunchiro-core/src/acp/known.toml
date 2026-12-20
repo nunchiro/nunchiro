@@ -71,15 +71,11 @@ cost_line = "Runs on a model you connect. What it costs depends on that provider
 pricing_url = "https://portal.nousresearch.com"
 checked = "2026-11-27"
 
-# An API key service runs through OpenCode. A variable name is filled in only when the service names it in its own docs:
-# openrouter.ai/docs/quickstart does.
+# Native model-router service (OAuth PKCE + Keychain; runs through Claude Code, Codex, or Hermes — not an ACP binary).
 [[known]]
 name = "openrouter"
 label = "OpenRouter"
-command = "opencode"
-args = ["acp"]
-env = ["OPENROUTER_API_KEY"]
-install_url = "https://opencode.ai"
+install_url = "https://openrouter.ai"
 docs_url = "https://openrouter.ai/docs/quickstart"
-acp = true
+pricing_url = "https://openrouter.ai/models"
 service = true

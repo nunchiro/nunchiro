@@ -1,0 +1,305 @@
+use super::*;
+use nunchiro_wire::OpenrouterAuthPhase;
+use std::collections::BTreeMap;
+
+#[test]
+fn pkce_callback_rejects_mismatched_state_and_never_logs_key() {
+    let fake_key = "sk-or-v1-supersecret0123456789abcdef";
+    let wrong = verify_pkce_callback_for_test(
+        "expected-state-token",
+        Some("wrong-state-token"),
+        Some("auth-code-123"),
+        false,
+        fake_key,
+    );
+    assert!(!wrong.accepted, "mismatched state must be rejected");
+    assert_eq!(wrong.status_code, 400);
+    let err = wrong.error.as_deref().unwrap_or("");
+    assert!(!err.is_empty(), "must provide an error reason");
+    assert!(!err.contains(fake_key), "error must never leak key");
+    assert!(
+        !format!("{wrong:?}").contains(fake_key),
+        "debug output must never leak key"
+    );
+
+    let missing = verify_pkce_callback_for_test(
+        "expected-state-token",
+        None,
+        Some("auth-code-123"),
+        false,
+        fake_key,
+    );
+    assert!(!missing.accepted, "missing state must be rejected");
+    assert_eq!(missing.status_code, 400);
+
+    let dup = verify_pkce_callback_for_test(
+        "expected-state-token",
+        Some("expected-state-token"),
+        Some("auth-code-123"),
+        true,
+        fake_key,
+    );
+    assert!(!dup.accepted, "duplicate callback must be rejected");
+    assert_eq!(dup.status_code, 409);
+}
+
+#[test]
+fn claude_skin_strips_inherited_anthropic_tokens_and_uses_api_key_helper() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-claude-skin-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let exe = PathBuf::from("/usr/local/bin/nunchiro");
+    let inherited = BTreeMap::from([
+        ("ANTHROPIC_AUTH_TOKEN".into(), "leaked-oauth-token".into()),
+        ("ANTHROPIC_API_KEY".into(), "leaked-api-key".into()),
+        ("PATH".into(), "/usr/bin:/bin".into()),
+    ]);
+    let seat = prepare_claude_skin_seat(&home, &exe, &inherited, None).unwrap();
+    assert_eq!(seat.config_dir, home.join("providers/openrouter/claude"));
+    assert!(seat.config_dir.is_dir());
+    assert!(
+        !seat.env.contains_key("ANTHROPIC_AUTH_TOKEN"),
+        "inherited ANTHROPIC_AUTH_TOKEN must be stripped"
+    );
+    assert!(
+        !seat.env.contains_key("ANTHROPIC_API_KEY"),
+        "inherited ANTHROPIC_API_KEY must be stripped"
+    );
+    assert!(seat.strip_env.iter().any(|k| k == "ANTHROPIC_AUTH_TOKEN"));
+    assert!(seat.strip_env.iter().any(|k| k == "ANTHROPIC_API_KEY"));
+    assert_eq!(
+        seat.settings["env"]["ANTHROPIC_BASE_URL"].as_str(),
+        Some("https://openrouter.ai/api")
+    );
+    let helper = seat.settings["apiKeyHelper"]
+        .as_str()
+        .expect("apiKeyHelper must be set whenever ANTHROPIC_BASE_URL is set");
+    assert!(helper.contains("provider key openrouter"), "{helper}");
+    assert!(
+        !helper.contains("sk-or-"),
+        "apiKeyHelper must never embed a raw key"
+    );
+    let fast = seat.settings["env"]["ANTHROPIC_SMALL_FAST_MODEL"]
+        .as_str()
+        .expect("small/fast model override must be set");
+    assert!(
+        is_valid_model_slug(fast),
+        "fast model must be a valid slug: {fast}"
+    );
+    assert!(
+        fast.contains('/'),
+        "fast model must be a vendor-qualified OpenRouter slug: {fast}"
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn codex_openrouter_seat_has_no_auth_json_and_uses_responses_wire_api() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-codex-seat-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    // Plant a stray auth.json to verify the builder removes/never leaves one.
+    let codex_dir = home.join("providers/openrouter/codex");
+    std::fs::create_dir_all(&codex_dir).unwrap();
+    std::fs::write(codex_dir.join("auth.json"), "{\"tokens\":{}}").unwrap();
+
+    let seat = prepare_codex_openrouter_seat(&home).unwrap();
+    assert_eq!(seat.codex_home, codex_dir);
+    assert!(
+        !seat.codex_home.join("auth.json").exists(),
+        "Codex OpenRouter seat must have ZERO auth.json"
+    );
+    assert_eq!(seat.wire_api, "responses");
+    assert_eq!(seat.env_key, "OPENROUTER_API_KEY");
+    let parsed: toml::Table = seat.config_toml.parse().expect("valid config.toml");
+    assert_eq!(
+        parsed.get("model_provider").and_then(toml::Value::as_str),
+        Some("openrouter")
+    );
+    assert_eq!(
+        parsed["model_providers"]["openrouter"]["wire_api"].as_str(),
+        Some("responses")
+    );
+    assert_eq!(
+        parsed["model_providers"]["openrouter"]["env_key"].as_str(),
+        Some("OPENROUTER_API_KEY")
+    );
+    let excluded = parsed["shell_environment_policy"]["exclude"]
+        .as_array()
+        .expect("shell_environment_policy.exclude must exclude key var");
+    assert!(
+        excluded
+            .iter()
+            .any(|v| v.as_str() == Some("OPENROUTER_API_KEY"))
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn maker_from_slug_maps_vendors_and_treats_auto_as_unknown() {
+    assert_eq!(maker_from_slug("anthropic/claude-sonnet-4"), "anthropic");
+    assert_eq!(maker_from_slug("openai/gpt-5.2"), "openai");
+    assert_eq!(maker_from_slug("google/gemini-2.5-pro"), "google");
+    assert_eq!(maker_from_slug("x-ai/grok-4"), "xai");
+    assert_eq!(
+        maker_from_slug("meta-llama/llama-3.3-70b"),
+        "other:meta-llama"
+    );
+    assert_eq!(maker_from_slug("openrouter/auto"), "unknown");
+    assert_eq!(maker_from_slug("openrouter/free"), "unknown");
+    assert_eq!(maker_from_slug("bare-model-without-vendor"), "unknown");
+    assert_eq!(maker_from_slug(""), "unknown");
+
+    assert!(is_valid_model_slug("anthropic/claude-haiku-4.5"));
+    assert!(is_valid_model_slug("openai/gpt-5.2:nitro"));
+    assert!(!is_valid_model_slug("google/gemini-2.5-flash:free"));
+    assert!(!is_valid_model_slug(""));
+    assert!(!is_valid_model_slug("UPPER/Case"));
+    assert!(!is_valid_model_slug(&"a".repeat(101)));
+}
+
+#[test]
+fn credits_and_key_limits_parse_checked_micro_usd_and_fail_closed_when_unverified() {
+    let key_json = br#"{"data":{"label":"Nunchiro","limit":5.25,"limit_remaining":4.10,"usage":1.15,"usage_daily":0.25}}"#;
+    let mut snap = parse_key_payload(key_json).unwrap();
+    assert_eq!(snap.key_label.as_deref(), Some("Nunchiro"));
+    assert_eq!(snap.key_limit_micro_usd, Some(5_250_000));
+    assert_eq!(snap.key_limit_remaining_micro_usd, Some(4_100_000));
+    assert_eq!(snap.key_usage_micro_usd, Some(1_150_000));
+    assert_eq!(snap.key_usage_daily_micro_usd, Some(250_000));
+
+    let credits_json = br#"{"data":{"total_credits":25.0,"total_usage":3.5}}"#;
+    parse_credits_payload(credits_json, &mut snap).unwrap();
+    assert_eq!(snap.credits_total_micro_usd, Some(25_000_000));
+    assert_eq!(snap.credits_usage_micro_usd, Some(3_500_000));
+    assert_eq!(snap.credits_remaining_micro_usd, Some(21_500_000));
+
+    // Negative / NaN values fail closed.
+    assert_eq!(usd_to_micro_usd(-1.0), None);
+    assert_eq!(usd_to_micro_usd(f64::NAN), None);
+    assert_eq!(usd_to_micro_usd(f64::INFINITY), None);
+    assert!(
+        parse_credits_payload(
+            br#"{"data":{"total_credits":-5.0,"total_usage":0.0}}"#,
+            &mut snap
+        )
+        .is_err()
+    );
+
+    // Disconnected or unverified home has fresh == false.
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-unverified-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    assert!(!has_fresh_verified_credits(&home));
+    let st = status(&home, false).unwrap();
+    assert!(!st.connected);
+    assert!(!st.fresh);
+    assert_eq!(st.overflow_cap, OpenrouterOverflowCap::Off);
+    assert_eq!(st.harness, OpenrouterHarness::Claude);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn pkce_loopback_listener_rejects_mismatched_state_over_tcp() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-pkce-tcp-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+
+    let (attempt_id, auth_url) =
+        pkce::start_pkce_with_timeout(&home, Some(5_000_000), Duration::from_secs(10)).unwrap();
+    assert!(auth_url.starts_with("https://openrouter.ai/auth?"));
+    assert!(auth_url.contains("code_challenge_method=S256"));
+    assert!(auth_url.contains("limit=5.00"));
+
+    // Extract ephemeral loopback port from callback_url=http%3A%2F%2F127.0.0.1%3A<port>%2Fcallback
+    let after = auth_url
+        .split("127.0.0.1%3A")
+        .nth(1)
+        .expect("loopback callback url");
+    let port: u16 = after
+        .split("%2F")
+        .next()
+        .unwrap()
+        .parse()
+        .expect("numeric port");
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .write_all(
+            b"GET /callback?code=fake-code&state=wrong-state HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        )
+        .unwrap();
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 400 "), "{resp}");
+
+    // Wait briefly for the listener thread to publish the Failed state.
+    let mut phase = OpenrouterAuthPhase::Waiting;
+    for _ in 0..40 {
+        let snap = pkce::pkce_state(&home, &attempt_id).unwrap();
+        phase = snap.phase;
+        if phase != OpenrouterAuthPhase::Waiting {
+            assert_eq!(
+                snap.error.as_deref(),
+                Some("OpenRouter sign-in state did not match")
+            );
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(phase, OpenrouterAuthPhase::Failed);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn configure_persists_harness_and_cap_and_seat_grant_controls_key_access() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-cfg-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+
+    let reply = handle_request(
+        &home,
+        ProviderReq::ProviderOpenrouterConfigure {
+            harness: Some(OpenrouterHarness::Codex),
+            overflow_cap: Some(OpenrouterOverflowCap::PerRun {
+                micro_usd: 2_500_000,
+            }),
+        },
+    )
+    .unwrap();
+    let ProviderReply::OpenrouterStatus { status: st } = reply else {
+        panic!("expected status reply");
+    };
+    assert_eq!(st.harness, OpenrouterHarness::Codex);
+    assert_eq!(
+        st.overflow_cap,
+        OpenrouterOverflowCap::PerRun {
+            micro_usd: 2_500_000
+        }
+    );
+
+    // Seat key access is default-deny until explicitly granted.
+    assert!(!seat_may_read_key(&home, "seat-1"));
+    grant_seat_key_access(&home, "seat-1");
+    assert!(seat_may_read_key(&home, "seat-1"));
+    revoke_seat_key_access(&home, "seat-1");
+    assert!(!seat_may_read_key(&home, "seat-1"));
+
+    // OwnerWindow is refused ProviderOpenrouterKey by nunchiro_safety::authorize.
+    assert!(
+        nunchiro_safety::authorize::authorize(
+            ProviderReq::ProviderOpenrouterKey,
+            nunchiro_safety::authorize::CallerClass::OwnerWindow
+        )
+        .is_err()
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}

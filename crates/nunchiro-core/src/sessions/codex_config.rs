@@ -70,10 +70,12 @@ const CODEX_NOTICE_KEYS: [&str; 8] = [
     "external_config_migration_prompts",
 ];
 /// Ticket 760 r2: every key path Codex 0.161's config schema (`codex-rs/core/config.schema.json` at `rust-v0.161.0`, the
-/// `RawMcpServerConfig` and `ModelProviderInfo` field counts match the binary's) defines under the six usual keys. `*`
-/// is a name the person picks (a server, a provider, a header), `[]` an entry of a list of tables. A path not listed
-/// here, such as a field a later Codex adds, withholds the hooks until it is checked and listed.
-const CODEX_USUAL_KEYS: [&str; 88] = [
+/// `RawMcpServerConfig` and `ModelProviderInfo` field counts match the binary's) defines under the six usual keys,
+/// plus the verified non-hook `skills.config.*` and safe `shell_environment_policy.*` paths from Codex 0.178
+/// (excluding `set` and `experimental_use_profile`). `*` is a name the person picks (a server, a provider, a header),
+/// `[]` an entry of a list of tables. A path not listed here, such as a field a later Codex adds, withholds the hooks
+/// until it is checked and listed.
+const CODEX_USUAL_KEYS: [&str; 98] = [
     "approval_policy",
     "approval_policy.granular.mcp_elicitations",
     "approval_policy.granular.request_permissions",
@@ -162,6 +164,16 @@ const CODEX_USUAL_KEYS: [&str; 88] = [
     "sandbox_workspace_write.exclude_tmpdir_env_var",
     "sandbox_workspace_write.network_access",
     "sandbox_workspace_write.writable_roots",
+    "shell_environment_policy.exclude",
+    "shell_environment_policy.filters",
+    "shell_environment_policy.ignore_default_excludes",
+    "shell_environment_policy.include_only",
+    "shell_environment_policy.inherit",
+    "skills.config",
+    "skills.config.[]",
+    "skills.config.[].enabled",
+    "skills.config.[].name",
+    "skills.config.[].path",
 ];
 /// Ticket 760 r2: `value` at `path` holds only key paths listed in `CODEX_USUAL_KEYS`; an empty table or list counts as
 /// its key too, so even an empty unknown one withholds.
@@ -243,50 +255,12 @@ fn codex_written_config(path: &Path) -> bool {
         | "model_providers"
         | "approval_policy"
         | "sandbox_mode"
-        | "sandbox_workspace_write" => usual_keys(&[key.as_str()], value),
+        | "sandbox_workspace_write"
+        | "shell_environment_policy"
+        | "skills" => usual_keys(&[key.as_str()], value),
         _ => false,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn codex_0_178_clean_config_allows_hooks_while_custom_keys_withhold() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.scratch")
-            .join(format!("codex-cfg-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let cfg = dir.join("config.toml");
-        let clean = "model = \"example-model\"\nmodel_reasoning_effort = \"high\"\nmodel_reasoning_summary = \"auto\"\nmodel_verbosity = \"medium\"\npersonality = \"pragmatic\"\nservice_tier = \"default\"\napprovals_reviewer = \"user\"\ncheck_for_update_on_startup = false\n[tui]\nstatus_line = [\"model\"]\nstatus_line_use_colors = true\nscreen_reader_detection_done = true\n[projects.\"/tmp/demo\"]\ntrust_level = \"trusted\"\n";
-        fs::write(&cfg, clean).unwrap();
-        assert!(
-            codex_written_config(&cfg),
-            "clean codex 0.178 config.toml should allow hooks"
-        );
-        for bad in [
-            "hooks = {}\n",
-            "profile = \"custom\"\n",
-            "notify = [\"echo\"]\n",
-            "unknown_future_key = \"x\"\n",
-        ] {
-            let text = format!("{bad}{clean}");
-            let key = bad.split('=').next().unwrap().trim();
-            assert!(text.parse::<toml::Table>().unwrap().contains_key(key));
-            fs::write(&cfg, &text).unwrap();
-            assert!(
-                !codex_written_config(&cfg),
-                "top-level {bad:?} must withhold"
-            );
-        }
-        for bad in ["[plugins]\nfoo = true\n", "[features]\nhooks = true\n"] {
-            let text = format!("{clean}\n{bad}");
-            let key = bad.lines().next().unwrap().trim_matches(['[', ']']);
-            assert!(text.parse::<toml::Table>().unwrap().contains_key(key));
-            fs::write(&cfg, &text).unwrap();
-            assert!(!codex_written_config(&cfg), "table {bad:?} must withhold");
-        }
-        fs::remove_dir_all(&dir).unwrap();
-    }
-}
+mod tests;

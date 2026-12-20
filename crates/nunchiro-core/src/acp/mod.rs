@@ -9,6 +9,10 @@ pub(crate) use client::terminal_seal::INJECT_ON_ALL_PIDS;
 pub mod config;
 mod home_hands;
 pub(crate) mod isolation;
+mod known;
+#[cfg(test)]
+use known::parse_known_toml;
+use known::{KnownEntry, is_known_service, known};
 pub mod mcp;
 pub(crate) mod modes;
 mod options;
@@ -36,29 +40,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A terminal-only or ACP agent Settings > Agents offers (`known.toml`, bundled, never fetched).
-#[derive(serde::Deserialize)]
-struct Known {
-    name: String,
-    label: String,
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
-    #[serde(default)]
-    env: Vec<String>,
-    install_url: String,
-    /// Ticket 358: the tool's docs and source pages, when confirmed. Only ever from this bundled table.
-    #[serde(default)]
-    docs_url: Option<String>,
-    #[serde(default)]
-    source_url: Option<String>,
-    acp: bool,
-    /// An API key service run through another agent: listed with its own display name, never as an agent program.
-    #[serde(default)]
-    service: bool,
-    #[serde(flatten)]
-    setup: Setup,
-}
 /// What the add steps show for a listed agent: how to install it, how it signs in, what it costs. From this bundled table
 /// only; the window types the install command into a terminal tab and never runs it.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -90,18 +71,6 @@ pub struct Setup {
 fn unknown_cost() -> String {
     "unknown".into()
 }
-#[derive(serde::Deserialize)]
-struct KnownFile {
-    known: Vec<Known>,
-}
-fn known() -> &'static [Known] {
-    static KNOWN: std::sync::OnceLock<Vec<Known>> = std::sync::OnceLock::new();
-    KNOWN.get_or_init(|| {
-        toml::from_str::<KnownFile>(include_str!("known.toml"))
-            .expect("known.toml parses")
-            .known
-    })
-}
 /// Display names by entry name, as the last listing read them.
 // ponytail: `label_of`'s callers in sessions.rs hold no home to read agents.toml with, and every window start lists the
 // agents first; a start before any listing shows the known label. Pass `home` to `label_of` when sessions.rs is open for it.
@@ -117,8 +86,8 @@ fn label_from(names: &BTreeMap<String, String>, name: &str) -> String {
     names.get(name).cloned().unwrap_or_else(|| {
         known()
             .iter()
-            .find(|k| k.name == name)
-            .map_or_else(|| name.to_string(), |k| k.label.clone())
+            .find(|k| k.name() == name)
+            .map_or_else(|| name.to_string(), |k| k.label().to_string())
     })
 }
 fn display_names(entries: &[config::Entry]) -> BTreeMap<String, String> {
@@ -195,6 +164,8 @@ fn diagnostics(row: &AcpRow) -> String {
     use crate::approval::State;
     let failure = if row.refused.is_some() {
         "refused"
+    } else if row.source == "service" && row.command.is_empty() {
+        "none"
     } else if row.found_path.is_none() {
         "command not found"
     } else if row.env_set.values().any(|set| !set) {
@@ -246,30 +217,34 @@ pub(crate) fn rows(home: &Path) -> Result<Vec<AcpRow>, String> {
     let mut rows: Vec<AcpRow> = known()
         .iter()
         .map(|k| {
-            let entry = entries.iter().find(|e| e.name == k.name);
+            let entry = entries.iter().find(|e| e.name == k.name());
             let display = entry.and_then(|e| e.display.clone());
+            let (default_cmd, default_args, default_env, acp) = match k {
+                KnownEntry::Agent(a) => (a.command.clone(), a.args.clone(), a.env.clone(), a.acp),
+                KnownEntry::Service(_) => (String::new(), vec![], vec![], entry.is_some()),
+            };
             AcpRow {
-                name: k.name.clone(),
-                label: display.clone().unwrap_or_else(|| k.label.clone()),
+                name: k.name().to_string(),
+                label: display.clone().unwrap_or_else(|| k.label().to_string()),
                 display,
-                docs_url: k.docs_url.clone(),
-                source_url: k.source_url.clone(),
+                docs_url: k.docs_url().map(str::to_string),
+                source_url: k.source_url().map(str::to_string),
                 diagnostics: String::new(),
-                command: entry.map_or(k.command.clone(), |e| e.command.clone()),
-                args: entry.map_or(k.args.clone(), |e| e.args.clone()),
-                env: entry.map_or(k.env.clone(), |e| e.env.clone()),
-                source: if k.service { "service" } else { "known" }.into(),
+                command: entry.map_or(default_cmd, |e| e.command.clone()),
+                args: entry.map_or(default_args, |e| e.args.clone()),
+                env: entry.map_or(default_env, |e| e.env.clone()),
+                source: if k.is_service() { "service" } else { "known" }.into(),
                 env_set: BTreeMap::new(),
-                acp: k.acp,
+                acp,
                 found_path: None,
                 version: None,
-                install_url: Some(k.install_url.clone()),
+                install_url: Some(k.install_url().to_string()),
                 state: None,
                 hash: None,
                 refused: None,
                 models: vec![],
                 efforts: vec![],
-                setup: Some(k.setup.clone()),
+                setup: Some(k.setup().clone()),
             }
         })
         .collect();
@@ -313,7 +288,9 @@ pub(crate) fn rows(home: &Path) -> Result<Vec<AcpRow>, String> {
             let listed = entries.iter().any(|e| e.name == row.name);
             scope.spawn(move || {
                 row.env_set = client::env_set(&row.env);
-                let path = found(&row.command);
+                let path = (!row.command.is_empty())
+                    .then(|| found(&row.command))
+                    .flatten();
                 if listed && let Ok(view) = crate::approval::agent_status(home, &row.name) {
                     row.state = Some(view.state);
                     row.hash = Some(view.hash);
@@ -362,6 +339,9 @@ pub(crate) fn setup(
             listing()
         }
         Request::AcpAgentCheck { entry, confirmed } => {
+            if entry.command.is_empty() && is_known_service(&entry.name) {
+                return Err("cannot launch a service provider directly as an ACP binary".into());
+            }
             // An entry that is in agents.toml (which an agent may edit) and not approved as it stands runs only on the
             // owner's explicit click; one the owner typed in the sheet, or a bundled one not in the file, is not that.
             // A file that will not load is not "entry absent": nothing is checked until it is fixed.
@@ -635,6 +615,22 @@ pub(crate) struct Acp {
     _in_use: antigravity_runtime::InUse,
 }
 
+fn check_spawn_entry(
+    entry: &config::Entry,
+    root: &Path,
+    user: Option<&Path>,
+) -> Result<(), String> {
+    if entry.command.is_empty() {
+        return Err("cannot launch a service provider directly as an ACP binary".into());
+    }
+    if user.is_some_and(|h| std::fs::canonicalize(h).is_ok_and(|h| h == root)) {
+        return Err(
+            "an ACP agent cannot run in your home folder itself; pick a project folder".into(),
+        );
+    }
+    Ok(())
+}
+
 impl Acp {
     /// `home` is the core's home: it and the agents' config folders stay out of reach of the agent's file requests.
     #[allow(clippy::too_many_arguments)]
@@ -651,14 +647,7 @@ impl Acp {
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
-        if user
-            .as_deref()
-            .is_some_and(|h| std::fs::canonicalize(h).is_ok_and(|h| h == root))
-        {
-            return Err(
-                "an ACP agent cannot run in your home folder itself; pick a project folder".into(),
-            );
-        }
+        check_spawn_entry(entry, root, user.as_deref())?;
         let denied = outside::denied_paths(home, user.as_deref());
         let in_use = antigravity_runtime::in_use(Path::new(&entry.command));
         antigravity_runtime::verify_command(home, &entry.command)?;
@@ -1623,6 +1612,8 @@ fn refusal(permission: bool) -> Value {
 
 #[cfg(test)]
 mod auto_allow_tests;
+#[cfg(test)]
+mod service_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1632,7 +1623,7 @@ mod tests {
     /// The bundled list is a short curated one; any other ACP agent is added as a custom command.
     #[test]
     fn known_catalogue_has_only_curated_five() {
-        let names: Vec<&str> = known().iter().map(|k| k.name.as_str()).collect();
+        let names: Vec<&str> = known().iter().map(KnownEntry::name).collect();
         assert_eq!(
             names,
             ["cursor", "grok", "antigravity", "hermes", "openrouter"]
@@ -1641,15 +1632,13 @@ mod tests {
 
     #[test]
     fn known_list_parses_and_has_no_claude_template() {
+        assert!(known().iter().all(|k| {
+            !k.name().contains("claude") && !k.command().is_some_and(|c| c.contains("claude"))
+        }));
         assert!(
             known()
                 .iter()
-                .all(|k| !k.name.contains("claude") && !k.command.contains("claude"))
-        );
-        assert!(
-            known()
-                .iter()
-                .all(|k| k.install_url.starts_with("https://"))
+                .all(|k| k.install_url().starts_with("https://"))
         );
     }
 
@@ -1662,15 +1651,15 @@ mod tests {
     fn every_link_is_https_from_the_fixed_tables() {
         for k in known() {
             for url in [
-                Some(&k.install_url),
-                k.docs_url.as_ref(),
-                k.source_url.as_ref(),
-                k.setup.pricing_url.as_ref(),
+                Some(k.install_url()),
+                k.docs_url(),
+                k.source_url(),
+                k.setup().pricing_url.as_deref(),
             ]
             .into_iter()
             .flatten()
             {
-                assert!(url.starts_with("https://"), "{}: {url}", k.name);
+                assert!(url.starts_with("https://"), "{}: {url}", k.name());
             }
         }
         for (table, text) in [
@@ -1689,15 +1678,15 @@ mod tests {
     /// Every entry's setup facts: a cost word from the fixed set, a short cost sentence, a checked date, https pricing.
     #[test]
     fn every_setup_is_complete_and_short() {
-        for k in known().iter().filter(|k| k.acp && !k.service) {
-            let s = &k.setup;
+        for k in known().iter().filter(|k| k.is_acp_agent()) {
+            let s = k.setup();
             // The window types these into a terminal tab and never presses Return: a newline (or any control
             // character) in the text would run it.
             let typed = s.install.iter().chain(s.install_script.iter());
             assert!(
                 !typed.flat_map(|w| w.chars()).any(char::is_control),
                 "{}: a control character in the install text",
-                k.name
+                k.name()
             );
             assert!(
                 [
@@ -1711,7 +1700,7 @@ mod tests {
                 ]
                 .contains(&s.cost.as_str()),
                 "{}: cost {}",
-                k.name,
+                k.name(),
                 s.cost
             );
             if s.cost == "unknown" {
@@ -1721,25 +1710,25 @@ mod tests {
             assert!(
                 line.chars().count() < 140 && line.ends_with('.'),
                 "{}: {line}",
-                k.name
+                k.name()
             );
             let checked = s.checked.as_deref().unwrap_or_default();
             assert!(
                 checked.len() == 10 && checked.split('-').all(|p| p.parse::<u32>().is_ok()),
                 "{}: checked {checked}",
-                k.name
+                k.name()
             );
             assert!(
                 s.pricing_url
                     .as_deref()
                     .is_some_and(|u| u.starts_with("https://")),
                 "{}: pricing_url",
-                k.name
+                k.name()
             );
             assert!(
                 !s.install.is_empty() || s.install_script.is_some(),
                 "{}: no install",
-                k.name
+                k.name()
             );
         }
     }

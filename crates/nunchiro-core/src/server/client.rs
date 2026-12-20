@@ -117,6 +117,19 @@ pub fn call_page(home: &Path, request: nunchiro_wire::PageReq) -> Response {
     let line = call_wire_line(home, &token, request, super::wait::REPLY_WAIT)?;
     decode_response(&line)?
 }
+/// Local-only typed client for `nunchiro_wire::ProviderReq` over `core.sock`.
+pub fn call_provider(
+    home: &Path,
+    request: nunchiro_wire::ProviderReq,
+) -> nunchiro_wire::WireResponse<nunchiro_wire::ProviderReply> {
+    if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
+        return Err("provider operations are local to this Mac".into());
+    }
+    let token = std::env::var("NUNCHIRO_TOKEN")
+        .or_else(|_| fs::read_to_string(home.join("core.token")))
+        .map_err(|e| e.to_string())?;
+    call_wire_raw(home, &token, request, super::wait::REPLY_WAIT)
+}
 fn call_wire_raw<Req: serde::Serialize, Res: serde::de::DeserializeOwned>(
     home: &Path,
     token: &str,

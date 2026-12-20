@@ -151,7 +151,7 @@ impl Client {
     /// The body of a 200 answer at most `cap` bytes long. Any other status (3xx included, never followed), a larger
     /// body, a connect failure or the deadline is an error. `path` must already be percent-encoded.
     pub fn get(&self, path: &str, cap: usize) -> Result<Vec<u8>, String> {
-        self.fetch(path, cap, None)
+        self.fetch(path, cap, None, None)
     }
     /// `get` with request headers that curl reads from its stdin (`-H @-`, one per line), so a secret header is never
     /// in curl's argv or environment (OD28-01h: the Claude usage quota's bearer token).
@@ -161,23 +161,48 @@ impl Client {
         cap: usize,
         headers: &[u8],
     ) -> Result<Vec<u8>, String> {
-        self.fetch(path, cap, Some(headers))
+        self.fetch(path, cap, Some(headers), None)
     }
-    fn fetch(&self, path: &str, cap: usize, headers: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    /// `POST` with a JSON body piped over stdin (`--data-binary @-`), so secrets in the body (such as PKCE `code`
+    /// and `code_verifier`) never enter curl's argv or environment.
+    pub fn post_json(&self, path: &str, cap: usize, body: &[u8]) -> Result<Vec<u8>, String> {
+        self.fetch(path, cap, None, Some(body))
+    }
+    fn fetch(
+        &self,
+        path: &str,
+        cap: usize,
+        headers: Option<&[u8]>,
+        post_json: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
         let mut cmd = self.curl_command(cap as u64);
-        if headers.is_some() {
+        let stdin_payload = if let Some(h) = headers {
             cmd.args(["-H", "@-"]).stdin(Stdio::piped());
-        }
+            Some(h)
+        } else if let Some(b) = post_json {
+            cmd.args([
+                "-X",
+                "POST",
+                "-H",
+                "Content-Type: application/json",
+                "--data-binary",
+                "@-",
+            ])
+            .stdin(Stdio::piped());
+            Some(b)
+        } else {
+            None
+        };
         let mut child = cmd
             .arg(self.url(path))
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| format!("could not run curl: {e}"))?;
         let mut guard = Reap(Some(child.id()));
-        if let (Some(h), Some(mut stdin)) = (headers, child.stdin.take()) {
-            // A few hundred bytes, below a pipe's buffer; closing stdin ends curl's header read.
+        if let (Some(payload), Some(mut stdin)) = (stdin_payload, child.stdin.take()) {
+            // Bounded payload below a pipe's buffer; closing stdin ends curl's read.
             use std::io::Write;
-            if stdin.write_all(h).is_err() {
+            if stdin.write_all(payload).is_err() {
                 guard.kill();
                 let _ = child.wait();
                 return Err("could not hand curl its headers".into());

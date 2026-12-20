@@ -5,9 +5,20 @@
 // (threat 1). Only variable names are ever saved: a value typed into the name field is refused and cleared, never echoed.
 import { PLAIN } from '../../plainText';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { AcpCheck, AcpEntry, AcpRow, AgentView, CoreClient } from '../../api';
+import type {
+  AcpCheck,
+  AcpEntry,
+  AcpRow,
+  AgentView,
+  CoreClient,
+  OpenrouterAuthPhase,
+  OpenrouterHarness,
+  OpenrouterOverflowCap,
+  OpenrouterStatus,
+} from '../../api';
 import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
+import { openExternal } from '../../sandbox/link';
 import { AgentLogo } from '../../tree/AgentLogo';
 import { ENV_NAME, escaped, hasControl, joinWords, splitWords, validAgentName } from '../agents/words';
 import { ErrorDetails, ErrorLine, plainError, rawError } from '../../errors';
@@ -95,9 +106,388 @@ export function MissingVars({ t, names, primary }: { t: T; names: string[]; prim
 
 export const missingOf = (names: string[], set?: Record<string, boolean>) => names.filter((n) => set?.[n] === false);
 
+const formatUsd = (microUsd: number) => `$${(microUsd / 1_000_000).toFixed(2)}`;
+
+const capMicroUsd = (cap: OpenrouterOverflowCap): number | null => (cap.mode === 'off' ? null : cap.micro_usd);
+
+/** Native OpenRouter provider card: 1-click OAuth PKCE connect/disconnect, live credits & key-limit line,
+ *  harness selector (Claude Code / Codex / Hermes), and pre-authorized overflow cap (Off / $ per run / $ per day). */
+export function OpenRouterCard({
+  t,
+  core,
+  onClose,
+}: {
+  t: T;
+  core: CoreClient;
+  onClose?: () => void;
+}) {
+  const [status, setStatus] = useState<OpenrouterStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [details, setDetails] = useState('');
+  const [auth, setAuth] = useState<{ attemptId: string; url: string; phase: OpenrouterAuthPhase } | null>(null);
+  const [capMode, setCapMode] = useState<'off' | 'per_run' | 'per_day'>('off');
+  const [capDollars, setCapDollars] = useState('5');
+  const mounted = useRef(true);
+  const pollTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const fail = (e: unknown) => {
+    setError(plainError(t, e));
+    setDetails(message(e));
+  };
+
+  const applyStatus = useCallback((next: OpenrouterStatus) => {
+    setStatus(next);
+    setCapMode(next.overflow_cap.mode);
+    if (next.overflow_cap.mode !== 'off') {
+      setCapDollars((next.overflow_cap.micro_usd / 1_000_000).toFixed(2).replace(/\.00$/, ''));
+    }
+  }, []);
+
+  const loadStatus = useCallback(
+    async (refresh: boolean) => {
+      setLoading(true);
+      setError('');
+      setDetails('');
+      try {
+        const res = await core.openrouterStatus(refresh);
+        if (mounted.current) applyStatus(res.status);
+      } catch (e) {
+        if (mounted.current) fail(e);
+      } finally {
+        if (mounted.current) setLoading(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [core, applyStatus],
+  );
+
+  useEffect(() => {
+    mounted.current = true;
+    void loadStatus(false);
+    return () => {
+      mounted.current = false;
+      clearTimeout(pollTimer.current);
+    };
+  }, [loadStatus]);
+
+  const pollConnect = useCallback(
+    async (attemptId: string, url: string) => {
+      try {
+        const res = await core.openrouterConnectState(attemptId);
+        if (!mounted.current) return;
+        if (res.phase === 'waiting' || res.phase === 'exchanging') {
+          setAuth({ attemptId, url, phase: res.phase });
+          pollTimer.current = setTimeout(() => void pollConnect(attemptId, url), 500);
+          return;
+        }
+        setAuth(null);
+        if (res.phase === 'connected') {
+          await loadStatus(true);
+        } else if (res.phase === 'failed' || res.phase === 'timed_out') {
+          fail(res.error ?? 'OpenRouter sign-in timed out');
+        }
+      } catch (e) {
+        if (!mounted.current) return;
+        setAuth(null);
+        fail(e);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [core, loadStatus],
+  );
+
+  const connect = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setDetails('');
+    try {
+      const cap = status ? capMicroUsd(status.overflow_cap) : null;
+      const res = await core.openrouterConnect(cap ?? undefined);
+      if (!mounted.current) return;
+      setAuth({ attemptId: res.attempt_id, url: res.auth_url, phase: 'waiting' });
+      void openExternal(res.auth_url);
+      pollTimer.current = setTimeout(() => void pollConnect(res.attempt_id, res.auth_url), 500);
+    } catch (e) {
+      if (mounted.current) fail(e);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const cancelConnect = async () => {
+    if (!auth) return;
+    clearTimeout(pollTimer.current);
+    const id = auth.attemptId;
+    setAuth(null);
+    await core.openrouterConnectCancel(id).catch(() => {});
+  };
+
+  const disconnect = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setDetails('');
+    try {
+      const res = await core.openrouterDisconnect();
+      if (mounted.current) applyStatus(res.status);
+    } catch (e) {
+      if (mounted.current) fail(e);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const selectHarness = async (harness: OpenrouterHarness) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setDetails('');
+    try {
+      const res = await core.openrouterConfigure({ harness });
+      if (mounted.current) applyStatus(res.status);
+    } catch (e) {
+      if (mounted.current) fail(e);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const saveCap = async (mode: 'off' | 'per_run' | 'per_day', dollarsText = capDollars) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setDetails('');
+    try {
+      let overflow_cap: OpenrouterOverflowCap = { mode: 'off' };
+      if (mode !== 'off') {
+        const parsed = Number.parseFloat(dollarsText);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          setBusy(false);
+          return;
+        }
+        overflow_cap = { mode, micro_usd: Math.round(parsed * 1_000_000) };
+      }
+      const res = await core.openrouterConfigure({ overflow_cap });
+      if (mounted.current) applyStatus(res.status);
+    } catch (e) {
+      if (mounted.current) fail(e);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  const connected = !!status?.connected;
+  const configuredCap = status ? capMicroUsd(status.overflow_cap) : null;
+  const keyLimitLine = (() => {
+    if (!status?.connected) return null;
+    if (status.key_limit_micro_usd == null) return t('providers.openrouter.keyLimitNone');
+    const limit = formatUsd(status.key_limit_micro_usd);
+    if (configuredCap !== null && configuredCap === status.key_limit_micro_usd) {
+      return t('providers.openrouter.keyLimitMatches', { limit });
+    }
+    const remaining = formatUsd(status.key_limit_remaining_micro_usd ?? status.key_limit_micro_usd);
+    return t('providers.openrouter.keyLimitSet', { limit, remaining });
+  })();
+
+  const harnesses: [OpenrouterHarness, Key][] = [
+    ['claude', 'providers.openrouter.harnessClaude'],
+    ['codex', 'providers.openrouter.harnessCodex'],
+    ['hermes', 'providers.openrouter.harnessHermes'],
+  ];
+
+  return (
+    <div className="prv-exp f" role="group" aria-label="OpenRouter" data-openrouter-card="">
+      <p className="prv-note">{t('providers.openrouter.subtitle')}</p>
+
+      <Ln k="OpenRouter">
+        <span data-field="openrouter-status">
+          {auth ? (
+            <Chip
+              word={t(auth.phase === 'exchanging' ? 'providers.openrouter.exchanging' : 'providers.openrouter.signingIn')}
+              tone="run"
+            />
+          ) : connected ? (
+            <Chip word={t('providers.openrouter.connected')} tone="ok" />
+          ) : (
+            <Chip word={t('providers.openrouter.notConnected')} />
+          )}
+        </span>
+        <span className="prv-end">
+          {auth ? (
+            <>
+              <button type="button" className="btn" onClick={() => void openExternal(auth.url)}>
+                {t('providers.openrouter.openBrowser')}
+              </button>
+              <button type="button" className="btn" onClick={() => void cancelConnect()}>
+                {t('providers.cancel')}
+              </button>
+            </>
+          ) : connected ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={loading || busy}
+                onClick={() => void loadStatus(true)}
+              >
+                {t('providers.openrouter.refresh')}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void disconnect()}
+              >
+                {t('providers.openrouter.disconnect')}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn p"
+              disabled={busy}
+              aria-busy={busy}
+              onClick={() => void connect()}
+            >
+              {t('providers.openrouter.signIn')}
+            </button>
+          )}
+        </span>
+      </Ln>
+
+      {connected && (
+        <Ln k={t('providers.openrouter.credits')} sp>
+          <span data-field="openrouter-credits">
+            {status?.fresh &&
+            status.credits_remaining_micro_usd !== undefined &&
+            status.credits_total_micro_usd !== undefined
+              ? t('providers.openrouter.creditsBalance', {
+                  remaining: formatUsd(status.credits_remaining_micro_usd),
+                  total: formatUsd(status.credits_total_micro_usd),
+                })
+              : t('providers.openrouter.creditsUnverified')}
+          </span>
+        </Ln>
+      )}
+      {keyLimitLine && (
+        <p className="prv-note" data-field="openrouter-key-limit">
+          {keyLimitLine}
+        </p>
+      )}
+      {status?.credits_error && (
+        <ErrorLine t={t} error={status.credits_error} className="prv-note bad" field="openrouter-credits-error" />
+      )}
+
+      <Ln k={t('providers.openrouter.harness')} sp>
+        <div role="radiogroup" aria-label={t('providers.openrouter.harness')} className="acts2">
+          {harnesses.map(([id, labelKey]) => {
+            const active = (status?.harness ?? 'claude') === id;
+            const unavailable = id === 'hermes' && status !== null && !status.hermes_installed;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`btn${active ? ' p' : ''}`}
+                disabled={busy || unavailable}
+                onClick={() => void selectHarness(id)}
+              >
+                {t(labelKey)}
+              </button>
+            );
+          })}
+        </div>
+      </Ln>
+      {status !== null && !status.hermes_installed && (
+        <p className="prv-note">{t('providers.openrouter.hermesMissing')}</p>
+      )}
+
+      <Ln k={t('providers.openrouter.overflowCap')} sp>
+        <div role="radiogroup" aria-label={t('providers.openrouter.overflowCap')} className="acts2">
+          {(
+            [
+              ['off', 'providers.openrouter.capOff'],
+              ['per_run', 'providers.openrouter.capPerRun'],
+              ['per_day', 'providers.openrouter.capPerDay'],
+            ] as const
+          ).map(([mode, labelKey]) => {
+            const active = capMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`btn${active ? ' p' : ''}`}
+                disabled={busy}
+                onClick={() => {
+                  setCapMode(mode);
+                  if (mode === 'off') void saveCap('off');
+                }}
+              >
+                {t(labelKey)}
+              </button>
+            );
+          })}
+        </div>
+      </Ln>
+
+      {capMode !== 'off' && (
+        <Ln k={<label htmlFor="or-cap-usd">{t('providers.openrouter.capAmount')}</label>}>
+          <input
+            {...PLAIN}
+            id="or-cap-usd"
+            type="number"
+            min="0.50"
+            step="0.50"
+            className="prv-inp mono"
+            value={capDollars}
+            onChange={(e) => setCapDollars(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn p"
+            disabled={busy}
+            onClick={() => void saveCap(capMode, capDollars)}
+          >
+            {t('providers.openrouter.capSave')}
+          </button>
+        </Ln>
+      )}
+      <p className="prv-note">{t('providers.openrouter.capNote')}</p>
+
+      {error && (
+        <div role="alert" className="prv-note bad" data-field="error">
+          {error}
+          <ErrorDetails t={t} details={details} />
+        </div>
+      )}
+
+      {onClose && (
+        <div className="acts2">
+          <button type="button" className="btn" onClick={onClose}>
+            {t('providers.cancel')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** `row` null is 직접 입력. An approved row is edited here and any
  *  change is added, checked and approved again; a row awaiting approval is shown as the file holds it and runs only on a click. */
-export function ProviderForm({ t, core, row, taken, onClose, onApproved }: { t: T; core: CoreClient; row: AcpRow | null; taken: string[]; onClose: () => void; onApproved: (view: AgentView) => void }) {
+export function ProviderForm(props: { t: T; core: CoreClient; row: AcpRow | null; taken: string[]; onClose: () => void; onApproved: (view: AgentView) => void }) {
+  if (props.row?.name === 'openrouter' && props.row.state == null) {
+    return <OpenRouterCard t={props.t} core={props.core} onClose={props.onClose} />;
+  }
+  return <AcpProviderForm {...props} />;
+}
+
+function AcpProviderForm({ t, core, row, taken, onClose, onApproved }: { t: T; core: CoreClient; row: AcpRow | null; taken: string[]; onClose: () => void; onApproved: (view: AgentView) => void }) {
   const review = row?.state != null && row.state !== 'approved';
   const preset = row?.state == null && !!row;
   const label = row?.label ?? t('providers.custom');
@@ -272,11 +662,6 @@ export function ProviderForm({ t, core, row, taken, onClose, onApproved }: { t: 
       <Ln k={<label htmlFor="pv-display">{t('providersFailed.displayName')}</label>}>
         <input {...PLAIN} id="pv-display" className="prv-inp w" value={display} readOnly={review} autoComplete="off" spellCheck={false} onChange={(e) => setDisplay(e.target.value)} />
       </Ln>
-      {row?.name === 'openrouter' && (
-        <p className="prv-note" data-field="service-note">
-          {t('providers.openrouterNote')}
-        </p>
-      )}
       <Ln k={<label htmlFor="pv-command">{t('providers.command')}</label>}>
         <textarea {...PLAIN}
           id="pv-command"

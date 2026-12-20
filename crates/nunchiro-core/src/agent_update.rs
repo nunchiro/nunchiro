@@ -333,7 +333,7 @@ fn legacy_known_command(name: &str) -> Option<&'static str> {
         "gemini" => Some("gemini"),
         "goose" => Some("goose"),
         "aider" => Some("aider"),
-        "opencode" | "kimi" | "glm" => Some("opencode"),
+        "opencode" | "kimi" | "glm" | "openrouter" => Some("opencode"),
         _ => None,
     }
 }

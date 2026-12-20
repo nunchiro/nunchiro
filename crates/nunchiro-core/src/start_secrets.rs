@@ -284,6 +284,13 @@ pub(crate) fn keep(
     }
 }
 
+/// Removes this home's core-only item under `service`, if any.
+pub(crate) fn forget_kept(keychain: &Path, service: &str, home: &Path) {
+    if let Ok(account) = account(home) {
+        mac::forget(keychain, service, &account);
+    }
+}
+
 /// The item's account: the home's canonical path, so the core and a CLI naming the home another way agree.
 fn account(home: &Path) -> Result<String, String> {
     let path = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());

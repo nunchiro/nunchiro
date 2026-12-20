@@ -130,6 +130,7 @@ pub mod import; // V2.5-12
 mod gate_memory_tests; // memory is context, not permission
 pub mod pressure; // a new seat waits while the Mac is low on memory
 pub mod problems;
+pub mod providers;
 #[cfg(test)]
 mod test_alloc;
 #[cfg(test)]

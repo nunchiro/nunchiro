@@ -7,7 +7,8 @@ use crate::api::{Reply, Response};
 use nunchiro_safety::authorize::{AuthRefusal, CallerClass, authorize};
 use nunchiro_wire::{
     BOT_SKILL_ALL_OPS, BROWSER_ALL_OPS, BotSkillReply, BotSkillReq, BrowserReq, PAGE_ALL_OPS,
-    PageReq, STEP_ALL_OPS, StepReq, WireEnvelope, WireResponse,
+    PROVIDER_ALL_OPS, PageReq, ProviderReply, ProviderReq, STEP_ALL_OPS, StepReq, WireEnvelope,
+    WireResponse,
 };
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -22,6 +23,7 @@ enum Domain {
     Step,
     Page,
     BotSkills,
+    Providers,
     RefuseLocalOnly(&'static str),
 }
 
@@ -52,6 +54,7 @@ fn peek_domain(line: &str) -> Option<Domain> {
         if STEP_ALL_OPS.contains(&inner_op.as_str())
             || PAGE_ALL_OPS.contains(&inner_op.as_str())
             || BOT_SKILL_ALL_OPS.contains(&inner_op.as_str())
+            || PROVIDER_ALL_OPS.contains(&inner_op.as_str())
         {
             return Some(Domain::RefuseLocalOnly(
                 "operation is local owner-only; remote forwarding is not permitted",
@@ -66,6 +69,8 @@ fn peek_domain(line: &str) -> Option<Domain> {
         Some(Domain::Page)
     } else if BOT_SKILL_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::BotSkills)
+    } else if PROVIDER_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::Providers)
     } else {
         None
     }
@@ -308,6 +313,110 @@ fn dispatch_bot_skills(
     (response, holds, outside, presented)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn dispatch_providers(
+    line: &str,
+    peer: &std::io::Result<crate::peer::Peer>,
+    is_hands_peer: bool,
+    token: &str,
+    sessions: &Registry,
+    stopping: &AtomicBool,
+    quitting: &AtomicBool,
+    home: &Path,
+) -> (WireResponse<ProviderReply>, bool, bool, Option<String>) {
+    let mut outside = false;
+    let mut presented = None;
+    let mut holds = false;
+    let response: WireResponse<ProviderReply> = (|| {
+        let env: WireEnvelope<ProviderReq> =
+            serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if is_hands_peer {
+            let _ = authorize(env.request, CallerClass::Hands).map_err(|e| e.to_string())?;
+            return Err(AuthRefusal::HandsDenied.to_string());
+        }
+        holds = env.request.access().holds_active;
+        let auth = resolve_token(&env.token, token, peer, sessions)?;
+        outside = auth.outside;
+        presented = auth.presented;
+        if auth.outside {
+            return Err("operation not granted".into());
+        }
+        if auth.owner {
+            let authed = authorize(env.request, CallerClass::OwnerSocket)
+                .map_err(|_| "operation not granted".to_string())?;
+            check_wind_down(stopping, quitting)?;
+            return crate::providers::openrouter::handle_request(home, authed.into_request());
+        }
+        let (caller, home_locked) = {
+            let reg = sessions
+                .lock()
+                .map_err(|_| "session registry unavailable")?;
+            let caller = reg.agent_caller(&auth.effective)?;
+            if reg.token_of(&caller).is_some() || reg.grants.remote.contains(&caller.id) {
+                return Err("operation not granted".into());
+            }
+            let home_locked = reg.locked(&caller.id);
+            (caller, home_locked)
+        };
+        let authed = authorize(env.request, CallerClass::SessionAgent { home_locked })
+            .map_err(|_| "operation not granted".to_string())?;
+        if !crate::providers::openrouter::seat_may_read_key(home, &caller.id) {
+            return Err("operation not granted".into());
+        }
+        check_wind_down(stopping, quitting)?;
+        crate::providers::openrouter::handle_request(home, authed.into_request())
+    })();
+    (response, holds, outside, presented)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_providers_connection(
+    stream: &mut UnixStream,
+    peer: &std::io::Result<crate::peer::Peer>,
+    line: &str,
+    token: &str,
+    sessions: &Registry,
+    stopping: &AtomicBool,
+    quitting: &AtomicBool,
+    home: &Path,
+    fast: Option<&Mutex<FastWindow>>,
+) -> Result<(), String> {
+    let (response, holds, outside, presented) = if !line.ends_with('\n') {
+        (
+            Err("incomplete or oversized request".into()),
+            false,
+            false,
+            None,
+        )
+    } else {
+        let is_hands_peer = peer.as_ref().map_or(true, |p| {
+            crate::hands::peer_sig::is_hands_helper_peer(stream, p)
+        });
+        dispatch_providers(
+            line,
+            peer,
+            is_hands_peer,
+            token,
+            sessions,
+            stopping,
+            quitting,
+            home,
+        )
+    };
+    finish_wire_reply(
+        stream,
+        sessions,
+        token,
+        fast,
+        &response,
+        ReplyMeta {
+            holds,
+            outside,
+            presented,
+        },
+    )
+}
+
 struct ReplyMeta {
     holds: bool,
     outside: bool,
@@ -340,8 +449,56 @@ fn finish_wire_reply<T: serde::Serialize>(
     }
 }
 
-/// If `line` carries a `BrowserReq`, `StepReq`, `PageReq`, or `BotSkillReq`, handles it and writes
-/// the wire reply. Returns `None` when `line` belongs to legacy `api::Request`.
+#[allow(clippy::too_many_arguments)]
+fn handle_bot_skills_connection(
+    stream: &mut UnixStream,
+    peer: &std::io::Result<crate::peer::Peer>,
+    line: &str,
+    token: &str,
+    sessions: &Registry,
+    stopping: &AtomicBool,
+    quitting: &AtomicBool,
+    home: &Path,
+    fast: Option<&Mutex<FastWindow>>,
+) -> Result<(), String> {
+    let (response, holds, outside, presented) = if !line.ends_with('\n') {
+        (
+            Err("incomplete or oversized request".into()),
+            false,
+            false,
+            None,
+        )
+    } else {
+        let is_hands_peer = peer.as_ref().map_or(true, |p| {
+            crate::hands::peer_sig::is_hands_helper_peer(stream, p)
+        });
+        dispatch_bot_skills(
+            line,
+            peer,
+            is_hands_peer,
+            token,
+            sessions,
+            stopping,
+            quitting,
+            home,
+        )
+    };
+    finish_wire_reply(
+        stream,
+        sessions,
+        token,
+        fast,
+        &response,
+        ReplyMeta {
+            holds,
+            outside,
+            presented,
+        },
+    )
+}
+
+/// If `line` carries a `BrowserReq`, `StepReq`, `PageReq`, `BotSkillReq`, or `ProviderReq`,
+/// handles it and writes the wire reply. Returns `None` when `line` belongs to legacy `api::Request`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_handle_connection(
     stream: &mut UnixStream,
@@ -355,40 +512,14 @@ pub(super) fn try_handle_connection(
     fast: Option<&Mutex<FastWindow>>,
 ) -> Option<Result<(), String>> {
     let domain = peek_domain(line)?;
+    if matches!(domain, Domain::Providers) {
+        return Some(handle_providers_connection(
+            stream, peer, line, token, sessions, stopping, quitting, home, fast,
+        ));
+    }
     if matches!(domain, Domain::BotSkills) {
-        let (response, holds, outside, presented) = if !line.ends_with('\n') {
-            (
-                Err("incomplete or oversized request".into()),
-                false,
-                false,
-                None,
-            )
-        } else {
-            let is_hands_peer = peer.as_ref().map_or(true, |p| {
-                crate::hands::peer_sig::is_hands_helper_peer(stream, p)
-            });
-            dispatch_bot_skills(
-                line,
-                peer,
-                is_hands_peer,
-                token,
-                sessions,
-                stopping,
-                quitting,
-                home,
-            )
-        };
-        return Some(finish_wire_reply(
-            stream,
-            sessions,
-            token,
-            fast,
-            &response,
-            ReplyMeta {
-                holds,
-                outside,
-                presented,
-            },
+        return Some(handle_bot_skills_connection(
+            stream, peer, line, token, sessions, stopping, quitting, home, fast,
         ));
     }
     let (response, holds, outside, presented) = if !line.ends_with('\n') {
@@ -424,7 +555,7 @@ pub(super) fn try_handle_connection(
                 quitting,
                 home,
             ),
-            Domain::BotSkills => unreachable!(),
+            Domain::BotSkills | Domain::Providers => unreachable!(),
             Domain::RefuseLocalOnly(msg) => {
                 if is_hands_peer {
                     (

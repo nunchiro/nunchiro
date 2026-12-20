@@ -30,6 +30,7 @@ export const GROUPS: Record<string, string[]> = {
     "a test message is running", // acp/turn.rs: Send test message while one runs
     '{} is still switching, try again in a moment', 'its model or thinking level is not set yet', // sessions/handoff.rs, acp/switch.rs: a pick of an ACP agent still goes in
     'a queued hand-off requires another model or thinking level; wait for it or cancel it first', // sessions/handoff.rs: a model switch while a pinned hand-off is queued
+    'could not reach OpenRouter to check key limits', 'could not reach OpenRouter to check credits',
   ],
   'err.g.extGone': [
     "no task {}", "no note {}", "no open loop {}", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
@@ -45,6 +46,7 @@ export const GROUPS: Record<string, string[]> = {
     "no trigger {}", "install card is no longer waiting", // schedule/triggers.rs: Pause on a trigger's card after the trigger was removed
     'this question is no longer open', // ledger/item_ops.rs: an item question answered after its task asked another
     'unknown skill: {}', // library/index.rs: skill lookup in library index
+    'OpenRouter sign-in attempt not found',
   ],
   'err.h.fileBad': [
     '{}: not a regular file', 'the outward hook could not be written', // events.rs: a journal day file; sessions/spawn.rs: Codex's hooks file has no hook list
@@ -82,6 +84,7 @@ export const GROUPS: Record<string, string[]> = {
     "local skill is not a readable directory", "local skill is not a readable directory: {}", "local skill entry is neither a directory nor a symlink", "skill file not found: {}", "disabled global backup metadata mismatch", "backup metadata missing symlink target", // team/bot_skills.rs: local skill and backup validation
     "unsupported bot reach version: {}", "bot reach folder is a symlink or file: {}", "bot reach folder unreadable: {}", "bot reach folder unsafe: {}", "bot reach sidecar is a symlink or non-regular file", "bot reach sidecar unreadable: {}", "bot reach sidecar exceeds size limit", "bot reach sidecar invalid: {}", "bot reach sidecar not removed: {}", // team/reach.rs: bot reach sidecar I/O
     "skill {}: unreadable SKILL.md: {}", "skill {}: SKILL.md escapes bundle root", "skill {}: SKILL.md is not valid UTF-8", "skill {}: file {} unreadable: {}", "skill {}: file {} escapes bundle root", "skill {}: file {} is not valid UTF-8", "skill {}: unreadable root_dir: {}", "{}: exceeds max size ({} bytes > {} bytes)", "{}: exceeds max size ({} bytes)", // library/{index,project,scan}.rs: skill library bundle validation and scanning
+    "OpenRouter provider folder must not be a symlink", "known.toml: {}", "known.toml service \"{}\" must not define a command or args", "known.toml service \"{}\" must not set acp = true", "known.toml agent \"{}\" requires command", "known.toml agent \"{}\" requires acp",
   ],
   'err.h.limit': [
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
@@ -96,6 +99,7 @@ export const GROUPS: Record<string, string[]> = {
     '{}: at most {} files and {} folders per project', // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
     "output over {} characters; nothing put in the message box", // plugins.rs: a plugin command's output for the composer
     "too many pending template install cards for this place; answer existing cards first", "too many scheduled runs (limit {})", "too many triggers (limit {})", // templates: install caps
+    "OpenRouter overflow cap exceeds limit",
   ],
   'err.h.value': [
     'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
@@ -125,6 +129,7 @@ export const GROUPS: Record<string, string[]> = {
     'project: a full folder path', 'a server named {} is already added for {}; remove it first or pick another name', // extensions.rs: an MCP server added for one project
     "not a \"{}\" value", // plugins.rs: a plugin setting's value
     "the repository is owner/name", "a labeled trigger needs the label", "template reach refused: {}", "routines require the bot part to be checked or already installed", "routines require an installed bot", "skills require the bot part to be checked or already installed", "skills require an installed bot", "template bot.seat chief is only allowed in Home", "connect a GitHub origin remote before installing a GitHub trigger", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
+    "invalid Nunchiro executable path for OpenRouter key helper", "invalid OpenRouter model slug", "OpenRouter API key is invalid",
   ],
   'err.h.notFor': [
     'a sandboxed writer must stay in its checkout', "the replacement exceeds the writer's permissions",
@@ -139,13 +144,23 @@ export const GROUPS: Record<string, string[]> = {
     "ultracode is Claude's only", "fast mode is Claude's only", "only Claude and Codex restart", "this session keeps the settings it started with", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'your own prompt does not wait for you', 'only a message with words can be attached', 'only one line of words goes back into the box', // sessions/deliver.rs knock, sessions/home.rs ⌘Z put back
     "only a plugin part has a trial run", // approval/mod.rs: Trial run
+    "cannot launch a service provider directly as an ACP binary", "provider operations are local to this Mac", "Hermes is not installed; install Hermes or pick Claude Code or Codex for OpenRouter",
   ],
   'err.h.modeFirst': ["set this chat's permission mode first: {}"], // acp/switch.rs: a model pick while the seat's permission mode is not in effect
   'err.h.ownModel': ['{} already runs in this conversation on its own model; change it there, or hand off without picking one'], // sessions/handoff.rs
   'err.h.nothingUndo': ['nothing to undo on this card', 'nothing to undo (up to {} steps)', "no message of another sender is waiting in the agent's box"], // sessions/home.rs: ⌘Z take back
   'err.h.noLimit': ["no usage limit with a reset time ahead is on this session's screen"],
   'err.h.nothingInterrupt': ['nothing to send now'],
-  'err.h.signIn': ['glab reports no signed-in host'],
+  'err.h.signIn': [
+    'glab reports no signed-in host',
+    'OpenRouter is not connected', 'OpenRouter sign-in could not exchange the authorization code',
+    'OpenRouter sign-in returned an unreadable key response', 'OpenRouter sign-in returned an empty API key',
+    'the Keychain did not allow reading the OpenRouter key',
+    'OpenRouter key answer could not be read', 'OpenRouter key answer had an invalid limit',
+    'OpenRouter key answer had an invalid remaining limit', 'OpenRouter key answer had an invalid usage',
+    'OpenRouter key answer had an invalid daily usage', 'OpenRouter credits answer could not be read',
+    'OpenRouter credits answer had an invalid total', 'OpenRouter credits answer had an invalid usage',
+  ],
   'err.h.ghAnswer': ['gh gave no squash message for this PR', 'gh output too large', 'gh output is not a PR', 'gh answered for another PR', 'gh gave no head commit', 'gh output is not a PR list', 'gh output is not JSON', 'gh output has no repository', 'gh failed: {}', 'gh answered something else: {}', 'gh answered something else', 'gh output is not an issue list', 'gh output is not an issue', 'gh answered another issue'], // schedule/github.rs: a GitHub trigger's last fire; pr/issues.rs: the Issues tab
   'err.h.glabAnswer': ['glab failed: {}', 'glab output is not an issue list', 'glab output is not an issue', 'glab answered another issue'], // pr_live.rs, pr/issues.rs: the Issues tab's GitLab source
   'err.h.checkFirst': [
@@ -170,6 +185,9 @@ export const GROUPS: Record<string, string[]> = {
     "triggers unavailable", // schedule/triggers.rs
     "plugin installs unavailable", // plugins_online.rs: Browse plugins > Install
     "bot skill store unavailable", // team/bot_skills.rs: bot skill store lock
+    "OpenRouter sign-in state unavailable", "could not generate random sign-in state",
+    "OpenRouter sign-in could not encode exchange request", "could not encode OpenRouter settings",
+    "OpenRouter Keychain unavailable",
   ],
   'err.h.io': [
     'room: {}', // sessions/locate.rs: Locate could not move the project's room folder (ticket 1040)
@@ -179,6 +197,10 @@ export const GROUPS: Record<string, string[]> = {
     'the home\'s path cannot be named to the keychain', 'secrets not encoded', 'could not run curl: {}',
     'could not resolve local skill directory: {}', 'could not inspect local skill directory: {}', 'could not read local skill directory', 'could not read local skill symlink: {}', 'could not disable global symlink: {}', 'could not move global skill to backup: {}', 'could not remove skill file: {}', 'could not recreate global skills folder: {}', 'could not restore global skill symlink: {}', 'could not restore global skill directory: {}', // team/bot_skills.rs: local skill filesystem I/O
     'codex auth.json symlink failed: {}', // library/project.rs: projected Codex home auth symlink
+    'could not bind loopback OpenRouter sign-in listener', 'could not read OpenRouter sign-in listener port',
+    'could not create OpenRouter provider folder', 'could not inspect OpenRouter provider folder',
+    'could not remove stray auth.json from OpenRouter Codex folder',
+    'the Keychain is unavailable for storing the OpenRouter key',
   ],
   'err.h.mergeLead': ['No lead or live coordinator can merge task {}. Choose Lead from this session in the project, then approve again.'],
   'err.h.changed': [

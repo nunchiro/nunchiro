@@ -116,7 +116,7 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
   const live = card.source === 'session' && session ? status(session) : null;
   const dot = live ?? (card.stale ? 'stale' : card.state ?? (bucket === 'done' || bucket === 'working' ? BUCKET_ICON[bucket] : card.source === 'manual' ? 'todo' : undefined));
   const you = yourTurn(card, session);
-  const named = card.source === 'session' ? session : agentSession(card, ctx.sessions);
+  const named = agentSession(card, ctx.sessions);
   const bad = broken(card, session);
   // The one fact line of a Done card (V2.5-34h keeps the outcome): the PR's state and number, else the receipt.
   const prFact = pr && `${t(STATE_PRESENTATION[kindOfChip(pr.chip).kind].label)} #${pr.number}`;

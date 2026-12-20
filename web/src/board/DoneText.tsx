@@ -61,8 +61,9 @@ export function blocksOf(note: string): Block[] {
     if (list) {
       const kind = num ? 'ol' : 'ul';
       if (list.lead) raw.push({ kind: 'p', lines: [list.lead] });
-      if (!list.lead && last?.kind === kind) last.items.push(...list.items);
-      else if (list.items.length) raw.push({ kind, items: list.items });
+      if (!list.lead && last?.kind === kind) {
+        for (const item of list.items) last.items.push(item); // no spread: a long note would overflow the stack
+      } else if (list.items.length) raw.push({ kind, items: list.items });
     } else if (open && last?.kind === 'p') last.lines.push(line.trim());
     else if (open && last && last.kind !== 'p' && /^\s/.test(line)) last.items.at(-1)![1] += `\n${line.trim()}`; // a wrapped item
     else raw.push({ kind: 'p', lines: [line.trim()] });

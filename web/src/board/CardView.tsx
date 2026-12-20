@@ -37,10 +37,19 @@ export function Logo({ s }: { s: Session }) {
   );
 }
 
-/** The session whose agent the card names: a task card's own `session_id` is the session that made it, not its agent. */
-export function agentSession(card: Card, sessions: ReadonlyMap<string, Session>) {
-  const id = card.source === 'manual' ? card.attachments?.find((a) => a.label)?.session_id : card.source === 'item' ? card.workers?.[0]?.current : card.session_id;
-  return id ? sessions.get(id) : undefined;
+/** The session whose agent the card names, in every view and in its detail: the first of these that still exists, in the
+ *  card's own order and never the session list's. A task card's `session_id` is the session that made it, not its agent. */
+export function agentSession(card: Card, sessions: ReadonlyMap<string, Session>): Session | undefined {
+  const attached = card.attachments ?? [];
+  const ids =
+    card.source === 'manual'
+      ? [...attached.filter((a) => a.label), ...attached].map((a) => a.session_id)
+      : [card.source === 'item' ? card.workers?.[0]?.current : null, card.session_id, ...attached.map((a) => a.session_id)];
+  for (const id of ids) {
+    const s = id ? sessions.get(id) : undefined;
+    if (s) return s;
+  }
+  return undefined;
 }
 
 const DOT = { working: 'working', needs_decision: 'waiting', waiting: 'wait', review: 'idle', done: 'done', idle: 'idle' } as const;
@@ -145,11 +154,12 @@ export function CardView({
   // broken draw the tree rows' shield and x-circle mark instead of the dot, so neither is colour alone (WCAG 1.4.1).
   const dotState = isTaskLike(card) ? taskDot(card, session, column) : broken(card, session) ? MARK.bad : dot === 'waiting' ? MARK.you : (dot ?? MARK.idle);
   const firstWorker = card.workers?.[0];
-  const named = card.source === 'session' ? session : agentSession(card, ctx.sessions);
+  const named = agentSession(card, ctx.sessions);
+  // The name beside the logo is that same agent's; the card's own word only when none of its sessions is left.
   const agent = item
-    ? (firstWorker ? (firstWorker.label || shortId(firstWorker.current)) : card.is_code_item ? '' : t('board.word.manual'))
+    ? named?.label || (firstWorker ? (firstWorker.label || shortId(firstWorker.current)) : card.is_code_item ? '' : t('board.word.manual'))
     : task
-      ? (card.attachments?.find((a) => a.label)?.label ?? t('board.word.manual'))
+      ? named?.label || (card.attachments?.find((a) => a.label)?.label ?? t('board.word.manual'))
       : card.source === 'integration'
         ? (card.source_name ?? '')
         : '';

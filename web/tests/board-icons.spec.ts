@@ -141,6 +141,45 @@ test('board_icons_list: the one-line list shows the logo and the same mark', asy
   await expect.soft(row('Claude task').locator(`.bdot ${mark('work')}`)).toBeVisible();
 });
 
+test('board_icons_one_agent: with more than one agent attached, the card and its detail show the same one, in every view', async ({ app, core }) => {
+  await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
+  const p = core.project('demo');
+  // The sessions list has Claude first; the cards name Codex first.
+  const claude = core.agent(p, 'claude-one', 'never');
+  fs.writeFileSync(path.join(core.home, 'bin/codex'), fs.readFileSync(path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode')), { mode: 0o700 });
+  const codex = core.cli('session', 'start', '--kind', 'codex', '--project', p, '--label', 'codex-one').session as { id: string };
+  const both = [{ session_id: codex.id, role: 'build' }, { session_id: claude.id, role: 'qa' }];
+  const gone = { session_id: 'gone', role: 'build' };
+  seed(core, [
+    { id: 'a', title: 'Two agents', column: 'done', attachments: both },
+    { id: 'b', title: 'First one closed', column: 'done', attachments: [gone, ...both] },
+    { id: 'c', title: 'Closed worker', column: 'done', attachments: [gone, ...both] },
+  ]);
+  // A Work Item whose first worker's session is closed.
+  const item = { source: 'item', item_status: 'done', is_code_item: true, session_id: 'gone', workers: [{ root: 'gone', current: 'gone', label: null, role: 'build', attempts: 1, state: 'missing' }] };
+  await overlay(app, { board: (b) => ({ ...b, cards: (b.cards as Card[]).map((c) => (c.id === 'c' ? { ...c, ...item } : c)) }) });
+  const board = await openBoard(app, core);
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  const same = async (card: Locator, what: string) => {
+    await expect.soft(card.locator('.blogo'), `${what}: the card`).toHaveAttribute('data-kind', 'codex');
+    await card.locator('.btt, .wtt').click(); // a click on a chip would open its session
+    await expect.soft(detail.locator('.wd-ribbon .blogo'), `${what}: the detail's line`).toHaveAttribute('data-kind', 'codex');
+    await expect.soft(detail.locator('.wd-agent'), `${what}: the detail's agent`).toContainText('codex-one · codex · build');
+    await detail.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(detail).toHaveCount(0);
+  };
+  const titles = ['Two agents', 'First one closed', 'Closed worker'];
+  for (const title of titles) await same(board.locator('.wcard').filter({ hasText: title }), `watch, ${title}`);
+  await app.evaluate((z) => localStorage.setItem(`nunchiro.board.view.${z}`, JSON.stringify({ mode: 'columns', filters: { you: false } })), await board.getAttribute('data-zone'));
+  await app.reload();
+  await app.mouse.move(2, 2);
+  for (const title of titles) {
+    const card = cardOf(app, title);
+    await expect.soft(card.locator('.bagent'), `columns, ${title}: the name beside the logo`).toHaveText('codex-one');
+    await same(card, `columns, ${title}`);
+  }
+});
+
 /** The manual card's note, as the coordinator's CLI writes it. */
 function note(core: Core, id: string, text: string) {
   const file = path.join(core.home, 'board.json');

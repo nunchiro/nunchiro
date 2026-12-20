@@ -11,6 +11,7 @@ import { resizing } from '../layout/resizing';
 import type { T } from './Board';
 import { Briefing } from './Briefing';
 import { startCard } from './CardEditor';
+import { agentSession } from './CardView';
 import { History } from './CardParts';
 import { InlineTitle } from './InlineTitle';
 import { columnTitle, keyOf, type Card, type Column } from './model';
@@ -110,7 +111,7 @@ export function WatchDetail({
   core: CoreClient;
   card: Card;
   session?: Session;
-  sessions: Session[];
+  sessions: ReadonlyMap<string, Session>;
   bucket: Bucket;
   column?: Column;
   columns: Column[];
@@ -138,10 +139,8 @@ export function WatchDetail({
   }, [renaming]);
   const uid = useId();
   const pr = usePrChip(core, card);
-  // The agent is the card's own session, else the first attached one that still exists.
-  // Look 1117 v5 (B-S2-1): a task card's own session_id is the session that made it, not its agent (agentOf).
-  const own = card.source === 'manual' ? null : card.session_id;
-  const agent = (card.source === 'manual' ? undefined : session) ?? sessions.find((s) => card.attachments?.some((a) => a.session_id === s.id) || s.id === own);
+  // The same agent as the card's logo, whatever order the sessions come in.
+  const agent = agentSession(card, sessions);
   const role = card.attachments?.find((a) => a.session_id === agent?.id)?.role;
   const sid = agent?.id ?? agentOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;

@@ -404,7 +404,7 @@ button.bproj:focus-visible,
 .blogo {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-4);
   flex: none;
   vertical-align: middle;
 }

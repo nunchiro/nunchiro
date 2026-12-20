@@ -251,6 +251,9 @@ fn read_text(path: &Path, rel: &str, left: &mut Vec<Left>) -> Result<Option<Stri
 /// The text as carried and how many words were masked: JSON string by string (a session row also loses what stays
 /// home), every other file as text, the tree and layout as they are. Export and import both run it.
 fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
+    if rel.starts_with("team/") && rel.ends_with("/delegation.json") {
+        return Ok((r#"{"enabled":false}"#.into(), 0));
+    }
     if UNMASKED.contains(&rel) {
         return Ok((text, 0));
     }
@@ -450,3 +453,12 @@ fn lock(home: &Path) -> Result<fs::File, String> {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn scoped_worker_transfer() {
+    let (data, _) = clean("team/editor/delegation.json", r#"{"enabled":true}"#.into()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&data).unwrap()["enabled"],
+        false
+    );
+}

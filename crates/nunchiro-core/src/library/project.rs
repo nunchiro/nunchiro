@@ -25,13 +25,13 @@ pub fn global_skills(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
     Ok(names)
 }
 
-pub fn plugins(config: &Path) -> Result<Vec<String>, String> {
+pub fn plugins(config: &Path, managed: bool) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for (file, key) in [
         ("settings.json", "enabledPlugins"),
         ("plugins/installed_plugins.json", "plugins"),
     ] {
-        let bytes = match store::read_regular(&config.join(file)) {
+        let bytes = match store::read_dotfile(&config.join(file), managed) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             _ => return Err(REFUSED.into()),
@@ -192,8 +192,9 @@ pub(crate) fn acp_prompt(
     home: &Path,
     meta: &crate::api::Session,
     text: &str,
+    first: bool,
 ) -> Result<String, String> {
-    let Some(scope) = &meta.skill_seat else {
+    let Some(scope) = meta.skill_seat.as_ref().filter(|_| first) else {
         return Ok(text.into());
     };
     let mut prompt = String::new();
@@ -201,9 +202,7 @@ pub(crate) fn acp_prompt(
         let file = crate::team::hat::path(home, &meta.id).join("SOUL.md");
         let soul = String::from_utf8(store::read_regular(&file).map_err(|_| REFUSED)?)
             .map_err(|_| REFUSED)?;
-        prompt.push_str(&format!(
-            "Delegated role (propose lessons with nunchiro memory propose):\n{soul}\n"
-        ));
+        prompt.push_str(&soul);
     }
     if scope.reason == "Scoped: partly" && !scope.pins.is_empty() {
         prompt.push_str("Scoped: partly. Available skills (nunchiro skill get NAME):");

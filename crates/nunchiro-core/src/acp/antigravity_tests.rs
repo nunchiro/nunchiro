@@ -798,3 +798,42 @@ fn prepare_confined_seat_fails_closed_when_leaf_seat_path_is_symlink() {
     assert!(daily.antigravity_seat_dir.is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn scoped_worker_fallback() {
+    let (home, _, _) = crate::sessions::launch_plan::tests::fixture("agy-scope");
+    let pair = installed(
+        &home.join("bin"),
+        "1.4.1",
+        &[
+            ("agy_acp_server.par", "legacy"),
+            ("localharness_external", "helper"),
+        ],
+    );
+    assert!(matches!(
+        runtime::layout(&pair[0]),
+        Some(Layout::Legacy { .. })
+    ));
+    let entry = Entry {
+        name: NAME.into(),
+        command: "agy".into(),
+        args: vec![],
+        env: vec![],
+        display: None,
+    };
+    assert_eq!(
+        [&pair[0], &home.join("agy")].map(|path| native_skills(&home, &entry, path)),
+        [false, false]
+    );
+
+    let current = installed(
+        &home.join("current"),
+        "1.5.28",
+        &[("antigravity", "runtime")],
+    )
+    .remove(0);
+    assert!(native_skills(&home, &entry, &current));
+    let profile = profile(&home).unwrap();
+    std::fs::write(profile.join("acp_token.json"), "{}").unwrap();
+    assert!(!native_skills(&home, &entry, &current));
+}

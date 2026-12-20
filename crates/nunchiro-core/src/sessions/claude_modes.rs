@@ -1082,6 +1082,10 @@ fn reresolve_restart_grants(
     super::start::carry_grants_from_meta(sessions, launch, meta);
     super::launch_plan::prepare_scope(launch)?;
     let (live_grants, _) = launch.resolve_launch_grants()?;
+    if meta.kind == AgentKind::Codex && meta.skill_seat.is_some() {
+        launch.isolated_codex_home = meta.codex_home.clone();
+        launch.runtime.defer_codex = true;
+    }
     super::launch_plan::apply_scope(launch)?;
     if meta.kind == AgentKind::Claude {
         if home_lock {

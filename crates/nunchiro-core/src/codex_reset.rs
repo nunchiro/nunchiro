@@ -1018,7 +1018,10 @@ pub(crate) fn answered(
 }
 
 /// Check the source once per short fan-out, before any seat copies its auth.
-pub(crate) fn refresh_before_copy(source: Option<&Path>) -> Result<(), String> {
+pub(crate) fn refresh_before_copy(source: Option<&Path>, managed: bool) -> Result<(), String> {
+    refresh_at(source, now_s(), managed)
+}
+fn refresh_at(source: Option<&Path>, now: u64, managed: bool) -> Result<(), String> {
     const REFUSAL: &str =
         "Codex could not refresh the source account. Sign in again before starting workers.";
     let Some(source) = source else { return Ok(()) };
@@ -1026,17 +1029,22 @@ pub(crate) fn refresh_before_copy(source: Option<&Path>) -> Result<(), String> {
     if !auth.exists() {
         return Ok(());
     }
-    static LAST: std::sync::Mutex<Option<(PathBuf, String, Instant)>> = std::sync::Mutex::new(None);
+    static LAST: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (String, Instant)>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
     let mut last = LAST.lock().map_err(|_| REFUSAL)?;
-    let bytes = crate::store::read_regular(&auth).map_err(|_| REFUSAL)?;
+    let bytes = crate::store::read_dotfile(&auth, managed).map_err(|_| REFUSAL)?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|_| REFUSAL)?;
-    if !value["tokens"].is_object() {
+    if !value["tokens"].is_object()
+        || value["last_refresh"]
+            .as_str()
+            .and_then(crate::usage::epoch)
+            .is_some_and(|ts| (0..86400).contains(&(now as i64 - ts)))
+    {
         return Ok(());
     }
     let digest = crate::library::scan::sha256_hex(&bytes);
-    if last.as_ref().is_some_and(|(dir, hash, at)| {
-        dir == source && hash == &digest && at.elapsed() < Duration::from_secs(30)
-    }) {
+    last.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(30));
+    if last.get(source).is_some_and(|(hash, _)| hash == &digest) {
         return Ok(());
     }
     let account = rpc(
@@ -1053,12 +1061,11 @@ pub(crate) fn refresh_before_copy(source: Option<&Path>) -> Result<(), String> {
                 .into(),
         );
     }
-    let current = crate::store::read_regular(&auth).map_err(|_| REFUSAL)?;
-    *last = Some((
+    let current = crate::store::read_dotfile(&auth, managed).map_err(|_| REFUSAL)?;
+    last.insert(
         source.to_owned(),
-        crate::library::scan::sha256_hex(&current),
-        Instant::now(),
-    ));
+        (crate::library::scan::sha256_hex(&current), Instant::now()),
+    );
     Ok(())
 }
 
@@ -1477,3 +1484,28 @@ read -r l
 #[cfg(test)]
 #[path = "codex_refresh_tests.rs"]
 mod refresh_tests;
+
+#[test]
+fn scoped_worker_refresh() {
+    let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("refresh-age-{}", store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+    let stamp = "2026-01-01T00:00:00Z";
+    let at = crate::usage::epoch(stamp).unwrap() as u64;
+    let auth = json!({"tokens":{},"last_refresh":stamp});
+    fs::write(home.join("auth.json"), auth.to_string()).unwrap();
+    CODEX.with(|c| *c.borrow_mut() = Some(home.join("offline")));
+    let fresh = refresh_at(Some(&home), at + 86399, false);
+    let stale = refresh_at(Some(&home), at + 86400, false);
+    fs::rename(home.join("auth.json"), home.join("actual")).unwrap();
+    std::os::unix::fs::symlink("actual", home.join("auth.json")).unwrap();
+    assert!(refresh_at(Some(&home), at, true).is_err());
+    let linked = refresh_at(Some(&home), at, false);
+    fs::remove_dir_all(home).unwrap();
+    CODEX.with(|c| *c.borrow_mut() = None);
+    assert_eq!(
+        [fresh.is_ok(), stale.is_ok(), linked.is_ok()],
+        [true, false, true]
+    );
+}

@@ -57,7 +57,9 @@ pub(crate) fn soul(home: &Path, project: &Path, id: &str) -> Result<Vec<u8>, Str
     if bot.project.is_none() {
         return Err("home_bot".into());
     }
-    let private = reach::load(&home, id)?.is_some_and(|r| r.private);
+    let private = reach::load(&home, id)?
+        .is_some_and(|r| r.private || r.hands || matches!(r.web, crate::caps::WebReach::Named(_)))
+        || has_profile(&home, id)?;
     if private {
         return Err("private_bot".into());
     }
@@ -67,4 +69,19 @@ pub(crate) fn soul(home: &Path, project: &Path, id: &str) -> Result<Vec<u8>, Str
     let soul = store::read_regular(&team.soul(id)).map_err(|_| "soul_changed")?;
     ack.check(&home, project, bot.project.as_deref(), private, &soul)?;
     Ok(soul)
+}
+
+fn has_profile(home: &Path, id: &str) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Bindings {
+        #[serde(default)]
+        features: std::collections::BTreeMap<String, serde_json::Value>,
+    }
+    let bytes = match store::read_settings(&home.join("settings.json")) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err("delegation_binding".into()),
+    };
+    let settings: Bindings = serde_json::from_slice(&bytes).map_err(|_| "delegation_binding")?;
+    Ok(crate::browser::stored_bot_profiles(&settings.features).contains_key(id))
 }

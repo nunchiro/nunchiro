@@ -36,7 +36,9 @@ fn variable(s: &str) -> bool {
         && s.starts_with(|c: char| c.is_ascii_uppercase())
         && s.bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        && !s.starts_with("NUNCHIRO_")
+        && !["NUNCHIRO_", "DYLD_", "LD_"]
+            .iter()
+            .any(|prefix| s.starts_with(prefix))
 }
 impl Catalog {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
@@ -44,6 +46,9 @@ impl Catalog {
         for (name, s) in &catalog.0 {
             if !valid_mcp_name(name)
                 || !s.command.is_absolute()
+                || s.command
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
                 || !s
                     .command
                     .to_string_lossy()
@@ -127,4 +132,18 @@ pub(crate) fn cleanup(home: &Path, id: &str) {
     if store::valid_id(id) {
         let _ = fs::remove_file(file(home, id));
     }
+}
+
+#[test]
+fn scoped_worker_catalog() {
+    let invalid = [
+        ("/usr/bin/../../tmp/evil", "TOKEN"),
+        ("/bin/tool", "DYLD_INSERT_LIBRARIES"),
+        ("/bin/tool", "LD_PRELOAD"),
+    ]
+    .map(|(command, key)| {
+        let value = serde_json::json!({"tool":{"command":command,"env":{(key):{"env":"TOKEN"}}}});
+        Catalog::parse(value.to_string().as_bytes()).is_err()
+    });
+    assert_eq!(invalid, [true; 3]);
 }

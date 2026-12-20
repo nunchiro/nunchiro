@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-mod bypass;
+pub(crate) mod bypass;
 pub mod canonical;
 mod mode;
 mod own;

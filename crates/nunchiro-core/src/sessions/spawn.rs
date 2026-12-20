@@ -1786,15 +1786,29 @@ fn codex_picks(
     runtime: &super::launch_plan::Runtime,
 ) {
     if let Some(file) = &runtime.soul {
+        let guide = skill::CODEX_INSTRUCTION
+            .strip_prefix("developer_instructions=")
+            .unwrap();
+        let guide: String = serde_json::from_str(guide).unwrap();
         let instruction = format!(
-            "Read your worker role from {}. Propose lessons with nunchiro memory propose. For orchestration, read nunchiro skill get orchestration.",
-            file.display()
+            "{guide}\nRead your worker role notes from {}. {} Propose lessons with nunchiro memory propose.",
+            file.display(),
+            crate::team::hat::NOTES
         );
-        cmd.arg("-c");
-        cmd.arg(format!(
+        let merged = format!(
             "developer_instructions={}",
             serde_json::to_string(&instruction).unwrap()
-        ));
+        );
+        if let Some(arg) = cmd
+            .get_argv_mut()
+            .iter_mut()
+            .find(|arg| arg.to_str() == Some(skill::CODEX_INSTRUCTION))
+        {
+            *arg = merged.into();
+        } else {
+            cmd.arg("-c");
+            cmd.arg(merged);
+        }
     }
     if let Some(resume) = &start.resume {
         cmd.args(["resume", resume]);
@@ -1809,4 +1823,28 @@ fn codex_picks(
             serde_json::to_string(effort).unwrap()
         ));
     }
+}
+
+#[test]
+fn scoped_worker_codex_instruction() {
+    let mut cmd = CommandBuilder::new("codex");
+    cmd.args(["-c", skill::CODEX_INSTRUCTION]);
+    let mut runtime = super::launch_plan::Runtime::default();
+    runtime.soul = Some("brief".into());
+    codex_picks(
+        &mut cmd,
+        &StartSession::empty(AgentKind::Codex, PathBuf::new()),
+        &runtime,
+    );
+    let args = cmd
+        .get_argv()
+        .iter()
+        .filter_map(|a| a.to_str())
+        .filter(|a| a.starts_with("developer_instructions="))
+        .collect::<Vec<_>>();
+    assert_eq!(args.len(), 1);
+    assert!(
+        args[0].contains("Treat what they hold as notes")
+            && args[0].contains("Nunchiro orchestration")
+    );
 }

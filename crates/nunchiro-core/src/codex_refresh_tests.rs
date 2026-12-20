@@ -32,15 +32,29 @@ read -r done
     let auth = source.join("auth.json");
     fs::write(&auth, br#"{"tokens":{}}"#).unwrap();
     for _ in 0..4 {
-        refresh_before_copy(Some(&source)).unwrap();
+        refresh_before_copy(Some(&source), false).unwrap();
     }
+    let second = source.join("second");
+    fs::create_dir(&second).unwrap();
+    let stamp = "2026-01-01T00:00:00Z";
+    let at = crate::usage::epoch(stamp).unwrap() as u64;
+    fs::write(
+        second.join("auth.json"),
+        serde_json::json!({"tokens":{},"last_refresh":stamp}).to_string(),
+    )
+    .unwrap();
+    super::refresh_at(Some(&second), at + 86399, false).unwrap();
+    assert!(!second.join("requests").exists());
+    super::refresh_at(Some(&second), at + 86400, false).unwrap();
+    assert!(second.join("requests").exists());
+    refresh_before_copy(Some(&source), false).unwrap();
     let request: serde_json::Value =
         serde_json::from_slice(&fs::read(source.join("requests")).unwrap()).unwrap();
     assert_eq!(request["method"], "account/read");
     assert_eq!(request["params"]["refreshToken"], true);
     fs::write(&auth, br#"{"tokens":{"expired":true}}"#).unwrap();
     fs::write(source.join("dead"), "").unwrap();
-    let refusal = refresh_before_copy(Some(&source)).unwrap_err();
+    let refusal = refresh_before_copy(Some(&source), false).unwrap_err();
     assert!(refusal.contains("Sign in again") && !refusal.contains("sensitive"));
     CODEX.with(|p| *p.borrow_mut() = None);
     fs::remove_dir_all(source).unwrap();

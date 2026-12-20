@@ -5,6 +5,7 @@ use super::handoff::{
     PlannedLaunch, handoff_authority, parse_handoff_req, prepare_planned_handoff,
     record_handoff_failure, same_start, wait_group_exited, wait_pid_exited,
 };
+use super::launch_plan::acp_scope;
 use super::*;
 pub(crate) mod writer;
 
@@ -1745,7 +1746,7 @@ impl Sessions {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
             codex_home: None,
-            skill_seat: None,
+            skill_seat: acp_scope(launch.runtime.row.clone(), acp.skills_mounted),
             send_waits: Default::default(),
             side_parent: side_parent(start),
             side_split: side_split(start),

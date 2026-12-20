@@ -1250,6 +1250,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Runtime {
+    pub(super) defer_codex: bool,
     pub(super) row: Option<crate::api::SkillSeat>,
     pub(super) plan: Option<ProjectionPlan>,
     pub(super) plugin: Option<PathBuf>,
@@ -1438,7 +1439,7 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
         )
         .ok_or(REFUSED)?;
         suppressed = project::global_skills(&dir.join("skills"))?;
-        plugins = project::plugins(&dir)?;
+        plugins = project::plugins(&dir, dir.starts_with(launch.home.join("accounts")))?;
     } else if launch.start.kind == AgentKind::Codex {
         suppressed = project::global_skills(&user.ok_or(REFUSED)?.join(".agents/skills"))?;
     }
@@ -1471,7 +1472,7 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
     // Revalidation uses exactly the post-attenuation names, including on a first handoff.
     launch.runtime.wanted.clone_from(&grants.skills);
     let plugin = project::stage(&launch.home, &launch.id, &plan)?;
-    if launch.start.kind == AgentKind::Codex {
+    if launch.start.kind == AgentKind::Codex && !launch.runtime.defer_codex {
         launch.prepare_isolated_codex_home()?;
         project::codex(launch.effective_codex_home().ok_or(REFUSED)?, &plan)?;
     }
@@ -1487,10 +1488,7 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
             .codex_seat_key
             .clone()
             .unwrap_or_else(|| launch.id.clone()),
-        reason: if launch.start.kind == AgentKind::Acp
-            && (launch.start.args.first().is_none_or(|a| a != "antigravity")
-                || crate::acp::file_token_profile(&launch.home))
-        {
+        reason: if launch.start.kind == AgentKind::Acp {
             "Scoped: partly".into()
         } else {
             "skills".into()
@@ -1510,17 +1508,8 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
 
 pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
     if let Some(plan) = &launch.runtime.plan {
-        if launch
-            .start
-            .args
-            .iter()
-            .chain(&launch.approved_args)
-            .any(|arg| {
-                matches!(
-                    arg.split('=').next(),
-                    Some("--setting-sources" | "--settings" | "--plugin-dir" | "--mcp-config")
-                ) || arg.contains("skills.config")
-            })
+        if scope_override(&launch.start.args, launch.hat.is_some())
+            || scope_override(&launch.approved_args, launch.hat.is_some())
         {
             return Err(REFUSED.into());
         }
@@ -1582,7 +1571,44 @@ pub(super) fn refresh_source(
             || grants.native_mcp == crate::api::NativeMcp::Off)
     {
         let source = launch.codex_source_home(launch.config.as_ref().map(|(_, d)| d.as_path()));
-        crate::codex_reset::refresh_before_copy(source.as_deref())?;
+        crate::codex_reset::refresh_before_copy(source.as_deref(), launch.config.is_some())?;
     }
     Ok(())
+}
+
+fn scope_override(args: &[String], hat: bool) -> bool {
+    use crate::caps::bypass::{unquote, value};
+    let keys: &[&str] = if hat {
+        &["skills", "developer_instructions"]
+    } else {
+        &["skills"]
+    };
+    args.iter().enumerate().any(|(i, arg)| {
+        let arg = unquote(arg).to_ascii_lowercase();
+        let flag = arg.split('=').next().unwrap_or_default();
+        matches!(
+            flag,
+            "--setting-sources" | "--settings" | "--plugin-dir" | "--plugin-url" | "--mcp-config"
+        ) || (hat
+            && (flag.starts_with("--system-prompt") || flag.starts_with("--append-system-prompt")))
+            || value(
+                &arg,
+                args.get(i + 1).map(String::as_str),
+                "--config",
+                Some("-c"),
+            )
+            .is_some_and(|(v, _)| {
+                crate::agent_permission::names_codex_key(&unquote(v).to_ascii_lowercase(), keys)
+            })
+    })
+}
+
+pub(super) fn acp_scope(
+    mut seat: Option<crate::api::SkillSeat>,
+    mounted: bool,
+) -> Option<crate::api::SkillSeat> {
+    if let Some(row) = &mut seat {
+        row.reason = if mounted { "skills" } else { "Scoped: partly" }.into();
+    }
+    seat
 }

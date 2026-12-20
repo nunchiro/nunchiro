@@ -90,7 +90,7 @@ fn hit_at(tokens: &[String], i: usize) -> Option<(String, bool)> {
 
 /// `s` trimmed, without the quotes it is wrapped in (`"never"`, `'never'`). A quote on one side only stays: it may be
 /// part of a TOML override (`--config=approval_policy="never"`).
-pub(super) fn unquote(s: &str) -> &str {
+pub(crate) fn unquote(s: &str) -> &str {
     let mut s = s.trim();
     while s.len() >= 2
         && let Some(q) = s.chars().next().filter(|c| matches!(c, '"' | '\''))
@@ -110,7 +110,7 @@ fn strip_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 
 /// The value `t` gives `long` (or `short`), the flag in any case: the next word (true), or `--long=v`, `-s=v`,
 /// attached `-sv` (false).
-pub(super) fn value<'a>(
+pub(crate) fn value<'a>(
     t: &'a str,
     next: Option<&'a str>,
     long: &str,

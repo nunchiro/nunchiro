@@ -312,7 +312,15 @@ function BotPage({ root, core, t, bot, bots, agents, sidecar, record, mate, eyes
         {/* The page's first tabs: Profile is who the bot is and how it runs; Memory is what it keeps (mockup frame 1). */}
         <div className="bot-tabs" role="tablist" aria-label={t('memory.tabs', { name: bot.name })}>
           {(['profile', 'memory'] as const).map((k) => (
-            <button type="button" role="tab" key={k} aria-selected={tab === k} data-bot-tab={k} onClick={() => setTab(k)}>
+            <button type="button" role="tab" key={k} aria-selected={tab === k} tabIndex={tab === k ? 0 : -1} data-bot-tab={k} onClick={() => setTab(k)}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault();
+                const next = k === 'profile' ? 'memory' : 'profile';
+                setTab(next);
+                e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-bot-tab="${next}"]`)?.focus();
+              }}
+            >
               {t(k === 'profile' ? 'memory.tab.profile' : 'memory.tab.memory')}
             </button>
           ))}

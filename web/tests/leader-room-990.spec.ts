@@ -89,14 +89,17 @@ test('lead_header_team_chip (990 c5, owner 11-17): a lead\'s seat wears a Lead t
   // Day one (mockup J ①): no task yet, so the Tasks part is the way card: what to do, the way of working, the user's roles.
   const card = team.locator('[data-way-card]');
   await expect(card).toContainText('Tell Main what you want. It creates a task, assigns your roles to it and asks you before a merge.');
-  await expect(card.locator('[data-way-line]')).toContainText('Reviewers check each task automatically');
-  await expect(card.locator('.way-roles li')).toHaveText([/^BBuilderBuild the task in its worktree.*Claude$/, /^RReviewer.*$/]);
-  // The way is the user's to set (ticket 1099: in Settings > Team, from the card's Change); the card shows the stored value.
-  await card.getByRole('button', { name: 'Change' }).click();
-  await app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Auto', exact: true }).click();
-  await app.keyboard.press('Escape');
   await expect(card.locator('[data-way-line]')).toContainText('Reviewers check risky changes. Nunchiro tests the rest.');
-  expect(owner(core, { op: 'task', operation: 'list', project }).Ok.place).toEqual({ way: 'auto', seats: 'auto' });
+  await expect(card.locator('.way-roles li')).toHaveText([/^BBuilderBuild the task in its worktree.*Claude$/, /^RReviewerReview the task.*Claude$/, /^LLeadCoordinate a place.*Claude$/, /^SScoutExplore the codebase.*Claude$/]);
+  // Changing review policy from the card leaves the other project settings intact.
+  const place = () => owner(core, { op: 'task', operation: 'list', project }).Ok.place;
+  const defaults = place();
+  expect(defaults).toMatchObject({ way: 'auto', seats: 'auto' });
+  await card.getByRole('button', { name: 'Change' }).click();
+  await app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Always', exact: true }).click();
+  await app.keyboard.press('Escape');
+  await expect(card.locator('[data-way-line]')).toContainText('Reviewers check each task automatically');
+  expect(place()).toEqual({ ...defaults, way: 'team' });
   made(core, await tokenOf(core, seat), project, 'ssh-retry');
   await expect(chip).toHaveAccessibleName('1 task');
   await expect(team.locator('[data-way-card]')).toHaveCount(0);

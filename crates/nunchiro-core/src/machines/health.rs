@@ -399,7 +399,9 @@ fn pool_ads(home: &Path, provides: &[String]) -> Vec<PoolAd> {
                     crate::accounts::real_folder(home, agent, id, false).ok()
                 };
                 let signed_in = match (id == OWN, crate::accounts::fingerprint(agent, id)) {
-                    (true, _) => crate::accounts::own_state_now(home, agent),
+                    (true, _) => {
+                        crate::accounts::last_own_state(agent).unwrap_or(SignedIn::Unknown)
+                    }
                     // A fingerprint is kept only while the account's status check says signed in.
                     (false, Some(_)) => SignedIn::Yes,
                     (false, None) => SignedIn::Unknown,

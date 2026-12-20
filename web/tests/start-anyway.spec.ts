@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
+import { ownerOk } from './acp-fakes';
 import { openQuiet } from './tree-seed';
 
 const HELD = 'Your Mac is low on memory, so the new session was not started. Close something and try again, or start it anyway';
@@ -175,7 +176,9 @@ test('held_background_send_from_an_empty_box: Start anyway after the box was emp
 
 test('held_custom_model_start_offers_start_anyway: the picker\'s start on a custom id held for low memory offers Start anyway, which starts it', async ({ app, core }) => {
   fs.copyFileSync(path.join(REPO, 'crates/nunchiro/tests/fixtures/claude-picker'), path.join(core.home, 'bin/claude'));
-  const s = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude').session as { id: string };
+  // A fresh model switch requires a known permission ceiling before it may attempt a start.
+  const s = ownerOk(core, { op: 'start', session: { kind: 'claude', project: core.project('demo'), label: 'claude', args: ['--permission-mode', 'manual', '--fixture-footer'], resume: null } }).session as { id: string };
+  await expect.poll(() => core.cli('snapshot', '--json').sessions[0]?.permission_mode).toBe('manual');
   await openWindow(app);
   // The custom id is stored first, over the window's own socket; the held starts are faked after it, from a reload.
   await app.evaluate(

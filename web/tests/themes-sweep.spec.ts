@@ -11,7 +11,7 @@ import type { Locator, Page } from '@playwright/test';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { installHost } from './fixtures/artifacts/cards/host';
 import { cardOf, openBoard, seed as boardSeed } from './fixtures/board/coord';
-import { fakes, gitRepo as decisionRepo, PERMISSION, show, asking } from './decision-rows-seed';
+import { fakes, gitRepo as decisionRepo, PERMISSION, show } from './decision-rows-seed';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { openFile, setup as filesSetup, view as fileView } from './fixtures/files/harness';
 import { hits, search as findText, setup as searchSetup, status as searchStatus } from './fixtures/search/harness';
@@ -597,10 +597,10 @@ test('552 dialogs: add project, new project, clone, new session, decision card, 
   await both(app, 'dialog-new-session');
   await app.keyboard.press('Escape');
 
-  // A permission asked: the tree's waiting row and the decision card.
+  // An ordinary session contributes to its project’s waiting bar.
   show(agent.cwd, 'go-a', PERMISSION('touch out-a'));
-  await expect(asking(app, agent.id)).toBeVisible({ timeout: 8000 });
-  await both(app, 'tree-waiting-row', app.locator('aside.sbar[data-side="left"]'));
+  await expect(app.locator(`.tree .head .hb[data-tone="need"][data-ids~="${agent.id}"]`)).toBeVisible({ timeout: 8000 });
+  await both(app, 'tree-waiting-bar', app.locator('aside.sbar[data-side="left"]'));
   await icon(app, 'right', 'Decisions').click();
   await expect(app.locator('.deccard .dc-note')).toBeVisible();
   await both(app, 'decision-card');

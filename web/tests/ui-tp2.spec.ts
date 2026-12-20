@@ -214,6 +214,8 @@ test('machines: none of it with one Mac; with two, a filter that hides rows but 
   let menu = await viewMenu(app);
   await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
   await app.keyboard.press('Escape');
+  // Escape returns focus to View options. Release the tree before changing the fleet.
+  await letGo(app);
   // A second machine links (the fleet is read again on a machine change).
   machines.push('macbook');
   set({ ...patch, 'remote-bench': { st: 'work', machine: 'macbook', age: 8 }, 'remote-ask': { st: 'need', machine: 'macbook', age: 4 }, 'split-fix': { ...patch['split-fix'], machine: 'macbook' } });

@@ -13,6 +13,7 @@ test('the Skill Library follows the Extensions tabs and shows eight rows until a
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, 'SKILL.md'), 'Read ' + i);
   }
+  core.shell(project, 'library'); // Extensions lists skills from the active project.
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'extensions');
@@ -25,7 +26,7 @@ test('the Skill Library follows the Extensions tabs and shows eight rows until a
   expect(box.y).toBeGreaterThan(tabs.y);
   expect(box.width).toBeGreaterThan(400);
   await section.getByRole('button', { name: /Show all/ }).click();
-  expect(await rows.count()).toBeGreaterThan(8);
+  await expect(rows).toHaveCount(11);
   await section.getByRole('button', { name: 'Show fewer' }).click();
   await expect(rows).toHaveCount(8);
   const input = (await section.getByLabel('Local skill folder path').boundingBox())!;

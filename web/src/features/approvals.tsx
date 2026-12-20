@@ -108,7 +108,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
       </Sec>
       <Sec id="h-home-chief" title={t('approvals.chief.section', { title })}>
         <ErrorLine t={t} error={teamError} retry={loadTeam} className="err" />
-        <Row label={t('bots.role.label')} desc={t('bots.role.desc')} control={<ChiefTitlePick t={t} />} />
+        <Row label={t('bots.role.label')} desc={t('bots.role.desc')} control={<ChiefTitlePick t={t} titled />} />
         {/* Ticket 1034: the chief's job; with no chief yet, its set-up. The name is on the chief's Bot page. */}
         {lead ? (
           <Row

@@ -201,7 +201,7 @@ test('team_form_five_fields_and_info (993 rule 7)', async ({ app, core, browserN
   const details = page.locator('[data-bot-details]');
   const info = (label: string) => details.getByRole('button', { name: `About ${label}`, exact: true });
   await expect(info('Works in')).toHaveAccessibleDescription('A project bot works in that project and joins its room. Home bots share one folder and one room.');
-  await expect(info('Leads this place')).toHaveAccessibleDescription(/Each place has one lead/);
+  await expect(info('Leads this place')).toHaveAccessibleDescription(/Each project has one Lead/);
   // The keyboard reaches an "i" and its text shows as the app's tooltip.
   const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
   await details.getByLabel('Job', { exact: true }).focus();

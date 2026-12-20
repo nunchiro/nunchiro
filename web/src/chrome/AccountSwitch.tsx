@@ -124,7 +124,9 @@ export function AccountSwitch({ t, core, connected, onManage, current, onOpen }:
   /** `anyway`: a low-memory hold's Start anyway, the same carry past the hold. */
   const carry = async (agent: AccountAgent, a: Account, anyway = false) => {
     close(agent);
-    if (!current || (current.state === 'running' && current.attention.working)) return;
+    if (!current?.agent_session_id || (current.state === 'running' && current.attention.working)) return;
+    // Continue always names the original conversation, even before the first Stop hook.
+    const resume = { ...restartRequest(current), project: current.project, resume: current.agent_session_id };
     const label = accountName(t, a);
     const started = async (session: object, past = false) => {
       const reply = (await core.request(startOp({ op: 'start', session }, past))) as { session?: Session };
@@ -135,11 +137,11 @@ export function AccountSwitch({ t, core, connected, onManage, current, onOpen }:
     try {
       if (current.state === 'running') await core.request({ op: 'close', id: current.id });
       ended = current.state === 'running';
-      await started({ ...restartRequest(current), account: a.default ? '' : a.label }, anyway);
+      await started({ ...resume, account: a.default ? '' : a.label }, anyway);
       setNote(t('accountSwitch.continued', { label }));
     } catch (e) {
       // Round 2 review SHOULD 2: its old run was ended first, so the conversation reopens on the account it ran on.
-      const back = ended && (await started(restartRequest(current)).then(() => true, () => false));
+      const back = ended && (await started(resume).then(() => true, () => false));
       const held = !back && heldNote(t, e, agentName(current.kind, current.acp_agent), () => void carry(agent, a, true));
       setNote(held || errorNote(t(back ? 'accountSwitch.notContinuedBack' : 'accountSwitch.notContinued', { error: notePlain(t, e) }), e));
     }

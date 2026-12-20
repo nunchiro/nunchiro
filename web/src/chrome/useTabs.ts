@@ -77,7 +77,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
       return id !== active && !!s?.teammate && s.state !== 'running' && live.has(s.teammate); // the one on screen stays
     });
     if (gone.length) setTabs((t) => t.filter((id) => !gone.includes(id)));
-  }, [tabs, byId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tabs, byId, active, setTabs]);
   // One close path (needs 171): the tab's close button, middle-click, Cmd+W on a file tab and the menu all land here. Closing
   // only closes the tab (the session keeps running). The Undo store holds one pending Undo, so Close other tabs closes its
   // tabs in one call and one Undo puts them all back, each at its index.

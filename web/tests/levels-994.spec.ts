@@ -267,9 +267,12 @@ test('levels994_acp_teammate: a bot may run an ACP agent; its seat opens at its 
   await expect(bots).toHaveCount(0);
   await expect(app.locator('.shead .lvl-chip')).toHaveText('Smart · Low');
   await expect(app.locator('.shead .lvl-chip')).toHaveAccessibleName(/Scout, Smart · Low/);
+  // The header can paint before the agent receives its brief. Check ordering once it arrives.
+  const log = () => fs.readFileSync(path.join(core.home, 'acme.log'), 'utf8');
+  await expect.poll(log).toContain('You are Scout');
   expect(acpSets(core, 'acme').slice(before)).toEqual(['model=smart', 'think=low']);
-  const log = fs.readFileSync(path.join(core.home, 'acme.log'), 'utf8');
-  expect(log.lastIndexOf('You are Scout')).toBeGreaterThan(log.lastIndexOf('session/set_config_option'));
+  const received = log();
+  expect(received.indexOf('You are Scout')).toBeGreaterThan(received.lastIndexOf('session/set_config_option'));
   const seat = (core.cli('snapshot', '--json').sessions as { label: string; state: string; id: string; level?: string; model?: string; effort?: string; kind: string }[]).find((s) => s.label === 'Scout' && s.state === 'running')!;
   expect([seat.kind, seat.level, seat.model, seat.effort]).toEqual(['acp', 'standard', 'smart', 'low']);
   await expect(app.locator(`.row.wt2[data-hint-session="${seat.id}"] .lvl-mark`)).toHaveText('Smart · Low');
@@ -381,6 +384,8 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   asSeat(core, token, 'team', 'open', 'Inbox', '--level', 'light');
   const resting = app.getByRole('button', { name: /resting$/ });
   if (await resting.count()) await resting.first().click();
+  // Schedules is still in the left sidebar. Switch back to Tree for the worker controls.
+  await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Tree', exact: true }).click();
   // The worker is Main's child: its row is at Level 2, under the View menu's toggle.
   await app.getByRole('button', { name: 'View options' }).click();
   await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();

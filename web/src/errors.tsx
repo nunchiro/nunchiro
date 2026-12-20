@@ -216,7 +216,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^update Nunchiro on (?<alias>\S+) to approve folder trust from here$/, 'machinesAccess.err.updateRemoteAnswer'],
   [/^(?<alias>\S+) refused the remote folder-trust approval; check that SSH on \S+ runs the same Nunchiro binary, or answer it in this session's terminal$/, 'machinesAccess.err.remoteTrustRefused'],
   [/^trust this folder in the Nunchiro window$/, 'machinesAccess.err.trustWindowOnly'],
-  [/^(?:approval_required: )?this machine is capped below Full access; its start arguments set their own permission$/, 'machinesAccess.err.capped'],
+  [/^(?:approval_required: )?this machine is capped below Full access; (?:its start arguments set their own permission|the requested permission mode exceeds its cap)$/, 'machinesAccess.err.capped'],
   [/^Home sessions start only on their own Mac unless the machine has Full access$/, 'machinesAccess.err.home'],
   [/^(invalid project folder pair .*|at most 64 project folders per machine)$/, 'machinesAccess.err.folders'],
   [/^(project )?name must be 1-\d+ characters/, 'err.g.nameRule'], // tree.rs, projects/mod.rs

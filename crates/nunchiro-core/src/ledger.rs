@@ -233,6 +233,7 @@ impl Ledger {
             let seen = stored.tasks.iter().map(|t| &t.place).chain(&stored.hosted);
             for place in seen.cloned().collect::<Vec<_>>() {
                 stored.places.entry(place).or_insert_with(|| Place {
+                    way: "team".into(),
                     seats: "ask".into(),
                     profile: Some("classic".into()),
                     ..Place::default()
@@ -370,8 +371,17 @@ impl Ledger {
                 .filter(|t| t.closed.is_some() && !t.is_board_manual())
                 .count();
             let mut over = closed.saturating_sub(CLOSED_KEPT);
+            let dependencies: std::collections::HashSet<_> = stored
+                .tasks
+                .iter()
+                .filter(|t| t.closed.is_none())
+                .flat_map(|t| t.after.iter().cloned())
+                .collect();
             stored.tasks.retain(|t| {
-                let drop = over > 0 && t.closed.is_some() && !t.is_board_manual();
+                let drop = over > 0
+                    && t.closed.is_some()
+                    && !t.is_board_manual()
+                    && !dependencies.contains(&t.id);
                 over -= drop as usize;
                 !drop
             });
@@ -636,11 +646,7 @@ impl Ledger {
         item: Option<NewItem<'_>>,
         now: u64,
     ) -> Result<(Task, bool), String> {
-        let checkout_base = place
-            .join(".git")
-            .exists()
-            .then(|| head_of(place))
-            .flatten();
+        let checkout_base = round::in_checkout(place).then(|| head_of(place)).flatten();
         let req_id = trimmed_opt(item.as_ref().and_then(|i| i.request_id));
         let parent = trimmed_opt(item.as_ref().and_then(|i| i.parent));
         let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());

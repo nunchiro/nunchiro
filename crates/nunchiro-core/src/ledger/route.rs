@@ -795,26 +795,100 @@ fn diff_stats_keep_literal_paths_and_reject_partial_results() {
     }
 }
 
-/// Read the whole first-parent range. A later edit or revert must not erase a protected touch.
-pub(crate) fn checkout_changes(task: &Task, pin: Option<&str>) -> Diff {
-    checkout_files(task, pin).map_or(Diff::Unknown, |files| Diff::Known { files })
+// Keep unreviewed stretches separate: a reviewed landing must neither add its paths
+// to another task nor hide a protected touch made just before or after it.
+pub(crate) fn checkout_changes(task: &Task, pin: Option<&str>, all: &[Task]) -> Diff {
+    checkout_files(task, pin, all).map_or(Diff::Unknown, |files| Diff::Known { files })
 }
 
-fn checkout_files(task: &Task, pin: Option<&str>) -> Option<Vec<FileChange>> {
+fn checkout_read(task: &Task, args: &[&str]) -> Option<String> {
+    String::from_utf8(
+        crate::process::git_read(&task.place, args, std::time::Duration::from_secs(10)).ok()?,
+    )
+    .ok()
+}
+
+fn checkout_files(task: &Task, pin: Option<&str>, all: &[Task]) -> Option<Vec<FileChange>> {
     let tip = pin.filter(|p| crate::diff::valid_sha(p))?;
     let base = task
         .checkout_base
         .as_deref()
         .filter(|p| crate::diff::valid_sha(p))?;
-    if !task.place.join(".git").exists() {
+    if base == tip {
+        return Some(vec![]);
+    }
+    let here = super::super::checkout::branch_at(&task.place, tip);
+    let accounted = |sha: &str| {
+        all.iter()
+            .filter(|t| t.place == task.place && t.id != task.id)
+            .any(|t| {
+                review::passed(t, Some(sha))
+                    || t.granted.iter().any(|s| s == sha)
+                    || t.granted_into
+                        .iter()
+                        .any(|(s, b)| s == sha && here.as_ref() == Some(b))
+            })
+    };
+    let history = checkout_read(
+        task,
+        &[
+            "log",
+            "--first-parent",
+            "--format=%H %P",
+            &format!("{base}..{tip}"),
+            "--",
+        ],
+    )?;
+    let mut end = tip;
+    let mut files = vec![];
+    let mut previous = tip;
+    for row in history.lines() {
+        let mut fields = row.split_whitespace();
+        let commit = fields.next()?;
+        let parent = fields.next()?;
+        if commit != previous {
+            return None;
+        }
+        previous = parent;
+        // A merge may carry edits beyond the reviewed side. Compare against Git's
+        // automatic remerge, and keep the entire merge on conflict or probe failure.
+        let covered = accounted(commit)
+            || fields.next().is_some_and(|side| {
+                fields.next().is_none()
+                    && accounted(side)
+                    && checkout_read(
+                        task,
+                        &[
+                            "show",
+                            "--remerge-diff",
+                            "--format=",
+                            "--name-only",
+                            "--no-ext-diff",
+                            "--no-textconv",
+                            commit,
+                            "--",
+                        ],
+                    )
+                    .is_some_and(|d| d.is_empty())
+            });
+        if covered {
+            if end != commit {
+                files.extend(checkout_span(task, commit, end)?);
+            }
+            end = parent;
+        }
+    }
+    if previous != base {
         return None;
     }
-    let read = |args: &[&str]| {
-        let bytes =
-            crate::process::git_read(&task.place, args, std::time::Duration::from_secs(10)).ok()?;
-        String::from_utf8(bytes).ok()
-    };
-    read(&["merge-base", "--is-ancestor", base, tip])?;
+    if end != base {
+        files.extend(checkout_span(task, base, end)?);
+    }
+    Some(files)
+}
+
+fn checkout_span(task: &Task, base: &str, tip: &str) -> Option<Vec<FileChange>> {
+    let read = |args: &[&str]| checkout_read(task, args);
     let diff = |format| {
         read(&[
             "diff",

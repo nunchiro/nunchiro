@@ -1,10 +1,11 @@
 use super::{BriefDelivery, Ledger, Review, Seat, Task, revision, revision_of};
 
+pub(crate) fn in_checkout(path: &std::path::Path) -> bool {
+    path.is_dir() && path.ancestors().any(|dir| dir.join(".git").exists())
+}
 pub(crate) fn current(task: &Task) -> Option<String> {
     if task.worktrees.is_empty() {
-        task.place
-            .join(".git")
-            .exists()
+        in_checkout(&task.place)
             .then(|| revision(&task.place))
             .flatten()
     } else {
@@ -12,14 +13,54 @@ pub(crate) fn current(task: &Task) -> Option<String> {
     }
 }
 
-fn latest(task: &Task) -> Option<&Seat> {
+pub(crate) fn latest(task: &Task) -> Option<&Seat> {
     task.seats.iter().rev().find(|s| s.brief_delivery.is_some())
 }
 
 pub(crate) fn pending(task: &Task) -> bool {
+    if task
+        .review
+        .as_ref()
+        .is_some_and(|r| r.pass && r.by == "user" && valid(task, r))
+    {
+        return false;
+    }
     latest(task)
+        .filter(|s| s.verdict != Some(false))
         .and_then(|s| s.brief_delivery.as_ref())
         .is_some_and(|d| !d.acked)
+}
+pub(crate) fn matches_brief(task: &Task, id: &str, send: &str) -> bool {
+    pending(task)
+        && latest(task).is_some_and(|s| {
+            s.session == id
+                && !s.writes
+                && s.brief_delivery
+                    .as_ref()
+                    .is_some_and(|d| d.send.as_deref().unwrap_or_default() == send)
+        })
+}
+pub(crate) fn failed(ledger: &Ledger, session: &str, send: &str) {
+    let Some(task) = ledger
+        .of_seat(session)
+        .filter(|t| matches_brief(t, session, send))
+    else {
+        return;
+    };
+    let _ = ledger.change_task_with_wakes(&task.id, |t, _| {
+        if !matches_brief(t, session, send) {
+            return Ok(false);
+        }
+        if let Some(seat) = t
+            .seats
+            .iter_mut()
+            .rev()
+            .find(|s| s.brief_delivery.is_some())
+        {
+            seat.verdict = Some(false);
+        }
+        Ok(true)
+    });
 }
 
 pub(crate) fn valid(task: &Task, verdict: &Review) -> bool {
@@ -46,7 +87,7 @@ pub(crate) fn stale(task: &Task) -> bool {
             b.as_ref().map(|observations| {
                 observations
                     .get(&task.id)
-                    .is_none_or(|(seq, stale)| *seq != task.seq || *stale)
+                    .is_none_or(|(key, stale)| *key != inputs(task) || *stale)
             })
         })
         .unwrap_or_else(|| probe(task))
@@ -76,7 +117,15 @@ pub(crate) fn delivered(ledger: &Ledger, session: &str, send: &str) {
         return;
     }
     let _ = ledger.change_task_with_wakes(&task.id, |t, _| {
-        let Some(seat) = t.seats.iter_mut().find(|s| s.session == session) else {
+        if !matches_brief(t, session, send) {
+            return Ok(false);
+        }
+        let Some(seat) = t
+            .seats
+            .iter_mut()
+            .rev()
+            .find(|s| s.brief_delivery.is_some())
+        else {
             return Ok(false);
         };
         let Some(d) = seat.brief_delivery.as_mut().filter(|d| matches(d)) else {
@@ -95,7 +144,15 @@ pub(crate) fn record(
     send: &crate::delivery::Send,
 ) -> Result<(), String> {
     ledger.change_task_with_wakes(id, |t, _| {
-        let Some(seat) = t.seats.iter_mut().find(|s| s.session == session) else {
+        if !matches_brief(t, session, "") {
+            return Ok(false);
+        }
+        let Some(seat) = t
+            .seats
+            .iter_mut()
+            .rev()
+            .find(|s| s.brief_delivery.is_some())
+        else {
             return Ok(false);
         };
         let Some(d) = seat.brief_delivery.as_mut() else {
@@ -147,7 +204,22 @@ impl Ledger {
 
 // Board requests project the ledger while holding the session registry. Probe Git before
 // reacquiring that lock, and reject an observation if its item changed meanwhile.
-type Observations = std::collections::BTreeMap<String, (u64, bool)>;
+// Board edits bump seq even when every input to the review check stays identical.
+type Inputs = (
+    std::path::PathBuf,
+    Vec<std::path::PathBuf>,
+    Option<Review>,
+    Option<Seat>,
+);
+fn inputs(task: &Task) -> Inputs {
+    (
+        task.place.clone(),
+        task.worktrees.clone(),
+        task.review.clone(),
+        latest(task).cloned(),
+    )
+}
+type Observations = std::collections::BTreeMap<String, (Inputs, bool)>;
 thread_local! {
     static BOARD: std::cell::RefCell<Option<Observations>> = const {std::cell::RefCell::new(None)};
 }
@@ -161,9 +233,53 @@ pub(crate) fn observe_board(home: &std::path::Path) -> Result<BoardScope, String
     let mut observations = Observations::new();
     for t in Ledger::open(home).list()? {
         if t.closed.is_none() && (t.review.is_some() || latest(&t).is_some()) {
-            let stale = probe(&t);
-            observations.insert(t.id, (t.seq, stale));
+            let stale = board_probe(&t);
+            observations.insert(t.id.clone(), (inputs(&t), stale));
         }
     }
     Ok(BoardScope(BOARD.replace(Some(observations))))
+}
+
+// Only presentation can reuse a recent probe. Verdict and close gates always read Git.
+fn board_probe(task: &Task) -> bool {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    struct Entry {
+        key: Inputs,
+        heads: Vec<String>,
+        at: Instant,
+        stale: bool,
+    }
+    static CACHE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+    let paths = if task.worktrees.is_empty() {
+        std::slice::from_ref(&task.place)
+    } else {
+        &task.worktrees
+    };
+    let Some(heads) = paths
+        .iter()
+        .map(|p| super::head_of(p))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return probe(task);
+    };
+    let key = inputs(task);
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.retain(|e| e.at.elapsed() < Duration::from_secs(3));
+        if let Some(e) = cache.iter().find(|e| e.key == key && e.heads == heads) {
+            return e.stale;
+        }
+    }
+    let stale = probe(task);
+    if let Ok(mut cache) = CACHE.lock()
+        && cache.len() < 256
+    {
+        cache.push(Entry {
+            key,
+            heads,
+            at: Instant::now(),
+            stale,
+        });
+    }
+    stale
 }

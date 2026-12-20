@@ -273,12 +273,16 @@ impl Sessions {
             }
             changed = true;
         }
+        self.finish_refresh(changed);
+        Ok(())
+    }
+    fn finish_refresh(&mut self, changed: bool) {
         if changed {
+            super::seats::reconcile_briefs(self);
             self.unsaved
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }
         self.sync_breaker();
-        Ok(())
     }
 
     fn side_parent_live(&self, id: &str) -> bool {

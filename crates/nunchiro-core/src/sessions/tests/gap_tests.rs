@@ -1374,3 +1374,73 @@ fn faint_vim_suggestion_accepts_paste_but_refuses_bare_enter() {
     assert_eq!(got(&f), b"");
     assert_eq!(write_row(&mut f, "worker done", &[], true), Ok(true));
 }
+
+fn check_review_delivery(auto: bool, restart: bool) {
+    let mut f = seat(
+        &crate::store::new_id().unwrap(),
+        AgentKind::Claude,
+        &claude_box(""),
+    );
+    let home = &f.home;
+    let core = &mut f.core;
+    let id = f.id.clone();
+    let ledger = crate::ledger::Ledger::open(home);
+    let (t, _) = ledger.make(home, None, "review", &[], false, 1).unwrap();
+    ledger
+        .seat_on(&t.id, &id, "reader", None, 1, &|_| true)
+        .unwrap();
+    ledger.set_place(home, None, None, Some(auto)).unwrap();
+    let task = ledger.of_seat(&id).unwrap();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            let s = &mut t.seats[0];
+            s.writes = false;
+            s.verdict = Some(true);
+            s.brief_delivery = Some(
+                serde_json::from_value(serde_json::json!({"revision":"pin","acked":false}))
+                    .unwrap(),
+            );
+            Ok(true)
+        })
+        .unwrap();
+    let send = if auto {
+        core.core_line(&id, CORE_LINE.into())
+    } else {
+        crate::sessions::review_line(core, &id, CORE_LINE.into())
+    }
+    .unwrap()
+    .unwrap();
+    assert_eq!(send.status, "attempting");
+    crate::ledger::round::record(&ledger, &task.id, &id, &send).unwrap();
+    if restart {
+        core.core_rows.clear();
+    } else {
+        assert!(core.core_rows.contains(&send.id));
+    }
+    core.finish_send(&id, &send.id, "delivered").unwrap();
+    let t = ledger.of_seat(&id).unwrap();
+    let verdict = crate::ledger::Review {
+        by: id,
+        name: "Reader".into(),
+        pass: true,
+        lead: false,
+        at: 3,
+        note: String::new(),
+        revision: "pin".into(),
+    };
+    let credited = crate::ledger::round::valid(&t, &verdict);
+
+    assert!(credited);
+}
+#[test]
+fn regression_attempting_brief() {
+    check_review_delivery(true, false)
+}
+#[test]
+fn regression_restart_brief() {
+    check_review_delivery(true, true)
+}
+#[test]
+fn regression_explicit_brief() {
+    check_review_delivery(false, false)
+}

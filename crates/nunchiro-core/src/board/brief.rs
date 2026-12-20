@@ -104,12 +104,16 @@ pub(super) fn serve(
     };
     let blocked = blockers(task, &all)
         .into_iter()
-        .map(|b| {
-            verified(Dependency {
+        .map(|b| Fact {
+            by: all
+                .iter()
+                .find(|t| t.id == b.id)
+                .map_or(FactBy::Seat, title_source),
+            value: Dependency {
                 id: b.id,
                 title: b.title,
                 stage: b.stage,
-            })
+            },
         })
         .collect();
     let source = |by: &str| {
@@ -125,13 +129,7 @@ pub(super) fn serve(
         briefing: Box::new(Briefing {
             title: Fact {
                 value: task.title.clone(),
-                by: if task.auto {
-                    FactBy::Core
-                } else if task.lead.is_some() {
-                    FactBy::Lead
-                } else {
-                    FactBy::Owner
-                },
+                by: title_source(task),
             },
             route_line: verified(route(task, sessions)),
             review_stale: verified(round::stale(task)),
@@ -149,4 +147,14 @@ pub(super) fn serve(
             review_pin: place.pins.get("reviewer").copied(),
         }),
     })
+}
+
+fn title_source(task: &crate::ledger::Task) -> FactBy {
+    if task.auto {
+        FactBy::Seat
+    } else if task.lead.is_some() {
+        FactBy::Lead
+    } else {
+        FactBy::Owner
+    }
 }

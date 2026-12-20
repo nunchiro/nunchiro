@@ -29,6 +29,7 @@ import { push as pushUndo } from '../undo/store';
 import { makeT, type Key } from '../i18n';
 import { openLink } from '../terminal/links';
 import { openExternal, webUrl } from '../sandbox/link';
+import { BOARD_OPEN } from '../decisions/useDecisionJump';
 import { shareBoard, snapshotRequest, requestedCard, clearRequest } from './useBoardRail';
 import { CARD_EVENT, registerBoard, type CardEvent, type CardOp } from './cardMenu';
 import { lineError, rawError } from '../errors';
@@ -54,7 +55,19 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const [message, setMessage] = useState('');
   // V2.5-69 + M2 BRD-3: the card whose right-docked Details/History panel is open, by key.
   const [detail, setDetail] = useState<string | null>(() => zone === CENTRE ? requestedCard() : null);
-  useEffect(() => { if (zone === CENTRE) clearRequest(); }, [zone]);
+  useEffect(() => {
+    if (zone !== CENTRE) return;
+    const focus = () => {
+      const key = requestedCard();
+      if (key) {
+        setDetail(key);
+        clearRequest();
+      }
+    };
+    focus();
+    window.addEventListener(BOARD_OPEN, focus);
+    return () => window.removeEventListener(BOARD_OPEN, focus);
+  }, [zone]);
   const [cli, setCli] = useState(false);
   // C7b: the search query is this window's, not part of the saved view.
   const [query, setQuery] = useState('');

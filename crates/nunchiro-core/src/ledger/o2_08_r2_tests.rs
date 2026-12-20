@@ -978,3 +978,77 @@ fn board_review_protected_checkout_commit_blocks_close() {
     );
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn regression_non_git_close() {
+    check_parent_close(false, false)
+}
+#[test]
+fn regression_reviewed_child_close() {
+    check_parent_close(true, false)
+}
+#[test]
+fn reviewed_merge_with_extra_edits_still_needs_review() {
+    check_parent_close(true, true)
+}
+fn check_parent_close(repo: bool, extra: bool) {
+    let home = scratch("parent");
+    let p = home.join("place");
+    std::fs::create_dir_all(&p).unwrap();
+    if repo {
+        git(&p, &["init", "-qb", "main"]);
+        git(&p, &["commit", "--allow-empty", "-qm", "base"]);
+    }
+    let ledger = Ledger::open(&home);
+    ledger
+        .set_rule(&p, |r| {
+            r.way = "solo".into();
+            r.review_paths.push("private".into());
+            Ok(())
+        })
+        .unwrap();
+    let (t, _) = ledger
+        .make(&p, Some("lead-1"), "Mission", &[], false, 1)
+        .unwrap();
+    if repo {
+        let (child, _) = ledger.make(&p, None, "child", &[], false, 2).unwrap();
+        git(&p, &["checkout", "-qb", "child"]);
+        std::fs::write(p.join("private"), "reviewed").unwrap();
+        git(&p, &["add", "private"]);
+        git(&p, &["commit", "-qm", "child"]);
+        let pin = revision(&p).unwrap();
+        ledger
+            .change_task_with_wakes(&child.id, |c, _| {
+                c.parent = Some(t.id.clone());
+                c.closed = Some(Closed {
+                    how: "merged".into(),
+                    at: 3,
+                    open_work: false,
+                });
+                c.granted_into.push((pin, "main".into()));
+                Ok(true)
+            })
+            .unwrap();
+        git(&p, &["checkout", "-q", "main"]);
+        git(&p, &["merge", "--no-ff", "-qm", "merge", "child"]);
+        if extra {
+            std::fs::write(p.join("private"), "unreviewed").unwrap();
+            git(&p, &["commit", "--amend", "-qam", "extra"]);
+            assert!(
+                agent_close(&ledger, &t.id, 4, &|| {})
+                    .unwrap_err()
+                    .contains("touches private")
+            );
+            std::fs::remove_dir_all(home).unwrap();
+            return;
+        }
+    }
+    assert!(
+        agent_close(&ledger, &t.id, 4, &|| {})
+            .unwrap()
+            .0
+            .closed
+            .is_some()
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}

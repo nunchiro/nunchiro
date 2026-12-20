@@ -1513,7 +1513,7 @@ fn policy_settled_pass_and_transport_held_writer_never_trigger_stalled() {
 }
 
 #[test]
-fn board_review_failed_delivery_prevents_duplicate() {
+fn board_review_only_live_pending_reviewers_prevent_duplicates() {
     let mut task = task_at("/p");
     task.seats.push(
         serde_json::from_value(serde_json::json!({
@@ -1522,5 +1522,6 @@ fn board_review_failed_delivery_prevents_duplicate() {
         }))
         .unwrap(),
     );
-    assert!(act::reviewer_active(&task, |_| false));
+    assert!(act::reviewer_active(&task, |_| true));
+    assert!(!act::reviewer_active(&task, |_| false));
 }

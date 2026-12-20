@@ -1261,7 +1261,7 @@ fn the_newer_of_signal_and_verdict_decides_review() {
 }
 
 #[test]
-fn board_review_brief_provenance_lineage_and_pins() {
+fn board_review_regression_brief_provenance_lineage_and_pins() {
     let home = temp_home("brief");
     let project = home.join("repo");
     let ledger = Ledger::open(&home);
@@ -1285,6 +1285,16 @@ fn board_review_brief_provenance_lineage_and_pins() {
     let response = call(json!({"op":"board_brief","id":task.id}));
     let brief = &response["briefing"];
     assert_eq!(brief["title"]["by"], "lead");
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.auto = true;
+            Ok(true)
+        })
+        .unwrap();
+    assert_eq!(
+        call(json!({"op":"board_brief","id":task.id}))["briefing"]["title"]["by"],
+        "seat"
+    );
     assert_eq!(brief["route_line"]["by"], "core");
     assert_eq!(brief["review_stale"]["value"], false);
     assert_eq!(brief["lineage"][0]["item"], parent.id);

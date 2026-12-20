@@ -507,9 +507,14 @@ pub(crate) fn close_item_guarded(
         let snap = ledger.read_close_snapshot(req.task_id)?;
         coordinator_wake_target(registry, &snap.task, req.caller_session)
     };
-    close_item_with_hooks(
+    let cwd = req
+        .caller_session
+        .and_then(|id| registry.lock().ok()?.session_of(id).ok())
+        .map(|s| s.cwd);
+    close_with_caller(
         ledger,
         req,
+        &|t| cwd.as_ref().is_some_and(|dir| dir == &t.place),
         wake_to,
         &crate::pr_live::refresh_prs_for_close,
         &|task| seat_states_from_registry(registry, task),
@@ -556,9 +561,42 @@ fn outstanding(snap: &CloseSnapshot, how: &str) -> Vec<UnmergedWorktree> {
 }
 
 /// Core 3-step K9 implementation with injectable PR refresh and seat-state hooks for deterministic testing.
+#[cfg(test)]
 pub(crate) fn close_item_with_hooks(
     ledger: &Ledger,
     req: CloseRequest<'_>,
+    wake_to: Option<String>,
+    refresh_prs: PrRefreshHook<'_>,
+    seat_states: SeatStateHook<'_>,
+) -> Result<(Task, Vec<OpenWork>), String> {
+    let caller = req.caller_session;
+    close_with_caller(
+        ledger,
+        req,
+        &|t| caller.is_some() && t.lead.as_deref() == caller,
+        wake_to,
+        refresh_prs,
+        seat_states,
+    )
+}
+fn close_diff(
+    ledger: &Ledger,
+    task: &Task,
+    direct: bool,
+    pin: Option<&str>,
+) -> Result<Diff, String> {
+    Ok(if direct {
+        checkout_changes(task, pin, &ledger.list()?)
+    } else if !task.worktrees.is_empty() && pin.is_none() {
+        Diff::Unknown
+    } else {
+        changed(task, pin)
+    })
+}
+fn close_with_caller(
+    ledger: &Ledger,
+    req: CloseRequest<'_>,
+    caller_direct: &dyn Fn(&Task) -> bool,
     wake_to: Option<String>,
     refresh_prs: PrRefreshHook<'_>,
     seat_states: SeatStateHook<'_>,
@@ -574,12 +612,19 @@ pub(crate) fn close_item_with_hooks(
     // Step 2 (OUTSIDE both ledger and registry locks): refresh PRs, compute git unmerged & revision.
     let agent_done = !req.is_owner && req.how == "done";
     let direct = snap.task.worktrees.is_empty()
+        && (snap
+            .task
+            .seats
+            .iter()
+            .any(|s| s.writes && s.worktree.is_none())
+            || caller_direct(&snap.task))
+        && round::in_checkout(&snap.task.place)
         && (snap.task.checkout_base.is_some() || !snap.rules.review_paths.is_empty());
     let review_rev = (direct || !snap.task.worktrees.is_empty())
         .then(|| round::current(&snap.task))
         .flatten();
-    let checkout_changed =
-        direct && (review_rev.is_none() || review_rev != snap.task.checkout_base);
+    let diff = close_diff(ledger, &snap.task, direct, review_rev.as_deref())?;
+    let checkout_changed = direct && !matches!(&diff,Diff::Known{files} if files.is_empty());
     let inspect = agent_done
         && (checkout_changed
             || round::pending(&snap.task)
@@ -599,13 +644,6 @@ pub(crate) fn close_item_with_hooks(
     let judge = check_proof
         .then(|| judge_of(&snap.rules, &snap.task.place))
         .flatten();
-    let diff = if direct {
-        checkout_changes(&snap.task, review_rev.as_deref())
-    } else if !snap.task.worktrees.is_empty() && review_rev.is_none() {
-        Diff::Unknown
-    } else {
-        changed(&snap.task, review_rev.as_deref())
-    };
     if let Some(updated) = review::remember(
         ledger,
         &snap.task,

@@ -2,8 +2,8 @@
 use super::ops::{Ask as TaskAsk, Who};
 use super::redact;
 use super::*;
-use crate::sessions::launch_plan;
-type Registry = std::sync::Mutex<crate::sessions::Sessions>;
+use crate::sessions::{Sessions, launch_plan, review_line};
+type Registry = std::sync::Mutex<Sessions>;
 use std::path::{Path, PathBuf};
 
 /// Built-in review prompt instructions; user's `~/.nunchiro/skills/orchestration/review.md` wins when present.
@@ -368,7 +368,10 @@ fn launch_review_seat(
         {
             sessions.check_depth(parent)?;
         }
-        if round::pending(cur) && spec.caller.is_some() {
+        if round::pending(cur)
+            && round::latest(cur).is_some_and(|s| sessions.seat_now(&s.session).live)
+            && spec.caller.is_some()
+        {
             return Err("review brief delivery is pending".into());
         }
         let live = |s: &str| sessions.seat_now(s).live;
@@ -396,17 +399,19 @@ fn launch_review_seat(
         }
         session
     };
-    // A skipped, failed or unknown send leaves the durable pending receipt in place.
     if let Ok(mut sessions) = registry.lock()
-        && let Ok(Some(send)) = sessions.core_line(&session.id, spec.brief)
+        && let Ok(Some(send)) = review_line(&mut sessions, &session.id, spec.brief)
+        && matches!(send.status.as_str(), "queued" | "attempting" | "delivered")
     {
         round::record(ledger, &task.id, &session.id, &send)?;
+    } else {
+        round::failed(ledger, &session.id, "");
     }
     Ok(session)
 }
 
 /// Parent seat for a core-briefed reviewer: the place coordinator (or task lead), excluding any writer on the task.
-fn review_parent(sessions: &crate::sessions::Sessions, task: &Task) -> Option<String> {
+fn review_parent(sessions: &Sessions, task: &Task) -> Option<String> {
     let writers: Vec<&str> = task
         .seats
         .iter()
@@ -424,7 +429,7 @@ fn review_parent(sessions: &crate::sessions::Sessions, task: &Task) -> Option<St
 /// (`Sessions::launch_as`): a session caller itself; the policy (`policy:<place>`, the coordinator's authority) as the
 /// place coordinator's live session (or `task.lead`'s live session); the owner (or a policy with neither running) as nobody.
 pub(super) fn review_caller(
-    sessions: &mut crate::sessions::Sessions,
+    sessions: &mut Sessions,
     task: &Task,
     caller: Option<&str>,
 ) -> Option<crate::grants::Caller> {
@@ -757,11 +762,15 @@ pub(crate) fn need(
         auto_reasons(task, diff, sibling_lines, judge, &mut reasons);
     } else {
         let mut floor = Vec::new();
-        auto_reasons(task, diff, None, None, &mut floor);
-        reasons.extend(floor.into_iter().filter(|r| matches!(r, Large { .. })));
+        auto_reasons(task, diff, sibling_lines, None, &mut floor);
+        reasons.extend(
+            floor
+                .into_iter()
+                .filter(|r| matches!(r, Large { .. } | SiblingLarge { .. })),
+        );
     }
     if (matches!(diff, Diff::Unknown) && (way != "team" || !rules.review_paths.is_empty()))
-        || (auto && sibling_lines.is_none())
+        || sibling_lines.is_none()
     {
         reasons.push(DiffUnknown);
     }
@@ -828,11 +837,7 @@ pub(crate) fn assess<T: AsRef<[Task]>>(
     judge: Option<&str>,
     items: impl FnOnce() -> Option<T>,
 ) -> Need {
-    let lines = if rules.way == "auto" {
-        items().and_then(|all| siblings(task, all.as_ref()))
-    } else {
-        Some(0)
-    };
+    let lines = items().and_then(|all| siblings(task, all.as_ref()));
     need(task, rules, revision, diff, lines, judge)
 }
 
@@ -869,7 +874,7 @@ pub(super) fn inherit(target: &mut Task, source: &Task, now: u64) {
 }
 
 pub(super) fn record_lines(task: &mut Task, pin: Option<&str>, lines: Option<u32>) {
-    if !task.worktrees.is_empty() && !passed(task, pin) {
+    if !passed(task, pin) {
         task.proof_lines = task.proof_lines.max(lines);
     }
 }

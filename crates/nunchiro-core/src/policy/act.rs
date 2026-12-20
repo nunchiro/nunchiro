@@ -205,14 +205,13 @@ fn say(registry: &Registry, home: &Path, task: &Task, line: &str) {
 /// True when a live verdict-capable reviewer seat has not yet recorded its verdict for a prior round.
 /// Keys on recorded `Seat.verdict` (`counts_as_verdict`) so a live read-only Scout never blocks review.
 pub(super) fn reviewer_active(task: &Task, live: impl Fn(&str) -> bool) -> bool {
-    crate::ledger::round::pending(task)
-        || task.seats.iter().any(|s| {
-            !s.writes
-                && s.counts_as_verdict()
-                && !task.review.as_ref().is_some_and(|r| r.by == s.session)
-                && !task.fixers.iter().any(|id| id == &s.session)
-                && live(&s.session)
-        })
+    task.seats.iter().any(|s| {
+        !s.writes
+            && s.counts_as_verdict()
+            && !task.review.as_ref().is_some_and(|r| r.by == s.session)
+            && !task.fixers.iter().any(|id| id == &s.session)
+            && live(&s.session)
+    })
 }
 
 /// U5: `task review`, unless a verdict exists at this revision or an un-verdicted reviewer seat still runs.

@@ -1596,7 +1596,7 @@ fn close_task_op(
     let enforce_close_guard = registry
         .lock()
         .ok()
-        .is_some_and(|s| s.close_guard_enforced());
+        .is_none_or(|s| s.close_guard_enforced());
     let receipt = ask.item.as_ref().and_then(|p| p.receipt.clone());
     let (closed, blockers) = super::close::close_item_guarded(
         registry,

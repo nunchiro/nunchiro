@@ -306,3 +306,109 @@ fn deleting_a_manual_prerequisite_keeps_the_waiter_blocked() {
     assert!(crate::ledger::after::releases(&all).is_empty());
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn regression_owner_pass_ends_pending() {
+    let mut t = policy_task();
+    t.seats.push(round_seat("pin", false));
+    t.review = Some(Review {
+        by: "user".into(),
+        ..approval("pin".into())
+    });
+    assert!(!round::pending(&t));
+}
+#[test]
+fn regression_direct_lines() {
+    let mut t = policy_task();
+    record_lines(&mut t, Some("pin"), Some(80));
+    assert_eq!(t.proof_lines, Some(80));
+}
+#[test]
+fn regression_manual_sibling_floor() {
+    let mut t = policy_task();
+    t.proof_lines = Some(80);
+    let other = Task {
+        id: "other".into(),
+        proof_lines: Some(81),
+        ..t.clone()
+    };
+    for way in ["solo", "team", "auto"] {
+        let rules = Place {
+            way: way.into(),
+            ..Default::default()
+        };
+        let n = assess(
+            &t,
+            &rules,
+            Some("pin"),
+            &Diff::Known { files: vec![] },
+            Some("true"),
+            || Some([other.clone()]),
+        );
+        assert!(matches!(n,Need::Review(r) if r.contains(&Reason::SiblingLarge{lines:161})));
+    }
+}
+#[test]
+fn regression_landed_dependency_survives_pruning() {
+    let home = temp_home("prune");
+    let ledger = Ledger::open(&home);
+    let mut t = policy_task();
+    t.after.push("done0".into());
+    ledger
+        .change_then(
+            |s| {
+                s.tasks.push(t.clone());
+                for i in 0..=CLOSED_KEPT {
+                    s.tasks.push(Task {
+                        id: format!("done{i}"),
+                        closed: Some(Closed {
+                            how: "merged".into(),
+                            at: 2,
+                            open_work: false,
+                        }),
+                        ..policy_task()
+                    });
+                }
+                Ok(((), true))
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap();
+    assert!(blockers(&t, &ledger.list().unwrap()).is_empty());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn board_review_observation_survives_metadata_only_writes() {
+    policy_worktree("team", |home, ledger, task| {
+        let pin = revision_of(task).unwrap();
+        let mut t = ledger.fixture_review(&task.id, approval(pin)).unwrap();
+        let _scope = round::observe_board(home).unwrap();
+        assert!(!round::stale(&t));
+        t.seq += 1;
+        t.title = "renamed".into();
+        assert!(!round::stale(&t));
+        t.worktrees.clear();
+        assert!(round::stale(&t));
+    });
+}
+
+#[test]
+fn canceled_brief_releases_pending_without_credit() {
+    policy_worktree("team", |_, ledger, task| {
+        let pin = revision_of(task).unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                let mut seat = round_seat(&pin, false);
+                seat.brief_delivery.as_mut().unwrap().send = Some("queued".into());
+                t.seats.push(seat);
+                Ok(true)
+            })
+            .unwrap();
+        round::failed(ledger, "reader", "queued");
+        round::delivered(ledger, "reader", "queued");
+        let t = ledger.of_seat("reader").unwrap();
+        assert!(!round::pending(&t));
+        assert!(!round::valid(&t, &approval(pin)));
+    });
+}

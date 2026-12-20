@@ -227,6 +227,7 @@ fn start_seat(
                     &launch,
                     false,
                     crate::sessions::Admission::Reserved,
+                    |_| Ok(()),
                 ),
                 None if admission.is_some() => {
                     launch.start_as(&mut sessions, None, crate::sessions::Admission::Reserved)

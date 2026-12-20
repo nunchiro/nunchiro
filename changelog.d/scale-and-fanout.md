@@ -1,1 +1,2 @@
 - Projects can run more workers as machine capacity allows. Leads can preview and start dependent tasks from a plan, and workers can claim ready items for two minutes.
+- You can restart your own tabs and open teammates at the worker limit. Starting a tab resumes paused staffing even in a project with no open tasks.

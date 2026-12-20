@@ -336,11 +336,11 @@ fn find_tailscale_bin_finds_binary_on_custom_path() {
     fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
 
-    unsafe {
-        std::env::remove_var("NUNCHIRO_TAILSCALE");
-        std::env::set_var("PATH", &dir);
-    }
-    assert_eq!(find_tailscale_bin(), Some(bin));
+    // Keep the temporary search path local to this lookup. Other tests spawn Git and agents.
+    assert_eq!(
+        find_tailscale_bin_in(None, Some(dir.as_os_str()), &[]),
+        Some(bin)
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

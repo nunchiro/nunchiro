@@ -1336,10 +1336,10 @@ pub(crate) fn open_seat(
     let started = match (&opener, old.as_deref()) {
         (Opener::Lead(caller), old) => {
             let kind = crate::machines::admission::Admission::teammate(old);
-            sessions.start_granted_as(caller, &launch, false, kind)
+            sessions.start_granted_as(caller, &launch, false, kind, |_| Ok(()))
         }
         (_, Some(old)) => launch.replace(&mut sessions, old),
-        _ => sessions.start_with_parent(&launch, parent.as_deref()),
+        _ => launch.start_seat(&mut sessions, parent.as_deref()),
     };
     let session = started.map_err(|e| if undo { undo_kept(e) } else { e })?;
     launch.committed = true;

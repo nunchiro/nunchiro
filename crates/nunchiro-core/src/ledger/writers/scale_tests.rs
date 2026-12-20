@@ -80,6 +80,7 @@ fn damaged_start_state_requires_explicit_recovery() {
     std::fs::write(home.join("place-starts.json"), "{").unwrap();
     let err = ledger.admit_place_start(&home, true, 1).unwrap_err();
     assert!(err.starts_with("start_state_unavailable:"), "{err}");
+    assert!(ledger.resume_place_staffing(&home).is_err());
     assert!(ledger.reset_breaker(&task.id).unwrap());
     ledger.admit_place_start(&home, true, 2).unwrap();
 }

@@ -31,6 +31,19 @@ impl Launch {
         sessions.start_with_admission(self, parent, admission)
     }
 
+    pub(crate) fn start_seat(
+        &self,
+        sessions: &mut Sessions,
+        parent: Option<&str>,
+    ) -> Result<Session, String> {
+        let admission = if self.owner {
+            Admission::Tab
+        } else {
+            Admission::Worker
+        };
+        self.start_as(sessions, parent, admission)
+    }
+
     pub(crate) fn replace(&self, sessions: &mut Sessions, old: &str) -> Result<Session, String> {
         let parent = sessions
             .entries
@@ -385,6 +398,7 @@ impl Sessions {
             let mut session = self.spawn_acp(launch)?; // V2-4a
             self.apply_launch_flags(&mut session, launch, worker);
             self.record_start_reach(&mut session, reach, browser_epoch, false);
+            self.reset_owner_breaker(launch, admission);
             return Ok(session);
         }
         admit_pty(self, None)?;
@@ -438,13 +452,7 @@ impl Sessions {
         if launch.start.resume.is_some() {
             self.merge_yes_on_resume(&session.id);
         }
-        // ORCH-2 K7 (§2.3): an owner start in a task's worktree resets an open start breaker on that task.
-        if matches!(admission, Admission::Tab)
-            && (launch.owner || launch.owner_terminal)
-            && launch.start.kind != AgentKind::Shell
-        {
-            self.reset_owner_breaker(&launch.cwd);
-        }
+        self.reset_owner_breaker(launch, admission);
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
         self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
         if launch.start.kind == AgentKind::Codex && launch.ran_mode.is_some() {
@@ -891,12 +899,23 @@ impl Sessions {
             }
         }
     }
-    fn reset_owner_breaker(&mut self, cwd: &Path) {
-        let ledger = crate::ledger::Ledger::open(&self.home);
-        if let Some(task) = ledger.of_worktree(cwd)
-            && ledger.resume_staffing(&task.id).unwrap_or(false)
+    fn reset_owner_breaker(&mut self, launch: &Launch, admission: Admission<'_>) {
+        if !matches!(admission, Admission::Tab)
+            || !(launch.owner || launch.owner_terminal)
+            || launch.start.kind == AgentKind::Shell
         {
-            let _ = self.retire_item_ask(&task.id);
+            return;
+        }
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        if let Some(task) = ledger.of_worktree(&launch.cwd) {
+            if ledger.resume_staffing(&task.id).unwrap_or(false) {
+                let _ = self.retire_item_ask(&task.id);
+            }
+        } else if ledger
+            .resume_place_staffing(&launch.project)
+            .unwrap_or(false)
+        {
+            crate::events::tasks(&launch.project);
         }
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch, worker: bool) {

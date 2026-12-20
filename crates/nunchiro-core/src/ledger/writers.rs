@@ -601,6 +601,11 @@ impl Ledger {
         self.clear_place_starts(place, true)
     }
 
+    pub(crate) fn resume_place_staffing(&self, place: &Path) -> Result<bool, String> {
+        let _lock = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+        self.clear_place_starts(place, false)
+    }
+
     pub(super) fn clear_place_starts(&self, place: &Path, explicit: bool) -> Result<bool, String> {
         let windows = match self.start_windows() {
             Ok(mut windows) => {
@@ -613,9 +618,9 @@ impl Ledger {
                 windows.remove(place);
                 windows
             }
-            // Only owner reset/resume enters this path. No individual window
-            // can be trusted or recovered from a damaged file.
-            Err(_) => Windows::new(),
+            // A normal tab open cannot tell which place was paused in a damaged file.
+            Err(_) if explicit => Windows::new(),
+            Err(e) => return Err(e),
         };
         self.save_start_windows(&windows)?;
         Ok(true)

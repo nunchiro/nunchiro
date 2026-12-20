@@ -1234,11 +1234,13 @@ pub(crate) fn problem_fix(
     if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
         return Err("core is stopping".into());
     }
-    let prior_placed_by = sessions
-        .entries
-        .get(id)
-        .and_then(|e| e.meta.placed_by.clone());
-    let mut session = sessions.start_with_parent(&launch, Some(id))?;
+    let prior = &sessions.entries[id].meta;
+    let prior_placed_by = prior.placed_by.clone();
+    let mut session = if crate::machines::admission::is_worker_entry(prior, true) {
+        sessions.start_with_parent(&launch, Some(id))?
+    } else {
+        launch.start_as(&mut sessions, Some(id), Admission::Tab)?
+    };
     if session.placed_by.is_none()
         && let Some(pb) = prior_placed_by
         && let Some(entry) = sessions.entries.get_mut(&session.id)

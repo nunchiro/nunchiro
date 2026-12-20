@@ -738,7 +738,7 @@ impl Sessions {
         launch: &Launch,
         remote: bool,
     ) -> Result<Session, String> {
-        self.start_granted_as(caller, launch, remote, Admission::Worker)
+        self.start_granted_as(caller, launch, remote, Admission::Worker, |_| Ok(()))
     }
 
     pub(crate) fn start_granted_as(
@@ -747,6 +747,7 @@ impl Sessions {
         launch: &Launch,
         remote: bool,
         admission: Admission<'_>,
+        commit: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<Session, String> {
         // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` on all non-shell starts (including resume).
         if launch.start.kind != AgentKind::Shell {
@@ -798,6 +799,8 @@ impl Sessions {
             }
             _ => Some(caller.id.clone()),
         };
+        // A busy worktree retries the grant checks while the reservation is still held.
+        commit(self)?;
         let mut child = launch.start_as(self, Some(&caller.id), admission)?;
         // The task is the caller's words, so what the caller read from outside comes with it.
         super::memory::pass_on(self, &caller.id, &child.id);

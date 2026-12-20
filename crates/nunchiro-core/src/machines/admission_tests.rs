@@ -1350,3 +1350,70 @@ fn admission_mode_from_start_and_ceiling_honor_typed_permission_mode() {
         .is_ok()
     );
 }
+
+#[test]
+fn forwarded_start_worktree_busy_retry_commits_and_charges_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let project = home.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let registry = Mutex::new(Sessions::open(&home).unwrap());
+    let fake = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/acp/fake_agent.py"
+    );
+    let log = home.join("agent.log");
+    std::fs::write(
+        home.join("agents.toml"),
+        format!(
+            r#"[[agent]]
+name = "fake"
+command = "/usr/bin/python3"
+args = [{fake:?}, {log:?}]
+env = []
+"#
+        ),
+    )
+    .unwrap();
+    let hash = crate::approval::agent_status(&home, "fake").unwrap().hash;
+    crate::approval::grant_agent(&home, "fake", &hash).unwrap();
+    let mut worker = dummy_start(project.clone(), AgentKind::Acp);
+    worker.args.push("fake".into());
+    let lock = std::fs::File::create(home.join("worktrees.lock")).unwrap();
+    lock.lock().unwrap();
+    let start = |caller_project| {
+        let caller = Caller {
+            project: caller_project,
+            id: "lead".into(),
+        };
+        super::forwarded_start(
+            &registry,
+            registry.lock().unwrap(),
+            &home,
+            &caller,
+            None,
+            worker.clone(),
+            None,
+            BTreeMap::new(),
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+            Some(1),
+        )
+    };
+    let busy = start(home.clone()).unwrap_err();
+    drop(lock);
+    let file = home.join("place-starts.json");
+    assert_eq!(busy, "worktree operation in progress");
+    assert!(!file.exists(), "busy retries must not charge the place");
+    // Once the worktree check is no longer needed, the reservation can commit.
+    start(project.clone()).unwrap();
+    registry.lock().unwrap().stop().unwrap();
+    let windows: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(
+        windows[project.to_str().unwrap()]["starts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

@@ -9,6 +9,7 @@ import { rawError } from '../errors';
 export type ReleaseInfo = { version: string; notes: string | null; url: string | null };
 
 export const rcUpdates = () => window.__NUNCHIRO__?.rcUpdates === true;
+export const hasUpdateFeed = () => window.__NUNCHIRO__?.hasFeed === true;
 
 async function call<R>(
   command: 'rc_update_check' | 'rc_update_details' | 'rc_update_install' | 'update_source' | 'update_auto_check',

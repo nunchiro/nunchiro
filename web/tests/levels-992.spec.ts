@@ -357,3 +357,28 @@ test('ime_level_note: the Enter that commits a syllable does not keep the note, 
   await app.keyboard.press('Escape');
   await expect(app.locator('.lvl-offer')).toHaveCount(0);
 });
+
+test('team_level_stacked_options_not_clipped: narrow .team-level[data-col] .sseg keeps every stacked level option visible', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  mates(core, [{ id: 'mate-inbox', name: 'Inbox' }]);
+  await openWindow(app, {}, core);
+  const bots = await openBots(app);
+  await bots.locator('[data-bot="mate-inbox"]').click();
+  const fold = bots.locator('[data-bot-page="mate-inbox"] [data-bot-models]');
+  await fold.locator('> summary').click();
+  await app.setViewportSize({ width: 320, height: 700 });
+  const level = fold.locator('.team-level[data-col]');
+  await expect(level).toBeVisible();
+  const seg = level.locator('.sseg');
+  await expect(seg).toBeVisible();
+  const segBox = (await seg.boundingBox())!;
+  expect(segBox.height).toBeGreaterThan(0);
+  for (const text of ['Auto', 'Haiku', 'Sonnet', 'Opus']) {
+    const lbl = seg.locator('label', { hasText: text });
+    await expect(lbl).toBeVisible();
+    const b = (await lbl.boundingBox())!;
+    expect(b.height, `${text} label has non-zero height`).toBeGreaterThan(0);
+    expect(b.y, `${text} top fits inside .sseg`).toBeGreaterThanOrEqual(segBox.y - 1);
+    expect(b.y + b.height, `${text} bottom is not clipped by .sseg`).toBeLessThanOrEqual(segBox.y + segBox.height + 1);
+  }
+});

@@ -271,6 +271,7 @@ pub(super) fn team_reply(
     Ok(crate::api::Reply::Team {
         records: of_bots(home, &bots),
         faces: super::face::read_all(home, &bots),
+        reaches: super::reach::read_all(home, &bots),
         teammates,
         bots,
         home: team.home(),

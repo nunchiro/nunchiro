@@ -6,7 +6,7 @@
 // T3 Code's About row (apps/web/src/components/settings/SettingsPanels.tsx `AboutVersionTitle` row, idea only; MIT,
 // Copyright (c) 2026 T3 Tools Inc.); the install states follow Orca (see cli_install.rs).
 import { PLAIN } from '../plainText';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageContext } from './registry';
 import { registerSettingsPage } from './registry';
 import { Row, Sec, Switch, tilde, Why } from '../settings/shell/Row';
@@ -16,7 +16,7 @@ import { copyLater, copyText } from '../terminal/clipboard';
 import { inApp } from '../settings/lifetime/tauri';
 import { reveal } from '../files/open';
 import { openExternal } from '../sandbox/link';
-import { autoCheck, checkForUpdate, checkNow, rcUpdates, releaseDetails, type ReleaseInfo, updateSource, useInstall } from '../chrome/rcUpdate';
+import { autoCheck, checkForUpdate, checkNow, hasUpdateFeed, rcUpdates, releaseDetails, type ReleaseInfo, updateSource, useInstall } from '../chrome/rcUpdate';
 import { imeKey } from '../keys';
 
 type T = PageContext['t'];
@@ -127,6 +127,8 @@ function Version({ t }: { t: T }) {
  *  and Install and restart. Builds that do not update themselves show the row with the check button off and the reason. */
 function Updates({ t }: { t: T }) {
   const on = rcUpdates();
+  const hasFeed = hasUpdateFeed();
+  const [checking, setChecking] = useState(false);
   const [none, setNone] = useState(false);
   const [error, setError] = useState('');
   const [found, setFound] = useState<string | null>(null);
@@ -140,16 +142,31 @@ function Updates({ t }: { t: T }) {
     if (!v) return setDetails(null);
     void releaseDetails().then(setDetails, () => setDetails(null));
   };
-  const check = () =>
-    void checkNow().then(
-      (v) => {
-        setFound(v);
-        setNone(!v);
-        setError('');
-        loadDetails(v);
-      },
-      setError,
-    );
+  const checkSeq = useRef(0);
+  const check = (force = false) => {
+    if (checking && !force) return;
+    const seq = ++checkSeq.current;
+    setChecking(true);
+    setNone(false);
+    setError('');
+    void checkNow()
+      .then(
+        (v) => {
+          if (seq !== checkSeq.current) return;
+          setFound(v);
+          setNone(!v);
+          setError('');
+          loadDetails(v);
+        },
+        (e) => {
+          if (seq !== checkSeq.current) return;
+          setError(e);
+        },
+      )
+      .finally(() => {
+        if (seq === checkSeq.current) setChecking(false);
+      });
+  };
   useEffect(() => {
     if (!on) return;
     let gone = false;
@@ -182,9 +199,19 @@ function Updates({ t }: { t: T }) {
     };
   }, [on]);
   const save = () => {
-    if (folder === null || draft.trim() === folder) return;
+    if (folder === null || checking || draft.trim() === folder) return;
     void updateSource(draft).then(
-      (f) => (setFolder(f), setDraft(f), setFound(null), setDetails(null), setNone(false), setError(''), f && check()),
+      (f) => {
+        checkSeq.current += 1;
+        setFolder(f);
+        setDraft(f);
+        setFound(null);
+        setDetails(null);
+        setNone(false);
+        setError('');
+        if (f) check(true);
+        else setChecking(false);
+      },
       (e) => setError(rawError(e)),
     );
   };
@@ -203,6 +230,8 @@ function Updates({ t }: { t: T }) {
   const release = found && details && details.version === found ? details : null;
   const notes = release?.notes ?? null;
   const releaseUrl = safeReleaseUrl(release?.url);
+  const showFolder = !hasFeed || (folder !== null && folder !== '');
+  const hasExtra = !!(notes || releaseUrl || showFolder);
   const failed = install.error ? t('selfUpdate.failed', { error: plainError(t, install.error) }) : error && t('rc.update.checkFailed', { error: plainError(t, error) });
   const desc = failed ? (
     <>
@@ -211,9 +240,11 @@ function Updates({ t }: { t: T }) {
     </>
   ) : install.ask ? (
     t(install.ask === 1 ? 'selfUpdate.workingOne' : 'selfUpdate.working', { n: install.ask })
+  ) : checking ? (
+    t('perms.checking')
   ) : found ? (
     t('selfUpdate.ready', { version: found })
-  ) : folder === '' ? (
+  ) : !hasFeed && folder === '' ? (
     t('selfUpdate.off')
   ) : none ? (
     t('rc.update.none')
@@ -224,12 +255,12 @@ function Updates({ t }: { t: T }) {
     <>
       <Row
         setting="updates"
-        top={on}
+        top={on && hasExtra}
         label={t('about.updates')}
         desc={desc}
         why={!on && <Why id="why-updates" reason={t('about.updates.off')} />}
         extra={
-          on && (
+          on && hasExtra && (
             <div style={{ display: 'grid', gap: 'var(--sp-8)' }}>
               {(notes || releaseUrl) && (
                 <div className="sds" data-update-release style={{ display: 'grid', gap: 'var(--sp-4)' }}>
@@ -257,10 +288,12 @@ function Updates({ t }: { t: T }) {
                   )}
                 </div>
               )}
-              <label className="sds" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
-                {t('selfUpdate.folderDesc')}
-                <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())} />
-              </label>
+              {showFolder && (
+                <label className="sds" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
+                  {t('selfUpdate.folderDesc')}
+                  <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null || checking} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())} />
+                </label>
+              )}
             </div>
           )
         }
@@ -279,7 +312,7 @@ function Updates({ t }: { t: T }) {
               {t('selfUpdate.install')}
             </button>
           ) : (
-            <button className="btn" disabled={!on} aria-describedby={on ? undefined : 'why-updates'} onClick={check}>
+            <button className="btn" disabled={!on || checking} aria-busy={checking || undefined} aria-describedby={on ? undefined : 'why-updates'} onClick={() => check()}>
               {t('about.updates.check')}
             </button>
           )

@@ -14,6 +14,8 @@ import { PLAIN } from '../plainText';
 import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
 import { askTemplates, freeFace, onNewBot, onTemplates, openBots, type BotFace } from './bots';
+import { ChiefTitlePick } from './ChiefRole';
+import { useChiefTitle } from './chiefTitle';
 import { Face } from './Face';
 import { Gallery } from './Gallery';
 import './bots.css';
@@ -116,12 +118,16 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
     const next = all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length];
     if (i < 0 || (e.shiftKey ? i === 0 : i === all.length - 1)) (e.preventDefault(), next?.focus());
   };
+  const chiefTitle = useChiefTitle(t);
+  const chiefMode = seat === 'chief';
+  const heading = chiefMode ? t('bots.new.chiefTitle', { title: chiefTitle }) : t('bots.new.title');
   const model = picks.model ? t('bots.new.pinned', { model: pairText(t, picks.kind, { model: picks.model, effort: picks.effort || null }, { agent: picks.agent }) }) : t('bots.new.follows');
   return (
     // A press beside the dialog closes it only while nothing is typed: words are never lost to a stray click.
     <div className="rmscrim" onPointerDown={(e) => e.target === e.currentTarget && !name && (!job || (chief && job === t('bots.tpl.chief.job'))) && onClose()}>
-      <form ref={box} className="newbot" data-new-bot data-tile={face.tile} role="dialog" aria-modal="true" aria-label={t('bots.new.title')} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={key}>
-        <h2>{t('bots.new.title')}</h2>
+      <form ref={box} className="newbot" data-new-bot data-tile={face.tile} role="dialog" aria-modal="true" aria-label={heading} aria-busy={busy || undefined} onSubmit={(e) => void submit(e)} onKeyDown={key}>
+        <h2>{heading}</h2>
+        {chiefMode && <p className="nb-desc">{t('bots.role.desc')}</p>}
         <div className="nb-id">
           <button type="button" className="nb-face" data-new-face aria-label={t('bots.new.face')} onClick={() => setFace(freeFace(taken, face))}>
             <Face t={t} face={face} name={name.trim() || t('bots.new.title')} eyes="rest" size={56} />
@@ -136,6 +142,12 @@ function Dialog({ core, t, projects: listed, front, open, chief, onClose }: Prop
             <div className="nb-hint">{t('bots.new.faceHint')}</div>
           </div>
         </div>
+        {chiefMode && (
+          <div className="nb-role">
+            <div className="nb-lab">{t('bots.role.label')}</div>
+            <ChiefTitlePick t={t} />
+          </div>
+        )}
         <textarea {...PLAIN} ref={sentence} className="nb-job" aria-label={t('bots.new.notes')} placeholder={t('bots.new.notesPh')} value={job} maxLength={2000} rows={2} disabled={busy} onChange={(e) => setJob(e.target.value)} />
         <div className="nb-lab" id="nb-from">
           {t('bots.new.from')}

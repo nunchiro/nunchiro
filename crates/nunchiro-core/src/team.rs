@@ -205,6 +205,9 @@ pub enum Op {
         /// Ticket 994: the ACP agent's name (`Teammate::agent`).
         #[serde(default)]
         agent: Option<String>,
+        /// Explicit owner opt-in for `private` Reach (`team::reach::set_private`). Absent: leave sidecar untouched.
+        #[serde(default)]
+        private_reach: Option<bool>,
     },
     /// The entry goes; its memory folder stays on disk (the owner's notes are not deleted by a click).
     TeamRemove {
@@ -444,6 +447,23 @@ impl Team {
             .map_err(|_| "team store unavailable".to_string())?;
         self.save_locked(id, next)
     }
+    /// Saves the teammate and updates `reach.json` for its exact saved/generated ID under `CHANGE`.
+    fn save_with_reach(
+        &self,
+        home: &Path,
+        id: Option<String>,
+        next: Teammate,
+        private_reach: Option<bool>,
+    ) -> Result<Vec<Teammate>, String> {
+        let _one = CHANGE
+            .lock()
+            .map_err(|_| "team store unavailable".to_string())?;
+        let (saved_id, all) = self.save_faced_id(id, next, None)?;
+        if let Some(private) = private_reach {
+            reach::set_private(home, &saved_id, private)?;
+        }
+        Ok(all)
+    }
     /// `save`, for a change that already holds `CHANGE` because it read the roster to decide (`bots::sit`): the read,
     /// the check and the write are one step, so no other change lands between them.
     fn save_locked(&self, id: Option<String>, next: Teammate) -> Result<Vec<Teammate>, String> {
@@ -453,9 +473,17 @@ impl Team {
     fn save_faced(
         &self,
         id: Option<String>,
-        mut next: Teammate,
+        next: Teammate,
         face: Option<&Face>,
     ) -> Result<Vec<Teammate>, String> {
+        self.save_faced_id(id, next, face).map(|(_, all)| all)
+    }
+    fn save_faced_id(
+        &self,
+        id: Option<String>,
+        mut next: Teammate,
+        face: Option<&Face>,
+    ) -> Result<(String, Vec<Teammate>), String> {
         next.name = next.name.trim().to_string();
         next.job = next.job.trim().to_string();
         check(&next)?;
@@ -510,7 +538,7 @@ impl Team {
                 })?;
             }
         }
-        Ok(all)
+        Ok((next.id, all))
     }
 
     /// Ticket 990: the lead of a place (`None`: Home), when it has one.
@@ -1516,6 +1544,36 @@ pub(crate) fn fresh_lead(
     Ok(opened)
 }
 
+fn window_team_save(
+    home: &Path,
+    team: &Team,
+    id: Option<String>,
+    mut mate: Teammate,
+    private_reach: Option<bool>,
+    on_rename: impl FnOnce(&str, &str, &str) -> Result<(), String>,
+) -> Result<Vec<Teammate>, String> {
+    let old = id
+        .as_ref()
+        .and_then(|id| team.list().ok()?.into_iter().find(|t| &t.id == id));
+    // Ticket 1055 rule 1: a new teammate made as a lead with no pin and no custom model opens at the top
+    // level. Ticking "Leads this place" on a teammate that exists picks no model, so unticking it restores
+    // nothing. An upper limit the user set is never pinned over.
+    mate.level = mate.level.or((mate.lead
+        && mate.model.is_none()
+        && mate.level_max.is_none()
+        && old.is_none())
+    .then_some(Level::Deep));
+    let all = team.save_with_reach(home, id, mate, private_reach)?;
+    // Ticket 1034: a renamed teammate's seat takes the new name, so its tab and header follow the tree row.
+    if let Some(old) = old
+        && let Some(new) = all.iter().find(|t| t.id == old.id)
+        && new.name != old.name
+    {
+        on_rename(&old.id, &old.name, &new.name)?;
+    }
+    Ok(all)
+}
+
 /// The window's team ops.
 pub fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -1544,47 +1602,34 @@ pub fn window(
             level,
             level_max,
             agent,
-        } => {
-            let old = id
-                .as_ref()
-                .and_then(|id| team.list().ok()?.into_iter().find(|t| &t.id == id));
-            // Ticket 1055 rule 1: a new teammate made as a lead with no pin and no custom model opens at the top
-            // level. Ticking "Leads this place" on a teammate that exists picks no model, so unticking it restores
-            // nothing. An upper limit the user set is never pinned over.
-            let level = level.or(
-                (lead && old.is_none() && model.is_none() && level_max.is_none())
-                    .then_some(Level::Deep),
-            );
-            let all = team.save(
-                id,
-                Teammate {
-                    id: String::new(),
-                    name,
-                    job,
-                    kind,
-                    model,
-                    effort,
-                    project,
-                    lead,
-                    level,
-                    level_max,
-                    // An edit of the rule drops a level picked on the row for the next task.
-                    next_level: None,
-                    agent,
-                },
-            )?;
-            // Ticket 1034: a renamed teammate's seat takes the new name, so its tab and header follow the tree row.
-            if let Some(old) = old
-                && let Some(new) = all.iter().find(|t| t.id == old.id)
-                && new.name != old.name
-            {
+            private_reach,
+        } => window_team_save(
+            home,
+            &team,
+            id,
+            Teammate {
+                id: String::new(),
+                name,
+                job,
+                kind,
+                model,
+                effort,
+                project,
+                lead,
+                level,
+                level_max,
+                next_level: None,
+                agent,
+            },
+            private_reach,
+            |tid, from, to| {
                 registry
                     .lock()
                     .map_err(|_| "session registry unavailable".to_string())?
-                    .teammate_renamed(&old.id, &old.name, &new.name)?;
-            }
-            listed(all)
-        }
+                    .teammate_renamed(tid, from, to)
+            },
+        )
+        .and_then(listed),
         Op::TeamRemove { id } => {
             let name = team
                 .list()?

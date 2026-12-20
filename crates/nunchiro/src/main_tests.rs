@@ -559,3 +559,33 @@ fn reject_unknown_reply_fails_closed_and_is_unknown_variant_is_exact() {
         "update_core / wait_until_idle fallback must match only `unknown variant`"
     );
 }
+
+#[test]
+fn session_start_accepts_no_mcp_and_documents_it() {
+    let args: Vec<String> = [
+        "session",
+        "start",
+        "--kind",
+        "claude",
+        "--project",
+        "/tmp",
+        "--no-mcp",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let Request::Session(SessionReq::Start { session, .. }) =
+        parse(&args).expect("--no-mcp must be accepted by session start")
+    else {
+        panic!("expected SessionReq::Start");
+    };
+    assert!(
+        session.args.iter().any(|a| a == NO_MCP_ARG),
+        "expected NO_MCP_ARG in session.args: {:?}",
+        session.args
+    );
+    assert!(
+        agent::USAGE.contains("--no-mcp"),
+        "agent::USAGE must document --no-mcp"
+    );
+}

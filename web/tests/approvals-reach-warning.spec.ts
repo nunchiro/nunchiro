@@ -67,4 +67,11 @@ test('reach_off_warning_row_at_top_and_turns_on: red warning row shows at top wh
   await row.locator('button[data-setting="reachOffTurnOn"]').click();
   await expect.poll(() => features(core)['life.reach']).toBe('on');
   await expect(app.locator('.settings [data-row="reachOff"]')).toHaveCount(0);
+
+  // Reach row remains visible while on and can be toggled back to off.
+  const onRow = app.locator('.settings [data-row="reachOn"]');
+  await expect(onRow).toBeVisible();
+  await onRow.locator('button[data-setting="reachOnTurnOff"]').click();
+  await expect.poll(() => features(core)['life.reach']).toBe('off');
+  await expect(app.locator('.settings [data-row="reachOff"]')).toBeVisible();
 });

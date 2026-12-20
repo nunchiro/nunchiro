@@ -273,8 +273,17 @@ pub fn revoke_stale_jobs(home: &Path, is_valid: impl Fn(&Job) -> bool) -> usize 
 
 /// Checks whether a seat's `Reach` allows browser verbs when `life.reach` is `"on"`.
 pub fn check_reach(reach_enabled: bool, reach: crate::caps::Reach) -> Result<(), String> {
+    check_reach_with_source(reach_enabled, reach, None)
+}
+
+/// Checks whether a seat's `Reach` allows browser verbs, naming any known private connector/server source.
+pub fn check_reach_with_source(
+    reach_enabled: bool,
+    reach: crate::caps::Reach,
+    source: Option<String>,
+) -> Result<(), String> {
     if reach_enabled && reach.web == crate::caps::WebReach::None {
-        return Err(crate::caps::Refusal::ReachDenied.to_string());
+        return Err(crate::caps::Refusal::ReachDenied { source }.to_string());
     }
     Ok(())
 }
@@ -283,25 +292,24 @@ pub fn check_reach(reach_enabled: bool, reach: crate::caps::Reach) -> Result<(),
 /// `settings.json` does not exist; any read, symlink, size-cap, or JSON parse failure returns `Err` so
 /// enforcement fails closed rather than silently turning off.
 fn settings_features(home: &Path) -> Result<Option<BTreeMap<String, serde_json::Value>>, String> {
+    let denied = || crate::caps::Refusal::ReachDenied { source: None }.to_string();
     let path = home.join("settings.json");
     match std::fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(crate::caps::Refusal::ReachDenied.to_string()),
+        Err(_) => return Err(denied()),
         Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(crate::caps::Refusal::ReachDenied.to_string());
+            return Err(denied());
         }
         Ok(_) => {}
     }
-    let bytes = crate::store::read_settings(&path)
-        .map_err(|_| crate::caps::Refusal::ReachDenied.to_string())?;
-    let val: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|_| crate::caps::Refusal::ReachDenied.to_string())?;
+    let bytes = crate::store::read_settings(&path).map_err(|_| denied())?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| denied())?;
     let Some(features) = val.get("features") else {
         return Ok(Some(BTreeMap::new()));
     };
     serde_json::from_value(features.clone())
         .map(Some)
-        .map_err(|_| crate::caps::Refusal::ReachDenied.to_string())
+        .map_err(|_| denied())
 }
 
 /// Enforces `Reach` from disk for standalone `browser::serve` callers when `life.reach` is `"on"`.

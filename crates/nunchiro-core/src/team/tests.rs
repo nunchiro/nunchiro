@@ -643,6 +643,7 @@ fn a_new_lead_opens_at_the_top_level_and_ignores_worker_models() {
             level: None,
             level_max,
             agent: Some("fake".into()),
+            private_reach: None,
         };
         let Reply::Team { teammates, .. } = window(&reg, &home, op).unwrap() else {
             panic!("no team reply")
@@ -798,6 +799,7 @@ fn a_renamed_teammates_open_seat_takes_the_new_name() {
             level: None,
             level_max: None,
             agent: Some("fake".into()),
+            private_reach: None,
         };
         window(&reg, &home, op).unwrap();
     };
@@ -2499,4 +2501,458 @@ fn every_brief_line_fits_a_terminal_line() {
         }
     }
     fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn team_save_private_reach_is_explicit_opt_in_and_clears_sealed_web() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-save-private-reach-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    fs::create_dir_all(&home).unwrap();
+    let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+
+    let mk_op = |id: Option<String>, private_reach: Option<bool>| Op::TeamSave {
+        id,
+        name: "Chief".into(),
+        job: "Helps in Home.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: None,
+        lead: true,
+        level: None,
+        level_max: None,
+        agent: None,
+        private_reach,
+    };
+
+    // 1. Default creation without private_reach writes no reach.json (fail-closed).
+    let Reply::Team {
+        teammates, reaches, ..
+    } = window(&reg, &home, mk_op(None, None)).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    let id = teammates[0].id.clone();
+    assert!(!reaches.contains_key(&id));
+    assert_eq!(reach::load(&home, &id).unwrap(), None);
+
+    // 2. Existing Sealed reach.json is clamped to WebReach::None when private_reach is enabled.
+    reach::save(
+        &home,
+        &id,
+        crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::Sealed,
+            hands: false,
+        },
+    )
+    .unwrap();
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(true))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert_eq!(
+        reaches.get(&id),
+        Some(&crate::caps::Reach {
+            private: true,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+
+    // 3. Explicit disable on an existing (non-toggle-created) sidecar persists private=false and keeps reach.json.
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert_eq!(
+        reaches.get(&id),
+        Some(&crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+    assert_eq!(
+        reach::load(&home, &id).unwrap(),
+        Some(crate::caps::Reach::default())
+    );
+
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn team_save_private_reach_off_deletes_sidecar_and_restores_default_reach() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-reach-on-off-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    let user = home.join("user");
+    let proj = home.join("proj");
+    fs::create_dir_all(&user).unwrap();
+    fs::create_dir_all(&proj).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let user = fs::canonicalize(&user).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    let mut sessions = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&user);
+    sessions
+        .handle(crate::api::Request::QuitSettings {
+            patch: crate::api::LifetimePatch {
+                features: Some(
+                    [(crate::caps::REACH_KEY.to_string(), serde_json::json!("on"))].into(),
+                ),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let reg = std::sync::Mutex::new(sessions);
+
+    let mk_op = |id: Option<String>, private_reach: Option<bool>| Op::TeamSave {
+        id,
+        name: "Helper".into(),
+        job: "Helps with tasks.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(proj.clone()),
+        lead: false,
+        level: None,
+        level_max: None,
+        agent: None,
+        private_reach,
+    };
+
+    let Reply::Team { teammates, .. } = window(&reg, &home, mk_op(None, None)).unwrap() else {
+        panic!("expected Reply::Team");
+    };
+    let id = teammates[0].id.clone();
+    let sidecar = reach::path(&home, &id).unwrap();
+    assert!(!sidecar.exists(), "default bot starts without reach.json");
+
+    let start_reach = |id: &str| {
+        crate::extensions::mcp_detect::with_test_managed_mcp(Some(Path::new("")), || {
+            let core = reg.lock().unwrap();
+            let mut launch = core.launch(crate::api::StartSession {
+                account: None,
+                kind: AgentKind::Claude,
+                project: proj.clone(),
+                worktree: false,
+                label: "Helper".into(),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume: None,
+            });
+            launch.cwd = proj.clone();
+            launch.set_test_project(proj.clone());
+            let applied = reach::apply_to_launch(&home, id, launch).unwrap();
+            let derived = core.derive_start_reach(&applied, None).unwrap();
+            (applied.test_no_mcp(), derived)
+        })
+    };
+    let (before_no_mcp, before_reach) = start_reach(&id);
+    assert!(!before_no_mcp);
+    assert_eq!(
+        before_reach,
+        Some(crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::Sealed,
+            hands: false,
+        })
+    );
+
+    // Turn Private Reach on -> sidecar created with private: true.
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(true))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(sidecar.exists(), "enabling private reach writes sidecar");
+    assert_eq!(reaches.get(&id).map(|r| r.private), Some(true));
+
+    // Turn Private Reach back off -> sidecar deleted and bot restored to default reach (no leftover no_mcp / web: None).
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        !sidecar.exists(),
+        "turning private reach off must delete default reach.json sidecar"
+    );
+    assert_eq!(reach::load(&home, &id).unwrap(), None);
+    assert!(!reaches.contains_key(&id));
+
+    let (after_no_mcp, after_reach) = start_reach(&id);
+    assert!(
+        !after_no_mcp,
+        "restored default bot must not be trapped with no_mcp"
+    );
+    assert_eq!(
+        after_reach, before_reach,
+        "turning private reach on -> off must restore exact default reach"
+    );
+
+    // Non-default sidecar fields (e.g. hands: true) are preserved when disabling private reach.
+    reach::save(
+        &home,
+        &id,
+        crate::caps::Reach {
+            private: true,
+            web: crate::caps::WebReach::None,
+            hands: true,
+        },
+    )
+    .unwrap();
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(sidecar.exists(), "non-default reach sidecar must remain");
+    assert_eq!(
+        reaches.get(&id),
+        Some(&crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: true,
+        })
+    );
+
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn concurrent_team_save_applies_private_reach_to_exact_bot() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-reach-race-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    fs::create_dir_all(&home).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let reg = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::sessions::Sessions::open(&home).unwrap(),
+    ));
+
+    for round in 0..8 {
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let priv_name = format!("Priv-{round}");
+        let plain_name = format!("Plain-{round}");
+        let spawn_save = |name: String, private_reach: Option<bool>| {
+            let barrier = std::sync::Arc::clone(&barrier);
+            let reg = std::sync::Arc::clone(&reg);
+            let home = home.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                window(
+                    &reg,
+                    &home,
+                    Op::TeamSave {
+                        id: None,
+                        name,
+                        job: "Helps in Home.".into(),
+                        kind: AgentKind::Claude,
+                        model: None,
+                        effort: None,
+                        project: None,
+                        lead: false,
+                        level: None,
+                        level_max: None,
+                        agent: None,
+                        private_reach,
+                    },
+                )
+                .unwrap()
+            })
+        };
+        let t1 = spawn_save(priv_name.clone(), Some(true));
+        let t2 = spawn_save(plain_name.clone(), None);
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let all = Team::open(&home).list().unwrap();
+        let priv_bot = all.iter().find(|t| t.name == priv_name).unwrap();
+        let plain_bot = all.iter().find(|t| t.name == plain_name).unwrap();
+        assert_eq!(
+            reach::load(&home, &priv_bot.id).unwrap().map(|r| r.private),
+            Some(true),
+            "opted-in bot must get private reach (round {round})"
+        );
+        assert_eq!(
+            reach::load(&home, &plain_bot.id).unwrap(),
+            None,
+            "concurrent non-private bot must never receive misdirected private reach (round {round})"
+        );
+    }
+
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn template_installed_reach_sidecar_is_never_deleted_when_private_reach_toggled_off() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-template-reach-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    let user = home.join("user");
+    let proj = home.join("proj");
+    fs::create_dir_all(&user).unwrap();
+    fs::create_dir_all(&proj).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let user = fs::canonicalize(&user).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    let mut sessions = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&user);
+    sessions
+        .handle(crate::api::Request::QuitSettings {
+            patch: crate::api::LifetimePatch {
+                features: Some(
+                    [(crate::caps::REACH_KEY.to_string(), serde_json::json!("on"))].into(),
+                ),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let reg = std::sync::Mutex::new(sessions);
+
+    let save_bot = |id: Option<String>, name: &str, private_reach: Option<bool>| {
+        window(
+            &reg,
+            &home,
+            Op::TeamSave {
+                id,
+                name: name.into(),
+                job: "Helps with tasks.".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                agent: None,
+                private_reach,
+            },
+        )
+        .unwrap()
+    };
+
+    // (a) Template-installed bot with { private: true, web: None, hands: false } (e.g. morning-chief):
+    // toggling Private Reach off must keep reach.json with private = false (NEVER delete it).
+    let Reply::Team { teammates, .. } = save_bot(None, "ChiefTemplate", None) else {
+        panic!("expected Reply::Team");
+    };
+    let chief_id = teammates
+        .iter()
+        .find(|t| t.name == "ChiefTemplate")
+        .unwrap()
+        .id
+        .clone();
+    reach::save(
+        &home,
+        &chief_id,
+        crate::caps::Reach {
+            private: true,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        },
+    )
+    .unwrap();
+    let chief_sidecar = reach::path(&home, &chief_id).unwrap();
+    let Reply::Team { reaches, .. } =
+        save_bot(Some(chief_id.clone()), "ChiefTemplate", Some(false))
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        chief_sidecar.exists(),
+        "template-installed reach.json (private=true -> false) must NOT be deleted"
+    );
+    assert_eq!(
+        reach::load(&home, &chief_id).unwrap(),
+        Some(crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+    assert_eq!(
+        reaches.get(&chief_id),
+        Some(&crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        })
+    );
+
+    // (b) Template-installed bot with { private: false, web: None, hands: false } (20/28 templates):
+    // toggling Private Reach on then off must keep reach.json on disk with private = false.
+    let Reply::Team { teammates, .. } = save_bot(None, "DefaultTemplate", None) else {
+        panic!("expected Reply::Team");
+    };
+    let tpl_id = teammates
+        .iter()
+        .find(|t| t.name == "DefaultTemplate")
+        .unwrap()
+        .id
+        .clone();
+    reach::save(&home, &tpl_id, crate::caps::Reach::default()).unwrap();
+    let tpl_sidecar = reach::path(&home, &tpl_id).unwrap();
+    let _ = save_bot(Some(tpl_id.clone()), "DefaultTemplate", Some(true));
+    assert_eq!(
+        reach::load(&home, &tpl_id).unwrap().map(|r| r.private),
+        Some(true)
+    );
+    let Reply::Team { reaches, .. } =
+        save_bot(Some(tpl_id.clone()), "DefaultTemplate", Some(false))
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        tpl_sidecar.exists(),
+        "template-installed reach.json (private=false -> true -> false) must NOT be deleted"
+    );
+    assert_eq!(
+        reach::load(&home, &tpl_id).unwrap(),
+        Some(crate::caps::Reach::default())
+    );
+    assert_eq!(reaches.get(&tpl_id), Some(&crate::caps::Reach::default()));
+
+    // (c) Plain hand-made bot with no initial sidecar toggled on then off deletes the toggle-created sidecar.
+    let Reply::Team { teammates, .. } = save_bot(None, "PlainBot", None) else {
+        panic!("expected Reply::Team");
+    };
+    let plain_id = teammates
+        .iter()
+        .find(|t| t.name == "PlainBot")
+        .unwrap()
+        .id
+        .clone();
+    let plain_sidecar = reach::path(&home, &plain_id).unwrap();
+    assert!(!plain_sidecar.exists());
+    let _ = save_bot(Some(plain_id.clone()), "PlainBot", Some(true));
+    assert!(plain_sidecar.exists());
+    let Reply::Team { reaches, .. } = save_bot(Some(plain_id.clone()), "PlainBot", Some(false))
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        !plain_sidecar.exists(),
+        "toggle-created reach.json on plain bot must be deleted when toggled back off"
+    );
+    assert_eq!(reach::load(&home, &plain_id).unwrap(), None);
+    assert!(!reaches.contains_key(&plain_id));
+
+    let _ = fs::remove_dir_all(home);
 }

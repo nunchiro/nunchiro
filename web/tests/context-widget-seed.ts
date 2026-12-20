@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { expect } from './fixtures/chat/harness';
 import type { Session } from '../src/types';
 
-type Counts = { used: number; window: number; model?: string; breakdown?: unknown };
+type Counts = { used: number; window: number; used_percentage?: number; model?: string; breakdown?: unknown };
 /** `after`: the breakdown the core reports once a refresh came in (Claude wrote its /context table). */
 export async function fake(page: Page, counts: Counts, after?: unknown) {
   const overrides = new Map<string, Partial<Session> | ((s: Session) => Partial<Session>)>();

@@ -5,6 +5,8 @@ declare module '../index' {
     'lead.tag': true;
     'lead.leads': true;
     'lead.leadsNote': true;
+    'lead.privateReach': true;
+    'lead.privateReachNote': true;
     'room.kind.team': true;
     'room.kind.typed': true;
     'lead.add': true;
@@ -91,6 +93,8 @@ export const en = {
   'lead.tag': 'Lead',
   'lead.leads': 'Leads this place',
   'lead.leadsNote': 'A Lead plans the work of its project and opens the other bots. Each project has one Lead. If you choose another Lead, the role moves.',
+  'lead.privateReach': 'Private Reach (personal data & life bridges)',
+  'lead.privateReachNote': 'Allows this bot to use Layer 1 life bridges (Mail, Calendar, Notes, Reminders) and disables open-web browsing on its seat. Start a new seat after changing.',
   'room.kind.team': 'Team',
   'room.kind.typed': 'In its terminal',
   'lead.add': 'Add a Lead to this project…',
@@ -173,6 +177,8 @@ export const ko = {
   'lead.tag': '리더',
   'lead.leads': '이곳의 리더',
   'lead.leadsNote': '리더는 이곳의 일을 계획하고 이곳의 다른 팀원을 엽니다. 한 곳에 리더는 하나이며, 다른 팀원을 고르면 역할이 옮겨 갑니다.',
+  'lead.privateReach': '비공개 도달 범위 (개인 데이터 및 생활 브리지)',
+  'lead.privateReachNote': '이 봇이 1계층 생활 브리지(메일, 캘린더, 메모, 미리 알림)를 사용하도록 허용하고 이 자리의 열린 웹 브라우징을 끕니다. 변경 후 새 자리를 시작하세요.',
   'room.kind.team': '팀',
   'room.kind.typed': '터미널로 보냄',
   'lead.add': '이 프로젝트에 리더 추가…',
@@ -255,6 +261,8 @@ export const ja = {
   'lead.tag': 'リーダー',
   'lead.leads': 'この場所のリーダー',
   'lead.leadsNote': 'リーダーはこの場所の作業を計画し、ほかのチームメイトを開きます。リーダーは場所ごとに一人で、別のチームメイトを選ぶと役割が移ります。',
+  'lead.privateReach': 'プライベートリーチ（個人データと生活ブリッジ）',
+  'lead.privateReachNote': 'このボットが第 1 層の生活ブリッジ（メール、カレンダー、メモ、リマインダー）を使えるようにし、この席でのオープンなウェブ閲覧を無効にします。変更後は新しい席を開始してください。',
   'room.kind.team': 'チーム',
   'room.kind.typed': 'ターミナルに入力',
   'lead.add': 'このプロジェクトにリーダーを追加…',
@@ -337,6 +345,8 @@ export const zhHans = {
   'lead.tag': '负责人',
   'lead.leads': '负责此处',
   'lead.leadsNote': '负责人规划此处的工作，并打开这里的其他队友。每处只有一个负责人；选择另一个会转移这个角色。',
+  'lead.privateReach': '私密触达（个人数据与生活桥接）',
+  'lead.privateReachNote': '允许此机器人使用第 1 层生活桥接（邮件、日历、备忘录、提醒事项），并禁用其席位的公开网页浏览。更改后请启动新席位。',
   'room.kind.team': '团队',
   'room.kind.typed': '在终端中输入',
   'lead.add': '为此项目添加负责人…',
@@ -419,6 +429,8 @@ export const zhHant = {
   'lead.tag': '負責人',
   'lead.leads': '負責此處',
   'lead.leadsNote': '負責人規劃此處的工作，並開啟這裡的其他隊友。每處只有一個負責人；選擇另一個會轉移這個角色。',
+  'lead.privateReach': '私密觸達（個人資料與生活橋接）',
+  'lead.privateReachNote': '允許此機器人使用第 1 層生活橋接（郵件、行事曆、備忘錄、提醒事項），並停用其席位的公開網頁瀏覽。變更後請啟動新席位。',
   'room.kind.team': '團隊',
   'room.kind.typed': '在終端中輸入',
   'lead.add': '為此專案新增負責人…',
@@ -501,6 +513,8 @@ export const es = {
   'lead.tag': 'Líder',
   'lead.leads': 'Lidera este lugar',
   'lead.leadsNote': 'Un líder planifica el trabajo de su lugar y abre a los demás compañeros. Cada lugar tiene un líder. Si eliges otro líder, el rol pasa a él.',
+  'lead.privateReach': 'Alcance privado (datos personales y puentes de vida)',
+  'lead.privateReachNote': 'Permite a este bot usar los puentes de vida de nivel 1 (Correo, Calendario, Notas, Recordatorios) y desactiva la navegación web abierta en su puesto. Inicia un puesto nuevo tras cambiarlo.',
   'room.kind.team': 'Equipo',
   'room.kind.typed': 'En su terminal',
   'lead.add': 'Añadir un líder a este proyecto…',
@@ -583,6 +597,8 @@ export const fr = {
   'lead.tag': 'Responsable',
   'lead.leads': 'Dirige ce lieu',
   'lead.leadsNote': 'Un responsable planifie le travail de son lieu et ouvre ses autres coéquipiers. Un responsable par lieu : en choisir un autre lui transmet le rôle.',
+  'lead.privateReach': 'Portée privée (données personnelles et ponts de vie)',
+  'lead.privateReachNote': 'Autorise ce bot à utiliser les ponts de vie de niveau 1 (Mail, Calendrier, Notes, Rappels) et désactive la navigation web ouverte sur son poste. Démarrez un nouveau poste après modification.',
   'room.kind.team': 'Équipe',
   'room.kind.typed': 'Dans son terminal',
   'lead.add': 'Ajouter un responsable à ce projet…',
@@ -665,6 +681,8 @@ export const pt = {
   'lead.tag': 'Líder',
   'lead.leads': 'Lidera este lugar',
   'lead.leadsNote': 'Um líder planeja o trabalho do seu lugar e abre os outros colegas dele. Um líder por lugar: escolher outro passa o papel para ele.',
+  'lead.privateReach': 'Alcance privado (dados pessoais e pontes de vida)',
+  'lead.privateReachNote': 'Permite que este bot use pontes de vida da camada 1 (Mail, Calendário, Notas, Lembretes) e desativa a navegação web aberta no seu assento. Inicie um novo assento após alterar.',
   'room.kind.team': 'Equipe',
   'room.kind.typed': 'No terminal',
   'lead.add': 'Adicionar um líder a este projeto…',

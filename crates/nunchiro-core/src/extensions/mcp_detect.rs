@@ -79,8 +79,18 @@ fn unreadable(path: &Path) -> String {
     format!("{} (cannot be read)", path.display())
 }
 
+const MAX_PRIVATE_NAME_CHARS: usize = 64;
+
+fn cap_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.chars().nth(MAX_PRIVATE_NAME_CHARS).is_none() {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let prefix: String = name.chars().take(MAX_PRIVATE_NAME_CHARS - 1).collect();
+    std::borrow::Cow::Owned(format!("{prefix}…"))
+}
+
 fn named(name: &str, path: &Path) -> String {
-    format!("\"{name}\" in {}", path.display())
+    format!("\"{}\" in {}", cap_name(name), path.display())
 }
 
 fn read_json(path: &Path) -> Result<Option<serde_json::Value>, String> {
@@ -130,13 +140,36 @@ fn enabled_names(val: Option<&serde_json::Value>) -> Result<Vec<String>, ()> {
     }
 }
 
+fn format_private_names(list: &[String], location: &str) -> Private {
+    const MAX_SHOWN: usize = 4;
+    let mut seen = std::collections::HashSet::new();
+    let mut shown: Vec<&str> = Vec::with_capacity(MAX_SHOWN);
+    for name in list {
+        let s = name.as_str();
+        if name_is_private(s) && seen.insert(s) && shown.len() < MAX_SHOWN {
+            shown.push(s);
+        }
+    }
+    if seen.is_empty() {
+        return None;
+    }
+    let extra = seen.len().saturating_sub(MAX_SHOWN);
+    let joined = shown
+        .iter()
+        .map(|n| format!("\"{}\"", cap_name(n)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if extra > 0 {
+        Some(format!("{joined} (+{extra} more) in {location}"))
+    } else {
+        Some(format!("{joined} in {location}"))
+    }
+}
+
 fn first_private(list: Result<Vec<String>, ()>, path: &Path) -> Private {
     match list {
         Err(()) => Some(unreadable(path)),
-        Ok(list) => list
-            .iter()
-            .find(|name| name_is_private(name))
-            .map(|name| named(name, path)),
+        Ok(list) => format_private_names(&list, &path.display().to_string()),
     }
 }
 
@@ -400,10 +433,7 @@ pub(crate) fn mcp_config_value_private(value: &str) -> Private {
         let doc = serde_json::from_str(value).map_err(|_| ());
         match doc.and_then(|doc| doc_server_names(&doc)) {
             Err(()) => Some("an --mcp-config value (cannot be read)".to_string()),
-            Ok(list) => list
-                .iter()
-                .find(|name| name_is_private(name))
-                .map(|name| format!("\"{name}\" in an --mcp-config value")),
+            Ok(list) => format_private_names(&list, "an --mcp-config value"),
         }
     } else if Path::new(value).is_relative() {
         Some(format!(
@@ -437,10 +467,7 @@ pub(crate) fn settings_value_private(value: &str) -> Private {
     };
     let found = |list: Result<Vec<String>, ()>| match list {
         Err(()) => unreadable(),
-        Ok(list) => list
-            .into_iter()
-            .find(|name| name_is_private(name))
-            .map(|name| format!("\"{name}\" in a --settings value")),
+        Ok(list) => format_private_names(&list, "a --settings value"),
     };
     // No config folder is known here, so any plugin it turns on counts as private (`enabled_plugins_private`).
     let place = Path::new("a --settings value");
@@ -521,10 +548,10 @@ fn codex_config_private(path: &Path) -> Private {
     };
     match table.get("mcp_servers") {
         None => None,
-        Some(toml::Value::Table(servers)) => servers
-            .keys()
-            .find(|name| name_is_private(name))
-            .map(|name| named(name, path)),
+        Some(toml::Value::Table(servers)) => {
+            let list: Vec<String> = servers.keys().cloned().collect();
+            format_private_names(&list, &path.display().to_string())
+        }
         Some(_) => Some(unreadable(path)),
     }
 }

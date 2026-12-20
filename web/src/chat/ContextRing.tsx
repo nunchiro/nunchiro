@@ -18,6 +18,14 @@ export function contextFillPercent(value: Extract<SessionContext, { type: 'sessi
   return (Math.min(value.used, value.window) / value.window) * 100;
 }
 
+/** Displayed percentage paired directly with `used / window` so the ratio and percentage always agree. */
+export function contextWindowPercent(value: Extract<SessionContext, { type: 'session_context' }>): number {
+  if (Number.isFinite(value.used) && value.used >= 0 && Number.isFinite(value.window) && value.window > 0) {
+    return (Math.min(value.used, value.window) / value.window) * 100;
+  }
+  return contextFillPercent(value);
+}
+
 function readContext(core: CoreClient, id: string, mode: 'view' | 'ended' | 'tick', deliver: (value: SessionContext | null) => void) {
   let cache = caches.get(core);
   if (!cache) { cache = new Map(); caches.set(core, cache); }

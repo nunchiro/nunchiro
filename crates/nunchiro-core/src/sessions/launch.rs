@@ -124,6 +124,9 @@ pub struct Launch {
     /// Started with no MCP server of the owner's (`Session::no_mcp`): asked by `NO_MCP_ARG`, or kept from the session a
     /// resume or restart continues; `prepare` settles it and `spawn` records it.
     pub(super) no_mcp: bool,
+    /// True only when explicit `NO_MCP_ARG` (`--no-mcp`) was passed on this launch (never set by
+    /// `without_owner_mcp` for `private = false` bots or by non-Home side chat).
+    pub(super) explicit_no_mcp: bool,
     pub(crate) read_only: bool,
     pub(super) keep_open: bool,
     /// Explicit `HANDS_ARG` (`--nunchiro-hands`) requested on this start (or resumed Hands run).
@@ -332,8 +335,10 @@ impl Launch {
     pub(crate) fn take_no_mcp_arg(&mut self) {
         let asked = self.start.args.len();
         self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
+        let had_no_mcp_arg = self.start.args.len() != asked;
         // Or kept from the session this resume or restart continues (`Sessions::launch`).
-        self.no_mcp |= self.start.args.len() != asked;
+        self.no_mcp |= had_no_mcp_arg;
+        self.explicit_no_mcp |= had_no_mcp_arg;
         let ro_before = self.start.args.len();
         self.start
             .args
@@ -725,6 +730,7 @@ impl Launch {
             skills,
             legacy_home_connectors_off: legacy_off,
             request_no_mcp: self.no_mcp || (side && !self.home_lock),
+            explicit_no_mcp: self.explicit_no_mcp,
             acp_variant,
             acp_isolation_proved,
             parent_grants,
@@ -1100,6 +1106,16 @@ impl Launch {
     ) -> Result<(), String> {
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let asked_mode = self.no_mcp;
+        if !self.home_lock
+            && self.explicit_no_mcp
+            && self.start.kind == AgentKind::Acp
+            && grants.native_mcp != crate::api::NativeMcp::Off
+        {
+            return Err(
+                "this ACP runtime does not support --no-mcp isolation (native MCP isolation is not proved)"
+                    .into(),
+            );
+        }
         let explicit_no_mcp = !self.home_lock
             && (self.no_mcp || side)
             && (self.start.kind != AgentKind::Acp
@@ -1488,6 +1504,7 @@ pub(super) fn codex_restart_needs_isolation(
         skills: Vec::new(),
         legacy_home_connectors_off: legacy_off,
         request_no_mcp: false,
+        explicit_no_mcp: false,
         acp_variant: String::new(),
         acp_isolation_proved: false,
         parent_grants: parent_grants.cloned(),

@@ -140,6 +140,8 @@ export interface WtRowProps {
   sessions?: Session[];
   /** A Lead (a Level 1 session with children): its face takes the place of the left bar, its ring the bar's colour. */
   lead?: { face: ReactNode; ring: Ring };
+  /** A non-lead bot's face in place of the provider logo, keeping normal non-lead row styling and state marks. */
+  face?: ReactNode;
   /** The Lead's live children: `· N` after the name, which opens the Inspector's Lineage. */
   pill?: { n: number; tone?: 'need' | 'fail'; label: string; onOpen: () => void };
   /** The pill of the machine the row runs on (Sidebar.tsx draws it), when that is not the context machine. */
@@ -178,7 +180,7 @@ export function Provider({ s }: { s?: Session }) {
 /** One sidebar row in the shared grammar (docs/design/tree-and-permissions.md): a left status bar or a Lead's face and ring,
  *  the provider mark, the name with its count and machine pills, then the static `[time] [mark]` slot. The tooltip and the
  *  label keep the whole words. */
-export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, pill, machine, pinned, slotLabel, t = enT }: WtRowProps) {
+export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, face, pill, machine, pinned, slotLabel, t = enT }: WtRowProps) {
   const [tap, setTap] = useState(false); // touch has no hover or focus ring: a tap shows the tooltip until the next tap elsewhere
   const [off, setOff] = useState(false); // Escape hides it until the pointer or focus comes back
   const [hot, setHot] = useState(false); // pointer or focus is on the row: Escape is listened for on the window, as the app's tooltip does
@@ -267,6 +269,10 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
         (lead ? (
           <span className="lface" data-ring={lead.ring} aria-hidden>
             {lead.face}
+          </span>
+        ) : face ? (
+          <span className="lface" aria-hidden>
+            {face}
           </span>
         ) : (
           <span className="pm" aria-hidden>

@@ -89,9 +89,9 @@ test('add_leader_menu_and_palette (990 c3): the project head menu adds a leader 
   await expect.poll(() => sessions(core).find((s) => s.teammate === mate.id)?.id ?? '').not.toBe('');
   const seat = sessions(core).find((s) => s.teammate === mate.id)!;
   await expect(app.locator(`.tab[data-tab="${seat.id}"]`)).toHaveAttribute('aria-selected', 'true');
-  // Owner 11-17: the lead's row is the project's first row, above the shell that was there before it.
+  // The lead's row is the project's only row: the shell that was there before it is a tab.
   await app.locator(`.tab[data-tab="${seat.id}"]`).click(); // the tree holds its rows while the pointer or the focus is in it
-  await expect(app.locator('.tree .grp[data-project] .row.wt2')).toHaveCount(2);
+  await expect(app.locator('.tree .grp[data-project] .row.wt2')).toHaveCount(1);
   await expect(app.locator('.tree .grp[data-project] .row.wt2').first()).toHaveAttribute('data-menu-session', seat.id);
 
   // The project has its lead: the menu and the palette no longer offer one.
@@ -160,7 +160,7 @@ test('leader_is_findable (owner 11-17): the New session list has a Leader row, t
   await line.getByRole('button', { name: "Don't suggest a leader" }).click();
   await expect(line).toHaveCount(0);
   await app.reload();
-  await expect(app.locator('.tree .grp[data-project] .row.wt2').first()).toBeVisible();
+  await expect(app.locator('.tree .grp[data-project] .row.head').first()).toBeVisible();
   await expect(app.locator('[data-lead-suggest]')).toHaveCount(0);
 });
 

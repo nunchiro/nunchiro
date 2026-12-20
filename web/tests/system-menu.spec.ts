@@ -92,14 +92,15 @@ test('board_notification_click_focuses_its_card', async ({ app, core }) => {
   await expect(card(app, 'new')).toBeFocused();
 });
 
-// AK-2: the default layout always hosts the Needs you tray, so a board notification click focuses its tray card.
-test('board_notification_click_in_default_layout_focuses_tray_card', async ({ app, core }) => {
+// The default layout has no Needs you tray, so a board notification click opens the Board, where its card is.
+test('board_notification_click_in_default_layout_opens_the_board', async ({ app, core }) => {
   board(core, false);
   const p = core.project('gamma');
   core.shell(p, 'gamma shell');
   await openWindow(app);
   cards(core, ['here'], p);
-  await expect(card(app, 'here')).toBeVisible();
+  await expect(app.locator('#icon-board')).toHaveAccessibleName(/1 card needs you/); // the window has the item
+  await expect(card(app, 'here')).toHaveCount(0);
   await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:notify.click', { detail: { item: 'integration:roadmap:here@1' } })));
-  await expect(card(app, 'here')).toBeFocused();
+  await expect(app.locator('.bcard').filter({ hasText: 'Card here' })).toBeVisible();
 });

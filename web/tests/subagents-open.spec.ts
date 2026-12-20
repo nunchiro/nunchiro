@@ -256,7 +256,7 @@ plain('finished_acp_children_stay_in_lineage: ACP children that ended have no si
   await app.waitForTimeout(300); // the reply has rendered
   // Spec §1.1: finished children live in Lineage > Previous agents only; the session draws no Lead face or pill for them.
   await expect(app.locator('.tree .l2')).toHaveCount(0);
-  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${s.id}"]`)).not.toHaveAttribute('data-lead', '');
+  await expect(app.locator(`.tree button.row.wt2[data-menu-session="${s.id}"]`)).toHaveCount(0); // no Lead, so no row
 });
 
 /** A shell session that prints its token, started by `token`'s session (or the owner). */

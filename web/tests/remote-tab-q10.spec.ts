@@ -47,7 +47,7 @@ test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to i
   core.shell(core.project('local'), 'beta');
   const projects = app.getByRole('navigation', { name: 'Projects' });
   await expect(projects.locator('[data-machine-pill="macbook"]')).toBeVisible();
-  await projects.getByRole('button', { name: /^remote agent,/ }).click();
+  await app.locator('.grp[data-project="app"] .row.head .n b').click(); // an ordinary session has no row: its project's head opens it
   const term = app.locator('.xterm-rows');
   await expect(term.filter({ hasText: 'remote$ hello' })).toHaveCount(1);
   // Older-protocol remote asked once for chat, then fell back cleanly to PTY without retrying.
@@ -55,12 +55,11 @@ test('remote_tab_q10: an older-protocol remote agent tab falls back cleanly to i
   await app.getByRole('textbox', { name: 'Terminal: remote agent (claude)' }).focus();
   await app.keyboard.type('x');
   await expect.poll(() => frames.some((f) => (f.request as { op?: string; text?: string } | undefined)?.op === 'send_text' && (f.request as { text?: string }).text === 'x')).toBe(true);
-  // The machine pushes a permission prompt: the Needs you strip shows it as a local one does, and its answer is the plain
-  // `answer` the core forwards to the machine.
+  // The machine pushes a permission prompt: its tab has no composer to show a card above, so Decisions lists it, and its
+  // answer is the plain `answer` the core forwards to the machine.
   asking = true;
   core.shell(core.project('local'), 'gamma');
-  const needsYou = app.getByRole('region', { name: 'Needs you' });
-  await needsYou.getByRole('button', { name: 'Open', exact: true }).click();
-  await needsYou.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: /^Decisions/ }).click();
+  await app.getByRole('complementary', { name: 'Right sidebar' }).getByRole('button', { name: 'Allow', exact: true }).click();
   await expect.poll(() => frames.some((f) => (f.request as { op?: string; item?: string } | undefined)?.op === 'answer' && (f.request as { item?: string }).item === ASK.id)).toBe(true);
 });

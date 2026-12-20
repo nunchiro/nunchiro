@@ -13,7 +13,7 @@ import type { Page } from '@playwright/test';
 const timer = (app: Page, id: string) => app.locator(`.row.wt2[data-hint-session="${id}"] .cache`);
 async function idle(app: Page, core: Core, ttl?: number) {
   if (ttl) await app.addInitScript((v) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ features: { 'tree.cache_ttl': v } })), ttl);
-  const s = core.agent(core.project('p'), 'alpha', 'x');
+  const s = core.agent(core.project('p'), 'alpha', 'x', true); // a worktree's: the countdown is on a row
   await openWindow(app, {}, core);
   core.hook(s.id, 'UserPromptSubmit');
   // The countdown starts at a stop the window saw after a turn it saw: wait for the row to read working first.
@@ -54,8 +54,8 @@ test('cache_timer_one_hour_setting_and_off_switch: 1 h counts from 60:00; Settin
 test('cache_timer_tracks_every_project_with_a_scoped_files_view: a Files view nested under p takes nothing from q', async ({ app, core }) => {
   // The tracking is the window's (App.tsx): a widget scoped to one project once pruned every other project's sessions.
   const p = core.project('p');
-  const a = core.agent(p, 'alpha', 'x');
-  const b = core.agent(core.project('q'), 'beta', 'x');
+  const a = core.agent(p, 'alpha', 'x', true);
+  const b = core.agent(core.project('q'), 'beta', 'x', true);
   const bars = { ...defaultBars(), nest: { [p]: ['files'] }, open: { [`${p}::files`]: true } };
   await app.addInitScript((v) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ bars: v })), bars);
   await openWindow(app, {}, core);

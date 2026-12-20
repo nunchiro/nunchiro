@@ -29,7 +29,7 @@ test('tab_click_then_paste: clicking a chat tab focuses its composer', async ({ 
 
 test('tree_click_then_paste: clicking a session row in the tree focuses its composer', async ({ page, chatCore }) => {
   const a = chatCore.chat('a', true, false, 'p');
-  const b = chatCore.chat('b', true, false, 'p');
+  const b = chatCore.chat('b', true, true, 'p'); // a worktree's session has a row
   await openChat(page, a.id);
   await page.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`).click();
   await shown(page, b.id);

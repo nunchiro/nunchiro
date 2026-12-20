@@ -31,7 +31,7 @@ test('limit_band_resume_and_row_state: a live limited session shows its band and
   const resets = resetAhead();
   fs.writeFileSync(path.join(core.home, 'screen'), `You've hit your 5-hour limit · resets ${resets} (Local)\r\n/rate-limit-options\r\n`);
   const project = core.project('demo');
-  const session = core.cli('session', 'start', '--kind', 'claude', '--project', project, '--label', 'calm').session as { id: string };
+  const session = core.cli('session', 'start', '--kind', 'claude', '--project', project, '--worktree', '--label', 'calm').session as { id: string };
   await expect.poll(() => core.screen(session.id)).toContain("You've hit your 5-hour limit");
 
   await openWindow(app);
@@ -86,7 +86,7 @@ test('limit_band_fail_scene: a refused arm says why on the band and keeps the bu
   fs.writeFileSync(path.join(core.home, 'bin', 'claude'), FAKE, { mode: 0o700 });
   fs.writeFileSync(path.join(core.home, 'screen'), `You've hit your 5-hour limit · resets ${resetAhead()} (Local)\r\n/rate-limit-options\r\n`);
   const project = core.project('demo');
-  const session = core.cli('session', 'start', '--kind', 'claude', '--project', project, '--label', 'calm').session as { id: string };
+  const session = core.cli('session', 'start', '--kind', 'claude', '--project', project, '--worktree', '--label', 'calm').session as { id: string };
   await expect.poll(() => core.screen(session.id)).toContain("You've hit your 5-hour limit");
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();

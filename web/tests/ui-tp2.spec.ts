@@ -66,7 +66,7 @@ async function harness(app: Page, opts: Opts = {}) {
 function nunchiro(core: Core) {
   openQuiet(core);
   const p = core.project('nunchiro');
-  const ids = Object.fromEntries(['Lead SP2d', 'perf-probe', 'split-fix', 'old-done', 'notes', 'build'].map((l) => [l, core.shell(p, l).id]));
+  const ids = Object.fromEntries(['Lead SP2d', 'perf-probe', 'split-fix', 'old-done', 'notes', 'build'].map((l) => [l, (l === 'notes' || l === 'build' ? core.wtShell(p, l) : core.shell(p, l)).id]));
   const patch: Record<string, P> = {
     'Lead SP2d': { st: 'work', kind: 'claude', age: 102 },
     'perf-probe': { st: 'need', parent: 'Lead SP2d', age: 12 },
@@ -129,7 +129,7 @@ test('two_levels_by_default: children leave the sidebar; the Lead carries a face
 test('row_slot_is_time_then_static_mark: A2, W53, M04 and the check; a count for two asks; no hand emoji, no animation', async ({ app, core }) => {
   openQuiet(core);
   const p = core.project('slots');
-  const ids = Object.fromEntries(['asker', 'two-asks', 'worker', 'sleeper', 'finished', 'broken'].map((l) => [l, core.shell(p, l).id]));
+  const ids = Object.fromEntries(['asker', 'two-asks', 'worker', 'sleeper', 'finished', 'broken'].map((l) => [l, core.wtShell(p, l).id]));
   const set = await harness(app);
   await openWindow(app, {}, core);
   set({ asker: { st: 'need', age: 12 }, 'two-asks': { st: 'need', asks: 2, age: 30 }, worker: { st: 'work', age: 134 }, sleeper: { st: 'idle', age: 42 }, finished: { st: 'ended', age: 4 }, broken: { st: 'fail', age: 27 } });
@@ -159,7 +159,7 @@ test('row_slot_is_time_then_static_mark: A2, W53, M04 and the check; a count for
 
 test('head_bars: blue, orange, red, green in that order; 1 is a bare bar, 2+ has a number; dim open, full folded; jump, popover and Clean N merged', async ({ app, core }) => {
   const { p, ids, patch } = nunchiro(core);
-  core.shell(p, 'crash');
+  core.wtShell(p, 'crash');
   const set = await harness(app, { gone: [{ project: p, name: 'merged-a' }] });
   await openWindow(app, {}, core);
   set({ ...patch, crash: { st: 'fail', age: 27 } });
@@ -200,8 +200,8 @@ test('head_bars: blue, orange, red, green in that order; 1 is a bare bar, 2+ has
 
 test('machines: none of it with one Mac; with two, a filter that hides rows but never changes the bars, Group by Machine as a band, a pill on remote rows', async ({ app, core }) => {
   const { p, ids, patch } = nunchiro(core);
-  ids['remote-bench'] = core.shell(p, 'remote-bench').id;
-  ids['remote-ask'] = core.shell(p, 'remote-ask').id;
+  ids['remote-bench'] = core.wtShell(p, 'remote-bench').id;
+  ids['remote-ask'] = core.wtShell(p, 'remote-ask').id;
   const machines: string[] = [];
   const set = await harness(app, { machines });
   await openWindow(app, {}, core);
@@ -255,7 +255,7 @@ test('no_floating_pill_over_the_last_row: with urgent rows below the fold, nothi
   openQuiet(core);
   // Failed rows are never folded behind "+N": seven projects of four fill more than the tree's height.
   const labels = Array.from({ length: 28 }, (_, i) => `job-${String(i).padStart(2, '0')}`);
-  const ids = labels.map((l, i) => core.shell(core.project(`many-${Math.floor(i / 4)}`), l).id);
+  const ids = labels.map((l, i) => core.wtShell(core.project(`many-${Math.floor(i / 4)}`), l).id);
   const set = await harness(app);
   await openWindow(app, {}, core);
   set(Object.fromEntries(labels.map((l, i) => [l, { st: 'fail' as St, age: 5 + i }])));
@@ -318,23 +318,23 @@ test('failed_child_bubbles: a child in the failed state turns its Lead red, coun
 
 test('filter_never_changes_done_counts: finished sessions and merged worktrees of other machines stay in the green bar', async ({ app, core }) => {
   const { p, ids, patch } = nunchiro(core);
-  core.shell(p, 'far');
+  core.wtShell(p, 'far');
   core.shell(p, 'finished');
   const set = await harness(app, { machines: ['macbook'], gone: [{ project: p, name: 'merged-a' }] });
   await openWindow(app, {}, core);
   set({ ...patch, far: { st: 'work', machine: 'macbook', age: 2 }, finished: { st: 'shut', age: 1 } });
   await link(app);
   const done = bars(app, 'nunchiro').locator('.hb[data-tone="done"]');
-  await expect(done).toHaveText('2');
+  await expect(done).toHaveAttribute('data-n', '2');
   await filterTo(app, /macbook/);
   await letGo(app);
   await expect(row(app, ids.notes)).toHaveCount(0);
-  await expect(done).toHaveText('2');
+  await expect(done).toHaveAttribute('data-n', '2');
 });
 
 test('machine_band_has_tag_and_bars: each band names its standing and counts every seat on it', async ({ app, core }) => {
   const { p, patch } = nunchiro(core);
-  core.shell(p, 'far');
+  core.wtShell(p, 'far');
   const set = await harness(app, { machines: [{ machine: 'macbook', access: 'read-only' }] });
   await openWindow(app, {}, core);
   set({ ...patch, far: { st: 'need', machine: 'macbook', age: 2 } });
@@ -406,7 +406,7 @@ test('core_children_count: a snapshot count makes a Lead and its pill while Leve
 
 test('popover_lead_pill_opens_lineage: the failed popover names the Lead with its face, and its count opens the Inspector', async ({ app, core }) => {
   const { p, ids, patch } = nunchiro(core);
-  core.shell(p, 'crash');
+  core.wtShell(p, 'crash');
   const set = await harness(app);
   await openWindow(app, {}, core);
   set({ ...patch, 'perf-probe': { st: 'dead', parent: 'Lead SP2d', age: 9 }, crash: { st: 'fail', age: 27 } });
@@ -421,8 +421,8 @@ test('popover_lead_pill_opens_lineage: the failed popover names the Lead with it
 
 test('machine_polish: search above 8 machines, the hidden note in bands, one machine pill on a remote-only head', async ({ app, core }) => {
   openQuiet(core);
-  const here = core.shell(core.project('local'), 'mine').id;
-  core.shell(core.project('remote'), 'theirs');
+  const here = core.wtShell(core.project('local'), 'mine').id;
+  core.wtShell(core.project('remote'), 'theirs');
   const machines = ['macbook', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'];
   const set = await harness(app, { machines });
   await openWindow(app, {}, core);

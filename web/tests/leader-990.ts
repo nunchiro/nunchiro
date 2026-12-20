@@ -88,6 +88,12 @@ export async function worker(core: Core, token: string, cwd: string, label: stri
   const id = (asSeat(core, token, 'session', 'start', '--kind', 'shell', '--project', cwd, '--label', label, '--', '/bin/sh', '-c', 'printf "TOKEN=%s.\\n" "$NUNCHIRO_TOKEN"; exec cat').session as { id: string }).id;
   return { id, token: await tokenOf(core, id) };
 }
+/** A shell of the main folder that started another session: a Lead, so it has a row (an ordinary one is a tab only). */
+export async function leadShell(core: Core, project: string, label: string) {
+  const { id } = core.shell(project, label, '/bin/sh', '-c', 'printf "TOKEN=%s.\\n" "$NUNCHIRO_TOKEN"; exec cat');
+  await worker(core, await tokenOf(core, id), project, `${label}-kid`);
+  return { id };
+}
 export function repo(core: Core, name: string) {
   const p = core.project(name);
   const git = (...a: string[]) => execFileSync('git', ['-C', p, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a]);

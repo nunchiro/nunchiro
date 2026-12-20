@@ -21,8 +21,8 @@ test('cli_session_joins_its_project_strip (look 1117 v4f A S2-3)', async ({ app,
   await app.waitForTimeout(500);
   expect(await strip(app)).toEqual([...ids, same.id]);
   await expect(app.locator(`.tab[data-tab="${ids[5]}"]`)).toHaveAttribute('aria-selected', 'true');
-  // Opening it shows its project's strip; the first project's row brings the 13 back, with the tab last shown there.
-  await app.locator('.tree .row.wt2').filter({ hasText: 'wt-t1' }).first().click();
+  // Opening it shows its project's strip; the first project's head brings the 13 back, with the tab last shown there.
+  await app.locator('.tree .grp[data-project="wt-t1"] .row.head .n b').click();
   await expect.poll(() => strip(app)).toEqual([other.id]);
   await app.locator(`.term[data-session="${other.id}"]`).click();
   await app.keyboard.press('Meta+KeyD');

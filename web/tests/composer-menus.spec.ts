@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Core, expect, openWindow, REPO, test, showComposer } from './fixtures';
+import { openSessionFromPalette, type Core, expect, openWindow, REPO, test, showComposer } from './fixtures';
 
 const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
 
@@ -137,15 +137,15 @@ test('menus_per_agent_kind', async ({ app, core }) => {
   const x = setup(core, 'codex');
   const s = setup(core, 'shell');
   await openWindow(app);
-  // Ticket 570: each kind is in its own project, so its tab is not in the strip; the tree row opens it.
-  await app.locator(`button.row.wt2[data-menu-session="${c.id}"]`).click();
+  // Ticket 570: each kind is in its own project, so its tab is not in the strip; the palette opens it.
+  await openSessionFromPalette(app, c.id);
   await ta(app).click();
   await ta(app).pressSequentially('/');
   await expect(opt(slash(app), /^\/btw/)).toBeVisible();
   await expect(opt(slash(app), /^\/ship/)).toBeVisible(); // .claude/commands of the project
   await expect(opt(slash(app), /^\/tdd-lite/)).toBeVisible(); // .claude/skills of the project
   await ta(app).fill('');
-  await app.locator(`button.row.wt2[data-menu-session="${x.id}"]`).click();
+  await openSessionFromPalette(app, x.id);
   await ta(app).click();
   await ta(app).pressSequentially('/');
   await expect(slash(app)).toBeVisible();
@@ -153,7 +153,7 @@ test('menus_per_agent_kind', async ({ app, core }) => {
   await expect(opt(slash(app), /^\/ship/)).toHaveCount(0);
   await expect(opt(slash(app), /^\/permissions/)).toBeVisible(); // OD28-01f: Codex 0.178 replaced /approvals
   await ta(app).fill('');
-  await app.locator(`button.row.wt2[data-menu-session="${s.id}"]`).click();
+  await openSessionFromPalette(app, s.id);
   await showComposer(app); // V2.5-34: a shell's composer is asked for
   await ta(app).click();
   await ta(app).pressSequentially('/');

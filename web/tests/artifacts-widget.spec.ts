@@ -12,8 +12,8 @@ import { artifactServer } from './sandbox-server';
 import { layoutCli } from './d5b';
 
 type Art = Awaited<ReturnType<typeof artifactServer>>;
-// Ticket 570: the strip shows only the selected project's tabs; another project's session opens from its tree row.
-const treeRow = (page: Page, id: string) => page.locator(`button.row.wt2[data-menu-session="${id}"]`);
+// Ticket 570: the strip shows only the selected project's tabs; another project's only session opens from that project's head.
+const projectHead = (page: Page, id: string) => page.locator(`.grp:has(.row.head [data-menu-session="${id}"]) .row.head .n b`);
 const test = chatTest.extend<{ host: { opened: string[] } }, { art: Art }>({
   art: [
     async ({}, use) => {
@@ -144,7 +144,7 @@ test('artifacts widget focus switch: the list follows the focused session within
       if (aw?.querySelector('.ph .r')?.textContent === '리뷰-03' && aw.textContent?.includes('Alpha page')) w.__mixed++;
     }).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  await treeRow(page, b.id).click();
+  await projectHead(page, b.id).click();
   await expect(rows(page)).toHaveText([/Beta page/]);
   expect(await page.evaluate(() => (window as unknown as { __mixed: number }).__mixed)).toBe(0);
   // A placed widget pinned to 리뷰-03 stays on it while focus moves back to alpha.
@@ -322,12 +322,12 @@ test('artifacts widget: Diff list states (not_git, no_commits, truncated) show D
   };
   await expect(dock(page).getByRole('status').nth(1)).toHaveText('This folder is not a git repository, so there are no changes to show.');
   await expect((await diffWords()).getByRole('status')).toHaveText('This folder is not a git repository, so there are no changes to show.');
-  await treeRow(page, empty.id).click();
+  await projectHead(page, empty.id).click();
   await openWidget(page);
   await expect(dock(page).locator('.awnote')).toHaveText('compared with an empty repository · at session start');
   await expect(changed(page)).toHaveText([/a\.txt/]);
   await expect((await diffWords()).locator('.dbase')).toContainText('vs an empty repository · this checkout since session start');
-  await treeRow(page, huge.id).click();
+  await projectHead(page, huge.id).click();
   await openWidget(page);
   await expect(dock(page).getByRole('note')).toHaveText('Showing the first 2000 files; more changed.', { timeout: 15_000 });
   await expect((await diffWords()).getByRole('note')).toHaveText('Showing the first 2000 files; more changed.', { timeout: 15_000 });

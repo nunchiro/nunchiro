@@ -60,21 +60,26 @@ test('ended_session_restart_and_close: palette', async ({ app, core }) => {
   await expect.poll(() => snap(core).filter((s) => s.state === 'running').length).toBe(1);
 });
 
-test('ended_session_restart_and_close: tree row', async ({ app, core }) => {
+test('ended_session_restart_and_close: done bar', async ({ app, core }) => {
   const p = core.project('demo');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
+  // An ordinary session has no row in the tree: once it ends, its project's green bar counts it and lists it.
+  const line = (id: string) => app.locator(`.hpop .hpop-row[data-row="${id}"]`);
+  const listed = async (id: string) => {
+    await expect(row(app, id)).toHaveCount(0);
+    await app.locator(`.tree .hb[data-tone="done"][data-ids~="${id}"]`).click();
+    await line(id).click({ button: 'right' });
+  };
   const first = await ended(app, core, p, 'job');
-  await expect(row(app, first)).toBeVisible(); // ticket 1022: a session the window saw end keeps its row for 10 minutes
-  await row(app, first).click({ button: 'right' });
+  await listed(first);
   await expect(menu(app).getByRole('menuitem', { name: 'Restart session' })).not.toHaveAttribute('aria-disabled', 'true');
   await menu(app).getByRole('menuitem', { name: 'Close session' }).click();
   await expect.poll(() => stateOf(core, first)).toBeUndefined();
   await expect(app.getByRole('button', { name: /Undo/ })).toBeVisible(); // "Closed job", the core's 10 s window
-  await expect(row(app, first)).toHaveCount(0); // the closed row goes at once, not when the pointer leaves the tree
+  await app.keyboard.press('Escape');
   const second = await ended(app, core, p, 'second');
-  await expect(row(app, second)).toBeVisible();
-  await row(app, second).click({ button: 'right' });
+  await listed(second);
   await menu(app).getByRole('menuitem', { name: 'Restart session' }).click();
   await expect.poll(() => snap(core).filter((s) => s.state === 'running').length).toBe(1);
 });
@@ -88,8 +93,8 @@ test('restart_one_rule: off with its reason while the session runs, offered ever
   const p = core.project('demo');
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
-  const s = core.shell(p, 'job', '/bin/sh', '-c', 'read x; exit 0');
-  const agent = core.agent(p, 'helper', 'go');
+  const s = core.wtShell(p, 'job', '/bin/sh', '-c', 'read x; exit 0'); // worktrees: each has a row and a tab
+  const agent = core.agent(p, 'helper', 'go', true);
   await expect(tab(app, s.id)).toBeVisible();
   const restart = () => menu(app).locator('[data-command="session.restart"]');
   const before = snap(core).map((x) => x.id).sort();
@@ -202,8 +207,8 @@ for (const late of ['reply', 'snapshot'] as const) {
     await expect.poll(() => snap(core).filter((x) => x.state === 'running').map((x) => x.label)).toEqual(['sh2']);
     const next = snap(core).find((x) => x.state === 'running')!.id;
     if (late === 'reply') {
-      // The window has the new session (a snapshot showed it: its row is in the tree) and not yet the reply.
-      await expect(row(app, next)).toBeVisible();
+      // The window has the new session (a snapshot showed it: the project's head counts it) and not yet the reply.
+      await expect(app.locator('.grp[data-project="demo"] .head .r')).toHaveAttribute('aria-label', /^1 running/);
       expect(await strip()).toEqual(ids); // the old tab in its slot, and no tab at the end
     } else {
       await expect(tab(app, next)).toBeVisible(); // the reply came first

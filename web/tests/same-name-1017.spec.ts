@@ -57,8 +57,10 @@ test('same_first_message_names_are_numbered_1017: two "ASK" sessions asking at o
   }
   expect([...whos].sort()).toEqual(['ASK 1', 'ASK 2']);
   await app.locator('.tabs').screenshot({ path: shot('tabs') });
-  await expect(app.getByRole('button', { name: /^ASK 1, / })).toHaveCount(1);
-  await expect(app.getByRole('button', { name: /^ASK 2, / })).toHaveCount(1);
+  // The tree: the project's orange bar lists both by the same names.
+  await app.locator('.tree .row.head .hb[data-tone="need"]').click();
+  for (const name of ['ASK 1', 'ASK 2']) await expect(app.locator('.hpop .hpop-row').filter({ hasText: name })).toHaveCount(1);
+  await app.keyboard.press('Escape');
   await app.keyboard.press('Meta+k');
   await app.getByRole('combobox').first().fill('ASK');
   await expect(app.locator(`#palette-list [data-command="session.open.${a.id}"]`)).toContainText('ASK 1');

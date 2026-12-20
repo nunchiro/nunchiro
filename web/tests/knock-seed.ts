@@ -49,7 +49,7 @@ export async function setup(app: Page, core: Core) {
 
   const project = core.project('p');
   const lead = core.agent(project, 'lead', 'x');
-  const worker = core.agent(project, 'parser-fix', 'x');
+  const worker = core.agent(project, 'parser-fix', 'x', true);
   await openWindow(app);
   return { w, lead, worker };
 }

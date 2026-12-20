@@ -32,7 +32,7 @@ const PINNED: Record<string, [string, number, number]> = {
 // Drawer cards with no sessions: [data-card, aria-label, preview markup].
 const CARDS: [string, string, string][] = [
   ['tree', 'Tree widget: waiting slots', '<i class="bar"></i><i class="ln"></i><i class="ln"></i>'],
-  ['needs_you', 'Needs you widget: always-reserved tray', '<span class="txt">Nothing needs you</span>'],
+  ['needs_you', 'Needs you widget: one-line tray', '<span class="txt">Nothing needs you</span>'],
   ['terminal', 'Terminal widget: follows or pinned', '<span class="txt mono">$ _</span>'],
   ['composer', 'Composer widget: hideable', '<span class="box"></span>'],
   ['diff', 'Diff widget: follows or pinned', '<span class="txt mono">±</span>'],

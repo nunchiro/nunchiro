@@ -1,13 +1,16 @@
 # Sidebar tree: two levels and one row grammar
 
-The sidebar lists projects, then the sessions you work with directly. Child agents live in the Inspector's
-**Lineage** section. This note is the short public reference for the code in `web/src/Sidebar.tsx` and `web/src/tree/`.
+The sidebar lists projects, then what each is made of: its Lead and bots, its worktrees and its notes. An ordinary
+session of the main folder lives in the tab strip; child agents live in the Inspector's **Lineage** section. This note is the short public reference for the code in `web/src/Sidebar.tsx` and `web/src/tree/`.
 
 ## Levels
 
 - **Level 0:** the project head.
-- **Level 1:** Leads, standalone sessions and standalone worktrees. A Lead is always the first row of its project,
-  under every filter and grouping.
+- **Level 1:** Leads, bots and worktrees (with the sessions in them). A Lead is always the first row of its project,
+  under every filter and grouping. A name starts under its project's name.
+- An ordinary session of the main folder has no row: it is a tab, which shows its agent's mark and its state. The head
+  bars count it, so one that works, waits or failed is one click from the head, folded or open. A message that waits for a
+  gap in it shows its sender's face on the tab.
 - **Level 2 (off by default):** the View menu (`⊞`) item **Show running subagents in sidebar** lists a Lead's
   running children one step in, under that Lead. Level 2 is one step in for any depth; there is never a third level.
 - A child is a session that another session started (its `parent`), a seat a Lead staffed, or a provider subagent
@@ -28,13 +31,16 @@ Every row (Level 1, Level 2, the head-bar popovers and Lineage) has the same par
 A waiting row has no line under it: the command and **Allow** / **Deny** are on the decision card above the composer
 and in Decisions.
 
-Nothing in a row animates. A finished row stays 10 minutes with a green bar, then counts in the head's green bar.
+Nothing in a row animates. A finished row stays 10 minutes with a green bar, then counts in the head's green bar; a
+session that had no row counts there at once. A finished session whose agent can start again reads "resumable" in its
+tip, its tab, its header and its slot.
 
 ## Head bars
 
 A project head (and a folded group head) shows up to four bars, in this order: **blue** working, **orange** needs
 you, **red** failed, **green** done today (merged or removed worktrees count as done). A bar for one session is a bare
-bar; two or more add the number. The bars count every seat, hidden children included.
+bar; two or more add the number, and the green number says "done" (a narrow sidebar leaves the word out). The bars count
+every seat: hidden children and the sessions with no row included.
 
 - One item: a click jumps to it.
 - Two or more, or green: a click opens a popover of Level 1 rows; the green one ends with **Clean N merged** and a

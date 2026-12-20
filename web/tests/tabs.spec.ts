@@ -18,7 +18,7 @@ const three = (core: Core) => {
   return ['one', 'two', 'three'].map((l) => core.shell(p, l).id);
 };
 
-test('rename by double-click saves the typed text through the core label; tab, sidebar and palette show it; reload keeps it', async ({ app, core }) => {
+test('rename by double-click saves the typed text through the core label; tab and palette show it; reload keeps it', async ({ app, core }) => {
   const [a] = three(core);
   await openWindow(app);
   await app.locator(`.tab[data-tab="${a}"]`).dblclick();
@@ -28,7 +28,6 @@ test('rename by double-click saves the typed text through the core label; tab, s
   await expect(field(app)).toHaveCount(0);
   expect(labelOf(core, a)).toBe('build lane');
   await expect(app.locator(`.tab[data-tab="${a}"]`)).toContainText('build lane');
-  await expect(app.locator('.tree, .ar').getByText('build lane').first()).toBeVisible();
   await app.keyboard.press('Meta+KeyK');
   await expect(app.getByRole('dialog', { name: 'Command palette' }).locator(`[data-command="session.open.${a}"]`)).toContainText('build lane');
   await app.keyboard.press('Escape');

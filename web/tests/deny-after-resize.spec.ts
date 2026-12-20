@@ -4,7 +4,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
-import { asking } from './decision-rows-seed';
 
 test('deny_after_the_tab_resized_the_prompt: the core still reads the prompt and Deny goes through', async ({ app, core }) => {
   const a = core.agent(core.project('demo'), 'a', 'go');
@@ -12,8 +11,7 @@ test('deny_after_the_tab_resized_the_prompt: the core still reads the prompt and
   await expect.poll(() => core.screen(a.id), { timeout: 8000 }).toContain('Do you want to proceed?');
   await openWindow(app);
   await app.locator(`.tab[data-tab="${a.id}"]`).click(); // the tab's terminal fits: a resize
-  const line = asking(app, a.id);
-  await expect(line).toBeVisible({ timeout: 8000 });
+  await expect(app.locator(`.tab[data-tab="${a.id}"] .tdot[data-s="waiting"]`)).toBeVisible({ timeout: 8000 });
   await app.waitForTimeout(2000); // past the core's 1500 ms resize grace (queue::RESIZE_GRACE_MS): an unredrawn screen stays blank from here
   expect(core.screen(a.id)).toContain('Do you want to proceed?');
   await app.locator('.deccard [data-act="deny"]').first().click();

@@ -1,6 +1,8 @@
 // V2-9a: owner-socket tree edits a spec makes before the window opens (a second window sees an edit at its next load).
 // The owner socket answers one request per connection, so each edit connects afresh.
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, type Core } from './fixtures';
 
@@ -14,6 +16,14 @@ export const seed = (core: Core, ...edits: object[]) => execFileSync(process.exe
 
 // ponytail: the Other projects line is gone (ticket 370, item 361), so this only writes stale `quiet:` keys the tree ignores; delete it with its callers in specs other lanes own.
 export const openQuiet = (core: Core, ...lines: string[]) => seed(core, ...['', ...lines].map((n) => ({ op: 'fold', key: `quiet:${n}`, folded: true })));
+
+/** A project's folder and every worktree of it. */
+export function checkouts(dir: string) {
+  const list = fs.existsSync(path.join(dir, '.git')) ? execFileSync('git', ['-C', dir, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }) : '';
+  return [...new Set([dir, ...[...list.matchAll(/^worktree (.+)$/gm)].map((m) => m[1])])];
+}
+/** Lets a project's fake agents ask (`Core.agent`): the trigger file where each of them runs. */
+export const arrive = (dir: string, trigger: string) => checkouts(dir).forEach((at) => fs.writeFileSync(path.join(at, trigger), ''));
 
 /** alpha holds the active session; beta was added from its folder and started nothing (project-menu.spec.ts, and the themes sweep). */
 export function added(core: Core) {

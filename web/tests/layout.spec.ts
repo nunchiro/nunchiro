@@ -200,7 +200,7 @@ test('gutters: a gutter resizes without edit mode; an old `locked = true` file l
   await expect(app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: 'Locked' })).toHaveCount(0);
 });
 
-test('needs-you zone removal: removing a custom Needs you zone needs no warning and returns the always-present tray above the composer', async ({ app, core }) => {
+test('needs-you zone removal: removing a custom Needs you zone needs no warning and leaves no tray behind', async ({ app, core }) => {
   legacyLayout(core, { strip: 'top' });
   await openWindow(app);
   await edit(app);
@@ -220,12 +220,12 @@ test('needs-you zone removal: removing a custom Needs you zone needs no warning 
   expect(await zones(app)).toEqual(['tree', 'inspector', 'waiting', 'terminal']);
   await expect(app.locator('.sview .composer')).toHaveCount(1);
   await expect.poll(() => read(core)).toContain('widgets = ["needs_you"]');
-  // Removing the custom Needs you zone and clicking Done returns the always-present tray above the composer outside edit mode too.
+  // Removing the custom Needs you zone and clicking Done leaves no tray outside edit mode either.
   await edit(app);
   await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
   await done(app);
   expect(await zones(app)).toEqual(['tree', 'inspector', 'terminal']);
-  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
+  await expect(app.locator('#waiting-strip')).toHaveCount(0);
 });
 
 test('Reset restores the default layout', async ({ app, core }) => {
@@ -327,12 +327,12 @@ test('Acceptance 14: split, stack, pin and remove give the same layout.toml from
   expect(read(core)).toBe(gui);
 });
 
-test('nunchiro layout: removing a custom needs_you zone keeps the default tray without misleading signals-only warning; edit mode refuses; bad commands are named', async ({ app, core }) => {
+test('nunchiro layout: removing a custom needs_you zone names no signals-only warning and leaves no tray; edit mode refuses; bad commands are named', async ({ app, core }) => {
   await openWindow(app);
   const out = core.cli('layout', 'remove', 'waiting');
   expect(out.text).toContain('remove needs_you');
   expect(out.text).not.toContain('only signals remain');
-  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
+  await expect(app.locator('#waiting-strip')).toHaveCount(0);
   expect(() => core.cli('layout', 'split', 'right', 'chat')).toThrow(/unknown widget "chat"/);
   await edit(app);
   expect(() => core.cli('layout', 'add', 'needs_you')).toThrow(/editing the layout: press Done or Cancel/);

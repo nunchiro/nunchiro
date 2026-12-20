@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { type Core, expect, openWindow, REPO, stripAbove, test } from './fixtures';
 import { injectPending, item } from './agent-pane';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -90,6 +90,7 @@ test('composer_menu_hint_never_fixed_and_zero_pill_overlap_en_and_ko', async ({ 
 });
 
 test('needs_you_tray_qcard_btn_fits_without_vertical_clip_and_zero_layout_shift', async ({ app, core }) => {
+  stripAbove(core);
   const a = agent(core, 'alpha');
   const b = agent(core, 'beta');
   const state = await injectPending(app);
@@ -126,6 +127,7 @@ test('needs_you_tray_qcard_btn_fits_without_vertical_clip_and_zero_layout_shift'
 });
 
 test('needs_you_tray_long_korean_who_truncates_preserving_what_and_open_btn', async ({ app, core }) => {
+  stripAbove(core);
   const a = agent(core, 'alpha');
   const longKoreanName = '한국어긴세션이름테스트프로젝트실행환경검증및디자인린트자동화시나리오확인용아주긴세션라벨예시입니다추가문자열열글자더추가함';
   expect(longKoreanName.length).toBeGreaterThanOrEqual(60);

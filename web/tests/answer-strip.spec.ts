@@ -62,8 +62,11 @@ const asTerminal = (app: Page, ids: string[]) =>
 const focusTerm = (app: Page, a: { id: string }) => app.locator(`.term[data-session="${a.id}"] .xterm-helper-textarea`).focus();
 /** Opens the session's tab and waits for its terminal. */
 async function show(app: Page, a: { id: string }) {
-  await app.locator(`button.row.wt2[data-menu-session="${a.id}"]`).click();
+  await app.locator(`.tab[data-tab="${a.id}"]`).click();
   await expect(app.locator(`.term[data-session="${a.id}"] .xterm-screen`)).toBeVisible();
+  // The terminal takes its size a moment after it is drawn: what a spec measures next starts from the settled one.
+  let last = -1;
+  await expect.poll(async () => { const { rows } = await geo(app); const same = rows === last; last = rows; return same; }, { intervals: [200] }).toBe(true);
 }
 // The fixtures' fake Claude, except that an answer clears the dialog off its screen, so the item goes (as in queue.spec.ts).
 const FAKE = `#!/bin/sh
@@ -83,7 +86,7 @@ const fake = (core: Core) => fs.writeFileSync(path.join(core.home, 'bin/claude')
 const arrive = (a: { cwd: string; go: string }) => fs.writeFileSync(path.join(a.cwd, a.go), '');
 const answer = (core: Core, a: { id: string }) => core.run(['session', 'send-keys', a.id, '1', 'enter']) // lane w102: send-text waits out a start question;
 
-test('answer-strip-empty-zero: with nothing waiting the Needs you tray keeps its always-reserved 28 px slot', async ({ app, core }) => {
+test('answer-strip-empty-zero: with nothing waiting the Needs you tray keeps its 28 px slot', async ({ app, core }) => {
   const a = { ...core.agent(core.project('demo'), 'asks', 'go'), go: 'go' };
   await asTerminal(app, [a.id]);
   await openWindow(app);
@@ -187,7 +190,7 @@ test('answer-strip-no-resize-storm: a burst of arrivals and answers causes zero 
 });
 
 for (const mode of ['off', 'signal'] as const)
-  test(`answer-strip-modes: legacy "${mode}" migrates to always-reserved 28 px tray and arrival never changes terminal rows`, async ({ app, core }) => {
+  test(`answer-strip-modes: legacy "${mode}" migrates to the fixed 28 px tray and arrival never changes terminal rows`, async ({ app, core }) => {
     await app.setViewportSize({ width: 1680, height: 900 });
     await app.addInitScript((m) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: m })), mode);
     const a = { ...core.agent(core.project('demo'), 'asks', 'go'), go: 'go' };
@@ -196,7 +199,7 @@ for (const mode of ['off', 'signal'] as const)
     await show(app, a);
     const before = await geo(app);
     arrive(a);
-    await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveClass(/\byou\b/, { timeout: 15_000 });
+    await expect(app.locator(`.tab[data-tab="${a.id}"] .tdot`)).toHaveAttribute('data-s', 'waiting', { timeout: 15_000 });
     // The arrival changes tray content only; terminal and composer geometry stay identical.
     const arrived = await geo(app);
     expect(arrived.rows).toBe(before.rows);
@@ -299,7 +302,7 @@ test('answer-strip-scrolled-up: a reader scrolled up in the history stays there 
   arrive(a);
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1, { timeout: 15_000 });
   await app.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  // With the always-reserved tray, the terminal never resizes or shifts the scrolled-up view at all.
+  // With the fixed-height tray, the terminal never resizes or shifts the scrolled-up view at all.
   const after = await view();
   expect(after).toEqual(before);
 });

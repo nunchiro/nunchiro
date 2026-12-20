@@ -320,7 +320,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           {jumpKey}
         </kbd>
       )}
-      {!sub && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} t={t} />}
+      {!sub && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} label={resolvedSlotLabel} resumable={slot.resumable} t={t} />}
       <span className="tip glass" aria-hidden="true">
         {/* needs 72: the whole name leads the tip when (and only when) the row cuts it; the state lines stay below it */}
         {cut && (
@@ -403,9 +403,9 @@ const MARK_WORD: Record<MarkState, Key> = { need: 'rowMark.need', fail: 'rowMark
 
 /** The tabular right column `[time] [mark]`, with one label ("Needs you · 12m"). `asks` of 2 or more shows in place of the
  *  time (`2 [A2]`); `ms` absent (a time the core never sent) leaves the time empty and the label the state word. */
-export function RowSlot({ state, ms, asks = 0, label: customLabel, t = enT }: { state: MarkState; ms?: number; asks?: number; label?: string; t?: T }) {
+export function RowSlot({ state, ms, asks = 0, label: customLabel, resumable, t = enT }: { state: MarkState; ms?: number; asks?: number; label?: string; resumable?: boolean; t?: T }) {
   const time = asks >= 2 && state === 'need' ? String(asks) : ms === undefined ? '' : slotTime(ms, state);
-  const label = customLabel ?? (asks >= 2 && state === 'need' ? t('rowMark.needAsks', { n: asks }) : t(MARK_WORD[state], { time: time || '—' }));
+  const label = customLabel ?? (asks >= 2 && state === 'need' ? t('rowMark.needAsks', { n: asks }) : resumable ? `${t('mw.status.resumable')} · ${time || '—'}` : t(MARK_WORD[state], { time: time || '—' }));
   return (
     <span className="rslot" data-mark={state} role="img" aria-label={label} title={label}>
       <span className="rslot-t">{time}</span>

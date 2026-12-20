@@ -86,13 +86,25 @@ function Menu({ t, name, items }: { t: T; name: string; items: [string, () => vo
     window.addEventListener('keydown', esc, true);
     return () => window.removeEventListener('keydown', esc, true);
   }, [open]);
-  // It opens up over its own card; with no room above in the gallery's scroll box it opens down.
+  // It opens up over its own card; flip down only when top overflows and below has more room, and recalculate on resize.
   const list = useRef<HTMLSpanElement>(null);
   const [down, setDown] = useState(false);
   useLayoutEffect(() => {
     const el = list.current;
-    if (!open || !el) return setDown(false);
-    setDown(el.getBoundingClientRect().top < Math.max(0, el.closest('.tscroll')?.getBoundingClientRect().top ?? 0));
+    const btn = toggle.current;
+    if (!open || !el || !btn) return setDown(false);
+    const place = () => {
+      const r = btn.getBoundingClientRect();
+      const box = el.closest('.tscroll')?.getBoundingClientRect();
+      const top = Math.max(0, box?.top ?? 0);
+      const bottom = Math.min(window.innerHeight, box?.bottom ?? window.innerHeight);
+      const above = r.top - top;
+      const below = bottom - r.bottom;
+      setDown(above < el.getBoundingClientRect().height + 2 && below > above);
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
   }, [open]);
   return (
     <span className="tmenu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>

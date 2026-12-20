@@ -88,11 +88,21 @@ const keepsUndo = (t: HTMLElement | null) => {
   return field ? !field.disabled && !field.readOnly && field.value !== '' : !!t?.closest('[contenteditable]');
 };
 
+/** An empty editable field may still have deleted text on its own undo stack: try it first and keep the offer if text returns. */
+const tryEmptyFieldUndo = (t: HTMLElement | null) => {
+  const field = t?.closest<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+  if (!field || field.disabled || field.readOnly || field.value !== '') return false;
+  document.execCommand('undo');
+  return field.value !== '';
+};
+
 /** Cmd+Z / Ctrl+Z runs the pending Undo, unless the focused place keeps its own. */
 export function onKey(e: KeyboardEvent) {
   if (e.code !== 'KeyZ' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.defaultPrevented || !state.entry) return;
-  if (keepsUndo(e.target as HTMLElement | null)) return;
+  const t = e.target as HTMLElement | null;
+  if (keepsUndo(t)) return;
   e.preventDefault();
+  if (tryEmptyFieldUndo(t)) return;
   void run();
 }
 
@@ -100,7 +110,10 @@ export function onKey(e: KeyboardEvent) {
  *  of the focused field. A terminal gets nothing: undo there would type into the shell. */
 export function fromMenu() {
   const t = document.activeElement as HTMLElement | null;
-  if (state.entry && !keepsUndo(t)) return void run();
+  if (state.entry && !keepsUndo(t)) {
+    if (tryEmptyFieldUndo(t)) return;
+    return void run();
+  }
   if (!t?.closest('.xterm') && (t?.closest('input, textarea') || t?.isContentEditable)) document.execCommand('undo');
 }
 

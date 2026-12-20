@@ -133,6 +133,45 @@ test.describe('close undo', () => {
     await expect(line(app)).toHaveCount(0);
   });
 
+  // Deleting all typed text leaves the field empty, yet it still has text undo history; Cmd+Z and Edit > Undo must restore the text first.
+  test('undo_empty_field_after_delete_restores_text_first', async ({ app, core }) => {
+    const p = core.project('demo');
+    const a = core.agent(p, 'a', 'never-created');
+    core.agent(p, 'b', 'never-created');
+    const menuUndo = () => app.evaluate(() => void window.dispatchEvent(new CustomEvent('nunchiro:command', { detail: 'undo.last' })));
+    await openWindow(app);
+    const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+    await tab.click();
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyW');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toContainText('Undo ⌘Z');
+
+    const box = app.locator('#composer');
+    await box.evaluate((el: HTMLTextAreaElement) => {
+      el.value = 'draft';
+    });
+    await box.click();
+    await app.keyboard.press('Meta+KeyA');
+    await app.keyboard.press('Backspace');
+    await expect(box).toHaveValue('');
+
+    // Cmd+Z must restore deleted text and keep the closed-tab offer intact.
+    await app.keyboard.press('Meta+KeyZ');
+    await expect(box).toHaveValue('draft');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toBeVisible();
+
+    // Same for Edit > Undo (fromMenu) after deleting all text again.
+    await app.keyboard.press('Meta+KeyA');
+    await app.keyboard.press('Backspace');
+    await expect(box).toHaveValue('');
+    await menuUndo();
+    await expect(box).toHaveValue('draft');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toBeVisible();
+  });
+
   test('undo_status_line_axe_and_live', async ({ app, core }) => {
     const { a } = twoShells(core);
     await openWindow(app);

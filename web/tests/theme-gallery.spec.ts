@@ -637,3 +637,42 @@ test('gallery menu on the top row stays in view, and Esc closes only the menu', 
   await app.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
 });
+
+test('gallery menu flips down only when below has more room and recalculates on resize', async ({ app }) => {
+  await seed(app, { themeBrowse: false });
+  await openWindow(app);
+  await openTheme(app);
+  const first = cards(app).first();
+  const toggle = first.getByRole('button', { name: 'Options' });
+  const list = first.getByRole('group', { name: /^Options for / });
+
+  // Constrain .tscroll so the first card's toggle has less room below than above, while top would still overflow.
+  await app.locator('.tscroll').evaluate((el) => {
+    const t = el.querySelector('.tmore')!.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const above = t.top - box.top;
+    // Scroll so ~40px remains above the toggle (< menu height), then clamp .tscroll so only ~12px remains below (< above).
+    el.scrollTop = Math.max(0, Math.round(above - 40));
+    const after = el.querySelector('.tmore')!.getBoundingClientRect();
+    el.style.maxHeight = `${Math.round(after.bottom - box.top + 12)}px`;
+  });
+  await toggle.click();
+  await expect(list).toBeVisible();
+  await expect(list).not.toHaveAttribute('data-down');
+
+  // Give plenty of room below while the menu stays open; window resize must flip it downward.
+  await app.locator('.tscroll').evaluate((el) => {
+    el.style.maxHeight = '560px';
+  });
+  await app.setViewportSize({ width: 1400, height: 900 });
+  await expect(list).toHaveAttribute('data-down', 'true');
+
+  // Shrink .tscroll again so below < above while open; window resize must flip it back upward.
+  await app.locator('.tscroll').evaluate((el) => {
+    const t = el.querySelector('.tmore')!.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    el.style.maxHeight = `${Math.round(t.bottom - box.top + 8)}px`;
+  });
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await expect(list).not.toHaveAttribute('data-down');
+});

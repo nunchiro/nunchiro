@@ -79,15 +79,6 @@ fn prepare_switch_codex_home(
     snap: &mut CodexSwitchSnap,
     locked: bool,
 ) -> Result<SwitchCodexHome, String> {
-    if snap.scoped {
-        let source = super::launch::codex_source_home_for(snap.config.as_deref());
-        crate::codex_reset::refresh_before_copy(source.as_deref(), snap.config.is_some())?;
-        // The live seat owns this directory until finish_restart stops it.
-        return Ok(SwitchCodexHome {
-            isolated: snap.codex_home.clone(),
-            trash: None,
-        });
-    }
     if let Some(spec) = snap.daily.as_mut().filter(|spec| spec.codex_home.is_some()) {
         let key = (spec.codex_home.as_deref())
             .and_then(Path::file_name)
@@ -96,15 +87,18 @@ fn prepare_switch_codex_home(
             .to_string();
         let source = super::launch::codex_source_home_for(snap.config.as_deref());
         crate::codex_reset::refresh_before_copy(source.as_deref(), snap.config.is_some())?;
-        // Locked Home Codex seat ALWAYS strips owner `[mcp_servers]`.
-        let made = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
-            &snap.home,
-            &key,
-            source.as_deref(),
-            true,
-        );
-        crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
-        made.map_err(super::launch::home_refusal)?;
+        // A scoped seat owns its live skills until finish_restart stops it.
+        if !snap.scoped {
+            // Locked Home Codex seat ALWAYS strips owner `[mcp_servers]`.
+            let made = crate::sandbox::daily::prepare_seat_codex_home_with_mcp(
+                &snap.home,
+                &key,
+                source.as_deref(),
+                true,
+            );
+            crate::sandbox::daily::empty_seat_trash(&snap.home, &key);
+            made.map_err(super::launch::home_refusal)?;
+        }
         spec.granted_folders = super::launch::load_granted_folders(
             &snap.home,
             std::slice::from_ref(&snap.id),
@@ -119,6 +113,15 @@ fn prepare_switch_codex_home(
         return Ok(SwitchCodexHome {
             isolated: None,
             trash: Some((snap.home.clone(), key)),
+        });
+    }
+    if snap.scoped {
+        let source = super::launch::codex_source_home_for(snap.config.as_deref());
+        crate::codex_reset::refresh_before_copy(source.as_deref(), snap.config.is_some())?;
+        // The live seat owns this directory until finish_restart stops it.
+        return Ok(SwitchCodexHome {
+            isolated: snap.codex_home.clone(),
+            trash: None,
         });
     }
     if locked {
@@ -264,4 +267,34 @@ fn scoped_worker_refused_switch() {
     let prep = prepare_switch_codex_home(&mut snap, false).unwrap();
     assert_eq!(prep.isolated, Some(dir));
     assert!(skills.join("active").exists());
+}
+
+#[test]
+fn scoped_switch_refreshes_daily_grants_before_stop() {
+    use crate::accounts::{self, Agent, SignedIn};
+    use crate::sandbox::daily::{DailyLock, prepare_seat_codex_home};
+    let (home, _, task) = super::launch_plan::tests::fixture("daily-switch");
+    let mut s = Sessions::open(&home).unwrap();
+    let mut row = super::launch_plan::tests::worker_row(&task, "editor");
+    let (id, source) = accounts::fresh(&home, Agent::Codex, "Test", 0).unwrap();
+    accounts::enroll(&home, Agent::Codex, &id, "Test", SignedIn::Yes).unwrap();
+    row.config_dir = Some(source.clone());
+    row.home_lock = true;
+    row.folders.push(task.place.clone());
+    let dir = prepare_seat_codex_home(&home, "worker", Some(&source)).unwrap();
+    let skills = dir.join("skills");
+    std::fs::create_dir_all(&skills).unwrap();
+    std::fs::write(skills.join("active"), "keep").unwrap();
+    s.entries
+        .insert(row.id.clone(), super::persist::loaded_entry(&home, row));
+    let mut snap = snapshot_codex_switch(&s, "worker").unwrap();
+    let mut spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    spec.codex_home = Some(dir);
+    snap.daily = Some(spec);
+    let prep = prepare_switch_codex_home(&mut snap, true).unwrap();
+    let spec = snap.daily.unwrap();
+    assert!(skills.join("active").exists());
+    assert_eq!(spec.granted_folders, [task.place]);
+    assert_eq!(spec.account_dir, Some(source));
+    assert_eq!(prep.trash, Some((home, "worker".into())));
 }

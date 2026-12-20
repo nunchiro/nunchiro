@@ -527,11 +527,7 @@ const SITES: &[(&str, &str, Site)] = &[
         r#"let mut launch = Launch {"#,
         RESTART,
     ),
-    (
-        "sessions/claude_modes.rs",
-        r#"start: StartSession {"#,
-        RESTART,
-    ),
+    ("sessions/claude_modes.rs", r#"StartSession {"#, RESTART),
     (
         "sessions/failover.rs",
         r#"let start = StartSession {"#,

@@ -895,7 +895,9 @@ impl Sessions {
         }
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch, worker: bool) {
-        session.skill_seat = launch.runtime.row.clone();
+        if session.kind != AgentKind::Acp || session.skill_seat.is_none() {
+            session.skill_seat = launch.runtime.row.clone();
+        }
         super::launch_plan::stamp(self, session, launch);
         // Core-created seats (including parentless review seats) need durable
         // staffing provenance too. A caller receipt, when present, supersedes
@@ -938,6 +940,7 @@ impl Sessions {
         let mut persist = false;
         if let Some(entry) = self.entries.get_mut(id)
             && launch.runtime.row.is_some()
+            && !(entry.meta.kind == AgentKind::Acp && entry.meta.skill_seat.is_some())
         {
             entry.meta.skill_seat = launch.runtime.row.clone();
             persist = true;
@@ -1522,3 +1525,5 @@ fn retained_pty_admission_uses_resource_ceiling_above_32() {
 
 #[cfg(test)]
 mod admission_tests;
+#[cfg(test)]
+mod tests;

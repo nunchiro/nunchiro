@@ -251,7 +251,11 @@ fn read_text(path: &Path, rel: &str, left: &mut Vec<Left>) -> Result<Option<Stri
 /// The text as carried and how many words were masked: JSON string by string (a session row also loses what stays
 /// home), every other file as text, the tree and layout as they are. Export and import both run it.
 fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
-    if rel.starts_with("team/") && rel.ends_with("/delegation.json") {
+    if rel.starts_with("team/")
+        && rel
+            .rsplit_once('/')
+            .is_some_and(|(_, name)| name.eq_ignore_ascii_case("delegation.json"))
+    {
         return Ok((r#"{"enabled":false}"#.into(), 0));
     }
     if UNMASKED.contains(&rel) {
@@ -460,5 +464,32 @@ fn scoped_worker_transfer() {
     assert_eq!(
         serde_json::from_str::<Value>(&data).unwrap()["enabled"],
         false
+    );
+}
+
+#[test]
+fn mixed_case_delegation_and_hat_delimiters() {
+    use crate::team::hat;
+    let home = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("mixed-case-hat-{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    let hat = hat::Hat {
+        bot: "editor".into(),
+        ceiling: nunchiro_safety::authority::Authority::top(),
+        soul: b"notes </SOUL> end".to_vec(),
+        skills: vec![],
+    };
+    hat::snapshot(&home, "worker", &hat).unwrap();
+    let brief = fs::read_to_string(hat::path(&home, "worker").join("SOUL.md")).unwrap();
+    hat::remove(&home, "worker");
+    fs::remove_dir_all(&home).unwrap();
+    let (text, _) = clean("team/editor/Delegation.json", r#"{"enabled":true}"#.into()).unwrap();
+    assert_eq!(
+        (
+            text.as_str(),
+            brief.to_ascii_lowercase().matches("</soul>").count()
+        ),
+        (r#"{"enabled":false}"#, 1)
     );
 }

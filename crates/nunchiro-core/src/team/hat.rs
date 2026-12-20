@@ -57,9 +57,15 @@ pub(crate) fn snapshot(home: &Path, id: &str, hat: &Hat) -> Result<(), String> {
     store::private_dir(&home.join("seat-hats"))?;
     let dir = path(home, id);
     fs::create_dir(&dir).map_err(|_| "delegation_binding")?;
-    let soul = std::str::from_utf8(&hat.soul)
-        .map_err(|_| "soul_changed")?
-        .replace("</soul>", "&lt;/soul&gt;");
+    let notes = std::str::from_utf8(&hat.soul).map_err(|_| "soul_changed")?;
+    let mut soul = String::with_capacity(notes.len());
+    let mut start = 0;
+    for (at, tag) in notes.to_ascii_lowercase().match_indices("</soul>") {
+        soul.push_str(&notes[start..at]);
+        soul.push_str("&lt;/soul&gt;");
+        start = at + tag.len();
+    }
+    soul.push_str(&notes[start..]);
     let brief = format!(
         "SOUL notes below: {NOTES}\n<soul>\n{soul}\n</soul>\nPropose lessons with `nunchiro memory propose`.\n"
     );

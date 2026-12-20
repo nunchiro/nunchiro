@@ -1508,8 +1508,12 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
 
 pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
     if let Some(plan) = &launch.runtime.plan {
-        if scope_override(&launch.start.args, launch.hat.is_some())
-            || scope_override(&launch.approved_args, launch.hat.is_some())
+        if scope_override(launch.start.kind, &launch.start.args, launch.hat.is_some())
+            || scope_override(
+                launch.start.kind,
+                &launch.approved_args,
+                launch.hat.is_some(),
+            )
         {
             return Err(REFUSED.into());
         }
@@ -1576,7 +1580,7 @@ pub(super) fn refresh_source(
     Ok(())
 }
 
-fn scope_override(args: &[String], hat: bool) -> bool {
+fn scope_override(kind: AgentKind, args: &[String], hat: bool) -> bool {
     use crate::caps::bypass::{unquote, value};
     let keys: &[&str] = if hat {
         &["skills", "developer_instructions"]
@@ -1584,22 +1588,27 @@ fn scope_override(args: &[String], hat: bool) -> bool {
         &["skills"]
     };
     args.iter().enumerate().any(|(i, arg)| {
-        let arg = unquote(arg).to_ascii_lowercase();
-        let flag = arg.split('=').next().unwrap_or_default();
+        let arg = unquote(arg);
+        let flag = arg
+            .split('=')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         matches!(
-            flag,
+            flag.as_str(),
             "--setting-sources" | "--settings" | "--plugin-dir" | "--plugin-url" | "--mcp-config"
         ) || (hat
             && (flag.starts_with("--system-prompt") || flag.starts_with("--append-system-prompt")))
-            || value(
-                &arg,
-                args.get(i + 1).map(String::as_str),
-                "--config",
-                Some("-c"),
-            )
-            .is_some_and(|(v, _)| {
-                crate::agent_permission::names_codex_key(&unquote(v).to_ascii_lowercase(), keys)
-            })
+            || kind == AgentKind::Codex
+                && value(
+                    arg,
+                    args.get(i + 1).map(String::as_str),
+                    "--config",
+                    arg.starts_with("-c").then_some("-c"),
+                )
+                .is_some_and(|(v, _)| {
+                    crate::agent_permission::names_codex_key(&unquote(v).to_ascii_lowercase(), keys)
+                })
     })
 }
 

@@ -945,9 +945,10 @@ fn scoped_worker_overrides() {
         "--system-prompt=x",
         "--config=developer_instructions=x",
         "-c skills.foo=true",
+        "-c developer_instructions=x",
     ] {
         let args = arg.split_whitespace().map(String::from).collect::<Vec<_>>();
-        assert!(scope_override(&args, true), "{arg}");
+        assert!(scope_override(AgentKind::Codex, &args, true), "{arg}");
     }
 }
 #[test]
@@ -969,4 +970,29 @@ fn scoped_worker_reports_only_mounted_skills() {
         acp_scope(Some(native), false).unwrap().reason,
         "Scoped: partly"
     );
+}
+
+#[test]
+fn scoped_flags_follow_agent_syntax() {
+    let (home, _, task) = fixture("scope-flags");
+    let s = Sessions::open(&home).unwrap();
+    let mut launch = s.launch(StartSession::empty(AgentKind::Claude, task.place.clone()));
+    launch.id = "worker".into();
+    launch.project = task.place.clone();
+    launch.runtime.row = worker_row(&task, "editor").skill_seat;
+    launch.resolve_launch_grants().unwrap();
+    apply_scope(&mut launch).unwrap();
+    assert!(launch.runtime.plan.is_some());
+    for (kind, args, allowed) in [
+        (AgentKind::Codex, "-C /some/dir", true),
+        (AgentKind::Claude, "-c", true),
+        (AgentKind::Claude, "--continue", true),
+        (AgentKind::Codex, "-c skills={config=[]}", false),
+        (AgentKind::Codex, "--config skills.foo=true", false),
+        (AgentKind::Claude, "--plugin-url=x", false),
+    ] {
+        launch.start.kind = kind;
+        launch.start.args = args.split_whitespace().map(String::from).collect();
+        assert_eq!(verify_scope(&launch).is_ok(), allowed, "{args}");
+    }
 }

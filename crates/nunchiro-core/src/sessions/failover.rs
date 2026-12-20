@@ -836,7 +836,7 @@ fn commit_failover(
     })
 }
 
-fn send_continuation_line(
+pub(super) fn send_continuation_line(
     sessions: &mut Sessions,
     session: &Session,
     task: &Task,
@@ -858,7 +858,7 @@ fn send_continuation_line(
             None,
             None,
         );
-        if let Ok(Some(send)) = sessions.core_line(&session.id, brief) {
+        if let Ok(Some(send)) = review_line(sessions, &session.id, brief) {
             let _ = crate::ledger::round::record(&ledger, &moved.id, &session.id, &send);
         }
         return;

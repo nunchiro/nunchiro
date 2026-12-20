@@ -1558,6 +1558,12 @@ pub fn revision(dir: &Path) -> Option<String> {
     if status.is_empty() {
         return Some(head);
     }
+    // Porcelain paths start at the repository root even for a place in a subdirectory.
+    let root = crate::process::git_read(dir, &["rev-parse", "--show-toplevel"], wait).ok()?;
+    let root = Path::new(std::ffi::OsStr::from_bytes(root.strip_suffix(b"\n")?));
+    if !root.is_absolute() {
+        return None;
+    }
     let mut h = sha2::Sha256::new();
     h.update(&status);
     let mut left = DIRTY_MAX;
@@ -1573,7 +1579,7 @@ pub fn revision(dir: &Path) -> Option<String> {
         {
             return None;
         }
-        let path = dir.join(inside);
+        let path = root.join(inside);
         let Ok(meta) = path.symlink_metadata() else {
             continue; // deleted: the listing says so
         };

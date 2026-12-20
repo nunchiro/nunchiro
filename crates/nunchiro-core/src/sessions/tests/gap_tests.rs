@@ -1375,14 +1375,13 @@ fn faint_vim_suggestion_accepts_paste_but_refuses_bare_enter() {
     assert_eq!(write_row(&mut f, "worker done", &[], true), Ok(true));
 }
 
-fn check_review_delivery(auto: bool, restart: bool) {
-    let mut f = seat(
+fn reviewer_fixture(auto: bool) -> Flood {
+    let f = seat(
         &crate::store::new_id().unwrap(),
         AgentKind::Claude,
         &claude_box(""),
     );
     let home = &f.home;
-    let core = &mut f.core;
     let id = f.id.clone();
     let ledger = crate::ledger::Ledger::open(home);
     let (t, _) = ledger.make(home, None, "review", &[], false, 1).unwrap();
@@ -1403,6 +1402,36 @@ fn check_review_delivery(auto: bool, restart: bool) {
             Ok(true)
         })
         .unwrap();
+    f
+}
+
+#[test]
+fn board_review_failover_delivers_with_auto_off() {
+    let mut f = reviewer_fixture(false);
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let task = ledger.of_seat(&f.id).unwrap();
+    let Ok(Reply::Agent { session }) =
+        f.core
+            .handle(Request::Session(crate::api::SessionReq::AgentGet {
+                id: f.id.clone(),
+            }))
+    else {
+        panic!("missing reviewer")
+    };
+    crate::sessions::failover::send_continuation_line(&mut f.core, &session, &task, "");
+    let moved = ledger.of_seat(&f.id).unwrap();
+    let delivery = moved.seats[0].brief_delivery.as_ref().unwrap();
+    let send = delivery.send.as_deref().expect("review brief queued");
+    f.core.finish_send(&f.id, send, "delivered").unwrap();
+    assert!(ledger.of_seat(&f.id).unwrap().seats[0].briefed);
+}
+
+fn check_review_delivery(auto: bool, restart: bool) {
+    let mut f = reviewer_fixture(auto);
+    let id = f.id.clone();
+    let core = &mut f.core;
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let task = ledger.of_seat(&id).unwrap();
     let send = if auto {
         core.core_line(&id, CORE_LINE.into())
     } else {

@@ -820,7 +820,9 @@ fn checkout_files(task: &Task, pin: Option<&str>, all: &[Task]) -> Option<Vec<Fi
     let here = super::super::checkout::branch_at(&task.place, tip);
     let accounted = |sha: &str| {
         all.iter()
-            .filter(|t| t.place == task.place && t.id != task.id)
+            .filter(|t| {
+                t.place == task.place && t.id != task.id && t.checkout_base.as_deref() != Some(sha)
+            })
             .any(|t| {
                 review::passed(t, Some(sha))
                     || t.granted.iter().any(|s| s == sha)
@@ -856,20 +858,11 @@ fn checkout_files(task: &Task, pin: Option<&str>, all: &[Task]) -> Option<Vec<Fi
             || fields.next().is_some_and(|side| {
                 fields.next().is_none()
                     && accounted(side)
-                    && checkout_read(
-                        task,
-                        &[
-                            "show",
-                            "--remerge-diff",
-                            "--format=",
-                            "--name-only",
-                            "--no-ext-diff",
-                            "--no-textconv",
-                            commit,
-                            "--",
-                        ],
-                    )
-                    .is_some_and(|d| d.is_empty())
+                    && checkout_read(task, &["merge-tree", "--write-tree", parent, side])
+                        .is_some_and(|merged| {
+                            checkout_read(task, &["rev-parse", &format!("{commit}^{{tree}}")])
+                                .is_some_and(|tree| merged == tree)
+                        })
             });
         if covered {
             if end != commit {

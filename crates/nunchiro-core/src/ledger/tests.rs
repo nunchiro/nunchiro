@@ -2046,3 +2046,84 @@ fn unkeyed_acceptance_promotes_auto_task_without_losing_prerequisites() {
     assert_eq!(task.after, [first.id]);
     assert_eq!(task.accept, ["tested"]);
 }
+
+fn review_checkout() -> (tempfile::TempDir, Ledger, PathBuf) {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    git(&repo, &["init", "-qb", "main"]);
+    std::fs::write(repo.join("sub/private"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(repo.join(".gitattributes"), "sub/private merge=probe\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "base"]);
+    let ledger = Ledger::open(home.path());
+    ledger
+        .set_rule(&repo, |p| {
+            p.review_paths.push("sub/private".into());
+            Ok(())
+        })
+        .unwrap();
+    (home, ledger, repo)
+}
+
+#[test]
+fn board_review_subfolder_dirty_revision_tracks_edits() {
+    let (_home, _, repo) = review_checkout();
+    let sub = repo.join("sub");
+    std::fs::write(sub.join("private"), "first").unwrap();
+    let first = revision(&sub).unwrap();
+    std::fs::write(sub.join("private"), "other").unwrap();
+    assert_ne!(first, revision(&sub).unwrap());
+}
+
+#[test]
+fn board_review_empty_pass_cannot_cover_direct_commit() {
+    let (_home, ledger, repo) = review_checkout();
+    let (task, _) = ledger.make(&repo, None, "direct", &[], false, 1).unwrap();
+    std::fs::write(repo.join("sub/private"), "direct").unwrap();
+    git(&repo, &["commit", "-qam", "direct"]);
+    let pin = revision(&repo).unwrap();
+    let (mut other, _) = ledger.make(&repo, None, "other", &[], false, 2).unwrap();
+    assert_eq!(other.checkout_base.as_ref(), Some(&pin));
+    other.review = Some(Review {
+        by: "user".into(),
+        name: "Owner".into(),
+        pass: true,
+        lead: false,
+        at: 3,
+        note: String::new(),
+        revision: pin.clone(),
+    });
+    assert!(review::passed(&other, Some(&pin)));
+    assert!(
+        matches!(ops::checkout_changes(&task, Some(&pin), &[other]), ops::Diff::Known { files } if files.iter().any(|f| f.path == "sub/private"))
+    );
+}
+
+#[test]
+fn board_review_merge_driver_is_refused() {
+    let (_home, ledger, repo) = review_checkout();
+    let (mut side, _) = ledger.make(&repo, None, "side", &[], false, 1).unwrap();
+    git(&repo, &["checkout", "-qb", "side"]);
+    std::fs::write(repo.join("sub/private"), "side\ntwo\nthree\n").unwrap();
+    git(&repo, &["commit", "-qam", "side"]);
+    side.granted.push(revision(&repo).unwrap());
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(repo.join("sub/private"), "one\ntwo\nmain\n").unwrap();
+    git(&repo, &["commit", "-qam", "main"]);
+    let (task, _) = ledger.make(&repo, None, "parent", &[], false, 2).unwrap();
+    git(&repo, &["merge", "-qm", "merge", "side"]);
+    let pin = revision(&repo).unwrap();
+    git(&repo, &["config", "merge.probe.driver", "touch sentinel"]);
+    let changes = ops::checkout_changes(&task, Some(&pin), &[side]);
+    let read = crate::process::git_read(
+        &repo,
+        &["show", "--remerge-diff", "HEAD"],
+        std::time::Duration::from_secs(10),
+    );
+    assert!(!repo.join("sentinel").exists());
+    assert!(read.unwrap_err().contains("merge driver"));
+    assert!(
+        matches!(changes, ops::Diff::Known { files } if files.iter().any(|f| f.path == "sub/private"))
+    );
+}

@@ -1,4 +1,4 @@
-// V2-6d (ticket 57, moved to the tree row by ticket 1070): closing an ended session from its tree row's menu offers
+// V2-6d (ticket 57): closing an ended session from its tab's menu offers
 // "Closed <name> · Undo" in the status line for 10 s; Undo takes the close back; only the latest close is undoable.
 // (A running session's Close only stops it and is not undoable.) Each test runs a real core with its own NUNCHIRO_HOME.
 import type { Page } from '@playwright/test';
@@ -8,18 +8,17 @@ import { openQuiet } from './tree-seed';
 
 const line = (p: Page) => p.locator('footer.status .undoline');
 const stateOf = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id)?.state;
-const row = (p: Page, id: string) => p.locator(`button.row.wt2[data-menu-session="${id}"]`).first(); // a just-finished session shows a second row for a while
+const tab = (p: Page, id: string) => p.locator(`.tab[data-tab="${id}"]`);
 /** A shell the window shows, then quits on its own: state `exited`, not closed. */
 async function ended(app: Page, core: Core, project: string, label: string) {
   const s = core.shell(project, label, '/bin/sh', '-c', 'read x; exit 0');
-  await expect(app.locator(`.tab[data-tab="${s.id}"]`)).toBeVisible();
+  await expect(tab(app, s.id)).toBeVisible();
   core.cli('session', 'send-text', s.id, 'x\r');
   await expect.poll(() => stateOf(core, s.id)).toBe('exited');
-  await expect(row(app, s.id)).toBeVisible();
   return s.id;
 }
 async function close(app: Page, id: string) {
-  await row(app, id).click({ button: 'right' });
+  await tab(app, id).click({ button: 'right' });
   await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Close session' }).click();
 }
 

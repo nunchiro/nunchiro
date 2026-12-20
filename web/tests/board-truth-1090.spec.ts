@@ -23,7 +23,7 @@ test.beforeEach(async ({ app }) => {
   await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
 });
 
-test('board_working_is_a_turn: only a card whose seat is in a turn says Working; a stopped or seatless card waits', async ({ app, core }) => {
+test('board_working_is_a_turn: a card with seats says Working only while one is in a turn; a hand-placed card with none sits where it was put', async ({ app, core }) => {
   const p = core.project('demo');
   const busy = busyShell(core, p, 'busy'); // in a turn: its prompt went out, no Stop came
   const quiet = core.shell(p, 'quiet'); // running, never in a turn (before 1090 the core called it working)
@@ -34,10 +34,10 @@ test('board_working_is_a_turn: only a card whose seat is in a turn says Working;
   ]);
   const board = await openBoard(app, core);
   await expect(board).toHaveAttribute('data-mode', 'watch');
-  // One agent runs a turn, so one card says Working, and the head counts one.
-  await expect(board.locator('.wcol[data-bucket="working"] .wtt')).toHaveText(['Busy task']);
-  await expect(board.locator('.wch[data-bucket="working"] .bcount')).toHaveText('1');
-  expect((await board.locator('.wcol[data-bucket="next"] .wtt').allInnerTexts()).sort()).toEqual(['Seatless task', 'Stopped task']);
+  // One agent runs a turn; the seatless card is where a person put it; the card with a quiet seat waits.
+  await expect.poll(async () => (await board.locator('.wcol[data-bucket="working"] .wtt').allInnerTexts()).sort()).toEqual(['Busy task', 'Seatless task']);
+  await expect(board.locator('.wch[data-bucket="working"] .bcount')).toHaveText('2');
+  await expect(board.locator('.wcol[data-bucket="next"] .wtt')).toHaveText(['Stopped task']);
   await shot(app, 'working');
 });
 

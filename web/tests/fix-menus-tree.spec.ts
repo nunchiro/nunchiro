@@ -26,7 +26,7 @@ test('waiting_row_shows_elapsed_time_from_the_mockup', async ({ app, core }) => 
 });
 
 // The narrow-sidebar half of rows 09/13/14: at the 256px the brief names, the head holds "3 projects", the strip and
-// "+2" whole, and at the sidebar's own width (243px since ticket 411) it holds at least as much as ko/v2-8a-a-folds.html ③ does at that width.
+// "+2" whole, and at the sidebar's own width (249px) it holds at least as much as ko/v2-8a-a-folds.html ③ does at that width.
 test('folded_head_at_256_keeps_the_strip_and_plus_whole', async ({ app, core }) => {
   const group = await trading(app, core, 'light');
   const head = group.locator('> .row.ghead');
@@ -51,9 +51,9 @@ test('folded_head_at_256_keeps_the_strip_and_plus_whole', async ({ app, core }) 
   expect(wide.barOver, 'the strip and "+2" reach no further past the edge than the mockup at 256px').toBeLessThanOrEqual(2);
   // At its own width the head cuts what the approved drawing cuts at that width and no more (measured: mockup 19, app
   // 19, both against the padding edge; the row was 239 px wide and its content box 231). Ticket 411 gave a group's rows
-  // back the 4px right gutter, one strip column with ungrouped projects, so the head is now 243 px and clips no more.
+  // back the 4px right gutter, one strip column with ungrouped projects, so the head clips no more; a group's name now starts where a project's does, so its head is 249 px.
   const own = await measure();
-  expect(own.width).toBe(243);
+  expect(own.width).toBe(249);
   expect(own.barOver, 'the head clips more than the approved mockup does at 239px').toBeLessThanOrEqual(19);
   // Ticket 388 took the pills out: "3 projects" now fits on the name's line, as the 388 mock draws "Trading 3 projects".
   expect(own.dLines, '"3 projects" stays on one line').toBe(1);

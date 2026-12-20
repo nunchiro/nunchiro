@@ -683,7 +683,20 @@ fn the_last_run_is_recorded_and_follows_its_session() {
         Some(Outcome::Finished),
         "ended after its turn: still finished"
     );
+    // A later chat with that session is not the schedule running again: a result that is final stays.
     all.follow("s1", Some("exited"), "working");
+    all.follow("s1", Some("working"), "ended");
+    assert_eq!(result(&all), Some(Outcome::Finished));
+    let fire = |all: &mut Schedules| {
+        let last = Last {
+            session: Some("s1".into()),
+            at: DAY_MS,
+            result: None,
+            reason: None,
+        };
+        all.record(&daily, last)
+    };
+    fire(&mut all);
     all.follow("s1", Some("working"), "ended");
     let last = get(&all, &daily.id).last.unwrap();
     assert_eq!(last.result, Some(Outcome::Failed));
@@ -691,13 +704,13 @@ fn the_last_run_is_recorded_and_follows_its_session() {
         last.reason.as_deref(),
         Some("the session ended before the task was done")
     );
-    all.follow("s1", Some("ended"), "working");
+    fire(&mut all);
     all.follow("s1", None, "lost"); // the next app start finds it stopped mid-run
     assert_eq!(
         get(&all, &daily.id).last.unwrap().reason.as_deref(),
         Some("interrupted when the app closed")
     );
-    all.follow("s1", Some("lost"), "working");
+    fire(&mut all);
     all.follow("s1", Some("working"), "failed");
     assert_eq!(
         get(&all, &daily.id).last.unwrap().reason.as_deref(),

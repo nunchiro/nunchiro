@@ -10,7 +10,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Bindings, Command } from '../keys';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
-import { DANGER, HINT, ROW_SESSION, SEPARATE_BEFORE, SURFACES, TAKES_PROJECT, TAKES_WORKTREE } from './surfaces';
+import { DANGER, HINT, ROW_SESSION, SEPARATE_BEFORE, HIDE_WHEN_OFF, SURFACES, TAKES_PROJECT, TAKES_WORKTREE } from './surfaces';
 import './menu.css';
 
 type Open = { x: number; y: number; surface: string; session?: string; arg?: string; project?: string; worktree?: string; row: HTMLElement; byKey: boolean; title?: string };
@@ -24,7 +24,7 @@ const probe = import.meta.env.VITE_FEATURE_FIXTURES ? ((window as unknown as { _
 
 // A command may say per target whether it can run (`enabledFor`); else a row with a session ignores `enabled`, which is
 // computed for the active session, and a row with none uses it. The same test runs again on the fresh registry in `run`.
-const argOf = (id: string, o: Open) => (TAKES_PROJECT.has(id) ? (o.project ?? o.arg) : TAKES_WORKTREE.has(id) && o.surface === 'worktree' ? (o.worktree ?? o.arg) : o.arg);
+const argOf = (id: string, o: Open) => (id === 'tab.close' ? 'row' : TAKES_PROJECT.has(id) ? (o.project ?? o.arg) : TAKES_WORKTREE.has(id) && o.surface === 'worktree' ? (o.worktree ?? o.arg) : o.arg);
 const off = (c: Command, o: Open) => (c.enabledFor ? !c.enabledFor({ session: o.session, arg: argOf(c.id, o) }) : o.session ? false : c.enabled === false);
 
 /** Why `c` cannot run on the menu's row: the row's own reason when the command gives one, else the active session's. */
@@ -36,7 +36,7 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   // A surface lists its commands in its own order (V2-CF3: the worktree's own first); a row with no session has nothing to stop.
-  const items = m ? [...new Set(SURFACES[m.surface] ?? [])].flatMap((id) => [...commands, ...(probe?.commands ?? [])].filter((c) => c.id === id && c.menu !== false && !(!m.session && (ROW_SESSION.has(id) || (m.surface === 'worktree' && id === 'diff.open')))))
+  const items = m ? [...new Set(SURFACES[m.surface] ?? [])].flatMap((id) => [...commands, ...(probe?.commands ?? [])].filter((c) => c.id === id && c.menu !== false && !(m && HIDE_WHEN_OFF.has(id) && off(c, m)) && !(!m.session && (ROW_SESSION.has(id) || (m.surface === 'worktree' && id === 'diff.open')))))
         // Look 1117 (F2): a row whose session has ended has nothing to stop; Restart is its action, so Stop is not offered.
         .filter((c) => !(c.id === 'session.stop' && m.session && off(c, m)))
         // Ticket 991 A14: a row's menu stops that row's session, not "the current" one.

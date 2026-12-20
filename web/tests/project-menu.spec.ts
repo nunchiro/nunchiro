@@ -112,9 +112,11 @@ test('project_rename_keeps_path_and_survives_restart: Copy path, then a name tha
 
 test('project_rows_with_a_session_offer_the_folder_items: the mock\'s order, the name in the picker follows a rename', async ({ app, core }) => {
   const { alpha } = added(core);
+  const wt = core.wtShell(alpha, 'tree');
   await openWindow(app);
   await grp(app, 'alpha').locator('.head .n').click({ button: 'right' });
   const got = await ids(app);
+  for (const own of ['session.close', 'diff.open', 'focus.terminal']) expect(got).not.toContain(own); // a session's own items are on its row or tab
   expect(got.slice(-4)).toEqual(['path.copy', 'path.reveal', 'project.rename', 'project.remove']);
   expect(got).toContain('session.new');
   await expect(menu(app).locator('.msep')).toHaveCount(2);
@@ -127,13 +129,13 @@ test('project_rows_with_a_session_offer_the_folder_items: the mock\'s order, the
   await expect(head(app, 'renamed')).toBeVisible();
   await expect(head(app, 'renamed')).toHaveAttribute('title', new RegExp(alpha));
 
-  // The row's folder is not a file: Open Diff opens the list with nothing selected.
+  // A worktree row's folder is not a file: Open Diff opens the list with nothing selected.
   await app.evaluate(() => {
     const w = window as unknown as { __diff: (string | null)[] };
     w.__diff = [];
     window.addEventListener('nunchiro:diff.open', (e) => w.__diff.push((e as CustomEvent<{ path?: string }>).detail.path ?? null));
   });
-  await head(app, 'renamed').click({ button: 'right' });
+  await app.locator(`.wtwrap[data-wt] button.row.wt2[data-menu-session="${wt.id}"]`).click({ button: 'right' });
   await pick(app, 'diff.open');
   const diff = app.getByRole('complementary', { name: 'Diff' });
   await expect(diff).toBeVisible();

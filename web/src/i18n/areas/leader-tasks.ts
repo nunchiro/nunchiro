@@ -172,7 +172,7 @@ export const en = {
   'lead.day.roles': 'Your roles',
   'lead.roleCard.notNow': 'Not now',
   'lead.task.band': 'Tasks',
-  'lead.task.empty': 'No task yet. The leader makes a task when you give it work.',
+  'lead.task.empty': 'No task yet. The Lead makes a task when you give it work.',
   'lead.task.group': '{name} · {n}',
   'lead.task.group.needs': 'Needs you',
   'lead.task.group.review': 'In review',

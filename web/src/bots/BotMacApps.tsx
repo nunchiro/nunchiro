@@ -3,7 +3,7 @@
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
 import { ErrorLine } from '../errors';
-import { useMacApps } from '../hands/macapps/macApps';
+import { useMacApps, wantBot } from '../hands/macapps/macApps';
 import { AppIcon, StartChip } from '../hands/macapps/parts';
 import type { T } from '../i18n';
 import { openSetting } from '../settings/agents/open';
@@ -32,7 +32,7 @@ export function BotMacApps({ core, t, bot }: { core: CoreClient; t: T; bot: Bot 
           {mine.length > SHOWN && <span className="ma-none">+{mine.length - SHOWN}</span>}
           {!mine.length && none && <span className="ma-none">{t(none)}</span>}
         </div>
-        <button type="button" className="btn q sm" data-mac-apps-edit aria-label={t('hands.apps.editAll')} onClick={() => openSetting('approvals', 'macApps')}>
+        <button type="button" className="btn q sm" data-mac-apps-edit aria-label={t('hands.apps.editAll')} onClick={() => (wantBot(bot.id), openSetting('approvals', 'macApps'))}>
           {t('hands.apps.edit')}
         </button>
       </div>

@@ -26,7 +26,7 @@ const openHintsSettings = async (page: Page) => {
 
 const demo = (core: Core) => {
   const p = core.project('demo');
-  const ids = ['one', 'two', 'three'].map((l) => core.shell(p, l).id);
+  const ids = ['one', 'two', 'three'].map((l) => core.wtShell(p, l).id); // each in a worktree: a session label sits on a tree row
   openQuiet(core); // V2-9a: quiet projects start folded; the project row is a target either way
   return ids;
 };

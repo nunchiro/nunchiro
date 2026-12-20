@@ -47,7 +47,7 @@ export const en = {
   'home.row.working': '{n} working',
   'home.row.merged': '{n} merged since you looked',
   'home.row.decisions': '{n} new to answer',
-  'home.row.noLead': 'no leader',
+  'home.row.noLead': 'no Lead',
   'home.group.quiet': 'Quiet',
   'home.group.broken': "Lead can't start",
   'home.empty': 'No projects yet.',

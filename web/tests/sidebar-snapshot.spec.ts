@@ -110,7 +110,7 @@ test('core_children_and_by_machine_drive_pill_ring_and_smart_pin', async ({ app,
   openQuiet(core);
   const p = core.project('fleet-demo');
   const leadId = core.shell(p, 'lead-main').id;
-  const soloId = core.shell(p, 'solo-job').id;
+  const soloId = core.wtShell(p, 'solo-job').id;
   const machines: MachineSpec[] = [
     { machine: 'macbook', access: 'full-access', projects: { [p]: '/remote/fleet-demo' } },
     { machine: 'studio', access: 'full-access', projects: { [p]: '/studio/fleet-demo' } },
@@ -159,8 +159,8 @@ test('core_children_and_by_machine_drive_pill_ring_and_smart_pin', async ({ app,
 test('live_working_activity_renders_inline_and_in_row_tip_without_row_shift', async ({ app, core }) => {
   openQuiet(core);
   const p = core.project('act-demo');
-  const workId = core.shell(p, 'worker-a').id;
-  const idleId = core.shell(p, 'worker-b').id;
+  const workId = core.wtShell(p, 'worker-a').id;
+  const idleId = core.wtShell(p, 'worker-b').id;
   const set = await setupHarness(app);
   await openWindow(app, {}, core);
 

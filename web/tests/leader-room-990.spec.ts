@@ -135,8 +135,8 @@ test('lead_band (990 c6, g): the Team view\'s Tasks part has one row per task of
 
   // The independent worktree is counted under the rows; its menu hands it to the lead (the core's team operation).
   await expect(band.locator('.lead-free')).toContainText('Independent worktrees: 1');
-  await band.getByRole('button', { name: 'Hand to the leader' }).click();
-  await band.getByRole('menuitem', { name: 'Hand docs to the leader' }).click();
+  await band.getByRole('button', { name: 'Hand to the Lead' }).click();
+  await band.getByRole('menuitem', { name: 'Hand docs to the Lead' }).click();
   await expect(row('docs')).toBeVisible();
   await expect(band.locator('.lead-free')).toHaveCount(0);
   await expect(app.locator('.shead [data-team-chip]')).toHaveAccessibleName('3 tasks');

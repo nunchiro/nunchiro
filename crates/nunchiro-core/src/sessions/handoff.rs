@@ -560,7 +560,7 @@ fn apply_handoff_clamped_permission(
     }
 }
 
-fn handoff_launch_from_meta(
+pub(super) fn handoff_launch_from_meta(
     sessions: &Sessions,
     mut start: StartSession,
     meta: &Session,
@@ -1224,6 +1224,17 @@ pub(super) fn parse_handoff_req(
     Ok((from.as_str(), to, acp_agent, pick, text))
 }
 
+/// Preparation clears stale modes on resume. A fresh hand-off still needs the
+/// source clamp for the final permission check unless preparation chose a mode.
+pub(crate) fn prepare_hand_launch(launch: Launch) -> Result<Launch, String> {
+    let clamped_ran_mode = (!launch.owner).then(|| launch.ran_mode.clone()).flatten();
+    let mut prepared = launch.prepare()?;
+    if prepared.ran_mode.is_none() {
+        prepared.ran_mode = clamped_ran_mode;
+    }
+    Ok(prepared)
+}
+
 pub(super) fn prepare_planned_handoff(
     target: Result<String, Box<PlannedLaunch>>,
 ) -> Result<Option<PlannedLaunch>, String> {
@@ -1234,11 +1245,7 @@ pub(super) fn prepare_planned_handoff(
             // A new seat for the handoff waits under memory pressure as the window's start (a resume never does).
             let who = crate::pressure::Who::Window;
             crate::pressure::check_start(&launch.start, who, false, "handoff")?;
-            let clamped_ran_mode = (!launch.owner).then(|| launch.ran_mode.clone()).flatten();
-            let mut prepared = launch.prepare()?;
-            if prepared.ran_mode.is_none() {
-                prepared.ran_mode = clamped_ran_mode;
-            }
+            let prepared = prepare_hand_launch(launch)?;
             Ok(Some(PlannedLaunch {
                 launch: prepared,
                 authority,
@@ -1247,7 +1254,7 @@ pub(super) fn prepare_planned_handoff(
     }
 }
 
-pub(super) fn record_handoff_failure(
+pub(crate) fn record_handoff_failure(
     ledger: &crate::ledger::Ledger,
     task_id: &str,
     place: &Path,

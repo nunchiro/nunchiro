@@ -460,8 +460,8 @@ const SITES: &[(&str, &str, Site)] = &[
         Own("the window's Start: the owner's own launch"),
     ),
     (
-        "ledger/item_ops.rs",
-        r#"sessions.launch(start).with_folder(folder.clone())"#,
+        "sessions/handoff_acp/writer.rs",
+        r#"return Ok(sessions.launch(start));"#,
         In(StaffedSeat {
             writes: true,
             edits: false,

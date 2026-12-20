@@ -65,7 +65,7 @@ test('palette_selected_row_scrolls_into_view: with a long list the selected row 
   await expect(list.locator('[aria-selected="true"]')).toHaveAttribute('id', 'cmd-0');
 });
 
-test('needs_you_zone_remove_returns_tray_without_modal: removing a custom Needs you zone needs no confirm dialog and keeps the tray above the composer', async ({ app, core }) => {
+test('needs_you_zone_remove_without_modal: removing a custom Needs you zone needs no confirm dialog and leaves no tray behind', async ({ app, core }) => {
   legacyLayout(core, { strip: 'top' });
   await openWindow(app);
   await layoutButton(app).click();
@@ -76,5 +76,5 @@ test('needs_you_zone_remove_returns_tray_without_modal: removing a custom Needs 
   await expect(app.locator('[data-zone-id="waiting"]')).toHaveCount(0);
   await expect(app.getByRole('toolbar', { name: 'Layout edit' })).toBeVisible();
   await app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: 'Done' }).click();
-  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
+  await expect(app.locator('#waiting-strip')).toHaveCount(0);
 });

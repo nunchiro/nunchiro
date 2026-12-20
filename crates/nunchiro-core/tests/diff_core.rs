@@ -169,6 +169,29 @@ fn diff_lists_exactly_the_changed_and_untracked_files_against_the_start_commit()
     assert_eq!(file(&v, "d/new.txt")["additions"], 1);
 }
 
+/// The files the core itself writes in a project are not the session's work, until someone tracks them.
+#[test]
+fn diff_leaves_out_the_cores_own_untracked_files() {
+    let r = Repo::new();
+    r.write("a.txt", "one\n");
+    r.commit("first");
+    let base = Some(diff::start(&r.dir));
+    r.write(".nunchiro/playbook.toml", "[rules]\n");
+    r.write(".nunchiro/mine.txt", "mine\n");
+    r.write("a.txt", "two\n");
+    assert_eq!(
+        names(&list(&r.dir, base.clone())),
+        pairs(&[(".nunchiro/mine.txt", "?"), ("a.txt", "M")])
+    );
+    r.commit("tracked now");
+    r.write(".nunchiro/playbook.toml", "[rules]\nx = 1\n");
+    let base = Some(diff::start(&r.dir));
+    assert_eq!(
+        names(&list(&r.dir, base)),
+        pairs(&[(".nunchiro/playbook.toml", "M")])
+    );
+}
+
 #[test]
 fn diff_a_non_git_folder_is_an_empty_state_not_an_error() {
     let r = Repo::folder();

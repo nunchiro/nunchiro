@@ -217,7 +217,7 @@ function liveAgyGroups(limits: AgyLimits, now: number) {
   return limits.groups.map((g) => ({ ...g, buckets: g.buckets.filter((b) => !passed(b.resets_at, now / 1000)) })).filter((g) => g.buckets.length > 0);
 }
 
-/** Summarizes official Antigravity 5h and weekly remaining % per active group (never mixes groups or fabricates dollar cost). */
+/** Summarizes official Antigravity 5h and weekly used % per active group (never mixes groups or fabricates dollar cost). */
 export function summarizeAgyQuota(limits: AgyLimits | null | undefined, now: number): AgyGroupQuotaSummary[] {
   if (!limits || !Array.isArray(limits.groups) || limits.groups.length === 0) return [];
   const out: AgyGroupQuotaSummary[] = [];
@@ -226,9 +226,9 @@ export function summarizeAgyQuota(limits: AgyLimits | null | undefined, now: num
     let weekly: number | null = null;
     for (const b of g.buckets) {
       if (b.disabled) continue;
-      const pctVal = Math.max(0, Math.min(100, Math.round(b.left_pct)));
-      if (b.window === '5h') h5 = h5 === null ? pctVal : Math.min(h5, pctVal);
-      else if (b.window === 'weekly') weekly = weekly === null ? pctVal : Math.min(weekly, pctVal);
+      const pctVal = Math.max(0, Math.min(100, Math.round(100 - b.left_pct)));
+      if (b.window === '5h') h5 = h5 === null ? pctVal : Math.max(h5, pctVal);
+      else if (b.window === 'weekly') weekly = weekly === null ? pctVal : Math.max(weekly, pctVal);
     }
     if (h5 !== null || weekly !== null) {
       out.push({ name: g.name, label: shortAgyGroupLabel(g.name), h5, weekly });
@@ -256,8 +256,10 @@ export function ProviderSpotlight({
   onToggle,
   onClear,
   onOpenLimits,
+  scope,
 }: {
   t: T;
+  scope: 'mac' | 'nunchiro';
   values: Record<ProviderId, number>;
   splits: Record<ProviderId, SplitTotals>;
   isCost: boolean;
@@ -363,7 +365,7 @@ export function ProviderSpotlight({
       </div>
       {agyQuotaGroups.length > 0 && (
         <div className="u5-agy-quota-note" data-agy-quota-note>
-          <span>{t('usage.v5.agyQuotaNote')}</span>
+          <span>{t(scope === 'mac' ? 'usage.v5.agyQuotaNoteMac' : 'usage.v5.agyQuotaNote')}</span>
           {onOpenLimits && (
             <button type="button" className="u5-agy-limits-link" data-agy-open-limits onClick={onOpenLimits}>
               {t('usage.v5.agyViewLimits')}

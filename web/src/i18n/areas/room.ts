@@ -19,6 +19,8 @@ declare module '../index' {
     'room.to': true;
     'room.lead': true;
     'room.noLead': true;
+    'room.startAgent': true;
+    'room.continueAgent': true;
     'room.leadAway': true;
     'room.thread': true;
     'room.threadNew': true;
@@ -69,6 +71,8 @@ export const en = {
   'room.to': 'To',
   'room.lead': '@{name} (lead)',
   'room.noLead': 'No agent is open in this project, so there is no lead to message.',
+  'room.startAgent': 'Start an agent',
+  'room.continueAgent': 'Continue an agent',
   'room.leadAway': 'Lead is not running: resume it, or pick another agent.',
   'room.thread': 'Thread',
   'room.threadNew': 'New thread',
@@ -117,6 +121,8 @@ export const ko = {
   'room.to': '받는 사람',
   'room.lead': '@{name} (리더)',
   'room.noLead': '이 프로젝트에 열린 에이전트가 없어서 메시지를 보낼 리더가 없습니다.',
+  'room.startAgent': '에이전트 시작',
+  'room.continueAgent': '에이전트 이어서 하기',
   'room.leadAway': '리더가 실행 중이 아닙니다. 재개하거나 다른 에이전트를 고르세요.',
   'room.thread': '스레드',
   'room.threadNew': '새 스레드',
@@ -165,6 +171,8 @@ export const ja = {
   'room.to': '宛先',
   'room.lead': '@{name}（リーダー）',
   'room.noLead': 'このプロジェクトで開いているエージェントがないため、メッセージを送るリーダーがいません。',
+  'room.startAgent': 'エージェントを開始',
+  'room.continueAgent': 'エージェントを続ける',
   'room.leadAway': 'リーダーは実行されていません。再開するか、別のエージェントを選んでください。',
   'room.thread': 'スレッド',
   'room.threadNew': '新しいスレッド',
@@ -213,6 +221,8 @@ export const zhHans = {
   'room.to': '收件人',
   'room.lead': '@{name}（负责人）',
   'room.noLead': '此项目中没有打开的代理，因此没有可发消息的负责人。',
+  'room.startAgent': '启动代理',
+  'room.continueAgent': '继续代理',
   'room.leadAway': '负责人未运行：请恢复它，或选择其他代理。',
   'room.thread': '线程',
   'room.threadNew': '新建线程',
@@ -261,6 +271,8 @@ export const zhHant = {
   'room.to': '收件人',
   'room.lead': '@{name}（負責人）',
   'room.noLead': '此專案中沒有開啟的代理，因此沒有可傳訊息的負責人。',
+  'room.startAgent': '啟動代理',
+  'room.continueAgent': '繼續代理',
   'room.leadAway': '負責人未在執行：請讓它繼續，或選擇其他代理。',
   'room.thread': "討論串",
   'room.threadNew': "新增討論串",
@@ -309,6 +321,8 @@ export const es = {
   'room.to': 'Para',
   'room.lead': '@{name} (líder)',
   'room.noLead': 'No hay ningún agente abierto en este proyecto, así que no hay un líder al que escribir.',
+  'room.startAgent': 'Iniciar un agente',
+  'room.continueAgent': 'Continuar un agente',
   'room.leadAway': 'El líder no se está ejecutando: reanúdalo o elige otro agente.',
   'room.thread': 'Hilo',
   'room.threadNew': 'Hilo nuevo',
@@ -357,6 +371,8 @@ export const fr = {
   'room.to': 'À',
   'room.lead': '@{name} (responsable)',
   'room.noLead': 'Aucun agent n’est ouvert dans ce projet, donc il n’y a pas de responsable à qui écrire.',
+  'room.startAgent': 'Démarrer un agent',
+  'room.continueAgent': 'Reprendre un agent',
   'room.leadAway': 'Le responsable n’est pas en cours d’exécution : reprenez-le, ou choisissez un autre agent.',
   'room.thread': 'Fil',
   'room.threadNew': 'Nouveau fil',
@@ -405,6 +421,8 @@ export const pt = {
   'room.to': 'Para',
   'room.lead': '@{name} (líder)',
   'room.noLead': 'Nenhum agente está aberto neste projeto, então não há líder para receber mensagens.',
+  'room.startAgent': 'Iniciar um agente',
+  'room.continueAgent': 'Continuar um agente',
   'room.leadAway': 'O líder não está em execução: retome-o ou escolha outro agente.',
   'room.thread': 'Thread',
   'room.threadNew': 'Nova thread',

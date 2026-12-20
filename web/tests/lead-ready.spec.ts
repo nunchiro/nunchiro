@@ -303,7 +303,7 @@ test('split_pane_ready_strip_selects_its_own_session_and_opens_lineage', async (
     { otherId: other.id, leadId: lead.id },
   );
   await app.reload();
-  await expect(app.locator(`.row.wt2[data-menu-session="${other.id}"]`)).toBeVisible();
+  await expect(app.locator(`.tab[data-tab="${other.id}"]`)).toBeVisible();
 
   harness.set({
     Other: { st: 'idle', kind: 'claude', age: 2 },
@@ -319,7 +319,7 @@ test('split_pane_ready_strip_selects_its_own_session_and_opens_lineage', async (
   });
 
   // Open `Other` as the active tab; `Lead` is rendered in the split pane beside it.
-  await app.locator(`.row.wt2[data-menu-session="${other.id}"]`).click();
+  await app.locator(`.tab[data-tab="${other.id}"]`).click();
   await expect(app.locator('.shead')).toContainText('Other');
 
   const splitStrip = app.locator('[data-split-id="sp-lead"] button.wline.ready');

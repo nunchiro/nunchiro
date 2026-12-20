@@ -50,6 +50,7 @@ export type Ask = { kind: 'create'; project: string; anchor?: Anchor } | { kind:
 
 export interface Worktrees {
   list: ListedWorktree[];
+  editRevision: number;
   sessions: Session[];
   facts: ReadonlyMap<string, WorktreeFact>;
   /** Creates sent and not answered yet: a progress row each, under their project. */
@@ -120,6 +121,7 @@ export function textSlug(text: string): string {
 
 export function useWorktrees(core: CoreClient, connected: boolean, sessions: Session[], onStarted?: (s: Session) => void, t: T = enT): Worktrees {
   const [list, setList] = useState<ListedWorktree[]>([]);
+  const [editRevision, setEditRevision] = useState(0);
   const [loaded, setLoaded] = useState(false); // the first full list has come: only then is a folder known to be unmanaged
   const [prs, setPrs] = useState<ReadonlyMap<string, NonNullable<WorktreeFact['pr']>>>(new Map());
   const [creating, setCreating] = useState<Worktrees['creating']>([]);
@@ -184,7 +186,11 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
     },
     [say],
   );
-  const op = useCallback((o: WorktreeOp) => core.worktree(o).then((r) => take(r, 'project' in o ? o.project : null)), [core, take]);
+  const op = useCallback(async (o: WorktreeOp) => {
+    const r = take(await core.worktree(o), o.project);
+    if (r.worktrees && !r.loss && ['create', 'rename', 'remove', 'restore', 'team'].includes(o.operation)) setEditRevision((n) => n + 1);
+    return r;
+  }, [core, take]);
   const refresh = useCallback(() => void op({ operation: 'list' }).catch(() => {}), [op]);
   // Ticket 991 (Q7 point 1): a session in a worktree that takes its title may have named the worktree's generated branch;
   // the core does that in the list this asks for, so the row, the header and the palette show the new name at once.
@@ -355,6 +361,7 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
   };
   const api: Worktrees = {
     list,
+    editRevision,
     sessions,
     facts,
     creating,

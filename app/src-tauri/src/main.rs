@@ -989,6 +989,7 @@ fn menu_act(id: &str) -> Option<MenuAct> {
         "quit" => Some(MenuAct::Quit),
         "close_window" => Some(MenuAct::CloseMain),
         "reload_window" => Some(MenuAct::ReloadWindow),
+        menu_submenus::UNDO => Some(MenuAct::Page(menu_submenus::UNDO)),
         _ => VIEW_COMMANDS
             .iter()
             .map(|(c, _, _)| *c)
@@ -1674,6 +1675,9 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
         Some(MenuAct::About) => show_page(app, ABOUT_SCRIPT),
         Some(MenuAct::Settings) => show_page(app, SETTINGS_SCRIPT),
         Some(MenuAct::Waiting) => show_page(app, WAITING_SCRIPT),
+        Some(MenuAct::Page(id @ menu_submenus::UNDO)) => {
+            menu_submenus::undo(app, || show_page(app, &command_script(id)))
+        }
         Some(MenuAct::Page(id)) => show_page(app, &command_script(id)),
         #[cfg(all(debug_assertions, dev))]
         None if id == dev_load::RELOAD => dev_load::reload(app),

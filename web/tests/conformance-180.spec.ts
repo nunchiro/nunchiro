@@ -1,7 +1,7 @@
 // Ticket 180 (finding 34 and 16): approved decisions the real app missed. One test per acceptance item of the brief:
 // needs 102 page colour, needs 92 working row and head counts, needs 107 no bar above the composer, needs 109 one Diff.
 import type { Page } from '@playwright/test';
-import { expect, openWindow, showComposer, test, type Core } from './fixtures';
+import { expect, openWindow, showComposer, stripAbove, test, type Core } from './fixtures';
 import { fakes, gitRepo, PERMISSION, proxy, show, asking } from './decision-rows-seed';
 const DIFF_OPEN = 'nunchiro:diff.open'; // diff/Diff.tsx (it imports CSS, which the runner cannot load)
 
@@ -102,12 +102,12 @@ const drawn = (app: Page, project: string) =>
     .locator(':scope > .sess, :scope > .wtwrap .row.wt2, :scope > .row.wt2, :scope > .sess .row.wt2')
     .evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.kind ?? 'line', (e.textContent ?? '').trim()]));
 
-test('tree_working_row_arc: a working main-folder session has a row with the blue arc; working-only project too; waiting first', async ({ app, core }) => {
+test('tree_working_row_arc: a working worktree session has a row with the blue arc; working-only project too; waiting first', async ({ app, core }) => {
   const p = core.project('demo');
-  core.shell(p, 'busy');
-  core.shell(p, 'asks');
+  core.wtShell(p, 'busy');
+  core.wtShell(p, 'asks');
   const solo = core.project('solo');
-  core.shell(solo, 'alone');
+  core.wtShell(solo, 'alone');
   const patch = await patchSnapshots(app);
   await openWindow(app);
   patch.set('busy', { working: true });
@@ -120,12 +120,10 @@ test('tree_working_row_arc: a working main-folder session has a row with the blu
   await expect(alone).toHaveAttribute('data-mark', 'work');
   // Working + waiting in one project: both rows, the waiting one first.
   patch.set('asks', { waiting: true });
-  // RC gap 3 (needs 92, needs 95): the waiting main-folder session has its own hand row.
   await expect.poll(() => drawn(app, 'demo')).toEqual([
     ['hand', expect.stringContaining('asks')],
     ['work', expect.stringContaining('busy')],
   ]);
-  // An idle main-folder session still has no row of its own (the head stands for it, V2-CF4).
   patch.set('busy', {});
   await app.mouse.move(900, 600);
   await expect(block(app, 'demo').locator('.row.wt2[data-kind="work"]')).toHaveCount(0);
@@ -167,10 +165,11 @@ test('tree_head_counts_orange_red: orange your-turn and red broken counts on the
   await expect(strip.locator('.hb[data-tone="need"]')).toHaveAttribute('data-n', '2');
 });
 
-test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 px above the composer with zero shift on arrival; the tree row marks it and the card above the composer answers it', async ({ app, core }) => {
+test('needs_you_tray_above_composer: a placed Needs you tray holds 28 px above the composer with zero shift on arrival; the tree row marks it and the card above the composer answers it', async ({ app, core }) => {
   fakes(core);
+  stripAbove(core);
   const p = gitRepo(core, 'demo');
-  const a = core.agent(p, 'asks', 'go');
+  const a = core.agent(p, 'asks', 'go', true);
   // A screen-only fake's item is risky in the core (no hook data): the proxy marks it safe as a hooked command would be,
   // so the card offers Allow (decision-rows-seed.ts).
   const px = await proxy(app);
@@ -178,7 +177,7 @@ test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 
   await app.locator(`.tab[data-tab="${a.id}"]`).click();
   await showComposer(app); // a session with no transcript yet shows its terminal (fixtures.ts)
   await expect(app.locator('.cbox textarea').first()).toBeVisible();
-  // AK-2: the always-reserved 28 px Needs you tray sits directly above the composer; no legacy "Answer strip" region exists.
+  // The 28 px Needs you tray sits directly above the composer; no legacy "Answer strip" region exists.
   const trayGeo = () =>
     app.evaluate(() => {
       const strip = document.querySelector('#waiting-strip')?.getBoundingClientRect();

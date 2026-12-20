@@ -1,6 +1,12 @@
 //! Staffing a task: what to start for a seat, the account it runs on, and the steps that seat it.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(crate) enum StaffFor<'a> {
+    Request(Option<&'a str>),
+    Hand { replacing: Option<&'a String> },
+}
+
 /// Slice i: what to start for a seat of `role` on `task` (`Reply::Staff`); `seat_up` then starts it. The lead's
 /// `task staff` and the core's auto-advance (ticket 1081 part B) both ask here, so the level floor of ticket 1055
 /// holds for both.
@@ -15,7 +21,7 @@ pub(crate) fn staff_plan(
     asked_effort: Option<String>,
     asked_account: Option<String>,
     asked_kind: Option<crate::api::AgentKind>,
-    by: Option<&str>,
+    purpose: StaffFor<'_>,
 ) -> crate::api::Response {
     // Every seat for a goal run's work passes the run's gate: none while its direction waits, none after its stop
     // (the user's `task staff` and the core's own Reviewers alike).
@@ -32,25 +38,7 @@ pub(crate) fn staff_plan(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
-    let mut role = crate::roles::Roles::open(home).get(role).ok_or_else(|| {
-        let have = crate::roles::Roles::open(home)
-            .list()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| r.name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "no role named {}; the roles are: {have} (the user adds roles in Settings)",
-            role.trim()
-        )
-    })?;
-    // Another agent for this seat (the core's Reviewer of another family): the role's own model is that of its agent.
-    if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
-        role.kind = kind;
-        role.model = None;
-        role.effort = None;
-    }
+    let role = staff_role(home, role, asked_kind)?;
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
     if role.writes {
@@ -60,7 +48,17 @@ pub(crate) fn staff_plan(
         }
     }
     let folder = folder_of(task, path)?;
-    seat_gates(registry, home, &ledger, task, &role, folder.as_deref(), by)?;
+    seat_gates(
+        registry,
+        home,
+        &ledger,
+        task,
+        SeatGates {
+            role: &role,
+            folder: folder.as_deref(),
+            purpose,
+        },
+    )?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -135,7 +133,12 @@ pub(crate) fn staff_plan(
     if asked_effort.is_some() {
         crate::sessions::check_model(role.kind, model.as_deref(), effort.as_deref())?;
     }
-    let receipt = ledger.ensure_staff_receipt(&task.id, &role.name).ok();
+    // A direct hand starts its own seat. An unused receipt would change
+    // the task sequence between planning and the stop/start checks.
+    let receipt = match purpose {
+        StaffFor::Request(_) => ledger.ensure_staff_receipt(&task.id, &role.name).ok(),
+        StaffFor::Hand { .. } => None,
+    };
     Ok(crate::api::Reply::Staff {
         task: task.id.clone(),
         folder,
@@ -154,6 +157,33 @@ pub(crate) fn staff_plan(
         why,
         receipt,
     })
+}
+
+fn staff_role(
+    home: &Path,
+    role: &str,
+    asked_kind: Option<crate::api::AgentKind>,
+) -> Result<crate::roles::Role, String> {
+    let mut role = crate::roles::Roles::open(home).get(role).ok_or_else(|| {
+        let have = crate::roles::Roles::open(home)
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "no role named {}; the roles are: {have} (the user adds roles in Settings)",
+            role.trim()
+        )
+    })?;
+    // Another agent for this seat (the core's Reviewer of another family): the role's own model is that of its agent.
+    if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
+        role.kind = kind;
+        role.model = None;
+        role.effort = None;
+    }
+    Ok(role)
 }
 
 /// A staffed role's launch args. MF-4: a role that does not write also carries `READ_ONLY_ARG`, so every agent kind
@@ -408,6 +438,12 @@ pub(crate) fn family_pick(
     }
 }
 
+struct SeatGates<'a> {
+    role: &'a crate::roles::Role,
+    folder: Option<&'a Path>,
+    purpose: StaffFor<'a>,
+}
+
 /// Before anything starts: one writer per task (the user's own `task staff` starts with no lead check, and a seat on a
 /// task with no worktree is seated only after it starts, `seat_up`) and the hidden safety limit, for the lead's staffing
 /// and the core's alike. A Codex role that does not write is noted as staffed: its seat counts as read-only by the role
@@ -417,10 +453,16 @@ fn seat_gates(
     home: &Path,
     ledger: &Ledger,
     task: &Task,
-    role: &crate::roles::Role,
-    folder: Option<&Path>,
-    by: Option<&str>,
+    SeatGates {
+        role,
+        folder,
+        purpose,
+    }: SeatGates<'_>,
 ) -> Result<(), String> {
+    let (by, replacing) = match purpose {
+        StaffFor::Request(by) => (by, None),
+        StaffFor::Hand { replacing } => (None, replacing),
+    };
     if by.is_some() && task.watch.breaker_open {
         return Err(breaker::open_refusal(&task.id));
     }
@@ -440,12 +482,12 @@ fn seat_gates(
     let sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
-    let live = |s: &str| sessions.seat_now(s).live;
+    let live = |s: &str| replacing.is_none_or(|old| old != s) && sessions.seat_now(s).live;
     if role.writes {
         one_writer(task, &live)?;
         if let Some((candidate, wt_keys)) = &checkout_check {
             // Every live writer counts, seated or not, with its own checkout key (MF-2).
-            let seat_keys = sessions.live_writer_keys(&[]);
+            let seat_keys = sessions.live_writer_keys(replacing.map_or(&[], std::slice::from_ref));
             check_checkout_conflict(&all, candidate, &live, wt_keys, &seat_keys)?;
         }
     }

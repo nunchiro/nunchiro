@@ -1095,11 +1095,13 @@ impl Sessions {
                 return;
             }
         };
-        for t in tasks
-            .iter()
-            .filter(|t| t.closed.is_none() && t.lead.as_deref() == Some(lead.as_str()))
-        {
+        for t in tasks.iter().filter(|t| crate::ledger::close::mergeable(t)) {
             if let Some(yes) = &t.merge
+                && merge_recipient(self, Some(t), &t.place, &t.id, false)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some(&lead)
                 && let Err(e) =
                     self.prompt_as_user(id, merge_yes_line(&t.id, &t.title, &yes.revision))
             {

@@ -149,17 +149,10 @@ export function Tree(p: Props) {
   const live = useMemo(() => withNames(withListed(withoutClosedHeads(buildTree(treeSessions, p.order, p.board, p.projects.tree.added), p.projects.tree), listed ?? []), named), [treeSessions, p.order, p.board, p.projects.tree, listed, named]); // v1b-18: board; V2-8a: listed worktrees
   const facts = p.wt?.facts ?? p.facts;
   const [held, setHeld] = useState<{ tree: Machine[]; items: Map<string, Decision[]>; pt: TreeState } | null>(null);
-  // V2-8a: a worktree created, renamed or removed is the user's own act: the held rows take it at once.
-  // The core adopting a session's own worktree (V2-CF3) is not the user's act: the row waits like the session does.
-  const before = useRef(listed);
+  // Only explicit edits refresh held rows. Background lists and adoptions can change facts while arrivals wait.
   useEffect(() => {
-    const old = before.current;
-    before.current = listed;
-    const kept = (old ?? []).every((o) => listed?.some((l) => JSON.stringify(l) === JSON.stringify(o)));
-    const added = (listed ?? []).filter((l) => !old?.some((o) => o.path === l.path));
-    if (kept && added.length && added.every((l) => p.sessions.some((x) => x.cwd === l.path))) return;
     setHeld((h) => h && { ...h, tree: live });
-  }, [listed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.wt?.editRevision]); // eslint-disable-line react-hooks/exhaustive-deps
   const [leaving, setLeaving] = useState(false);
   const pointer = useRef(false);
   const focus = useRef(false);
@@ -334,8 +327,8 @@ export function Tree(p: Props) {
   }, []);
   // needs 171: "+N" is a button that shows the rows it counts in place; the key is the project or group it sits under. Not stored.
   const [moreOpen, setMoreOpen] = useState<ReadonlySet<string>>(new Set());
-  // Ticket 1022: a project's finished main-folder sessions (failed ones keep their row): those in their 10 minutes, and
-  // those of today after them (the head's hollow bars). A row the owner moved to done has no 10 minutes.
+  // Ticket 1022: a project's finished sessions: those whose row stays for its 10 minutes, and the rest of today's (the
+  // head's green bar). A row the owner moved to done has no 10 minutes, nor has a session that never had a row (`hasRow`).
   const settled = (s: Session) => !!p.wt?.settled.has(s.id);
   const finishedOf = (g: Pick<Group, 'main' | 'worktrees'>, now: number) => {
     const liveOf = (s: Session) => byId.get(s.id) ?? s;
@@ -347,7 +340,7 @@ export function Tree(p: Props) {
     const fading = rows.filter((w) => managed(w.path) && !w.sessions.every((s) => liveOf(s).state === 'closed')).flatMap((w) => w.sessions.map(liveOf));
     // Ticket 1115 step 1: a session closed by hand, and a lead's worker, leave at once: no "just finished" row (History keeps them).
     // A child leaves with its Lead's Lineage (Previous agents): no "just finished" row and no place in the done bar.
-    const justs = [...quiet, ...fading].filter((s) => !settled(s) && s.state !== 'closed' && !workers.has(s.id) && !owners.has(s.id) && isJust(s, now));
+    const justs = [...quiet.filter(hasRow), ...fading].filter((s) => !settled(s) && s.state !== 'closed' && !workers.has(s.id) && !owners.has(s.id) && isJust(s, now));
     return { justs, today: [...quiet, ...rows.flatMap((w) => w.sessions.map(liveOf))].filter((s) => !justs.includes(s) && !owners.has(s.id) && isToday(s, now)), rows: new Set(rows.map((w) => w.path)) };
   };
   // Ticket 1022: a finished session's end is noted as this window sees it; the tree draws again when a "just finished"
@@ -380,7 +373,8 @@ export function Tree(p: Props) {
     const g = live.flatMap((m) => m.groups).find((x) => [...x.main, ...x.worktrees.flatMap((w) => w.sessions)].some((y) => y.id === s.id));
     if (!g) return;
     const group = tree.groups.find((x) => x.projects.includes(g.project))?.name;
-    setAuto({ project: p.collapsed.includes(g.project) && !deepOpen.has(g.project) ? g.project : undefined, group: group && groupFolded(tree, group) ? group : undefined });
+    const tabOnly = g.main.some((x) => x.id === s.id) && !owners.has(s.id) && !hasRow(byId.get(s.id) ?? s); // no folder to open: the head's bar stands for it
+    setAuto(tabOnly ? {} : { project: p.collapsed.includes(g.project) && !deepOpen.has(g.project) ? g.project : undefined, group: group && groupFolded(tree, group) ? group : undefined });
     target.current = { id: owners.get(s.id) ?? s.id, how, tone, at: Date.now() }; // a hidden child is drawn as its Lead's row
     if (how === 'open') p.onOpen(s.id);
   };
@@ -444,6 +438,9 @@ export function Tree(p: Props) {
     return <MachinePill name={name} readOnly={ro} label={ro ? `${label} · ${t('treeView.readOnly')}` : label} />;
   };
   const isLeadRole = (s: Session) => !!leadSeatMate(s, team) || coordinates(team, p.sessions, s);
+  /** A main-folder session with a row: a Lead (it has children, or the place's lead seat), the coordinator, a bot's seat.
+   *  Any other lives in the tab strip only; the head's bars count it and open it. */
+  const hasRow = (s: Session) => !!s.teammate || isLeadRole(s) || !!leadInfo(s);
   /** `ctx`: the machine filter or band the rows are drawn under; only that machine's children show there. */
   const kidsBlock = (own: Session, ctx: string | null) => {
     const now = Date.now();
@@ -613,6 +610,7 @@ export function Tree(p: Props) {
     for (const group of groups) {
       const sessions = [...group.main, ...group.worktrees.flatMap((w) => w.sessions)];
       for (const session of sessions) {
+        if (group.main.includes(session) && !hasRow(byId.get(session.id) ?? session)) continue; // a tab only: the group head's bars have it
         if (owners.has(session.id) || (ctx !== null && machineOf(session) !== ctx)) continue; // a child's ask is on its Lead and the bars
         const worktree = group.worktrees.find((w) => w.path === session.cwd) ?? { path: session.cwd, name: sessionName(session), sessions: [session] };
         const state = foldedState(worktree, session);
@@ -657,14 +655,6 @@ export function Tree(p: Props) {
               const folded = collapsed;
               const mainId = structure.main[0]?.id ?? structure.worktrees[0]?.sessions[0]?.id;
               const mainLive = structure.main.map((s) => byId.get(s.id) ?? s);
-              // needs 92 (ticket 180, RC gap 3): a working or waiting main-folder session gets its own row (blue arc, or orange
-              // your-turn with its line under it, needs 95); the head stands for the folder, not for it. Which sessions get one
-              // is read at freeze, like the worktree rows (needs 49). An idle one has none (V2-CF4).
-              // Ticket 294 (4, needs 213; replaces "an idle one has none"): an expanded project shows every live main-folder session
-              // (idle ones too); the finished ones are `mainQuiet`. Ticket 1022: they leave the tree (a 10-minute "just
-              // finished" row, then the head's history mark); they never had a strip bar, so the strip is as it was.
-              // Real-app 11-10 defect 4: a failed agent ended too, but it needs you, so it keeps its own row outside the fold.
-              const workIds = new Set(structure.main.filter((s) => !(ended(s) || p.wt?.settled.has(s.id)) || status(s) === 'failed').map((s) => s.id));
               const all = [...mainLive, ...structure.worktrees.flatMap((w) => w.sessions.map((s) => byId.get(s.id) ?? s))];
               // From the live group, not the frozen structure: the strip updates while the rows hold still (needs 49), and holds with the head's counts.
               const stripOf = stripSessions({ main: g.main.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) /* item 13: a row moved to done is no idle bar */, worktrees: g.worktrees.map((w) => ({ ...w, sessions: w.sessions.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) })) }, facts);
@@ -676,8 +666,10 @@ export function Tree(p: Props) {
               // TREEROWS: one row per worktree. The order is the one at freeze (frozen sessions); the state shown is live.
               const now = Date.now();
               const { justs, rows: finishedRows } = finishedOf(structure, now);
+              // The Lead and the bots of the main folder, read at freeze like the worktree rows (needs 49); a finished one leaves,
+              // a failed one ended too but needs you, so it keeps its row.
               const mainRows = structure.main
-                .filter((s) => workIds.has(s.id))
+                .filter((s) => hasRow(byId.get(s.id) ?? s) && (!(ended(s) || settled(s)) || status(s) === 'failed'))
                 .map((s) => ({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }));
               const wtRows = [...mainRows, ...structure.worktrees].map((w) => {
                 const fact = facts?.get(w.path);
@@ -756,8 +748,7 @@ export function Tree(p: Props) {
                           <span className="tm">{t('pnotes.updated', { time: shortAge(Date.now() - notesByProject[g.project].updated) })}</span>
                         </button>
                       )}
-                      {/* Ticket 1022 (owner, mockup 5): then main-folder rows (a just-finished one last among them), then
-                          worktree rows; each part in urgency order. */}
+                      {/* Then the main folder's bots, the rows that just finished, and the worktrees; each part in urgency order. */}
                       {shownWt.filter((r) => leads(r) === 1 && mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
                       {justs.map((s) => <JustRow key={`just:${s.id}`} s={s} now={now} t={t} onOpen={() => p.onOpen(s.id)} />)}
                       {shownWt.filter((r) => leads(r) === 1 && !mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}

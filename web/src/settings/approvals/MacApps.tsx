@@ -7,7 +7,7 @@ import { Face } from '../../bots/Face';
 import type { Bot } from '../../bots/bots';
 import { plain } from '../../chat/pending';
 import { ErrorLine, rawError } from '../../errors';
-import { runningApps, useMacApps, type Change, type Claim, type MacApp, type MacAppLease, type MacAppsPage } from '../../hands/macapps/macApps';
+import { runningApps, takeWantedBot, useMacApps, type Change, type Claim, type MacApp, type MacAppLease, type MacAppsPage } from '../../hands/macapps/macApps';
 import { AppIcon, Item, Pop, PROFILE, StartChip } from '../../hands/macapps/parts';
 import { Icon } from '../../icons/Icon';
 import type { Key, T } from '../../i18n';
@@ -49,6 +49,18 @@ export function MacApps({ core, t, sessions }: { core: CoreClient; t: T; session
     next.current = '';
     if (to && (!document.activeElement || document.activeElement.contains(root.current))) root.current?.closest('.ssec')?.querySelector<HTMLElement>(to)?.focus();
   }, [page, view]);
+  // Opened from a bot's page: by bot, with that bot's row in view.
+  const bot = useRef('');
+  useEffect(() => {
+    bot.current ||= takeWantedBot();
+    if (bot.current) setView('bot');
+  }, []);
+  useEffect(() => {
+    const row = bot.current && root.current?.querySelector<HTMLElement>(`li[data-bot="${CSS.escape(bot.current)}"]`);
+    if (!row) return;
+    bot.current = '';
+    requestAnimationFrame(() => row.scrollIntoView({ block: 'center' }));
+  });
   const mark = (m: string) => `[data-ma="${CSS.escape(m)}"]`;
   const did = (ok: boolean, words: string) => setNote(ok ? words : '');
   const locked = page?.standing !== 'sealed';

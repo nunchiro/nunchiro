@@ -55,9 +55,9 @@ test('waiting_row_names_whole', async ({ app, core }) => {
   }
 });
 
-test('folded_group_main_session_names', async ({ app, core }) => {
+test('folded_group_names_the_project_and_the_session', async ({ app, core }) => {
   const project = repo(core, 'tide');
-  core.shell(project, 'sealed-read');
+  worktree(core, project, 'sealed-read');
   seed(core, { op: 'group_create', name: 'Trading', project });
   await treeObservations(app, { 'sealed-read': { waiting: 'question' } });
   await show(app, 'light');
@@ -67,8 +67,8 @@ test('folded_group_main_session_names', async ({ app, core }) => {
 
 test('folded_group_keeps_broken_and_waiting', async ({ app, core }) => {
   const a = repo(core, 'alpha');
-  core.shell(a, 'screen-wait');
-  core.shell(a, 'question');
+  worktree(core, a, 'screen-wait');
+  worktree(core, a, 'question');
   const b = repo(core, 'beta');
   worktree(core, b, 'broken');
   seed(core, { op: 'group_create', name: 'Trading', project: a }, { op: 'project_move', project: b, group: 'Trading' });
@@ -85,9 +85,9 @@ test('folded_group_keeps_broken_and_waiting', async ({ app, core }) => {
   await expect(group.locator('> .ghead .hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
 });
 
-test('folded_group_main_broken_and_worktree_waiting', async ({ app, core }) => {
+test('folded_group_broken_before_waiting_in_one_project', async ({ app, core }) => {
   const project = repo(core, 'alpha');
-  core.shell(project, 'broken');
+  worktree(core, project, 'broken');
   worktree(core, project, 'screen-wait');
   seed(core, { op: 'group_create', name: 'Trading', project });
   await treeObservations(app, { broken: { failed: true }, 'screen-wait': { waiting: true } });
@@ -100,7 +100,7 @@ test('folded_group_main_broken_and_worktree_waiting', async ({ app, core }) => {
 
 test('waiting_count_excludes_background', async ({ app, core }) => {
   const project = repo(core, 'alpha');
-  for (const name of ['background-a', 'background-b', 'background-c', 'question']) core.shell(project, name);
+  for (const name of ['background-a', 'background-b', 'background-c', 'question']) worktree(core, project, name);
   seed(core, { op: 'group_create', name: 'Trading', project });
   await treeObservations(app, { 'background-a': { kind: 'background' }, 'background-b': { kind: 'background' }, 'background-c': { kind: 'background' }, question: { waiting: 'question' } });
   await show(app, 'light');
@@ -113,7 +113,7 @@ test('waiting_count_excludes_background', async ({ app, core }) => {
 
 test('background_only_has_no_waiting_rows', async ({ app, core }) => {
   const project = repo(core, 'alpha');
-  for (const name of ['a', 'b', 'c']) core.shell(project, name);
+  for (const name of ['a', 'b', 'c']) worktree(core, project, name);
   seed(core, { op: 'group_create', name: 'Trading', project });
   await treeObservations(app, { a: { kind: 'background' }, b: { kind: 'background' }, c: { kind: 'background' } });
   await show(app, 'light');
@@ -125,7 +125,7 @@ test('background_only_has_no_waiting_rows', async ({ app, core }) => {
 
 test('background_does_not_hide_failed_state', async ({ app, core }) => {
   const project = repo(core, 'alpha');
-  core.shell(project, 'broken');
+  worktree(core, project, 'broken');
   seed(core, { op: 'group_create', name: 'Trading', project });
   await treeObservations(app, { broken: { failed: true, kind: 'background' } });
   await show(app, 'light');
@@ -138,7 +138,7 @@ test('background_does_not_hide_failed_state', async ({ app, core }) => {
 
 test('broken_overflow_is_not_counted_as_waiting', async ({ app, core }) => {
   const project = repo(core, 'alpha');
-  for (const name of ['a', 'b', 'c']) core.shell(project, name);
+  for (const name of ['a', 'b', 'c']) worktree(core, project, name);
   seed(core, { op: 'group_create', name: 'Trading', project });
   await treeObservations(app, { a: { failed: true }, b: { failed: true }, c: { failed: true } });
   await show(app, 'light');

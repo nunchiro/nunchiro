@@ -447,6 +447,23 @@ impl Team {
             .map_err(|_| "team store unavailable".to_string())?;
         self.save_locked(id, next)
     }
+    /// Saves the teammate and updates `reach.json` for its exact saved/generated ID under `CHANGE`.
+    fn save_with_reach(
+        &self,
+        home: &Path,
+        id: Option<String>,
+        next: Teammate,
+        private_reach: Option<bool>,
+    ) -> Result<Vec<Teammate>, String> {
+        let _one = CHANGE
+            .lock()
+            .map_err(|_| "team store unavailable".to_string())?;
+        let (saved_id, all) = self.save_faced_id(id, next, None)?;
+        if let Some(private) = private_reach {
+            reach::set_private(home, &saved_id, private)?;
+        }
+        Ok(all)
+    }
     /// `save`, for a change that already holds `CHANGE` because it read the roster to decide (`bots::sit`): the read,
     /// the check and the write are one step, so no other change lands between them.
     fn save_locked(&self, id: Option<String>, next: Teammate) -> Result<Vec<Teammate>, String> {
@@ -456,9 +473,17 @@ impl Team {
     fn save_faced(
         &self,
         id: Option<String>,
-        mut next: Teammate,
+        next: Teammate,
         face: Option<&Face>,
     ) -> Result<Vec<Teammate>, String> {
+        self.save_faced_id(id, next, face).map(|(_, all)| all)
+    }
+    fn save_faced_id(
+        &self,
+        id: Option<String>,
+        mut next: Teammate,
+        face: Option<&Face>,
+    ) -> Result<(String, Vec<Teammate>), String> {
         next.name = next.name.trim().to_string();
         next.job = next.job.trim().to_string();
         check(&next)?;
@@ -513,7 +538,7 @@ impl Team {
                 })?;
             }
         }
-        Ok(all)
+        Ok((next.id, all))
     }
 
     /// Ticket 990: the lead of a place (`None`: Home), when it has one.
@@ -1519,28 +1544,6 @@ pub(crate) fn fresh_lead(
     Ok(opened)
 }
 
-fn apply_private_reach_save(
-    home: &Path,
-    id: Option<&str>,
-    old_ids: &[String],
-    all: &[Teammate],
-    private_reach: Option<bool>,
-) -> Result<(), String> {
-    let Some(private) = private_reach else {
-        return Ok(());
-    };
-    let saved_id = id
-        .map(str::to_string)
-        .or_else(|| {
-            all.iter()
-                .find(|t| !old_ids.contains(&t.id))
-                .map(|t| t.id.clone())
-        })
-        .ok_or("saved bot not found for reach update")?;
-    reach::set_private(home, &saved_id, private)?;
-    Ok(())
-}
-
 fn window_team_save(
     home: &Path,
     team: &Team,
@@ -1549,11 +1552,9 @@ fn window_team_save(
     private_reach: Option<bool>,
     on_rename: impl FnOnce(&str, &str, &str) -> Result<(), String>,
 ) -> Result<Vec<Teammate>, String> {
-    let existing = team.list().ok().unwrap_or_default();
-    let old_ids: Vec<String> = existing.iter().map(|t| t.id.clone()).collect();
     let old = id
         .as_ref()
-        .and_then(|id| existing.into_iter().find(|t| &t.id == id));
+        .and_then(|id| team.list().ok()?.into_iter().find(|t| &t.id == id));
     // Ticket 1055 rule 1: a new lead (a new teammate, or one made the lead now) with no pin and no custom
     // model opens at the top level. A stored lead's choice is never changed here, and neither is an upper
     // limit the user set on the new lead (a pin would win over it).
@@ -1562,8 +1563,7 @@ fn window_team_save(
         && mate.level_max.is_none()
         && !old.as_ref().is_some_and(|o| o.lead))
     .then_some(Level::Deep));
-    let all = team.save(id.clone(), mate)?;
-    apply_private_reach_save(home, id.as_deref(), &old_ids, &all, private_reach)?;
+    let all = team.save_with_reach(home, id, mate, private_reach)?;
     // Ticket 1034: a renamed teammate's seat takes the new name, so its tab and header follow the tree row.
     if let Some(old) = old
         && let Some(new) = all.iter().find(|t| t.id == old.id)

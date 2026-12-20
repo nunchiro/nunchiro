@@ -724,7 +724,10 @@ impl Launch {
             session_preset_servers: self.session_preset_mcp.clone(),
             skills,
             legacy_home_connectors_off: legacy_off,
-            request_no_mcp: self.no_mcp || (side && !self.home_lock),
+            request_no_mcp: self.no_mcp
+                || (side
+                    && !self.home_lock
+                    && (self.start.kind != AgentKind::Acp || acp_isolation_proved)),
             acp_variant,
             acp_isolation_proved,
             parent_grants,
@@ -1100,6 +1103,16 @@ impl Launch {
     ) -> Result<(), String> {
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let asked_mode = self.no_mcp;
+        if !self.home_lock
+            && self.no_mcp
+            && self.start.kind == AgentKind::Acp
+            && grants.native_mcp != crate::api::NativeMcp::Off
+        {
+            return Err(
+                "this ACP runtime does not support --no-mcp isolation (native MCP isolation is not proved)"
+                    .into(),
+            );
+        }
         let explicit_no_mcp = !self.home_lock
             && (self.no_mcp || side)
             && (self.start.kind != AgentKind::Acp

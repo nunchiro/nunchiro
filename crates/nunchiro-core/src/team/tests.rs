@@ -2559,13 +2559,225 @@ fn team_save_private_reach_is_explicit_opt_in_and_clears_sealed_web() {
         })
     );
 
-    // 3. Explicit disable persists private=false.
+    // 3. Explicit disable when returning to Reach::default() deletes reach.json (restoring default reach).
     let Reply::Team { reaches, .. } =
         window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
     else {
         panic!("expected Reply::Team");
     };
-    assert_eq!(reaches.get(&id).map(|r| r.private), Some(false));
+    assert_eq!(reaches.get(&id), None);
+    assert_eq!(reach::load(&home, &id).unwrap(), None);
+
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn team_save_private_reach_off_deletes_sidecar_and_restores_default_reach() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-reach-on-off-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    let user = home.join("user");
+    let proj = home.join("proj");
+    fs::create_dir_all(&user).unwrap();
+    fs::create_dir_all(&proj).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let user = fs::canonicalize(&user).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    let mut sessions = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&user);
+    sessions
+        .handle(crate::api::Request::QuitSettings {
+            patch: crate::api::LifetimePatch {
+                features: Some(
+                    [(crate::caps::REACH_KEY.to_string(), serde_json::json!("on"))].into(),
+                ),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let reg = std::sync::Mutex::new(sessions);
+
+    let mk_op = |id: Option<String>, private_reach: Option<bool>| Op::TeamSave {
+        id,
+        name: "Helper".into(),
+        job: "Helps with tasks.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(proj.clone()),
+        lead: false,
+        level: None,
+        level_max: None,
+        agent: None,
+        private_reach,
+    };
+
+    let Reply::Team { teammates, .. } = window(&reg, &home, mk_op(None, None)).unwrap() else {
+        panic!("expected Reply::Team");
+    };
+    let id = teammates[0].id.clone();
+    let sidecar = reach::path(&home, &id).unwrap();
+    assert!(!sidecar.exists(), "default bot starts without reach.json");
+
+    let start_reach = |id: &str| {
+        crate::extensions::mcp_detect::with_test_managed_mcp(Some(Path::new("")), || {
+            let core = reg.lock().unwrap();
+            let mut launch = core.launch(crate::api::StartSession {
+                account: None,
+                kind: AgentKind::Claude,
+                project: proj.clone(),
+                worktree: false,
+                label: "Helper".into(),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume: None,
+            });
+            launch.cwd = proj.clone();
+            launch.set_test_project(proj.clone());
+            let applied = reach::apply_to_launch(&home, id, launch).unwrap();
+            let derived = core.derive_start_reach(&applied, None).unwrap();
+            (applied.test_no_mcp(), derived)
+        })
+    };
+    let (before_no_mcp, before_reach) = start_reach(&id);
+    assert!(!before_no_mcp);
+    assert_eq!(
+        before_reach,
+        Some(crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::Sealed,
+            hands: false,
+        })
+    );
+
+    // Turn Private Reach on -> sidecar created with private: true.
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(true))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(sidecar.exists(), "enabling private reach writes sidecar");
+    assert_eq!(reaches.get(&id).map(|r| r.private), Some(true));
+
+    // Turn Private Reach back off -> sidecar deleted and bot restored to default reach (no leftover no_mcp / web: None).
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(
+        !sidecar.exists(),
+        "turning private reach off must delete default reach.json sidecar"
+    );
+    assert_eq!(reach::load(&home, &id).unwrap(), None);
+    assert!(!reaches.contains_key(&id));
+
+    let (after_no_mcp, after_reach) = start_reach(&id);
+    assert!(
+        !after_no_mcp,
+        "restored default bot must not be trapped with no_mcp"
+    );
+    assert_eq!(
+        after_reach, before_reach,
+        "turning private reach on -> off must restore exact default reach"
+    );
+
+    // Non-default sidecar fields (e.g. hands: true) are preserved when disabling private reach.
+    reach::save(
+        &home,
+        &id,
+        crate::caps::Reach {
+            private: true,
+            web: crate::caps::WebReach::None,
+            hands: true,
+        },
+    )
+    .unwrap();
+    let Reply::Team { reaches, .. } =
+        window(&reg, &home, mk_op(Some(id.clone()), Some(false))).unwrap()
+    else {
+        panic!("expected Reply::Team");
+    };
+    assert!(sidecar.exists(), "non-default reach sidecar must remain");
+    assert_eq!(
+        reaches.get(&id),
+        Some(&crate::caps::Reach {
+            private: false,
+            web: crate::caps::WebReach::None,
+            hands: true,
+        })
+    );
+
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn concurrent_team_save_applies_private_reach_to_exact_bot() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-team-reach-race-{}-{}",
+        std::process::id(),
+        crate::store::new_id().unwrap()
+    ));
+    fs::create_dir_all(&home).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let reg = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::sessions::Sessions::open(&home).unwrap(),
+    ));
+
+    for round in 0..8 {
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let priv_name = format!("Priv-{round}");
+        let plain_name = format!("Plain-{round}");
+        let spawn_save = |name: String, private_reach: Option<bool>| {
+            let barrier = std::sync::Arc::clone(&barrier);
+            let reg = std::sync::Arc::clone(&reg);
+            let home = home.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                window(
+                    &reg,
+                    &home,
+                    Op::TeamSave {
+                        id: None,
+                        name,
+                        job: "Helps in Home.".into(),
+                        kind: AgentKind::Claude,
+                        model: None,
+                        effort: None,
+                        project: None,
+                        lead: false,
+                        level: None,
+                        level_max: None,
+                        agent: None,
+                        private_reach,
+                    },
+                )
+                .unwrap()
+            })
+        };
+        let t1 = spawn_save(priv_name.clone(), Some(true));
+        let t2 = spawn_save(plain_name.clone(), None);
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        let all = Team::open(&home).list().unwrap();
+        let priv_bot = all.iter().find(|t| t.name == priv_name).unwrap();
+        let plain_bot = all.iter().find(|t| t.name == plain_name).unwrap();
+        assert_eq!(
+            reach::load(&home, &priv_bot.id).unwrap().map(|r| r.private),
+            Some(true),
+            "opted-in bot must get private reach (round {round})"
+        );
+        assert_eq!(
+            reach::load(&home, &plain_bot.id).unwrap(),
+            None,
+            "concurrent non-private bot must never receive misdirected private reach (round {round})"
+        );
+    }
 
     let _ = fs::remove_dir_all(home);
 }

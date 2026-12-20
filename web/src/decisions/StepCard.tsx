@@ -302,7 +302,7 @@ export function HandoffCard({ d, core, onAnswer, t }: { d: Decision; core: CoreC
   const title = t('handoff.title', { host: plain(host) });
   const close = async () => {
     const ok = await send({ type: 'deny' }, false);
-    if (ok && !hands && inApp()) void browserCall('browser_hand_back', { space }).catch(() => {});
+    if (ok && !hands && inApp()) void browserCall('browser_hand_back', { space, only_handoff: true }).catch(() => {});
   };
   return (
     <div className="deccard hosted mcard sc-card" role="group" aria-label={title} data-item={d.id} data-handoff={d.owner.reason} data-hands={hands ? hands.bundle_id : undefined}>

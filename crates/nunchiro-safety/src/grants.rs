@@ -55,12 +55,14 @@ pub struct ResolvedLaunchGrants {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrantsRefusal {
     AcpIsolationUnproved { variant: String },
+    AcpNoMcpUnsupported { variant: String },
 }
 
 impl GrantsRefusal {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AcpIsolationUnproved { .. } => "acp_isolation_unproved",
+            Self::AcpNoMcpUnsupported { .. } => "acp_no_mcp_unsupported",
         }
     }
 }
@@ -78,6 +80,19 @@ impl fmt::Display for GrantsRefusal {
                     write!(
                         f,
                         "locked Home ACP seat requires native MCP isolation, which is not proved for ACP runtime variant {variant}"
+                    )
+                }
+            }
+            Self::AcpNoMcpUnsupported { variant } => {
+                if variant.is_empty() {
+                    write!(
+                        f,
+                        "this ACP runtime does not support --no-mcp isolation (native MCP isolation is not proved)"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "ACP runtime variant {variant} does not support --no-mcp isolation (native MCP isolation is not proved)"
                     )
                 }
             }
@@ -217,6 +232,15 @@ pub fn resolve_launch_grants(
     };
     if let Some(parent) = &input.parent_grants {
         attenuate_grants(&mut effective, parent);
+    }
+    if !input.home_lock
+        && input.kind == AgentKind::Acp
+        && input.request_no_mcp
+        && !input.acp_isolation_proved
+    {
+        return Err(GrantsRefusal::AcpNoMcpUnsupported {
+            variant: input.acp_variant.clone(),
+        });
     }
     if !input.home_lock && input.kind == AgentKind::Acp && !input.acp_isolation_proved {
         effective.native_mcp = NativeMcp::Inherit;

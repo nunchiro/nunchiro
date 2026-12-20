@@ -505,7 +505,7 @@ test('browser_pay_handoff_close_hands_back_control_without_affecting_hands_cards
   expect(st.answers[0]).toMatchObject({ item: 'bp1', answer: { type: 'deny' }, confirmed: false });
   await expect.poll(() =>
     app.evaluate(() => (window as unknown as { __calls: [string, Record<string, unknown>][] }).__calls.filter(([c]) => c === 'browser_hand_back')),
-  ).toEqual([['browser_hand_back', { space: 'sess-pay' }]]);
+  ).toEqual([['browser_hand_back', { space: 'sess-pay', only_handoff: true }]]);
 
   const hCard = app.locator('[data-item="hp2"]');
   await hCard.locator('[data-act="close"]').click();
@@ -513,5 +513,5 @@ test('browser_pay_handoff_close_hands_back_control_without_affecting_hands_cards
   const handBacks = await app.evaluate(() =>
     (window as unknown as { __calls: [string, Record<string, unknown>][] }).__calls.filter(([c]) => c === 'browser_hand_back'),
   );
-  expect(handBacks).toEqual([['browser_hand_back', { space: 'sess-pay' }]]);
+  expect(handBacks).toEqual([['browser_hand_back', { space: 'sess-pay', only_handoff: true }]]);
 });

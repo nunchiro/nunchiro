@@ -118,9 +118,13 @@ path) takes the build from the official release's signed feed instead of the fol
 signature and version and passes it here. It must hold only `Nunchiro.app` and `nunchiro-build.json`; it is unpacked
 into `.nunchiro-update/feed` (removed afterwards) and then checked and installed exactly as a folder build.
 
-### `nunchiro session start --kind claude|codex|shell --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>] [--account <label>] [--env <KEY=VALUE>]... [-- <args>...]`
-### `nunchiro session start --agent acp:<name> --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>]`
-Starts a session in `<dir>` (default: the current directory) and prints it. `--worktree` runs it in a new git worktree.
+### `nunchiro session start --kind claude|codex|shell --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>] [--account <label>] [--no-mcp] [--env <KEY=VALUE>]... [-- <args>...]`
+### `nunchiro session start --agent acp:<name> --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>] [--no-mcp]`
+Starts a session in `<dir>` (default: the current directory) and prints it. If the session fails immediately on start
+(for example, the chosen agent CLI is not installed or not on `PATH`), the command prints the failed session JSON with
+provider-specific install/recovery guidance and exits non-zero. `--worktree` runs it in a new git worktree.
+`--no-mcp` starts the seat without the owner's MCP servers (for example, so browser access can run when a private
+connector or server is configured); ACP runtimes without proved MCP isolation refuse `--no-mcp` explicitly.
 `--account` runs a Claude or Codex session on the account with that name (see `account list`; default: the account
 checked in the status bar, else "Your own"; `--account ""` names "Your own"),
 fixed for the session's life; an unknown name is refused with `unknown account "<label>" for <agent>; see nunchiro
@@ -321,7 +325,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off`
 restores the default. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--read-only] [--no-mcp] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the

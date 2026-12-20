@@ -1775,3 +1775,46 @@ fn lead_opened_teammate_keeps_own_skills_on_plain_resume_and_handoff_without_wid
 
     core.close(&lead_sess.id, true, false).unwrap();
 }
+
+#[test]
+fn explicit_no_mcp_on_unproved_non_home_acp_is_refused() {
+    let home = scratch("acp-no-mcp-refused");
+    let proj = scratch("acp-no-mcp-proj");
+    let fake = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/acp/fake_agent.py"
+    );
+    let log = home.join("agent.log").display().to_string();
+    fs::write(
+        home.join("agents.toml"),
+        format!(
+            "[[agent]]\nname = \"fake\"\ncommand = \"/usr/bin/python3\"\nargs = [{fake:?}, {log:?}]\nenv = []\n"
+        ),
+    )
+    .unwrap();
+    let hash = crate::approval::agent_status(&home, "fake").unwrap().hash;
+    crate::approval::grant_agent(&home, "fake", &hash).unwrap();
+
+    let core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: proj.to_path_buf(),
+            worktree: false,
+            label: "fake".into(),
+            args: vec!["fake".into(), crate::api::NO_MCP_ARG.into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start();
+    let err = match launch.prepare() {
+        Ok(_) => panic!("explicit --no-mcp on unproved non-Home ACP must fail closed"),
+        Err(err) => err,
+    };
+    assert!(
+        err.contains("--no-mcp") && err.contains("not proved"),
+        "expected clear --no-mcp ACP refusal, got: {err}"
+    );
+}

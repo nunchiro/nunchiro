@@ -2784,6 +2784,40 @@ fn launch_grants_resolver_enforces_formula_opt_in_home_and_acp_fail_closed() {
             variant: "agy-cli:test".into(),
         })
     );
+
+    // 7. Explicit --no-mcp on an unproved non-Home ACP runtime fails closed instead of silently dropping it.
+    let acp_no_mcp_unproved = LaunchGrantsInput {
+        kind: AgentKind::Acp,
+        home_lock: false,
+        is_bot: false,
+        bot_private: None,
+        bot_mcp: vec![],
+        bot_native_mcp: None,
+        bot_home_connectors: false,
+        request_no_mcp: true,
+        acp_variant: "custom-acp:1.0".into(),
+        acp_isolation_proved: false,
+        ..proj_input.clone()
+    };
+    let err = resolve_launch_grants(&acp_no_mcp_unproved).unwrap_err();
+    assert_eq!(
+        err,
+        GrantsRefusal::AcpNoMcpUnsupported {
+            variant: "custom-acp:1.0".into(),
+        }
+    );
+    assert_eq!(err.code(), "acp_no_mcp_unsupported");
+    assert!(
+        err.to_string().contains("--no-mcp"),
+        "refusal must mention --no-mcp: {err}"
+    );
+    let acp_no_mcp_proved = LaunchGrantsInput {
+        acp_isolation_proved: true,
+        ..acp_no_mcp_unproved
+    };
+    let proved = resolve_launch_grants(&acp_no_mcp_proved).expect("proved ACP allows --no-mcp");
+    assert_eq!(proved.effective.native_mcp, NativeMcp::Off);
+    assert!(proved.effective.mcp_servers.is_empty());
 }
 
 #[test]

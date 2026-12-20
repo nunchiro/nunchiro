@@ -164,15 +164,45 @@ pub fn load(home: &Path, bot_id: &str) -> Result<Option<Reach>, String> {
     Reach::try_from(stored).map(Some)
 }
 
+fn remove_file_nofollow(home: &Path, bot_id: &str) -> Result<(), String> {
+    validate_bot_id(bot_id)?;
+    let team_dir = home.join("team");
+    let team_fd = match open_dir_nofollow(None, &team_dir) {
+        Ok(fd) => fd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("bot reach folder unreadable: {e}")),
+    };
+    let bot_fd = match open_dir_nofollow(Some(&team_fd), Path::new(bot_id)) {
+        Ok(fd) => fd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("bot reach folder unreadable: {e}")),
+    };
+    let cname = CString::new(REACH_FILE).map_err(|_| "invalid file name".to_string())?;
+    let rc = unsafe { libc::unlinkat(bot_fd.as_raw_fd(), cname.as_ptr(), 0) };
+    if rc != 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::NotFound {
+            return Err(format!("bot reach sidecar not removed: {err}"));
+        }
+    }
+    Ok(())
+}
+
 /// Updates only `private` on a bot's persisted `reach.json`, preserving other fields and enforcing
 /// the no-private-open-web invariant (`private == true` clears `WebReach::Sealed` to `WebReach::None`).
+/// When disabling `private` yields `Reach::default()`, deletes `reach.json` so the bot returns to
+/// its default reach instead of keeping an empty sidecar that forces `no_mcp` / `web: None`.
 pub fn set_private(home: &Path, bot_id: &str, private: bool) -> Result<Reach, String> {
     let mut reach = load(home, bot_id)?.unwrap_or_default();
     reach.private = private;
     if private && reach.web == WebReach::Sealed {
         reach.web = WebReach::None;
     }
-    save(home, bot_id, reach)?;
+    if reach == Reach::default() {
+        remove_file_nofollow(home, bot_id)?;
+    } else {
+        save(home, bot_id, reach)?;
+    }
     Ok(reach)
 }
 

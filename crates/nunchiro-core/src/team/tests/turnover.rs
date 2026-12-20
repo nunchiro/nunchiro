@@ -1405,3 +1405,62 @@ fn one_keep_clears_a_session_far_past_its_budget() {
     let reg = std::sync::Arc::try_unwrap(reg).ok().unwrap();
     cleanup(reg, home, proj);
 }
+
+#[test]
+fn automatic_bot_turnover_keeps_place_breaker_open() {
+    automatic_turnover(How::Budget, true);
+}
+
+#[test]
+fn automatic_named_turnover_keeps_place_breaker_open_until_owner_start() {
+    automatic_turnover(How::Context, false);
+}
+
+fn automatic_turnover(how: How, bot: bool) {
+    let (home, proj) = (home(), self::home());
+    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let (old, ask) = if bot {
+            let old = open_seat(&reg, &lead, None, None, Opener::Window)
+                .unwrap()
+                .session
+                .id;
+            until("the brief's turn ended", || {
+                reg.lock().unwrap().seat_idle(&old)
+            });
+            (old, "turn budget as coordinator")
+        } else {
+            (
+                plain_coordinator(&reg, &home, &proj),
+                "context as coordinator is nearly full",
+            )
+        };
+        let ledger = crate::ledger::Ledger::open(&home);
+        for _ in 0..crate::ledger::SAFETY_LIMIT {
+            ledger.admit_place_start(&proj, true, 1).unwrap();
+        }
+        assert!(
+            ledger
+                .admit_place_start(&proj, true, 1)
+                .unwrap_err()
+                .contains("start_breaker_open")
+        );
+        let file = home.join("place-starts.json");
+        let paused = fs::read(&file).unwrap();
+        let fresh = turn_over(&reg, &log, how, ask, "No open tasks.\n", &proj)
+            .unwrap()
+            .unwrap();
+        assert_ne!(fresh.session.id, old);
+        assert_eq!(fs::read(&file).unwrap(), paused);
+        if !bot {
+            assert!(
+                open_seat(&reg, &lead, None, None, Opener::Window)
+                    .unwrap()
+                    .started
+            );
+            ledger.admit_place_start(&proj, true, 1).unwrap();
+        }
+    });
+    cleanup(reg, home, proj);
+}

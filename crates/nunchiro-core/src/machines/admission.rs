@@ -16,6 +16,8 @@ use std::{
 #[derive(Clone, Copy)]
 pub(crate) enum Admission<'a> {
     Tab,
+    /// An automatic coordinator change neither staffs a worker nor resumes staffing.
+    Turnover,
     Worker,
     Reserved,
     Replacement(&'a str),

@@ -9,6 +9,7 @@
 //! express these ops. Everything is under Nunchiro's own data folder; nothing here writes an agent's config folder.
 use crate::api::{AgentKind, ChatReq, Reply};
 use crate::hands::steer::Steer;
+use crate::machines::admission::Admission;
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -921,8 +922,8 @@ pub(crate) enum Opener<'a> {
     WindowAnyway,
     /// Ticket 1096: the window's "New Lead conversation": a new session, never the old conversation resumed.
     /// Ticket 1130 B-L3 round 2: with the session that started the old seat (a worker's Lead), which the new seat keeps.
-    /// The second field: a turnover's takeover text (`turnover::run`: the check's outcome and the quoted note).
-    Fresh(Option<String>, Option<&'a str>),
+    /// The second field: a turnover's takeover text and trigger (`turnover::run`: the check's outcome and the quoted note).
+    Fresh(Option<String>, Option<(&'a str, turnover::How)>),
     /// Ticket 1130 B-L3: the window's Undo of a new conversation: this ended seat's conversation is continued, in
     /// place of the seat the new conversation opened (the second id), which must still be the teammate's seat.
     Undo(&'a str, &'a str),
@@ -933,6 +934,16 @@ pub(crate) enum Opener<'a> {
 }
 
 impl Opener<'_> {
+    fn admission(&self) -> Admission<'static> {
+        match self {
+            Self::Fresh(_, Some((_, how))) => how.admission(),
+            Self::Window | Self::WindowAnyway | Self::Fresh(_, None) | Self::Undo(..) => {
+                Admission::Tab
+            }
+            Self::Schedule(..) | Self::Lead(_) => Admission::Worker,
+        }
+    }
+
     /// How a seat this opener starts is held under memory pressure, and its name in the hold's log line. A new
     /// conversation is checked before its handover (the window's `TeamOpen`), and an Undo resumes, so neither is held here.
     fn pressure(&self) -> Option<(crate::pressure::Who, &'static str)> {
@@ -1094,7 +1105,7 @@ pub(crate) fn open_seat(
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         // A turnover's checked note goes to any bot that coordinates, a lead or not.
-        Opener::Fresh(_, Some(section)) => format!("{prompt}\n\n{section}"),
+        Opener::Fresh(_, Some((section, _))) => format!("{prompt}\n\n{section}"),
         Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
         _ => prompt,
     };
@@ -1335,11 +1346,11 @@ pub(crate) fn open_seat(
     // A start that fails has closed nothing: the seat stays live.
     let started = match (&opener, old.as_deref()) {
         (Opener::Lead(caller), old) => {
-            let kind = crate::machines::admission::Admission::teammate(old);
+            let kind = Admission::teammate(old);
             sessions.start_granted_as(caller, &launch, false, kind, |_| Ok(()))
         }
         (_, Some(old)) => launch.replace(&mut sessions, old),
-        _ => launch.start_seat(&mut sessions, parent.as_deref()),
+        _ => launch.start_as(&mut sessions, parent.as_deref(), opener.admission()),
     };
     let session = started.map_err(|e| if undo { undo_kept(e) } else { e })?;
     launch.committed = true;

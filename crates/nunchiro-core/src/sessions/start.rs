@@ -31,19 +31,6 @@ impl Launch {
         sessions.start_with_admission(self, parent, admission)
     }
 
-    pub(crate) fn start_seat(
-        &self,
-        sessions: &mut Sessions,
-        parent: Option<&str>,
-    ) -> Result<Session, String> {
-        let admission = if self.owner {
-            Admission::Tab
-        } else {
-            Admission::Worker
-        };
-        self.start_as(sessions, parent, admission)
-    }
-
     pub(crate) fn replace(&self, sessions: &mut Sessions, old: &str) -> Result<Session, String> {
         let parent = sessions
             .entries
@@ -335,7 +322,7 @@ impl Sessions {
             return Ok(false);
         }
         match admission {
-            Admission::Tab => return Ok(false),
+            Admission::Tab | Admission::Turnover => return Ok(false),
             Admission::Replacement(old) => {
                 return Ok(self
                     .entries

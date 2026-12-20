@@ -458,3 +458,18 @@ test('idle_enter_is_unchanged: with no turn running, Enter still writes at once 
   await expect.poll(() => landed(core, s.id, 'straight in'), { timeout: 15_000 }).toBe(1);
   await expect(list(app)).toHaveCount(0);
 });
+
+test('idle composer explains a terminal draft holding the send', async ({ app, core }) => {
+  const { wire, row } = await import('./knock-seed');
+  fake(core);
+  const s = core.agent(core.project('p'), 'draft', 'x');
+  const w = await wire(app);
+  w.edit = (session) => {
+    if (session.id !== s.id) return;
+    session.send_log = session.send_queue = [row('held', 'user', 'next message')];
+    session.send_waits = { held: 'terminal_text' };
+  };
+  await openWindow(app);
+  await tab(app, s.id).click();
+  await expect(app.locator('.composer .queued.held b')).toHaveText('Waiting: your text is in the terminal.');
+});

@@ -395,7 +395,7 @@ impl Screen {
     pub(crate) fn composer_row(&self) -> Option<usize> {
         self.cells
             .iter()
-            .rposition(|r| matches!(plain(r[0]), '❯' | '›'))
+            .rposition(|r| matches!(plain(r[0]), '❯' | '›' | '>'))
     }
     /// S9: `read` of this screen's text, run once per screen change: snapshots read an unchanged screen many times a
     /// second. One reader per screen (the session's permission mode); a second reader would need its own slot.
@@ -450,9 +450,10 @@ impl Screen {
     /// gets no card. Nunchiro keeps the update screen off; if that changes, let the composer end the start only when
     /// no key went to the agent since the dialog was read.
     pub(crate) fn note_box(&self, kind: AgentKind, text: &str) -> bool {
-        let boxed = text
-            .lines()
-            .any(|l| l.starts_with(['\u{276f}', '\u{203a}']) && choice_row(l).is_none());
+        let boxed = kind == AgentKind::Claude && vim_box(text)
+            || text
+                .lines()
+                .any(|l| l.starts_with(['\u{276f}', '\u{203a}']) && choice_row(l).is_none());
         let asked = self.asked.load(std::sync::atomic::Ordering::Relaxed);
         if boxed && (kind == AgentKind::Claude || asked) || text.contains("esc to interrupt") {
             self.mark_started();
@@ -812,6 +813,7 @@ pub(crate) fn codex_box<'a>(rows: &[&'a str], at: usize) -> Option<(usize, &'a s
 /// if a typed draft is ever read as a prompt.
 fn under_box(kind: AgentKind, text: &str) -> &str {
     let mark = match kind {
+        AgentKind::Claude if vim_box(text) => '>',
         AgentKind::Claude => '\u{276f}',
         AgentKind::Codex => '\u{203a}',
         _ => return text,
@@ -911,6 +913,22 @@ fn without_focus_reports(text: &str) -> String {
         .fold(text.to_string(), |t, report| t.replace(report, ""))
 }
 
+/// A bare `>` also marks choices and quoted text. Require the input rule and a Vim indicator.
+pub(crate) fn vim_box(text: &str) -> bool {
+    let mut lines = text.lines().rev();
+    let mut vim = false;
+    while let Some(row) = lines.next() {
+        if row.starts_with('>') {
+            return vim
+                && choice_row(row).is_none()
+                && lines.next().is_some_and(|r| r.starts_with("──"));
+        }
+        vim |= ["-- INSERT --", "-- NORMAL --", "-- VISUAL --"]
+            .iter()
+            .any(|m| row.trim_start().starts_with(m));
+    }
+    false
+}
 /// The marks a choice row may start with (cursor or radio).
 pub(crate) const CHOICE_MARKS: [char; 5] = ['❯', '›', '>', '○', '●'];
 /// v1a-24 r3: the one choice-row rule, shared with `sessions::composer` so the two cannot drift: a numbered option

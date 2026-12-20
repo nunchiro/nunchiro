@@ -3,7 +3,7 @@
 // CHAT-MODELIST (ticket 285): a click on the chip now opens the mode list (mode-picker.spec.ts); a pick presses the keys.
 import fs from 'node:fs';
 import path from 'node:path';
-import { chipDisabled, chipShown, CODEX_MODES, codexMode } from '../src/chat/perm-chip';
+import { chipDisabled, chipShown, CODEX_MODES, codexMode, modeRows } from '../src/chat/perm-chip';
 import * as agentWords from '../src/i18n/areas/agents';
 import * as modeWords from '../src/i18n/areas/mode-list';
 import type { Session } from '../src/types';
@@ -167,4 +167,14 @@ test('codex_chip_modes_and_words: the four stored names, nothing else, and eight
     expect(word(lang, 'mode.codexStart'), lang).toContain('{mode}');
     if (lang !== 'en') expect(word(lang, 'mode.codexStart'), lang).not.toBe(word('en', 'mode.codexStart'));
   }
+});
+
+test('permission check follows the canonical footer and only uses cached text while obscured', () => {
+  const checked = (s: Session) => modeRows(s, 'manual').filter((r) => r.current).map((r) => r.mode);
+  expect(checked(claude({ canonical_mode: 'full-access' }))).toEqual(['bypass permissions']);
+  expect(checked(claude({ canonical_mode: 'accept-edits' }))).toEqual(['accept edits']);
+  const working = claude();
+  working.attention.working = true;
+  expect(checked(working)).toEqual(['manual']);
+  expect(checked(claude())).toEqual([]);
 });

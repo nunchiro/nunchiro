@@ -14,7 +14,7 @@
 239 crates/nunchiro-core/src/http/answer.rs::answer
 212 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 252 crates/nunchiro-core/src/team.rs::open_seat
-248 crates/nunchiro-core/src/server/listen.rs::serve_locked
+245 crates/nunchiro-core/src/server/listen.rs::serve_locked
 248 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 230 crates/nunchiro-core/src/queue/mod.rs::Queue::apply
 200 app/src-tauri/src/main.rs::main

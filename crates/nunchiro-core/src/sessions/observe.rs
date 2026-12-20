@@ -1027,3 +1027,44 @@ fn own_home(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
     let canary = crate::agent_canary::turn_folder(home, &cwd);
     (canary || cwd == crate::team::Team::open(home).home()).then_some(cwd)
 }
+
+/// A background agent can finish without another line in the parent transcript.
+pub(crate) struct ChildCheck {
+    id: String,
+    path: PathBuf,
+    kids: crate::chat::kids::Kids,
+}
+
+impl ChildCheck {
+    pub(crate) fn read(&mut self) {
+        crate::chat::kids::finish_children(&self.path, false, &mut self.kids);
+    }
+
+    pub(crate) fn apply(self, sessions: &mut Sessions) {
+        if sessions
+            .entries
+            .get(&self.id)
+            .is_some_and(|e| e.agent_live() && e.observer.transcript.as_ref() == Some(&self.path))
+        {
+            sessions.queue.apply_child_ends(&self.id, self.kids);
+        }
+    }
+
+    pub(crate) fn pending(sessions: &Sessions) -> Vec<Self> {
+        sessions
+            .entries
+            .iter()
+            .filter_map(|(id, e)| {
+                if !e.agent_live() || e.meta.kind != AgentKind::Claude {
+                    return None;
+                }
+                let kids = sessions.queue.pending_children(id)?;
+                Some(ChildCheck {
+                    id: id.clone(),
+                    path: e.observer.transcript.clone()?,
+                    kids,
+                })
+            })
+            .collect()
+    }
+}

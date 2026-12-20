@@ -41,13 +41,22 @@ export interface ModeRow {
   disabled?: 'mode.skipUnavailable' | 'mode.skipDisabled' | 'mode.skipSetting' | 'mode.skipLocked';
 }
 
+/** The live footer wins. Core preserves the canonical mode while the footer is absent.
+ * A busy session or dialog can also obscure the footer on older cores. */
+export function displayedMode(s: Session, cached?: string) {
+  if (s.permission_mode) return s.permission_mode;
+  if (s.canonical_mode) return MODES.find((m) => `mode.${m}` === CANONICAL_KEYS[s.canonical_mode!]);
+  return s.attention.working || s.pending.length ? cached : undefined;
+}
+
 /** Every mode of a Claude session, current marked. Full access goes last and is disabled when this session's
  *  Shift+Tab cycle does not contain it, Claude's settings turn it off, or synced `Allow Full access` is off. */
-export function modeRows(s: Session): ModeRow[] {
+export function modeRows(s: Session, cached?: string): ModeRow[] {
   const skip = s.mode_state?.skip ?? 'unavailable';
+  const current = displayedMode(s, cached);
   return MODES.map((mode) => ({
     mode,
-    current: s.permission_mode === mode,
+    current: current === mode,
     disabled:
       mode !== SKIP || s.permission_mode === SKIP || skip === 'available'
         ? undefined

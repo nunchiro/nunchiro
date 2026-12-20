@@ -170,6 +170,9 @@ pub fn text_kind(text: &str) -> Option<Kind> {
     if [
         "<system-reminder>",
         "<task-notification>",
+        "Another Claude session sent a message:",
+        "<agent-message>",
+        "<agent-message ",
         "<local-command-",
     ]
     .iter()
@@ -207,6 +210,16 @@ fn claude_user(v: &Value) -> Kind {
         return Kind::Injected;
     }
     let texts = claude_texts(v);
+    // Scheduled prompts can also be meta. Only hide skill bodies with their own evidence.
+    if v["isMeta"] == true
+        && (v["sourceToolUseID"].is_string()
+            || !texts.is_empty()
+                && texts
+                    .iter()
+                    .all(|t| t.trim_start().starts_with("Base directory for this skill:")))
+    {
+        return Kind::Injected;
+    }
     let kinds: Vec<Option<Kind>> = texts.iter().map(|t| text_kind(t)).collect();
     if let Some(kind) = kinds.iter().flatten().copied().find(|k| {
         matches!(

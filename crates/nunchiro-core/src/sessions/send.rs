@@ -526,8 +526,12 @@ impl Sessions {
     pub(super) fn clear_box_first(&mut self, id: &str) -> Result<(), String> {
         // An automatic line left typed after its dropped Enter is the core's own words; words typed by hand
         // since then (`edited`) are the owner's, and nothing is cleared.
+        // Ctrl+U is a request. Only a later empty screen confirms the paste is gone.
+        if self.entry(id)?.delivery.left_typed && self.box_empty(id) {
+            self.entry(id)?.delivery.left_typed = false;
+        }
         let entry = self.entry(id)?;
-        let left = std::mem::take(&mut entry.delivery.left_typed) && !entry.delivery.input.edited();
+        let left = entry.delivery.left_typed && !entry.delivery.input.edited();
         if !std::mem::take(&mut entry.observer.clear_box) && !left {
             return Ok(());
         }
@@ -1152,7 +1156,12 @@ fn composer_send_text(
     let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
     let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
     if !words.trim().is_empty()
-        && (sessions.owner_text(id) || joinable(&words) && sessions.has_attached(id))
+        && (sessions.owner_text(id)
+            // The owner can replace an intact queued automatic line before its first clear.
+            // Once a clear has stalled or the row failed, wait for proof of an empty box.
+            || sessions.unread_copy(id) && sessions.taken_back_row(id)
+                .is_none_or(|row| sessions.send_meta.clean_wait.contains_key(&row))
+            || joinable(&words) && sessions.has_attached(id))
     {
         crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;
         sessions.begin_send("user", id, words, vec![], true, "queued")?;

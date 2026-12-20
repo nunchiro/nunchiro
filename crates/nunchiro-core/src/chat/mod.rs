@@ -240,12 +240,11 @@ fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
         return events;
     }
     // Q9 pop-J15-1: no whole-record drop on a hidden first block; the loops below hide each hidden block alone. Only
-    // these records go whole: /context's table (ticket 1059; the chat keeps only the command's own row) and a
-    // compaction's summary, both written for the model, never the person's message.
+    // wholly injected records and compaction summaries are omitted here. Mixed prompts keep their visible blocks.
     if kind == AgentKind::Claude {
         match record::classify(kind, record) {
             Record::CompactSummary => return out,
-            Record::Injected if record::context_usage(record).is_some() => {
+            Record::Injected => {
                 return out;
             }
             Record::Interrupt => {
@@ -851,3 +850,6 @@ pub(crate) fn stop_turn(payload: &Value, completion: u64) -> String {
         })
         .unwrap_or_else(|| format!("completion-{completion}"))
 }
+
+#[cfg(test)]
+mod internal_messages;

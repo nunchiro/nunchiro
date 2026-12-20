@@ -7377,7 +7377,7 @@
         },
         {
           "const": "working",
-          "description": "The agent said it is working: an ACP `subagent_update` running or requires_action.",
+          "description": "An async launch or an ACP `subagent_update` running or requires_action.",
           "type": "string"
         },
         {

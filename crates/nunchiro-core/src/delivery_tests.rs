@@ -140,3 +140,25 @@ fn paste_inner_slash_refuses_all_adversarial_inputs() {
         .expect("enter key submit must remain fail-closed");
     assert!(err.contains("slash command refused"), "{err}");
 }
+
+#[test]
+fn vim_prompt_ready_before_first_turn() {
+    for mode in ["INSERT", "NORMAL"] {
+        let screen = vim_screen(mode);
+        assert!(screen.lines().any(composer_mark));
+        assert!(ready(
+            AgentKind::Claude,
+            &queue::Attention::default(),
+            &[],
+            &screen
+        ));
+    }
+    assert!(!composer_mark("> 1. Yes"));
+}
+
+pub(crate) fn vim_screen(mode: &str) -> String {
+    let rule = "─".repeat(73);
+    format!(
+        "{rule}\n> Try \"create a util logging.py that...\"\n{rule}\n  🤖Ready [🔥] | 📁example-repo 🌿main*\n  📊ctx ○ 0%/1M | 🟢7d 18% ⏳d7h\n  -- {mode} -- ⏵⏵ bypass permissions on (shift+tab to cycle)"
+    )
+}

@@ -1,6 +1,14 @@
 //! Reading an agent's terminal screen: the input box, dialogs, decisions and the permission footer.
 use super::*;
 
+fn prompt_row(rows: &[&str], kind: AgentKind) -> Option<usize> {
+    rows.iter().rposition(|r| match kind {
+        AgentKind::Codex => r.starts_with('›'),
+        AgentKind::Claude => r.starts_with(['❯', '>']),
+        _ => r.starts_with('❯'),
+    })
+}
+
 /// v1a-24: the text in the agent's input box, or `None` when the screen does not show one. Claude 2.1.310 frames
 /// its `❯` row (column 0) with full-width `─` rules, any wrapped or further lines indented between them; Codex
 /// 0.161.0 draws `›` (column 0), indented lines, one blank row, then one or two indented footer rows to the end of
@@ -15,8 +23,8 @@ use super::*;
 pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
     let rows: Vec<&str> = screen.trim_end().lines().collect();
     let codex = kind == AgentKind::Codex;
-    let mark = if codex { '›' } else { '❯' };
-    let at = rows.iter().rposition(|r| r.starts_with(mark))?;
+    let at = prompt_row(&rows, kind)?;
+    let mark = rows[at].chars().next()?;
     let below = &rows[at + 1..];
     // v1a-24 r3: the same marks and option rows `detect` reads as choices.
     let cursor = |r: &&str| r.trim_start().starts_with(waiting::screen::CHOICE_MARKS);
@@ -71,6 +79,7 @@ pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
             && below.iter().any(footer_words)
             && !footer_choice(below);
         at > 0
+            && (mark != '>' || waiting::screen::vim_box(screen))
             && (below
                 .get(inner)
                 .is_some_and(|r| rule(r) && top(rows[at - 1], r))
@@ -97,9 +106,7 @@ pub(super) fn box_text(screen: &str, kind: AgentKind) -> Option<String> {
     let first = composer(screen, kind)?;
     let codex = kind == AgentKind::Codex;
     let rows: Vec<&str> = screen.trim_end().lines().collect();
-    let at = rows
-        .iter()
-        .rposition(|r| r.starts_with(if codex { '›' } else { '\u{276f}' }))?;
+    let at = prompt_row(&rows, kind)?;
     let more: Vec<&str> = if codex {
         let (inner, _) = waiting::screen::codex_box(&rows, at)?;
         rows[at + 1..at + 1 + inner].to_vec()
@@ -133,7 +140,7 @@ pub(super) fn box_rows(screen: &str) -> usize {
         return 0;
     }
     let rows: Vec<&str> = screen.trim_end().lines().collect();
-    let Some(at) = rows.iter().rposition(|r| r.starts_with('\u{276f}')) else {
+    let Some(at) = prompt_row(&rows, AgentKind::Claude) else {
         return 0;
     };
     rows[at..]
@@ -309,16 +316,27 @@ pub(super) fn footer_mode(screen: &str, kind: AgentKind) -> FooterMode {
         return FooterMode::Absent;
     }
     let rows: Vec<&str> = screen.trim_end().lines().collect();
-    let Some(rule) = rows
-        .iter()
-        .rposition(|r| !r.is_empty() && r.chars().all(|c| c == '─'))
-    else {
+    let Some(at) = prompt_row(&rows, kind) else {
         return FooterMode::Absent;
     };
+    // A named top rule can be the only surviving rule. Never read above the prompt.
+    let below = &rows[at + 1..];
+    let start = below
+        .iter()
+        .position(|r| !r.is_empty() && r.chars().all(|c| c == '─'))
+        .map_or(0, |i| i + 1);
     let mut saw_mode_row = false;
-    for r in &rows[rule + 1..] {
-        let r = r.trim_start();
-        let Some(r) = r.strip_prefix("⏵⏵ ").or_else(|| r.strip_prefix("⏸ ")) else {
+    for row in &below[start..] {
+        let row = row.trim_start();
+        let row = ["-- INSERT --", "-- NORMAL --", "-- VISUAL --"]
+            .into_iter()
+            .find_map(|prefix| row.strip_prefix(prefix))
+            .unwrap_or(row)
+            .trim_start();
+        let Some(r) = ["⏵⏵ ", "▸▸ ", "⏸ "]
+            .into_iter()
+            .find_map(|mark| row.strip_prefix(mark))
+        else {
             continue;
         };
         saw_mode_row = true;
@@ -351,4 +369,30 @@ pub(super) fn permission_mode(screen: &str, kind: AgentKind) -> Option<String> {
         FooterMode::Known(m) => Some(m),
         FooterMode::Unknown | FooterMode::Absent => None,
     }
+}
+
+#[test]
+fn vim_prompt_with_custom_status() {
+    let kind = AgentKind::Claude;
+    for mode in ["INSERT", "NORMAL", "VISUAL"] {
+        let screen = crate::delivery::vim_screen(mode);
+        assert_eq!(composer(&screen, kind).as_deref(), Some(""));
+        assert_eq!(box_text(&screen, kind).as_deref(), Some(""));
+        assert_eq!(
+            footer_mode(&screen, kind),
+            FooterMode::Known("bypass permissions".into())
+        );
+        assert_eq!(
+            permission_mode(&screen, kind).as_deref(),
+            Some("bypass permissions")
+        );
+        let unknown = screen.replace("bypass permissions", "something new");
+        assert_eq!(footer_mode(&unknown, kind), FooterMode::Unknown);
+        assert_eq!(permission_mode(&unknown, kind), None);
+        for menu in [" ❯ 1. Yes", " › Option"] {
+            assert_eq!(composer(&format!("{screen}\n{menu}"), kind), None);
+        }
+    }
+    let lost = "──── name ─\n> draft\n  -- INSERT -- ▸▸ auto mode on (shift+tab to cycle)";
+    assert_eq!(permission_mode(lost, kind).as_deref(), Some("auto"));
 }

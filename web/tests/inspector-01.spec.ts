@@ -591,3 +591,14 @@ test('acp_native_mcp_inherit_shows_inherited_and_never_zero_on', async ({ page, 
   await expect(mcp.locator('[data-native-mcp="inherit"]')).toHaveText('Native MCP: inherited');
   await expect(mcp.locator('li')).toHaveCount(0);
 });
+
+test('lineage advances elapsed time without a new snapshot', async ({ page, chatCore }) => {
+  const s = chatCore.chat('lead');
+  await page.clock.install();
+  await seed(page, { children: [{ id: 'elapsed', label: 'worker', state: 'work', age: 65 }] });
+  const w = await inspector(page, s.id);
+  const time = w.locator('.lrow[data-row="elapsed"] .rslot-t');
+  await expect(time).toHaveText('1:05');
+  await page.clock.fastForward(60_000);
+  await expect(time).toHaveText('1:06');
+});

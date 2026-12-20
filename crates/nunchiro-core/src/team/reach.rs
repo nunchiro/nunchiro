@@ -18,6 +18,10 @@ const REACH_FILE: &str = "reach.json";
 const REACH_VERSION: u32 = 1;
 const REACH_MAX_BYTES: usize = 4096;
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoredReach {
@@ -25,6 +29,8 @@ struct StoredReach {
     private: bool,
     web: WebReach,
     hands: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    toggle_created: bool,
 }
 
 impl From<Reach> for StoredReach {
@@ -34,6 +40,7 @@ impl From<Reach> for StoredReach {
             private: r.private,
             web: r.web,
             hands: r.hands,
+            toggle_created: false,
         }
     }
 }
@@ -102,8 +109,7 @@ fn ensure_real_dir(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Persists the approved, clamped `Reach` for `bot_id` atomically into `<home>/team/<id>/reach.json`.
-pub fn save(home: &Path, bot_id: &str, reach: Reach) -> Result<(), String> {
+fn save_stored(home: &Path, bot_id: &str, stored: StoredReach) -> Result<(), String> {
     validate_bot_id(bot_id)?;
     let team_dir = home.join("team");
     ensure_real_dir(&team_dir)?;
@@ -118,14 +124,16 @@ pub fn save(home: &Path, bot_id: &str, reach: Reach) -> Result<(), String> {
     {
         return Err("bot reach sidecar is a symlink or non-regular file".into());
     }
-    let stored = StoredReach::from(reach);
     let bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
     store::atomic_write(&file_path, &bytes)
 }
 
-/// Loads `<home>/team/<id>/reach.json` using `O_NOFOLLOW | O_NONBLOCK` and a strict size cap.
-/// Returns `Ok(None)` when absent, and `Err` (fail-closed) if tampered, symlinked, oversized, or corrupt.
-pub fn load(home: &Path, bot_id: &str) -> Result<Option<Reach>, String> {
+/// Persists the approved, clamped `Reach` for `bot_id` atomically into `<home>/team/<id>/reach.json`.
+pub fn save(home: &Path, bot_id: &str, reach: Reach) -> Result<(), String> {
+    save_stored(home, bot_id, StoredReach::from(reach))
+}
+
+fn load_stored(home: &Path, bot_id: &str) -> Result<Option<StoredReach>, String> {
     validate_bot_id(bot_id)?;
     let team_dir = home.join("team");
     let team_fd = match open_dir_nofollow(None, &team_dir) {
@@ -161,7 +169,76 @@ pub fn load(home: &Path, bot_id: &str) -> Result<Option<Reach>, String> {
     }
     let stored: StoredReach =
         serde_json::from_slice(&buf).map_err(|e| format!("bot reach sidecar invalid: {e}"))?;
-    Reach::try_from(stored).map(Some)
+    if stored.v != REACH_VERSION {
+        return Err(format!("unsupported bot reach version: {}", stored.v));
+    }
+    Ok(Some(stored))
+}
+
+/// Loads `<home>/team/<id>/reach.json` using `O_NOFOLLOW | O_NONBLOCK` and a strict size cap.
+/// Returns `Ok(None)` when absent, and `Err` (fail-closed) if tampered, symlinked, oversized, or corrupt.
+pub fn load(home: &Path, bot_id: &str) -> Result<Option<Reach>, String> {
+    load_stored(home, bot_id)?.map(Reach::try_from).transpose()
+}
+
+fn remove_file_nofollow(home: &Path, bot_id: &str) -> Result<(), String> {
+    validate_bot_id(bot_id)?;
+    let team_dir = home.join("team");
+    let team_fd = match open_dir_nofollow(None, &team_dir) {
+        Ok(fd) => fd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("bot reach folder unreadable: {e}")),
+    };
+    let bot_fd = match open_dir_nofollow(Some(&team_fd), Path::new(bot_id)) {
+        Ok(fd) => fd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("bot reach folder unreadable: {e}")),
+    };
+    let cname = CString::new(REACH_FILE).map_err(|_| "invalid file name".to_string())?;
+    let rc = unsafe { libc::unlinkat(bot_fd.as_raw_fd(), cname.as_ptr(), 0) };
+    if rc != 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() != io::ErrorKind::NotFound {
+            return Err(format!("bot reach sidecar not removed: {err}"));
+        }
+    }
+    Ok(())
+}
+
+/// Updates only `private` on a bot's persisted `reach.json`, preserving other fields and enforcing
+/// the no-private-open-web invariant (`private == true` clears `WebReach::Sealed` to `WebReach::None`).
+/// Deletes `reach.json` on disabling `private` ONLY when the sidecar was created by this toggle
+/// (`toggle_created == true`) and holds no other grants (`web == WebReach::None && !hands`);
+/// install-approved template sidecars stay on disk with `private = false` so their ceiling never widens.
+pub fn set_private(home: &Path, bot_id: &str, private: bool) -> Result<Reach, String> {
+    let existing = load_stored(home, bot_id)?;
+    let mut stored = match existing {
+        Some(s) => s,
+        None => StoredReach {
+            v: REACH_VERSION,
+            private: false,
+            web: WebReach::None,
+            hands: false,
+            toggle_created: private,
+        },
+    };
+    stored.private = private;
+    if private && stored.web == WebReach::Sealed {
+        stored.web = WebReach::None;
+    }
+    if !stored.private && stored.toggle_created && stored.web == WebReach::None && !stored.hands {
+        remove_file_nofollow(home, bot_id)?;
+    } else if existing.is_some() || private {
+        save_stored(home, bot_id, stored)?;
+    }
+    Reach::try_from(stored)
+}
+
+/// Loads persisted `Reach` sidecars for all listed bots (absent or unreadable sidecars are omitted).
+pub fn read_all(home: &Path, bots: &[super::Bot]) -> std::collections::BTreeMap<String, Reach> {
+    bots.iter()
+        .filter_map(|b| load(home, &b.id).ok().flatten().map(|r| (b.id.clone(), r)))
+        .collect()
 }
 
 /// Applies the bot's persisted `reach.json` (if any) to a `Launch` before `prepare()`.

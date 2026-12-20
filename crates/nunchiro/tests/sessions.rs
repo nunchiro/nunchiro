@@ -3590,3 +3590,48 @@ fn own_worktrees(home: &std::path::Path) -> std::path::PathBuf {
     );
     home.with_file_name(name).join("nunchiro/worktrees")
 }
+
+#[test]
+fn missing_provider_cli_start_exits_nonzero_with_install_hint() {
+    let empty_bin = home::short("nobin");
+    let mut cmd = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
+    cmd.arg("serve").env("PATH", &empty_bin);
+    let h = Harness::with_command(None, cmd);
+    let project = h.home.to_str().unwrap();
+
+    for (args, expected_url) in [
+        (
+            vec!["session", "start", "--kind", "claude", "--project", project],
+            "https://docs.claude.com/en/docs/claude-code/setup",
+        ),
+        (
+            vec![
+                "agent",
+                "start",
+                "w1",
+                "--kind",
+                "codex",
+                "--project",
+                project,
+            ],
+            "https://github.com/openai/codex",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+            .env("NUNCHIRO_HOME", &h.home)
+            .env("PATH", &empty_bin)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "missing provider must exit non-zero for {args:?}; stdout={}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_url) && stderr.contains("nunchiro diagnose"),
+            "missing provider stderr must include install hint and diagnose command for {args:?}: {stderr}"
+        );
+    }
+}

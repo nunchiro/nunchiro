@@ -224,6 +224,19 @@ pub fn ended(kind: AgentKind, output: &[u8], exit: Option<i32>, failed: bool) ->
     }
 }
 
+/// Concise provider-specific install/PATH recovery hint for missing CLI binaries.
+pub fn install_hint(kind: AgentKind, acp_agent: Option<&str>) -> String {
+    match kind {
+        AgentKind::Claude => "Install Claude Code (https://docs.claude.com/en/docs/claude-code/setup) or check PATH, then run `nunchiro diagnose`.".into(),
+        AgentKind::Codex => "Install Codex CLI (https://github.com/openai/codex) or check PATH, then run `nunchiro diagnose`.".into(),
+        AgentKind::Acp => match acp_agent {
+            Some(name) => format!("Install or configure the ACP agent \"{name}\" and verify its command is on PATH, then run `nunchiro diagnose`."),
+            None => "Install the ACP agent and verify its command is on PATH, then run `nunchiro diagnose`.".into(),
+        },
+        AgentKind::Shell => "Check your shell and PATH, then run `nunchiro diagnose`.".into(),
+    }
+}
+
 /// A Start the owner asked for whose agent is missing: `error` is the `--version` probe's.
 pub fn start_failed(kind: AgentKind, error: &str) -> Option<Problem> {
     let program = match kind {

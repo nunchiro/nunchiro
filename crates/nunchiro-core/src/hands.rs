@@ -236,8 +236,9 @@ pub fn effect_binding_hash(caller_key: &str, card_id: &str, op: &str, args_hash:
 pub fn check_private_reach(reach: Option<Reach>) -> Result<(), String> {
     match reach {
         Some(r) if r.private => Ok(()),
-        _ => Err(HandsRefusalCode::ReachDenied
-            .format("Layer 1 bridges require `private` Reach (fail-closed)")),
+        _ => Err(HandsRefusalCode::ReachDenied.format(
+            "Layer 1 bridges require `private` Reach (fail-closed); enable Private Reach for this bot in Bots > Details (or enable Home connectors) and start a new seat",
+        )),
     }
 }
 

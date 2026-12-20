@@ -126,13 +126,45 @@ pub fn take(app: &AppHandle, space: &str, reason: Option<String>) {
     tell(app, space, false);
 }
 
+/// Whether the owner currently holds `space` for a hand-off reason (not a manual takeover with `reason: None`).
+pub(super) fn held_for_handoff(space: &str) -> bool {
+    owner().iter().any(|(s, r)| s == space && r.is_some())
+}
+
+/// Drops the owner hold on `space` (returning whether an entry was removed).
+/// When `only_handoff` is true, releases only a hand-off hold (`reason: Some(_)`) and leaves a manual
+/// owner takeover (`reason: None`) or an unheld space untouched.
+fn release_owner(space: &str, only_handoff: bool) -> bool {
+    let mut k = owner();
+    let before = k.len();
+    if only_handoff {
+        k.retain(|(s, r)| !(s == space && r.is_some()));
+    } else {
+        k.retain(|(s, _)| s != space);
+    }
+    let released = k.len() != before;
+    drop(k);
+    if !only_handoff || released {
+        let mut b = back();
+        b.retain(|(s, _)| s != space);
+        b.push((space.into(), now_micros()));
+    }
+    released
+}
+
 pub fn hand_back(app: &AppHandle, space: &str) {
-    owner().retain(|(s, _)| s != space);
-    let mut b = back();
-    b.retain(|(s, _)| s != space);
-    b.push((space.into(), now_micros()));
-    drop(b);
+    release_owner(space, false);
     tell(app, space, false);
+}
+
+/// Releases `space` back to the agent only if the owner currently holds it for a hand-off reason.
+/// Leaves a manual owner takeover (`reason: None`) or an unheld space untouched.
+pub fn hand_back_if_handoff(app: &AppHandle, space: &str) -> bool {
+    let released = release_owner(space, true);
+    if released {
+        tell(app, space, false);
+    }
+    released
 }
 
 #[tauri::command]
@@ -141,14 +173,38 @@ pub fn browser_control(webview: tauri::Webview, space: String) -> Result<Value, 
     Ok(state(&space))
 }
 
+/// Whether `browser_hand_back` should proceed to release `space`.
+/// When `only_handoff` is true, only a space currently held for a hand-off reason proceeds.
+fn should_hand_back(space: &str, only_handoff: bool) -> bool {
+    !only_handoff || held_for_handoff(space)
+}
+
+/// Whether `browser_hand_back` should ask the core to end any browser lease on `space`.
+/// Closing a pay hand-off card (`only_handoff == true`) skips `end_lease` unconditionally so it
+/// never terminates a separate browser lease.
+fn should_end_lease(only_handoff: bool) -> bool {
+    !only_handoff
+}
+
 /// The side pane's Hand back button. Window chrome only: no agent verb maps here (A11).
-#[tauri::command]
+/// When `only_handoff` is `Some(true)` (closing a pay hand-off card), skips `end_lease`
+/// unconditionally and releases only a hand-off hold (`reason: Some(_)`) via `hand_back_if_handoff`.
+#[tauri::command(rename_all = "snake_case")]
 pub fn browser_hand_back(
     app: AppHandle,
     webview: tauri::Webview,
     space: String,
+    only_handoff: Option<bool>,
 ) -> Result<(), String> {
     crate::cli_install::main_only(&webview)?;
+    let only_handoff = only_handoff.unwrap_or(false);
+    if !should_hand_back(&space, only_handoff) {
+        return Ok(());
+    }
+    if !should_end_lease(only_handoff) {
+        hand_back_if_handoff(&app, &space);
+        return Ok(());
+    }
     // The agent gets the page back only once the core has ended the space's lease (retried until it answers): a lost
     // Take control note never leaves a lease alive. If the core never answers, the owner keeps the page.
     std::thread::spawn(move || {
@@ -1203,3 +1259,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod handoff_tests;

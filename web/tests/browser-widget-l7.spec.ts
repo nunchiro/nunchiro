@@ -194,3 +194,45 @@ test('l7_full_size_draws_the_page_at_real_size_when_it_fits', async ({ app, core
   await p.getByRole('button', { name: 'Back to side width' }).click();
   for (const sel of ['.sbar.l', '.zh', '.status']) await expect(app.locator(sel).first()).toBeVisible();
 });
+
+test('l7_take_over_disabled_when_no_open_page_and_waits_for_browser_take', async ({ app, core }) => {
+  await app.addInitScript(() => {
+    const w = window as unknown as Fake & { __TAURI_INTERNALS__: unknown; __rejectTake?: boolean };
+    const cbs = new Map<number, (e: unknown) => void>();
+    const subs: [string, number][] = [];
+    let next = 1;
+    w.__calls = [];
+    w.__tabs = { tabs: [], current: 1, agent: false };
+    w.__emit = (event, payload) => subs.filter(([e]) => e === event).forEach(([, h]) => cbs.get(h)?.({ event, id: 1, payload }));
+    w.__TAURI_INTERNALS__ = {
+      transformCallback: (cb: (e: unknown) => void) => (cbs.set(next, cb), next++),
+      invoke: (cmd: string, args: Record<string, unknown>) => {
+        if (cmd === 'browser_tabs') return Promise.resolve(w.__tabs);
+        if (cmd === 'browser_nav') return Promise.resolve(w.__tabs.tabs.length ? { url: w.__tabs.tabs[0].url, title: '', back: false, forward: false, loading: false, progress: 1 } : null);
+        w.__calls.push([cmd, args]);
+        if (cmd === 'plugin:event|listen') subs.push([args.event as string, args.handler as number]);
+        if (cmd === 'browser_control') return Promise.resolve({ space: args.space, user: false, reason: null });
+        if (cmd === 'browser_take' && w.__rejectTake) return Promise.reject('The browser view is not open');
+        return Promise.resolve(null);
+      },
+      metadata: {},
+    };
+  });
+  const a = core.agent(core.project('empty-browser'), 'no-page', 'never-created', false);
+  await openWindow(app, {}, core);
+  await app.locator(`.tab[data-tab="${a.id}"]`).click();
+  await icon(app, 'right', 'Terminal').click();
+  await icon(app, 'right', 'Browser').click();
+  const p = pane(app);
+  const takeBtn = p.getByRole('button', { name: 'Take over and open full size' });
+  await expect(takeBtn).toBeDisabled();
+  expect(await calls(app, 'browser_take')).toEqual([]);
+
+  // When a page is open but browser_take rejects, the pane does not maximise.
+  await setTabs(app, { tabs: [{ tab: 1, url: 'http://127.0.0.1:5731/billing', title: 'Billing' }], current: 1, agent: false });
+  await app.evaluate(() => void ((window as unknown as { __rejectTake?: boolean }).__rejectTake = true));
+  await expect(takeBtn).toBeEnabled();
+  await takeBtn.click();
+  await expect.poll(async () => calls(app, 'browser_take')).toHaveLength(1);
+  await expect(p).not.toHaveAttribute('data-max', '');
+});

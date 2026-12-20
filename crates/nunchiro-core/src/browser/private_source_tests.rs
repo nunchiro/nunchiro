@@ -752,3 +752,93 @@ fn reach_off_codex_bot_with_unknown_project_server_starts_as_on_main() {
     launch.set_test_no_mcp(true);
     assert_eq!(core.derive_start_reach(&launch, None), Ok(Some(SEALED)));
 }
+
+#[test]
+fn reach_denied_names_multiple_private_servers_and_launch_mcp_config() {
+    let (home, proj, user) = (scratch("rd-home"), scratch("rd-proj"), scratch("rd-user"));
+    write_json(
+        &user.join(".claude.json"),
+        json!({"claudeAiMcpEverConnected": ["claude.ai Gmail", "claude.ai Google Calendar"]}),
+    );
+    let mut core = core_on(&home, &user);
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "seat-multi",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(PRIVATE),
+    ));
+    let err = core.resolve_browser_dispatch("seat-multi").unwrap_err();
+    assert!(err.contains("Gmail"), "missing first server: {err}");
+    assert!(
+        err.contains("Google Calendar"),
+        "missing second server: {err}"
+    );
+}
+
+#[test]
+fn reach_denied_names_multiple_inline_mcp_config_and_codex_servers_with_name_cap() {
+    let (home, proj, user) = (
+        scratch("rd-inline-home"),
+        scratch("rd-inline-proj"),
+        scratch("rd-inline-user"),
+    );
+
+    // 1. Inline --mcp-config reports multiple private servers and caps overly long names cleanly.
+    let long_server = format!("mail_{}", "x".repeat(90));
+    let inline = json!({
+        "mcpServers": {
+            "calendar_sync": {},
+            long_server.clone(): {},
+            "github": {}
+        }
+    })
+    .to_string();
+    let inline_src = crate::extensions::mcp_detect::mcp_config_value_private(&inline)
+        .expect("inline --mcp-config must detect private servers");
+    assert!(
+        inline_src.contains("calendar_sync"),
+        "missing first inline server: {inline_src}"
+    );
+    assert!(
+        inline_src.contains("mail_xxx") && inline_src.contains('…'),
+        "long server name must be capped with ellipsis: {inline_src}"
+    );
+    assert!(
+        !inline_src.contains(&long_server),
+        "uncapped 95-char server name must not appear verbatim: {inline_src}"
+    );
+    assert!(
+        !inline_src.contains("github"),
+        "ordinary server must not be listed as private: {inline_src}"
+    );
+
+    // 2. Codex config.toml reports multiple private servers in reach_denied errors.
+    fs::create_dir_all(user.join(".codex")).unwrap();
+    fs::write(
+        user.join(".codex/config.toml"),
+        "[mcp_servers.gmail_bridge]\ncommand = \"x\"\n[mcp_servers.slack_bridge]\ncommand = \"y\"\n[mcp_servers.playwright]\ncommand = \"z\"\n",
+    )
+    .unwrap();
+    let mut core = core_on(&home, &user);
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "seat-codex-multi",
+        AgentKind::Codex,
+        &proj,
+        false,
+        false,
+        Some(PRIVATE),
+    ));
+    let err = core
+        .resolve_browser_dispatch("seat-codex-multi")
+        .unwrap_err();
+    assert!(
+        err.contains("gmail_bridge") && err.contains("slack_bridge"),
+        "Codex reach_denied must name both private servers: {err}"
+    );
+    assert!(
+        !err.contains("playwright"),
+        "ordinary Codex server must not be named as private: {err}"
+    );
+}

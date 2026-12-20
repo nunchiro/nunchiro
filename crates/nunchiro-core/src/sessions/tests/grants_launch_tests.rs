@@ -1775,3 +1775,161 @@ fn lead_opened_teammate_keeps_own_skills_on_plain_resume_and_handoff_without_wid
 
     core.close(&lead_sess.id, true, false).unwrap();
 }
+
+#[test]
+fn explicit_no_mcp_on_unproved_non_home_acp_is_refused() {
+    let home = scratch("acp-no-mcp-refused");
+    let proj = scratch("acp-no-mcp-proj");
+    let fake = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/acp/fake_agent.py"
+    );
+    let log = home.join("agent.log").display().to_string();
+    fs::write(
+        home.join("agents.toml"),
+        format!(
+            "[[agent]]\nname = \"fake\"\ncommand = \"/usr/bin/python3\"\nargs = [{fake:?}, {log:?}]\nenv = []\n"
+        ),
+    )
+    .unwrap();
+    let hash = crate::approval::agent_status(&home, "fake").unwrap().hash;
+    crate::approval::grant_agent(&home, "fake", &hash).unwrap();
+
+    let core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: proj.to_path_buf(),
+            worktree: false,
+            label: "fake".into(),
+            args: vec!["fake".into(), crate::api::NO_MCP_ARG.into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start();
+    let err = match launch.prepare() {
+        Ok(_) => panic!("explicit --no-mcp on unproved non-Home ACP must fail closed"),
+        Err(err) => err,
+    };
+    assert!(
+        err.contains("--no-mcp") && err.contains("not proved"),
+        "expected clear --no-mcp ACP refusal, got: {err}"
+    );
+}
+
+#[test]
+fn unproved_acp_side_chat_outside_home_receives_zero_mcp_servers() {
+    let home = scratch("acp-side-chat-zero-mcp");
+    let proj = scratch("acp-side-chat-proj");
+    setup_fake_acp(&home, "unproved-acp");
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "proj_sealed",
+        &["/usr/bin/true".into()],
+        Some(&proj),
+        false,
+    )
+    .unwrap();
+
+    let core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: proj.to_path_buf(),
+            worktree: false,
+            label: "side".into(),
+            args: vec![
+                "unproved-acp".into(),
+                crate::api::SIDE_CHAT_ARG.into(),
+                crate::api::READ_ONLY_ARG.into(),
+            ],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start()
+        .prepare()
+        .expect("unproved ACP side chat outside Home must prepare cleanly");
+    let grants = launch
+        .effective_grants
+        .as_ref()
+        .expect("prepared launch has effective_grants");
+    assert!(
+        grants.mcp_servers.is_empty(),
+        "unproved ACP side chat outside Home must receive zero delivered MCP servers, got: {:?}",
+        grants.mcp_servers
+    );
+}
+
+#[test]
+fn non_private_template_acp_bot_outside_home_does_not_fail_with_no_mcp_refusal() {
+    let home = scratch("acp-non-private-template-bot");
+    let proj = scratch("acp-non-private-template-proj");
+    setup_fake_acp(&home, "unproved-acp");
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "proj_sealed",
+        &["/usr/bin/true".into()],
+        Some(&proj),
+        false,
+    )
+    .unwrap();
+
+    let team = crate::team::Team::open(&home);
+    let saved = team
+        .save(
+            None,
+            crate::team::Teammate {
+                id: String::new(),
+                name: "TemplateAcp".into(),
+                job: "Assists in project.".into(),
+                kind: AgentKind::Acp,
+                model: None,
+                effort: None,
+                project: Some(proj.to_path_buf()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: Some("unproved-acp".into()),
+            },
+        )
+        .unwrap();
+    let bot_id = saved
+        .into_iter()
+        .find(|t| t.name == "TemplateAcp")
+        .unwrap()
+        .id;
+    save_reach(&home, &bot_id, crate::caps::Reach::default()).unwrap();
+
+    let core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: proj.to_path_buf(),
+            worktree: false,
+            label: "TemplateAcp".into(),
+            args: vec!["unproved-acp".into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start();
+    let launch = crate::team::reach::apply_to_launch(&home, &bot_id, launch).unwrap();
+    let prepared = launch
+        .prepare()
+        .expect("private=false template ACP bot without explicit --no-mcp must not be refused");
+    let grants = prepared
+        .effective_grants
+        .as_ref()
+        .expect("prepared launch has effective_grants");
+    assert!(
+        grants.mcp_servers.is_empty(),
+        "private=false template ACP bot must still drop sealed MCP servers, got: {:?}",
+        grants.mcp_servers
+    );
+}

@@ -53,7 +53,14 @@ async function mixed(core: Core, app: Page) {
   await restart(core, app);
   await ended(core, project, 'done', '/usr/bin/true', 'exited');
   fs.rmSync(`${core.home}/bin/claude`); // an agent that is not installed starts as failed
-  expect(core.cli('session', 'start', '--kind', 'claude', '--project', project, '--label', 'broke').session.state).toBe('failed');
+  let failedStart: { session?: { state?: string } } | null = null;
+  try {
+    failedStart = core.cli('session', 'start', '--kind', 'claude', '--project', project, '--label', 'broke');
+  } catch (err) {
+    const out = (err as { stdout?: string | Buffer }).stdout;
+    if (out) failedStart = JSON.parse(String(out));
+  }
+  expect(failedStart?.session?.state).toBe('failed');
   openQuiet(core);
   await openWindow(app, {}, core);
   return project;

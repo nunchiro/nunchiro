@@ -632,6 +632,9 @@ pub enum Reply {
         /// Each bot's optional portrait sidecar by id (`team::face`), absent when none is saved.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         faces: std::collections::BTreeMap<String, crate::team::FaceSidecar>,
+        /// Each bot's persisted `Reach` sidecar by id (`team::reach`), absent when none is saved.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        reaches: std::collections::BTreeMap<String, crate::caps::Reach>,
         /// The folder every Home teammate works in.
         home: PathBuf,
         /// The id of the bot this request made (`bot_new`).

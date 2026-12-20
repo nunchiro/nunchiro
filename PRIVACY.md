@@ -39,6 +39,7 @@ A test checks most shipped source files for `https://` hosts that are not listed
 | `claude.ai` | A claude.ai artifact link in a chat shows as a link; it opens when you click it | Nothing until you click |
 | `accounts.google.com` | When you press Sign in on the Antigravity card with a Google account: Google's sign-in page opens in your browser | Nothing from Nunchiro: your browser loads the page. An address you paste back after signing in on another device goes only to the Antigravity agent on your own computer |
 | `storage.googleapis.com` | When you press Install runtime on the Antigravity card or enable idle auto-update for an installed runtime (off by default), Nunchiro downloads the pinned Antigravity runtime archive from Google's `storage.googleapis.com/antigravity-public/antigravity-cli/` folder | A plain download request for that pinned archive |
+| `openrouter.ai` | Only when you press Sign in on the OpenRouter card in Settings > Providers, refresh OpenRouter credits, or run an OpenRouter-backed seat: OAuth PKCE sign-in opens in your browser, the core exchanges the one-time code for an API key stored in the macOS Keychain, and core reads `/api/v1/key` and `/api/v1/credits` (cached 60 seconds) | Your one-time PKCE code during sign-in, your OpenRouter API key in the Authorization header for key/credit reads, and prompts only for seats you run through OpenRouter. Nunchiro never writes the key to disk or logs |
 
 ## Links only
 

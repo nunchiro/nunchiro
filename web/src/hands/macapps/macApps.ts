@@ -36,6 +36,15 @@ const ask = (core: CoreClient, op: PageOp, payload?: Record<string, unknown>) =>
 export const runningApps = (core: CoreClient) => ask(core, 'hands_running_apps').then((d) => (d as { running: { bundle_id: string; name: string }[] }).running);
 
 /** The page, read again while it is open, and the one way to change it. `change` answers whether the core took it. */
+/** A bot's page asks Settings > Mac apps to open on that bot: read once, when the section is next drawn. */
+let wantedBot = '';
+export const wantBot = (id: string) => void (wantedBot = id);
+export const takeWantedBot = () => {
+  const id = wantedBot;
+  wantedBot = '';
+  return id;
+};
+
 export function useMacApps(core: CoreClient) {
   const [page, setPage] = useState<MacAppsPage | null>(null);
   const [error, setError] = useState('');

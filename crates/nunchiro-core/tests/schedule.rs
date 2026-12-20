@@ -1544,6 +1544,7 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         ..task("x")
     };
     let ok = add(task("ok"), true);
+    let cut = add(task("cut"), true);
     let off = add(task("off"), true);
     let daily_gone = add(for_gone(), true);
     let once_gone = add(for_gone(), false);
@@ -1573,27 +1574,43 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
         (Some(row.id.as_str()), None, None)
     );
     assert!(last.at > 0);
-    // The turn runs, then ends: finished.
-    let since = cursor(&home);
-    hook(&home, &row.id, "UserPromptSubmit");
-    wait_state(&home, since, &row.id, "working");
+    let start_turn = |id: &str| {
+        let since = cursor(&home);
+        hook(&home, id, "UserPromptSubmit");
+        wait_state(&home, since, id, "working");
+    };
+    let close = |id: String| {
+        call(
+            &home,
+            Request::Session(nunchiro_core::api::SessionReq::Close { id }),
+        )
+        .unwrap();
+    };
+    // The scheduled turn finishes.
+    start_turn(&row.id);
     assert_eq!(entry(&home, &ok.id).last.unwrap().result, None);
     hook(&home, &row.id, "Stop");
     wait("the result never followed the session's turn", || {
         entry(&home, &ok.id).last.unwrap().result == Some(Outcome::Finished)
     });
-    // The session is closed while a later turn runs: that run did not finish.
-    let since = cursor(&home);
-    hook(&home, &row.id, "UserPromptSubmit");
-    wait_state(&home, since, &row.id, "working");
-    call(
-        &home,
-        Request::Session(nunchiro_core::api::SessionReq::Close { id: row.id.clone() }),
-    )
-    .unwrap();
-    // Lead structure m5 F3: the user closed it, so it is no run to try again: its failure is the user's at once.
-    wait("a session closed in its turn is not a failed run", || {
-        entry(&home, &ok.id).last.unwrap().result == Some(Outcome::Failed)
+    // Closing a later chat cannot change the scheduled turn's result.
+    start_turn(&row.id);
+    close(row.id);
+    assert_eq!(
+        entry(&home, &ok.id).last.unwrap().result,
+        Some(Outcome::Finished)
+    );
+
+    // Closing the scheduled turn itself fails the run without a retry.
+    wait("the cut run did not start", || {
+        last_session(&entry(&home, &cut.id)).is_some()
+    });
+    let cut_session = last_session(&entry(&home, &cut.id)).unwrap();
+    start_turn(&cut_session);
+    assert_eq!(entry(&home, &cut.id).last.unwrap().result, None);
+    close(cut_session.clone());
+    wait("the interrupted run was not marked failed", || {
+        entry(&home, &cut.id).last.unwrap().result == Some(Outcome::Failed)
     });
 
     // The removed teammate: both runs failed with the reason, in words the list can show, and were tried once more
@@ -1646,26 +1663,30 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
     };
     assert_eq!(failed.len(), 3, "{digest}");
     assert_eq!(
+        of(&once_gone.id)["reason"],
+        "Lister is no longer a teammate"
+    );
+    assert_eq!(
         of(&daily_gone.id),
         json!({"schedule":daily_gone.id,"line":"Lister · Every day 9:00 PM: x task","reason":"Lister is no longer a teammate","at":of(&daily_gone.id)["at"]})
     );
     assert_eq!(
         (
-            of(&ok.id)["line"].as_str(),
-            of(&ok.id)["reason"].as_str(),
-            of(&ok.id)["session"].as_str()
+            of(&cut.id)["line"].as_str(),
+            of(&cut.id)["reason"].as_str(),
+            of(&cut.id)["session"].as_str()
         ),
         (
-            Some("ok · Every day 9:00 PM: ok task"),
+            Some("cut · Every day 9:00 PM: cut task"),
             Some("the session ended before the task was done"),
-            Some(row.id.as_str())
+            Some(cut_session.as_str())
         )
     );
     assert!(
-        entry(&home, &ok.id)
+        entry(&home, &cut.id)
             .earlier
             .iter()
-            .all(|l| l.session.as_deref() != Some(row.id.as_str())),
+            .all(|l| l.session.as_deref() != Some(cut_session.as_str())),
         "no second run after the user's close"
     );
 }

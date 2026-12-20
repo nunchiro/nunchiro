@@ -54,6 +54,9 @@ declare module '../index' {
     'lead.rules.cardReview': true;
     'lead.coord.fromAny': true;
     'lead.coord.cmd': true;
+    'lead.coord.stop': true;
+    'lead.coord.stopped': true;
+    'lead.note.coordinator': true;
     'lead.coord.note': true;
     'lead.coord.moves': true;
     'lead.coord.already': true;
@@ -132,6 +135,9 @@ export const en = {
   'lead.rules.cardChanged': 'The rules file changed after this card was shown. A new card shows it now.',
   'lead.coord.fromAny': 'Lead from…',
   'lead.coord.cmd': 'Lead from this session',
+  'lead.coord.stop': 'Stop leading',
+  'lead.coord.stopped': '{name} no longer leads {project}',
+  'lead.note.coordinator': 'You changed which session leads this project',
   'lead.coord.note': "It plans, starts sessions, staffs tasks and merges for {project}, under this project's rules.",
   'lead.coord.moves': '{name} stops leading. Its tasks stay.',
   'lead.coord.already': 'This session leads {project}.',
@@ -209,6 +215,9 @@ export const ko = {
   'lead.rules.cardChanged': '이 카드를 표시한 뒤 규칙 파일이 바뀌었습니다. 새 카드가 지금 보여 줍니다.',
   'lead.coord.fromAny': '이끌 세션…',
   'lead.coord.cmd': '이 세션에서 이끌기',
+  'lead.coord.stop': '이끌기 중지',
+  'lead.coord.stopped': '{name} 이(가) 더 이상 {project}을(를) 이끌지 않습니다',
+  'lead.note.coordinator': '이 프로젝트를 이끄는 세션을 바꿨습니다',
   'lead.coord.note': '이 프로젝트 규칙에 따라 {project}의 계획, 세션 시작, 작업 배정, 병합을 맡습니다.',
   'lead.coord.moves': '{name}은(는) 더 이상 이끌지 않습니다. 작업은 남습니다.',
   'lead.coord.already': '이 세션이 {project}을(를) 이끕니다.',
@@ -286,6 +295,9 @@ export const ja = {
   'lead.rules.cardChanged': 'このカードの表示後にルールファイルが変更されました。新しいカードに表示されています。',
   'lead.coord.fromAny': 'リード元…',
   'lead.coord.cmd': 'このセッションからリード',
+  'lead.coord.stop': 'リードをやめる',
+  'lead.coord.stopped': '{name} は {project} のリードをやめました',
+  'lead.note.coordinator': 'このプロジェクトをリードするセッションを変更しました',
   'lead.coord.note': 'このプロジェクトのルールのもとで、{project} の計画、セッションの開始、タスクへの割り当て、マージを行います。',
   'lead.coord.moves': '{name} はリーダーをやめます。タスクは残ります。',
   'lead.coord.already': 'このセッションが {project} のリーダーです。',
@@ -363,6 +375,9 @@ export const zhHans = {
   'lead.rules.cardChanged': '显示此卡片后规则文件有更改。新卡片现在会显示它。',
   'lead.coord.fromAny': '负责方…',
   'lead.coord.cmd': '从此会话负责',
+  'lead.coord.stop': '停止负责',
+  'lead.coord.stopped': '{name} 不再负责 {project}',
+  'lead.note.coordinator': '你更改了负责此项目的会话',
   'lead.coord.note': '它按此项目的规则，为 {project} 做计划、启动会话、为任务分派人手并合并。',
   'lead.coord.moves': '{name} 不再负责。它的任务保留。',
   'lead.coord.already': '此会话正负责 {project}。',
@@ -440,6 +455,9 @@ export const zhHant = {
   'lead.rules.cardChanged': '此卡片顯示後規則檔案已變更。新的卡片現在會顯示它。',
   'lead.coord.fromAny': '從以下負責…',
   'lead.coord.cmd': '從此工作階段負責',
+  'lead.coord.stop': '停止負責',
+  'lead.coord.stopped': '{name} 不再負責 {project}',
+  'lead.note.coordinator': '你變更了負責此專案的工作階段',
   'lead.coord.note': '它會依此專案的規則，為 {project} 規劃、啟動工作階段、分派任務並合併。',
   'lead.coord.moves': '{name} 不再負責。它的任務會保留。',
   'lead.coord.already': '此工作階段正負責 {project}。',
@@ -517,6 +535,9 @@ export const es = {
   'lead.rules.cardChanged': 'El archivo de reglas cambió después de mostrarse esta tarjeta. Ahora lo muestra una tarjeta nueva.',
   'lead.coord.fromAny': 'Liderar desde…',
   'lead.coord.cmd': 'Liderar desde esta sesión',
+  'lead.coord.stop': 'Dejar de liderar',
+  'lead.coord.stopped': '{name} ya no lidera {project}',
+  'lead.note.coordinator': 'Cambiaste la sesión que lidera este proyecto',
   'lead.coord.note': 'Planifica, inicia sesiones, asigna personal a las tareas y fusiona para {project}, según las reglas de este proyecto.',
   'lead.coord.moves': '{name} deja de liderar. Sus tareas se quedan.',
   'lead.coord.already': 'Esta sesión lidera {project}.',
@@ -594,6 +615,9 @@ export const fr = {
   'lead.rules.cardChanged': 'Le fichier de règles a changé après l’affichage de cette carte. Une nouvelle carte le montre maintenant.',
   'lead.coord.fromAny': 'Diriger depuis…',
   'lead.coord.cmd': 'Diriger depuis cette session',
+  'lead.coord.stop': 'Arrêter de diriger',
+  'lead.coord.stopped': '{name} ne dirige plus {project}',
+  'lead.note.coordinator': 'Vous avez changé la session qui dirige ce projet',
   'lead.coord.note': 'Elle planifie, démarre des sessions, affecte les tâches et fusionne pour {project}, selon les règles de ce projet.',
   'lead.coord.moves': '{name} cesse de diriger. Ses tâches restent.',
   'lead.coord.already': 'Cette session dirige {project}.',
@@ -671,6 +695,9 @@ export const pt = {
   'lead.rules.cardChanged': 'O arquivo de regras mudou depois que este cartão foi mostrado. Um novo cartão o mostra agora.',
   'lead.coord.fromAny': 'Liderar a partir de…',
   'lead.coord.cmd': 'Liderar a partir desta sessão',
+  'lead.coord.stop': 'Deixar de liderar',
+  'lead.coord.stopped': '{name} não lidera mais {project}',
+  'lead.note.coordinator': 'Você mudou a sessão que lidera este projeto',
   'lead.coord.note': 'Ela planeja, inicia sessões, distribui tarefas e mescla para {project}, sob as regras deste projeto.',
   'lead.coord.moves': '{name} deixa de liderar. As tarefas dela ficam.',
   'lead.coord.already': 'Esta sessão lidera {project}.',

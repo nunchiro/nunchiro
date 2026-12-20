@@ -341,3 +341,7 @@
   border-radius: var(--r-6);
   background: var(--select-bg);
 }
+
+/* Sessions that were not searched: a closed fold under the hits, never among them. */
+.sskip { flex: none; max-height: 40%; overflow: auto; color: var(--muted); }
+.sskip summary { cursor: pointer; padding: 4px 12px; }

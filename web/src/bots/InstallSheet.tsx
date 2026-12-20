@@ -91,6 +91,8 @@ export function InstallSheet({ core, t, template, projects, front, onBack, onClo
         confirmed: false,
       });
       onClose();
+      // The card to approve is in Decisions: open it.
+      window.dispatchEvent(new CustomEvent('nunchiro:command', { detail: 'decisions.open' }));
     } catch (err) {
       setError(err);
       setBusy(false);

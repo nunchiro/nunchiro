@@ -112,7 +112,7 @@ test('no_leader_no_change (990): sessions and worktrees with no teammate show no
   if (fs.existsSync(toml)) expect(fs.readFileSync(toml, 'utf8')).not.toMatch(/"room"/);
   // The palette still offers a leader (the one way in), and the Room tab is as before.
   await app.keyboard.press('Meta+KeyK');
-  await app.locator('.palette input').fill('Add a leader');
+  await app.locator('.palette input').fill('Add a Lead');
   await expect(app.locator('#palette-list [data-command="lead.add"]')).toHaveCount(1);
   await app.keyboard.press('Escape');
   await expect(app.locator('[data-room-tab]')).toBeVisible();

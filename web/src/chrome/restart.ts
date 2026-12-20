@@ -13,7 +13,7 @@ export const restartable = (s: Session) => !s.side_chat && s.state !== 'running'
 export const restartRequest = (s: Session) =>
   // Ticket 991 (A1): the session's own folder. With the project here, a worktree's shell came back in the main checkout
   // under the worktree's name. The core files a start in a recorded worktree under the worktree's project (ticket 990).
-  s.kind === 'shell' ? { kind: s.kind, project: s.cwd, label: s.label, resume: null } : s.agent_session_id ? { ...restartStart(s), resume: s.agent_session_id } : restartStart(s);
+  s.kind === 'shell' ? { kind: s.kind, project: s.cwd, label: s.label, resume: null } : s.agent_session_id && s.kind !== 'claude' ? { ...restartStart(s), resume: s.agent_session_id } : restartStart(s); // Claude: only after a finished turn (restartStart)
 
 /** Look 1117 v7 (S3-2): restarts whose reply has not come yet: the ended session's id and the start it asked for. The
  *  new session can reach the window in a snapshot first; then it is no session "started elsewhere" (its tab would open

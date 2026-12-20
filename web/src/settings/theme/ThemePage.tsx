@@ -324,7 +324,7 @@ export function ThemePage({ t, core, settings, update }: { t: T; core: CoreClien
         label={t('settings.theme.mode')}
         desc={t('settings.theme.modeDesc')}
         reset={<Reset t={t} label={t('settings.theme.mode')} show={settings.themeMode !== DEFAULTS.themeMode} run={() => update({ themeMode: DEFAULTS.themeMode })} />}
-        control={<Seg name="theme-mode" label={t('settings.theme.mode')} value={fixed ? 'fixed' : 'system'} onChange={(v) => update({ themeMode: v })} options={[['system', t('settings.theme.follow')], ['fixed', t('settings.theme.one')]]} />}
+        control={<Seg name="theme-mode" label={t('settings.theme.mode')} value={fixed ? 'fixed' : 'system'} onChange={(v) => update({ themeMode: v, ...(v === 'fixed' && !fixed ? { themeFixed: current } : {}) })} options={[['system', t('settings.theme.follow')], ['fixed', t('settings.theme.one')]]} />}
       />
       {!fixed && slotRow('light')}
       {!fixed && slotRow('dark')}

@@ -61,8 +61,9 @@ test('board_watch_columns_from_state: the bucket is derived from the card state,
   expect(bucketOf(session('review'), COLUMNS)).toBe('done');
   expect(bucketOf(session('done'), COLUMNS)).toBe('idle');
   expect(bucketOf(manual('todo'), COLUMNS)).toBe('next');
-  // Ticket 1090: a Working column alone is not work; only a seat in a turn makes a card Working.
-  expect(bucketOf(manual('working'), COLUMNS)).toBe('next');
+  // A hand-placed card with no seat sits where it was put; with seats, only a seat in a turn makes it Working.
+  expect(bucketOf(manual('working'), COLUMNS)).toBe('working');
+  expect(bucketOf(manual('working', { attachments: [{ session_id: 'w', role: 'build', label: 'w', state: 'idle' }] }), COLUMNS)).toBe('next');
   expect(bucketOf(manual('working', { attachments: [{ session_id: 'w', role: 'build', label: 'w', state: 'working' }] }), COLUMNS)).toBe('working');
   expect(bucketOf(manual('needs-decision'), COLUMNS)).toBe('attention');
   expect(bucketOf(manual('review'), COLUMNS)).toBe('attention'); // a finished lane waiting for the receipt check waits on you
@@ -89,8 +90,7 @@ test('board_watch_columns_from_state: the bucket is derived from the card state,
     { id: 'c', title: 'Ask', states: [], needs_decision: true },
     { id: 'd', title: 'Shipped', states: ['done'], needs_decision: false },
   ];
-  // Ticket 1090: a column that claims working holds a card under Working only while one of its seats is in a turn.
-  expect(['a', 'b', 'c', 'd'].map((c) => bucketOf(manual(c), custom))).toEqual(['next', 'next', 'attention', 'done']);
+  expect(['a', 'b', 'c', 'd'].map((c) => bucketOf(manual(c), custom))).toEqual(['next', 'working', 'attention', 'done']);
   // Orca's order inside a column: the card that moved last is on top.
   expect(byRecent([manual('todo', { id: '1', last_moved_at: 5 }), manual('todo', { id: '2', last_moved_at: 9 }), manual('todo', { id: '3', updated_at: 7 })]).map((c) => c.id)).toEqual(['2', '3', '1']);
 
@@ -462,4 +462,13 @@ test('watch_card_ref_and_waits_on: a task card shows its ref link and "waits on 
   await ref.click();
   await expect(detail(app)).toHaveCount(0);
   await expect.poll(() => app.evaluate(() => (window as unknown as { __opened: unknown[] }).__opened)).toEqual(['https://github.com/develku/nunchiro/issues/183']);
+});
+
+test('a card moved by hand into Working from its watch menu shows under Working', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  seed(core, [{ id: 'q1', title: 'Queued lane', column: 'todo' }]);
+  await openBoard(app, core);
+  await cardOf(app, 'Queued lane').locator('.wtt').click({ button: 'right' });
+  await app.getByRole('menu').locator('[data-command="board.card.next"]').click();
+  await expect.poll(() => titlesIn(app, 'working')).toEqual(['Queued lane']);
 });

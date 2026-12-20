@@ -1269,6 +1269,7 @@ export function UsagePage({
                 onToggle={toggleSpot}
                 onClear={() => setSpot(null)}
                 onOpenLimits={() => setMode('limits')}
+                scope={scope}
               />
             </div>
 

@@ -192,6 +192,11 @@ test('search_sessions: a missing transcript says so; an empty result names what 
   await openSessions(page);
   await find(page, 'present needle');
   await expect(group(page, s.id)).toBeVisible();
+  // A session that was not searched is no match: it waits in a closed fold under the hits.
+  const skipped = panel(page).locator('details[data-skipped]');
+  await expect(skipped.locator('summary')).toContainText('1');
+  await expect(group(page, gone.id)).toBeHidden();
+  await skipped.locator('summary').click();
   await expect(group(page, gone.id)).toContainText('transcript missing');
   await find(page, 'nothing like this');
   await expect(stat(page)).toContainText('No matches for “nothing like this”');

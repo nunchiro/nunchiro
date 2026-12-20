@@ -86,7 +86,8 @@ export function bucketOf(card: Card, columns: Column[], session?: Session): Buck
   if (claims('review') && isLeadTask) return 'done';
   if (isLeadTask) return seatWorking(card) ? 'working' : 'idle';
   // Ticket 1090: a Working column alone is not work; with no seat in a turn the card waits under Next.
-  if (claims('working') && seatWorking(card)) return 'working';
+  // A card the user put there by hand, with no session of any kind, sits where it was put (else Move next shows nothing).
+  if (claims('working') && (seatWorking(card) || (card.source === 'manual' && !card.session_id && !card.attachments?.length))) return 'working';
   return 'next';
 }
 

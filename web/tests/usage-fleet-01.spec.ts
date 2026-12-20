@@ -817,14 +817,14 @@ test('fleet_antigravity_spotlight_prefers_local_and_attributes_stale_peer_in_all
   // In All machines scope, local (home) card is preferred and fresh.
   await expect(quota).toHaveAttribute('data-agy-quota-source', 'this-mac');
   await expect(quota).toHaveAttribute('data-agy-quota-stale', 'false');
-  await expect(quota.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 84% · 7d 71%');
+  await expect(quota.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 16% used · 7d 29% used');
 
   // Switching to the peer shows that peer's snapshot and marks it stale because updated_at is 15m old.
   await root.locator('[data-usage-machine-select]').selectOption('macbook-pro');
   await expect(quota).toHaveAttribute('data-agy-quota-source', 'macbook-pro');
   await expect(quota).toHaveAttribute('data-agy-quota-stale', 'true');
   await expect(quota).toHaveClass(/is-stale/);
-  await expect(quota.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 19%');
+  await expect(quota.locator('[data-agy-quota-group="Gemini"]')).toHaveText('Gemini: 5h 81% used');
   await expect(quota.locator('[data-agy-quota-meta]')).toContainText('cached');
 
   // When local has no Antigravity limits, All machines falls back to the peer WITH explicit machine attribution + stale cue.

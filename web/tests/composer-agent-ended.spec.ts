@@ -34,7 +34,12 @@ test('composer_agent_ended_keeps_text_and_says_so', async ({ app, core }) => {
 });
 
 // Ticket 371 item 17: an ended session continues from its own composer, and the half-written draft follows the new id.
-const snap = (core: ChatCore) => core.cli('snapshot', '--json').sessions as { id: string; state: string; agent_session_id: string }[];
+const snap = (core: ChatCore) => core.cli('snapshot', '--json').sessions as { id: string; state: string; agent_session_id: string; completion_seq: number }[];
+// Continue resumes only a session with a finished turn; one with none restarts fresh.
+const finishTurn = async (core: ChatCore, id: string) => {
+  core.turn(id);
+  await expect.poll(() => snap(core).find((x) => x.id === id)?.completion_seq).toBeGreaterThanOrEqual(1);
+};
 const reason = (page: import('@playwright/test').Page) => page.locator('.composer .whyline');
 
 chatTest('composer_resume_continues_with_the_draft: same tab, box enabled, draft still in it', async ({ page, chatCore }) => {
@@ -43,6 +48,7 @@ chatTest('composer_resume_continues_with_the_draft: same tab, box enabled, draft
   await openChat(page, s.id);
   const box = page.locator('.composer textarea');
   await box.fill('half-written draft');
+  await finishTurn(chatCore, s.id);
   chatCore.windowClose(s.id); // ticket 1013 F6: the window's own Close keeps the done tab
   await expect(box).toBeDisabled();
   await expect(box).toHaveValue('half-written draft');
@@ -76,6 +82,7 @@ chatTest('composer_resume_typed_at_once_is_kept: words typed right after Continu
   });
   await openChat(page, s.id);
   const box = page.locator('.composer textarea');
+  await finishTurn(chatCore, s.id);
   chatCore.windowClose(s.id); // ticket 1013 F6: the window's own Close keeps the done tab
   await expect(box).toBeDisabled();
   await reason(page).getByRole('button', { name: 'Continue', exact: true }).click();

@@ -287,6 +287,13 @@ The version-check turn is off by default (opt-in). With `on`, the core can run o
 or Codex version on your default account. This uses your plan. The same owner-only write as `leads-any` stores
 `agents.version_check_turn` under `features` in `settings.json`. See New agent versions under Agents.
 
+### `nunchiro provider key openrouter`
+
+Prints the OpenRouter key that the core keeps in the Keychain, and nothing else, on stdout. It is made for Claude Code's
+`apiKeyHelper` and writes the key to no file or log. It asks the local core over `core.sock` with the session's
+`NUNCHIRO_TOKEN`, or the owner's token outside a session. A session is refused with `operation not granted` unless the
+core granted it access to the key. It fails when OpenRouter is not connected, and never runs across `--machine`.
+
 ## Agents
 
 An `<agent>` is a full session id, a label, or a unique `>= 6`-char hex id prefix. A label or prefix that matches more than one session (or collides between a label and an id prefix) is refused as ambiguous; use a longer prefix or the full session id. `nunchiro session close` still requires the exact full session id.

@@ -28,6 +28,12 @@ impl Snapshot {
         }
         Ok(snap)
     }
+    pub fn checked(root: &Path, name: &str) -> Result<Self, String> {
+        let snapshot = Self::read(root)?;
+        let text = std::str::from_utf8(&snapshot.files[SKILL_MD_NAME]).map_err(|_| INVALID)?;
+        crate::plugins::skills::check_skill(name, text).map_err(|_| INVALID)?;
+        Ok(snapshot)
+    }
     fn walk(&mut self, root: &Path, dir: &Path, depth: usize) -> Result<(), String> {
         if depth > MAX_BUNDLE_DEPTH || !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err(INVALID.into());

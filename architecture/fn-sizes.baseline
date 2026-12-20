@@ -5,7 +5,7 @@
 778 crates/nunchiro-core/src/server.rs::connection
 799 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 379 crates/nunchiro-core/src/sessions.rs::Sessions::handle
-547 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
+545 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 338 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
@@ -54,7 +54,7 @@
 117 crates/nunchiro-core/src/libs/mod.rs::Libs::pin
 117 crates/nunchiro-core/src/plugins.rs::parse
 117 crates/nunchiro-core/src/sessions/model_mode.rs::picker_step
-117 crates/nunchiro-core/src/sessions/worktrees.rs::Sessions::worktree_plan
+115 crates/nunchiro-core/src/sessions/worktrees.rs::Sessions::worktree_plan
 115 crates/nunchiro-core/src/approval/manifest.rs::inline_script
 115 crates/nunchiro-core/src/ledger/package.rs::apply
 114 crates/nunchiro-core/src/judge.rs::one

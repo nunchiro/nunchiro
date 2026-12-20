@@ -172,7 +172,7 @@ pub(crate) fn check_caller_may_remote(
     home: &Path,
     caller_id: &str,
 ) -> Result<(), String> {
-    if sessions.is_remote_session(caller_id) {
+    if sessions.is_remote_session(caller_id) || super::start::lineage_vaulted(sessions, caller_id) {
         return Err("operation not granted".into());
     }
     if let Some(meta) = sessions.entries.get(caller_id).map(|e| &e.meta) {

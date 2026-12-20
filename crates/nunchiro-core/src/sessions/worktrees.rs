@@ -81,9 +81,7 @@ impl Sessions {
         caller: Option<&crate::grants::Caller>,
         request: Request,
     ) -> Result<WorktreePlan, String> {
-        if let Some(caller) = caller {
-            self.check_token(caller, &request)?; // ticket 573: `server::worktree` runs no `check_agent`
-        }
+        check_worktree_caller(self, caller, &request)?;
         let Request::Worktree {
             operation,
             project,
@@ -204,6 +202,23 @@ impl Sessions {
         })
     }
 }
+// Worktree dispatch runs before check_agent and can start shells and owner scripts.
+fn check_worktree_caller(
+    sessions: &Sessions,
+    caller: Option<&crate::grants::Caller>,
+    request: &Request,
+) -> Result<(), String> {
+    if let Some(caller) = caller {
+        sessions.check_token(caller, request)?;
+        if !matches!(request, Request::Worktree { operation, .. } if matches!(operation.as_str(), "list" | "branches"))
+            && super::start::lineage_vaulted(sessions, &caller.id)
+        {
+            return Err("operation not granted".into());
+        }
+    }
+    Ok(())
+}
+
 /// The recorded worktree at `path` (canonical), read from the store without its lock.
 fn recorded_worktree(home: &Path, settings: &Settings, path: &Path) -> Option<Worktree> {
     let plan = WorktreePlan::owner(home, &settings.legacy_worktree_root(home), "list", None);

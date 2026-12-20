@@ -36,6 +36,7 @@ struct CodexSwitchSnap {
     no_mcp: bool,
     codex_home: Option<PathBuf>,
     scoped: bool,
+    vaulted: bool,
     artifacts: Option<String>,
     effective_bot: Option<String>,
     parent_grants: Option<crate::api::EffectiveGrants>,
@@ -64,6 +65,7 @@ fn snapshot_codex_switch(sessions: &Sessions, id: &str) -> Option<CodexSwitchSna
             no_mcp: e.meta.no_mcp,
             codex_home: e.meta.codex_home.clone(),
             scoped: e.meta.skill_seat.is_some(),
+            vaulted: super::start::lineage_vaulted(sessions, id),
             artifacts: e.meta.artifacts.clone(),
             effective_bot: e
                 .meta
@@ -229,6 +231,7 @@ pub(crate) fn switch_model_checked(
                 &program,
                 &cwd,
                 locked,
+                snap.vaulted,
                 snap.daily.as_ref().map(|s| (s, snap.home.as_path())),
             )?;
             ask.runs_hook()?;

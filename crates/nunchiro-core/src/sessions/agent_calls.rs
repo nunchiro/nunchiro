@@ -7,7 +7,7 @@ use crate::api::{
 fn starts_seat(request: &Request) -> bool {
     match request {
         Request::TeamOpen { .. }
-        | Request::Session(SessionReq::Start { .. })
+        | Request::Session(SessionReq::Start { .. } | SessionReq::AgentFailover { .. })
         | Request::Machine(MachineReq::PlaceStart { .. }) => true,
         Request::Task { operation, .. } => matches!(
             operation.as_str(),
@@ -15,6 +15,13 @@ fn starts_seat(request: &Request) -> bool {
         ),
         _ => false,
     }
+}
+
+fn check_vault_start(sessions: &Sessions, caller: &crate::grants::Caller) -> Result<(), String> {
+    if super::start::lineage_vaulted(sessions, &caller.id) {
+        return Err("operation not granted".into());
+    }
+    Ok(())
 }
 
 fn is_agent_schedule(request: &Request) -> bool {
@@ -122,8 +129,8 @@ impl Sessions {
         if self.grants.remote.contains(&caller.id) {
             self.check_owned(caller, request)?;
         }
-        if starts_seat(request) && super::start::lineage_vaulted(self, &caller.id) {
-            return Err("operation not granted".into());
+        if starts_seat(request) {
+            check_vault_start(self, caller)?;
         }
         self.check_token(caller, request)?; // ticket 573
         if self.locked(&caller.id) {
@@ -806,6 +813,7 @@ impl Sessions {
         admission: Admission<'_>,
         commit: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<Session, String> {
+        check_vault_start(self, caller)?;
         // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` on all non-shell starts (including resume).
         if launch.start.kind != AgentKind::Shell {
             self.check_depth(&caller.id)?;

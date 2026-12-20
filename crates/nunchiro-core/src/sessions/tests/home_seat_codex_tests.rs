@@ -766,7 +766,7 @@ fn home_codex_seat_hook_asks_for_home_words() {
     let cmd = portable_pty::CommandBuilder::new("codex");
     let cwd = Path::new("/tmp");
     let hook = |lock| {
-        super::super::spawn::codex_ask(&cmd, "codex", cwd, lock, None)
+        super::super::spawn::codex_ask(&cmd, "codex", cwd, lock, false, None)
             .unwrap()
             .command
     };
@@ -805,9 +805,10 @@ fn home_codex_seat_hook_line_refuses_osascript_end_to_end() {
     fs::create_dir_all(&home).unwrap();
     let cmd = portable_pty::CommandBuilder::new("codex");
     let run = |lock: bool| {
-        let line = super::super::spawn::codex_ask(&cmd, "codex", Path::new("/tmp"), lock, None)
-            .unwrap()
-            .command;
+        let line =
+            super::super::spawn::codex_ask(&cmd, "codex", Path::new("/tmp"), lock, false, None)
+                .unwrap()
+                .command;
         let line = format!(
             "'{}'{}",
             bin.display(),

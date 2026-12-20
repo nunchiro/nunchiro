@@ -46,7 +46,7 @@ pub(crate) fn stage(home: &Path, path: &Path) -> Result<OwnerAsk, String> {
     {
         return Err(INVALID.into());
     }
-    let snapshot = Snapshot::read(path)?;
+    let snapshot = Snapshot::checked(path, name)?;
     let bundle = store::new_id()?;
     let dir = root(home, "quarantine")?.join(&bundle);
     let reviewed = (|| {
@@ -77,7 +77,7 @@ pub(crate) fn install(home: &Path, bundle: &str, name: &str, expected: &str) -> 
         return Err(INVALID.into());
     }
     let quarantine = root(home, "quarantine")?;
-    let snapshot = Snapshot::read(&quarantine.join(bundle)).map_err(|_| CHANGED)?;
+    let snapshot = Snapshot::checked(&quarantine.join(bundle), name).map_err(|_| CHANGED)?;
     let vault = root(home, "vault")?;
     let target = vault.join(name);
     let pin = root(home, "pins")?.join(name);
@@ -115,7 +115,7 @@ pub(crate) fn valid(library: &Path, entry: &SkillEntry) -> bool {
             .ok()
             .and_then(|data| serde_json::from_slice::<Pin>(&data).ok())
             .is_some_and(|pin| pin.ceiling == CEILING && pin.sha256 == entry.sha256)
-        && Snapshot::read(&entry.root_dir).is_ok()
+        && Snapshot::checked(&entry.root_dir, &entry.name).is_ok()
 }
 pub(crate) fn restricted(home: &Path, name: &str) -> bool {
     is_valid_skill_name(name)
@@ -126,4 +126,46 @@ pub(crate) fn restricted(home: &Path, name: &str) -> bool {
                 .try_exists()
                 .unwrap_or(true)
         })
+}
+
+#[test]
+fn vault_guard_text_only_at_every_gate() {
+    for text in [
+        "---\nname: inspect\nhooks: {}\n---\nReview",
+        "---\nname: inspect\n---\n!\x60echo hi\x60",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let name = "inspect";
+        let source = home.join(name);
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("SKILL.md"), text).unwrap();
+        let staged = stage(&home, &source).is_ok();
+        // Simulate a previously reviewed bundle, including a matching digest.
+        let bundle = store::new_id().unwrap();
+        let pending = root(&home, "quarantine").unwrap().join(&bundle);
+        fs::rename(&source, &pending).unwrap();
+        let expected = digest(&pending, name).unwrap();
+        let installed = install(&home, &bundle, name, &expected).is_ok();
+        let vault = root(&home, "vault").unwrap();
+        let path = vault.join(name);
+        if !installed {
+            fs::rename(&pending, &path).unwrap();
+            let pin = Pin {
+                sha256: expected,
+                ceiling: CEILING.into(),
+            };
+            fs::write(
+                root(&home, "pins").unwrap().join(name),
+                serde_json::to_vec(&pin).unwrap(),
+            )
+            .unwrap();
+        }
+        let root = SkillRoot::untrusted(&vault, SkillSource::Nunchiro);
+        let entry = scan::scan_skill_bundle(&vault, &path, name, &root).unwrap();
+        assert_eq!(
+            [staged, installed, valid(&home.join("library"), &entry)],
+            [false; 3]
+        );
+    }
 }

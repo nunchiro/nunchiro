@@ -448,20 +448,7 @@ pub fn outward(home: &Path, args: &[String]) -> ! {
         .as_ref()
         .and_then(|v| Some((v.get("tool_name")?.as_str()?, v)))
     {
-        Some((tool, v))
-            if vaulted
-                && (!codex
-                    || tool != "Bash"
-                    || std::env::current_dir().ok().is_none_or(|cwd| {
-                        nunchiro_core::queue::risk::risky(
-                            Some(tool),
-                            &v["tool_input"].to_string(),
-                            &cwd,
-                        )
-                    })) =>
-        {
-            Some(hook_output("deny", "operation not granted"))
-        }
+        Some(_) if vaulted => Some(hook_output("deny", "operation not granted")),
         None if codex || vaulted => Some(hook_output(
             "deny",
             "Nunchiro could not read this tool call, so it is refused",
@@ -480,7 +467,6 @@ pub fn outward(home: &Path, args: &[String]) -> ! {
         }
         .filter(|k| !(locked && !codex && k.mcp()))
         .and_then(|k| match codex {
-            _ if vaulted => Some(hook_output("deny", "operation not granted")),
             true => codex_card(home, v, k),
             false if shown_whole(v) => Some(hook_output("ask", k.reason())),
             false => Some(hook_output(

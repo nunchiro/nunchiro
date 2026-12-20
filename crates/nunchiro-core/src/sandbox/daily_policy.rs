@@ -555,8 +555,9 @@ fn render_daily_sbpl(
     allow_literals: &BTreeSet<PathBuf>,
 ) -> Result<String, String> {
     let mut sbpl = String::from(
-        "(version 1)\n(allow default)\n(deny lsopen)\n(deny appleevent-send)\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/random\") (literal \"/dev/urandom\") (literal \"/dev/tty\") (literal \"/dev/ptmx\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\"))\n",
+        "(version 1)\n(allow default)\n(deny lsopen)\n(deny appleevent-send)\n(deny file-write*)\n",
     );
+    sbpl.push_str(crate::sandbox::readonly::TERMINAL_DEVICES);
     let user_homes = user_home_variants(spec);
     sbpl.push_str(&render_secret_read_denies(
         spec,

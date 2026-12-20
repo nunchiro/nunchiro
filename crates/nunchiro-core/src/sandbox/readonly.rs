@@ -16,6 +16,7 @@ use std::{
 
 #[cfg(target_os = "macos")]
 pub(super) const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+pub(super) const TERMINAL_DEVICES: &str = "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/random\") (literal \"/dev/urandom\") (literal \"/dev/tty\") (literal \"/dev/ptmx\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\"))\n";
 const GIT_DISCOVER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// `settings.json` feature key gating live macOS Seatbelt wrapping of read-only seats (§1.4).
@@ -382,6 +383,7 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         .iter()
         .map(|h| h.join(super::daily::ANTIGRAVITY_SEATS_DIR))
         .collect();
+    let mut markers = BTreeSet::new();
     let mut ag_seat_literals: BTreeSet<PathBuf> = BTreeSet::new();
     for dir in spec
         .agent_config_dirs
@@ -391,6 +393,15 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
     {
         let (canon, is_ag_seat) = resolve_readonly_writable(dir, &homes, &ag_seats)?;
         if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
+            if spec.no_outbound
+                && canon.parent().is_some_and(|p| homes.contains(p))
+                && canon
+                    .file_name()
+                    .is_some_and(|n| n.as_encoded_bytes().starts_with(b"agent-ended-"))
+            {
+                markers.insert(canon);
+                continue;
+            }
             if is_ag_seat {
                 ag_seat_literals.insert(canon.clone());
             }
@@ -402,6 +413,7 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
     let mut sbpl = String::from("(version 1)\n(allow default)\n");
     if spec.no_outbound {
         sbpl.push_str("(deny file-write*)\n");
+        sbpl.push_str(TERMINAL_DEVICES);
     }
     for home in &homes {
         sbpl.push_str(&format!(
@@ -415,21 +427,14 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         .collect::<Result<Vec<_>, _>>()?;
     sbpl.push_str(&format!("(allow file-write* {})\n", allows.join(" ")));
 
-    allow_core_socket(spec, &denied, &mut sbpl)?;
-    // MF-4: a subpath deny does not cover the folders above it; renaming one (`mv /a/b /a/b.moved`) would carry the
-    // checkout, its git folder or the home out from under the deny. No folder above them may be renamed or removed.
-    let ancestors: BTreeSet<&Path> = denied
-        .iter()
-        .chain(&homes)
-        .flat_map(|p| p.ancestors().skip(1))
-        .filter(|a| a.parent().is_some())
-        .collect();
-    for a in ancestors {
+    for marker in markers {
         sbpl.push_str(&format!(
-            "(deny file-write-unlink (literal {}))\n",
-            sbpl_literal(a)?
+            "(allow file-write* (literal {}))\n",
+            sbpl_literal(&marker)?
         ));
     }
+    allow_core_socket(spec, &denied, &mut sbpl)?;
+    protect_ancestors(&mut sbpl, &denied, &homes)?;
     for p in ag_seats.iter().chain(&ag_seat_literals) {
         let q = sbpl_literal(p)?;
         sbpl.push_str(&format!(
@@ -441,6 +446,28 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         sbpl.push_str(&format!("(deny file-write* (subpath {q}))\n"));
     }
     Ok(sbpl)
+}
+
+fn protect_ancestors(
+    sbpl: &mut String,
+    denied: &[PathBuf],
+    homes: &BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    // A subpath deny does not cover the folders above it; renaming one (`mv /a/b /a/b.moved`) would carry the
+    // checkout, its git folder or the home out from under the deny. No folder above them may be renamed or removed.
+    let ancestors: BTreeSet<&Path> = denied
+        .iter()
+        .chain(homes)
+        .flat_map(|p| p.ancestors().skip(1))
+        .filter(|a| a.parent().is_some())
+        .collect();
+    for a in ancestors {
+        sbpl.push_str(&format!(
+            "(deny file-write-unlink (literal {}))\n",
+            sbpl_literal(a)?
+        ));
+    }
+    Ok(())
 }
 
 /// Wraps an argv vector in-place with `/usr/bin/sandbox-exec -p <policy> --` on macOS when

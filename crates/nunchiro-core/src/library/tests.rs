@@ -798,7 +798,12 @@ fn approve(s: &mut Sessions, id: &str) -> Result<String, String> {
 fn library_quarantine_pin_blocks_changed_payload() {
     let fx = TempFixture::new("pin");
     let h = fx.path();
-    let dir = write_skill(h, "inspect", "Review", &[("extra", "a")]);
+    let dir = write_skill(
+        h,
+        "inspect",
+        "---\nname: inspect\n---\nReview",
+        &[("extra", "a")],
+    );
     let mut s = Sessions::open(h).unwrap();
     let id = library_call(&mut s, json!({"do":"stage","path":dir})).unwrap();
     let scan = || SkillIndex::scan(&SkillRoots::for_paths(h, None, None));
@@ -831,7 +836,7 @@ fn library_static_audit_refuses_escape_without_running_scripts() {
     let dir = write_skill(
         h,
         "inspect",
-        "Review",
+        "---\nname: inspect\n---\nReview",
         &[(
             "hooks/run.sh",
             &format!("#!/bin/sh\ntouch {}/ran", h.display()),
@@ -862,7 +867,7 @@ fn library_static_audit_refuses_escape_without_running_scripts() {
 fn library_vault_restricts_authority_and_rechecks_pin() {
     let fx = TempFixture::new("reach");
     let h = fx.path();
-    let dir = write_skill(h, "inspect", "Review", &[]);
+    let dir = write_skill(h, "inspect", "---\nname: inspect\n---\nReview", &[]);
     let mut s = Sessions::open(h).unwrap();
     let id = library_call(&mut s, json!({"do":"stage","path":dir})).unwrap();
     let card = pending(&s, &id);

@@ -1461,8 +1461,17 @@ fn openrouter_restart_persisted_crash() {
     assert!(spend(&home)["holds"].get(dead).is_none());
 }
 
-fn vault_fixture(tag: &str, alias: bool) -> (Sessions, Launch) {
+pub(in crate::sessions) fn vault_fixture(tag: &str, alias: bool) -> (Sessions, Launch) {
     let (real, _, task) = fixture(tag);
+    // Keep the test home outside the checkout that Seatbelt protects.
+    assert!(
+        crate::process::command("git")
+            .args(["init", "-q"])
+            .current_dir(&task.place)
+            .status()
+            .unwrap()
+            .success()
+    );
     let s = Sessions::open(&real).unwrap();
     let home = if alias {
         let link = real.join("alias");
@@ -1473,7 +1482,7 @@ fn vault_fixture(tag: &str, alias: bool) -> (Sessions, Launch) {
     };
     let dir = home.join("inspect");
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("SKILL.md"), "Inspect").unwrap();
+    std::fs::write(dir.join("SKILL.md"), "---\nname: inspect\n---\nInspect").unwrap();
     let crate::queue::OwnerAsk::SkillInstall {
         bundle,
         name,
@@ -1546,12 +1555,134 @@ fn library_simulation_has_no_ledger_effect() {
 
 #[test]
 fn vault_regression_alias_pin() {
-    let (_s, launch) = vault_fixture("vault-alias", true);
+    let (_s, mut launch) = vault_fixture("vault-alias", true);
     let file = launch.home.join("library/vault/inspect/SKILL.md");
     std::fs::write(&file, "tampered").unwrap();
     assert!(verify_scope(&launch).is_err());
-    std::fs::write(file, "Inspect").unwrap();
+    std::fs::write(file, "---\nname: inspect\n---\nInspect").unwrap();
     verify_scope(&launch).unwrap();
     std::fs::write(launch.home.join("library/pins/inspect"), "changed").unwrap();
     assert!(verify_scope(&launch).is_err());
+    // A legacy pin and both copies agree. The text itself must still be safe.
+    let staged = launch.runtime.plugin.as_ref().unwrap().join("skills");
+    for text in [
+        "---\nname: inspect\nhooks: {}\n---\nReview",
+        "---\nname: inspect\n---\n!\x60echo hi\x60",
+    ] {
+        for root in [staged.clone(), launch.home.join("library/vault")] {
+            std::fs::write(root.join("inspect/SKILL.md"), text).unwrap();
+        }
+        let sha = project::index(&staged)
+            .get("inspect")
+            .unwrap()
+            .sha256
+            .clone();
+        let pin = json!({"sha256":sha,"ceiling":"read_only_no_outbound"});
+        std::fs::write(launch.home.join("library/pins/inspect"), pin.to_string()).unwrap();
+        launch
+            .runtime
+            .row
+            .as_mut()
+            .unwrap()
+            .pins
+            .insert("inspect".into(), sha.clone());
+        launch.runtime.plan.as_mut().unwrap().mounts[0].sha256 = sha;
+        assert!(projection(&launch, &["inspect".into()]).is_err());
+        assert!(verify_scope(&launch).is_err());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn vault_guard_sandbox_devices_and_exit() {
+    let (_, launch) = vault_fixture("vault-devices", false);
+    let spec = launch.readonly_sandbox.as_ref().unwrap();
+    let marker = super::super::refresh::ended_marker(&launch.home, &launch.id);
+    let probe = |path: &Path| {
+        let args = ["-c", "echo ok > \"$1\"", "sh", path.to_str().unwrap()].map(String::from);
+        let (mut cmd, enforced) =
+            crate::sandbox::wrap_readonly_command(spec, "/bin/sh", &args).unwrap();
+        assert!(enforced);
+        cmd.current_dir(&launch.cwd)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let outside = tempfile::tempdir_in(launch.home.parent().unwrap()).unwrap();
+    for dir in [".claude", ".codex", ".config", "Library/LaunchAgents"] {
+        let path = outside.path().join(dir);
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(!probe(&path.join("test")));
+    }
+    assert!(!probe(&launch.cwd.join("test")));
+    assert!(!probe(&marker.with_extension("other")));
+    assert_eq!(
+        [probe(Path::new("/dev/null")), probe(&marker)],
+        [true, true]
+    );
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "ok\n");
+}
+
+#[test]
+fn vault_guard_claude_config_and_resume() {
+    use portable_pty::CommandBuilder;
+    use std::fs;
+    let (_, mut launch) = vault_fixture("vault-config", false);
+    let config = launch.home.join("accounts/example");
+    let dir = launch.home.join("vault-seats").join(&launch.id);
+    let command = |launch: &Launch| {
+        let mut cmd = CommandBuilder::new("claude");
+        if let Some((key, source)) = &launch.config {
+            cmd.env(key, source);
+        }
+        super::super::spawn::apply_provider(
+            &mut cmd,
+            &mut Default::default(),
+            &launch.home,
+            AgentKind::Claude,
+            launch.config.as_ref(),
+            &launch.runtime,
+        )
+        .unwrap();
+        let path = PathBuf::from(cmd.get_env("CLAUDE_CONFIG_DIR").unwrap());
+        let spec = launch.readonly_sandbox.as_ref().unwrap();
+        assert!(spec.home_writable.contains(&path));
+        if launch.runtime.paid.is_none() {
+            let source = crate::accounts::config_home(
+                AgentKind::Claude,
+                launch.config.as_ref().map(|(_, d)| d.as_path()),
+            )
+            .unwrap();
+            assert_eq!(
+                cmd.get_env("CLAUDE_SECURESTORAGE_CONFIG_DIR"),
+                Some(source.as_os_str())
+            );
+            assert!(!spec.home_writable.contains(&source));
+        } else {
+            assert!(cmd.get_env("CLAUDE_SECURESTORAGE_CONFIG_DIR").is_none());
+        }
+        path
+    };
+    assert_eq!(command(&launch), dir);
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join(".claude.json")).unwrap()).unwrap();
+    assert_eq!(state["hasCompletedOnboarding"], true);
+    fs::write(dir.join("history"), "prior").unwrap();
+    super::cleanup(&launch.home, &launch.id);
+    launch.id = "resumed".into();
+    launch.start.resume = Some("conversation".into());
+    launch.config = Some(("CLAUDE_CONFIG_DIR", config));
+    super::prepare_scope(&mut launch).unwrap();
+    launch.prepare_checkout_keys().unwrap();
+    assert_eq!(command(&launch), dir);
+    assert_eq!(fs::read_to_string(dir.join("history")).unwrap(), "prior");
+    let (home, core, task) = paid("vault-paid", "claude");
+    let mut role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    role.writes = false;
+    let mut paid = planned(&core, &home, request(&task, &role, "vault-paid"));
+    paid.runtime.vaulted = true;
+    let paid = paid.prepare().unwrap();
+    assert!(paid.runtime.paid.is_some() && paid.read_only && paid.no_mcp);
+    command(&paid);
 }

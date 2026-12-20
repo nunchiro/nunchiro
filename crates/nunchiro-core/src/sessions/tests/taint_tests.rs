@@ -465,3 +465,133 @@ fn agent_calls_vault_regression_children() {
         assert!(f.core.check_agent(&caller, &place).is_err());
     }
 }
+
+fn vaulted_caller(tag: &str) -> (Flood, Vec<Launch>, crate::grants::Caller) {
+    let mut f = unobserved(tag, PROMPT.as_bytes());
+    let mut launches = vec![];
+    let caller = answerer(&mut f, &mut launches);
+    fs::create_dir_all(f.core.home.join("library/vault/inspect")).unwrap();
+    f.core.entries.get_mut(&caller.id).unwrap().meta.skill_seat = Some(crate::api::SkillSeat {
+        key: caller.id.clone(),
+        reason: "skills".into(),
+        hat: None,
+        pins: [("inspect".into(), "pin".into())].into(),
+        servers: vec![],
+    });
+    (f, launches, caller)
+}
+
+#[test]
+fn vault_guard_worktree() {
+    let (mut f, _launches, caller) = vaulted_caller("vault-worktree");
+    let before = f.core.entries.len();
+    for operation in ["open", "create", "remove"] {
+        let request = Request::Worktree {
+            operation: operation.into(),
+            project: Some(caller.project.clone()),
+            path: None,
+            branch: Some("topic".into()),
+            base: "HEAD".into(),
+            label: String::new(),
+            from: None,
+            confirm: None,
+        };
+        assert_eq!(
+            f.core
+                .worktree_plan(Some(&caller), request)
+                .err()
+                .as_deref(),
+            Some("operation not granted")
+        );
+    }
+    let launch = f.core.launch(StartSession::empty(
+        AgentKind::Shell,
+        caller.project.clone(),
+    ));
+    assert_eq!(
+        f.core
+            .start_granted(&caller, &launch, false)
+            .err()
+            .as_deref(),
+        Some("operation not granted")
+    );
+    assert_eq!(before, f.core.entries.len());
+}
+
+#[test]
+fn vault_guard_remote_start() {
+    let (f, _launches, caller) = vaulted_caller("vault-remote");
+    let start = Request::Session(crate::api::SessionReq::Start {
+        session: StartSession::empty(AgentKind::Claude, caller.project.clone()),
+        folder: None,
+        env: Default::default(),
+        receipt: None,
+    });
+    let remote = Request::Machine(crate::api::MachineReq::Remote {
+        machine: "peer".into(),
+        user: None,
+        request: Box::new(start),
+    });
+    let std::ops::ControlFlow::Break((machine, request, check)) =
+        crate::machines::split_session_remote(&f.core, remote)
+    else {
+        panic!()
+    };
+    let token = f.core.entries[&caller.id].token.as_deref().unwrap();
+    assert_eq!(
+        crate::server::check_session_remote_caller(&f.core, token, &machine, &request, check),
+        Err("operation not granted".into())
+    );
+}
+
+#[test]
+fn vault_guard_side_and_failover() {
+    let (mut f, mut launches, caller) = vaulted_caller("vault-side");
+    let child = answerer(&mut f, &mut launches);
+    f.core.entries.get_mut(&child.id).unwrap().meta.parent = Some(caller.id.clone());
+    let project = f.core.home.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let side = |kind| {
+        let mut start = StartSession::empty(kind, project.clone());
+        start.args = vec![SIDE_CHAT_ARG.into(), child.id.clone()];
+        f.core.launch_as(None, start, false)
+    };
+    let mut launch = side(AgentKind::Claude).unwrap();
+    assert!(launch.runtime.vaulted && launch.read_only && launch.no_mcp);
+    launch.id = "side".into();
+    launch.cwd = project.clone();
+    launch.project = project.clone();
+    super::super::launch_plan::take_scope(&mut launch).unwrap();
+    launch.take_no_mcp_arg();
+    super::super::launch_plan::prepare_scope(&mut launch).unwrap();
+    launch.resolve_launch_grants().unwrap();
+    super::super::launch_plan::apply_scope(&mut launch).unwrap();
+    launch.prepare_checkout_keys().unwrap();
+    assert!(launch.readonly_sandbox.as_ref().unwrap().no_outbound);
+    assert!(side(AgentKind::Codex).unwrap().runtime.vaulted);
+    assert!(side(AgentKind::Acp).is_err() && side(AgentKind::Shell).is_err());
+    let failover = Request::Session(crate::api::SessionReq::AgentFailover {
+        id: child.id.clone(),
+        account: None,
+        model: None,
+    });
+    assert_eq!(
+        f.core.check_agent(&child, &failover),
+        Err("operation not granted".into())
+    );
+    let meta = &mut f.core.entries.get_mut(&child.id).unwrap().meta;
+    meta.agent_session_id = Some("conversation".into());
+    meta.ran_mode = Some("manual".into());
+    let (replacement, _) = super::super::failover::build_failover_launch_for_test(
+        &f.core,
+        true,
+        None,
+        &f.core.entries[&child.id].meta,
+        Some(&[]),
+        crate::accounts::Agent::Claude,
+        "",
+        false,
+    )
+    .unwrap();
+    assert!(replacement.runtime.vaulted && replacement.read_only && replacement.no_mcp);
+}

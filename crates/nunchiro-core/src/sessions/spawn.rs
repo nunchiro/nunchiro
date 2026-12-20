@@ -263,19 +263,12 @@ impl Sessions {
             program,
             cwd,
             is_home_locked,
+            runtime.vaulted,
             codex_asked,
             daily_sandbox.map(|s| (s, self.home.as_path())),
         )?;
         let token = session_token()?;
-        seat_identity(
-            &mut cmd,
-            &self.home,
-            id,
-            &token,
-            start.kind,
-            runtime.vaulted,
-            artifacts.as_ref(),
-        );
+        seat_identity(&mut cmd, id, &token, runtime.vaulted, artifacts.as_ref());
         set_zsh_marks(&mut cmd, &self.home, start.kind, program);
         match start.kind {
             // V2-4a: an ACP start returned above (`AgentKind::Acp` has no PTY).
@@ -498,9 +491,14 @@ impl Sessions {
             ));
         }
         // v1b-07
-        if let Some(seat) = &runtime.paid {
-            seat.apply(&mut cmd, &mut settings, &self.home)?;
-        }
+        apply_provider(
+            &mut cmd,
+            &mut settings,
+            &self.home,
+            start.kind,
+            config,
+            runtime,
+        )?;
         if !settings.is_empty() {
             let path = self.home.join(format!("hooks-{id}.json"));
             store::atomic_write(&path, &serde_json::to_vec(&settings).unwrap())?;
@@ -1009,19 +1007,21 @@ pub(super) fn seat_command(
 /// that program, in that folder and environment, with the outward hook every Codex session gets. `|| exit 2`: Codex
 /// has no `onFailure`, and a hook that cannot run (this binary replaced by an update, a crash) lets the tool run;
 /// exit 2 is the one failure Codex treats as a refusal (probe 2026-11-26).
+#[allow(clippy::too_many_arguments)]
 fn verify_codex_hook(
     kind: AgentKind,
     cmd: &CommandBuilder,
     program: &str,
     cwd: &Path,
     home_lock: bool,
+    vaulted: bool,
     codex_asked: Option<&crate::outward::CodexAsk>,
     daily: Option<(&crate::sandbox::DailyLock, &Path)>,
 ) -> Result<Option<String>, String> {
     if kind != AgentKind::Codex {
         return Ok(None);
     }
-    let ask = codex_ask(cmd, program, cwd, home_lock, daily)?;
+    let ask = codex_ask(cmd, program, cwd, home_lock, vaulted, daily)?;
     if codex_asked != Some(&ask) {
         return Err("this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again".into());
     }
@@ -1033,6 +1033,7 @@ pub(super) fn codex_ask(
     program: &str,
     cwd: &Path,
     home_lock: bool,
+    vaulted: bool,
     daily: Option<(&crate::sandbox::DailyLock, &Path)>,
 ) -> Result<crate::outward::CodexAsk, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1041,6 +1042,7 @@ pub(super) fn codex_ask(
         .transpose()
         .map_err(super::launch::home_refusal)?;
     let lock = if home_lock { " --home-lock" } else { "" };
+    let vault = if vaulted { " --vaulted" } else { "" };
     Ok(crate::outward::CodexAsk {
         program: program.into(),
         cwd: cwd.into(),
@@ -1049,7 +1051,7 @@ pub(super) fn codex_ask(
             .map(|(k, v)| (k.into(), v.into()))
             .collect(),
         command: format!(
-            "{} hook outward --codex{lock} || exit 2",
+            "{} hook outward --codex{lock}{vault} || exit 2",
             shell_quote(&exe.to_string_lossy())
         ),
         sandbox,
@@ -1340,18 +1342,43 @@ fn claude_settings(
     memory::deny_memory(settings, home);
 }
 
+pub(super) fn apply_provider(
+    cmd: &mut CommandBuilder,
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    home: &Path,
+    kind: AgentKind,
+    config: Option<&(&'static str, PathBuf)>,
+    runtime: &super::launch_plan::Runtime,
+) -> Result<(), String> {
+    if let Some(seat) = &runtime.paid {
+        seat.apply(cmd, settings, home)?;
+    }
+    if runtime.vaulted && kind == AgentKind::Claude {
+        // Paid seats use only their key helper. Account seats keep their Keychain identity.
+        if runtime.paid.is_none() {
+            let source = config
+                .map(|(_, dir)| dir.clone())
+                .or_else(|| {
+                    std::env::var_os("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+                        .filter(|p| !p.is_empty())
+                        .map(PathBuf::from)
+                })
+                .or_else(|| crate::accounts::config_home(kind, None))
+                .ok_or(crate::library::plan::REFUSED)?;
+            cmd.env("CLAUDE_SECURESTORAGE_CONFIG_DIR", source);
+        }
+        cmd.env("CLAUDE_CONFIG_DIR", runtime.claude_vault_dir(home)?);
+    }
+    Ok(())
+}
+
 fn seat_identity(
     cmd: &mut CommandBuilder,
-    home: &Path,
     id: &str,
     token: &str,
-    kind: AgentKind,
     vaulted: bool,
     artifacts: Option<&(Option<String>, PathBuf)>,
 ) {
-    if vaulted && kind == AgentKind::Claude {
-        cmd.env("CLAUDE_CONFIG_DIR", home.join("vault-seats").join(id));
-    }
     if vaulted {
         cmd.env("NUNCHIRO_VAULTED", "1");
     }
@@ -1692,9 +1719,6 @@ pub(super) fn run_sandbox(
     id: &str,
     artifacts: Option<&Path>,
 ) -> crate::sandbox::ReadOnlyCheckout {
-    if spec.no_outbound {
-        return spec.clone();
-    }
     let folders = home.join("artifacts");
     let mut spec = spec.clone();
     spec.home_writable.retain(|p| {
@@ -1705,8 +1729,10 @@ pub(super) fn run_sandbox(
                 .is_some_and(|n| n.starts_with("agent-ended-"))
     });
     spec.home_writable.push(ended_marker(home, id));
-    spec.home_writable
-        .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
+    if !spec.no_outbound {
+        spec.home_writable
+            .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
+    }
     spec
 }
 
@@ -1922,4 +1948,11 @@ fn install_claude_hooks(
                     serde_json::json!({"type": "command", "command": format!("{} hook statusline", shell_quote(&exe.to_string_lossy()))}),
                 );
     Ok(())
+}
+
+#[test]
+fn vault_guard_codex_hook_argument() {
+    let cmd = CommandBuilder::new("codex");
+    let ask = codex_ask(&cmd, "codex", Path::new("/tmp"), false, true, None).unwrap();
+    assert!(ask.command.split_whitespace().any(|arg| arg == "--vaulted"));
 }

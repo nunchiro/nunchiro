@@ -15,6 +15,7 @@ fn hook(args: &[&str], payload: &[u8]) -> Option<(String, String)> {
         .args(args)
         .env("NUNCHIRO_HOME", &home)
         .env_remove("NUNCHIRO_TOKEN")
+        .env_remove("NUNCHIRO_VAULTED")
         .env_remove("NUNCHIRO_SESSION")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -150,4 +151,23 @@ fn t1151_claude_outward_call_with_a_field_the_card_hides_is_refused() {
     }
     let locked = call("mcp__slack__post_message", json!({"token": "s3cr3t-value"}));
     assert_eq!(hook(&["--home-lock"], &locked), None);
+}
+
+#[test]
+fn vault_guard_hook_denies_shell() {
+    for command in [
+        "cargo test",
+        "npm run build",
+        "make",
+        "cargo run",
+        "pytest",
+        "go build",
+        "ls",
+    ] {
+        let reply = hook(
+            &["--codex", "--vaulted"],
+            &call("Bash", json!({"command":command})),
+        );
+        assert_eq!(reply.map(|r| r.0).as_deref(), Some("deny"), "{command}");
+    }
 }

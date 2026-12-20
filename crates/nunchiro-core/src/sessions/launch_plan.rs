@@ -1304,9 +1304,20 @@ pub(super) struct Runtime {
     bot: Option<String>,
     catalog: mcp::Catalog,
 }
+impl Runtime {
+    pub(super) fn claude_vault_dir(&self, home: &Path) -> Result<PathBuf, String> {
+        let key = &self.row.as_ref().ok_or(REFUSED)?.key;
+        if !crate::store::valid_id(key) {
+            return Err(REFUSED.into());
+        }
+        Ok(home.join("vault-seats").join(key))
+    }
+}
+
 pub(super) fn runtime_from_row(row: Option<crate::api::SkillSeat>) -> Runtime {
     let mut runtime = Runtime::default();
     if let Some(r) = &row {
+        runtime.vaulted = r.reason == "vault";
         runtime.wanted.extend(r.pins.keys().cloned());
         runtime.bot = r.hat.clone();
     }
@@ -1603,6 +1614,9 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
             .map(String::from),
         );
     }
+    if launch.runtime.vaulted && launch.start.kind == AgentKind::Claude {
+        clamp_vault_claude(launch)?;
+    }
     let plugin = project::stage(&launch.home, &launch.id, &plan)?;
     if launch.start.kind == AgentKind::Codex && !launch.runtime.defer_codex {
         launch.prepare_isolated_codex_home()?;
@@ -1620,7 +1634,9 @@ pub(super) fn apply_scope(launch: &mut Launch) -> Result<(), String> {
             .codex_seat_key
             .clone()
             .unwrap_or_else(|| launch.id.clone()),
-        reason: if launch.start.kind == AgentKind::Acp {
+        reason: if launch.runtime.vaulted {
+            "vault".into()
+        } else if launch.start.kind == AgentKind::Acp {
             "Scoped: partly".into()
         } else {
             "skills".into()
@@ -1718,9 +1734,7 @@ pub(super) fn verify_scope(launch: &Launch) -> Result<(), String> {
 
 pub(super) fn cleanup(home: &Path, id: &str) {
     if crate::store::valid_id(id) {
-        if !home.join("vault-seats").is_symlink() {
-            let _ = std::fs::remove_dir_all(home.join("vault-seats").join(id));
-        }
+        // A vaulted Claude transcript belongs to the conversation, not this run.
         metered::cleanup(home, id);
         mcp::cleanup(home, id);
         hat::remove(home, id);
@@ -1750,6 +1764,30 @@ pub(super) fn refresh_source(
     Ok(())
 }
 
+pub(super) fn clamp_vault_claude(launch: &mut Launch) -> Result<(), String> {
+    let mut mode = "manual";
+    for args in [&launch.start.args, &launch.approved_args] {
+        if scope_override(AgentKind::Claude, args, launch.hat.is_some(), true) {
+            return Err(REFUSED.into());
+        }
+        if crate::caps::launched_read_only(AgentKind::Claude, args) {
+            mode = "plan";
+        }
+    }
+    // Preserve strict MCP isolation and discard permission switches carried by a restart.
+    launch.permission = super::claude_modes::without_permission_flags(&launch.permission);
+    if ![&launch.start.args, &launch.approved_args]
+        .iter()
+        .any(|a| crate::agent_permission::names(a, "--permission-mode"))
+    {
+        launch
+            .permission
+            .extend(["--permission-mode".into(), mode.into()]);
+    }
+    launch.ran_mode = Some(mode.into());
+    Ok(())
+}
+
 fn scope_override(kind: AgentKind, args: &[String], hat: bool, vaulted: bool) -> bool {
     use crate::caps::bypass::{unquote, value};
     let keys: &[&str] = if hat {
@@ -1764,6 +1802,13 @@ fn scope_override(kind: AgentKind, args: &[String], hat: bool, vaulted: bool) ->
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase();
+        if vaulted && kind == AgentKind::Claude && flag == "--permission-mode" {
+            let mode = arg
+                .split_once('=')
+                .map(|(_, v)| v)
+                .or_else(|| args.get(i + 1).map(String::as_str));
+            return !matches!(mode.map(unquote), Some("manual" | "plan"));
+        }
         (vaulted
             && matches!(
                 flag.as_str(),

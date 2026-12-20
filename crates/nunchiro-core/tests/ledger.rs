@@ -68,6 +68,34 @@ fn token_of(home: &Path, id: &str) -> String {
     });
     token
 }
+// The fake agents only echo input. Model delivery of a new brief for each reviewed revision.
+fn acknowledge_review(home: &Path, reviewer: &str) {
+    let ledger = nunchiro_core::ledger::Ledger::open(home);
+    let task = ledger.of_seat(reviewer).unwrap();
+    let revision = nunchiro_core::ledger::revision_of(&task).unwrap();
+    ledger
+        .change_task_with_wakes(&task.id, |item, _| {
+            // The most recent brief determines which reviewer may give the verdict.
+            let index = item
+                .seats
+                .iter()
+                .position(|s| s.session == reviewer)
+                .unwrap();
+            let mut seat = item.seats.remove(index);
+            assert!(!seat.writes);
+            seat.verdict = Some(true);
+            seat.briefed = true;
+            seat.brief_delivery = Some(nunchiro_core::ledger::BriefDelivery {
+                revision: Some(revision),
+                send: Some("sent".into()),
+                acked: true,
+            });
+            item.seats.push(seat);
+            Ok(true)
+        })
+        .unwrap();
+}
+
 fn git(dir: &Path, args: &[&str]) {
     assert!(
         home::git_env::scrubbed("git")
@@ -399,6 +427,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .as_str()
         .unwrap_or_else(|| panic!("{started}"))
         .to_string();
+    acknowledge_review(&home, &cx);
     let verdict = task(
         &token_of(&home, &cx),
         json!({"operation":"changes","text":"name the rate"}),
@@ -1036,6 +1065,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let long: String = (0..12)
         .map(|i| format!("{i:02} {}\n", "x".repeat(96)))
         .collect();
+    acknowledge_review(&home, &reviewer);
     let asked = task(&reviewer_token, json!({"operation":"changes","text":long}));
     assert!(asked["Ok"].is_object(), "{asked}");
     let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
@@ -1054,6 +1084,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     )
     .unwrap();
     git(Path::new(&wt), &["commit", "-q", "-am", "cents"]);
+    acknowledge_review(&home, &reviewer);
     let passed = task(
         &reviewer_token,
         json!({"operation":"pass","text":"tax(100) is 110"}),
@@ -1239,6 +1270,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert_eq!(t["state"], "review", "{t}");
     // Reviewed again at a commit, it merges into the lead's working branch with no card.
     git(Path::new(&wt), &["commit", "-q", "-am", "round"]);
+    acknowledge_review(&home, &reviewer);
     let passed = task(
         &reviewer_token,
         json!({"operation":"pass","text":"rounds now"}),
@@ -1274,6 +1306,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     )
     .unwrap();
     git(Path::new(&wt), &["commit", "-q", "-am", "round 0"]);
+    acknowledge_review(&home, &reviewer);
     task(&reviewer_token, json!({"operation":"pass","text":"same"}));
     let asked = task(&lead, json!({"operation":"merge","id":"t1"}));
     assert!(
@@ -1333,9 +1366,9 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .collect::<Vec<_>>(),
         [
             ("builder", "lane-tax"),
-            ("reviewer", "Reviewer · review-tax"),
             ("codex reviewer", "Codex reviewer · Tax in integer cents"),
-            ("reviewer", "Reviewer · Tax in integer cents")
+            ("reviewer", "Reviewer · Tax in integer cents"),
+            ("reviewer", "Reviewer · review-tax"),
         ]
     );
     assert_eq!(

@@ -21,7 +21,9 @@ test('the Skill Library follows the Extensions tabs and shows eight rows until a
   await expect(section.getByRole('heading', { name: /Skill Library/ })).toBeVisible();
   await expect(rows).toHaveCount(8);
   const tabs = (await app.locator('[role="tablist"]').first().boundingBox())!;
-  expect((await section.boundingBox())!.y).toBeGreaterThan(tabs.y);
+  const box = (await section.boundingBox())!;
+  expect(box.y).toBeGreaterThan(tabs.y);
+  expect(box.width).toBeGreaterThan(400);
   await section.getByRole('button', { name: /Show all/ }).click();
   expect(await rows.count()).toBeGreaterThan(8);
   await section.getByRole('button', { name: 'Show fewer' }).click();
@@ -36,12 +38,12 @@ test('staffing presets keep 8 px apart and show the chosen one', async ({ app, c
   await openSettings(app);
   await goPage(app, 'team');
   const style = app.getByRole('region', { name: 'Staffing style' });
-  const [one, all, balanced] = ['One plan', 'All plans', 'Balanced'].map((name) => style.getByRole('button', { name }));
+  const [balanced, one, all] = ['Balanced', 'One plan', 'All plans'].map((name) => style.getByRole('button', { name }));
   await one!.click();
   await expect(one!).toHaveAttribute('aria-pressed', 'true');
-  const a = (await one!.boundingBox())!;
-  const b = (await all!.boundingBox())!;
-  const c = (await balanced!.boundingBox())!;
+  const a = (await balanced!.boundingBox())!;
+  const b = (await one!.boundingBox())!;
+  const c = (await all!.boundingBox())!;
   const gaps = [Math.abs(b.x - (a.x + a.width)), Math.abs(c.x - (b.x + b.width))];
   for (const g of gaps) expect(g).toBeGreaterThanOrEqual(8);
   const fill = (l: typeof one) => l!.evaluate((el) => getComputedStyle(el).backgroundColor);

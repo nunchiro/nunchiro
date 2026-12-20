@@ -45,7 +45,7 @@ export function SkillLibrary({ core, t, project }: Context) {
   const skills = data?.skills ?? [];
   const shown = all ? skills : skills.slice(0, SHOWN);
   return (
-    <section className="ssec lib" aria-label={t('library.title')}>
+    <section className="ssec skill-lib" aria-label={t('library.title')}>
       <h2>
         {t('library.title')}
         {data && <span className="lib-count">{t('library.count', { count: skills.length })}</span>}
@@ -121,7 +121,7 @@ export function StylePresets({ core, t, project }: Context) {
   return (
     <section className="ssec" aria-label={t('library.style')}>
       <h3>{t('library.style')}</h3>
-      <div className="acts2">
+      <div className="acts2 lib-presets">
         {(['balanced', 'one-plan', 'all-plans'] as const).map((value) => (
           <button
             key={value}

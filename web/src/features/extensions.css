@@ -324,12 +324,12 @@
 }
 
 /* Skill Library: a settings section below the Extensions tabs. Eight rows show at first so the tabs stay in view. */
-.settings[role='region'] section.ssec.lib {
+.settings[role='region'] section.ssec.skill-lib {
   display: flex;
   flex-direction: column;
   gap: var(--sp-8);
 }
-.settings[role='region'] section.ssec.lib > h2 .lib-count {
+.settings[role='region'] section.ssec.skill-lib > h2 .lib-count {
   margin-left: var(--sp-8);
   color: var(--muted);
   font-size: var(--fs-12);

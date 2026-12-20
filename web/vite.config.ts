@@ -127,13 +127,11 @@ export default defineConfig({
   // Tauri serves the built files; the dev server is loopback only.
   server: { host: '127.0.0.1', port, strictPort: true },
   preview: { host: '127.0.0.1', port, strictPort: true },
-  // NUNCHIRO_COVERAGE=1 (scripts/affected-specs.py gen): the instrumented run maps bundle ranges back to sources.
   // Fonts are never inlined as data: URLs: the window CSP has no font-src, so default-src 'self' would block them
   // (KaTeX_Size3 is under the 4 KiB inline limit).
   build: {
     outDir: 'dist',
     target: 'safari16',
-    sourcemap: !!process.env.NUNCHIRO_COVERAGE,
     assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
   },
 });

@@ -64,9 +64,7 @@ test('keep_awake_stored_by_the_core: the toggle is written and survives a restar
   await expect.poll(() => settingsFile(core.home).keep_awake).toBe(false);
 });
 
-// The full sequence (toggling, holding while a session works, releasing) with a recording fake is
-// `nothing_auto_sends` in scripts/scenario/keep-awake.sh, where a session's token and a hook are at hand. Here: the
-// window's half, a toggle writes no byte to any PTY.
+// Window half of keep-awake safety: toggling the switch writes no byte to any PTY.
 test('nothing_auto_sends (window half): toggling writes no byte to a PTY', async ({ app, core }) => {
   // `cat` echoes every byte its PTY gets, so a stray write would land in `read`.
   const s = core.shell(core.project('demo'), 'alpha');

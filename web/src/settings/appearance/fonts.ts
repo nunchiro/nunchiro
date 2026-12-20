@@ -82,8 +82,6 @@ export async function allFonts(): Promise<Family[]> {
   return Array.isArray(got) ? (got as Family[]).filter((f) => FONT.test(`"${f.name}"`)) : [];
 }
 
-export const hasSymbols = (list: string) => names(list).includes(SYMBOLS);
-
 /** Puts the symbols face right after the main face (once), or takes every copy out; other entries keep their text. */
 export function withSymbols(list: string, on: boolean): string {
   const parts = list

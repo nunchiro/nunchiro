@@ -496,16 +496,6 @@ export function status(s: Session): Status {
   return 'idle';
 }
 
-export const kindIcon: Record<DecisionKind, string> = {
-  permission: '▲',
-  question: '◆',
-  dialog: '▣',
-  background: '⧗',
-  stale: '◌',
-  board: '◇', // v1b-18
-  owner: '◎', // v1a-23
-};
-
 /** Ticket 740: the catalogue key of each kind's word (accessible names, notifications), never an English literal. */
 export const kindKey: Record<DecisionKind, Key> = {
   permission: 'decisions.kindPermission',

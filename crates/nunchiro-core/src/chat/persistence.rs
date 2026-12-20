@@ -232,28 +232,24 @@ impl Store {
         let dir = home.join("chat");
         store::private_dir(&dir)?;
         let path = dir.join(format!("{id}.json"));
-        let state = if path.exists() && super::legacy::version(&path)? == 1 {
-            super::legacy::migrate(&dir, id, &path, &stops)?
-        } else {
-            match read_json::<State>(&path)? {
-                Some(s) => s,
-                None => State {
-                    version: 2,
-                    generation: 0,
-                    key: String::new(),
-                    offset: 0,
-                    discarding: false,
-                    fingerprint: None,
-                    events: Position {
-                        id: store::new_id()?,
-                        count: 0,
-                        end: 0,
-                    },
-                    skipped: 0,
-                    messages: None,
-                    extra: BTreeMap::new(),
+        let state = match read_json::<State>(&path)? {
+            Some(s) => s,
+            None => State {
+                version: 2,
+                generation: 0,
+                key: String::new(),
+                offset: 0,
+                discarding: false,
+                fingerprint: None,
+                events: Position {
+                    id: store::new_id()?,
+                    count: 0,
+                    end: 0,
                 },
-            }
+                skipped: 0,
+                messages: None,
+                extra: BTreeMap::new(),
+            },
         };
         if state.version != 2
             || state.generation >= UNTESTED_MESSAGES_GEN_BIT

@@ -26,7 +26,6 @@ export const refuseSecond = (id: string) => (refused.add(id), emit());
 export const useRefused = (id: string | undefined) => useSyncExternalStore(subscribe, () => !!id && refused.has(id));
 
 export const holdText = (id: string, text: string) => (held.set(id, text), emit());
-export const heldText = (id: string) => held.get(id);
 export const heldIds = () => [...held.keys()];
 /** Takes the held text out (delivery or Cancel). */
 export function takeHeld(id: string): string | undefined {

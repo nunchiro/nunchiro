@@ -13,7 +13,6 @@ export type FaceSidecar =
   | { kind: 'drawn'; v: number; accent: string; extra: string };
 
 export const FACE_ACCENTS: readonly FaceAccent[] = ['lilac', 'sky', 'mint', 'peach', 'teal', 'slate', 'gold', 'coral'];
-export const FACE_EXTRAS: readonly FaceExtra[] = ['none', 'glasses', 'hat', 'badge', 'headphones', 'visor', 'spark'];
 
 export type Bot = {
   id: string;

@@ -20,10 +20,6 @@ export function markOlderRemoteChat(id: string) {
   listeners.forEach((fn) => fn());
 }
 
-export function isOlderRemoteChat(id: string | undefined): boolean {
-  return !!id && fallbackIds.has(id);
-}
-
 export function useOlderRemoteChats(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

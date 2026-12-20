@@ -1,0 +1,1 @@
+- Removed obsolete development scripts, archived design mockups, legacy v1 chat cache migration shim (preserving v2-only validation), unused generated TypeScript wire stubs, and unused internal web exports.

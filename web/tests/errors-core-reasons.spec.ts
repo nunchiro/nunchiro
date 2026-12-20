@@ -51,7 +51,10 @@ test('errors_core_reasons_ledger_has_each_reason_once: no reason is listed in tw
 });
 
 test('errors_core_reasons_all_mapped: every refusal reason in the core source is mapped or on the reviewed ledger', async () => {
-  const { KNOWN } = await import('../src/errors');
+  const { KNOWN, explainError } = await import('../src/errors');
+  const full = 'maximum 176 retained PTYs; close an exited session first';
+  expect(KNOWN.find(([re]) => re.test(full))?.[1]).toBe('err.sessionsMax');
+  expect(explainError(words('en') as never, full).what).toContain('176');
   const reasons = coreReasons();
   expect(reasons.length, 'the scan found few reasons: has the core source moved?').toBeGreaterThan(1200);
   const mapped = (text: string) => KNOWN.some(([re]) => re.test(text));

@@ -1560,12 +1560,6 @@ button.lead-go {
   font-size: var(--fs-12);
   white-space: nowrap;
 }
-.place-adv > summary {
-  padding: var(--sp-6) var(--sp-16) 0;
-  color: var(--muted);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
 .place-paths {
   display: flex;
   flex-wrap: wrap;

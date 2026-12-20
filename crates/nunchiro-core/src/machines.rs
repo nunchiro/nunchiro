@@ -1105,9 +1105,10 @@ fn forwarded_start<'a>(
             return Err("core is stopping".into());
         }
         if let Some(guard) = slot_guard.as_mut() {
-            guard.commit(sessions, cap)?;
+            launch.commit_slot(sessions, guard, cap, Some(caller))?;
         }
-        let started = sessions.start_granted(caller, &launch, true)?;
+        let started =
+            sessions.start_granted_as(caller, &launch, true, admission::Admission::Reserved)?;
         sessions.mark_started_receipt(&started.id, receipt.clone(), true);
         Ok(started)
     })?; // v1a-22

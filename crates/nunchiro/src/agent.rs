@@ -892,6 +892,31 @@ pub(crate) fn work_request(
     }
 }
 
+fn read_plan(path: &str) -> Result<String, String> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    const MAX: u64 = 256 * 1024;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| "--plan must be a readable regular file")?;
+    let meta = file.metadata().map_err(|_| "cannot inspect --plan file")?;
+    if !meta.is_file() {
+        return Err("--plan must be a regular file".into());
+    }
+    if meta.len() > MAX {
+        return Err("--plan exceeds 256 KiB".into());
+    }
+    let mut text = String::new();
+    file.take(MAX + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| "cannot read --plan as UTF-8")?;
+    if text.len() as u64 > MAX {
+        return Err("--plan exceeds 256 KiB".into());
+    }
+    Ok(text)
+}
+
 fn fanout(home: &Path, args: &[String]) -> Result<(), String> {
     let mut plan = None;
     let mut parallel = 4usize;
@@ -901,18 +926,17 @@ fn fanout(home: &Path, args: &[String]) -> Result<(), String> {
         match flag.as_str() {
             "--plan" if plan.is_none() => plan = Some(args.next().ok_or("missing --plan file")?),
             "--max-parallel" => {
-                parallel = args
+                let n = args
                     .next()
                     .and_then(|s| s.parse().ok())
-                    .filter(|n| *n > 0)
-                    .ok_or("--max-parallel must be positive")?
+                    .ok_or("expected --max-parallel number")?;
+                parallel = nunchiro_core::ledger::Ledger::fanout_parallelism(n)?;
             }
             "--preview" => preview = true,
             _ => return Err(format!("unexpected fanout argument {flag}")),
         }
     }
-    let text =
-        std::fs::read_to_string(plan.ok_or("expected --plan file")?).map_err(|e| e.to_string())?;
+    let text = read_plan(plan.ok_or("expected --plan file")?)?;
     nunchiro_core::ledger::Ledger::validate_fanout(&text)?;
     if preview {
         println!("# max-parallel = {parallel}\n{text}");
@@ -985,6 +1009,7 @@ fn run_plan(
     let project = tasks.first().ok_or("empty fanout")?.task.place.clone();
     let separate = ids.len() > 1 && limit > 1 && project.join(".git").exists();
     let limit = if separate { limit } else { 1 };
+    let caller = std::env::var("NUNCHIRO_SESSION").ok();
     loop {
         let mut active = tasks.iter().map(|v| v.live.len()).sum::<usize>();
         let mut pending = false;
@@ -996,7 +1021,15 @@ fn run_plan(
             if view.blockers.iter().any(|b| b.dropped) {
                 return Err(format!("{} has a dropped dependency", t.id));
             }
-            if active >= limit || !view.blockers.is_empty() || t.wait.is_some() || t.ask.is_some() {
+            let claimed = t
+                .check_claim(caller.as_deref(), None, nunchiro_core::queue::now_ms())
+                .is_err();
+            if claimed
+                || active >= limit
+                || !view.blockers.is_empty()
+                || t.wait.is_some()
+                || t.ask.is_some()
+            {
                 pending = true;
                 continue;
             }

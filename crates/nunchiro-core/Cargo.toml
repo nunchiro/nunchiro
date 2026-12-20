@@ -41,3 +41,4 @@ regex-syntax = "0.8.11"
 nunchiro-vocab = { path = "../nunchiro-vocab", features = ["schema"] }
 nunchiro-wire = { path = "../nunchiro-wire", features = ["schema"] }
 schemars = "1.2"
+tempfile = "3"

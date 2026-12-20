@@ -1090,12 +1090,16 @@ fn start_hand_seat(
             false,
         )?;
         let lead_seat = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
-        let parent = follows.as_deref().or(lead_seat.as_deref());
-        let session = sessions.start_with_parent(&prepared, parent)?;
+        let session = if let Some(old) = follows.as_deref() {
+            prepared.replace(&mut sessions, old)?
+        } else {
+            let session = sessions.start_with_parent(&prepared, lead_seat.as_deref())?;
+            if let Some(parent) = lead_seat.as_deref() {
+                sessions.set_core_parent(&session.id, parent);
+            }
+            session
+        };
         prepared.committed = true;
-        if let Some(parent) = parent {
-            sessions.set_core_parent(&session.id, parent);
-        }
         if let Err(err) = sessions.seated(&session.id, level) {
             drop(sessions);
             writer::rollback(|| registry.lock().ok(), &session.id);

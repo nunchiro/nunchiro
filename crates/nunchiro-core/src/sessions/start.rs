@@ -2,7 +2,70 @@
 use super::*;
 #[path = "seat_private.rs"]
 mod seat_private;
+pub(crate) use crate::machines::admission::Admission;
 use seat_private::SeatSources;
+
+impl Launch {
+    // The guard must be disarmed before any fallible check under the registry
+    // lock. A committed worker consumes one timestamp and needs no second gate.
+    pub(crate) fn commit_slot(
+        &self,
+        sessions: &mut Sessions,
+        guard: &mut crate::machines::admission::SlotGuard<'_>,
+        cap: Option<u32>,
+        caller: Option<&crate::grants::Caller>,
+    ) -> Result<(), String> {
+        guard.commit(sessions, cap)?;
+        if let Some(caller) = caller {
+            check_delegator(sessions, caller)?;
+        }
+        sessions.charge_worker(self, caller.map(|c| c.id.as_str()))
+    }
+
+    pub(crate) fn start_as(
+        &self,
+        sessions: &mut Sessions,
+        parent: Option<&str>,
+        admission: Admission<'_>,
+    ) -> Result<Session, String> {
+        sessions.start_with_admission(self, parent, admission)
+    }
+
+    pub(crate) fn replace(&self, sessions: &mut Sessions, old: &str) -> Result<Session, String> {
+        let parent = sessions
+            .entries
+            .get(old)
+            .and_then(|e| e.meta.parent.clone());
+        let mut session = self.start_as(sessions, Some(old), Admission::Replacement(old))?;
+        if let Some(parent) = parent
+            && session.parent.as_ref() != Some(&parent)
+        {
+            sessions.set_core_parent(&session.id, &parent);
+            session.parent = Some(parent);
+        }
+        Ok(session)
+    }
+}
+
+pub(super) fn check_delegator(
+    sessions: &Sessions,
+    caller: &crate::grants::Caller,
+) -> Result<(), String> {
+    sessions.check_depth(&caller.id)?;
+    let place = sessions
+        .session_place(&caller.id)
+        .unwrap_or_else(|_| caller.project.clone());
+    let depth = sessions.session_depth(&caller.id);
+    let authorized = match sessions.coordinator_key(&place) {
+        Some(key) => sessions.seat_of(&key).as_deref() == Some(&caller.id),
+        None => depth == 0,
+    };
+    if !authorized || depth >= 2 {
+        return Err("only the place coordinator or core may staff, up to depth 2".into());
+    }
+    Ok(())
+}
+
 impl Sessions {
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
@@ -141,22 +204,7 @@ impl Sessions {
             // ORCH-2 K7 (§2.3): depth fence (orch.depth, 1..=6, default 3) blocks runaway spawn trees
             // including resumed starts (`start.resume.is_some()`).
             if check_caller_depth && start.kind != AgentKind::Shell {
-                let place = self
-                    .session_place(&caller.id)
-                    .unwrap_or_else(|_| caller.project.clone());
-                let authorized = self
-                    .coordinator_key(&place)
-                    .and_then(|key| self.seat_of(&key))
-                    .as_deref()
-                    == Some(&caller.id);
-                if !authorized || self.session_depth(&caller.id) >= 2 {
-                    crate::ledger::Ledger::open(&self.home).admit_place_start(
-                        &place,
-                        false,
-                        queue::now_ms(),
-                    )?;
-                }
-                self.check_depth(&caller.id)?;
+                check_delegator(self, caller)?;
             }
             // Design first (project_notes.rs): no seat of the place starts until the user approves a direction.
             crate::project_notes::hold_for(self, &caller.id, &start.project)?;
@@ -245,32 +293,55 @@ impl Sessions {
         Ok(())
     }
     pub fn start(&mut self, launch: &Launch) -> Result<Session, String> {
-        self.start_with_parent(launch, None)
+        let kind = if launch.teammate.is_some() {
+            Admission::Worker
+        } else {
+            Admission::Tab
+        };
+        self.start_with_admission(launch, None, kind)
     }
+
     pub(crate) fn start_with_parent(
         &mut self,
         launch: &Launch,
         parent: Option<&str>,
     ) -> Result<Session, String> {
-        self.start_with_parent_options(launch, parent, true)
+        self.start_with_admission(launch, parent, Admission::Worker)
     }
-    /// Starts a session without resetting an open item start breaker (used by owner hand-off).
-    pub(crate) fn start_with_parent_preserving_breaker(
+
+    // Return whether a durable worker marker is needed, independently of
+    // whether this launch consumes a new slot.
+    fn admit_delegation(
         &mut self,
         launch: &Launch,
         parent: Option<&str>,
-    ) -> Result<Session, String> {
-        self.start_with_parent_options(launch, parent, false)
-    }
-    fn admit_delegation(&mut self, launch: &Launch, parent: Option<&str>) -> Result<(), String> {
-        if launch.start.kind == AgentKind::Shell
-            || launch.owner
-            || launch.owner_terminal && launch.machine.is_none()
-        {
-            return Ok(());
+        admission: Admission<'_>,
+    ) -> Result<bool, String> {
+        use crate::machines::admission;
+        if launch.start.kind == AgentKind::Shell {
+            return Ok(false);
         }
-        let cap = crate::machines::admission::effective_cap(&self.home, None)?;
-        crate::machines::admission::check_commit_slot(self, cap)?;
+        match admission {
+            Admission::Tab => return Ok(false),
+            Admission::Replacement(old) => {
+                return Ok(self
+                    .entries
+                    .get(old)
+                    .is_some_and(|e| admission::is_worker_entry(&e.meta, true)));
+            }
+            Admission::Reserved => return Ok(false),
+            Admission::Worker => {}
+        }
+        if let Some(id) = parent {
+            self.check_depth(id)?;
+        }
+        let cap = admission::effective_cap(&self.home, None)?;
+        admission::check_commit_slot(self, cap)?;
+        self.charge_worker(launch, parent)?;
+        Ok(true)
+    }
+
+    fn charge_worker(&self, launch: &Launch, parent: Option<&str>) -> Result<(), String> {
         let place = parent
             .and_then(|p| self.session_place(p).ok())
             .unwrap_or_else(|| launch.project.clone());
@@ -278,11 +349,11 @@ impl Sessions {
         crate::ledger::Ledger::open(&self.home).admit_place_start(&place, depth_ok, queue::now_ms())
     }
 
-    fn start_with_parent_options(
+    fn start_with_admission(
         &mut self,
         launch: &Launch,
         parent: Option<&str>,
-        reset_breaker: bool,
+        admission: Admission<'_>,
     ) -> Result<Session, String> {
         // Ticket 1122 B: a start served after the Stop (the window's, in the stop's wake) spawned a holder the stopped
         // core never stops; it outlived the core and wrote into the data folder.
@@ -310,15 +381,15 @@ impl Sessions {
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
             self.resume_gate(&launch.start, &launch.project)?;
-            self.admit_delegation(launch, parent)?;
+            let worker = self.admit_delegation(launch, parent, admission)?;
             let mut session = self.spawn_acp(launch)?; // V2-4a
-            self.apply_launch_flags(&mut session, launch);
+            self.apply_launch_flags(&mut session, launch, worker);
             self.record_start_reach(&mut session, reach, browser_epoch, false);
             return Ok(session);
         }
         admit_pty(self, None)?;
         let restored = self.resume_gate(&launch.start, &launch.project)?;
-        self.admit_delegation(launch, parent)?;
+        let worker = self.admit_delegation(launch, parent, admission)?;
         let mut session = self.spawn(
             &launch.id,
             &launch.project,
@@ -353,7 +424,7 @@ impl Sessions {
             launch.effective_grants.as_ref(),
             launch.isolated_codex_home.as_deref(),
         )?;
-        self.apply_launch_flags(&mut session, launch);
+        self.apply_launch_flags(&mut session, launch, worker);
         let strict = seat_private::launch_strict(launch);
         self.record_start_reach(&mut session, reach, browser_epoch, strict);
         if let Some(entry) = self.entries.get_mut(&session.id) {
@@ -368,7 +439,7 @@ impl Sessions {
             self.merge_yes_on_resume(&session.id);
         }
         // ORCH-2 K7 (§2.3): an owner start in a task's worktree resets an open start breaker on that task.
-        if reset_breaker
+        if matches!(admission, Admission::Tab)
             && (launch.owner || launch.owner_terminal)
             && launch.start.kind != AgentKind::Shell
         {
@@ -822,22 +893,17 @@ impl Sessions {
     }
     fn reset_owner_breaker(&mut self, cwd: &Path) {
         let ledger = crate::ledger::Ledger::open(&self.home);
-        if let Some(task) = ledger.of_worktree(cwd).filter(|t| {
-            t.watch.breaker_open || t.watch.breaker > 0 || t.watch.breaker_failover_used
-        }) && ledger.reset_breaker(&task.id).unwrap_or(false)
+        if let Some(task) = ledger.of_worktree(cwd)
+            && ledger.resume_staffing(&task.id).unwrap_or(false)
         {
             let _ = self.retire_item_ask(&task.id);
         }
     }
-    fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch) {
+    fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch, worker: bool) {
         // Core-created seats (including parentless review seats) need durable
         // staffing provenance too. A caller receipt, when present, supersedes
         // this one under the same registry lock and its parent is persisted.
-        if !launch.owner
-            && !launch.owner_terminal
-            && session.kind != AgentKind::Shell
-            && session.start_receipt.is_none()
-        {
+        if worker && session.start_receipt.is_none() {
             let marker = format!("staff-core-{}", session.id);
             self.mark_started_receipt(&session.id, Some(marker.clone()), false);
             session.start_receipt = Some(marker);
@@ -1445,3 +1511,6 @@ fn retained_pty_admission_uses_resource_ceiling_above_32() {
     assert!(pty_full(252, 252));
     assert!(pty_full(12, 12));
 }
+
+#[cfg(test)]
+mod admission_tests;

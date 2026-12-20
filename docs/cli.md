@@ -362,7 +362,8 @@ While dependencies are open, the reply gives the item ID and `waiting`. Retry wi
 
 ### `nunchiro agent fanout --plan <file.toml> [--max-parallel <n>] [--preview]` <!-- pending: help -->
 
-Run from the project root. Each `[[agent]]` needs a unique ID and a one-line prompt of up to 200 characters.
+Run from the project root with a regular plan file of at most 256 KiB. Set `--max-parallel` from 1 to 32.
+Each `[[agent]]` needs a unique ID and a one-line prompt of up to 200 characters.
 Optional `parent` and `after` refer to IDs in the same plan. Forward references are allowed.
 
 ```toml
@@ -1486,6 +1487,7 @@ write nothing.
 
 Reserve a ready, unstaffed item for 120 seconds. A second claim during that time fails, including a retry
 by the same caller. The core records the caller and the claim time on the item. The lease expires automatically.
+Only the owner or claimant may assign a different worker during the lease. Read-only sessions cannot claim items.
 
 ### `nunchiro board list [--json]`
 One tab-separated line per task card: id, column, title, group, ref, attached sessions (`label:role`), receipt,

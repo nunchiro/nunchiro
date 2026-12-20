@@ -203,20 +203,36 @@ fn start_seat(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        let slot_ok = match admission.as_mut() {
-            Some(held) => held.guard.commit(&mut sessions, held.cap),
-            None => Ok(()),
-        };
-        let started = if stopping.load(Ordering::SeqCst) {
+        let ready = if stopping.load(Ordering::SeqCst) {
             Err("core is stopping".into())
-        } else if let Err(e) = slot_ok {
-            Err(e)
-        } else if let Some(caller) = caller {
-            sessions
-                .agent_caller(token)
-                .and_then(|_| sessions.start_granted(caller, &launch, false))
         } else {
-            sessions.start(&launch)
+            caller
+                .map(|_| sessions.agent_caller(token))
+                .transpose()
+                .map(drop)
+        };
+        let started = if let Err(err) = ready {
+            if let Some(held) = admission.as_mut() {
+                held.guard.cancel(&mut sessions);
+            }
+            Err(err)
+        } else {
+            let slot = match admission.as_mut() {
+                Some(held) => launch.commit_slot(&mut sessions, &mut held.guard, held.cap, caller),
+                None => Ok(()),
+            };
+            slot.and_then(|()| match caller {
+                Some(caller) => sessions.start_granted_as(
+                    caller,
+                    &launch,
+                    false,
+                    crate::sessions::Admission::Reserved,
+                ),
+                None if admission.is_some() => {
+                    launch.start_as(&mut sessions, None, crate::sessions::Admission::Reserved)
+                }
+                None => sessions.start(&launch),
+            })
         };
         match (started, admission.take()) {
             (Ok(mut s), Some(held)) => {

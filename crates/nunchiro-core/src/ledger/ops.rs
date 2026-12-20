@@ -1244,6 +1244,7 @@ pub(crate) fn serve(
         "assign" => {
             decides("staff")?;
             let task = named(&ask.id)?;
+            task.check_claim(who.session.as_deref(), ask.session.as_deref(), now)?;
             if who.session.is_some() && task.watch.breaker_open {
                 return Err(breaker::open_refusal(&task.id));
             }
@@ -1297,24 +1298,21 @@ pub(crate) fn serve(
                 };
                 ledger.writer_free_checkout(&cwd, |s| live_all.contains(s), &seat_keys)?;
             }
-            // The running seats, and the bot and model family the core knows the session as (what the track record
-            // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
-            let (running, known) = super::record::seat_facts(&*lock()?, &task, session);
-            let seated = ledger.seat_with_write(
+            let seated = writers::assign_seat(
+                ctx,
+                &who,
                 &task.id,
                 session,
                 &label,
                 worktree.as_deref(),
-                now,
-                &|s| running.contains(s),
                 writes,
-                known,
+                now,
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level)?;
             let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
             // K7 (§2.3): owner explicit seat assignment resets an open start breaker and retires its card.
-            if who.session.is_none() && ledger.reset_breaker(&task.id).unwrap_or(false) {
+            if who.session.is_none() && ledger.resume_staffing(&task.id)? {
                 let _ = lock().map(|mut s| s.retire_item_ask(&task.id));
             }
             vec![super::item_ops::stamp_seat_meta(
@@ -1638,14 +1636,18 @@ fn cap(word: &str) -> String {
 
 /// `task staff`: the seat the caller asked for, on the role's own agent.
 fn staff_asked(
-    TaskContext { registry, home, .. }: TaskContext<'_>,
+    ctx: TaskContext<'_>,
     task: &Task,
     ask: &Ask,
     by: Option<&str>,
 ) -> crate::api::Response {
+    task.check_claim(by, None, crate::queue::now_ms())?;
+    if by.is_some() {
+        ctx.ledger.check_place_start(&task.place)?;
+    }
     staff_plan(
-        registry,
-        home,
+        ctx.registry,
+        ctx.home,
         task,
         &ask.text,
         ask.path.clone(),

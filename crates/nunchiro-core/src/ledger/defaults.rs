@@ -75,7 +75,7 @@ mod tests {
     use super::*;
     #[test]
     fn the_seventeenth_seat_is_not_refused_by_old_hard_cap() {
-        let (place, ledger) = fixture();
+        let (_dir, place, ledger) = fixture();
         let (task, _) = ledger.make(&place, None, "many", &[], false, 1).unwrap();
         for n in 0..16 {
             ledger
@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn twenty_five_non_owner_starts_in_ten_minutes_open_the_breaker() {
-        let (place, ledger) = fixture();
+        let (_dir, place, ledger) = fixture();
         ledger.make(&place, None, "many", &[], false, 1).unwrap();
         let start = |now: u64| ledger.admit_place_start(&place, true, now);
         for now in 0..24 {
@@ -104,10 +104,11 @@ mod tests {
         }
         assert!(start(599999).is_err());
         let task = &ledger.list().unwrap()[0];
-        assert!(task.watch.breaker_open);
+        assert!(!task.watch.breaker_open);
+        assert!(ledger.check_place_start(&place).is_err());
         ledger.reset_breaker(&task.id).unwrap();
         start(600_000).unwrap();
         assert!(ledger.admit_place_start(&place, false, 600_001).is_err());
-        assert!(ledger.list().unwrap()[0].watch.breaker_open);
+        ledger.check_place_start(&place).unwrap();
     }
 }

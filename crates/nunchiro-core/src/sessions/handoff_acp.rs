@@ -507,7 +507,7 @@ fn finish_non_item_handoff(
                     crate::ledger::under_limit(all, &task.place, &live, &|l| sessions.seat_of(l))?;
                 }
             }
-            let session = match sessions.start_with_parent_preserving_breaker(launch, Some(from)) {
+            let session = match launch.replace(sessions, from) {
                 Ok(session) => session,
                 // V2-4b: an ACP agent that cannot start leaves a failed row with its card (none for an entry that
                 // is not approved or changed: the window opens the setup sheet).
@@ -674,9 +674,7 @@ fn resolve_commit_target(
             carry_source_readonly_sandbox(sessions, from, launch);
             super::handoff::precheck_handoff_launch(sessions, from, task_now, all, launch, None)
                 .map_err(|e| (e, false))?;
-            let session = sessions
-                .start_with_parent_preserving_breaker(launch, Some(from))
-                .map_err(|e| (e, true))?;
+            let session = launch.replace(sessions, from).map_err(|e| (e, true))?;
             launch.committed = true;
             carry_source_level_after_start(sessions, from, &session.id);
             Ok((session.id, true))

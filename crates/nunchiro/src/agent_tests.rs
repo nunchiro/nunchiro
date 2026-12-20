@@ -593,3 +593,41 @@ fn orchestration_guide_start_commands_parse_cleanly() {
         }
     }
 }
+
+#[test]
+fn fanout_bounds_parallelism_and_plan_input() {
+    let path = std::env::temp_dir().join(format!("fanout-{}.toml", new_receipt().unwrap()));
+    let preview = |n: &str, file: &Path| {
+        fanout(
+            Path::new("."),
+            &[
+                "--preview".into(),
+                "--max-parallel".into(),
+                n.into(),
+                "--plan".into(),
+                file.display().to_string(),
+            ],
+        )
+    };
+    std::fs::write(&path, "[[agent]]\nid='a'\nprompt='Build'").unwrap();
+    let valid = preview("32", &path);
+    let invalid = preview("33", &path);
+    std::fs::write(
+        &path,
+        format!(
+            "[[agent]]\nid='a'\nprompt='Build'\n#{}",
+            "x".repeat(256 * 1024)
+        ),
+    )
+    .unwrap();
+    let large = preview("1", &path);
+    std::fs::remove_file(&path).unwrap();
+    valid.unwrap();
+    assert!(invalid.is_err());
+    assert!(large.is_err());
+    assert!(
+        preview("1", Path::new("/dev/null"))
+            .unwrap_err()
+            .contains("regular file")
+    );
+}

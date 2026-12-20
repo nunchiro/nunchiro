@@ -275,6 +275,48 @@ pub(crate) fn writer_refusal(e: &str) -> bool {
 }
 const ONE_WRITER: &str = "One writer per task.";
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn assign_seat(
+    ctx: ops::TaskContext<'_>,
+    who: &Who,
+    id: &str,
+    session: &str,
+    label: &str,
+    worktree: Option<&Path>,
+    writes: bool,
+    now: u64,
+) -> Result<Task, String> {
+    // The running seats, and the bot and model family the core knows the session as (what the track record
+    // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
+    // Claims also hold the registry through their ledger write. Recheck after the checkout probes.
+    let sessions = ctx
+        .registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let task = ctx
+        .ledger
+        .list()?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| format!("no open task {id}"))?;
+    task.check_claim(
+        who.session.as_deref(),
+        Some(session),
+        crate::queue::now_ms(),
+    )?;
+    let (running, known) = super::record::seat_facts(&sessions, &task, session);
+    ctx.ledger.seat_with_write(
+        &task.id,
+        session,
+        label,
+        worktree,
+        now,
+        &|s| running.contains(s),
+        writes,
+        known,
+    )
+}
+
 pub(super) fn claim(
     ctx: ops::TaskContext<'_>,
     who: &Who,
@@ -286,10 +328,17 @@ pub(super) fn claim(
         .lock()
         .map_err(|_| "session registry unavailable")?;
     let id = ask.id.as_deref().ok_or("board item is not ready")?;
+    if who
+        .session
+        .as_deref()
+        .is_some_and(|sid| sessions.launched_read_only(sid) || sessions.is_core_review_seat(sid))
+    {
+        return Err("read-only sessions cannot claim board items".into());
+    }
     let item = ctx.ledger.claim_board_item(
         id,
         who.place.as_deref(),
-        who.session.as_deref().unwrap_or("owner"),
+        who.session.as_deref(),
         now,
         &|sid| sessions.seat_now(sid).live,
     )?;
@@ -297,6 +346,35 @@ pub(super) fn claim(
 }
 
 const PLACE_BREAKER: &str = "place-starts";
+fn already_claimed<T>() -> Result<T, String> {
+    Err("board item already claimed; retry after the lease expires".into())
+}
+
+impl Task {
+    fn active_claim(&self, now: u64) -> Option<&str> {
+        self.history
+            .iter()
+            .rev()
+            .find(|e| e.kind == "claim")
+            .filter(|e| now.saturating_sub(e.at) < CLAIM_TTL_MS)
+            .map(|e| e.note.as_str())
+    }
+
+    pub fn check_claim(
+        &self,
+        caller: Option<&str>,
+        assignee: Option<&str>,
+        now: u64,
+    ) -> Result<(), String> {
+        if let (Some(actor), Some(holder)) = (caller, self.active_claim(now))
+            && holder != actor
+            && Some(holder) != assignee
+        {
+            return already_claimed();
+        }
+        Ok(())
+    }
+}
 const CLAIM_TTL_MS: u64 = 120_000;
 
 #[derive(serde::Deserialize)]
@@ -316,15 +394,17 @@ struct PlannedSeat {
 
 impl Fanout {
     fn parse(text: &str) -> Result<Self, String> {
-        let plan: Self = toml::from_str(text).map_err(|_| "invalid fanout plan")?;
+        let mut plan: Self = toml::from_str(text).map_err(|_| "invalid fanout plan")?;
         if plan.agent.is_empty() || plan.agent.len() > OPEN_MAX {
             return Err("invalid fanout plan".into());
         }
         let mut ids = std::collections::BTreeSet::new();
-        for seat in &plan.agent {
+        for seat in &mut plan.agent {
+            let mut seen = std::collections::BTreeSet::new();
+            seat.after.retain(|id| seen.insert(id.clone()));
             if seat.id.trim().is_empty()
                 || seat.id.trim() != seat.id
-                || !ids.insert(&seat.id)
+                || !ids.insert(seat.id.clone())
                 || seat.prompt.trim().is_empty()
                 || seat.after.len() > AFTER_MAX
             {
@@ -354,6 +434,13 @@ impl Fanout {
 }
 
 impl Ledger {
+    pub fn fanout_parallelism(n: usize) -> Result<usize, String> {
+        if !(1..=32).contains(&n) {
+            return Err("--max-parallel must be between 1 and 32".into());
+        }
+        Ok(n)
+    }
+
     /// The CLI can preview without even opening a socket. The core repeats
     /// validation for a real request before entering the write transaction.
     pub fn validate_fanout(text: &str) -> Result<(), String> {
@@ -420,8 +507,8 @@ impl Ledger {
     }
 }
 
-/// Preflight only. Charging this check would count the same launch several
-/// times and spend budget on plans that never reach spawn.
+/// Compatibility check for older ledgers with a task-backed latch. New
+/// starts check and update the independent place state only at admission.
 pub(crate) fn under_limit(
     all: &[Task],
     place: &Path,
@@ -442,9 +529,100 @@ pub(crate) fn under_limit(
     Ok(())
 }
 
+fn state_error<T>() -> Result<T, String> {
+    Err(
+        "start_state_unavailable: cannot read or save place starts; reset the breaker as owner"
+            .into(),
+    )
+}
+
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlaceStarts {
+    starts: Vec<u64>,
+    breaker_open: bool,
+}
+type Windows = BTreeMap<PathBuf, PlaceStarts>;
+
 impl Ledger {
-    /// Serialized with task mutations, across every place in this core. Keep
-    /// recent timestamps even if their session rows have already been closed.
+    // The caller holds CHANGE. Old files contain just the timestamp arrays.
+    fn start_windows(&self) -> Result<Windows, String> {
+        let path = self.file.with_file_name("place-starts.json");
+        let file = match store::open_regular(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Windows::new()),
+            Err(_) => return state_error(),
+        };
+        let bytes = store::read_capped(file, FILE_MAX).or_else(|_| state_error())?;
+        serde_json::from_slice(&bytes).or_else(|_| {
+            let old: BTreeMap<PathBuf, Vec<u64>> =
+                serde_json::from_slice(&bytes).or_else(|_| state_error())?;
+            Ok(old
+                .into_iter()
+                .map(|(p, starts)| {
+                    (
+                        p,
+                        PlaceStarts {
+                            starts,
+                            breaker_open: false,
+                        },
+                    )
+                })
+                .collect())
+        })
+    }
+
+    fn save_start_windows(&self, windows: &Windows) -> Result<(), String> {
+        let bytes = serde_json::to_vec(windows).or_else(|_| state_error())?;
+        store::write_capped(
+            &self.file.with_file_name("place-starts.json"),
+            &bytes,
+            FILE_MAX,
+        )
+        .or_else(|_| state_error())
+    }
+
+    pub(super) fn check_place_start(&self, place: &Path) -> Result<(), String> {
+        if self
+            .start_windows()?
+            .get(place)
+            .is_some_and(|w| w.breaker_open)
+        {
+            return Err(
+                "start_breaker_open: staffing paused for this place; resume as owner".into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Explicit owner recovery also works in a place without tasks.
+    pub fn reset_place_breaker(&self, place: &Path) -> Result<bool, String> {
+        let _lock = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+        self.clear_place_starts(place, true)
+    }
+
+    pub(super) fn clear_place_starts(&self, place: &Path, explicit: bool) -> Result<bool, String> {
+        let windows = match self.start_windows() {
+            Ok(mut windows) => {
+                if !windows
+                    .get(place)
+                    .is_some_and(|w| explicit || w.breaker_open)
+                {
+                    return Ok(false);
+                }
+                windows.remove(place);
+                windows
+            }
+            // Only owner reset/resume enters this path. No individual window
+            // can be trusted or recovered from a damaged file.
+            Err(_) => Windows::new(),
+        };
+        self.save_start_windows(&windows)?;
+        Ok(true)
+    }
+
+    /// Serialized with task changes, including owner reset. Failed authorization
+    /// never reaches the rate window. Expiry prunes timestamps, never a latch.
     pub(crate) fn admit_place_start(
         &self,
         place: &Path,
@@ -452,59 +630,37 @@ impl Ledger {
         now: u64,
     ) -> Result<(), String> {
         use defaults::{RATE_LIMIT_STARTS, RATE_LIMIT_WINDOW_MS};
-        let file = self.file.with_file_name("place-starts.json");
-        let refused = self.change(|s| {
-            under_limit(&s.tasks, place, &|_| false, &|_| None)?;
-            let mut windows: BTreeMap<PathBuf, Vec<u64>> = match store::open_regular(&file) {
-                Ok(f) => serde_json::from_slice(
-                    &store::read_capped(f, FILE_MAX).map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| e.to_string())?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-                Err(e) => return Err(e.to_string()),
-            };
-            windows.retain(|_, starts| {
-                starts.retain(|at| now.saturating_sub(*at) < RATE_LIMIT_WINDOW_MS);
-                !starts.is_empty()
-            });
-            let starts = windows.entry(place.into()).or_default();
-            if depth_ok && starts.len() < RATE_LIMIT_STARTS {
-                starts.push(now);
-                store::write_capped(
-                    &file,
-                    &serde_json::to_vec(&windows).map_err(|e| e.to_string())?,
-                    FILE_MAX,
-                )?;
-                return Ok((false, false));
-            }
-            // One existing task carries the place breaker. A single owner
-            // resume clears it without touching unrelated failure streaks.
-            let mut changed = false;
-            if let Some(task) = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.place == place && t.closed.is_none())
-            {
-                task.watch
-                    .breaker_roots
-                    .insert(PLACE_BREAKER.into(), breaker::BREAKER_STRIKES);
-                task.watch.breaker = task.watch.breaker.max(breaker::BREAKER_STRIKES);
-                task.watch.breaker_open = true;
-                changed = true;
-            }
-            Ok((true, changed))
-        })?;
-        if !refused {
-            return Ok(());
-        }
-        crate::events::tasks(place);
         if !depth_ok {
-            return Err(
-                "start_breaker_open: only the place coordinator or core may staff, up to depth 2"
-                    .into(),
-            );
+            return Err("only the place coordinator or core may staff, up to depth 2".into());
         }
-        Err("start_breaker_open: this place reached 24 starts in 10 minutes".into())
+        let tripped = {
+            let _lock = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+            let mut windows = self.start_windows()?;
+            windows.retain(|_, w| {
+                w.starts
+                    .retain(|at| now.saturating_sub(*at) < RATE_LIMIT_WINDOW_MS);
+                w.breaker_open || !w.starts.is_empty()
+            });
+            let window = windows.entry(place.into()).or_default();
+            if window.breaker_open {
+                return Err(
+                    "start_breaker_open: staffing paused for this place; resume as owner".into(),
+                );
+            }
+            let full = window.starts.len() >= RATE_LIMIT_STARTS;
+            if full {
+                window.breaker_open = true;
+            } else {
+                window.starts.push(now);
+            }
+            self.save_start_windows(&windows)?;
+            full
+        };
+        if tripped {
+            crate::events::tasks(place);
+            return Err("start_breaker_open: this place reached 24 starts in 10 minutes".into());
+        }
+        Ok(())
     }
 
     /// Check the lease and record the authenticated actor in one ledger write.
@@ -512,7 +668,7 @@ impl Ledger {
         &self,
         id: &str,
         place: Option<&Path>,
-        actor: &str,
+        actor: Option<&str>,
         now: u64,
         live: &dyn Fn(&str) -> bool,
     ) -> Result<Task, String> {
@@ -526,6 +682,12 @@ impl Ledger {
                     })
                     .ok_or_else(|| format!("no open task {id}"))?;
                 let task = &s.tasks[index];
+                if actor.is_some() {
+                    self.check_place_start(&task.place)?;
+                    if task.custody.holder == CustodyHolder::Owner {
+                        return Err("only the owner can claim this board item".into());
+                    }
+                }
                 if task.seats.iter().any(|s| live(&s.session))
                     || task.wait.is_some()
                     || task.ask.is_some()
@@ -534,22 +696,18 @@ impl Ledger {
                 {
                     return Err("board item is not ready".into());
                 }
-                if task
-                    .history
-                    .iter()
-                    .rev()
-                    .find(|e| e.kind == "claim")
-                    .is_some_and(|e| now.saturating_sub(e.at) < CLAIM_TTL_MS)
-                {
-                    return Err("board item already claimed; retry after the lease expires".into());
+                if task.active_claim(now).is_some() {
+                    return already_claimed();
                 }
                 let task = &mut s.tasks[index];
                 task.history.retain(|e| e.kind != "claim");
                 task.history.push(ItemEvent {
                     at: now,
                     kind: "claim".into(),
-                    note: actor.into(),
+                    note: actor.unwrap_or("owner").into(),
                 });
+                let excess = task.history.len().saturating_sub(close::HISTORY_MAX);
+                task.history.drain(..excess);
                 task.updated = now;
                 Ok(((), true))
             },
@@ -625,50 +783,4 @@ impl Ledger {
 }
 
 #[cfg(test)]
-pub(super) mod scale_tests {
-    use super::*;
-
-    pub(in crate::ledger) fn fixture() -> (PathBuf, Ledger) {
-        let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.scratch")
-            .join(store::new_id().unwrap());
-        std::fs::create_dir_all(&home).unwrap();
-        let home = home.canonicalize().unwrap();
-        let ledger = Ledger::open(&home);
-        (home, ledger)
-    }
-
-    #[test]
-    fn fanout_validates_dag_atomically_and_preview_starts_nothing() {
-        let (home, ledger) = fixture();
-        let who = Who {
-            place: Some(home),
-            lead: None,
-            decides: true,
-            session: None,
-            name: "owner".into(),
-        };
-        let submit = |text: &str, preview: bool| ledger.fanout(&who, text, preview, 1);
-        let plan =
-            "[[agent]]\nid='a'\nprompt='Build'\n[[agent]]\nid='b'\nprompt='Test'\nafter=['a']";
-        let cycle = plan.replace("prompt='Build'", "prompt='Build'\nafter=['b']");
-        assert!(submit(&cycle, false).is_err());
-        assert!(ledger.list().unwrap().is_empty());
-        submit(plan, true).unwrap();
-        assert!(ledger.list().unwrap().is_empty());
-        submit(plan, false).unwrap();
-        let tasks = ledger.list().unwrap();
-        assert_eq!(tasks.len(), 2);
-        assert_eq!(tasks[1].after, [tasks[0].id.clone()]);
-    }
-
-    #[test]
-    fn board_claim_prevents_double_claim_and_expires_after_120s() {
-        let (home, ledger) = fixture();
-        let (task, _) = ledger.make(&home, None, "pull", &[], false, 1).unwrap();
-        let claim = |now: u64| ledger.claim_board_item(&task.id, Some(&home), "a", now, &|_| false);
-        claim(100).unwrap();
-        assert!(claim(120099).is_err());
-        claim(120100).unwrap();
-    }
-}
+pub(super) mod scale_tests;

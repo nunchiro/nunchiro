@@ -17,6 +17,7 @@ const TIGHT: Record<string, string> = {
 // shape gets its group line silently, so read the line before adding a template like that.
 export const GROUPS: Record<string, string[]> = {
   'err.h.later': [
+    'read-only sessions cannot claim board items', 'only the owner can claim this board item',
     'board item is not ready', 'board item already claimed; retry after the lease expires',
     'journal not open', '{} is busy: not closed', // events.rs; sessions.rs: Close idle on a session that is working or waiting
     'machine is already being forgotten', 'machine channel is still closing; retry removal', 'machine start in progress; retry removal', 'machine is being forgotten',
@@ -48,7 +49,7 @@ export const GROUPS: Record<string, string[]> = {
     'unknown skill: {}', // library/index.rs: skill lookup in library index
   ],
   'err.h.fileBad': [
-    'invalid fanout plan', 'fanout has a cycle or unknown dependency',
+    '--max-parallel must be between 1 and 32', 'invalid fanout plan', 'fanout has a cycle or unknown dependency',
     '{}: not a regular file', 'the outward hook could not be written', // events.rs: a journal day file; sessions/spawn.rs: Codex's hooks file has no hook list
     'a set-aside sessions.json is kept: its sessions would stay at the old folder', // sessions/locate.rs: Locate (ticket 1040); the Problems row names the folder
     "ledger.json: {}", "ledger.json has version {}, this build reads 1", "notes.json: {}", "notes.json has version {}, this build reads 1", "loops.json: {}", "loops.json has version {}, this build reads 1", "roles.json: {}", "roles.json has version {}, this build reads 1", "{}.json: {}", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
@@ -87,7 +88,9 @@ export const GROUPS: Record<string, string[]> = {
   ],
   'err.h.limit': [
     'start_breaker_open: staffing paused for this place; resume task {} as owner',
-    'start_breaker_open: only the place coordinator or core may staff, up to depth 2',
+    'only the place coordinator or core may staff, up to depth 2',
+    'start_breaker_open: staffing paused for this place; resume as owner',
+    'start_state_unavailable: cannot read or save place starts; reset the breaker as owner',
     'start_breaker_open: this place reached 24 starts in 10 minutes',
     'maximum {} retained PTYs; close an exited session first',
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card

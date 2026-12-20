@@ -12,6 +12,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// A reach parent can be the old seat itself. It does not imply a new worker.
+#[derive(Clone, Copy)]
+pub(crate) enum Admission<'a> {
+    Tab,
+    Worker,
+    Reserved,
+    Replacement(&'a str),
+}
+
+impl<'a> Admission<'a> {
+    pub(crate) fn teammate(old: Option<&'a str>) -> Self {
+        old.map_or(Self::Worker, Self::Replacement)
+    }
+}
+
 /// Exceeds the ~75 s worst-case worktree start bound (`server/wait.rs:10-13`) so valid starts never expire mid-spawn.
 pub const SLOT_LEASE: Duration = Duration::from_secs(90);
 
@@ -139,7 +154,6 @@ impl<'a> SlotGuard<'a> {
     }
 
     /// Disarm and release the reservation using an already-held `&mut Sessions`.
-    #[cfg(test)]
     pub(crate) fn cancel(&mut self, sessions: &mut Sessions) {
         if self.armed {
             self.armed = false;
@@ -899,10 +913,8 @@ mod tests {
 
 #[test]
 fn a_non_owner_start_never_has_unbounded_cap() {
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.scratch")
-        .join(crate::store::new_id().unwrap());
-    std::fs::create_dir_all(&home).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_path_buf();
     let suggested = super::health::collect_counts(&home, 0, 0)
         .capacity
         .suggested;

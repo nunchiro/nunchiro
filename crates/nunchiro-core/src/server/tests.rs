@@ -32,6 +32,7 @@ fn exit_on_signal_writes_queued_scrollback() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

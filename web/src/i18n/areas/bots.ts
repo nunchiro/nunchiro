@@ -1162,7 +1162,7 @@ export const fr = {
   'bots.role.desc': 'Comment l’arborescence et sa page appellent votre bot principal.',
   'bots.role.lead': 'Responsable',
   'bots.role.partner': 'Partenaire',
-  'bots.role.manager': 'Manager',
+  'bots.role.manager': 'Gestionnaire',
   'bots.role.editTip': 'Renommer le titre du rôle',
   'bots.face.wrongType': 'Le portrait doit être en PNG, JPEG, WebP ou HEIC.',
   'bots.seat.lead': 'Responsable de {project}',

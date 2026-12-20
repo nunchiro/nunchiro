@@ -424,6 +424,7 @@ fn a_window_takes_the_registry_only_for_output_it_watches_and_once_per_batch() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .prepare()
             .unwrap();
@@ -1210,6 +1211,7 @@ fn session_close_folder_check_holds_no_registry_lock() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = registry
         .lock()
@@ -1337,6 +1339,7 @@ fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = registry
         .lock()
@@ -1436,6 +1439,7 @@ fn held_question_reveals_at_question_hold_ms_despite_idle_backoff() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

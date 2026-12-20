@@ -417,6 +417,7 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             };
             let mut launch = sessions
                 .launch_as(None, start, false)
@@ -539,4 +540,45 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
     drop(reg);
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
+}
+
+#[test]
+fn bot_new_installs_bundled_sunlit_portrait_and_chief_defaults_to_kuvis() {
+    let home = home();
+    let reg = Reg::new(crate::sessions::Sessions::open(&home).unwrap());
+    for (op, slug) in [
+        (
+            json!({"op":"bot_new","name":"Bee","job":JOB,"portrait":"triage"}),
+            "triage",
+        ),
+        (
+            json!({"op":"bot_new","name":"Chief","job":JOB,"seat":"chief"}),
+            "kuvis",
+        ),
+        (
+            json!({"op":"bot_new","name":"Moon","job":JOB,"seat":"chief","portrait":"evening-chief"}),
+            "evening-chief",
+        ),
+    ] {
+        let id = made(&ask(&reg, &home, op).unwrap());
+        let face::FaceSidecar::Image { sha256, .. } =
+            face::read(&home, &id).expect("portrait sidecar")
+        else {
+            panic!("expected a PNG");
+        };
+        let expected = face::strip_png_metadata(face_presets::bundled_png(slug).unwrap()).unwrap();
+        assert_eq!(
+            face::read_png_checked(&home, &id, &sha256[..16]).unwrap(),
+            expected
+        );
+    }
+    let err = ask(
+        &reg,
+        &home,
+        json!({"op":"bot_new","name":"Bad","job":JOB,"portrait":"missing"}),
+    )
+    .unwrap_err();
+    assert!(err.contains("unknown bundled portrait"), "{err}");
+    assert_eq!(Team::open(&home).list().unwrap().len(), 3);
+    fs::remove_dir_all(home).unwrap();
 }

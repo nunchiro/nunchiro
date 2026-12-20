@@ -83,6 +83,7 @@ fn shell(home: &Path, proj: &Path, script: &str) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

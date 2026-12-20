@@ -375,7 +375,19 @@ impl Launch {
     }
     /// Checks temporary Side chat launch invariants and enforces `Allow Full access` OFF against bypass and widening flags.
     fn check_start_args(&self) -> Result<(), String> {
+        if self.start.permission_mode.is_some() {
+            if self.start.kind == AgentKind::Shell {
+                return Err("operation not granted".into());
+            }
+            if self.read_only && self.start.permission_mode != Some(crate::api::CanonicalMode::Plan)
+            {
+                return Err("read-only session cannot use writable sandbox flags".into());
+            }
+        }
         if !self.allow_full_access() {
+            if self.start.permission_mode == Some(crate::api::CanonicalMode::FullAccess) {
+                return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+            }
             if crate::caps::names_bypass(&self.start.args).is_some()
                 || crate::caps::names_bypass(&self.permission).is_some()
                 || crate::caps::names_bypass(&self.approved_args).is_some()
@@ -394,7 +406,7 @@ impl Launch {
     /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
     fn check_side_chat(&self) -> Result<(), String> {
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
-            if self.start.resume.is_some() {
+            if self.start.resume.is_some() || self.start.permission_mode.is_some() {
                 return Err("invalid temporary Side chat launch".into());
             }
             let valid = match self.start.kind {
@@ -630,8 +642,14 @@ impl Launch {
         let (grants, acp_proved_args) = self.resolve_launch_grants()?;
         if self.home_lock {
             self.prepare_home_lock(limits)?;
-        } else if self.permission.is_empty() && (self.owner || self.machine.is_some()) {
+        } else if self.permission.is_empty()
+            && (self.owner
+                || self.machine.is_some()
+                || (self.owner_terminal && self.start.permission_mode.is_some()))
+        {
             self.apply_permission(limits)?;
+        } else if self.start.permission_mode.is_some() {
+            return Err("operation not granted".into());
         }
         if self.start.kind == AgentKind::Acp && grants.native_mcp == crate::api::NativeMcp::Off {
             for arg in acp_proved_args {
@@ -766,6 +784,12 @@ impl Launch {
                 "{flag}: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken"
             ));
         }
+        if self.start.permission_mode.is_some() {
+            return Err(
+                "permission_mode: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken"
+                    .into(),
+            );
+        }
         self.approved_args = approved;
         let strict_empty =
             grants.native_mcp == crate::api::NativeMcp::Off && grants.mcp_servers.is_empty();
@@ -816,6 +840,18 @@ impl Launch {
         // A resume of a conversation that still runs changes nothing, the seat's own Codex home included.
         if self.conversation_running {
             return Err("conversation is already running".into());
+        }
+        if self.start.kind == AgentKind::Codex && self.start.permission_mode.is_some() {
+            return Err(
+                "permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken"
+                    .into(),
+            );
+        }
+        if self.start.kind == AgentKind::Acp
+            && self.start.permission_mode.is_some()
+            && !(self.owner || self.machine.is_some())
+        {
+            return Err("operation not granted".into());
         }
         crate::sandbox::daily::require_daily_seatbelt().map_err(home_refusal)?;
         if self.start.kind == AgentKind::Codex {
@@ -955,6 +991,16 @@ impl Launch {
             .features
             .get(crate::agent_permission::FEATURE_KEY);
         let mut choice = crate::agent_permission::stored_acp_choice(stored, acp_agent);
+        if let Some(requested) = self.start.permission_mode {
+            let req = crate::caps::canonical::to_choice(requested);
+            choice = if choice == PermissionChoice::Own {
+                req
+            } else if !self.allow_full_access() && choice == PermissionChoice::FullAccess {
+                crate::caps::meet(PermissionChoice::Auto, req)
+            } else {
+                crate::caps::meet(choice, req)
+            };
+        }
         if self.read_only {
             choice = PermissionChoice::Own;
         } else if self.home_lock {
@@ -993,8 +1039,16 @@ impl Launch {
         };
         // An internal Codex session keeps the Ask mode `settle_no_mcp` gives, also when the owner resumes it; a capped
         // machine's start is capped all the same.
-        if self.no_mcp && self.start.kind == AgentKind::Codex && self.capped().is_none() {
-            return Ok(());
+        if self.no_mcp && self.start.kind == AgentKind::Codex {
+            if self.start.permission_mode.is_some() {
+                return Err(
+                    "permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken"
+                        .into(),
+                );
+            }
+            if self.capped().is_none() {
+                return Ok(());
+            }
         }
         let stored = self
             .settings
@@ -1025,6 +1079,9 @@ impl Launch {
             choice = crate::agent_permission::capped_choice(cap, choice);
         }
         let user = [&self.approved_args[..], &self.start.args[..]].concat();
+        if !side && let Some(requested) = self.start.permission_mode {
+            return self.apply_typed_permission(requested, choice, &user, limits);
+        }
         if let Some(access) = self.capped() {
             self.permission = crate::agent_permission::capped_args(
                 self.start.kind,
@@ -1081,6 +1138,97 @@ impl Launch {
         if self.start.kind == AgentKind::Claude && !side && self.ran_mode.is_none() {
             self.ran_mode =
                 crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
+        }
+        Ok(())
+    }
+    /// Applies a typed `StartSession.permission_mode` without raw CLI flags in `start.args`,
+    /// preserving `ran_mode`, handoff ceilings, and Nunchiro's Codex hooks while enforcing
+    /// `Allow Full access`, stored choices, and machine caps.
+    fn apply_typed_permission(
+        &mut self,
+        requested: crate::api::CanonicalMode,
+        choice: PermissionChoice,
+        user: &[String],
+        mut limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
+        use crate::api::CanonicalMode;
+        let allow_full = self.allow_full_access();
+        if !allow_full && requested == CanonicalMode::FullAccess {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
+        if let Some(access) = self.capped() {
+            // Verify user args do not also state their own permission past the cap.
+            let _ = crate::agent_permission::capped_args(
+                self.start.kind,
+                access,
+                choice,
+                user,
+                limits,
+            )?;
+            let cap = crate::agent_permission::capped_choice(access, choice);
+            let req_choice = crate::caps::canonical::to_choice(requested);
+            if requested == CanonicalMode::FullAccess
+                || crate::caps::rank(req_choice) > crate::caps::rank(cap)
+            {
+                return Err(
+                    "this machine is capped below Full access; the requested permission mode exceeds its cap"
+                        .into(),
+                );
+            }
+            limits.bypass_disabled = true;
+            self.bypass_disabled = true;
+            match self.start.kind {
+                AgentKind::Codex => {
+                    self.permission = crate::agent_permission::codex_canonical_args(requested, &[]);
+                    self.ran_mode = crate::agent_permission::codex_canonical_mode(requested, &[])
+                        .map(String::from);
+                }
+                AgentKind::Claude => {
+                    let mut args = crate::agent_permission::claude_canonical_args(
+                        requested,
+                        choice,
+                        &[],
+                        limits,
+                    );
+                    args.retain(|a| a != crate::agent_permission::ALLOW_SKIP);
+                    self.permission = args;
+                    self.ran_mode = crate::agent_permission::claude_start_mode(&self.permission)
+                        .map(String::from);
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        if !allow_full {
+            limits.bypass_disabled = true;
+            self.bypass_disabled = true;
+        }
+        let cap = match choice {
+            PermissionChoice::Ask => CanonicalMode::Manual,
+            PermissionChoice::AcceptEdits if self.start.kind == AgentKind::Codex => {
+                CanonicalMode::Manual
+            }
+            PermissionChoice::AcceptEdits => CanonicalMode::AcceptEdits,
+            PermissionChoice::Auto => CanonicalMode::Auto,
+            PermissionChoice::FullAccess | PermissionChoice::Own if !allow_full => {
+                CanonicalMode::Auto
+            }
+            PermissionChoice::FullAccess | PermissionChoice::Own => CanonicalMode::FullAccess,
+        };
+        let effective = crate::caps::canonical::stricter(requested, cap);
+        match self.start.kind {
+            AgentKind::Codex => {
+                self.permission = crate::agent_permission::codex_canonical_args(effective, user);
+                self.ran_mode = crate::agent_permission::codex_canonical_mode(effective, user)
+                    .map(String::from);
+            }
+            AgentKind::Claude => {
+                self.permission =
+                    crate::agent_permission::claude_canonical_args(effective, choice, user, limits);
+                self.ran_mode =
+                    crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
+            }
+            _ => {}
         }
         Ok(())
     }

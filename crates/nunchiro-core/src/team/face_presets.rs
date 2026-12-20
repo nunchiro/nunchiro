@@ -8,74 +8,52 @@ pub struct BundledPortrait {
     pub png: &'static [u8],
 }
 
-pub const BUNDLED_PORTRAITS: &[BundledPortrait] = &[
-    BundledPortrait {
-        slug: "bot-designer",
-        png: include_bytes!("../../../../web/src/bots/avatars/bot-designer.png"),
-    },
-    BundledPortrait {
-        slug: "pr-watcher",
-        png: include_bytes!("../../../../web/src/bots/avatars/pr-watcher.png"),
-    },
-    BundledPortrait {
-        slug: "nightly-audit",
-        png: include_bytes!("../../../../web/src/bots/avatars/nightly-audit.png"),
-    },
-    BundledPortrait {
-        slug: "release-notes",
-        png: include_bytes!("../../../../web/src/bots/avatars/release-notes.png"),
-    },
-    BundledPortrait {
-        slug: "morning-chief",
-        png: include_bytes!("../../../../web/src/bots/avatars/morning-chief.png"),
-    },
-    BundledPortrait {
-        slug: "receipts-clerk",
-        png: include_bytes!("../../../../web/src/bots/avatars/receipts-clerk.png"),
-    },
-    BundledPortrait {
-        slug: "errand-runner",
-        png: include_bytes!("../../../../web/src/bots/avatars/errand-runner.png"),
-    },
-    BundledPortrait {
-        slug: "researcher",
-        png: include_bytes!("../../../../web/src/bots/avatars/researcher.png"),
-    },
-];
-
-/// Maps expanded catalog template keys onto existing bundled Sunlit PixelBot portrait presets.
-fn canonical_slug(slug: &str) -> &str {
-    match slug {
-        "workspace-cleanup" => "nightly-audit",
-        "service-watcher" => "pr-watcher",
-        "evening-chief" => "morning-chief",
-        "open-loops" => "receipts-clerk",
-        "change-watcher" => "researcher",
-        "pr-closer" => "pr-watcher",
-        "docs-sync" => "release-notes",
-        "triage" => "errand-runner",
-        "bug-investigation" => "nightly-audit",
-        "dependency-updates" => "receipts-clerk",
-        "design-director" => "bot-designer",
-        "security-redteam" => "nightly-audit",
-        "system-architect" => "researcher",
-        "qa-breaker" => "pr-watcher",
-        "perf-sre" => "pr-watcher",
-        "product-strategist" => "morning-chief",
-        "deep-researcher" => "researcher",
-        "media-writer" => "release-notes",
-        "agent-smith" => "bot-designer",
-        "release-guardian" => "receipts-clerk",
-        _ => slug,
-    }
+macro_rules! portraits {
+    ($($slug:literal),+ $(,)?) => {
+        &[$(BundledPortrait {
+            slug: $slug,
+            png: include_bytes!(concat!("../../../../web/src/bots/avatars/", $slug, ".png")),
+        }),+]
+    };
 }
+
+pub const BUNDLED_PORTRAITS: &[BundledPortrait] = portraits![
+    "agent-smith",
+    "bot-designer",
+    "bug-investigation",
+    "change-watcher",
+    "deep-researcher",
+    "dependency-updates",
+    "design-director",
+    "docs-sync",
+    "errand-runner",
+    "evening-chief",
+    "kuvis",
+    "media-writer",
+    "morning-chief",
+    "nightly-audit",
+    "open-loops",
+    "perf-sre",
+    "pr-closer",
+    "pr-watcher",
+    "product-strategist",
+    "qa-breaker",
+    "receipts-clerk",
+    "release-guardian",
+    "release-notes",
+    "researcher",
+    "security-redteam",
+    "service-watcher",
+    "system-architect",
+    "triage",
+    "workspace-cleanup",
+];
 
 /// Returns the embedded 256x256 PNG bytes for a known portrait slug or shipped template key.
 pub fn bundled_png(slug: &str) -> Option<&'static [u8]> {
-    let target = canonical_slug(slug);
     BUNDLED_PORTRAITS
         .iter()
-        .find(|entry| entry.slug == target)
+        .find(|entry| entry.slug == slug)
         .map(|entry| entry.png)
 }
 

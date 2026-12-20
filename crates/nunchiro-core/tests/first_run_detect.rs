@@ -188,6 +188,7 @@ fn first_run_detect_refuses_a_session_token() {
                 effort: None,
                 resume: None,
                 account: None,
+                permission_mode: None,
             },
         }),
     );

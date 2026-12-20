@@ -30,6 +30,7 @@ fn check_replacement(kind: AgentKind) {
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     };
     let seats = crate::ledger::Ledger::open(&home).place(&repo).seats;
     let launch = {

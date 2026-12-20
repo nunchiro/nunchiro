@@ -395,6 +395,7 @@ pub(super) fn plain_session(
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = reg
         .lock()

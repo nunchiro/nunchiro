@@ -20,6 +20,7 @@ class FakeSocket {
   onclose: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
   watched = new Set<string>();
+  sent: Array<{ id: number; chat?: string; unwatch_chat?: string; before?: number; generation?: number }> = [];
   private openers: (() => void)[] = [];
   constructor() {
     FakeSocket.all.push(this);
@@ -45,7 +46,8 @@ class FakeSocket {
   }
   send(raw: string) {
     if (this.readyState !== FakeSocket.OPEN) throw new Error('send on a socket that is not open');
-    const f = JSON.parse(raw) as { id: number; chat?: string; unwatch_chat?: string; before?: number };
+    const f = JSON.parse(raw) as { id: number; chat?: string; unwatch_chat?: string; before?: number; generation?: number };
+    this.sent.push(f);
     if (f.unwatch_chat !== undefined) {
       this.watched.delete(f.unwatch_chat);
       queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: f.id, response: { Ok: { type: 'ack' } } }) }));
@@ -141,4 +143,17 @@ test('feed: with 50 tabs kept open, opening and closing more does not reopen the
     off();
   }
   expect(FakeSocket.all.length - before).toBeLessThanOrEqual(1);
+});
+
+test('feed: older() includes generation when known and omits it when null/undefined', async () => {
+  const feed = new ChatFeed({ port: 1, token: 't' });
+  feed.open('s1', { page: () => {}, error: () => {} });
+  await tick();
+  await feed.older('s1', 42, 7);
+  await feed.older('s1', 10, null);
+  const frames = FakeSocket.all[0].sent.filter((f) => f.chat === 's1' && f.before !== undefined);
+  expect(frames).toHaveLength(2);
+  expect(frames[0]).toMatchObject({ chat: 's1', before: 42, generation: 7 });
+  expect(frames[1]).toMatchObject({ chat: 's1', before: 10 });
+  expect('generation' in frames[1]).toBe(false);
 });

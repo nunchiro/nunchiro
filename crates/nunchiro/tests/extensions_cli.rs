@@ -301,6 +301,7 @@ fn extensions_refused_inside_an_agent_session() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     ) else {

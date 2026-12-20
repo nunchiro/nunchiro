@@ -203,6 +203,7 @@ fn destination_enforces_persisted_machine_access_ceiling_in_set_mode_and_shift_t
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .on_machine(Some(MachineAccess::AutoAcceptEdits))
         .prepare()

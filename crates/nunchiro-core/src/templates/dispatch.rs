@@ -4,8 +4,8 @@
 //! (`detect_github_repo`) run strictly off `Mutex<Sessions>` via `dispatch_off_lock` and
 //! `try_answer_off_lock`, matching `sessions/face.rs`.
 use super::apply::{
-    apply_card_with_review, commit_apply, commit_stage, load_apply_off_lock, load_stage_off_lock,
-    prepare_apply, prepare_stage, stage_card_with_mode,
+    apply_card_with_review, commit_apply, commit_stage, load_apply_off_lock, load_builtin_off_lock,
+    load_stage_off_lock, prepare_apply, prepare_stage, stage_card_with_mode,
 };
 use super::catalog;
 use super::export::export_bot;
@@ -121,6 +121,24 @@ pub(crate) fn dispatch_off_lock(
                         prepare_apply(&sessions, &id, parts.as_deref(), review_all)?
                     };
                     let payload = load_apply_off_lock(plan)?;
+                    let mut sessions = registry
+                        .lock()
+                        .map_err(|_| "session registry unavailable".to_string())?;
+                    commit_apply(&mut sessions, payload)?
+                }
+                None if confirmed => {
+                    let home = registry
+                        .lock()
+                        .map_err(|_| "session registry unavailable".to_string())?
+                        .home()
+                        .to_path_buf();
+                    let payload = load_builtin_off_lock(
+                        &home,
+                        target.as_deref(),
+                        place,
+                        parts.as_deref(),
+                        import,
+                    )?;
                     let mut sessions = registry
                         .lock()
                         .map_err(|_| "session registry unavailable".to_string())?;
@@ -244,6 +262,16 @@ pub(crate) fn handle_owner(sessions: &mut Sessions, request: Request) -> Respons
                         );
                     }
                     apply_card_with_review(sessions, &id, parts.as_deref(), review_all)?
+                }
+                None if confirmed => {
+                    let payload = load_builtin_off_lock(
+                        sessions.home(),
+                        target.as_deref(),
+                        place,
+                        parts.as_deref(),
+                        import,
+                    )?;
+                    commit_apply(sessions, payload)?
                 }
                 None => stage_card_with_mode(sessions, target, place, parts, None, import)?,
             };

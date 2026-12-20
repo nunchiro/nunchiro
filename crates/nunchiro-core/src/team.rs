@@ -304,6 +304,8 @@ pub enum Op {
         #[serde(default)]
         face: Option<Face>,
         #[serde(default)]
+        portrait: Option<String>,
+        #[serde(default)]
         seat: Option<String>,
     },
     /// The owner hands a worktree to a bot: its seat opens (as `team_open`) and reads the hand-over as its next
@@ -458,9 +460,19 @@ impl Team {
         let _one = CHANGE
             .lock()
             .map_err(|_| "team store unavailable".to_string())?;
+        // Onboarding creates the Chief here, without opening a first chat. Renames keep the chosen portrait.
+        let new_chief = id.is_none() && next.lead && next.project.is_none();
         let (saved_id, all) = self.save_faced_id(id, next, None)?;
         if let Some(private) = private_reach {
             reach::set_private(home, &saved_id, private)?;
+        }
+        if new_chief {
+            face_presets::install_bundled_portrait(
+                home,
+                &saved_id,
+                "kuvis",
+                crate::queue::now_ms(),
+            )?;
         }
         Ok(all)
     }
@@ -1156,15 +1168,11 @@ pub(crate) fn open_seat(
         None => None,
     };
     let mut start = crate::api::StartSession {
-        account: None,
-        kind: mate.kind,
-        project,
-        worktree: false,
         label: mate.name.clone(),
         args: acp.into_iter().collect(),
         model,
         effort,
-        resume: None,
+        ..crate::api::StartSession::empty(mate.kind, project)
     };
     // An open seat takes the task as it is. `replace`: an idle one at another level is to be ended (rule 4): `None`,
     // and nothing is closed here. The caller ends it only when the new seat is ready to start (after one Codex look:
@@ -1574,6 +1582,32 @@ fn window_team_save(
     Ok(all)
 }
 
+fn make_window_bot(
+    team: &Team,
+    home: &Path,
+    new: Teammate,
+    face: Option<Face>,
+    seat: Option<String>,
+    portrait: Option<String>,
+) -> Result<Bot, String> {
+    let slug = portrait
+        .as_deref()
+        .or((seat.as_deref() == Some("chief")).then_some("kuvis"));
+    if slug.is_some_and(|key| face_presets::bundled_png(key).is_none()) {
+        return Err("unknown bundled portrait".into());
+    }
+    let bot = team.make(new, face, seat)?;
+    if let Some(key) = slug
+        && let Err(err) =
+            face_presets::install_bundled_portrait(home, &bot.id, key, crate::queue::now_ms())
+    {
+        team.remove(&bot.id)?;
+        reach::remove_fresh_bot_dir(home, &bot.id);
+        return Err(err);
+    }
+    Ok(bot)
+}
+
 /// The window's team ops.
 pub fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -1581,8 +1615,7 @@ pub fn window(
     op: Op,
 ) -> Result<Reply, String> {
     let team = Team::open(home);
-    let listed_with = |teammates, made| track::team_reply(&team, home, teammates, made);
-    let listed = |teammates: Vec<Teammate>| listed_with(teammates, None);
+    let listed = |teammates| track::team_reply(&team, home, teammates, None);
     match op {
         // Ticket 1130 C7: Quick setup on a Mac with no agent history starts the first session in this folder, before any
         // teammate made it.
@@ -1666,6 +1699,7 @@ pub fn window(
             effort,
             project,
             face,
+            portrait,
             seat,
         } => {
             let new = Teammate {
@@ -1682,8 +1716,8 @@ pub fn window(
                 next_level: None,
                 agent,
             };
-            let bot = team.make(new, face, seat)?;
-            listed_with(team.list()?, Some(bot.id))
+            let bot = make_window_bot(&team, home, new, face, seat, portrait)?;
+            track::team_reply(&team, home, team.list()?, Some(bot.id))
         }
         Op::BotHand { id, worktree, goal } => {
             // Checked before the seat opens: a refused hand-over starts nothing.
@@ -1727,15 +1761,11 @@ pub fn window(
             crate::pressure::check(crate::pressure::Who::Window, anyway, "new conversation")?;
             if !anyway && let Some(mate) = team.list()?.into_iter().find(|t| t.id == id) {
                 let start = crate::api::StartSession {
-                    account: None,
-                    kind: mate.kind,
-                    project: mate.project.clone().unwrap_or_else(|| team.home()),
-                    worktree: false,
                     label: mate.name.clone(),
-                    args: vec![],
-                    model: None,
-                    effort: None,
-                    resume: None,
+                    ..crate::api::StartSession::empty(
+                        mate.kind,
+                        mate.project.clone().unwrap_or_else(|| team.home()),
+                    )
                 };
                 crate::plugins::check_start(home, crate::plugins::Asker::Owner, &start)?;
             }

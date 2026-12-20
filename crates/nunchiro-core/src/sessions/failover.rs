@@ -602,6 +602,7 @@ pub(super) fn build_failover_launch(
         effort: meta.effort.clone(),
         resume,
         account: Some(target_account.to_string()),
+        permission_mode: None,
     };
     let mut launch = sessions.launch(start);
     launch = launch.with_inherited_machine_cap(meta.machine_access);

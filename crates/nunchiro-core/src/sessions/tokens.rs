@@ -108,7 +108,9 @@ impl Sessions {
             Request::Worktree { operation, .. } if operation == "open" => {
                 Err("operation not granted: a token starts no shell (worktree open)".into())
             }
-            Request::Session(crate::api::SessionReq::Start { session, .. }) if !session.args.is_empty() => {
+            Request::Session(crate::api::SessionReq::Start { session, .. })
+                if !session.args.is_empty() || session.permission_mode.is_some() =>
+            {
                 Err("operation not granted: a token starts agents without launch arguments".into())
             }
             // Round 4 (security SHOULD 4): a folder inside the Nunchiro folder is all denied to the agent, and one

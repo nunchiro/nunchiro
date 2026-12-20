@@ -850,15 +850,12 @@ impl Sessions {
             home: self.home.clone(),
             settings: self.settings.clone(),
             start: StartSession {
-                account: None,
-                kind: meta.kind,
-                project: meta.project.clone(),
-                worktree: false,
                 label: meta.label.clone(),
                 args: args.clone(),
                 model: model.clone(),
                 effort: effort.clone(),
                 resume: Some(resume),
+                ..StartSession::empty(meta.kind, meta.project.clone())
             },
             id: store::new_id()?,
             project: meta.project.clone(),
@@ -1534,15 +1531,8 @@ mod tests {
     fn a_launch_model_names_the_chip_and_a_restart_names_its_own() {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let start = |args: &[&str]| StartSession {
-            kind: AgentKind::Claude,
-            project: "/".into(),
-            worktree: false,
-            label: String::new(),
             args: v(args),
-            model: None,
-            effort: None,
-            resume: None,
-            account: None,
+            ..StartSession::empty(AgentKind::Claude, "/".into())
         };
         assert_eq!(
             named_model(&start(&["--model", "haiku"])).as_deref(),

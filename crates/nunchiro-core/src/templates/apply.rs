@@ -72,10 +72,9 @@ pub(crate) struct ApplyPlan {
 }
 
 pub(crate) struct ApplyPayload {
-    item_id: String,
+    item_id: Option<String>,
     place: PathBuf,
     canon_place: Option<PathBuf>,
-    hash: String,
     checked: CheckedTemplate,
     chosen: BTreeSet<String>,
     detected_repo: Option<String>,
@@ -343,6 +342,42 @@ pub(crate) fn load_apply_off_lock(plan: ApplyPlan) -> Result<ApplyPayload, Strin
         return Err("template changed after this card was shown; stage a new install card".into());
     }
     let chosen = io::resolve_chosen(&plan.parts, plan.selected.as_deref())?;
+    finish_apply(
+        Some(plan.item_id),
+        plan.place,
+        checked,
+        chosen,
+        Some(&plan.details),
+    )
+}
+
+/// Direct approval only covers embedded catalog bytes. A folder always needs a card, even without the import flag.
+pub(super) fn load_builtin_off_lock(
+    home: &Path,
+    target: Option<&str>,
+    place: Option<PathBuf>,
+    selected: Option<&[String]>,
+    import: bool,
+) -> Result<ApplyPayload, String> {
+    let Some(bundle) = target
+        .filter(|_| !import)
+        .and_then(|key| catalog::get(key.trim()))
+    else {
+        return Err("only built-in templates can be installed without a Decisions card".into());
+    };
+    let place = io::resolve_place(home, place, None)?;
+    let checked = check_bundle(&bundle, ceiling_for_place(home, &place), true)?;
+    let chosen = io::resolve_chosen(&checked.parts, selected)?;
+    finish_apply(None, place, checked, chosen, None)
+}
+
+fn finish_apply(
+    item_id: Option<String>,
+    place: PathBuf,
+    checked: CheckedTemplate,
+    chosen: BTreeSet<String>,
+    pinned_details: Option<&InstallDetails>,
+) -> Result<ApplyPayload, String> {
     let mut detected_repo: Option<String> = None;
     for (idx, trig) in checked.manifest.triggers.iter().enumerate() {
         if chosen.contains(&format!("trigger:{idx}"))
@@ -352,15 +387,13 @@ pub(crate) fn load_apply_off_lock(plan: ApplyPlan) -> Result<ApplyPayload, Strin
             let repo = match &detected_repo {
                 Some(r) => r.clone(),
                 None => {
-                    let r = io::detect_github_repo(&plan.place)?;
+                    let r = io::detect_github_repo(&place)?;
                     detected_repo = Some(r.clone());
                     r
                 }
             };
-            if let Some(pinned) = plan
-                .details
-                .triggers
-                .get(idx)
+            if let Some(pinned) = pinned_details
+                .and_then(|d| d.triggers.get(idx))
                 .and_then(|t| t.repo.as_deref())
                 && pinned != repo
             {
@@ -371,12 +404,11 @@ pub(crate) fn load_apply_off_lock(plan: ApplyPlan) -> Result<ApplyPayload, Strin
             }
         }
     }
-    let canon_place = fs::canonicalize(&plan.place).ok();
+    let canon_place = fs::canonicalize(&place).ok();
     Ok(ApplyPayload {
-        item_id: plan.item_id,
-        place: plan.place,
+        item_id,
+        place,
         canon_place,
-        hash: plan.hash,
         checked,
         chosen,
         detected_repo,
@@ -388,18 +420,20 @@ pub(crate) fn commit_apply(
     sessions: &mut Sessions,
     payload: ApplyPayload,
 ) -> Result<InstallResult, String> {
-    let current = sessions
-        .queue
-        .owner_decision(&payload.item_id)
-        .ok_or_else(|| "install card is no longer waiting".to_string())?;
-    match &current.owner {
-        Some(OwnerAsk::Install { hash, .. }) if hash == &payload.hash => {}
-        Some(OwnerAsk::Install { .. }) => {
-            return Err(
-                "template changed after this card was shown; stage a new install card".into(),
-            );
+    if let Some(id) = &payload.item_id {
+        let current = sessions
+            .queue
+            .owner_decision(id)
+            .ok_or_else(|| "install card is no longer waiting".to_string())?;
+        match &current.owner {
+            Some(OwnerAsk::Install { hash, .. }) if hash == &payload.checked.hash => {}
+            Some(OwnerAsk::Install { .. }) => {
+                return Err(
+                    "template changed after this card was shown; stage a new install card".into(),
+                );
+            }
+            _ => return Err("decision item is not a template install card".into()),
         }
-        _ => return Err("decision item is not a template install card".into()),
     }
     let mut known = sessions.project_roots();
     if let Some(canon) = payload.canon_place {
@@ -429,12 +463,14 @@ pub(crate) fn commit_apply(
             return Err(e);
         }
     };
-    if let Err(e) = sessions.queue.answer_owner(|i| i.id == payload.item_id) {
+    if let Some(id) = &payload.item_id
+        && let Err(e) = sessions.queue.answer_owner(|i| &i.id == id)
+    {
         journal.rollback(sessions);
         return Err(e);
     }
     Ok(InstallResult {
-        item_id: payload.item_id,
+        item_id: payload.item_id.unwrap_or_default(),
         hash: payload.checked.hash,
         installed: true,
         bot_id,

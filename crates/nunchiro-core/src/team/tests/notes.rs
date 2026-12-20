@@ -70,6 +70,7 @@ fn shell_coordinator(
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = reg
         .lock()
@@ -627,6 +628,7 @@ fn design_first_holds_seats_until_the_user_approves() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         };
         let held = reg
             .lock()

@@ -448,11 +448,39 @@ fn send_start_with_user(
         }
     })
 }
+/// Fail closed when relaying a `StartSession` with typed `permission_mode` to a peer whose
+/// negotiated protocol does not support it (or before handshake completes).
+pub(crate) fn check_remote_start_permission_mode(
+    sessions: &Sessions,
+    alias: &str,
+) -> Result<(), String> {
+    match sessions.remote.channels.get(alias) {
+        Some(c)
+            if c.state == ChannelState::Up
+                && c.remote_protocol >= Some(channel::START_PERMISSION_MODE_PROTOCOL) =>
+        {
+            Ok(())
+        }
+        Some(c) if c.state == ChannelState::Up => Err(RefusalCode::UnsupportedVersion.format(
+            &format!(
+                "{alias} runs an older Nunchiro (protocol {}) without typed start permission_mode support",
+                c.remote_protocol.unwrap_or(0)
+            ),
+        )),
+        _ => Err(RefusalCode::UnsupportedVersion.format(&format!(
+            "{alias} has not negotiated protocol {} for typed start permission_mode",
+            channel::START_PERMISSION_MODE_PROTOCOL
+        ))),
+    }
+}
 fn channel_master(
     sessions: &Sessions,
     alias: &str,
     request: &Request,
 ) -> Result<Option<usize>, String> {
+    if chat_relay::requires_start_permission_mode(request) {
+        check_remote_start_permission_mode(sessions, alias)?;
+    }
     match sessions.remote.channels.get(alias) {
         Some(c) if c.state == ChannelState::VersionMismatch => {
             let msg = c.error.clone().unwrap_or_else(|| "version mismatch".into());
@@ -660,6 +688,9 @@ fn prepare_dispatch_locked(
             .iter()
             .any(|a| a == alias);
     // V2-12m-a: a mismatched machine gets no request; one that is up gets it over its master.
+    if chat_relay::requires_start_permission_mode(request) {
+        check_remote_start_permission_mode(sessions, alias)?;
+    }
     let master = if listed && user.is_none() {
         channel_master(sessions, alias, request)?
     } else {

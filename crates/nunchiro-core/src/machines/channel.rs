@@ -22,7 +22,9 @@ use std::{
 
 /// The relay wire version. 1 was the v1a one-shot relay (exact package version). Bump it whenever the relay wire
 /// changes; a newer local core then still accepts a remote one step behind.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
+/// Minimum remote relay protocol that enforces typed `StartSession.permission_mode`.
+pub const START_PERMISSION_MODE_PROTOCOL: u32 = 3;
 pub fn accepts(remote: u32) -> bool {
     remote == PROTOCOL || remote == PROTOCOL - 1
 }

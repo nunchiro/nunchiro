@@ -40,6 +40,7 @@ fn a_stopped_session_watch_replays_saved_scrollback_after_restart() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

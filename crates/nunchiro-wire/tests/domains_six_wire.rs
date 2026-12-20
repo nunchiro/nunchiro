@@ -106,6 +106,7 @@ fn chat_corpus() -> Vec<ChatReq> {
             id: "s1".into(),
             before: Some(10),
             after: Some(2),
+            generation: None,
         },
         ChatReq::HandoffPreview {
             id: "s1".into(),
@@ -477,6 +478,7 @@ fn minimal_payload_deserialization_omitting_optional_and_default_fields() {
             id: "s1".into(),
             before: None,
             after: None,
+            generation: None,
         }
     );
     assert_eq!(

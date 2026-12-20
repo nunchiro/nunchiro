@@ -340,6 +340,7 @@ fn agent_token(home: &Path) -> String {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

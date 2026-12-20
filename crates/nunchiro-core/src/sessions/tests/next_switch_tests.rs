@@ -53,6 +53,7 @@ fn start_pty(core: &mut Sessions, project: &Path, kind: AgentKind, model: Option
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     });
     let launch = launch.prepare().unwrap();
     let session = core.start_with_parent(&launch, None).unwrap();
@@ -116,6 +117,7 @@ pub(super) fn start_fake_acp(
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

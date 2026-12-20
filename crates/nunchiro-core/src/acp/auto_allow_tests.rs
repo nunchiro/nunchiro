@@ -277,6 +277,7 @@ for line in sys.stdin:
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let sess = core.start(&launch).unwrap();
@@ -431,6 +432,7 @@ for line in sys.stdin:
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let sess = core.start(&launch).unwrap();

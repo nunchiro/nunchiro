@@ -37,6 +37,7 @@ fn start(home: &Path, label: &str) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     ) {

@@ -230,7 +230,14 @@ fn codex_written_config(path: &Path) -> bool {
         }),
         "tui" => sub_keys(value, &CODEX_TUI_KEYS),
         "notice" => sub_keys(value, &CODEX_NOTICE_KEYS),
-        "model" | "model_reasoning_effort" => value.is_str(),
+        "model"
+        | "model_reasoning_effort"
+        | "model_reasoning_summary"
+        | "model_verbosity"
+        | "personality"
+        | "service_tier"
+        | "approvals_reviewer" => value.is_str(),
+        "check_for_update_on_startup" => value.is_bool(),
         "mcp_servers"
         | "model_provider"
         | "model_providers"
@@ -239,4 +246,47 @@ fn codex_written_config(path: &Path) -> bool {
         | "sandbox_workspace_write" => usual_keys(&[key.as_str()], value),
         _ => false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_0_178_clean_config_allows_hooks_while_custom_keys_withhold() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("codex-cfg-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.toml");
+        let clean = "model = \"example-model\"\nmodel_reasoning_effort = \"high\"\nmodel_reasoning_summary = \"auto\"\nmodel_verbosity = \"medium\"\npersonality = \"pragmatic\"\nservice_tier = \"default\"\napprovals_reviewer = \"user\"\ncheck_for_update_on_startup = false\n[tui]\nstatus_line = [\"model\"]\nstatus_line_use_colors = true\nscreen_reader_detection_done = true\n[projects.\"/tmp/demo\"]\ntrust_level = \"trusted\"\n";
+        fs::write(&cfg, clean).unwrap();
+        assert!(
+            codex_written_config(&cfg),
+            "clean codex 0.178 config.toml should allow hooks"
+        );
+        for bad in [
+            "hooks = {}\n",
+            "profile = \"custom\"\n",
+            "notify = [\"echo\"]\n",
+            "unknown_future_key = \"x\"\n",
+        ] {
+            let text = format!("{bad}{clean}");
+            let key = bad.split('=').next().unwrap().trim();
+            assert!(text.parse::<toml::Table>().unwrap().contains_key(key));
+            fs::write(&cfg, &text).unwrap();
+            assert!(
+                !codex_written_config(&cfg),
+                "top-level {bad:?} must withhold"
+            );
+        }
+        for bad in ["[plugins]\nfoo = true\n", "[features]\nhooks = true\n"] {
+            let text = format!("{clean}\n{bad}");
+            let key = bad.lines().next().unwrap().trim_matches(['[', ']']);
+            assert!(text.parse::<toml::Table>().unwrap().contains_key(key));
+            fs::write(&cfg, &text).unwrap();
+            assert!(!codex_written_config(&cfg), "table {bad:?} must withhold");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

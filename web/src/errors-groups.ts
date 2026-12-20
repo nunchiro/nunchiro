@@ -96,6 +96,7 @@ export const GROUPS: Record<string, string[]> = {
     "too many pending template install cards for this place; answer existing cards first", "too many scheduled runs (limit {})", "too many triggers (limit {})", // templates: install caps
   ],
   'err.h.value': [
+    'unknown bundled portrait', 'only built-in templates can be installed without a Decisions card',
     'a task title takes at most {} characters', 'each acceptance condition takes at most {} characters',
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
     "a role note names its role", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
@@ -117,6 +118,7 @@ export const GROUPS: Record<string, string[]> = {
     'start folder is not a managed worktree of this project', 'folder cannot be combined with worktree or resume', 'invalid repository name', 'the repository has no parent folder', 'worktrees_dir must be absolute', 'invalid project',
     'project must be an absolute path of at most {} bytes without NUL', 'duplicate in {}', 'a project is in two groups', '{} is not a folder', 'invalid widget name: use a-z, 0-9, - and _ (up to 64, not starting with - or _)', 'invalid network host "{}"',
     '{}: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken', 'shared path "{}" {}', // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
+    'permission_mode: a Home seat runs with its Home lock; a custom permission mode is not taken', 'permission_mode: an internal no-MCP Codex session runs in Ask mode; a custom permission mode is not taken', // sessions/launch.rs: typed permission_mode refused on locked Home seats and internal no-MCP Codex sessions
     "fast mode runs on Opus 5.5 or Fable 5.2; pick one of them first", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'project: a full folder path', 'a server named {} is already added for {}; remove it first or pick another name', // extensions.rs: an MCP server added for one project
     "not a \"{}\" value", // plugins.rs: a plugin setting's value

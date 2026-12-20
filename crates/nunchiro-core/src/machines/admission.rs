@@ -222,24 +222,36 @@ pub(crate) fn unwrap_admit(
     Ok((*start, cap, true))
 }
 
-/// Derive the requested placement `PermissionMode` from explicit launch arguments using
-/// `caps::names_bypass` and `caps::names_widening` fail-closed against `Ask` / `AcceptEdits` / `Auto`.
+/// Derive the requested placement `PermissionMode` from explicit launch arguments and typed
+/// `permission_mode`, fail-closed against `Ask` / `AcceptEdits` / `Auto`.
 pub(crate) fn mode_from_start(start: &StartSession) -> super::place::PermissionMode {
     use super::place::PermissionMode;
-    use crate::api::PermissionChoice;
-    if crate::caps::names_bypass(&start.args).is_some()
+    use crate::api::{CanonicalMode, PermissionChoice};
+    let arg_mode = if crate::caps::names_bypass(&start.args).is_some()
         || crate::caps::names_widening(start.kind, PermissionChoice::Auto, &start.args).is_some()
     {
-        return PermissionMode::FullAccess;
-    }
-    if crate::caps::names_widening(start.kind, PermissionChoice::AcceptEdits, &start.args).is_some()
+        PermissionMode::FullAccess
+    } else if crate::caps::names_widening(start.kind, PermissionChoice::AcceptEdits, &start.args)
+        .is_some()
     {
-        return PermissionMode::Auto;
+        PermissionMode::Auto
+    } else if crate::caps::names_widening(start.kind, PermissionChoice::Ask, &start.args).is_some()
+    {
+        PermissionMode::AcceptEdits
+    } else {
+        PermissionMode::Manual
+    };
+    let typed_mode = match start.permission_mode {
+        Some(CanonicalMode::FullAccess) => PermissionMode::FullAccess,
+        Some(CanonicalMode::Auto) => PermissionMode::Auto,
+        Some(CanonicalMode::AcceptEdits) => PermissionMode::AcceptEdits,
+        Some(CanonicalMode::Manual | CanonicalMode::Plan) | None => PermissionMode::Manual,
+    };
+    if typed_mode.required_link_access() > arg_mode.required_link_access() {
+        typed_mode
+    } else {
+        arg_mode
     }
-    if crate::caps::names_widening(start.kind, PermissionChoice::Ask, &start.args).is_some() {
-        return PermissionMode::AcceptEdits;
-    }
-    PermissionMode::Manual
 }
 
 /// Check if a start's explicit permission args exceed a paired machine's effective `LinkAccess` ceiling

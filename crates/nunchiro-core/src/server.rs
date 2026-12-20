@@ -41,9 +41,9 @@ use listen::{exit_on_signal, flock_failure, serve_locked};
 pub use listen::{serve, serve_recording};
 mod peer;
 mod remote;
-#[cfg(test)]
-pub(crate) use remote::check_session_remote_caller;
 use remote::inside_token;
+#[cfg(test)]
+pub(crate) use remote::{check_session_remote_caller, run_owner_chat_read};
 pub(crate) use remote::{remote_from_owner, token_equal};
 pub(super) type Registry = Arc<Mutex<Sessions>>;
 mod reply;

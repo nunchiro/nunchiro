@@ -287,6 +287,7 @@ fn start_tab(
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         });
     let mut launch = launch.prepare_existing(worktree)?;
     if by_owner {

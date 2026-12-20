@@ -308,7 +308,6 @@ pub struct MachineFacts {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FleetSnapshot {
     pub now_ms: u64,
-    pub expected_protocol: u32,
     pub allow_full_access: bool,
     pub routes: BTreeMap<String, MachineRef>,
     pub machines: Vec<MachineFacts>,
@@ -688,7 +687,7 @@ fn check_access_and_reachability(
     let reported_proto = facts
         .protocol
         .or_else(|| facts.health.as_ref().map(|h| h.machine.protocol));
-    if reported_proto.is_some_and(|p| p != fleet.expected_protocol) {
+    if reported_proto.is_some_and(|p| !super::channel::accepts(p)) {
         push_unique(blocked, "update_needed");
     }
     if let Some(alias) = facts.machine.as_alias() {

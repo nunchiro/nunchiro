@@ -34,6 +34,7 @@ fn start_shell(core: &mut Sessions, home: &Path, project: &Path, label: &str) ->
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -87,6 +88,7 @@ fn o2_10_depth_fence_enforces_global_orch_depth_default_and_owner_override() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         },
         false,
     );

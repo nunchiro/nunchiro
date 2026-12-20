@@ -28,6 +28,7 @@ fn shell(home: &Path, script: &str) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -136,6 +137,7 @@ fn resume_during_pending_close_refused() {
                 model: None,
                 effort: None,
                 resume: Some(id.clone()),
+                permission_mode: None,
             },
         }),
     );
@@ -185,6 +187,7 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
         model: None,
         effort: None,
         resume,
+        permission_mode: None,
     };
     let Ok(Reply::Started { session: first, .. }) = call(
         &home,

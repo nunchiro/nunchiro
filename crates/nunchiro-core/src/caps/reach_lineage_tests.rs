@@ -41,6 +41,7 @@ fn mk_start(dir: &std::path::Path, kind: AgentKind) -> StartSession {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     }
 }
 

@@ -291,22 +291,39 @@ pub(super) fn flat_words(lines: &[&str]) -> String {
         .to_lowercase()
 }
 
-/// CHAT-PERMCHIP: the permission mode in the footer Claude draws under its input box ("⏸ manual mode on",
-/// "⏵⏵ accept edits on (shift+tab to cycle)", ...), or `None` when there is no box (see `composer`: a dialog or
-/// choice also gives none), no footer row names a mode, or the name is one this build does not know. Claude 2.1.310.
-pub(super) fn permission_mode(screen: &str, kind: AgentKind) -> Option<String> {
+/// Outcome of reading Claude's footer permission mode row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum FooterMode {
+    /// A recognized mode row is drawn (`manual`, `accept edits`, `plan`, `auto`, `bypass permissions`).
+    Known(String),
+    /// A mode row (`⏵⏵ ...` / `⏸ ...`) is drawn, but its mode name is unrecognized (fail closed).
+    Unknown,
+    /// No mode row is drawn in the footer (composer absent or transiently missing).
+    Absent,
+}
+
+/// CHAT-PERMCHIP: reads Claude's footer permission mode row, distinguishing an absent footer from
+/// an explicit unrecognized mode row so callers never fall back to stale `ran_mode` on unknown modes.
+pub(super) fn footer_mode(screen: &str, kind: AgentKind) -> FooterMode {
     if kind != AgentKind::Claude || composer(screen, kind).is_none() {
-        return None;
+        return FooterMode::Absent;
     }
     let rows: Vec<&str> = screen.trim_end().lines().collect();
-    let rule = rows
+    let Some(rule) = rows
         .iter()
-        .rposition(|r| !r.is_empty() && r.chars().all(|c| c == '─'))?;
-    rows[rule + 1..].iter().find_map(|r| {
+        .rposition(|r| !r.is_empty() && r.chars().all(|c| c == '─'))
+    else {
+        return FooterMode::Absent;
+    };
+    let mut saw_mode_row = false;
+    for r in &rows[rule + 1..] {
         let r = r.trim_start();
-        let r = r.strip_prefix("⏵⏵ ").or_else(|| r.strip_prefix("⏸ "))?;
-        let name = r.split(" on").next()?;
-        [
+        let Some(r) = r.strip_prefix("⏵⏵ ").or_else(|| r.strip_prefix("⏸ ")) else {
+            continue;
+        };
+        saw_mode_row = true;
+        let name = r.split_once(" on").map_or(r, |(n, _)| n);
+        if let Some(m) = [
             "manual",
             "accept edits",
             "plan",
@@ -315,6 +332,23 @@ pub(super) fn permission_mode(screen: &str, kind: AgentKind) -> Option<String> {
         ]
         .into_iter()
         .find(|m| name == *m || name.strip_suffix(" mode") == Some(m))
-        .map(String::from)
-    })
+        {
+            return FooterMode::Known(m.into());
+        }
+    }
+    if saw_mode_row {
+        FooterMode::Unknown
+    } else {
+        FooterMode::Absent
+    }
+}
+
+/// CHAT-PERMCHIP: the permission mode in the footer Claude draws under its input box ("⏸ manual mode on",
+/// "⏵⏵ accept edits on (shift+tab to cycle)", ...), or `None` when there is no box (see `composer`: a dialog or
+/// choice also gives none), no footer row names a mode, or the name is one this build does not know. Claude 2.1.310.
+pub(super) fn permission_mode(screen: &str, kind: AgentKind) -> Option<String> {
+    match footer_mode(screen, kind) {
+        FooterMode::Known(m) => Some(m),
+        FooterMode::Unknown | FooterMode::Absent => None,
+    }
 }

@@ -33,6 +33,29 @@ pub struct StartSession {
     // copies the conversation's record into that account's folder first; Claude only). An empty label names "Your own".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// Explicit canonical permission mode for this launch (e.g. keeping a stricter mode across a
+    /// fresh-session switch without passing raw CLI flags in `args`). Core builds the CLI flags in
+    /// `Launch::permission`, records `ran_mode`, enforces ceilings, and keeps Codex hooks intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<CanonicalMode>,
+}
+
+impl StartSession {
+    /// Minimal `StartSession` with empty optional fields, for struct-update defaults.
+    pub fn empty(kind: AgentKind, project: PathBuf) -> Self {
+        Self {
+            kind,
+            project,
+            worktree: false,
+            label: String::new(),
+            args: Vec::new(),
+            model: None,
+            effort: None,
+            resume: None,
+            account: None,
+            permission_mode: None,
+        }
+    }
 }
 
 /// Words that came home from an agent's box (sessions/home.rs) and when they left it (ms).

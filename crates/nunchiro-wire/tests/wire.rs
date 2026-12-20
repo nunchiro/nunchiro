@@ -72,6 +72,7 @@ fn wire_envelope_response_and_types_round_trip() {
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         },
     };
     let val = serde_json::to_value(&env).unwrap();

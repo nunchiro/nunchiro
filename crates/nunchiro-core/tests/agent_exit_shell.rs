@@ -73,6 +73,7 @@ fn start_with(home: &Path, args: Vec<String>) -> Response {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -640,6 +641,7 @@ fn worker_session(label: &str, home: &Path) -> StartSession {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     }
 }
 

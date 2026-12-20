@@ -183,15 +183,8 @@ pub(crate) fn worktree(
                 .lock()
                 .map_err(|_| "session registry unavailable")?;
             sessions.launch(StartSession {
-                account: None,
-                kind: AgentKind::Shell,
-                project: worktree.project.clone(),
-                worktree: false,
                 label: worktree.label.clone(),
-                args: vec![],
-                model: None,
-                effort: None,
-                resume: None,
+                ..StartSession::empty(AgentKind::Shell, worktree.project.clone())
             })
         };
         let mut launch = launch.prepare_existing(&worktree.path)?;

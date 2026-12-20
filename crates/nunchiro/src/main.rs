@@ -1592,17 +1592,10 @@ fn parse(args: &[String]) -> Result<Request, String> {
 }
 
 fn parse_session_start(tail: &[&str]) -> Result<Request, String> {
-    let mut session = StartSession {
-        account: None,
-        kind: AgentKind::Shell,
-        project: env::current_dir().map_err(|e| e.to_string())?,
-        worktree: false,
-        label: String::new(),
-        args: vec![],
-        model: None,
-        effort: None,
-        resume: None,
-    };
+    let mut session = StartSession::empty(
+        AgentKind::Shell,
+        env::current_dir().map_err(|e| e.to_string())?,
+    );
     let mut acp = None; // V2-4a
     let mut env = std::collections::BTreeMap::new(); // ticket 573; the core checks the names
     let mut receipt = None; // ticket 573 slice 2

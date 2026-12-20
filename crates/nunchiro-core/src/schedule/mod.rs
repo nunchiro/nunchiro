@@ -292,6 +292,7 @@ fn run_start(run: &Run) -> StartSession {
         effort: run.effort.clone(),
         resume: None,
         account: None,
+        permission_mode: None,
     }
 }
 

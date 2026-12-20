@@ -604,24 +604,28 @@ impl Sessions {
             meta.mode_state = Some(acp.mode_state(ceiling, allow_val, launch_only));
             return;
         }
-        meta.permission_mode = self
+        let claude_entry = self
             .entries
             .get(&meta.id)
-            .filter(|_| live && meta.kind == AgentKind::Claude)
-            .and_then(|e| {
-                e.observer
-                    .screen
-                    .read_once(|screen| permission_mode(screen, meta.kind))
-            })
+            .filter(|_| live && meta.kind == AgentKind::Claude);
+        let cached_footer = claude_entry.and_then(|e| {
+            e.observer
+                .screen
+                .read_once(|screen| match footer_mode(screen, meta.kind) {
+                    FooterMode::Known(m) => Some(m),
+                    FooterMode::Unknown => Some(String::new()),
+                    FooterMode::Absent => None,
+                })
+        });
+        let claude_footer_absent = claude_entry.is_some() && cached_footer.is_none();
+        let screen_mode = cached_footer.filter(|m| !m.is_empty());
+        meta.permission_mode = screen_mode
             // Look 11-17 v3 P5: a resume, before this core read any footer of it, shows the mode it ran in. From the first
-            // footer on, a screen without one (a dialog over it) gives none, as before.
+            // footer on, a screen without one (a dialog over it) gives none, as before. An explicit unknown footer mode
+            // row (`!claude_footer_absent`) fails closed instead of falling back to `ran_mode`.
             .or_else(|| {
                 meta.ran_mode.clone().filter(|_| {
-                    live && meta.kind == AgentKind::Claude
-                        && self
-                            .entries
-                            .get(&meta.id)
-                            .is_some_and(|e| !e.observer.footer_seen)
+                    claude_footer_absent && claude_entry.is_some_and(|e| !e.observer.footer_seen)
                 })
             })
             // Ticket 991 (B6 chip): Codex cannot change its mode in a running session; its chip reads the mode this
@@ -631,7 +635,9 @@ impl Sessions {
                     .clone()
                     .filter(|_| live && meta.kind == AgentKind::Codex)
             });
-        meta.canonical_mode = canonical_mode_of(meta, live);
+        let preserve_claude_ran = claude_footer_absent
+            && claude_entry.is_some_and(|e| e.observer.footer_seen && e.walk.is_none());
+        meta.canonical_mode = canonical_mode_of(meta, live, preserve_claude_ran);
         meta.modes = self.shown_modes(meta, live); // W35
         meta.mode_state = self.snapshot_mode_state(meta, live, allow); // CHAT-MODELIST
     }
@@ -955,9 +961,15 @@ fn effective_acp_mode(
     (None, None)
 }
 
-fn canonical_mode_of(meta: &Session, live: bool) -> Option<crate::api::CanonicalMode> {
+fn canonical_mode_of(
+    meta: &Session,
+    live: bool,
+    preserve_claude_ran: bool,
+) -> Option<crate::api::CanonicalMode> {
     let raw = meta.permission_mode.as_deref().or_else(|| {
-        (live && meta.kind == AgentKind::Acp)
+        (live
+            && (meta.kind == AgentKind::Acp
+                || (meta.kind == AgentKind::Claude && preserve_claude_ran)))
             .then_some(meta.ran_mode.as_deref())
             .flatten()
     })?;

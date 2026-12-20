@@ -130,7 +130,6 @@ fn ready_folder(path: &str) -> ProjectFolder {
 fn base_fleet(machines: Vec<MachineFacts>) -> FleetSnapshot {
     FleetSnapshot {
         now_ms: NOW_MS,
-        expected_protocol: PROTOCOL,
         allow_full_access: true,
         routes: BTreeMap::new(),
         machines,
@@ -350,6 +349,7 @@ fn hands_seat_is_never_placed_remotely() {
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     };
     let start_class =
         crate::sessions::placement::classify_start_seat(&sessions, &dir, None, &hands_start);
@@ -585,6 +585,7 @@ fn hands_seat_is_never_placed_remotely() {
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         };
         let mut shell_launch = s.launch(shell_hands).owner_terminal();
         shell_launch.take_no_mcp_arg();
@@ -1572,6 +1573,7 @@ fn place_start_reply_wait_covers_start_and_reconcile_budget() {
             model: None,
             effort: None,
             account: None,
+            permission_mode: None,
         },
         folder: None,
         env: BTreeMap::new(),
@@ -1850,6 +1852,7 @@ fn resume_continues_remote_and_local_only_class_by_agent_session_id() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
 
     // Resuming remote session under `--machine auto` MUST stay on `studio` (refuse offline, never move!).
@@ -2033,6 +2036,7 @@ fn remote_session_cannot_chain_onto_second_peer() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
 
     for id in ids {
@@ -2101,6 +2105,7 @@ fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
 
     // Bypass & widening flags must NEVER classify as Manual!
@@ -2323,6 +2328,7 @@ fn macos_data_volume_firmlink_stays_home_local_only() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
     let class = placement::classify_start_seat(&s, &home, None, &start);
     assert!(
@@ -2389,6 +2395,7 @@ fn classify_session_and_start_seat_cover_lead_home_hands_private_and_profile_bou
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
     assert_eq!(
         placement::classify_start_seat(&s, &home, None, &home_start),
@@ -2677,6 +2684,7 @@ fn record_placed_by_persists_local_and_caches_remote_and_skips_default_local() {
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -2791,5 +2799,94 @@ fn record_placed_by_persists_local_and_caches_remote_and_skips_default_local() {
     let hydrated = with_remote_placed_by(&remote_row, &sessions.remote.placed_by);
     assert_eq!(hydrated.placed_by.as_ref(), Some(&expected_remote));
 
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn protocol_two_peer_accepted_for_ordinary_placed_start_and_refused_for_typed_permission_mode() {
+    let prev_proto = PROTOCOL - 1;
+    assert!(
+        crate::machines::channel::accepts(prev_proto),
+        "previous protocol {prev_proto} must be accepted by channel::accepts"
+    );
+
+    let mut studio_snap = snap("studio", 0, 0, 16, None);
+    studio_snap.machine.protocol = prev_proto;
+    let mut studio_facts = facts_peer("studio", LinkAccess::FullAccess, studio_snap);
+    studio_facts.protocol = Some(prev_proto);
+
+    let mut old_snap = snap("ancient", 0, 0, 16, None);
+    old_snap.machine.protocol = PROTOCOL - 2;
+    let mut old_facts = facts_peer("ancient", LinkAccess::FullAccess, old_snap);
+    old_facts.protocol = Some(PROTOCOL - 2);
+
+    let fleet = base_fleet(vec![
+        facts_local(snap("local", 4, 0, 16, None)),
+        studio_facts,
+        old_facts,
+    ]);
+    let policy = MetaFileV2::default();
+    let places = base_places(&["studio", "ancient"]);
+    let ask = base_ask(
+        SeatClass::Worker,
+        Target::Machine {
+            alias: "studio".into(),
+        },
+        &[],
+    );
+
+    let decision = place(&ask, &fleet, &policy, &places).expect(
+        "protocol-2 peer must be accepted for ordinary placed starts instead of update_needed",
+    );
+    assert_eq!(decision.machine, MachineRef::alias("studio"));
+
+    let old_ask = base_ask(
+        SeatClass::Worker,
+        Target::Machine {
+            alias: "ancient".into(),
+        },
+        &[],
+    );
+    let old_refusal = place(&old_ask, &fleet, &policy, &places)
+        .expect_err("protocol-1 peer must still be refused with update_needed");
+    assert!(
+        old_refusal
+            .candidates
+            .iter()
+            .find(|c| c.machine == MachineRef::alias("ancient"))
+            .is_some_and(|c| c.blocked_by.iter().any(|b| b == "update_needed")),
+        "protocol-{} peer must still be blocked with update_needed, got: {:?}",
+        PROTOCOL - 2,
+        old_refusal.candidates
+    );
+
+    // Typed permission_mode still strictly requires START_PERMISSION_MODE_PROTOCOL.
+    let home =
+        std::env::temp_dir().join(format!("nunchiro-proto2-typed-perm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut s = Sessions::open(&home).unwrap();
+    s.remote.channels.insert(
+        "studio".into(),
+        crate::machines::Channel {
+            state: crate::machines::ChannelState::Up,
+            error: None,
+            since_ms: 1,
+            local_protocol: PROTOCOL,
+            remote_protocol: Some(prev_proto),
+            remote_version: None,
+            latency_ms: None,
+            slot: 1,
+            remote_chat: false,
+        },
+    );
+    let err = crate::machines::check_remote_start_permission_mode(&s, "studio")
+        .expect_err("protocol-2 peer must still be refused for typed permission_mode");
+    assert_eq!(
+        err,
+        crate::api::RefusalCode::UnsupportedVersion.format(&format!(
+            "studio runs an older Nunchiro (protocol {prev_proto}) without typed start permission_mode support"
+        )),
+    );
     let _ = std::fs::remove_dir_all(&home);
 }

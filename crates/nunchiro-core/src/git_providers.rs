@@ -172,6 +172,7 @@ fn start_tab(
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = registry
         .lock()

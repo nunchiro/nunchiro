@@ -236,14 +236,19 @@ pub(crate) fn run_owner_chat_read(
 ) -> Response {
     use crate::machines::chat_relay::OwnerChatRead;
     match read {
-        OwnerChatRead::ChatPage { id, before, after } => {
+        OwnerChatRead::ChatPage {
+            id,
+            before,
+            after,
+            generation,
+        } => {
             let id = id.to_string();
             if let Some(page) = sessions.acp_chat(&id, before, after) {
                 return page.map(|page| Reply::ChatPage { session: id, page });
             }
             let plan = sessions.chat_plan(&id, before, after)?;
             drop(sessions);
-            plan.read()
+            plan.read_live(generation)
                 .map(|page| Reply::ChatPage { session: id, page })
         }
         OwnerChatRead::SessionContext { id } => {

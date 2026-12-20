@@ -16209,7 +16209,7 @@
           "type": "object"
         },
         {
-          "description": "Result of staging or applying a declarative template install card (`Request::BotTemplateInstall`).",
+          "description": "Template install result. A direct built-in install returns an empty `item` because it creates no card.",
           "properties": {
             "bot_id": {
               "type": [
@@ -17649,6 +17649,14 @@
             },
             "before": {
               "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "generation": {
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -21903,7 +21911,7 @@
           "x-stability": "window"
         },
         {
-          "description": "Stages a declarative bot template install card (`item: None`) or applies checked parts on an approved card\n(`item: Some(id)`, `confirmed: true`). Mac-only, card-only; sessions may stage cards but never apply them.",
+          "description": "Stages an install card unless confirmed by the local owner. Confirmation applies the named card\nor, without an item, installs a built-in template directly. Sessions can only stage cards.",
           "properties": {
             "confirmed": {
               "default": false,
@@ -25089,6 +25097,17 @@
             "string",
             "null"
           ]
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explicit canonical permission mode for this launch (e.g. keeping a stricter mode across a\nfresh-session switch without passing raw CLI flags in `args`). Core builds the CLI flags in\n`Launch::permission`, records `ran_mode`, enforces ceilings, and keeps Codex hooks intact."
         },
         "project": {
           "type": "string"

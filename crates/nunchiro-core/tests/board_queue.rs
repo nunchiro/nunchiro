@@ -351,6 +351,7 @@ fn board_queue_resolve_refuses_a_session_token() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }))
         .unwrap()

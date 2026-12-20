@@ -26,6 +26,7 @@ pub(super) fn sample_start(kind: AgentKind) -> StartSession {
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     }
 }
 
@@ -558,6 +559,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 id: "s1".into(),
                 before: None,
                 after: None,
+                generation: None,
             }),
         ),
         (

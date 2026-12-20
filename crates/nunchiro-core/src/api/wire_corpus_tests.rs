@@ -20,6 +20,7 @@ fn sample_start() -> Request {
             effort: None,
             account: None,
             worktree: false,
+            permission_mode: None,
         },
         folder: None,
         env: BTreeMap::new(),
@@ -521,6 +522,7 @@ fn all_93_migrated_requests() -> Vec<(&'static str, Request)> {
                 id: "s1".into(),
                 before: None,
                 after: Some(1),
+                generation: None,
             }
             .into(),
         ),

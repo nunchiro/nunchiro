@@ -1798,6 +1798,7 @@ fn explicit_no_mcp_on_unproved_non_home_acp_is_refused() {
     let core = Sessions::open(&home).unwrap();
     let launch = core
         .launch(StartSession {
+            permission_mode: None,
             account: None,
             kind: AgentKind::Acp,
             project: proj.to_path_buf(),
@@ -1836,6 +1837,7 @@ fn unproved_acp_side_chat_outside_home_receives_zero_mcp_servers() {
     let core = Sessions::open(&home).unwrap();
     let launch = core
         .launch(StartSession {
+            permission_mode: None,
             account: None,
             kind: AgentKind::Acp,
             project: proj.to_path_buf(),
@@ -1908,6 +1910,7 @@ fn non_private_template_acp_bot_outside_home_does_not_fail_with_no_mcp_refusal()
     let core = Sessions::open(&home).unwrap();
     let launch = core
         .launch(StartSession {
+            permission_mode: None,
             account: None,
             kind: AgentKind::Acp,
             project: proj.to_path_buf(),

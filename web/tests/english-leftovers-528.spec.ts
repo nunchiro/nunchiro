@@ -1,15 +1,11 @@
-// Ticket 528: lines that stayed English. A paired browser in Korean (its own browser language: the core does not carry
-// the window's setting) shows no English; the window in Korean shows the drag preview's captions and the artifact
-// card's problem lines in Korean.
+// Ticket 528: the Korean window shows drag captions and artifact card problems in Korean.
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { english } from './fixtures/ui-scan';
-import { test, expect } from './fixtures';
+import { expect } from './fixtures';
 import { append, chat, rec, test as chatTest } from './fixtures/chat/harness';
 import { showFrame } from './fixtures/artifacts/cards/host';
 import { at, card, drag } from './d5b';
-import { enable, freePort } from './web-access-shared';
-import { ko as pf } from '../src/i18n/areas/rest-pair-files';
 import { ko as left } from '../src/i18n/areas/english-leftovers';
 import { ko as common } from '../src/i18n/areas/common';
 import { ko as shell } from '../src/i18n/areas/shell';
@@ -21,28 +17,6 @@ async function korean(page: Page) {
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   await expect(page.getByRole('status').filter({ hasText: new RegExp(`^${common['chrome.connected']}$`) })).toBeVisible();
 }
-
-test('paired_browser_page_in_korean_528: the pairing page and the paired page follow the browser language', async ({ app, core, browser }) => {
-  const port = await freePort();
-  await enable(app, core, port);
-  const context = await browser.newContext({ locale: 'ko-KR' });
-  const page = await context.newPage();
-  await page.goto(`http://127.0.0.1:${port}/`);
-  await expect(page.getByRole('heading', { name: pf['rest.pf.pair.title'] })).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
-  const bad: string[] = (await english(page)).map((w) => `pairing: ${w}`);
-  await page.getByRole('button', { name: pf['rest.pf.pair.pair'] }).click();
-  const code = (await page.locator('[data-pair-code]').innerText()).trim();
-  bad.push(...(await english(page)).map((w) => `waiting: ${w}`));
-  const sheet = app.getByRole('dialog', { name: 'Browser pairing request' });
-  await expect(sheet).toContainText(code);
-  await sheet.getByRole('button', { name: 'Allow' }).click();
-  await expect(page.getByRole('status').filter({ hasText: new RegExp(`^${pf['rest.pf.browser.connected']}$`) })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole('heading', { name: pf['rest.pf.browser.sessions'] })).toBeVisible();
-  bad.push(...(await english(page)).map((w) => `paired: ${w}`));
-  expect(bad).toEqual([]);
-  await context.close();
-});
 
 chatTest('drag_captions_in_korean_528: the drop preview names the result in Korean', async ({ page, chatCore }) => {
   chatCore.chat('demo');

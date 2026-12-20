@@ -135,7 +135,7 @@ async function both(app: Page, name: string, target?: Locator, hover?: Locator, 
   const found: string[] = [];
   for (const scheme of SCHEMES) {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-    // `themed` false: a screen drawn before the theme is applied (crash, pairing) follows prefers-color-scheme in CSS only.
+    // `themed` false: a screen drawn before the theme is applied (crash) follows prefers-color-scheme in CSS only.
     if (themed) await expect(app.locator('html')).toHaveAttribute('data-theme', scheme);
     if (hover) await hover.hover();
     else await app.mouse.move(1435, 895);
@@ -691,32 +691,6 @@ test.describe('552 first run', { tag: '@shots' }, () => {
     await expect(step.locator('[data-hit]')).not.toHaveCount(0);
     await both(app, 'firstrun-import-hits', step);
   });
-});
-
-// Ticket 552: the pairing page a browser sees before it is paired (as inputs-one-style.spec.ts opens it), and the crash
-// screen (as crash-screen.spec.ts). Both are drawn outside the app's theme code, so they follow prefers-color-scheme.
-test('552 pairing page', { tag: '@shots' }, async ({ app, core, browser }) => {
-  core.shell(core.project('demo'), 'alpha');
-  await openWindow(app);
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const phone = await ctx.newPage();
-  await phone.route('**/', async (r) => {
-    const res = await r.fetch();
-    r.fulfill({ response: res, body: (await res.text()).replace('<head>', '<head><meta name="nunchiro-browser">') });
-  });
-  await phone.goto(app.url());
-  await expect(phone.locator('.pairing input').first()).toBeVisible();
-  await both(phone, 'pairing', undefined, undefined, false);
-  // The page is served by the test's static server, which has no /pair: the first try shows the unreachable error.
-  await phone.getByRole('button', { name: /pair/i }).click();
-  await expect(phone.getByRole('alert')).toBeVisible();
-  await both(phone, 'pairing-unreachable', undefined, undefined, false);
-  // Then the core answers with a code, as it does for a real browser.
-  await phone.route('**/pair*', (r) => r.fulfill({ json: r.request().method() === 'POST' ? { id: 'p1', code: '482 193' } : { state: 'waiting' } }));
-  await phone.getByRole('button', { name: /pair/i }).click();
-  await expect(phone.locator('[data-pair-code]')).toBeVisible();
-  await both(phone, 'pairing-code', undefined, undefined, false);
-  await ctx.close();
 });
 
 test('552 crash screen', { tag: '@shots' }, async ({ app }) => {

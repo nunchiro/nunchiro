@@ -42,7 +42,7 @@ fn codex_0_178_clean_config_allows_hooks_while_custom_keys_withhold() {
 fn codex_skills_config_denylist_preserves_codex_hooks_exclusive() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.scratch")
-        .join(format!("codex-g1-{}", std::process::id()));
+        .join(format!("codex-skills-config-{}", std::process::id()));
     let codex_home = root.join("codex-home");
     let seat_home = root.join("seat-home");
     let project = root.join("project");
@@ -97,4 +97,30 @@ enabled = false
     }
 
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn codex_config_rejects_scalar_or_non_table_skills_config_and_unknown_policy_keys() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("codex-skills-strict-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("config.toml");
+
+    for bad in [
+        "[skills]\nconfig = \"x\"\n",
+        "[skills]\nconfig = [\"x\"]\n",
+        "[[skills.config]]\npath = 123\n",
+        "[[skills.config]]\nname = true\n",
+        "[[skills.config]]\nenabled = \"false\"\n",
+        "[shell_environment_policy]\nfilters = [\"FOO\"]\n",
+    ] {
+        fs::write(&cfg, bad).unwrap();
+        assert!(
+            !codex_written_config(&cfg),
+            "must reject invalid skills.config or unknown shell_environment_policy key: {bad:?}"
+        );
+    }
+
+    fs::remove_dir_all(&dir).unwrap();
 }

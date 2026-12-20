@@ -2,7 +2,7 @@
 //! S256 challenge, constant-time state verification, timeout, cancellation, and duplicate rejection.
 use super::{
     OPENROUTER_AUTH_URL, PkceCallbackOutcome, SecretBytes, constant_time_eq,
-    exchange_authorization_code, store_key_and_refresh,
+    exchange_authorization_code, refresh_credits_after_connect, store_key_and_bump,
 };
 use nunchiro_wire::OpenrouterAuthPhase;
 use sha2::{Digest, Sha256};
@@ -24,12 +24,11 @@ const SOCKET_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_CAP: u64 = 8 * 1024;
 const MAX_ATTEMPTS: usize = 16;
 
-const ERR_STATE_MISMATCH: &str = "OpenRouter sign-in state did not match";
-const ERR_NO_CODE: &str = "OpenRouter sign-in returned no authorization code";
-const ERR_DENIED: &str = "OpenRouter sign-in was denied";
-const ERR_DUPLICATE: &str = "OpenRouter sign-in callback already handled";
-const ERR_TIMED_OUT: &str = "OpenRouter sign-in timed out";
 const ERR_EXCHANGE: &str = "OpenRouter sign-in could not exchange the authorization code";
+
+fn fail(msg: &'static str) -> Option<String> {
+    Some(msg.into())
+}
 
 #[derive(Clone)]
 pub(super) struct AttemptSnapshot {
@@ -44,7 +43,13 @@ struct Attempt {
     created: Instant,
 }
 
-static ATTEMPTS: LazyLock<Mutex<HashMap<String, Attempt>>> = LazyLock::new(Default::default);
+#[derive(Default)]
+struct PkceRegistry {
+    attempts: HashMap<String, Attempt>,
+    home_gen: HashMap<PathBuf, u64>,
+}
+
+static REGISTRY: LazyLock<Mutex<PkceRegistry>> = LazyLock::new(Default::default);
 
 /// RFC 7636 base64url encoding without padding.
 pub(super) fn base64url_nopad(input: &[u8]) -> String {
@@ -148,35 +153,35 @@ pub(super) fn evaluate_callback(
         return PkceCallbackOutcome {
             accepted: false,
             status_code: 409,
-            error: Some(ERR_DUPLICATE.into()),
+            error: fail("OpenRouter sign-in callback already handled"),
         };
     }
     if error_param.is_some_and(|e| !e.is_empty()) {
         return PkceCallbackOutcome {
             accepted: false,
             status_code: 400,
-            error: Some(ERR_DENIED.into()),
+            error: fail("OpenRouter sign-in was denied"),
         };
     }
     let Some(got_state) = received_state.filter(|s| !s.is_empty()) else {
         return PkceCallbackOutcome {
             accepted: false,
             status_code: 400,
-            error: Some(ERR_STATE_MISMATCH.into()),
+            error: fail("OpenRouter sign-in state did not match"),
         };
     };
     if !constant_time_eq(expected_state.as_bytes(), got_state.as_bytes()) {
         return PkceCallbackOutcome {
             accepted: false,
             status_code: 400,
-            error: Some(ERR_STATE_MISMATCH.into()),
+            error: fail("OpenRouter sign-in state did not match"),
         };
     }
     if code.is_none_or(|c| c.is_empty() || c.len() > 2048 || c.chars().any(char::is_control)) {
         return PkceCallbackOutcome {
             accepted: false,
             status_code: 400,
-            error: Some(ERR_NO_CODE.into()),
+            error: fail("OpenRouter sign-in returned no authorization code"),
         };
     }
     PkceCallbackOutcome {
@@ -196,10 +201,32 @@ fn write_http_response(stream: &mut TcpStream, status: u16, reason: &str, body: 
 }
 
 fn read_callback_target(stream: &mut TcpStream) -> Option<String> {
+    // macOS accepted sockets inherit O_NONBLOCK from a non-blocking listener; clear it before blocking reads.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(SOCKET_READ_TIMEOUT));
+    let cap = REQUEST_CAP as usize;
     let mut buf = Vec::new();
-    let _ = stream.take(REQUEST_CAP).read_to_end(&mut buf);
+    let mut chunk = [0u8; 1024];
+    while buf.len() < cap {
+        let max_read = (cap - buf.len()).min(chunk.len());
+        match stream.read(&mut chunk[..max_read]) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+                return None;
+            }
+        }
+    }
     let text = std::str::from_utf8(&buf).ok()?;
     let line = text.lines().next()?;
     let mut parts = line.split_whitespace();
@@ -222,20 +249,161 @@ fn set_attempt_state(
     }
 }
 
-fn run_listener(
+fn check_attempt_inactive(
+    home: &Path,
+    generation: u64,
+    cancel: &AtomicBool,
+    deadline: Instant,
+    reg: &PkceRegistry,
+) -> Option<(OpenrouterAuthPhase, Option<String>, u16, &'static str)> {
+    if cancel.load(Ordering::SeqCst) || reg.home_gen.get(home).copied() != Some(generation) {
+        return Some((
+            OpenrouterAuthPhase::Cancelled,
+            None,
+            409,
+            "OpenRouter sign-in was cancelled. You may close this tab.",
+        ));
+    }
+    if Instant::now() >= deadline {
+        return Some((
+            OpenrouterAuthPhase::TimedOut,
+            fail("OpenRouter sign-in timed out"),
+            408,
+            "OpenRouter sign-in timed out. You may close this tab.",
+        ));
+    }
+    None
+}
+
+struct ListenerCtx {
     home: PathBuf,
-    listener: TcpListener,
+    generation: u64,
     verifier: SecretBytes,
     expected_state: SecretBytes,
     cancel: Arc<AtomicBool>,
     slot: Arc<Mutex<AttemptSnapshot>>,
-    timeout: Duration,
-) {
+    deadline: Instant,
+}
+
+fn reject_if_inactive(ctx: &ListenerCtx, stream: &mut TcpStream) -> bool {
+    let Ok(reg) = REGISTRY.lock() else {
+        write_http_response(stream, 500, "Internal Server Error", "Sign-in unavailable.");
+        set_attempt_state(
+            &ctx.slot,
+            OpenrouterAuthPhase::Failed,
+            Some("OpenRouter sign-in state unavailable".into()),
+        );
+        return true;
+    };
+    if let Some((phase, err, status, body)) =
+        check_attempt_inactive(&ctx.home, ctx.generation, &ctx.cancel, ctx.deadline, &reg)
+    {
+        set_attempt_state(&ctx.slot, phase, err);
+        drop(reg);
+        write_http_response(stream, status, "Conflict", body);
+        return true;
+    }
+    set_attempt_state(&ctx.slot, OpenrouterAuthPhase::Exchanging, None);
+    false
+}
+
+fn commit_pkce_key(ctx: &ListenerCtx, stream: &mut TcpStream, key: SecretBytes) {
+    // Recheck atomically under REGISTRY mutex right before Keychain storage.
+    let stored = {
+        let Ok(reg) = REGISTRY.lock() else {
+            drop(key);
+            write_http_response(stream, 500, "Internal Server Error", "Sign-in unavailable.");
+            set_attempt_state(
+                &ctx.slot,
+                OpenrouterAuthPhase::Failed,
+                Some("OpenRouter sign-in state unavailable".into()),
+            );
+            return;
+        };
+        if let Some((phase, err, status, body)) =
+            check_attempt_inactive(&ctx.home, ctx.generation, &ctx.cancel, ctx.deadline, &reg)
+        {
+            drop(key);
+            set_attempt_state(&ctx.slot, phase, err);
+            drop(reg);
+            write_http_response(stream, status, "Conflict", body);
+            return;
+        }
+        let res = store_key_and_bump(&ctx.home, &key);
+        drop(key);
+        if res.is_ok() {
+            set_attempt_state(&ctx.slot, OpenrouterAuthPhase::Connected, None);
+        }
+        res
+    };
+    match stored {
+        Ok(()) => {
+            write_http_response(
+                stream,
+                200,
+                "OK",
+                "Connected OpenRouter to Nunchiro. You may close this tab.",
+            );
+            refresh_credits_after_connect(&ctx.home);
+        }
+        Err(e) => {
+            let safe = if e.is_empty() {
+                ERR_EXCHANGE.to_string()
+            } else {
+                e
+            };
+            set_attempt_state(&ctx.slot, OpenrouterAuthPhase::Failed, Some(safe));
+            write_http_response(
+                stream,
+                500,
+                "Internal Server Error",
+                "OpenRouter key could not be saved. You may close this tab.",
+            );
+        }
+    }
+}
+
+fn finish_pkce_callback(ctx: &ListenerCtx, stream: &mut TcpStream, code: &str) {
+    // 1. Recheck cancellation, superseded generation, and deadline right before code exchange.
+    if reject_if_inactive(ctx, stream) {
+        return;
+    }
+    let verifier_str = std::str::from_utf8(ctx.verifier.as_bytes()).unwrap_or("");
+    let key = match exchange_authorization_code(code, verifier_str) {
+        Ok(k) => k,
+        Err(e) => {
+            let safe = if e.is_empty() {
+                ERR_EXCHANGE.to_string()
+            } else {
+                e
+            };
+            let inactive = REGISTRY.lock().ok().and_then(|reg| {
+                check_attempt_inactive(&ctx.home, ctx.generation, &ctx.cancel, ctx.deadline, &reg)
+            });
+            if let Some((phase, err, status, body)) = inactive {
+                set_attempt_state(&ctx.slot, phase, err);
+                write_http_response(stream, status, "Conflict", body);
+            } else {
+                set_attempt_state(&ctx.slot, OpenrouterAuthPhase::Failed, Some(safe));
+                write_http_response(
+                    stream,
+                    502,
+                    "Bad Gateway",
+                    "OpenRouter sign-in could not complete. You may close this tab.",
+                );
+            }
+            return;
+        }
+    };
+    // 2. Atomically recheck and store under REGISTRY mutex, then send 200 OK only on success.
+    commit_pkce_key(ctx, stream, key);
+}
+
+fn run_listener(ctx: ListenerCtx, listener: TcpListener) {
     let _ = listener.set_nonblocking(true);
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if cancel.load(Ordering::SeqCst) {
-            set_attempt_state(&slot, OpenrouterAuthPhase::Cancelled, None);
+    while Instant::now() < ctx.deadline {
+        if ctx.cancel.load(Ordering::SeqCst) {
+            set_attempt_state(&ctx.slot, OpenrouterAuthPhase::Cancelled, None);
             return;
         }
         match listener.accept() {
@@ -252,7 +420,7 @@ fn run_listener(
                     continue;
                 }
                 let params = parse_query_params(&target);
-                let expected = std::str::from_utf8(expected_state.as_bytes()).unwrap_or("");
+                let expected = std::str::from_utf8(ctx.expected_state.as_bytes()).unwrap_or("");
                 let outcome = evaluate_callback(
                     expected,
                     params.get("state").map(String::as_str),
@@ -267,33 +435,21 @@ fn run_listener(
                         "Bad Request",
                         "OpenRouter sign-in could not be verified. You may close this tab.",
                     );
-                    set_attempt_state(&slot, OpenrouterAuthPhase::Failed, outcome.error);
+                    set_attempt_state(&ctx.slot, OpenrouterAuthPhase::Failed, outcome.error);
                     return;
                 }
-                set_attempt_state(&slot, OpenrouterAuthPhase::Exchanging, None);
-                write_http_response(
-                    &mut stream,
-                    200,
-                    "OK",
-                    "Connected OpenRouter to Nunchiro. You may close this tab.",
-                );
                 // Close the listener before exchanging so duplicate callbacks cannot be accepted.
                 drop(listener);
-                let code = params.get("code").map(String::as_str).unwrap_or("");
-                let verifier_str = std::str::from_utf8(verifier.as_bytes()).unwrap_or("");
-                match exchange_authorization_code(code, verifier_str)
-                    .and_then(|key| store_key_and_refresh(&home, key))
-                {
-                    Ok(()) => set_attempt_state(&slot, OpenrouterAuthPhase::Connected, None),
-                    Err(e) => {
-                        let safe = if e.is_empty() {
-                            ERR_EXCHANGE.to_string()
-                        } else {
-                            e
-                        };
-                        set_attempt_state(&slot, OpenrouterAuthPhase::Failed, Some(safe));
-                    }
-                }
+                let code = SecretBytes::new(
+                    params
+                        .get("code")
+                        .map(String::as_str)
+                        .unwrap_or("")
+                        .as_bytes()
+                        .to_vec(),
+                );
+                let code_str = std::str::from_utf8(code.as_bytes()).unwrap_or("");
+                finish_pkce_callback(&ctx, &mut stream, code_str);
                 return;
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -301,18 +457,18 @@ fn run_listener(
             }
             Err(_) => {
                 set_attempt_state(
-                    &slot,
+                    &ctx.slot,
                     OpenrouterAuthPhase::Failed,
-                    Some("OpenRouter sign-in listener stopped".into()),
+                    fail("OpenRouter sign-in listener stopped"),
                 );
                 return;
             }
         }
     }
     set_attempt_state(
-        &slot,
+        &ctx.slot,
         OpenrouterAuthPhase::TimedOut,
-        Some(ERR_TIMED_OUT.into()),
+        fail("OpenRouter sign-in timed out"),
     );
 }
 
@@ -386,18 +542,21 @@ pub(super) fn start_pkce_with_timeout(
         phase: OpenrouterAuthPhase::Waiting,
         error: None,
     }));
-    {
-        let mut map = ATTEMPTS
+    let generation = {
+        let mut reg = REGISTRY
             .lock()
             .map_err(|_| "OpenRouter sign-in state unavailable".to_string())?;
-        // Cancel any prior in-flight attempt for this home so only one listener waits at a time.
-        for prev in map.values() {
+        // Cancel any prior in-flight attempt for this home and bump generation so superseded attempts never store.
+        let gen_slot = reg.home_gen.entry(home.to_path_buf()).or_insert(0);
+        *gen_slot = gen_slot.saturating_add(1);
+        let generation = *gen_slot;
+        for prev in reg.attempts.values() {
             if prev.home == home {
                 prev.cancel.store(true, Ordering::SeqCst);
             }
         }
-        sweep_attempts(&mut map);
-        map.insert(
+        sweep_attempts(&mut reg.attempts);
+        reg.attempts.insert(
             attempt_id.clone(),
             Attempt {
                 home: home.to_path_buf(),
@@ -406,30 +565,29 @@ pub(super) fn start_pkce_with_timeout(
                 created: Instant::now(),
             },
         );
-    }
+        generation
+    };
 
-    let verifier = SecretBytes::new(verifier_str.into_bytes());
-    let expected_state = SecretBytes::new(state_str.into_bytes());
-    let home_owned = home.to_path_buf();
+    let ctx = ListenerCtx {
+        home: home.to_path_buf(),
+        generation,
+        verifier: SecretBytes::new(verifier_str.into_bytes()),
+        expected_state: SecretBytes::new(state_str.into_bytes()),
+        cancel,
+        slot,
+        deadline: Instant::now() + timeout,
+    };
     thread::spawn(move || {
-        run_listener(
-            home_owned,
-            listener,
-            verifier,
-            expected_state,
-            cancel,
-            slot,
-            timeout,
-        );
+        run_listener(ctx, listener);
     });
     Ok((attempt_id, auth_url))
 }
 
 pub(super) fn pkce_state(home: &Path, attempt_id: &str) -> Result<AttemptSnapshot, String> {
-    let map = ATTEMPTS
+    let reg = REGISTRY
         .lock()
         .map_err(|_| "OpenRouter sign-in state unavailable".to_string())?;
-    let Some(attempt) = map.get(attempt_id).filter(|a| a.home == home) else {
+    let Some(attempt) = reg.attempts.get(attempt_id).filter(|a| a.home == home) else {
         return Err("OpenRouter sign-in attempt not found".into());
     };
     let snap = attempt
@@ -441,18 +599,20 @@ pub(super) fn pkce_state(home: &Path, attempt_id: &str) -> Result<AttemptSnapsho
 }
 
 pub(super) fn cancel_pkce(home: &Path, attempt_id: &str) -> Result<AttemptSnapshot, String> {
-    let map = ATTEMPTS
+    let reg = REGISTRY
         .lock()
         .map_err(|_| "OpenRouter sign-in state unavailable".to_string())?;
-    let Some(attempt) = map.get(attempt_id).filter(|a| a.home == home) else {
+    let Some(attempt) = reg.attempts.get(attempt_id).filter(|a| a.home == home) else {
         return Err("OpenRouter sign-in attempt not found".into());
     };
     attempt.cancel.store(true, Ordering::SeqCst);
-    set_attempt_state(&attempt.state, OpenrouterAuthPhase::Cancelled, None);
-    let snap = attempt
+    let mut guard = attempt
         .state
         .lock()
-        .map_err(|_| "OpenRouter sign-in state unavailable".to_string())?
-        .clone();
-    Ok(snap)
+        .map_err(|_| "OpenRouter sign-in state unavailable".to_string())?;
+    if guard.phase != OpenrouterAuthPhase::Connected {
+        guard.phase = OpenrouterAuthPhase::Cancelled;
+        guard.error = None;
+    }
+    Ok(guard.clone())
 }

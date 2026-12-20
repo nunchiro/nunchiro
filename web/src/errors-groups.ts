@@ -154,6 +154,9 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.signIn': [
     'glab reports no signed-in host',
     'OpenRouter is not connected', 'OpenRouter sign-in could not exchange the authorization code',
+    'OpenRouter sign-in state did not match', 'OpenRouter sign-in returned no authorization code',
+    'OpenRouter sign-in was denied', 'OpenRouter sign-in callback already handled',
+    'OpenRouter sign-in timed out', 'OpenRouter sign-in listener stopped',
     'OpenRouter sign-in returned an unreadable key response', 'OpenRouter sign-in returned an empty API key',
     'the Keychain did not allow reading the OpenRouter key',
     'OpenRouter key answer could not be read', 'OpenRouter key answer had an invalid limit',

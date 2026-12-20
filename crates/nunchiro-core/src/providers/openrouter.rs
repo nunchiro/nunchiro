@@ -44,7 +44,6 @@ const BODY_CAP: usize = 64 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_CAP_MICRO_USD: u64 = 1_000_000_000_000; // $1,000,000 upper sanity bound
-const MAX_USD_FOR_MICRO: f64 = 10_000_000_000_000.0;
 const CONFIG_VERSION: u32 = 1;
 
 /// Outcome of validating an incoming PKCE callback.
@@ -145,16 +144,90 @@ pub fn maker_from_slug(slug: &str) -> Cow<'static, str> {
     }
 }
 
-/// Checked conversion of a non-negative USD JSON number into integer micro-USD.
-pub fn usd_to_micro_usd(usd: f64) -> Option<u64> {
-    if !usd.is_finite() || !(0.0..=MAX_USD_FOR_MICRO).contains(&usd) {
+fn parse_json_exponent(exp_str: &str) -> Option<i32> {
+    let (neg, digits) = if let Some(rest) = exp_str.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = exp_str.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, exp_str)
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let scaled = (usd * 1_000_000.0).round();
-    if !scaled.is_finite() || !(0.0..=(u64::MAX as f64)).contains(&scaled) {
+    let mut val: i32 = 0;
+    for b in digits.bytes() {
+        val = val.checked_mul(10)?.checked_add(i32::from(b - b'0'))?;
+    }
+    if neg { val.checked_neg() } else { Some(val) }
+}
+
+/// Exact checked decimal-to-integer micro-USD parser from raw JSON number text (no `f64`).
+///
+/// Rejects negative numbers, NaN/Inf, quoted strings, malformed JSON numbers, and `u64` overflow.
+/// When more than 6 fractional digits are present after applying any exponent, `round_up == true`
+/// rounds upward (safe for spend/usage) and `round_up == false` truncates downward (safe for limits/credits).
+pub fn parse_decimal_micro_usd(raw: &str, round_up: bool) -> Option<u64> {
+    if raw.is_empty() || raw.starts_with(['-', '+']) {
         return None;
     }
-    Some(scaled as u64)
+    let (mantissa, exp) = match raw.find(['e', 'E']) {
+        Some(idx) => (&raw[..idx], parse_json_exponent(&raw[idx + 1..])?),
+        None => (raw, 0i32),
+    };
+    let (int_part, frac_part) = match mantissa.split_once('.') {
+        Some((i, f)) => {
+            if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (i, f)
+        }
+        None => (mantissa, ""),
+    };
+    if int_part.is_empty()
+        || !int_part.bytes().all(|b| b.is_ascii_digit())
+        || (int_part.len() > 1 && int_part.starts_with('0'))
+    {
+        return None;
+    }
+    let mut digits: Vec<u8> = Vec::with_capacity(int_part.len() + frac_part.len());
+    digits.extend(int_part.bytes().map(|b| b - b'0'));
+    digits.extend(frac_part.bytes().map(|b| b - b'0'));
+    let first_nz = digits.iter().position(|&d| d != 0);
+    let Some(start) = first_nz else {
+        return Some(0);
+    };
+    let sig = &digits[start..];
+    let shift = i64::from(exp)
+        .checked_add(6)?
+        .checked_sub(frac_part.len() as i64)?;
+    if shift >= 0 {
+        if shift > 20 {
+            return None;
+        }
+        let mut acc: u64 = 0;
+        for &d in sig {
+            acc = acc.checked_mul(10)?.checked_add(u64::from(d))?;
+        }
+        for _ in 0..shift {
+            acc = acc.checked_mul(10)?;
+        }
+        return Some(acc);
+    }
+    let drop = shift.unsigned_abs();
+    if drop >= sig.len() as u64 {
+        return Some(u64::from(round_up));
+    }
+    let keep = sig.len() - (drop as usize);
+    let mut acc: u64 = 0;
+    for &d in &sig[..keep] {
+        acc = acc.checked_mul(10)?.checked_add(u64::from(d))?;
+    }
+    let has_rem = sig[keep..].iter().any(|&d| d != 0);
+    if has_rem && round_up {
+        acc = acc.checked_add(1)?;
+    }
+    Some(acc)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,22 +309,37 @@ fn keychain_path(home: &Path) -> Option<PathBuf> {
     })
 }
 
+fn register_key_for_logs(key: &SecretBytes) {
+    if let Ok(text) = std::str::from_utf8(key.as_bytes()) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            crate::logs::register(trimmed, "openrouter");
+        }
+    }
+}
+
 fn load_key_bytes(home: &Path) -> Result<Option<SecretBytes>, String> {
-    match keychain_path(home) {
+    let loaded = match keychain_path(home) {
         Some(kc) => match start_secrets::kept(&kc, KEYCHAIN_SERVICE, home) {
-            Kept::Absent => Ok(None),
-            Kept::Refused => Err("the Keychain did not allow reading the OpenRouter key".into()),
-            Kept::Data(bytes) => Ok(Some(SecretBytes::new(bytes))),
+            Kept::Absent => None,
+            Kept::Refused => {
+                return Err("the Keychain did not allow reading the OpenRouter key".into());
+            }
+            Kept::Data(bytes) => Some(SecretBytes::new(bytes)),
         },
         #[cfg(test)]
-        None => Ok(TEST_KEYCHAIN
+        None => TEST_KEYCHAIN
             .lock()
             .ok()
             .and_then(|m| m.get(home).cloned())
-            .map(SecretBytes::new)),
+            .map(SecretBytes::new),
         #[cfg(not(test))]
-        None => Ok(None),
+        None => None,
+    };
+    if let Some(ref key) = loaded {
+        register_key_for_logs(key);
     }
+    Ok(loaded)
 }
 
 fn store_key_bytes(home: &Path, key: &SecretBytes) -> Result<(), String> {
@@ -338,7 +426,11 @@ pub(super) fn exchange_authorization_code(
     let raw = SecretBytes::new(raw);
     let parsed: ExchangeResponse = serde_json::from_slice(raw.as_bytes())
         .map_err(|_| "OpenRouter sign-in returned an unreadable key response".to_string())?;
-    let trimmed = parsed.key.trim().as_bytes().to_vec();
+    let parsed_key = SecretBytes::new(parsed.key.into_bytes());
+    let trimmed = std::str::from_utf8(parsed_key.as_bytes())
+        .map(str::trim)
+        .map(|s| s.as_bytes().to_vec())
+        .map_err(|_| "OpenRouter sign-in returned an unreadable key response".to_string())?;
     if trimmed.is_empty() {
         return Err("OpenRouter sign-in returned an empty API key".into());
     }
@@ -367,13 +459,13 @@ struct KeyData {
     #[serde(default)]
     label: Option<String>,
     #[serde(default)]
-    limit: Option<f64>,
+    limit: Option<Box<serde_json::value::RawValue>>,
     #[serde(default)]
-    limit_remaining: Option<f64>,
+    limit_remaining: Option<Box<serde_json::value::RawValue>>,
     #[serde(default)]
-    usage: Option<f64>,
+    usage: Option<Box<serde_json::value::RawValue>>,
     #[serde(default)]
-    usage_daily: Option<f64>,
+    usage_daily: Option<Box<serde_json::value::RawValue>>,
 }
 
 #[derive(Deserialize)]
@@ -383,8 +475,8 @@ struct CreditsEnvelope {
 
 #[derive(Deserialize)]
 struct CreditsData {
-    total_credits: f64,
-    total_usage: f64,
+    total_credits: Box<serde_json::value::RawValue>,
+    total_usage: Box<serde_json::value::RawValue>,
 }
 
 fn sanitize_label(label: Option<String>) -> Option<String> {
@@ -398,23 +490,31 @@ fn parse_key_payload(bytes: &[u8]) -> Result<CreditSnapshot, String> {
     let env: KeyEnvelope = serde_json::from_slice(bytes)
         .map_err(|_| "OpenRouter key answer could not be read".to_string())?;
     let limit = match env.data.limit {
-        Some(v) => Some(usd_to_micro_usd(v).ok_or("OpenRouter key answer had an invalid limit")?),
+        Some(v) => Some(
+            parse_decimal_micro_usd(v.get(), false)
+                .ok_or("OpenRouter key answer had an invalid limit")?,
+        ),
         None => None,
     };
     let limit_remaining = match env.data.limit_remaining {
         Some(v) => Some(
-            usd_to_micro_usd(v).ok_or("OpenRouter key answer had an invalid remaining limit")?,
+            parse_decimal_micro_usd(v.get(), false)
+                .ok_or("OpenRouter key answer had an invalid remaining limit")?,
         ),
         None => None,
     };
     let usage = match env.data.usage {
-        Some(v) => Some(usd_to_micro_usd(v).ok_or("OpenRouter key answer had an invalid usage")?),
+        Some(v) => Some(
+            parse_decimal_micro_usd(v.get(), true)
+                .ok_or("OpenRouter key answer had an invalid usage")?,
+        ),
         None => None,
     };
     let usage_daily = match env.data.usage_daily {
-        Some(v) => {
-            Some(usd_to_micro_usd(v).ok_or("OpenRouter key answer had an invalid daily usage")?)
-        }
+        Some(v) => Some(
+            parse_decimal_micro_usd(v.get(), true)
+                .ok_or("OpenRouter key answer had an invalid daily usage")?,
+        ),
         None => None,
     };
     Ok(CreditSnapshot {
@@ -430,9 +530,9 @@ fn parse_key_payload(bytes: &[u8]) -> Result<CreditSnapshot, String> {
 fn parse_credits_payload(bytes: &[u8], snap: &mut CreditSnapshot) -> Result<(), String> {
     let env: CreditsEnvelope = serde_json::from_slice(bytes)
         .map_err(|_| "OpenRouter credits answer could not be read".to_string())?;
-    let total = usd_to_micro_usd(env.data.total_credits)
+    let total = parse_decimal_micro_usd(env.data.total_credits.get(), false)
         .ok_or("OpenRouter credits answer had an invalid total")?;
-    let used = usd_to_micro_usd(env.data.total_usage)
+    let used = parse_decimal_micro_usd(env.data.total_usage.get(), true)
         .ok_or("OpenRouter credits answer had an invalid usage")?;
     snap.credits_total_micro_usd = Some(total);
     snap.credits_usage_micro_usd = Some(used);
@@ -508,11 +608,14 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-pub(super) fn store_key_and_refresh(home: &Path, key: SecretBytes) -> Result<(), String> {
-    store_key_bytes(home, &key)?;
+pub(super) fn store_key_and_bump(home: &Path, key: &SecretBytes) -> Result<(), String> {
+    store_key_bytes(home, key)?;
     bump_generation(home);
-    let _ = refresh_credits_single_flight(home, true);
     Ok(())
+}
+
+pub(super) fn refresh_credits_after_connect(home: &Path) {
+    let _ = refresh_credits_single_flight(home, true);
 }
 
 /// Refreshes `/api/v1/key` and `/api/v1/credits` with 60 s per-generation caching and single-flight coalescing.
@@ -638,6 +741,7 @@ pub fn read_key_for_helper(home: &Path) -> Result<String, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "OpenRouter API key is invalid".to_string())?;
+    crate::logs::register(s, "openrouter");
     Ok(s.to_string())
 }
 

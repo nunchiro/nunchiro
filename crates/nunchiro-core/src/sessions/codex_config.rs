@@ -71,11 +71,11 @@ const CODEX_NOTICE_KEYS: [&str; 8] = [
 ];
 /// Ticket 760 r2: every key path Codex 0.161's config schema (`codex-rs/core/config.schema.json` at `rust-v0.161.0`, the
 /// `RawMcpServerConfig` and `ModelProviderInfo` field counts match the binary's) defines under the six usual keys,
-/// plus the verified non-hook `skills.config.*` and safe `shell_environment_policy.*` paths from Codex 0.178
-/// (excluding `set` and `experimental_use_profile`). `*` is a name the person picks (a server, a provider, a header),
-/// `[]` an entry of a list of tables. A path not listed here, such as a field a later Codex adds, withholds the hooks
-/// until it is checked and listed.
-const CODEX_USUAL_KEYS: [&str; 98] = [
+/// plus the verified safe `shell_environment_policy.*` paths from Codex 0.178 (`inherit`, `ignore_default_excludes`,
+/// `exclude`, `include_only`; excluding `set` and `experimental_use_profile`). `*` is a name the person picks (a server,
+/// a provider, a header), `[]` an entry of a list of tables. A path not listed here, such as a field a later Codex adds,
+/// withholds the hooks until it is checked and listed.
+const CODEX_USUAL_KEYS: [&str; 92] = [
     "approval_policy",
     "approval_policy.granular.mcp_elicitations",
     "approval_policy.granular.request_permissions",
@@ -165,15 +165,9 @@ const CODEX_USUAL_KEYS: [&str; 98] = [
     "sandbox_workspace_write.network_access",
     "sandbox_workspace_write.writable_roots",
     "shell_environment_policy.exclude",
-    "shell_environment_policy.filters",
     "shell_environment_policy.ignore_default_excludes",
     "shell_environment_policy.include_only",
     "shell_environment_policy.inherit",
-    "skills.config",
-    "skills.config.[]",
-    "skills.config.[].enabled",
-    "skills.config.[].name",
-    "skills.config.[].path",
 ];
 /// Ticket 760 r2: `value` at `path` holds only key paths listed in `CODEX_USUAL_KEYS`; an empty table or list counts as
 /// its key too, so even an empty unknown one withholds.
@@ -210,6 +204,26 @@ fn sub_keys(value: &toml::Value, known: &[&str]) -> bool {
     value
         .as_table()
         .is_some_and(|table| table.keys().all(|key| known.contains(&key.as_str())))
+}
+/// Strict validator for `[skills]`: only `config` is allowed, and `config` must be an array of tables
+/// whose leaf keys are strictly `path: String`, `name: String`, or `enabled: bool`.
+fn codex_skills_table(value: &toml::Value) -> bool {
+    value.as_table().is_some_and(|skills| {
+        skills.iter().all(|(k, v)| {
+            k == "config"
+                && v.as_array().is_some_and(|items| {
+                    items.iter().all(|item| {
+                        item.as_table().is_some_and(|entry| {
+                            entry.iter().all(|(ek, ev)| match ek.as_str() {
+                                "path" | "name" => ev.is_str(),
+                                "enabled" => ev.is_bool(),
+                                _ => false,
+                            })
+                        })
+                    })
+                })
+        })
+    })
 }
 /// Ticket 690: Codex writes `config.toml` itself at the first folder trust (`[projects."<dir>"] trust_level`) and for
 /// its screens (`[tui]`, `[notice]`), and keeps a `/model` choice there. A regular file of at most 1 MiB that holds only
@@ -256,8 +270,8 @@ fn codex_written_config(path: &Path) -> bool {
         | "approval_policy"
         | "sandbox_mode"
         | "sandbox_workspace_write"
-        | "shell_environment_policy"
-        | "skills" => usual_keys(&[key.as_str()], value),
+        | "shell_environment_policy" => usual_keys(&[key.as_str()], value),
+        "skills" => codex_skills_table(value),
         _ => false,
     })
 }

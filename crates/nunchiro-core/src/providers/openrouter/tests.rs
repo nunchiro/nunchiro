@@ -176,10 +176,15 @@ fn credits_and_key_limits_parse_checked_micro_usd_and_fail_closed_when_unverifie
     assert_eq!(snap.credits_usage_micro_usd, Some(3_500_000));
     assert_eq!(snap.credits_remaining_micro_usd, Some(21_500_000));
 
-    // Negative / NaN values fail closed.
-    assert_eq!(usd_to_micro_usd(-1.0), None);
-    assert_eq!(usd_to_micro_usd(f64::NAN), None);
-    assert_eq!(usd_to_micro_usd(f64::INFINITY), None);
+    // Negative / NaN / Infinity / overflow values fail closed.
+    assert_eq!(parse_decimal_micro_usd("-1.0", false), None);
+    assert_eq!(parse_decimal_micro_usd("NaN", false), None);
+    assert_eq!(parse_decimal_micro_usd("Infinity", false), None);
+    assert_eq!(parse_decimal_micro_usd("1e309", false), None);
+    assert_eq!(parse_decimal_micro_usd("\"1.25\"", false), None);
+    assert_eq!(parse_decimal_micro_usd("0.0000001", false), Some(0));
+    assert_eq!(parse_decimal_micro_usd("0.0000001", true), Some(1));
+    assert_eq!(parse_decimal_micro_usd("1.25e2", false), Some(125_000_000));
     assert!(
         parse_credits_payload(
             br#"{"data":{"total_credits":-5.0,"total_usage":0.0}}"#,
@@ -301,5 +306,217 @@ fn configure_persists_harness_and_cap_and_seat_grant_controls_key_access() {
         )
         .is_err()
     );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn claude_skin_strips_oauth_token_and_securestorage_config_dir() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-claude-strip4-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let exe = PathBuf::from("/usr/local/bin/nunchiro");
+    let inherited = BTreeMap::from([
+        ("ANTHROPIC_AUTH_TOKEN".into(), "tok-1".into()),
+        ("ANTHROPIC_API_KEY".into(), "key-2".into()),
+        ("CLAUDE_CODE_OAUTH_TOKEN".into(), "oauth-3".into()),
+        (
+            "CLAUDE_SECURESTORAGE_CONFIG_DIR".into(),
+            "/Users/example/.claude-secure".into(),
+        ),
+        ("PATH".into(), "/usr/bin:/bin".into()),
+    ]);
+    let seat = prepare_claude_skin_seat(&home, &exe, &inherited, None).unwrap();
+    for var in [
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+    ] {
+        assert!(
+            !seat.env.contains_key(var),
+            "Claude skin must strip {var} from seat env"
+        );
+        assert!(
+            seat.strip_env.iter().any(|k| k == var),
+            "Claude skin strip_env must list {var}"
+        );
+    }
+    assert_eq!(
+        seat.env.get("PATH").map(String::as_str),
+        Some("/usr/bin:/bin")
+    );
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn exact_decimal_micro_usd_preserves_precision_above_2_to_53() {
+    let credits_json = br#"{"data":{"total_credits":9007199254.740993,"total_usage":0.0000001}}"#;
+    let mut snap = CreditSnapshot::default();
+    parse_credits_payload(credits_json, &mut snap).unwrap();
+    assert_eq!(
+        snap.credits_total_micro_usd,
+        Some(9_007_199_254_740_993),
+        "must preserve exact micro-USD precision above 2^53 without f64 loss"
+    );
+    assert_eq!(
+        snap.credits_usage_micro_usd,
+        Some(1),
+        "sub-micro-USD spend must round upward safely"
+    );
+    assert_eq!(
+        snap.credits_remaining_micro_usd,
+        Some(9_007_199_254_740_992)
+    );
+}
+
+#[test]
+fn cancelled_pkce_attempt_does_not_store_key_after_accept() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
+
+    struct ClearOverride;
+    impl Drop for ClearOverride {
+        fn drop(&mut self) {
+            if let Ok(mut g) = TEST_API_OVERRIDE.lock() {
+                *g = None;
+            }
+        }
+    }
+
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-pkce-cancel-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    delete_key_bytes(&home);
+
+    let mock_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mock_port = mock_listener.local_addr().unwrap().port();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let mock_server = std::thread::spawn(move || {
+        if let Ok((mut s, _)) = mock_listener.accept() {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut req_buf = [0u8; 2048];
+            let _ = s.read(&mut req_buf);
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            let body = r#"{"key":"sk-or-v1-cancelled-must-not-store-0123456789"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes());
+            let _ = s.flush();
+        }
+    });
+
+    {
+        let mut g = TEST_API_OVERRIDE.lock().unwrap();
+        *g = Some((format!("http://127.0.0.1:{mock_port}/"), None));
+    }
+    let _clear = ClearOverride;
+
+    let (attempt_id, auth_url) =
+        pkce::start_pkce_with_timeout(&home, None, Duration::from_secs(10)).unwrap();
+    let port: u16 = auth_url
+        .split("127.0.0.1%3A")
+        .nth(1)
+        .unwrap()
+        .split("%2F")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let state = auth_url
+        .split("state=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let client_handle = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+        let req = format!(
+            "GET /callback?code=valid-code&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        let mut resp = String::new();
+        let _ = stream.read_to_string(&mut resp);
+        resp
+    });
+
+    entered_rx
+        .recv_timeout(Duration::from_secs(8))
+        .expect("PKCE listener should reach token exchange");
+    let _ = pkce::cancel_pkce(&home, &attempt_id).unwrap();
+    let _ = release_tx.send(());
+
+    let browser_resp = client_handle.join().unwrap();
+    let _ = mock_server.join();
+
+    assert!(
+        !browser_resp.starts_with("HTTP/1.1 200 "),
+        "cancelled attempt must not return 200 OK to browser: {browser_resp}"
+    );
+    assert!(
+        load_key_bytes(&home).unwrap().is_none(),
+        "cancelled PKCE attempt must never store a key in Keychain"
+    );
+    assert_eq!(
+        pkce::pkce_state(&home, &attempt_id).unwrap().phase,
+        OpenrouterAuthPhase::Cancelled
+    );
+
+    delete_key_bytes(&home);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn keychain_read_registers_key_for_log_redaction() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("or-log-redact-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let secret = "sk-or-v1-restart-safe-redaction-0123456789";
+
+    // Simulate a pre-existing Keychain entry after core restart (never passed through store_key_bytes).
+    crate::logs::unregister(secret);
+    TEST_KEYCHAIN
+        .lock()
+        .unwrap()
+        .insert(home.clone(), secret.as_bytes().to_vec());
+
+    let loaded = load_key_bytes(&home).unwrap().expect("key present");
+    assert_eq!(loaded.as_bytes(), secret.as_bytes());
+    let redacted = String::from_utf8(crate::logs::redact(
+        format!("openrouter payload={secret}").as_bytes(),
+    ))
+    .unwrap();
+    assert!(
+        !redacted.contains(secret),
+        "load_key_bytes must register key: {redacted}"
+    );
+    assert!(redacted.contains("[redacted:openrouter]"), "{redacted}");
+
+    // Unregister and verify read_key_for_helper also registers it.
+    crate::logs::unregister(secret);
+    let helper_key = read_key_for_helper(&home).unwrap();
+    assert_eq!(helper_key, secret);
+    let redacted2 = String::from_utf8(crate::logs::redact(
+        format!("helper key={secret}").as_bytes(),
+    ))
+    .unwrap();
+    assert!(
+        !redacted2.contains(secret),
+        "read_key_for_helper must register key: {redacted2}"
+    );
+
+    delete_key_bytes(&home);
     std::fs::remove_dir_all(&home).unwrap();
 }

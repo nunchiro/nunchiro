@@ -121,7 +121,7 @@ pub enum ProviderReq {
 }
 
 /// Tagged wire reply for `ProviderReq`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderReply {
@@ -141,6 +141,39 @@ pub enum ProviderReply {
     OpenrouterKey {
         key: String,
     },
+}
+
+impl fmt::Debug for ProviderReply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OpenrouterStatus { status } => f
+                .debug_struct("OpenrouterStatus")
+                .field("status", status)
+                .finish(),
+            Self::OpenrouterConnect {
+                attempt_id,
+                auth_url,
+            } => f
+                .debug_struct("OpenrouterConnect")
+                .field("attempt_id", attempt_id)
+                .field("auth_url", auth_url)
+                .finish(),
+            Self::OpenrouterConnectState {
+                attempt_id,
+                phase,
+                error,
+            } => f
+                .debug_struct("OpenrouterConnectState")
+                .field("attempt_id", attempt_id)
+                .field("phase", phase)
+                .field("error", error)
+                .finish(),
+            Self::OpenrouterKey { .. } => f
+                .debug_struct("OpenrouterKey")
+                .field("key", &"<redacted>")
+                .finish(),
+        }
+    }
 }
 
 const OWNER_LOCAL_OFFLOCK: AccessRow = AccessRow {
@@ -363,5 +396,27 @@ mod schema_impl {
         fn json_schema(generator: &mut SchemaGenerator) -> Schema {
             ProviderReqMirror::json_schema(generator)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProviderReply;
+
+    #[test]
+    fn provider_reply_debug_redacts_key() {
+        let secret = "sk-or-v1-supersecret-debug-leak-test";
+        let reply = ProviderReply::OpenrouterKey {
+            key: secret.to_string(),
+        };
+        let dbg = format!("{reply:?}");
+        assert!(
+            !dbg.contains(secret),
+            "ProviderReply Debug must never print raw key: {dbg}"
+        );
+        assert!(
+            dbg.contains("<redacted>"),
+            "ProviderReply Debug must print <redacted>: {dbg}"
+        );
     }
 }

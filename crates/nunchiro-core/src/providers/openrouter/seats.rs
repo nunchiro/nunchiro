@@ -1,6 +1,6 @@
 //! Isolated harness seat config builders for OpenRouter:
 //!
-//! - Claude Code ("Anthropic skin"): credentialless config dir, `--settings` with `ANTHROPIC_BASE_URL`, `apiKeyHelper`, and a named small/fast OpenRouter slug, with inherited `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` stripped.
+//! - Claude Code ("Anthropic skin"): credentialless config dir, `--settings` with `ANTHROPIC_BASE_URL`, `apiKeyHelper`, and a named small/fast OpenRouter slug, with inherited `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, and `CLAUDE_SECURESTORAGE_CONFIG_DIR` stripped.
 //! - Codex (`model_providers.openrouter`): dedicated source dir with `wire_api = "responses"`, safe `shell_environment_policy` excluding the key var, and zero `auth.json`.
 //! - Hermes: isolated profile directory and binary check with clean unavailability refusal.
 use super::is_valid_model_slug;
@@ -18,7 +18,12 @@ pub const CODEX_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 pub const CODEX_OPENROUTER_ENV_KEY: &str = "OPENROUTER_API_KEY";
 pub const CODEX_OPENROUTER_WIRE_API: &str = "responses";
 
-const STRIPPED_ANTHROPIC_VARS: [&str; 2] = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"];
+const STRIPPED_ANTHROPIC_VARS: [&str; 4] = [
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+];
 
 /// Prepared isolated Claude Code ("Anthropic skin") seat targeting OpenRouter.
 #[derive(Debug, Clone, PartialEq, Eq)]

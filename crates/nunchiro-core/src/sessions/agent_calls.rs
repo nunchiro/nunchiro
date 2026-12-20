@@ -207,6 +207,12 @@ impl Sessions {
     pub(crate) fn locked(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| e.meta.home_lock)
     }
+    #[cfg(test)]
+    pub(crate) fn set_home_lock_for_test(&mut self, id: &str, locked: bool) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.meta.home_lock = locked;
+        }
+    }
     /// Ticket 1002 lane 1 (Fable check M5): what a locked session (the Home seat and what it started) may ask the core:
     /// static eligibility comes from `access::access_row(request).home_locked` (ADR 0002), followed by dynamic checks
     /// (plain Claude in Home, own/locked-child targets, and local-only placement).

@@ -62,17 +62,17 @@ fn a_removed_seed_role_is_not_seeded_again() {
     let initial = roles.list().unwrap();
     assert!(initial.iter().any(|r| r.name == "Scout"));
 
-    let settings: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(home.join("settings.json")).unwrap()).unwrap();
-    let seeded = settings["features"]["roles.seeded"]
+    let marker: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join("roles.seeded.json")).unwrap()).unwrap();
+    let seeded = marker["seeded"]
         .as_array()
-        .expect("roles.seeded feature written");
+        .expect("roles.seeded.json seeded array written");
     assert!(seeded.iter().any(|v| v == "scout"));
 
     let after = roles.remove("Scout").unwrap();
     assert!(!after.iter().any(|r| r.name == "Scout"));
 
-    // Simulate an older build rewriting roles.json (dropping new fields) without touching settings.json.
+    // Simulate an older build rewriting roles.json (dropping new fields) without touching roles.seeded.json.
     let stripped = serde_json::json!({
         "version": 1,
         "roles": after.iter().map(|r| serde_json::json!({
@@ -97,12 +97,12 @@ fn a_removed_seed_role_is_not_seeded_again() {
         "legacy Reviewer row without verdict key reads as verdict: true"
     );
 
-    // Even if roles.json is deleted, the marker in settings.json prevents resurrection.
+    // Even if roles.json is deleted, the marker in roles.seeded.json prevents resurrection.
     std::fs::remove_file(home.join("roles.json")).unwrap();
     let empty = roles.list().unwrap();
     assert!(
         empty.is_empty(),
-        "marker in settings.json prevents re-seeding after file removal"
+        "marker in roles.seeded.json prevents re-seeding after file removal"
     );
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -236,7 +236,7 @@ fn role_validation_checks_agent_id_tags_and_limit() {
         maker: Maker("openai".into()),
         pool: PoolId("codex:own".into()),
         billing: Billing::Plan,
-        model: Some("gpt-5".into()),
+        model: Some("model-alpha".into()),
         effort: Some("high".into()),
         level: Some("deep".into()),
         machine: "local".into(),
@@ -252,5 +252,77 @@ fn role_validation_checks_agent_id_tags_and_limit() {
     assert!(!encoded.contains("\"bot\""));
     assert_eq!(serde_json::from_str::<RouteStamp>(&encoded).unwrap(), stamp);
 
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn explicit_verdict_false_on_reviewer_survives_reload() {
+    let home = temp_home("verdict-false-reviewer");
+    let roles = Roles::open(&home);
+    let _ = roles.list().unwrap();
+
+    let mut reviewer = roles.get("reviewer").unwrap();
+    assert!(!reviewer.writes);
+    assert!(reviewer.verdict);
+    reviewer.verdict = false;
+    roles.save(reviewer).unwrap();
+
+    let reloaded = Roles::open(&home).get("reviewer").unwrap();
+    assert!(
+        !reloaded.writes && !reloaded.verdict,
+        "explicit verdict: false on read-only Reviewer must survive reload"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn seed_marker_lives_outside_settings_json_and_survives_roles_rewrite() {
+    let home = temp_home("seed-marker-file");
+    let roles = Roles::open(&home);
+    let initial = roles.list().unwrap();
+    assert!(initial.iter().any(|r| r.name == "Scout"));
+    assert!(
+        !home.join("settings.json").exists(),
+        "roles seeding must not create or mutate settings.json"
+    );
+
+    let marker: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join("roles.seeded.json")).unwrap()).unwrap();
+    assert_eq!(marker["version"], serde_json::json!(1));
+    assert!(
+        marker["seeded"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == "scout")),
+        "roles.seeded.json must record seeded presets"
+    );
+
+    let after = roles.remove("Scout").unwrap();
+    assert!(!after.iter().any(|r| r.name == "Scout"));
+
+    // Simulate an older build rewriting roles.json without new fields.
+    let stripped = serde_json::json!({
+        "version": 1,
+        "roles": after.iter().map(|r| serde_json::json!({
+            "name": r.name,
+            "job": r.job,
+            "kind": r.kind,
+            "writes": r.writes,
+        })).collect::<Vec<_>>()
+    });
+    std::fs::write(home.join("roles.json"), stripped.to_string()).unwrap();
+
+    let reloaded = roles.list().unwrap();
+    assert!(
+        !reloaded.iter().any(|r| r.name == "Scout"),
+        "removed seed role must not resurrect after older-build roles.json rewrite"
+    );
+
+    // Marker write failures must propagate on remove (never silently discarded).
+    std::fs::remove_file(home.join("roles.seeded.json")).unwrap();
+    std::fs::create_dir(home.join("roles.seeded.json")).unwrap();
+    assert!(
+        roles.remove("Lead").is_err(),
+        "remove must propagate roles.seeded.json write failure"
+    );
     let _ = std::fs::remove_dir_all(&home);
 }

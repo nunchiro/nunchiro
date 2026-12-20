@@ -17,16 +17,24 @@ fn an_acp_role_reads_its_own_level_row_not_codex() {
     std::fs::create_dir_all(&proj).unwrap();
 
     std::fs::write(
+        home.join("roles.seeded.json"),
+        serde_json::json!({
+            "version": 1,
+            "seeded": ["builder", "reviewer", "lead", "scout"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
         home.join("settings.json"),
         serde_json::json!({
             "features": {
-                "roles.seeded": ["builder", "reviewer", "lead", "scout"],
                 crate::team::LEVELS_KEY: {
                     "codex": {
-                        "standard": { "model": "gpt-codex-wrong", "effort": "low" }
+                        "standard": { "model": "model-light", "effort": "low" }
                     },
                     "acp:antigravity": {
-                        "standard": { "model": "gemini-pro-acp", "effort": "high" }
+                        "standard": { "model": "model-deep", "effort": "high" }
                     }
                 }
             }
@@ -78,7 +86,7 @@ fn an_acp_role_reads_its_own_level_row_not_codex() {
     assert_eq!(session.kind, crate::api::AgentKind::Acp);
     assert_eq!(
         session.model.as_deref(),
-        Some("gemini-pro-acp"),
+        Some("model-deep"),
         "ACP role must read acp:antigravity level row, not codex"
     );
     assert_eq!(
@@ -101,11 +109,10 @@ fn a_coordinating_role_is_not_staffed_on_a_task() {
     std::fs::create_dir_all(&proj).unwrap();
 
     std::fs::write(
-        home.join("settings.json"),
+        home.join("roles.seeded.json"),
         serde_json::json!({
-            "features": {
-                "roles.seeded": ["builder", "reviewer", "lead", "scout"]
-            }
+            "version": 1,
+            "seeded": ["builder", "reviewer", "lead", "scout"]
         })
         .to_string(),
     )
@@ -149,5 +156,76 @@ fn a_coordinating_role_is_not_staffed_on_a_task() {
         err.contains("coordinates a place") && err.contains("nunchiro team open"),
         "unexpected error: {err}"
     );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn legacy_acp_role_without_agent_loads_list_and_fails_closed_at_staff() {
+    let home = temp_home("legacy-acp-no-agent");
+    let proj = home.join("repo");
+    std::fs::create_dir_all(&proj).unwrap();
+
+    std::fs::write(
+        home.join("roles.json"),
+        serde_json::json!({
+            "version": 1,
+            "roles": [
+                {
+                    "name": "Builder",
+                    "job": "Builds tasks.",
+                    "kind": "claude",
+                    "writes": true
+                },
+                {
+                    "name": "Legacy ACP",
+                    "job": "Older ACP preset saved before agent field existed.",
+                    "kind": "acp",
+                    "writes": false
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let roles = crate::roles::Roles::open(&home);
+    let listed = roles
+        .list()
+        .expect("legacy ACP row without agent must not brick roles.json");
+    let legacy = listed
+        .iter()
+        .find(|r| r.name == "Legacy ACP")
+        .expect("legacy ACP role should be present in list");
+    assert_eq!(legacy.kind, crate::api::AgentKind::Acp);
+    assert_eq!(legacy.agent, None);
+    assert!(roles.get("Builder").is_some(), "unaffected roles load");
+
+    let sessions = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let (task, _) = Ledger::open(&home)
+        .make(&proj, None, "Staff legacy ACP", &[], false, 1)
+        .unwrap();
+
+    let err = staff_plan(
+        &sessions,
+        &home,
+        &task,
+        "Legacy ACP",
+        None,
+        None,
+        None,
+        None,
+        None,
+        StaffFor::Request(None),
+    )
+    .expect_err("staffing an ACP role without an agent must fail closed");
+    assert!(
+        err.contains("ACP") && err.contains("agent"),
+        "unexpected error: {err}"
+    );
+
+    let after = roles
+        .remove("Legacy ACP")
+        .expect("user can remove legacy ACP row");
+    assert!(!after.iter().any(|r| r.name == "Legacy ACP"));
     let _ = std::fs::remove_dir_all(&home);
 }

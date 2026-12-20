@@ -16,11 +16,10 @@ fn a_custom_read_only_role_without_verdict_is_no_review() {
     std::fs::create_dir_all(&proj).unwrap();
 
     std::fs::write(
-        home.join("settings.json"),
+        home.join("roles.seeded.json"),
         serde_json::json!({
-            "features": {
-                "roles.seeded": ["builder", "reviewer", "lead", "scout"]
-            }
+            "version": 1,
+            "seeded": ["builder", "reviewer", "lead", "scout"]
         })
         .to_string(),
     )

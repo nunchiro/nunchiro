@@ -9,7 +9,7 @@ fn route_vocab_types_enforce_defaults_and_unknown_maker_semantics() {
         maker: Maker("openai".into()),
         pool: PoolId("codex:own".into()),
         billing: Billing::Plan,
-        model: Some("gpt-5".into()),
+        model: Some("model-alpha".into()),
         effort: Some("high".into()),
         level: Some("deep".into()),
         machine: "local".into(),
@@ -34,6 +34,11 @@ fn route_vocab_types_enforce_defaults_and_unknown_maker_semantics() {
     assert!(!anthropic.differs_from(&unknown));
     assert!(!anthropic.differs_from(&anthropic));
     assert!(anthropic.differs_from(&openai));
+    assert!(!unknown.matches(&unknown));
+    assert!(!unknown.matches(&anthropic));
+    assert!(!anthropic.matches(&unknown));
+    assert!(anthropic.matches(&anthropic));
+    assert!(!anthropic.matches(&openai));
 
     assert_eq!(Billing::default(), Billing::Unknown);
     assert_eq!(Freshness::default(), Freshness::Unknown);

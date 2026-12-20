@@ -1,6 +1,6 @@
 //! Ticket 990 slice i / ORCH-2 §5.4: seat presets (roles). A preset is the user's: a name, what it does,
 //! and the agent/model it runs with. `Builder`, `Reviewer`, `Lead`, and `Scout` are seeded once into
-//! `<home>/roles.json` as removable presets (gated by `settings.json` `features["roles.seeded"]`).
+//! `<home>/roles.json` as removable presets (gated by `<home>/roles.seeded.json`).
 //! A seat is one session of a preset on one task, named "<Role> · <task>".
 use crate::api::AgentKind;
 use crate::store;
@@ -18,10 +18,10 @@ const JOB_MAX: usize = 600;
 const TAGS_MAX: usize = 8;
 const TAG_LEN_MAX: usize = 24;
 
-/// `settings.json` `features` key recording which preset names have already been seeded once.
-pub const SEEDED_KEY: &str = "roles.seeded";
+/// Dedicated seed marker file owned by `roles.rs` recording which preset names have already been seeded once.
+pub const SEEDED_FILE: &str = "roles.seeded.json";
 
-/// Preset names seeded by older builds before `SEEDED_KEY` existed.
+/// Preset names seeded by older builds before `SEEDED_FILE` existed.
 const LEGACY_PRESETS: &[&str] = &["builder", "reviewer"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +45,7 @@ pub struct Role {
     /// (`read_only_args`).
     pub writes: bool,
     /// Whether its `task pass` / `task changes` counts as the task's review. Only valid when `writes == false`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub verdict: bool,
     /// Coordinates a place. Never staffed onto a task; at most one live per place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -73,13 +73,19 @@ struct StoredRaw {
     roles: Vec<serde_json::Value>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct StoredSeeded {
+    version: u32,
+    seeded: Vec<String>,
+}
+
 static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub struct Roles {
     file: PathBuf,
 }
 
-/// Initial removable presets seeded once into `roles.json` (gated by `features["roles.seeded"]`).
+/// Initial removable presets seeded once into `roles.json` (gated by `roles.seeded.json`).
 fn seed_presets() -> Vec<Role> {
     vec![
         Role {
@@ -167,6 +173,10 @@ fn valid_tag(tag: &str) -> bool {
 /// A role as it may be stored: one-line name with no seat separator, a job, valid attributes, and any non-shell
 /// agent kind (a role's job is typed into its session, so a plain shell is never a role).
 pub fn checked(role: Role) -> Result<Role, String> {
+    checked_inner(role, false)
+}
+
+fn checked_inner(role: Role, allow_missing_acp_agent: bool) -> Result<Role, String> {
     let name = line(&role.name, NAME_MAX);
     if name.is_empty() || name.contains('·') {
         return Err("a role needs a short name without `·`".into());
@@ -186,6 +196,7 @@ pub fn checked(role: Role) -> Result<Role, String> {
     }
     match (role.kind, role.agent.as_deref()) {
         (AgentKind::Acp, Some(agent)) if crate::approval::valid_name(agent) => {}
+        (AgentKind::Acp, None) if allow_missing_acp_agent => {}
         (AgentKind::Acp, _) => return Err("an ACP role names its agent in agents.toml".into()),
         (_, Some(_)) => return Err("only an ACP role names an agent".into()),
         (_, None) => {}
@@ -210,44 +221,28 @@ pub fn checked(role: Role) -> Result<Role, String> {
 }
 
 fn read_seeded(home: &Path) -> Option<BTreeSet<String>> {
-    let bytes = store::read_settings(&home.join("settings.json")).ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let arr = val.get("features")?.get(SEEDED_KEY)?.as_array()?;
+    let bytes = store::read_regular(&home.join(SEEDED_FILE)).ok()?;
+    let stored: StoredSeeded = serde_json::from_slice(&bytes).ok()?;
+    if stored.version != 1 {
+        return None;
+    }
     Some(
-        arr.iter()
-            .filter_map(|v| v.as_str().map(str::to_lowercase))
+        stored
+            .seeded
+            .into_iter()
+            .map(|s| s.to_lowercase())
             .collect(),
     )
 }
 
 fn record_seeded(home: &Path, seeded: &BTreeSet<String>) -> Result<(), String> {
-    let path = home.join("settings.json");
-    let mut file = match store::read_settings(&path) {
-        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
-            .map_err(|e| format!("settings.json: {e}"))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(e) => return Err(e.to_string()),
+    let path = home.join(SEEDED_FILE);
+    let stored = StoredSeeded {
+        version: 1,
+        seeded: seeded.iter().cloned().collect(),
     };
-    let Some(root) = file.as_object_mut() else {
-        return Err("settings.json: expected an object".into());
-    };
-    let features = match root.get_mut("features") {
-        Some(serde_json::Value::Object(m)) => m,
-        _ => {
-            root.insert("features".into(), serde_json::json!({}));
-            root.get_mut("features")
-                .and_then(serde_json::Value::as_object_mut)
-                .ok_or("settings.json: features unavailable")?
-        }
-    };
-    let list: Vec<serde_json::Value> = seeded
-        .iter()
-        .cloned()
-        .map(serde_json::Value::String)
-        .collect();
-    features.insert(SEEDED_KEY.into(), serde_json::Value::Array(list));
-    let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
-    store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX)
+    let bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
+    store::write_capped(&path, &bytes, FILE_MAX)
 }
 
 fn check_unique_ids(roles: &[Role]) -> Result<(), String> {
@@ -273,14 +268,14 @@ impl Roles {
         self.file.parent().unwrap_or(Path::new(""))
     }
 
-    /// The user's seat presets. Seeds each built-in preset once (tracked in `settings.json` `features["roles.seeded"]`
+    /// The user's seat presets. Seeds each built-in preset once (tracked in `roles.seeded.json`
     /// so removed presets never come back even after a rollback).
     pub fn list(&self) -> Result<Vec<Role>, String> {
         if self.file.exists() && self.all_presets_seeded() {
             return self.read_existing();
         }
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
-        self.list_unlocked(true)
+        self.list_unlocked(true, false)
     }
 
     fn all_presets_seeded(&self) -> bool {
@@ -333,13 +328,13 @@ impl Roles {
             if !had_verdict && !role.writes && role.name.trim().eq_ignore_ascii_case("reviewer") {
                 role.verdict = true;
             }
-            all.push(checked(current(role))?);
+            all.push(checked_inner(current(role), true)?);
         }
         check_unique_ids(&all)?;
         Ok(all)
     }
 
-    fn list_unlocked(&self, may_seed: bool) -> Result<Vec<Role>, String> {
+    fn list_unlocked(&self, may_seed: bool, strict_write: bool) -> Result<Vec<Role>, String> {
         let presets = seed_presets();
         let seeded = read_seeded(self.home());
         let (mut roles, existed) = match store::read_regular(&self.file) {
@@ -370,10 +365,16 @@ impl Roles {
                 next_seeded.insert(preset.name.to_lowercase());
             }
             if added || (!existed && !roles.is_empty()) {
-                let _ = self.write(&roles);
+                let res = self.write(&roles);
+                if strict_write {
+                    res?;
+                }
             }
             if seeded.as_ref() != Some(&next_seeded) {
-                let _ = record_seeded(self.home(), &next_seeded);
+                let res = record_seeded(self.home(), &next_seeded);
+                if strict_write {
+                    res?;
+                }
             }
         }
         Ok(roles)
@@ -391,7 +392,7 @@ impl Roles {
     pub fn save(&self, role: Role) -> Result<Vec<Role>, String> {
         let role = checked(role)?;
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
-        let mut all = self.list_unlocked(true)?;
+        let mut all = self.list_unlocked(true, true)?;
         let at = all
             .iter()
             .position(|r| r.name.to_lowercase() == role.name.to_lowercase());
@@ -418,7 +419,7 @@ impl Roles {
     pub fn remove(&self, name: &str) -> Result<Vec<Role>, String> {
         let name = name.trim().to_lowercase();
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
-        let mut all = self.list_unlocked(true)?;
+        let mut all = self.list_unlocked(true, true)?;
         let before = all.len();
         all.retain(|r| r.name.to_lowercase() != name);
         if all.len() == before {

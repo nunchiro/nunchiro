@@ -606,10 +606,7 @@ fn start_follows(
     let worktree = prev_seat
         .and_then(|s| s.worktree.clone())
         .or_else(|| task.worktrees.first().cloned());
-    let writer_role = prev_seat
-        .and_then(|s| crate::roles::Roles::open(home).get(&s.role))
-        .filter(|r| r.writes && !r.coordinates)
-        .map_or_else(|| "Builder".to_string(), |r| r.name);
+    let writer_role = replacement_writer_role(home, prev_seat);
     let reply = crate::ledger::staff_plan(
         registry,
         home,
@@ -659,6 +656,7 @@ fn start_follows(
         task,
         FollowsSpec {
             p,
+            role: &writer_role,
             lead: lead.as_deref(),
             level,
             folder,
@@ -676,6 +674,7 @@ fn start_follows(
 
 struct FollowsSpec<'a> {
     p: &'a PendingReplace,
+    role: &'a str,
     lead: Option<&'a str>,
     level: Option<crate::team::Level>,
     folder: Option<PathBuf>,
@@ -723,14 +722,37 @@ fn start_follows_locked(
         sessions.set_core_parent(&session.id, parent);
     }
     let known = sessions.seat_bot(&session.id);
-    let seat = crate::ledger::Seat {
+    let seat = follows_seat(&session, known, &spec, crate::queue::now_ms());
+    if let Err(e) = commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
+        id != session.id && sessions.seat_now(id).live
+    }) {
+        let _ = sessions.close(&session.id, false, false);
+        return Err(e);
+    }
+    Ok(session)
+}
+
+fn replacement_writer_role(home: &Path, prev_seat: Option<&crate::ledger::Seat>) -> String {
+    prev_seat
+        .and_then(|s| crate::roles::Roles::open(home).get(&s.role))
+        .filter(|r| r.writes && !r.coordinates)
+        .map_or_else(|| "Builder".to_string(), |r| r.name)
+}
+
+fn follows_seat(
+    session: &crate::api::Session,
+    known: Option<(Option<String>, String)>,
+    spec: &FollowsSpec<'_>,
+    at: u64,
+) -> crate::ledger::Seat {
+    crate::ledger::Seat {
         session: session.id.clone(),
         name: session.label.clone(),
-        role: "builder".into(),
+        role: spec.role.to_lowercase(),
         writes: true,
         briefed: true,
-        worktree: spec.folder,
-        at: crate::queue::now_ms(),
+        worktree: spec.folder.clone(),
+        at,
         bot: known.as_ref().and_then(|k| k.0.clone()),
         family: known.map(|k| k.1),
         kind: Some(session.kind),
@@ -739,14 +761,7 @@ fn start_follows_locked(
         keep_open: false,
         caps: None,
         verdict: None,
-    };
-    if let Err(e) = commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
-        id != session.id && sessions.seat_now(id).live
-    }) {
-        let _ = sessions.close(&session.id, false, false);
-        return Err(e);
     }
-    Ok(session)
 }
 
 pub(super) fn commit_follows_seat_with_live(

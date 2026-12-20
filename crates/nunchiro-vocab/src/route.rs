@@ -76,6 +76,11 @@ impl Maker {
     pub fn differs_from(&self, other: &Self) -> bool {
         !self.is_unknown() && !other.is_unknown() && self.0 != other.0
     }
+
+    /// True only when both makers are known and equal.
+    pub fn matches(&self, other: &Self) -> bool {
+        !self.is_unknown() && !other.is_unknown() && self.0 == other.0
+    }
 }
 
 /// Quota or billing bucket identifier (e.g. `"claude:own"`, `"codex:<id>"`, `"acp:<name>"`, `"openrouter"`).

@@ -23088,6 +23088,7 @@
           "type": "array"
         },
         "verdict": {
+          "default": false,
           "description": "Whether its `task pass` / `task changes` counts as the task's review. Only valid when `writes == false`.",
           "type": "boolean"
         },

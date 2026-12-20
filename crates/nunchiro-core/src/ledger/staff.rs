@@ -197,6 +197,12 @@ fn staff_role(
         role.model = None;
         role.effort = None;
     }
+    if role.kind == crate::api::AgentKind::Acp && role.agent.is_none() {
+        return Err(format!(
+            "{} is an ACP role with no agent; pick its agent in Settings",
+            role.name
+        ));
+    }
     Ok(role)
 }
 

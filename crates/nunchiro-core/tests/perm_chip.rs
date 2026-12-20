@@ -86,6 +86,7 @@ impl Core {
                 model: None,
                 effort: None,
                 resume: resume.map(str::to_string),
+                permission_mode: None,
             },
         })) {
             Ok(Reply::Started { session, .. }) => session,
@@ -547,6 +548,7 @@ fn default_launch_carries_full_access_and_the_setting_changes_the_next_launch() 
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     ) {
@@ -707,6 +709,7 @@ fn session_callers_cannot_reach_skip_permissions() {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         );

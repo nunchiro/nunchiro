@@ -136,6 +136,15 @@ impl<'de> Visitor<'de> for Records<'_> {
         Ok(())
     }
 }
+const LEGACY_CONFLICTS: [&str; 6] = [
+    "generation",
+    "fingerprint",
+    "events",
+    "skipped",
+    "messages",
+    "has_assistant",
+];
+
 pub fn migrate(dir: &Path, id: &str, path: &Path, stops: &Arc<StopSlot>) -> Result<State, String> {
     let mut events = Log::fresh(dir)?;
     let mut finals = Log::fresh(dir)?;
@@ -212,10 +221,7 @@ pub fn migrate(dir: &Path, id: &str, path: &Path, stops: &Arc<StopSlot>) -> Resu
         for k in ["version", "key", "offset", "discarding"] {
             fields.remove(k);
         }
-        if ["generation", "fingerprint", "events", "skipped"]
-            .iter()
-            .any(|k| fields.contains_key(*k))
-        {
+        if LEGACY_CONFLICTS.iter().any(|k| fields.contains_key(*k)) {
             return Err("legacy extension conflicts with new metadata".into());
         }
         if serde_json::to_vec(&fields)
@@ -252,6 +258,8 @@ pub fn migrate(dir: &Path, id: &str, path: &Path, stops: &Arc<StopSlot>) -> Resu
             fingerprint: None,
             events: events.position.clone(),
             skipped,
+            messages: None,
+            has_assistant: false,
             extra: fields,
         };
         store::atomic_write(

@@ -267,17 +267,25 @@ mod tests {
         );
         for bad in [
             "hooks = {}\n",
-            "[plugins]\nfoo = true\n",
-            "[features]\nhooks = true\n",
             "profile = \"custom\"\n",
             "notify = [\"echo\"]\n",
             "unknown_future_key = \"x\"\n",
         ] {
-            fs::write(&cfg, format!("{clean}\n{bad}")).unwrap();
+            let text = format!("{bad}{clean}");
+            let key = bad.split('=').next().unwrap().trim();
+            assert!(text.parse::<toml::Table>().unwrap().contains_key(key));
+            fs::write(&cfg, &text).unwrap();
             assert!(
                 !codex_written_config(&cfg),
-                "config with {bad:?} must withhold hooks"
+                "top-level {bad:?} must withhold"
             );
+        }
+        for bad in ["[plugins]\nfoo = true\n", "[features]\nhooks = true\n"] {
+            let text = format!("{clean}\n{bad}");
+            let key = bad.lines().next().unwrap().trim_matches(['[', ']']);
+            assert!(text.parse::<toml::Table>().unwrap().contains_key(key));
+            fs::write(&cfg, &text).unwrap();
+            assert!(!codex_written_config(&cfg), "table {bad:?} must withhold");
         }
         fs::remove_dir_all(&dir).unwrap();
     }

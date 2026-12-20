@@ -57,6 +57,7 @@ fn a_running_session_survives_the_core_swap() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -112,6 +113,7 @@ fn liveness_probe_disconnect_logs_no_refusal() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

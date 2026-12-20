@@ -53,6 +53,7 @@ fn start_fake_session(
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     });
     let launch = launch.prepare().unwrap();
     let session = core.start_with_parent(&launch, None).unwrap();

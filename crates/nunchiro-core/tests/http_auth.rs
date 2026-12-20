@@ -292,6 +292,7 @@ fn watched_terminal_streams_output_and_replays_scrollback() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -359,6 +360,7 @@ fn an_echo_does_not_wait_for_the_loop_tick() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -415,6 +417,7 @@ fn start_shell(core: &Core, program: &str) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -764,6 +767,7 @@ fn snapshot_change_latency_unchanged() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

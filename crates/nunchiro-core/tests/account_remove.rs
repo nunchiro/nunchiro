@@ -144,6 +144,7 @@ impl Core {
                     effort: None,
                     resume: None,
                     account: Some(account.into()),
+                    permission_mode: None,
                 },
             }),
         ) {
@@ -655,6 +656,7 @@ fn prepared_start_refused_after_move() {
                     effort: None,
                     resume: None,
                     account: Some("work".into()),
+                    permission_mode: None,
                 },
             }),
         )
@@ -802,6 +804,7 @@ fn check_and_tab_start_share_one_lock_hold() {
                     effort: None,
                     resume: None,
                     account: Some("work".into()),
+                    permission_mode: None,
                 },
             }),
         )
@@ -841,6 +844,7 @@ fn start_refused_while_account_logs_out() {
                     effort: None,
                     resume: None,
                     account: Some("work".into()),
+                    permission_mode: None,
                 },
             }),
         )
@@ -882,6 +886,7 @@ fn start_refused_while_account_logs_out() {
                 effort: None,
                 resume: None,
                 account: None,
+                permission_mode: None,
             },
         }),
     ) {
@@ -933,6 +938,7 @@ fn start_on(core: &Core, account: &str) -> Result<Reply, String> {
                 effort: None,
                 resume: None,
                 account: Some(account.into()),
+                permission_mode: None,
             },
         }),
     )

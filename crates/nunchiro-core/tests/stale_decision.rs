@@ -77,6 +77,7 @@ fn start(home: &Path, kind: AgentKind) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

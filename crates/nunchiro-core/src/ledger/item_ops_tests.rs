@@ -90,6 +90,7 @@ fn start_shell(core: &mut Sessions, home: &Path, project: &Path, label: &str) ->
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

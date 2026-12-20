@@ -12,13 +12,6 @@ export const MODE_ARGS: Record<Mode, string[]> = {
   auto: ['--permission-mode', 'auto'],
   'bypass permissions': ['--dangerously-skip-permissions'],
 };
-/** Codex's start arguments when keeping a canonical mode stricter than its stored choice (core `agent_permission::codex_args`). */
-export const CODEX_MODE_ARGS: Record<Exclude<CanonicalMode, 'full-access'>, string[]> = {
-  plan: ['--sandbox', 'read-only', '-a', 'on-request', '-c', 'approvals_reviewer=user'],
-  manual: ['-a', 'on-request', '-s', 'workspace-write', '-c', 'approvals_reviewer=user'],
-  'accept-edits': ['-a', 'on-request', '-s', 'workspace-write', '-c', 'approvals_reviewer=user'],
-  auto: ['--approve-for-me'],
-};
 const CLAUDE_MODE: Record<CanonicalMode, Mode> = { manual: 'manual', 'accept-edits': 'accept edits', plan: 'plan', auto: 'auto', 'full-access': 'bypass permissions' };
 /** Strictest first. Plan is ahead of Manual: it changes nothing at all. */
 const STRICT: CanonicalMode[] = ['plan', 'manual', 'accept-edits', 'auto', 'full-access'];
@@ -29,11 +22,17 @@ const CHOICE: Record<AgentChoice, CanonicalMode | null> = { own: null, ask: 'man
 const LEGACY: Record<string, CanonicalMode> = { manual: 'manual', acceptEdits: 'accept-edits', plan: 'plan', auto: 'auto' };
 
 /** How a new `agent` session keeps `s`'s permission mode: Claude's start arguments for it (lowered to Claude's own
- *  setting when that is stricter), or none for Codex and ACP agents, which start in their stored choice (a Codex start
- *  takes no arguments here, an ACP start its agent's name only); null when that start could be looser than `s` or than
- *  the agent's setting, or either is not known. Then the pick hands the chat over instead. `legacy` is Claude's
- *  unmigrated New session permission (`newDefaults('claude', project).args[1]`). */
-export function keepMode(s: Session, agent: string, perms: AgentPermissions | null, legacy?: string): { args?: string[] } | null {
+ *  setting when that is stricter), a typed `permission_mode` for Codex when keeping a stricter or clamped mode (so the
+ *  core builds `permission`, records `ran_mode`, keeps handoff ceilings, and installs Nunchiro's Codex hooks), or none
+ *  when the stored choice already starts at or stricter than `s`; null when that start could be looser than `s` or than
+ *  the agent's setting, or either is not known. `legacy` is Claude's unmigrated New session permission
+ *  (`newDefaults('claude', project).args[1]`). */
+export function keepMode(
+  s: Session,
+  agent: string,
+  perms: AgentPermissions | null,
+  legacy?: string,
+): { args?: string[]; permission_mode?: CanonicalMode } | null {
   if (!perms) return null;
   const now = s.canonical_mode;
   if (agent === 'claude') {
@@ -54,11 +53,19 @@ export function keepMode(s: Session, agent: string, perms: AgentPermissions | nu
   if (!stored || (!acp && stored === 'own' && perms.allow_full_access === false)) return null;
   // Codex has no Accept edits: the core starts it in Ask. Locked Full access steps down to Auto, as the core does.
   let starts: CanonicalMode | null = !acp && stored === 'accept-edits' ? 'manual' : CHOICE[stored];
-  if (!acp && starts === 'full-access' && perms.allow_full_access === false) starts = 'auto';
-  // The same Codex choice starts the same way, known or not (`own`).
-  const same = !acp && s.kind === 'codex' && s.permission_mode === (stored === 'accept-edits' ? 'ask' : stored);
+  const clampedFull = !acp && starts === 'full-access' && perms.allow_full_access === false;
+  if (clampedFull) starts = 'auto';
+  // The same Codex choice starts the same way, known or not (`own`), unless locked Full access stepped down.
+  const same = !acp && !clampedFull && s.kind === 'codex' && s.permission_mode === (stored === 'accept-edits' ? 'ask' : stored);
   const knownNow = !!now && STRICT.includes(now);
+  if (!acp && clampedFull) {
+    if (!knownNow) return null;
+    const target = looser(now, 'auto') ? 'auto' : now === 'accept-edits' ? 'manual' : now;
+    return { permission_mode: target };
+  }
   if (same || now === 'full-access' || (knownNow && starts && !looser(starts, now))) return {};
-  if (!acp && knownNow && starts && looser(starts, now)) return { args: CODEX_MODE_ARGS[now] };
+  if (!acp && knownNow && starts && looser(starts, now)) {
+    return { permission_mode: now === 'accept-edits' ? 'manual' : now };
+  }
   return null;
 }

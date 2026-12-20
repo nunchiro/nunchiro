@@ -18,6 +18,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 const META_LIMIT: u64 = 64 * 1024;
+/// Strictly disjoint generation namespace for untested-version transcript-message fallback pages.
+/// Stays below `2^53` so JavaScript `number` compares generations without precision loss.
+const UNTESTED_MESSAGES_GEN_BIT: u64 = 1u64 << 48;
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct State {
     pub(super) version: u32,
@@ -28,6 +31,10 @@ pub(super) struct State {
     pub(super) fingerprint: Option<[u64; 2]>,
     pub(super) events: Position,
     pub(super) skipped: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) messages: Option<Position>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) has_assistant: bool,
     #[serde(flatten)]
     pub(super) extra: BTreeMap<String, Value>,
 }
@@ -200,6 +207,7 @@ pub struct Store {
     path: PathBuf,
     state: State,
     events: Log,
+    messages: Log,
     pub(super) stops: Arc<StopSlot>,
 }
 impl Store {
@@ -240,6 +248,8 @@ impl Store {
                         end: 0,
                     },
                     skipped: 0,
+                    messages: None,
+                    has_assistant: false,
                     extra: BTreeMap::new(),
                 },
             }
@@ -252,16 +262,21 @@ impl Store {
             return Err("invalid or unsupported chat metadata".into());
         }
         let events = Log::open(&dir, state.events.clone())?;
+        let messages = match &state.messages {
+            Some(pos) => Log::open(&dir, pos.clone())?,
+            None => Log::fresh(&dir)?,
+        };
         Ok(Self {
             dir,
             id: id.into(),
             path,
             state,
             events,
+            messages,
             stops,
         })
     }
-    fn save(&mut self, mut state: State, events: Log) -> Result<(), String> {
+    fn save(&mut self, mut state: State, events: Log, messages: Log) -> Result<(), String> {
         let mut bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
         // Q9 ja-J19-1: read_json refuses a file over META_LIMIT; drop the open turn's file list rather than write one.
         if bytes.len() as u64 > META_LIMIT && state.extra.remove("turn_files").is_some() {
@@ -271,14 +286,22 @@ impl Store {
         if self.events.position.id != events.position.id {
             self.events.remove();
         }
+        if self.messages.position.id != messages.position.id {
+            self.messages.remove();
+        }
         self.state = state;
         self.events = events;
+        self.messages = messages;
         Ok(())
     }
     pub fn stop(&mut self, turn: &str, text: &str) -> Result<(), String> {
         self.with_stops(|s| s.append(turn, text))?;
         if !self.path.exists() {
-            self.save(self.state.clone(), self.events.clone())?;
+            self.save(
+                self.state.clone(),
+                self.events.clone(),
+                self.messages.clone(),
+            )?;
         }
         Ok(())
     }
@@ -307,8 +330,10 @@ impl Store {
                 || (kind == AgentKind::Claude && !has("cmd_rows"))
                 // Ticket 409: a cache that counted bookkeeping records as skipped re-reads once without them.
                 || (self.state.skipped > 0 && !has("skip_409"))
-                // Re-read Codex caches that counted 0.178 bookkeeping response items as skipped.
-                || (kind == AgentKind::Codex && self.state.skipped > 0 && !has("codex_bookkeeping")))
+                // Re-read Codex caches indexed before 0.178 bookkeeping and completion-only final reply projection.
+                || (kind == AgentKind::Codex && !has("codex_final_reply"))
+                // Backfill caches created before the indexed message-only log existed.
+                || self.state.messages.is_none())
     }
     // v1b-06: with a context, artifact events follow the events that confirm them. A cache indexed without
     // artifacts (no `artifacts` key, as main wrote it) starts a new generation once, so its history backfills.
@@ -335,20 +360,7 @@ impl Store {
         if changed || backfill
         /* v1b-06 */
         {
-            let mut state = self.state.clone();
-            state.generation = state
-                .generation
-                .checked_add(1)
-                .ok_or("chat generation overflow")?;
-            state.key = String::new();
-            state.offset = 0;
-            state.discarding = false;
-            state.fingerprint = None;
-            state.skipped = 0;
-            state.extra.remove("turn_files"); // ticket 222: a re-read starts with no open turn
-            let events = Log::fresh(&self.dir)?;
-            state.events = events.position.clone();
-            self.save(state, events)?;
+            self.reset_logs()?;
         }
         // The file keyed above, not a reopen by name: an agent's rotation (one rename) mid-index is seen by the next read.
         while let Some(batch) = transcript::read_batch_from(
@@ -360,6 +372,7 @@ impl Store {
         )? {
             let mut state = self.state.clone();
             let mut events = self.events.clone();
+            let mut messages = self.messages.clone();
             let mut values = vec![];
             let mut skipped = batch.skipped;
             // Ticket 222: the open turn's paths carry over between batches, so its finished turn event lists them.
@@ -399,6 +412,7 @@ impl Store {
             if skipped > 0 {
                 values.push(json!({"kind":"skipped","count":skipped}));
             }
+            append_messages(&mut messages, &values, &mut state.has_assistant)?;
             if !values.is_empty() {
                 events.append(values)?;
             }
@@ -408,22 +422,33 @@ impl Store {
             state.discarding = batch.discarding;
             state.fingerprint = Some(fingerprint(&mut source, state.offset)?);
             state.events = events.position.clone();
+            state.messages = Some(messages.position.clone());
             state.skipped = state.skipped.saturating_add(skipped);
             state.extra.insert("turn_files".into(), json!(turns)); // ticket 222
-            if artifacts.is_some() {
-                state.extra.insert("artifacts".into(), json!(1)); // v1b-06
-            }
-            if kind == AgentKind::Codex {
-                state.extra.insert("codex_injected".into(), json!(1)); // ticket 383
-                state.extra.insert("codex_bookkeeping".into(), json!(1));
-            }
-            state.extra.insert("skip_409".into(), json!(1));
-            if kind == AgentKind::Claude {
-                state.extra.insert("cmd_rows".into(), json!(1)); // CMD-CHAT-01
-            }
-            self.save(state, events)?;
+            stamp_backfill_keys(&mut state.extra, kind, artifacts.is_some());
+            self.save(state, events, messages)?;
         }
         Ok(())
+    }
+    fn reset_logs(&mut self) -> Result<(), String> {
+        let mut state = self.state.clone();
+        state.generation = state
+            .generation
+            .checked_add(1)
+            .filter(|g| *g < UNTESTED_MESSAGES_GEN_BIT)
+            .ok_or("chat generation overflow")?;
+        state.key = String::new();
+        state.offset = 0;
+        state.discarding = false;
+        state.fingerprint = None;
+        state.skipped = 0;
+        state.has_assistant = false;
+        state.extra.remove("turn_files"); // ticket 222: a re-read starts with no open turn
+        let events = Log::fresh(&self.dir)?;
+        let messages = Log::fresh(&self.dir)?;
+        state.events = events.position.clone();
+        state.messages = Some(messages.position.clone());
+        self.save(state, events, messages)
     }
     pub fn page(
         &self,
@@ -432,7 +457,7 @@ impl Store {
         versions: &[(AgentKind, &str)],
         before: Option<u64>,
     ) -> Result<Page, String> {
-        self.query(kind, version, versions, before, None)
+        self.query_live(kind, version, versions, before, None, None)
     }
     pub fn since(
         &self,
@@ -441,85 +466,113 @@ impl Store {
         versions: &[(AgentKind, &str)],
         after: u64,
     ) -> Result<Page, String> {
-        self.query(kind, version, versions, None, Some(after))
+        self.query_live(kind, version, versions, None, Some(after), None)
     }
-    fn query(
+    /// Atomically resolves the active source and its generation before applying `after` or `before`,
+    /// avoiding TOCTOU cursor mismatches and never holding the `StopSlot` lock across transcript reads.
+    pub(super) fn query_live(
         &self,
         kind: AgentKind,
         version: Option<&str>,
         versions: &[(AgentKind, &str)],
         before: Option<u64>,
         after: Option<u64>,
+        client_generation: Option<u64>,
     ) -> Result<Page, String> {
         if !tested(kind, version, versions) {
-            return self.with_stops(|s| {
-                if s.log.position.count > 0 || self.events.position.count == 0 {
-                    s.page(
+            if self.messages.position.count > 0 && self.state.has_assistant {
+                return self.messages_page(kind, version, before, after, client_generation);
+            }
+            let stops_page = self.with_stops(|s| {
+                if s.log.position.count > 0 || self.messages.position.count == 0 {
+                    let generation = self.state.generation;
+                    let eff_after =
+                        after.filter(|_| client_generation.is_none_or(|g| g == generation));
+                    let eff_before = if eff_after.is_some() { None } else { before };
+                    Ok(Some(s.page(
                         kind,
                         version,
-                        before,
-                        after,
-                        self.state.generation,
+                        eff_before,
+                        eff_after,
+                        generation,
                         self.state.skipped,
-                    )
+                    )?))
                 } else {
-                    self.untested_page(kind, version, before, after)
+                    Ok(None)
                 }
-            });
+            })?;
+            if let Some(page) = stops_page {
+                return Ok(page);
+            }
+            return self.messages_page(kind, version, before, after, client_generation);
         }
+        let generation = self.state.generation;
+        let eff_after = after.filter(|_| client_generation.is_none_or(|g| g == generation));
+        let eff_before = if eff_after.is_some() { None } else { before };
         let end = self.events.position.count;
-        let (start, stop, newest) = bounds(end, before, after)?;
+        let (start, stop, newest) = bounds(end, eff_before, eff_after)?;
         let events = self.events.range(start, stop, newest)?;
         let before = events
             .first()
             .and_then(|e| (e.cursor > 1).then_some(e.cursor));
         Ok(Page {
             schema_version: 1,
-            generation: self.state.generation,
+            generation,
             events,
-            before: if after.is_some() { None } else { before },
+            before: if eff_after.is_some() { None } else { before },
             end,
             banner: None,
             no_transcript: None,
             skipped: self.state.skipped,
         })
     }
-    fn untested_page(
+    fn messages_page(
         &self,
         kind: AgentKind,
         version: Option<&str>,
         before: Option<u64>,
         after: Option<u64>,
+        client_generation: Option<u64>,
     ) -> Result<Page, String> {
-        let mut messages = Vec::new();
-        self.events.each(|e| {
-            if matches!(e.data["kind"].as_str(), Some("message" | "final_text")) {
-                messages.push(Event {
-                    schema_version: 1,
-                    cursor: messages.len() as u64 + 2,
-                    data: e.data,
-                });
-            }
-            Ok(())
-        })?;
-        let end = messages.len() as u64 + 1;
+        let generation = self.state.generation | UNTESTED_MESSAGES_GEN_BIT;
+        let eff_after = after.filter(|_| client_generation.is_none_or(|g| g == generation));
+        let eff_before = if eff_after.is_some() { None } else { before };
+        let end = self.messages.position.count + 1;
         let banner = Event {
             schema_version: 1,
             cursor: 1,
             data: json!({"kind":"version_banner","agent":kind,"version":version.unwrap_or("unknown")}),
         };
-        let (start, stop, newest) = bounds(end, before, after)?;
-        let from = start.saturating_sub(1) as usize;
-        let to = stop.saturating_sub(1) as usize;
-        let mut events = messages[from..to].to_vec();
-        if start == 0 {
+        let (start, stop, newest) = bounds(end, eff_before, eff_after)?;
+        let mut events =
+            self.messages
+                .range(start.saturating_sub(1), stop.saturating_sub(1), newest)?;
+        for event in &mut events {
+            event.cursor += 1;
+        }
+        let reached_start = events.first().is_none_or(|e| e.cursor == 2);
+        if start == 0 && reached_start {
+            let banner_bytes = serde_json::to_vec(&banner)
+                .map_err(|e| e.to_string())?
+                .len()
+                + 8;
+            let mut total: usize = events
+                .iter()
+                .map(|e| serde_json::to_vec(e).map(|b| b.len() + 8).unwrap_or(0))
+                .sum();
             events.insert(0, banner.clone());
-            if events.len() > 200 {
-                if newest {
-                    events.remove(0);
+            total += banner_bytes;
+            while events.len() > 200 || (total > super::log::PAGE_BYTES && events.len() > 1) {
+                let dropped = if newest {
+                    events.remove(0)
                 } else {
-                    events.pop();
-                }
+                    events.pop().unwrap()
+                };
+                total = total.saturating_sub(
+                    serde_json::to_vec(&dropped)
+                        .map(|b| b.len() + 8)
+                        .unwrap_or(0),
+                );
             }
         }
         let before = events
@@ -527,9 +580,9 @@ impl Store {
             .and_then(|e| (e.cursor > 1).then_some(e.cursor));
         Ok(Page {
             schema_version: 1,
-            generation: self.state.generation.saturating_add(1),
+            generation,
             events,
-            before: if after.is_some() { None } else { before },
+            before: if eff_after.is_some() { None } else { before },
             end,
             banner: Some(banner),
             no_transcript: None,
@@ -539,23 +592,37 @@ impl Store {
     pub fn generation(&self) -> u64 {
         self.state.generation
     }
-    pub(super) fn query_generation(
-        &self,
-        kind: AgentKind,
-        version: Option<&str>,
-        versions: &[(AgentKind, &str)],
-    ) -> u64 {
-        if tested(kind, version, versions) || self.events.position.count == 0 {
-            return self.state.generation;
+}
+fn append_messages(
+    messages: &mut Log,
+    values: &[Value],
+    has_assistant: &mut bool,
+) -> Result<(), String> {
+    let mut batch = Vec::new();
+    for v in values {
+        if matches!(v["kind"].as_str(), Some("message" | "final_text")) {
+            if v["kind"] == "final_text" || v["role"] == "assistant" {
+                *has_assistant = true;
+            }
+            batch.push(v.clone());
         }
-        let has_stops = self
-            .with_stops(|s| Ok(s.log.position.count > 0))
-            .unwrap_or(false);
-        if has_stops {
-            self.state.generation
-        } else {
-            self.state.generation.saturating_add(1)
-        }
+    }
+    if !batch.is_empty() {
+        messages.append(batch)?;
+    }
+    Ok(())
+}
+fn stamp_backfill_keys(extra: &mut BTreeMap<String, Value>, kind: AgentKind, has_artifacts: bool) {
+    if has_artifacts {
+        extra.insert("artifacts".into(), json!(1)); // v1b-06
+    }
+    if kind == AgentKind::Codex {
+        extra.insert("codex_injected".into(), json!(1)); // ticket 383
+        extra.insert("codex_final_reply".into(), json!(1));
+    }
+    extra.insert("skip_409".into(), json!(1));
+    if kind == AgentKind::Claude {
+        extra.insert("cmd_rows".into(), json!(1)); // CMD-CHAT-01
     }
 }
 // v1b-06: the call of a tool result, in this batch or among the last 200 indexed events.

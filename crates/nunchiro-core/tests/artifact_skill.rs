@@ -109,6 +109,7 @@ impl Core {
                     model: None,
                     effort: None,
                     resume,
+                    permission_mode: None,
                 },
             }),
         )

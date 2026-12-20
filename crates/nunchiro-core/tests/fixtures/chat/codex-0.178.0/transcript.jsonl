@@ -6,6 +6,10 @@
 {"timestamp":"2026-12-01T10:00:00.050Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Say hello please"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}
 {"timestamp":"2026-12-01T10:00:00.060Z","type":"world_state","payload":{"cwd":"/project"}}
 {"timestamp":"2026-12-01T10:00:00.070Z","type":"response_item","payload":{"type":"reasoning","id":"r-1","summary":[],"encrypted_content":"opaque"}}
+{"timestamp":"2026-12-01T10:00:00.072Z","type":"response_item","payload":{"type":"function_call","call_id":"call-178-1","name":"exec_command","arguments":"{\"cmd\":\"echo hi\"}"}}
+{"timestamp":"2026-12-01T10:00:00.074Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-178-1","output":"hi\n"}}
+{"timestamp":"2026-12-01T10:00:00.076Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call-178-2","name":"apply_patch","input":"*** Begin Patch\n*** Update File: /project/hello.txt\n@@\n-old\n+new\n*** End Patch"}}
+{"timestamp":"2026-12-01T10:00:00.078Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-178-2","output":"Success. Updated the following files:\nM /project/hello.txt"}}
 {"timestamp":"2026-12-01T10:00:00.080Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Hello from codex 0.178."}]}}
 {"timestamp":"2026-12-01T10:00:00.090Z","type":"token_usage_record","payload":{"total_tokens":42}}
 {"timestamp":"2026-12-01T10:00:00.100Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-178-1","last_agent_message":"Hello from codex 0.178."}}

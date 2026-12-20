@@ -370,7 +370,19 @@ impl Launch {
     }
     /// Checks temporary Side chat launch invariants and enforces `Allow Full access` OFF against bypass and widening flags.
     fn check_start_args(&self) -> Result<(), String> {
+        if self.start.permission_mode.is_some() {
+            if self.start.kind == AgentKind::Shell {
+                return Err("operation not granted".into());
+            }
+            if self.read_only && self.start.permission_mode != Some(crate::api::CanonicalMode::Plan)
+            {
+                return Err("read-only session cannot use writable sandbox flags".into());
+            }
+        }
         if !self.allow_full_access() {
+            if self.start.permission_mode == Some(crate::api::CanonicalMode::FullAccess) {
+                return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+            }
             if crate::caps::names_bypass(&self.start.args).is_some()
                 || crate::caps::names_bypass(&self.permission).is_some()
                 || crate::caps::names_bypass(&self.approved_args).is_some()
@@ -389,7 +401,7 @@ impl Launch {
     /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
     fn check_side_chat(&self) -> Result<(), String> {
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
-            if self.start.resume.is_some() {
+            if self.start.resume.is_some() || self.start.permission_mode.is_some() {
                 return Err("invalid temporary Side chat launch".into());
             }
             let valid = match self.start.kind {
@@ -625,8 +637,14 @@ impl Launch {
         let (grants, acp_proved_args) = self.resolve_launch_grants()?;
         if self.home_lock {
             self.prepare_home_lock(limits)?;
-        } else if self.permission.is_empty() && (self.owner || self.machine.is_some()) {
+        } else if self.permission.is_empty()
+            && (self.owner
+                || self.machine.is_some()
+                || (self.owner_terminal && self.start.permission_mode.is_some()))
+        {
             self.apply_permission(limits)?;
+        } else if self.start.permission_mode.is_some() {
+            return Err("operation not granted".into());
         }
         if self.start.kind == AgentKind::Acp && grants.native_mcp == crate::api::NativeMcp::Off {
             for arg in acp_proved_args {
@@ -949,6 +967,16 @@ impl Launch {
             .features
             .get(crate::agent_permission::FEATURE_KEY);
         let mut choice = crate::agent_permission::stored_acp_choice(stored, acp_agent);
+        if let Some(requested) = self.start.permission_mode {
+            let req = crate::caps::canonical::to_choice(requested);
+            choice = if choice == PermissionChoice::Own {
+                req
+            } else if !self.allow_full_access() && choice == PermissionChoice::FullAccess {
+                crate::caps::meet(PermissionChoice::Auto, req)
+            } else {
+                crate::caps::meet(choice, req)
+            };
+        }
         if self.read_only {
             choice = PermissionChoice::Own;
         } else if self.home_lock {
@@ -1019,6 +1047,9 @@ impl Launch {
             choice = crate::agent_permission::capped_choice(cap, choice);
         }
         let user = [&self.approved_args[..], &self.start.args[..]].concat();
+        if !side && let Some(requested) = self.start.permission_mode {
+            return self.apply_typed_permission(requested, choice, &user, limits);
+        }
         if let Some(access) = self.capped() {
             self.permission = crate::agent_permission::capped_args(
                 self.start.kind,
@@ -1075,6 +1106,97 @@ impl Launch {
         if self.start.kind == AgentKind::Claude && !side && self.ran_mode.is_none() {
             self.ran_mode =
                 crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
+        }
+        Ok(())
+    }
+    /// Applies a typed `StartSession.permission_mode` without raw CLI flags in `start.args`,
+    /// preserving `ran_mode`, handoff ceilings, and Nunchiro's Codex hooks while enforcing
+    /// `Allow Full access`, stored choices, and machine caps.
+    fn apply_typed_permission(
+        &mut self,
+        requested: crate::api::CanonicalMode,
+        choice: PermissionChoice,
+        user: &[String],
+        mut limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
+        use crate::api::CanonicalMode;
+        let allow_full = self.allow_full_access();
+        if !allow_full && requested == CanonicalMode::FullAccess {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
+        if let Some(access) = self.capped() {
+            // Verify user args do not also state their own permission past the cap.
+            let _ = crate::agent_permission::capped_args(
+                self.start.kind,
+                access,
+                choice,
+                user,
+                limits,
+            )?;
+            let cap = crate::agent_permission::capped_choice(access, choice);
+            let req_choice = crate::caps::canonical::to_choice(requested);
+            if requested == CanonicalMode::FullAccess
+                || crate::caps::rank(req_choice) > crate::caps::rank(cap)
+            {
+                return Err(
+                    "this machine is capped below Full access; its start arguments set their own permission"
+                        .into(),
+                );
+            }
+            limits.bypass_disabled = true;
+            self.bypass_disabled = true;
+            match self.start.kind {
+                AgentKind::Codex => {
+                    self.permission = crate::agent_permission::codex_canonical_args(requested, &[]);
+                    self.ran_mode = crate::agent_permission::codex_canonical_mode(requested, &[])
+                        .map(String::from);
+                }
+                AgentKind::Claude => {
+                    let mut args = crate::agent_permission::claude_canonical_args(
+                        requested,
+                        choice,
+                        &[],
+                        limits,
+                    );
+                    args.retain(|a| a != crate::agent_permission::ALLOW_SKIP);
+                    self.permission = args;
+                    self.ran_mode = crate::agent_permission::claude_start_mode(&self.permission)
+                        .map(String::from);
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        if !allow_full {
+            limits.bypass_disabled = true;
+            self.bypass_disabled = true;
+        }
+        let cap = match choice {
+            PermissionChoice::Ask => CanonicalMode::Manual,
+            PermissionChoice::AcceptEdits if self.start.kind == AgentKind::Codex => {
+                CanonicalMode::Manual
+            }
+            PermissionChoice::AcceptEdits => CanonicalMode::AcceptEdits,
+            PermissionChoice::Auto => CanonicalMode::Auto,
+            PermissionChoice::FullAccess | PermissionChoice::Own if !allow_full => {
+                CanonicalMode::Auto
+            }
+            PermissionChoice::FullAccess | PermissionChoice::Own => CanonicalMode::FullAccess,
+        };
+        let effective = stricter_canonical(requested, cap);
+        match self.start.kind {
+            AgentKind::Codex => {
+                self.permission = crate::agent_permission::codex_canonical_args(effective, user);
+                self.ran_mode = crate::agent_permission::codex_canonical_mode(effective, user)
+                    .map(String::from);
+            }
+            AgentKind::Claude => {
+                self.permission =
+                    crate::agent_permission::claude_canonical_args(effective, choice, user, limits);
+                self.ran_mode =
+                    crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -1803,83 +1925,47 @@ fn home_deny_servers_for_grants(home: &Path, grants: &crate::api::EffectiveGrant
     denied
 }
 
+fn stricter_canonical(
+    a: crate::api::CanonicalMode,
+    b: crate::api::CanonicalMode,
+) -> crate::api::CanonicalMode {
+    use crate::api::CanonicalMode::*;
+    let rank = |m| match m {
+        Plan => 0,
+        Manual => 1,
+        AcceptEdits => 2,
+        Auto => 3,
+        FullAccess => 4,
+    };
+    if rank(a) <= rank(b) { a } else { b }
+}
+
 /// True when `args` carry permission-widening flags above `Auto` (matching `machines::admission::mode_from_start`),
-/// while permitting explicit Codex read-only (`--sandbox read-only` / `-s read-only`) and paired Ask
-/// (`-a on-request` with `-s workspace-write` or read-only) flags that stay at or below `Auto`.
+/// while still permitting explicit read-only Codex `--sandbox read-only` / `-s read-only` flags.
 pub(super) fn widens_above_auto(kind: AgentKind, args: &[String]) -> bool {
     if args.is_empty() {
         return false;
     }
-    if crate::caps::names_bypass(args).is_some() {
-        return true;
-    }
-    if kind == AgentKind::Codex {
-        let match_flag = |args: &[String], i: usize, long: &str, short: &str, val: &str| -> usize {
-            let low = args[i].trim().to_ascii_lowercase();
-            let next_val = args
-                .get(i + 1)
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case(val));
-            if (low == long || low == short) && next_val {
-                2
-            } else if low == format!("{long}={val}")
-                || low == format!("{short}={val}")
-                || low == format!("{short}{val}")
-            {
-                1
-            } else {
-                0
-            }
-        };
-        let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
-        let mut has_ro = false;
-        let mut has_ww = false;
-        let mut has_on_req = false;
+    if kind == AgentKind::Codex && crate::caps::codex_sandbox_stays_read_only(args) {
+        let mut stripped = Vec::with_capacity(args.len());
         let mut i = 0;
-        while i < end {
-            if let n @ 1.. = match_flag(args, i, "--sandbox", "-s", "read-only") {
-                has_ro = true;
-                i += n;
-            } else if let n @ 1.. = match_flag(args, i, "--sandbox", "-s", "workspace-write") {
-                has_ww = true;
-                i += n;
-            } else if let n @ 1.. = match_flag(args, i, "--ask-for-approval", "-a", "on-request") {
-                has_on_req = true;
-                i += n;
-            } else {
+        while i < args.len() {
+            let low = args[i].trim().to_ascii_lowercase();
+            let next_ro = args
+                .get(i + 1)
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("read-only"));
+            if (low == "--sandbox" || low == "-s") && next_ro {
+                i += 2;
+                continue;
+            }
+            if low == "--sandbox=read-only" || low == "-s=read-only" || low == "-sread-only" {
                 i += 1;
+                continue;
             }
+            stripped.push(args[i].clone());
+            i += 1;
         }
-        let allow_ro = has_ro && crate::caps::codex_sandbox_stays_read_only(args);
-        let allow_ask = has_ww && has_on_req;
-        if allow_ro || allow_ask {
-            let mut stripped = Vec::with_capacity(args.len());
-            let mut j = 0;
-            while j < args.len() {
-                if j < end {
-                    if allow_ro && let n @ 1.. = match_flag(args, j, "--sandbox", "-s", "read-only")
-                    {
-                        j += n;
-                        continue;
-                    }
-                    if allow_ask
-                        && let n @ 1.. = match_flag(args, j, "--sandbox", "-s", "workspace-write")
-                    {
-                        j += n;
-                        continue;
-                    }
-                    if (allow_ro || allow_ask)
-                        && let n @ 1.. =
-                            match_flag(args, j, "--ask-for-approval", "-a", "on-request")
-                    {
-                        j += n;
-                        continue;
-                    }
-                }
-                stripped.push(args[j].clone());
-                j += 1;
-            }
-            return crate::caps::names_widening(kind, PermissionChoice::Auto, &stripped).is_some();
-        }
+        return crate::caps::names_widening(kind, PermissionChoice::Auto, &stripped).is_some();
     }
     crate::caps::names_widening(kind, PermissionChoice::Auto, args).is_some()
 }

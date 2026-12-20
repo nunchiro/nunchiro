@@ -244,7 +244,7 @@ export function Picker({ core, session, connected, onReplaced, sessions = [], on
   };
   /** What the pick does where the session cannot start anew: another agent's hands the chat over (an ACP session has no
    *  hand-off), its own agent switches (`choose`) or, on an id Claude's picker lacks, starts beside it (`startOn`). */
-  const usual = (pick: Required<Draft>, why?: 'pk.notMoved' | 'pk.modeHandoff' | 'pk.modeKept') => {
+  const usual = (pick: Required<Draft>, why?: 'pk.notMoved' | 'pk.modeKept') => {
     if (pick.agent === tabId) return void (switchable(pick.model) ? choose({ model: pick.model, effort: pick.effort }) : startOn(pick.model));
     const { base, name } = agentAt(pick.agent);
     // OD28-01i: the other agent starts on the model and level picked for it.

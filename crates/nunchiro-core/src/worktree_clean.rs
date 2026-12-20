@@ -1680,15 +1680,9 @@ mod tests {
         git(&path, &["commit", "-q", "--allow-empty", "-m", "work"]);
         git(&repo, &["merge", "-q", "--no-ff", "-m", "merge", "live"]);
         let launch = registry.lock().unwrap().launch(StartSession {
-            account: None,
-            kind: AgentKind::Shell,
-            project: repo.clone(),
-            worktree: false,
             label: "live".into(),
             args: vec!["/bin/cat".into()],
-            model: None,
-            effort: None,
-            resume: None,
+            ..StartSession::empty(AgentKind::Shell, repo.clone())
         });
         let mut launch = launch.prepare_existing(&path).unwrap();
         let session = registry.lock().unwrap().start(&launch).unwrap();

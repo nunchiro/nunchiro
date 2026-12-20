@@ -14,6 +14,45 @@
     "text": ""
   },
   {
+    "kind": "tool_use",
+    "tool_id": "call-178-1",
+    "name": "exec_command",
+    "input": {
+      "cmd": "echo hi"
+    }
+  },
+  {
+    "kind": "tool_result",
+    "tool_id": "call-178-1",
+    "output": "hi\n",
+    "is_error": false,
+    "at": "2026-12-01T10:00:00.074Z"
+  },
+  {
+    "kind": "tool_use",
+    "tool_id": "call-178-2",
+    "name": "apply_patch",
+    "input": "*** Begin Patch\n*** Update File: /project/hello.txt\n@@\n-old\n+new\n*** End Patch"
+  },
+  {
+    "kind": "edit",
+    "tool_id": "call-178-2",
+    "path": "/project/hello.txt",
+    "added": 1,
+    "removed": 1,
+    "hunks": [
+      "-old",
+      "+new"
+    ]
+  },
+  {
+    "kind": "tool_result",
+    "tool_id": "call-178-2",
+    "output": "Success. Updated the following files:\nM /project/hello.txt",
+    "is_error": false,
+    "at": "2026-12-01T10:00:00.078Z"
+  },
+  {
     "kind": "message",
     "role": "assistant",
     "text": "Hello from codex 0.178."

@@ -341,6 +341,7 @@ fn images_put_over_the_socket_needs_a_known_session_and_the_owner() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

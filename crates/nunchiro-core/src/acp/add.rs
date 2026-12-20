@@ -339,6 +339,7 @@ pub(crate) fn login(
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let launch = lock()?.launch_as(None, start, false)?;

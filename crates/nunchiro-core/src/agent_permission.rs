@@ -530,8 +530,9 @@ pub(crate) fn claude_resume_args(
     Some(args)
 }
 
-/// The owner's own arguments already state Codex's permission.
+/// The owner's own arguments already state Codex's permission (including attached short forms `-a...`, `-s...`).
 fn codex_stated(user: &[String]) -> bool {
+    let attached = |a: &str, short: &str| a.len() > 2 && a.starts_with(short);
     [
         "-a",
         "--ask-for-approval",
@@ -542,6 +543,7 @@ fn codex_stated(user: &[String]) -> bool {
     ]
     .iter()
     .any(|flag| names(user, flag))
+        || user.iter().any(|a| attached(a, "-a") || attached(a, "-s"))
 }
 
 /// Look 1117 v9 N-S3-3: the footer name of the mode Claude's start arguments put it in (`claude_args`,
@@ -788,6 +790,67 @@ fn codex_args(choice: PermissionChoice, user: &[String]) -> Vec<String> {
         ]),
         PermissionChoice::Auto => words(&["--approve-for-me"]),
         PermissionChoice::FullAccess => words(&[CODEX_BYPASS]),
+    }
+}
+
+/// Codex CLI permission flags for a typed `CanonicalMode` (`StartSession.permission_mode`).
+/// Keeps `start.args` empty so Nunchiro's Codex hooks and `ran_mode` stay intact.
+pub(crate) fn codex_canonical_args(
+    mode: crate::api::CanonicalMode,
+    user: &[String],
+) -> Vec<String> {
+    if codex_stated(user) {
+        return vec![];
+    }
+    let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect();
+    match mode {
+        crate::api::CanonicalMode::Plan => words(&[
+            "--sandbox",
+            "read-only",
+            "-a",
+            "on-request",
+            "-c",
+            "approvals_reviewer=user",
+        ]),
+        crate::api::CanonicalMode::Manual | crate::api::CanonicalMode::AcceptEdits => {
+            codex_args(PermissionChoice::Ask, user)
+        }
+        crate::api::CanonicalMode::Auto => codex_args(PermissionChoice::Auto, user),
+        crate::api::CanonicalMode::FullAccess => codex_args(PermissionChoice::FullAccess, user),
+    }
+}
+
+/// Recorded `ran_mode` name for a Codex session launched via a typed `CanonicalMode`.
+pub(crate) fn codex_canonical_mode(
+    mode: crate::api::CanonicalMode,
+    user: &[String],
+) -> Option<&'static str> {
+    (!codex_stated(user)).then_some(match mode {
+        crate::api::CanonicalMode::Plan => "plan",
+        crate::api::CanonicalMode::Manual | crate::api::CanonicalMode::AcceptEdits => "ask",
+        crate::api::CanonicalMode::Auto => "auto",
+        crate::api::CanonicalMode::FullAccess => "full-access",
+    })
+}
+
+/// Claude CLI permission flags for a typed `CanonicalMode` (`StartSession.permission_mode`).
+pub(crate) fn claude_canonical_args(
+    mode: crate::api::CanonicalMode,
+    choice: PermissionChoice,
+    user: &[String],
+    limits: ClaudeLimits,
+) -> Vec<String> {
+    match mode {
+        crate::api::CanonicalMode::Plan => claude_resume_args("plan", choice, user, limits)
+            .unwrap_or_else(|| claude_args(PermissionChoice::Ask, user, limits)),
+        crate::api::CanonicalMode::Manual => claude_args(PermissionChoice::Ask, user, limits),
+        crate::api::CanonicalMode::AcceptEdits => {
+            claude_args(PermissionChoice::AcceptEdits, user, limits)
+        }
+        crate::api::CanonicalMode::Auto => claude_args(PermissionChoice::Auto, user, limits),
+        crate::api::CanonicalMode::FullAccess => {
+            claude_args(PermissionChoice::FullAccess, user, limits)
+        }
     }
 }
 

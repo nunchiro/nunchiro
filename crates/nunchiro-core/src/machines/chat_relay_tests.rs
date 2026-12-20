@@ -47,6 +47,7 @@ fn sample_start_request() -> Request {
             model: None,
             effort: None,
             account: None,
+            permission_mode: None,
         },
         folder: None,
         env: Default::default(),

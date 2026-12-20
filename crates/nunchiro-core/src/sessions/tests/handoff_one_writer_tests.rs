@@ -14,6 +14,7 @@ fn live_writer_in(core: &mut Sessions, project: &Path, cwd: &Path, kind: AgentKi
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start();
     launch.resume_cwd = Some(cwd.to_path_buf());
@@ -2925,6 +2926,7 @@ fn handoff_existing_acp_target_refuses_delivery_if_mode_widens_or_unverified() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .with_teammate("bot-existing");
         let mut launch = launch.prepare().unwrap();
@@ -3242,6 +3244,7 @@ fn handoff_failed_acp_exit_proof_with_live_terminal_retains_k4_across_refresh_an
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start();
     let mut launch = launch.prepare().unwrap();
@@ -3425,6 +3428,7 @@ fn handoff_malformed_or_truncated_current_mode_update_fails_closed_at_release() 
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .with_teammate("bot-existing");
         let mut launch = launch.prepare().unwrap();
@@ -3723,6 +3727,7 @@ fn handoff_owner_close_live_acp_without_hold_does_not_hold_registry_mutex() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();

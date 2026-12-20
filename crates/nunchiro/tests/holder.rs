@@ -73,6 +73,7 @@ impl Harness {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -424,6 +425,7 @@ fn codex_start(home: &std::path::Path, resume: Option<String>) -> StartSession {
         model: Some("gpt-6-luna".into()),
         effort: Some("medium".into()),
         resume,
+        permission_mode: None,
     }
 }
 /// Resumes a SIGSTOPped holder however the test ends, so no stopped holder or Codex stays on the host.

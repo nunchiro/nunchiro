@@ -74,6 +74,7 @@ impl Core {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -309,6 +310,7 @@ fn chat_http_unknown_finals_survive_explicit_resume() {
                 model: None,
                 effort: None,
                 resume: first.agent_session_id,
+                permission_mode: None,
             },
         }),
     )
@@ -381,6 +383,7 @@ fn chat_http_stop_without_turn_id_survives_resume() {
                 model: None,
                 effort: None,
                 resume: first.agent_session_id,
+                permission_mode: None,
             },
         }),
     )

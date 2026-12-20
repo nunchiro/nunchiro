@@ -2113,6 +2113,7 @@ fn the_closed_row_bound_spares_the_row_a_resume_loads_from() {
                         model: None,
                         effort: None,
                         resume: None,
+                        permission_mode: None,
                     },
                     false,
                 )
@@ -2168,6 +2169,7 @@ fn a_resume_whose_load_fails_keeps_the_prior_row() {
                         model: None,
                         effort: None,
                         resume: conversation.clone(),
+                        permission_mode: None,
                     },
                     false,
                 )

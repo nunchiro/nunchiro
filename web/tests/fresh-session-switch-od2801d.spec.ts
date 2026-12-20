@@ -257,32 +257,27 @@ test('fresh session: a Claude session in Plan stays in Plan on a model of its ow
   expect((ops('start')[0].session as { args: string[] }).args).toEqual(['--permission-mode', 'plan']);
 });
 
-test('fresh session: Claude in Manual switches cleanly to Codex with explicit Ask args when Codex defaults looser', async ({ app, core }) => {
+test('fresh session: Claude in Manual switches cleanly to Codex with typed permission_mode when Codex defaults looser', async ({ app, core }) => {
   fakeAgents(core);
   const s = claudeIn(core, 'manual');
   const ops = watch(app);
   await openWindow(app);
   await expect.poll(() => running(core)[0]?.permission_mode).toBe('manual');
 
-  // Codex defaults to Full access (looser than manual), so the switch passes explicit Ask args instead of handing over.
+  // Codex defaults to Full access (looser than manual), so the switch passes typed permission_mode instead of raw args.
   await openTab(app, 'Codex');
   await expect(popover(app).locator('[data-item="handoff-codex"]')).toHaveCount(0);
   await rows(app).nth(1).click();
   await app.keyboard.press('Escape');
-  await expect.poll(() => running(core).map((x) => x.kind)).toEqual(['codex']);
+  await expect.poll(() => running(core).map((x) => [x.kind, x.permission_mode])).toEqual([['codex', 'ask']]);
   expect(running(core)[0].id).not.toBe(s.id);
-  expect((ops('start').at(-1)!.session as { args: string[] }).args).toEqual([
-    '-a',
-    'on-request',
-    '-s',
-    'workspace-write',
-    '-c',
-    'approvals_reviewer=user',
-  ]);
+  const started = ops('start').at(-1)!.session as { args?: string[]; permission_mode?: string };
+  expect(started.args ?? []).toEqual([]);
+  expect(started.permission_mode).toBe('manual');
   await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
 });
 
-test('fresh session: Claude in Plan switches cleanly to Codex with explicit read-only Ask args', async ({ app, core }) => {
+test('fresh session: Claude in Plan switches cleanly to Codex with typed plan permission_mode', async ({ app, core }) => {
   fakeAgents(core);
   ownerOk(core, { op: 'agent_permission_set', agent: 'codex', choice: 'ask' });
   const s = claudeIn(core, 'plan');
@@ -293,16 +288,11 @@ test('fresh session: Claude in Plan switches cleanly to Codex with explicit read
   await openTab(app, 'Codex');
   await rows(app).nth(1).click();
   await app.keyboard.press('Escape');
-  await expect.poll(() => running(core).map((x) => x.kind)).toEqual(['codex']);
+  await expect.poll(() => running(core).map((x) => [x.kind, x.permission_mode])).toEqual([['codex', 'plan']]);
   expect(running(core)[0].id).not.toBe(s.id);
-  expect((ops('start').at(-1)!.session as { args: string[] }).args).toEqual([
-    '--sandbox',
-    'read-only',
-    '-a',
-    'on-request',
-    '-c',
-    'approvals_reviewer=user',
-  ]);
+  const started = ops('start').at(-1)!.session as { args?: string[]; permission_mode?: string };
+  expect(started.args ?? []).toEqual([]);
+  expect(started.permission_mode).toBe('plan');
   await expect(app.locator('[data-handoff-chip]')).toHaveCount(0);
 });
 
@@ -488,24 +478,21 @@ test('keepMode: a Claude mode not known here hands over rather than start with n
   expect(keepMode(sess('claude', 'dontAsk'), 'claude', perms({}))).toBeNull();
 });
 
-test('keepMode: Codex clamps full-access to auto when Allow Full access is locked, and maps stricter modes to explicit args', () => {
+test('keepMode: Codex clamps full-access to auto when Allow Full access is locked, and maps stricter modes to typed permission_mode', () => {
   const locked = perms({ codex: 'full-access', allow_full_access: false });
-  // Locked full-access steps down to auto, so Claude auto -> Codex needs no extra flags.
-  expect(keepMode(sess('claude', 'auto'), 'codex', locked)).toEqual({});
-  // Stricter Claude modes pass explicit non-widening Codex args instead of failing.
-  expect(keepMode(sess('claude', 'manual'), 'codex', locked)).toEqual({
-    args: ['-a', 'on-request', '-s', 'workspace-write', '-c', 'approvals_reviewer=user'],
-  });
-  expect(keepMode(sess('claude', 'accept-edits'), 'codex', locked)).toEqual({
-    args: ['-a', 'on-request', '-s', 'workspace-write', '-c', 'approvals_reviewer=user'],
-  });
-  expect(keepMode(sess('claude', 'plan'), 'codex', locked)).toEqual({
-    args: ['--sandbox', 'read-only', '-a', 'on-request', '-c', 'approvals_reviewer=user'],
-  });
-  // Unlocked full-access Codex switching from Claude auto passes --approve-for-me so it never widens to full-access.
+  // Locked full-access steps down to typed auto, so explicit stored full-access never fails closed on locked start.
+  expect(keepMode(sess('claude', 'auto'), 'codex', locked)).toEqual({ permission_mode: 'auto' });
+  expect(keepMode(sess('claude', 'full-access'), 'codex', locked)).toEqual({ permission_mode: 'auto' });
+  // Stricter Claude modes pass typed permission_mode (never raw CLI args) so hooks, ran_mode, and handoff ceiling stay intact.
+  expect(keepMode(sess('claude', 'manual'), 'codex', locked)).toEqual({ permission_mode: 'manual' });
+  expect(keepMode(sess('claude', 'accept-edits'), 'codex', locked)).toEqual({ permission_mode: 'manual' });
+  expect(keepMode(sess('claude', 'plan'), 'codex', locked)).toEqual({ permission_mode: 'plan' });
+  // Unlocked full-access Codex switching from Claude auto passes typed auto so it never widens to full-access.
   expect(keepMode(sess('claude', 'auto'), 'codex', perms({ codex: 'full-access', allow_full_access: true }))).toEqual({
-    args: ['--approve-for-me'],
+    permission_mode: 'auto',
   });
+  // Stored Ask already matches Claude manual without extra permission_mode.
+  expect(keepMode(sess('claude', 'manual'), 'codex', perms({ codex: 'ask' }))).toEqual({});
   // Unknown canonical mode still fails closed.
   expect(keepMode(sess('claude', 'dontAsk'), 'codex', locked)).toBeNull();
 });

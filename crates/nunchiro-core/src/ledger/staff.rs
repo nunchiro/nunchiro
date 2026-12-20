@@ -140,15 +140,12 @@ pub(crate) fn staff_plan(
         task: task.id.clone(),
         folder,
         session: crate::api::StartSession {
-            kind: role.kind,
-            project: task.place.clone(),
-            worktree: false,
             label: crate::roles::seat_name(&role.name, &task.title),
             args: staff_args(home, &ledger, task, &role),
             model,
             effort,
-            resume: None,
             account,
+            ..crate::api::StartSession::empty(role.kind, task.place.clone())
         },
         level,
         why,

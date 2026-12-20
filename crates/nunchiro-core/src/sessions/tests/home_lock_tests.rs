@@ -1342,6 +1342,7 @@ fn daily_lock_granted_folders_carry_across_reattach_resume_and_restart() {
         effort: None,
         resume: Some("codex-conv-1".into()),
         account: None,
+        permission_mode: None,
     });
     assert!(launch.grant_source_ids.iter().any(|s| s == "sess-1"));
     launch.id = "sess-2".into();

@@ -20,6 +20,7 @@ fn sample_start() -> Request {
             effort: None,
             account: None,
             worktree: false,
+            permission_mode: None,
         },
         folder: None,
         env: BTreeMap::new(),

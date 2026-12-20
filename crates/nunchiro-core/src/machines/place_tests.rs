@@ -350,6 +350,7 @@ fn hands_seat_is_never_placed_remotely() {
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     };
     let start_class =
         crate::sessions::placement::classify_start_seat(&sessions, &dir, None, &hands_start);
@@ -585,6 +586,7 @@ fn hands_seat_is_never_placed_remotely() {
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         };
         let mut shell_launch = s.launch(shell_hands).owner_terminal();
         shell_launch.take_no_mcp_arg();
@@ -1572,6 +1574,7 @@ fn place_start_reply_wait_covers_start_and_reconcile_budget() {
             model: None,
             effort: None,
             account: None,
+            permission_mode: None,
         },
         folder: None,
         env: BTreeMap::new(),
@@ -1850,6 +1853,7 @@ fn resume_continues_remote_and_local_only_class_by_agent_session_id() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
 
     // Resuming remote session under `--machine auto` MUST stay on `studio` (refuse offline, never move!).
@@ -2033,6 +2037,7 @@ fn remote_session_cannot_chain_onto_second_peer() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
 
     for id in ids {
@@ -2101,6 +2106,7 @@ fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
 
     // Bypass & widening flags must NEVER classify as Manual!
@@ -2323,6 +2329,7 @@ fn macos_data_volume_firmlink_stays_home_local_only() {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
     let class = placement::classify_start_seat(&s, &home, None, &start);
     assert!(
@@ -2389,6 +2396,7 @@ fn classify_session_and_start_seat_cover_lead_home_hands_private_and_profile_bou
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     };
     assert_eq!(
         placement::classify_start_seat(&s, &home, None, &home_start),
@@ -2677,6 +2685,7 @@ fn record_placed_by_persists_local_and_caches_remote_and_skips_default_local() {
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()

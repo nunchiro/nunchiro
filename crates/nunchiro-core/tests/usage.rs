@@ -599,6 +599,7 @@ fn account_usage_is_window_only() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

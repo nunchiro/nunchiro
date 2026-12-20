@@ -252,6 +252,7 @@ impl Sessions {
                 ..
             }) if session.kind != AgentKind::Claude
                 || !session.args.is_empty()
+                || session.permission_mode.is_some()
                 || !env.is_empty()
                 || folder.is_some()
                 || session.worktree

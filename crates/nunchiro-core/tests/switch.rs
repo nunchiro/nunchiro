@@ -104,6 +104,7 @@ impl Core {
                     model: model.map(Into::into),
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )

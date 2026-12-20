@@ -1128,15 +1128,11 @@ pub(crate) fn open_seat(
         None => None,
     };
     let mut start = crate::api::StartSession {
-        account: None,
-        kind: mate.kind,
-        project,
-        worktree: false,
         label: mate.name.clone(),
         args: acp.into_iter().collect(),
         model,
         effort,
-        resume: None,
+        ..crate::api::StartSession::empty(mate.kind, project)
     };
     // An open seat takes the task as it is. `replace`: an idle one at another level is to be ended (rule 4): `None`,
     // and nothing is closed here. The caller ends it only when the new seat is ready to start (after one Codex look:
@@ -1683,15 +1679,11 @@ pub fn window(
             crate::pressure::check(crate::pressure::Who::Window, anyway, "new conversation")?;
             if !anyway && let Some(mate) = team.list()?.into_iter().find(|t| t.id == id) {
                 let start = crate::api::StartSession {
-                    account: None,
-                    kind: mate.kind,
-                    project: mate.project.clone().unwrap_or_else(|| team.home()),
-                    worktree: false,
                     label: mate.name.clone(),
-                    args: vec![],
-                    model: None,
-                    effort: None,
-                    resume: None,
+                    ..crate::api::StartSession::empty(
+                        mate.kind,
+                        mate.project.clone().unwrap_or_else(|| team.home()),
+                    )
                 };
                 crate::plugins::check_start(home, crate::plugins::Asker::Owner, &start)?;
             }

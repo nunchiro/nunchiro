@@ -60,9 +60,22 @@ pub struct Tracker {
     /// The open turn ran a tool outside WRITERS and QUIET. Old saved states have none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     partial: bool,
-    /// Whether this turn already emitted an assistant message (so `task_complete.last_agent_message` fills in only when none was parsed).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    saw_assistant: bool,
+    /// Compact 128-bit signature of the last assistant message emitted in this turn, so a distinct
+    /// `task_complete.last_agent_message` after intermediate commentary is still emitted while an
+    /// identical repeat is not duplicated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_assistant: Option<[u64; 2]>,
+}
+
+fn text_sig(text: &str) -> [u64; 2] {
+    let trimmed = text.trim().as_bytes();
+    let h1 = trimmed.iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    });
+    let h2 = trimmed.iter().rev().fold(0x84222325cbf29ce4u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    });
+    [h1, h2 ^ (trimmed.len() as u64)]
 }
 
 impl Tracker {
@@ -86,7 +99,9 @@ impl Tracker {
         for event in &mut events {
             match event["kind"].as_str() {
                 Some("message") if event["role"] == "assistant" => {
-                    self.saw_assistant = true;
+                    if let Some(text) = event["text"].as_str() {
+                        self.last_assistant = Some(text_sig(text));
+                    }
                 }
                 Some("tool_use")
                     if WRITERS.contains(&event["name"].as_str().unwrap_or_default()) =>
@@ -110,12 +125,12 @@ impl Tracker {
                     Some("completed" | "interrupted") => {
                         if kind == AgentKind::Codex
                             && event["state"] == "completed"
-                            && !self.saw_assistant
                             && record["type"] == "event_msg"
                             && record["payload"]["type"] == "task_complete"
                             && let Some(text) = record["payload"]["last_agent_message"]
                                 .as_str()
                                 .filter(|t| !t.trim().is_empty())
+                            && self.last_assistant != Some(text_sig(text))
                         {
                             fallback_reply = Some(serde_json::json!({
                                 "kind": "message",
@@ -123,7 +138,7 @@ impl Tracker {
                                 "text": text,
                             }));
                         }
-                        self.saw_assistant = false;
+                        self.last_assistant = None;
                         event["files"] = std::mem::take(&mut self.files).into();
                         if std::mem::take(&mut self.partial) {
                             event["files_partial"] = true.into();
@@ -132,7 +147,7 @@ impl Tracker {
                     _ => {
                         self.files.clear();
                         self.partial = false;
-                        self.saw_assistant = false;
+                        self.last_assistant = None;
                         self.exec_calls.clear();
                         self.exec_order.clear();
                     }

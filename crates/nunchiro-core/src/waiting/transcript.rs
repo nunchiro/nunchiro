@@ -122,15 +122,7 @@ fn codex_events(v: &Value) -> Vec<(String, Value)> {
         }
     };
     if let Some(event) = event {
-        let mut payload = json!({"turn_id":p["turn_id"]});
-        if event == "Stop"
-            && let Some(text) = p["last_agent_message"]
-                .as_str()
-                .filter(|t| !t.trim().is_empty())
-        {
-            payload["last_assistant_message"] = text.into();
-        }
-        out.push((event.into(), payload));
+        out.push((event.into(), json!({"turn_id":p["turn_id"]})));
     }
     if v["type"] == "response_item"
         && p["type"] == "function_call"

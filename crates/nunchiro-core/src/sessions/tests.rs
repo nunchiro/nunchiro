@@ -384,6 +384,7 @@ fn codex_sandbox_is_read_with_the_launch() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         });
         launch.cwd = home.to_path_buf();
         launch.read_codex_sandbox();
@@ -416,6 +417,7 @@ fn probe_core(
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -438,6 +440,7 @@ fn shell_with_empty_project_starts_in_home() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = core.launch(start(AgentKind::Shell)).prepare().unwrap();
     let home = fs::canonicalize(std::env::var_os("HOME").unwrap()).unwrap();
@@ -473,6 +476,7 @@ fn shell_with_empty_project_starts_in_home_with_the_probe_in_place() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -517,6 +521,7 @@ fn a_start_in_an_unreadable_folder_is_refused_as_file_access() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -716,6 +721,7 @@ fn starts_past_the_probe_cap_skip_the_probe_instead_of_parking_more_threads() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -781,6 +787,7 @@ fn wrapper_session_with(
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -1000,6 +1007,7 @@ fn a_spawned_shell_inherits_the_core_locale() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -1580,6 +1588,7 @@ fn no_start_after_stop() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -1609,6 +1618,7 @@ fn a_run_stopped_with_the_app_reads_interrupted_at_the_next_start() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -1807,6 +1817,7 @@ fn schedule_run_finishes_when_prompt_and_stop_hooks_arrive_between_ticks() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -1892,6 +1903,7 @@ fn one_wait_error_does_not_disable_snapshot_close_or_stop() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -2280,6 +2292,7 @@ fn exit_if_idle_waits_for_a_queued_send() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -2338,6 +2351,7 @@ fn stop_cancels_queued_sends_in_its_one_save() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -2480,6 +2494,7 @@ fn launch_script(name: &str, bytes: &[u8], body: &str) -> (Sessions, String, Scr
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -5910,6 +5925,7 @@ fn plain_shell_starts_on_the_first_window_size(name: &str, cols: u16, rows: u16,
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -5958,6 +5974,7 @@ fn t1137_a_shell_prompted_at_once_runs_the_line_once() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -7395,6 +7412,7 @@ fn account_launch_refuses_a_moved_folder_or_another_kind() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let launch = |s| core.launch_account(s, "CLAUDE_CONFIG_DIR", folder.clone());
     assert!(
@@ -7753,6 +7771,7 @@ fn two_shells(name: &str) -> (Sessions, ScratchDir, String, String) {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .prepare()
             .unwrap();
@@ -9024,6 +9043,7 @@ fn any_working_reads_only() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -9137,6 +9157,7 @@ fn writes_core(name: &str, script: &str) -> (std::sync::Mutex<Sessions>, Scratch
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -9221,6 +9242,7 @@ fn failed_acp_session_has_no_token_or_process() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let Ok(Reply::Started { session, .. }) = core.start_failed(
         &start,
@@ -9266,6 +9288,7 @@ fn snapshot_says_an_ended_rows_folder_is_gone() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let Ok(Reply::Started { session, .. }) = core.start_failed(
         &start,
@@ -9805,6 +9828,7 @@ fn a_queue_over_4096_rowless_states_opens_and_starts_a_session() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     let start = |core: &mut Sessions, label: &str| {
         let mut launch = core.launch(shell(label)).prepare().unwrap();
@@ -9860,6 +9884,7 @@ fn closed_rows_stay_bounded_after_200_closes() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .prepare()
             .unwrap();
@@ -10654,6 +10679,7 @@ fn close_twice_and_undo_after_new_close() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .prepare()
             .unwrap();
@@ -10714,6 +10740,7 @@ fn sign_in_tab_saves_no_scrollback() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .without_history()
         .prepare()
@@ -11052,6 +11079,7 @@ fn cat_as(core: &mut Sessions, home: &Path, kind: AgentKind) -> String {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -11252,6 +11280,7 @@ fn claude_start(home: &Path, args: &[&str]) -> StartSession {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     }
 }
 
@@ -11670,6 +11699,7 @@ fn spawn(
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -11773,6 +11803,7 @@ fn parent_kept_on_resume() {
             model: None,
             effort: None,
             resume: Some(conversation),
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -11801,6 +11832,7 @@ fn parent_kept_on_resume() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -11842,6 +11874,7 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
             model: None,
             effort: None,
             resume: Some(conversation),
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -11921,6 +11954,7 @@ fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
                 model: None,
                 effort: None,
                 resume: Some(conversation),
+                permission_mode: None,
             })
             .prepare()
             .unwrap();
@@ -11972,6 +12006,7 @@ fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
             model: None,
             effort: None,
             resume: Some(conversation),
+            permission_mode: None,
         },
         &core.home.clone(),
     );
@@ -12080,6 +12115,7 @@ fn a_resumed_lead_closes_a_seat_it_started_before_the_resume() {
             model: None,
             effort: None,
             resume: Some(conversation),
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -12136,6 +12172,7 @@ fn an_agent_resume_of_another_run_inherits_no_close_rights() {
             model: None,
             effort: None,
             resume: Some(conversation),
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -13462,6 +13499,7 @@ fn seat_1130(tag: &str) -> (PathBuf, Sessions, String) {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare()
         .unwrap();
@@ -13510,6 +13548,7 @@ fn the_closed_row_bound_spares_held_and_loading_rows() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .prepare()
             .unwrap();

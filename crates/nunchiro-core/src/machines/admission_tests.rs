@@ -94,6 +94,7 @@ fn dummy_start(project: PathBuf, kind: AgentKind) -> StartSession {
         model: None,
         effort: None,
         account: None,
+        permission_mode: None,
     }
 }
 

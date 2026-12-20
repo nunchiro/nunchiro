@@ -46,6 +46,7 @@ fn start_shell(home: &Path, script: &str) -> String {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

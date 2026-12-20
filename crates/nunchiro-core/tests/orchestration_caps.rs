@@ -54,6 +54,7 @@ impl Core {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         }
     }
     fn owner_start(&self, kind: AgentKind, label: &str) -> String {

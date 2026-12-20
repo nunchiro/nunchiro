@@ -615,3 +615,143 @@ fn chat_untested_version_without_stops_projects_transcript_messages_with_banner(
     assert_eq!(live.events[0].data["text"], "Third prompt");
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn chat_untested_fallback_enforces_page_bytes_disjoint_gen_no_stop_flip_and_commentary_final() {
+    let home = home("codex-untested-hardened");
+    let rollout = home.join("rollout.jsonl");
+
+    // 1. Commentary followed by a distinct task_complete.last_agent_message preserves BOTH,
+    //    and an existing Codex cache with skipped == 0 backfills cleanly.
+    let turn1 = [
+        json!({"type":"session_meta","payload":{"id":"conv-200","cwd":"/project","cli_version":"0.199.0","source":"cli"}}),
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t-1"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Check the files"}]}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Looking at the files now..."}]}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"t-1","last_agent_message":"Final answer after commentary"}}),
+    ];
+    fs::write(
+        &rollout,
+        turn1
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    let tested = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.178.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    let texts: Vec<_> = tested
+        .events
+        .iter()
+        .filter(|e| e.data["kind"] == "message")
+        .map(|e| e.data["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "Check the files",
+            "Looking at the files now...",
+            "Final answer after commentary",
+        ],
+        "distinct completion-only final message must not be suppressed by intermediate commentary"
+    );
+    assert_eq!(tested.skipped, 0);
+
+    // Simulate a pre-existing Codex cache with skipped == 0 predating `codex_final_reply`: must backfill once.
+    let gen_before = store.generation();
+    drop(store);
+    let state_path = home.join("chat/session-1.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    state.as_object_mut().unwrap().remove("codex_final_reply");
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+    assert_eq!(
+        store.generation(),
+        gen_before + 1,
+        "Codex cache with skipped == 0 lacking codex_final_reply must backfill once"
+    );
+
+    // 2. Append 4x 600 KiB messages (~2.4 MiB) and assert untested fallback enforces PAGE_BYTES (2 MiB).
+    let big = "x".repeat(600 * 1024);
+    let turn2 = [
+        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t-2"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":big}]}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":big}]}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":big}]}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":big}]}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"t-2","last_agent_message":big}}),
+    ];
+    let mut f = fs::OpenOptions::new().append(true).open(&rollout).unwrap();
+    use std::io::Write;
+    for line in &turn2 {
+        writeln!(f, "{line}").unwrap();
+    }
+    drop(f);
+    store.refresh(AgentKind::Codex, &rollout).unwrap();
+
+    let page = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    let page_bytes: usize = page
+        .events
+        .iter()
+        .map(|e| serde_json::to_vec(e).unwrap().len() + 8)
+        .sum();
+    assert!(
+        page_bytes <= 2 * 1024 * 1024,
+        "untested fallback page exceeded PAGE_BYTES: {page_bytes} bytes across {} events",
+        page.events.len()
+    );
+    assert!(
+        page.before.is_some(),
+        "truncated untested page must expose a before cursor"
+    );
+
+    // 3. Generation is strictly disjoint from next transcript rotation (`store.generation() + 1`).
+    assert_ne!(
+        page.generation,
+        store.generation() + 1,
+        "untested fallback generation must not collide with next rotation generation"
+    );
+
+    // 4. Firing a Stop hook after transcript messages exist must not wipe user prompts (no content flip).
+    store.stop("t-1", "Final answer after commentary").unwrap();
+    let after_stop = store
+        .page(
+            AgentKind::Codex,
+            Some("codex-cli 0.199.0"),
+            nunchiro_core::chat::TESTED_VERSIONS,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        after_stop.generation, page.generation,
+        "Stop hook after indexed transcript messages must not flip generation/source"
+    );
+    assert!(
+        after_stop
+            .events
+            .iter()
+            .any(|e| e.data["kind"] == "message" && e.data["role"] == "user"),
+        "user prompts must not disappear after Stop hook fires"
+    );
+
+    fs::remove_dir_all(home).unwrap();
+}

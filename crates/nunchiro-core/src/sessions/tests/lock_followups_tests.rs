@@ -108,6 +108,7 @@ fn codex_hooks_check_is_read_with_the_launch_not_under_the_lock() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         });
         (launch.cwd, launch.project) = (home.to_path_buf(), home.to_path_buf());
         launch.id = store::new_id().unwrap();

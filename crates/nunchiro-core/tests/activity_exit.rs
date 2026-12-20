@@ -55,6 +55,7 @@ fn a_clean_exit_saves_the_streamed_activity_time() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     ) {

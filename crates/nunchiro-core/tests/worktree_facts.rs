@@ -228,6 +228,7 @@ impl Core {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -1209,6 +1210,7 @@ fn adopt_session_worktree_then_rename_and_remove_ask() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -1291,6 +1293,7 @@ fn remove_refused_while_session_runs() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -1332,6 +1335,7 @@ fn closed_session_worktree(core: &Core) -> PathBuf {
                     model: None,
                     effort: None,
                     resume: None,
+                    permission_mode: None,
                 },
             }),
         )
@@ -1367,6 +1371,7 @@ fn start_in(core: &Core, project: PathBuf) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -1728,6 +1733,7 @@ fn session_worktree_checkout_runs_no_hook_filter_or_fsmonitor() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )
@@ -1773,6 +1779,7 @@ fn session_worktree_starts_at_default_branch_tip_on_a_branch() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

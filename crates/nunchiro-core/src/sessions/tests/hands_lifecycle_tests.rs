@@ -119,6 +119,7 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
         effort: None,
         resume: Some("conv-hands-1".into()),
         account: None,
+        permission_mode: None,
     });
     restart_launch.hands_requested = false;
     restart_launch.hands_carried = true;
@@ -200,6 +201,7 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
         effort: None,
         resume: Some("conv-hands-1".into()),
         account: None,
+        permission_mode: None,
     };
     let other_caller = crate::grants::Caller {
         id: "other-seat-1".into(),
@@ -230,6 +232,7 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     };
     let mut own_bot_launch = core.launch(child_start.clone()).for_teammate("desk-bot");
     own_bot_launch.project = proj.clone();
@@ -283,6 +286,7 @@ fn hands_local_restart_failover_handoff_non_owner_resume_and_bot_children() {
             effort: None,
             resume: None,
             account: None,
+            permission_mode: None,
         })
         .owner_terminal();
     shell_launch.take_no_mcp_arg();

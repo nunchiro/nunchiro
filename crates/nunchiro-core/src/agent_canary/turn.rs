@@ -307,6 +307,7 @@ pub(crate) fn start(kind: AgentKind, dir: &Path, label: &str) -> StartSession {
         effort: effort.map(Into::into),
         resume: None,
         account: None,
+        permission_mode: None,
     }
 }
 

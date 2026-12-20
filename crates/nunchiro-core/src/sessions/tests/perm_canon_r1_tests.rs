@@ -113,6 +113,7 @@ fn carbon_m2_restart_and_failover_refuse_full_access_before_stop() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     });
     failover_launch.permission = vec!["--dangerously-bypass-approvals-and-sandbox".into()];
     let err = failover_launch.prepare().err().unwrap();
@@ -178,6 +179,7 @@ fn carbon_m3_preserved_full_access_link_clamped_on_origin_and_destination() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         },
     });
     let wrapped = core
@@ -217,6 +219,7 @@ fn carbon_m3_preserved_full_access_link_clamped_on_origin_and_destination() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .on_machine(Some(MachineAccess::FullAccess));
     remote_home.home_lock = true;
@@ -254,6 +257,7 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare();
@@ -274,6 +278,7 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare();
@@ -304,6 +309,7 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -372,6 +378,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -398,6 +405,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     });
     resumed.ran_mode = Some("auto".into());
     let prepared = resumed.prepare().unwrap();
@@ -538,6 +546,7 @@ fn fable_s1_default_absent_steps_down_to_auto_while_explicit_full_refuses() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -561,6 +570,7 @@ fn fable_s1_default_absent_steps_down_to_auto_while_explicit_full_refuses() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare();

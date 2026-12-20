@@ -167,30 +167,14 @@ impl ReadPlan {
                 });
             }
         }
-        let expected_gen = chat.query_generation(
+        let mut page = chat.query_live(
             self.meta.kind,
             self.meta.agent_version.as_deref(),
             TESTED_VERSIONS,
-        );
-        let after = if generation.is_some_and(|g| g != expected_gen) {
-            None
-        } else {
-            self.after
-        };
-        let mut page = match after {
-            Some(after) => chat.since(
-                self.meta.kind,
-                self.meta.agent_version.as_deref(),
-                TESTED_VERSIONS,
-                after,
-            ),
-            None => chat.page(
-                self.meta.kind,
-                self.meta.agent_version.as_deref(),
-                TESTED_VERSIONS,
-                self.before,
-            ),
-        }?;
+            self.before,
+            self.after,
+            generation,
+        )?;
         page.no_transcript = missing.map(Into::into);
         Ok(page)
     }

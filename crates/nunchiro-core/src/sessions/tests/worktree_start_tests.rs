@@ -47,6 +47,7 @@ fn worktree_shell_start(project: &Path) -> StartSession {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     }
 }
 

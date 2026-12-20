@@ -87,6 +87,7 @@ fn life_reach_is_off_by_default_and_turns_on_explicitly() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     });
     launch.cwd = proj.clone();
     launch.set_test_no_mcp(true);
@@ -463,6 +464,7 @@ fn bound_home_bot_derives_named_reach_and_unbound_stays_none() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .for_teammate(bot_id);
         launch.cwd = home_dir.clone();

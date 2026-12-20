@@ -85,6 +85,7 @@ fn owner_prepare(
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()?;
@@ -273,6 +274,7 @@ fn locked_side_chat_starts_without_an_exemption() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .owner_start()
             .prepare();
@@ -297,6 +299,7 @@ fn locked_side_chat_starts_without_an_exemption() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -347,6 +350,7 @@ fn locked_non_owner_claude_and_codex_starts_state_explicit_ask() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
             false,
         )
@@ -374,6 +378,7 @@ fn locked_non_owner_claude_and_codex_starts_state_explicit_ask() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
             false,
         )
@@ -518,47 +523,172 @@ fn live_claude_preserves_canonical_mode_when_footer_transiently_absent() {
 }
 
 #[test]
-fn widens_above_auto_allows_explicit_codex_ask_and_readonly_but_rejects_widening() {
-    let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
-    assert!(
-        !super::launch::widens_above_auto(
-            AgentKind::Codex,
-            &s(&[
-                "-a",
-                "on-request",
-                "-s",
-                "workspace-write",
-                "-c",
-                "approvals_reviewer=user",
-            ])
-        ),
-        "explicit Codex Ask args must not be treated as widening above Auto"
+fn live_claude_unknown_footer_mode_fails_closed_even_with_ran_mode() {
+    let mut f = footer_session(
+        "claude-canon-unknown",
+        "  \u{23f5}\u{23f5} something new on (shift+tab to cycle)",
     );
-    assert!(
-        !super::launch::widens_above_auto(
-            AgentKind::Codex,
-            &s(&[
-                "--sandbox",
-                "read-only",
-                "-a",
-                "on-request",
-                "-c",
-                "approvals_reviewer=user",
-            ])
-        ),
-        "explicit Codex read-only Ask args must not be treated as widening above Auto"
-    );
-    for unsafe_args in [
-        &["-a", "on-request"][..],
-        &["-s", "workspace-write"][..],
-        &["-a", "never", "-s", "workspace-write"][..],
-        &["-a", "on-request", "-s", "danger-full-access"][..],
-        &["-a", "on-request", "-s", "workspace-write", "--yolo"][..],
-        &["-a", "on-request", "-s", "workspace-write", "-p", "fast"][..],
-    ] {
-        assert!(
-            super::launch::widens_above_auto(AgentKind::Codex, &s(unsafe_args)),
-            "unsafe Codex args {unsafe_args:?} must still be refused when Allow Full access is off"
-        );
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.meta.ran_mode = Some("bypass permissions".into());
+        entry.observer.footer_seen = true;
     }
+    let meta = f.core.entries[&f.id].meta.clone();
+    let snap = f.core.snapshot_session(&meta);
+    assert_eq!(snap.permission_mode, None);
+    assert_eq!(
+        snap.canonical_mode, None,
+        "unknown footer mode must fail closed instead of falling back to stale ran_mode"
+    );
+}
+
+#[test]
+fn typed_codex_permission_mode_preserves_ran_mode_hooks_and_handoff_ceiling() {
+    use crate::api::CanonicalMode;
+    let home = r2_home("codex-typed-mode-chain");
+    stub_codex(&home);
+    let user = home.join("user");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let _env = IsolatedHome::new(&user);
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Codex, PermissionChoice::FullAccess, None)
+        .unwrap();
+    core.set_agent_permission(AgentKind::Claude, PermissionChoice::FullAccess, None)
+        .unwrap();
+
+    // Even with Allow Full access OFF and stored Codex explicitly FullAccess, clamped non-full-access
+    // typed modes (Manual, Plan, Auto) prepare cleanly while FullAccess strictly fails closed.
+    set_allow_full(&mut core, false);
+    let mk = |mode: Option<CanonicalMode>| StartSession {
+        account: None,
+        kind: AgentKind::Codex,
+        project: project.clone(),
+        worktree: false,
+        label: "typed-codex".into(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: None,
+        permission_mode: mode,
+    };
+    let locked_full = core
+        .launch(mk(Some(CanonicalMode::FullAccess)))
+        .owner_start()
+        .prepare();
+    assert!(
+        locked_full.is_err(),
+        "typed FullAccess must fail closed while Allow Full access is off"
+    );
+    let locked_plan = core
+        .launch(mk(Some(CanonicalMode::Plan)))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(locked_plan.ran_mode.as_deref(), Some("plan"));
+    assert_eq!(locked_plan.codex_read_only, Some(true));
+    assert_eq!(locked_plan.codex_hooks_clear, Some(true));
+
+    let locked_auto = core
+        .launch(mk(Some(CanonicalMode::Auto)))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(locked_auto.ran_mode.as_deref(), Some("auto"));
+    assert_eq!(locked_auto.permission, ["--approve-for-me"]);
+    assert_eq!(locked_auto.codex_hooks_clear, Some(true));
+
+    // Full chain: Claude in Manual -> fresh switch to Codex via typed Manual mode ->
+    // ran_mode == "ask", Nunchiro Codex hooks stay enabled (codex_hooks_clear == Some(true), start.args empty),
+    // AND a subsequent handoff to Claude/ACP enforces the non-Full-access ceiling even when Allow Full access is ON!
+    set_allow_full(&mut core, true);
+    let codex_launch = core
+        .launch(mk(Some(CanonicalMode::Manual)))
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(codex_launch.ran_mode.as_deref(), Some("ask"));
+    assert!(codex_launch.start.args.is_empty());
+    assert_eq!(
+        codex_launch.permission,
+        [
+            "-a",
+            "on-request",
+            "-s",
+            "workspace-write",
+            "-c",
+            "approvals_reviewer=user",
+        ]
+    );
+    assert_eq!(
+        codex_launch.codex_hooks_clear,
+        Some(true),
+        "typed Codex mode must keep start.args empty so Nunchiro's Codex hooks install normally"
+    );
+
+    // Start the Codex session in the registry and verify handoff ceiling to Claude and ACP with Allow Full access ON.
+    let started = core.start(&codex_launch).unwrap();
+    assert_eq!(started.permission_mode.as_deref(), Some("ask"));
+    assert_eq!(started.canonical_mode, Some(CanonicalMode::Manual));
+
+    let ceiling = super::handoff::source_permission_ceiling(&core, &[], &started.id).unwrap();
+    assert_eq!(
+        ceiling,
+        PermissionChoice::Ask,
+        "subsequent handoff from typed-Ask Codex must keep Ask ceiling even with Allow Full access ON"
+    );
+
+    // Handoff to Claude must clamp to manual (never bypass permissions).
+    let (_, claude_res) = super::handoff::handoff_target_for_item(
+        &mut core,
+        &started.id,
+        AgentKind::Claude,
+        None,
+        super::handoff::Pick::default(),
+        false,
+        &[],
+    )
+    .unwrap();
+    let claude_handoff = claude_res.expect_err("expected new Claude launch");
+    assert_eq!(claude_handoff.ran_mode.as_deref(), Some("manual"));
+    assert!(
+        crate::caps::names_bypass(&claude_handoff.permission).is_none(),
+        "Claude handoff must never widen to bypass: {:?}",
+        claude_handoff.permission
+    );
+
+    // Handoff to ACP must enforce strict Manual ceiling.
+    let (_, acp_res) = super::handoff::handoff_target_for_item(
+        &mut core,
+        &started.id,
+        AgentKind::Acp,
+        Some("acme"),
+        super::handoff::Pick::default(),
+        false,
+        &[],
+    )
+    .unwrap();
+    let acp_handoff = acp_res.expect_err("expected new ACP launch");
+    assert_eq!(
+        acp_handoff.strict_acp_mode_ceiling,
+        Some(CanonicalMode::Manual),
+        "ACP handoff must carry Manual ceiling"
+    );
+    assert_eq!(acp_handoff.ran_mode.as_deref(), Some("manual"));
+    let _ = core.stop();
+
+    // Attached short forms in raw args are recognized as codex_stated and widening above auto stays rejected.
+    let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        crate::agent_permission::codex_mode(PermissionChoice::Ask, &s(&["-anever"])),
+        None
+    );
+    assert_eq!(
+        crate::agent_permission::codex_mode(PermissionChoice::Ask, &s(&["-sread-only"])),
+        None
+    );
+    assert!(super::launch::widens_above_auto(
+        AgentKind::Codex,
+        &s(&["-a", "on-request", "-s", "workspace-write"])
+    ));
 }

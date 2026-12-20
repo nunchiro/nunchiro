@@ -81,6 +81,7 @@ fn agents_permission_accepts_acp_and_applies_at_session_start() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -106,6 +107,7 @@ fn agents_permission_accepts_acp_and_applies_at_session_start() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -130,6 +132,7 @@ fn agents_permission_accepts_acp_and_applies_at_session_start() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare()
@@ -230,6 +233,7 @@ fn allow_full_access_off_refuses_every_surface_and_preserves_existing_links() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start()
         .prepare();
@@ -251,6 +255,7 @@ fn allow_full_access_off_refuses_every_surface_and_preserves_existing_links() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .prepare();
     assert!(
@@ -316,6 +321,7 @@ fn allow_full_access_off_refuses_every_surface_and_preserves_existing_links() {
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         },
     });
     assert!(
@@ -364,6 +370,7 @@ fn dl_a7_home_lock_keeps_acp_home_seats_at_or_below_accept_edits_when_unlocked()
             model: None,
             effort: None,
             resume: None,
+            permission_mode: None,
         })
         .owner_start();
     launch.home_lock = true;
@@ -400,6 +407,7 @@ fn dl_a7_home_lock_keeps_acp_home_seats_at_or_below_accept_edits_when_unlocked()
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             })
             .owner_start();
         let err = chief_launch.prepare_claude_home_lock().unwrap_err();

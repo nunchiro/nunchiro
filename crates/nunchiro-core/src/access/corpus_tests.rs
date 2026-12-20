@@ -26,6 +26,7 @@ pub(super) fn sample_start(kind: AgentKind) -> StartSession {
         effort: None,
         resume: None,
         account: None,
+        permission_mode: None,
     }
 }
 

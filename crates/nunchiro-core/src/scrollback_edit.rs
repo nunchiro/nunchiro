@@ -279,6 +279,7 @@ pub(crate) fn run(home: &Path, registry: &Mutex<Sessions>, op: Op) -> Result<Rep
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
     // As `Request::Start` in the window loop: prepare off the lock, start under it.
     // Ticket 1008 round 4: a window op, the owner's own tab, so it keeps his environment.

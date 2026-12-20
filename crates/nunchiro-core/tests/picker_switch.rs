@@ -104,6 +104,7 @@ impl Core {
                 model: model.map(Into::into),
                 effort: effort.map(Into::into),
                 resume: None,
+                permission_mode: None,
             },
         }))
     }
@@ -779,6 +780,7 @@ fn picker_codex_restart_keeps_args_and_worktree() {
                 model: Some("gpt-6-luna".into()),
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }))
         .unwrap()
@@ -842,6 +844,7 @@ fn picker_launch_refuses_flag_shaped_or_unlisted_models() {
                 model: Some(model.into()),
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         })
     };
@@ -883,6 +886,7 @@ fn codex_with_args(core: &Core, args: &[&str]) -> Session {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }))
         .unwrap()
@@ -973,6 +977,7 @@ fn picker_codex_refuses_when_launch_args_are_unknown() {
                 model: None,
                 effort: None,
                 resume: first.agent_session_id.clone(),
+                permission_mode: None,
             },
         }))
         .unwrap()
@@ -1016,6 +1021,7 @@ fn picker_codex_restored_from_disk_has_unknown_launch_args() {
                 model: None,
                 effort: None,
                 resume: restored.agent_session_id.clone(),
+                permission_mode: None,
             },
         }))
         .unwrap()
@@ -1549,6 +1555,7 @@ fn picker_fast_works_on_a_resumed_session_and_keeps_its_launch() {
             model: Some("opus".into()),
             effort: None,
             resume: s.agent_session_id.clone(),
+            permission_mode: None,
         },
     }))
     else {
@@ -1591,6 +1598,7 @@ fn picker_fast_refuses_a_start_with_env() {
             model: Some("opus".into()),
             effort: None,
             resume: None,
+            permission_mode: None,
         },
     })) else {
         panic!("no start")

@@ -202,6 +202,7 @@ const CODEX_RESPONSE_TYPES: &[&str] = &[
     "custom_tool_call",
     "function_call_output",
     "custom_tool_call_output",
+    // Ticket 409: a subagent's note to its parent, encrypted; nothing to draw.
     "agent_message",
     "additional_tools",
     "configuration_update",

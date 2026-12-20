@@ -489,6 +489,7 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
         model: None,
         effort: None,
         resume: None,
+        permission_mode: None,
     };
 
     // Explicit rollback ("off"): start path derives None and browser::serve does not refuse with reach_denied.

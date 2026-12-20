@@ -142,6 +142,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
                 model: None,
                 effort: None,
                 resume: None,
+                permission_mode: None,
             },
         }),
     )

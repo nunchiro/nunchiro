@@ -120,6 +120,7 @@ fn agent_version_filled_after_restart_mid_probe() {
                 effort: None,
                 resume: None,
                 account: None,
+                permission_mode: None,
             },
         }),
     ) {

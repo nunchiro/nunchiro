@@ -8,7 +8,7 @@ import { YOU_SPACE } from '../pane/browser/view/spaces';
 import { forgetView } from '../board/views';
 import type { Key, T } from '../i18n';
 import { measureDom, type DragSource, type Landing } from './DragLayer';
-import { BAR_W, compactOf, drop as dropOnBar, freeSlot, HISTORY, icons as barIcons, maxWidth, open as openOnBar, PSEUDO, refuses, SIDEBAR_MIN, SIDEBAR_STEP, SIDEBAR_W, slotOf, toggleBarsAuto, where, withTree, without, WIDGET_LABEL, type Bars, type Side } from './bars';
+import { BAR_W, compactOf, defaultWidth, drop as dropOnBar, freeSlot, HISTORY, icons as barIcons, maxWidth, open as openOnBar, PSEUDO, refuses, SIDEBAR_MIN, SIDEBAR_STEP, slotOf, toggleBarsAuto, where, withTree, without, WIDGET_LABEL, type Bars, type Side } from './bars';
 import { IconBar, type IconInfo } from './IconBar';
 import { Sidebar } from './Sidebars';
 import { useArrange } from './useArrange';
@@ -496,17 +496,24 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   // every layout keeps its own; changing them is not an arrangement step (no undo trail, no dirty mark). Ticket 997 L2 (rule A7):
   // each widget its own (`Bars.widgetW`); pane widgets keep their per-widget widths in pane/store (`widthKey`).
   const defaultPaneW = (otherPx: number) => Math.max(PANE_MIN, Math.round((window.innerWidth - 2 * BAR_W - otherPx) * PANE_SHARE));
+  // Diff's default is a share of the room beside the other side; it is taken as Diff opens (and as the window is resized),
+  // so hiding or folding that side leaves Diff as it is (real-app 11-10 defect J).
+  const diffOpen = useRef<{ window: number; w: number } | null>(null);
   const widthOf = (sd: Side, b = bars, otherPx = 0) => {
     const pk = paneOn(sd, b);
     if (pk && paneSession && paneTab) return paneState.width[pk] ?? defaultPaneW(otherPx);
-    return b.widgetW?.[shownOn(sd, b) ?? ''] ?? b.sidebarW?.[sd] ?? SIDEBAR_W;
+    const id = shownOn(sd, b);
+    return b.widgetW?.[id ?? ''] ?? b.sidebarW?.[sd] ?? (id === 'diff' && diffOpen.current ? diffOpen.current.w : defaultWidth(id, window.innerWidth, otherPx));
   };
-  /** The width the other side's sidebar asks for, 0 when it is closed. */
-  const otherW = (sd: Side, b = bars) => {
-    const o: Side = sd === 'left' ? 'right' : 'left';
+  /** The width side `sd` asks for beside `otherPx` px on the other side, 0 when it is closed. */
+  const openW = (sd: Side, b: Bars, otherPx = 0) =>
     // Real-app 11-10: a side V1A-60 folded draws nothing, so it takes no room (it is still active).
-    return (b.active[o] && !fold.folded.includes(DOCKS[o])) || (o === 'right' && overSide) || !!paneOn(o, b) ? Math.min(widthOf(o, b), maxWidth(window.innerWidth)) : 0;
-  };
+    (b.active[sd] && !fold.folded.includes(DOCKS[sd])) || (sd === 'right' && overSide) || !!paneOn(sd, b) ? Math.min(widthOf(sd, b, otherPx), maxWidth(window.innerWidth)) : 0;
+  /** The other side's width as drawn: a default that is a share of the window (Diff) already leaves this side's width out. */
+  const otherW = (sd: Side, b = bars) => openW(sd === 'left' ? 'right' : 'left', b, openW(sd, b));
+  const diffSide = (['left', 'right'] as const).find((sd) => shownOn(sd) === 'diff');
+  if (!diffSide) diffOpen.current = null;
+  else if (diffOpen.current?.window !== window.innerWidth) diffOpen.current = { window: window.innerWidth, w: defaultWidth('diff', window.innerWidth, otherW(diffSide)) };
   const sidebarW = (sd: Side, b = bars) => {
     const o = otherW(sd, b);
     return Math.min(widthOf(sd, b, o), maxWidth(window.innerWidth, o));
@@ -516,7 +523,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     const id = shownOn(sd, b);
     if (!id) return b;
     // null stores the default, not a missing key: a missing key would fall back to the side's older width.
-    const v = w === null ? SIDEBAR_W : Math.round(Math.min(maxWidth(window.innerWidth, otherW(sd, b)), Math.max(SIDEBAR_MIN, w)));
+    const v = w === null ? defaultWidth(id, window.innerWidth, otherW(sd, b)) : Math.round(Math.min(maxWidth(window.innerWidth, otherW(sd, b)), Math.max(SIDEBAR_MIN, w)));
     return { ...b, widgetW: { ...b.widgetW, [id]: v } };
   };
   const setSidebarW = (sd: Side) => (w: number | null) => setSettings((st) => ({ ...st, bars: withWidth(st.bars, sd, w) }));

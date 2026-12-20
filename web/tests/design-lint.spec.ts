@@ -255,7 +255,7 @@ test('diff_header_title_base_and_label_truncate_with_ellipsis_in_korean', async 
   git('add', '-A');
   git('commit', '-q', '-m', 'init');
   put(p, 'a.txt', 'a changed\n');
-  core.shell(p, '한국어로아주길게이어지는세션라벨과작업트리브랜치이름표시용예시문자열입니다끝까지');
+  core.shell(p, '한국어로아주길게이어지는세션라벨과작업트리브랜치이름표시용예시문자열입니다끝까지'.repeat(2));
   await openWindow(app, {}, core);
   await app.evaluate(
     (k) => localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) ?? '{}'), language: 'ko' })),

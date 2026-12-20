@@ -40,6 +40,29 @@ test('files opens markdown (rendered and source)', async ({ app, core }) => {
   await expect(v.locator('.fv-md h1')).toBeVisible();
 });
 
+test('files viewer bar wraps in a narrow pane: Source is never cut', async ({ app, core }) => {
+  await setup(app, core);
+  await openFile(app, 'README.md');
+  const v = view(app, 'README.md');
+  const bar = v.locator('.fv-bar');
+  await expect(bar.getByRole('button', { name: 'Source' })).toBeVisible();
+  const oneRow = (await bar.boundingBox())!.height;
+  for (const width of ['250px', '264px', '']) {
+    await v.evaluate((el, w) => Object.assign((el as HTMLElement).style, { right: w && 'auto', width: w }), width);
+    const cut = await bar.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [...el.querySelectorAll('button, .fv-path, .fv-ro')]
+        .filter((b) => {
+          const x = b.getBoundingClientRect();
+          return x.width === 0 || x.right > r.right + 0.5 || x.bottom > r.bottom + 0.5;
+        })
+        .map((b) => b.textContent);
+    });
+    expect(cut, width || 'full width').toEqual([]);
+  }
+  expect((await bar.boundingBox())!.height, 'one row when there is room').toBe(oneRow);
+});
+
 test('files opens png', async ({ app, core }) => {
   await setup(app, core);
   await openFile(app, 'dot.png');

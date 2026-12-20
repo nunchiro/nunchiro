@@ -5,17 +5,6 @@
   --diff-add-ink: color-mix(in srgb, var(--ok) 25%, var(--text));
   --diff-del-ink: color-mix(in srgb, var(--bad) 25%, var(--text));
 }
-/* Dark diff highlights: one notch calmer (--ok 9% and --bad 8%); Light and Catppuccin Latte stay unchanged. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .diff:not([data-colours='colour_blind']) {
-    --diff-add: color-mix(in srgb, var(--ok) 9%, transparent);
-    --diff-del: color-mix(in srgb, var(--bad) 8%, transparent);
-  }
-}
-:root[data-theme='dark'] .diff:not([data-colours='colour_blind']) {
-  --diff-add: color-mix(in srgb, var(--ok) 9%, transparent);
-  --diff-del: color-mix(in srgb, var(--bad) 8%, transparent);
-}
 
 .dock.r.diff {
   min-width: 0;
@@ -53,34 +42,18 @@
   height: 26px;
   padding: 0 8px;
 }
-/* Compact 1-row header strip: scope, [All files | One file], [Diff | Full file], and viewed progress. */
+/* Compact header strip: scope, [All files | One file], [Diff | Full file], and viewed progress. It wraps instead of
+   cutting a control off. */
 .diff .dstrip {
   flex: none;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 6px;
+  gap: 3px 4px;
+  min-height: 26px;
+  padding: 3px 6px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.diff .dstrip::-webkit-scrollbar {
-  display: none;
-}
-/* From a 300 px panel up (a side slot is 360 to 520 px), the strip wraps onto a second row instead of cutting a
-   control off. Below that the one-row strip scrolls, as before. */
-@container (min-width: 300px) {
-  .diff .dstrip {
-    flex-wrap: wrap;
-    gap: 3px 4px;
-    height: auto;
-    min-height: 26px;
-    padding: 3px 6px;
-    overflow: visible;
-  }
 }
 .diff .dstrip .seg {
   margin-left: 0;
@@ -515,28 +488,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* From a 300 px panel up, wrap the header onto a second row instead of clipping controls; right-align wrapped trailing
-   actions so the Commit/Push way-menu stays inside the panel's left edge. */
-@container (min-width: 300px) {
-  .diff .ph {
-    height: auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 2px;
-    padding: 2px 8px;
-  }
-  .diff .ph .r {
-    flex: 0 1 auto;
-    max-width: 100%;
-  }
-  .diff .ph .dbase {
-    min-width: 8ch;
-    flex: 1 1 0;
-  }
-  .diff .ph .dgit {
-    flex: none;
-    max-width: 100%;
-  }
+/* The header wraps onto a second row instead of clipping controls; right-align wrapped trailing actions so the Commit/Push
+   way-menu stays inside the panel's left edge. */
+.diff .ph {
+  height: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 2px;
+  padding: 2px 8px;
+}
+.diff .ph .r {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.diff .ph .dbase {
+  min-width: 8ch;
+  flex: 1 1 0;
+}
+.diff .ph .dgit {
+  flex: none;
+  max-width: 100%;
 }
 /* N149: a disabled git button is dimmed with its label kept; the reason stays in the tooltip. */
 .diff .ph .dgit[aria-disabled='true'] {

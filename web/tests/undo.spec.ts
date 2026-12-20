@@ -71,13 +71,13 @@ test.describe('close undo', () => {
     // The composer, the terminal and a text field keep their own undo.
     await app.locator(`.tab[data-tab="${b}"]`).click();
     await showComposer(app); // V2.5-34: a shell's composer is asked for
-    await app.locator('#composer').focus();
+    await app.locator('#composer').fill('words');
     await app.keyboard.press('Meta+KeyZ');
     await app.locator('.xterm-helper-textarea').first().focus();
     await app.keyboard.press('Meta+KeyZ');
     await app.keyboard.press('Meta+KeyK');
     const search = app.getByRole('combobox', { name: 'Command palette search' });
-    await expect(search).toBeFocused();
+    await search.fill('words');
     await app.keyboard.press('Meta+KeyZ');
     await app.waitForTimeout(200);
     expect(stateOf(core, a)).toBeUndefined();
@@ -88,6 +88,88 @@ test.describe('close undo', () => {
     await app.keyboard.press('Meta+KeyZ');
     await expect.poll(() => stateOf(core, a)).toBeDefined();
     await expect(line(app)).toHaveCount(0);
+  });
+
+  // Closing a tab leaves the focus in the next tab's composer: empty, it has nothing to undo, so the offered key works.
+  test('undo_cmd_z_from_an_empty_composer', async ({ app, core }) => {
+    const p = core.project('demo');
+    const a = core.agent(p, 'a', 'never-created');
+    core.agent(p, 'b', 'never-created');
+    await openWindow(app);
+    const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+    await tab.click();
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyW');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toContainText('Undo ⌘Z');
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyZ');
+    await expect(tab).toHaveCount(1);
+    await expect(line(app)).toHaveCount(0);
+  });
+
+  // Edit > Undo in the native menu holds Cmd+Z and hands the page `undo.last`.
+  test('undo_native_menu_runs_the_offer_else_the_text_undo', async ({ app, core }) => {
+    const p = core.project('demo');
+    const a = core.agent(p, 'a', 'never-created');
+    core.agent(p, 'b', 'never-created');
+    const menuUndo = () => app.evaluate(() => void window.dispatchEvent(new CustomEvent('nunchiro:command', { detail: 'undo.last' })));
+    await openWindow(app);
+    const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+    await tab.click();
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyW');
+    await expect(tab).toHaveCount(0);
+    // Words in the focused field keep their own undo, offer or not.
+    const box = app.locator('#composer');
+    await box.click();
+    await app.keyboard.type('words');
+    await menuUndo();
+    await expect(box).not.toHaveValue('words');
+    await expect(tab).toHaveCount(0);
+    await box.fill('');
+    await menuUndo();
+    await expect(tab).toHaveCount(1);
+    await expect(line(app)).toHaveCount(0);
+  });
+
+  // Deleting all typed text leaves the field empty, yet it still has text undo history; Cmd+Z and Edit > Undo must restore the text first.
+  test('undo_empty_field_after_delete_restores_text_first', async ({ app, core }) => {
+    const p = core.project('demo');
+    const a = core.agent(p, 'a', 'never-created');
+    core.agent(p, 'b', 'never-created');
+    const menuUndo = () => app.evaluate(() => void window.dispatchEvent(new CustomEvent('nunchiro:command', { detail: 'undo.last' })));
+    await openWindow(app);
+    const tab = app.locator(`.tab[data-tab="${a.id}"]`);
+    await tab.click();
+    await app.locator('#composer').focus();
+    await app.keyboard.press('Meta+KeyW');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toContainText('Undo ⌘Z');
+
+    const box = app.locator('#composer');
+    await box.evaluate((el: HTMLTextAreaElement) => {
+      el.value = 'draft';
+    });
+    await box.click();
+    await app.keyboard.press('Meta+KeyA');
+    await app.keyboard.press('Backspace');
+    await expect(box).toHaveValue('');
+
+    // Cmd+Z must restore deleted text and keep the closed-tab offer intact.
+    await app.keyboard.press('Meta+KeyZ');
+    await expect(box).toHaveValue('draft');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toBeVisible();
+
+    // Same for Edit > Undo (fromMenu) after deleting all text again.
+    await app.keyboard.press('Meta+KeyA');
+    await app.keyboard.press('Backspace');
+    await expect(box).toHaveValue('');
+    await menuUndo();
+    await expect(box).toHaveValue('draft');
+    await expect(tab).toHaveCount(0);
+    await expect(line(app)).toBeVisible();
   });
 
   test('undo_status_line_axe_and_live', async ({ app, core }) => {

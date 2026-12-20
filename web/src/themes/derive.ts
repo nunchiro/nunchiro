@@ -80,6 +80,17 @@ function readable(start: string, toward: string[], min: number, surfaces: string
   return [...tried, ...toward, WHITE, BLACK].reduce((a, b) => (worst(b) > worst(a) ? b : a));
 }
 
+/** A muted green or red mixed thin into the page reads as grey, so a diff tint starts from the same hue at `min` saturation
+ *  (HSL) or more. A near-grey slot stays as it is: that theme has no hue to strengthen. */
+function vivid(h: string, min = 0.5): string {
+  const c = channels(h);
+  const [lo, hi] = [Math.min(...c), Math.max(...c)];
+  const mid = (lo + hi) / 2;
+  const s = hi === lo ? 0 : (hi - lo) / (255 - Math.abs(2 * mid - 255));
+  if (s < 0.05 || s >= min) return h;
+  return `#${c.map((v) => Math.round(mid + ((v - mid) * min) / s).toString(16).padStart(2, '0')).join('')}`;
+}
+
 const chroma = (h: string) => (Math.max(...channels(h)) - Math.min(...channels(h))) / 255;
 /** Ticket 1088 (owner: the chat accent follows the theme): a theme file names no main colour, so it is the cursor's colour
  *  when the theme gave the cursor a colour of its own (Catppuccin Latte's rosewater), else the most saturated of palette 3-6
@@ -122,8 +133,8 @@ export function deriveTokens(c: ThemeColors): Record<string, string> {
   const warm = mix(p[3], p[1], 0.35);
   const youWash = mix(page, warm, 0.14); // the needs-you row's wash at its strongest
   const youOn = [...marksOn, youWash]; // a needs-you row can be the selected one too
-  const diffAdd = mix(B, p[2], dark ? 0.15 : 0.08);
-  const diffDel = mix(B, p[1], dark ? 0.15 : 0.08);
+  const diffAdd = mix(B, vivid(p[2]), dark ? 0.22 : 0.13);
+  const diffDel = mix(B, vivid(p[1]), dark ? 0.15 : 0.13);
   const onPrimary = dark ? B : WHITE;
   const word = (start: string, on = marksOn) => readable(start, [ink], 4.5, on, 0, true);
   const mark = (start: string, on = marksOn) => readable(start, [ink], 3, on, 0, true);

@@ -169,6 +169,30 @@ test('list_fold_and_alt_move: list lanes fold like the grid, Alt+arrows move the
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
 });
 
+test('columns_dialog_esc_closes_only_the_dialog', async ({ app, core }) => {
+  seed(core, []);
+  const board = await openBoard(app, core);
+  const modal = app.getByRole('dialog', { name: 'Board' });
+  await expect(modal).toBeVisible();
+  await board.getByRole('button', { name: 'Columns', exact: true }).click();
+  const dialog = app.getByRole('dialog', { name: 'Columns' });
+  await expect(dialog).toBeVisible();
+  await modal.focus(); // WebKit leaves the focus here after a click on a button
+  await app.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await app.waitForTimeout(100); // the modal closes a tick after the key
+  await expect(modal).toBeVisible();
+  // It opens with the focus in it.
+  await board.getByRole('button', { name: 'Columns', exact: true }).click();
+  await expect(dialog).toBeFocused();
+  await app.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await app.waitForTimeout(100);
+  await expect(modal).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+});
+
 test('column_title_esc_reverts_blur_safe: Esc reverts the field and keeps the editor, blur reverts, Enter commits; Alt+Up reorders a folded row', async ({ app, core }) => {
   seed(core, []);
   const board = await openBoard(app, core);

@@ -671,6 +671,10 @@ fn changes(dir: &Path, reference: &str) -> Result<(Vec<Change>, bool), String> {
     let mut budget = COUNT_BUDGET;
     for path in untracked.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let path = lossy(path);
+        // Nunchiro wrote it, not the session; a tracked one shows as any file does.
+        if path == crate::auto_pull::PLAYBOOK {
+            continue;
+        }
         let (mut additions, mut binary) = (None, false);
         if budget > 0
             && let Ok(content) = files::read(&root, &path)

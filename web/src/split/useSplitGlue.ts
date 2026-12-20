@@ -17,7 +17,7 @@ import { agentName } from '../chat/conversation';
 import { lastAccount, likeNew } from '../NewSession';
 import { agentOff } from '../settings/agents/newDefaults';
 import { ACCOUNTS_CHANGED } from '../tree';
-import { closeable, closeEnded } from '../chrome/closeEnded';
+import { closeable } from '../chrome/closeEnded';
 import type { Settings } from '../settings';
 
 type Deps = {
@@ -126,15 +126,12 @@ export function useSplitGlue({ core, connected, sessions, byId, ordered, current
       endWithSplit(n); // the split closed while the session started
     });
   };
-  /** Look 1117 v11 A S3-9: one rule for what a closed split held, whatever its kind. "Close split" closes what runs in it, as
-   *  closing a pane does in iTerm, tmux and herdr: a shell leaves no row, an agent closes with the status line's Undo (its
-   *  conversation stays resumable in the tree), a Side chat ends. A session mid-turn or asking is not cut off: it stays as a
-   *  window tab, as Close session refuses it. */
+  /** What runs in a closed split: a shell was the split's alone and ends with it, no row left (one mid-command stays as a
+   *  window tab); an agent or a Side chat is only hidden, as closing a tab hides it: it runs on and its tree row opens it. */
   const endWithSplit = (s: Session) => {
-    if (s.state === 'running' && !s.side_chat && !closeable(s)) setTabs((t) => (t.includes(s.id) ? t : [...t, s.id]));
-    else if (s.kind === 'shell') endShell(s.id);
-    else if (s.side_chat) void core.request({ op: 'close', id: s.id }).catch(() => {});
-    else if (s.state !== 'closed') void closeEnded(core, s, docT(), setPaneNote);
+    if (s.kind !== 'shell') return;
+    if (s.state === 'running' && !closeable(s)) setTabs((t) => (t.includes(s.id) ? t : [...t, s.id]));
+    else endShell(s.id);
   };
   /** ✕ (or split.close). */
   const closeSplit = (sp: Split) => {
@@ -142,7 +139,7 @@ export function useSplitGlue({ core, connected, sessions, byId, ordered, current
     removeSplit(current.id, sp.id);
     const id = sessionOf(sp.what);
     const started = id ? byId.get(id) : undefined;
-    // Ticket 1069: a session moved in from the strip goes back there; only a split's own session closes with it.
+    // Ticket 1069: a session moved in from the strip goes back there; only a split's own shell closes with it.
     if (started && sp.tab && started.state !== 'closed') setTabs((t) => (t.includes(started.id) ? t : [...t, started.id]));
     else if (started) endWithSplit(started);
     composer.current?.focus(); // at once: a deferred focus would take it from a split the next key opens
@@ -162,13 +159,15 @@ export function useSplitGlue({ core, connected, sessions, byId, ordered, current
     if (kindOf(widget) !== 'terminal') return void addSplit(at.id, side, widget);
     void startFor(at, 'shell', (n) => (addSplit(at.id, side, `session:${n.id}`), focusShell(n)));
   };
-  const splitRef = useRef({ split: splitPane, close: () => {}, drop: dropSplit });
+  const splitRef = useRef({ split: splitPane, close: (): boolean => false, drop: dropSplit });
   splitRef.current = {
     split: splitPane,
+    /** Closes the split that has the focus; false when none has it. */
     close: () => {
       const id = document.activeElement?.closest<HTMLElement>('[data-split-id]')?.dataset.splitId;
       const sp = current && splitsOf(current.id).find((x) => x.id === id);
       if (sp) closeSplit(sp);
+      return !!sp;
     },
     drop: dropSplit,
   };

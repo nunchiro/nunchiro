@@ -2,7 +2,8 @@
 // once through `board_columns_put`; the core edits only the changed column's bytes. V2.5-38: the same editor sits in
 // the board's edit panel (`embedded`: a section, not a dialog) and rows reorder by dragging their handle too.
 import { PLAIN } from '../plainText';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { imeKey } from '../keys';
 import { imeEnter } from './CardEditor';
 import { columnTitle, freshColumnId, STATES, type Column, type State } from './model';
 import type { T } from './Board';
@@ -14,8 +15,8 @@ const AS_DIALOG = { className: 'bedit bcoled', role: 'dialog' } as const;
 const AS_SECTION = { className: 'bcoled bepcols' } as const;
 const TODO_MARK = 'todo'; // the To do column claims no state
 
-const Section = (p: React.HTMLAttributes<HTMLElement>) => <section {...p} />;
-const Div = (p: React.HTMLAttributes<HTMLDivElement>) => <div {...p} />;
+const Section = (p: React.ComponentProps<'section'>) => <section {...p} />;
+const Div = (p: React.ComponentProps<'div'>) => <div {...p} />;
 
 export function ColumnEditor({ t, columns, onPut, onClose, embedded = false }: { t: T; columns: Column[]; onPut: (c: Column[]) => Promise<void>; onClose: () => void; embedded?: boolean }) {
   const [titles, setTitles] = useState<Record<string, string>>({});
@@ -100,9 +101,35 @@ export function ColumnEditor({ t, columns, onPut, onClose, embedded = false }: {
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up); // a cancelled drag writes nothing
   };
+  // Esc closes this dialog wherever the focus is (WebKit gives a clicked button none), never the Board modal behind it. A
+  // title with unsaved words keeps its own Esc (titleKey), as does another dialog or menu opened over this one.
+  const box = useRef<HTMLDivElement>(null);
+  const live = useRef({ onClose, titles });
+  live.current = { onClose, titles };
+  useEffect(() => {
+    if (embedded) return;
+    const from = document.activeElement as HTMLElement | null;
+    box.current?.focus({ preventScroll: true });
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || imeKey(e)) return;
+      const at = e.target instanceof Element ? e.target : null;
+      const row = at?.closest<HTMLElement>('[data-column-row]');
+      if (at instanceof HTMLInputElement && row && live.current.titles[row.dataset.columnRow!] !== undefined) return;
+      const top = at?.closest('[role="dialog"], [role="menu"], [role="listbox"]');
+      if (top && !top.contains(box.current)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      live.current.onClose();
+    };
+    window.addEventListener('keydown', esc, true);
+    return () => {
+      window.removeEventListener('keydown', esc, true);
+      if (from?.isConnected) from.focus({ preventScroll: true });
+    };
+  }, [embedded]);
   const Shell = embedded ? Section : Div;
   return (
-    <Shell {...(embedded ? AS_SECTION : AS_DIALOG)} aria-label={embedded ? undefined : t('board.columns')} onKeyDown={embedded ? undefined : (e: React.KeyboardEvent) => e.key === 'Escape' && !imeEnter(e) && (e.stopPropagation(), onClose())}>
+    <Shell {...(embedded ? AS_SECTION : AS_DIALOG)} aria-label={embedded ? undefined : t('board.columns')} {...(embedded ? {} : { ref: box, tabIndex: -1 })}>
       {!embedded && (
         <div className="brow">
           <b>{t('board.columns')}</b>

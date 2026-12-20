@@ -1126,6 +1126,12 @@ fn page_menu_items_run_their_command_with_no_key() {
     assert!(flat.contains("MenuItem::with_id(app,*id,*title,true,None::<&str>)"));
 }
 
+// Edit > Undo is the page's own command on Cmd+Z: the predefined item took the key, so the page's Undo offer never ran.
+#[test]
+fn edit_undo_runs_the_page_command() {
+    assert_eq!(menu_act("undo.last"), Some(MenuAct::Page("undo.last")));
+}
+
 // Ticket 197 (needs 39): the menu bar menu names the waiting count, and its item leads to the next waiting item.
 #[test]
 fn tray_menu_names_the_waiting_count_and_leads_to_it() {

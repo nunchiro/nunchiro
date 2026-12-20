@@ -206,7 +206,7 @@ test('muted_mixed_from_bg_fg: --muted starts 60% toward the foreground, --faint 
   const t = deriveTokens(parseGhostty('background = #000000\nforeground = #ffffff\npalette = 1=#ff0000\npalette = 2=#00ff00\n'));
   expect(t['--muted']).toBe('#999999'); // 60% of 255, already over 4.5:1
   expect(t['--faint']).toBe('#6b6b6b'); // 42% of 255, already over 3:1
-  expect(t['--diff-add']).toBe(mixHex('#000000', '#00ff00', 0.15));
+  expect(t['--diff-add']).toBe(mixHex('#000000', '#00ff00', 0.22));
   expect(t['--diff-del']).toBe(mixHex('#000000', '#ff0000', 0.15));
   expect(t['--shadow-card']).toMatch(/^0 1px 3px #[0-9a-f]{8}$/);
   // A low-contrast theme: muted steps toward the foreground until it reads, faint likewise.

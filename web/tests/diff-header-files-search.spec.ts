@@ -56,7 +56,7 @@ test('diff_header_controls_and_file_names_fit_a_narrow_slot', async ({ page, cha
 
   for (const theme of THEMES) {
     await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
-    for (const width of [360, 390, 420, 520]) {
+    for (const width of [250, 264, 360, 390, 420, 520]) {
       const at = `${theme} ${width}px`;
       await page.locator('.sbar.r').evaluate((el, w) => (el.style.width = `${w}px`), width);
       const slot = await dock.evaluate((el) => ({ w: Math.round(el.getBoundingClientRect().width), over: el.getBoundingClientRect().right - el.closest('.sbar')!.getBoundingClientRect().right }));
@@ -80,6 +80,7 @@ test('diff_header_controls_and_file_names_fit_a_narrow_slot', async ({ page, cha
       for (const name of ['All files', 'One file', 'Diff', 'Full file']) await expect(dock.getByRole('button', { name, exact: true }), `${at} ${name}`).toBeVisible();
       await expect(dock.locator('[data-viewed-count]'), at).toBeVisible();
 
+      if (width < 360) continue; // a file name is shortened there; every control above still fits
       // Nested file headers show filename first in primary text colour, followed by muted folder path.
       for (const [file, name] of [[login, 'login.ts'], [tokens, 'tokens.ts']] as const) {
         const head = file.locator('.fhead');
@@ -119,6 +120,19 @@ test('diff_header_controls_and_file_names_fit_a_narrow_slot', async ({ page, cha
         expect(o, `${at} long file open inside head`).toBeLessThanOrEqual(h + 0.5);
       }
     }
+  }
+});
+
+test('diff_opens_at_a_share_of_the_window', async ({ page, chatCore }) => {
+  const s = diffSession(chatCore);
+  for (const [window, want] of [[1920, 560], [1440, 416], [1366, 388]] as const) {
+    await page.setViewportSize({ width: window, height: 900 });
+    await openChat(page, s.id);
+    if (!(await diffDock(page).isVisible())) await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
+    await expect(diffDock(page)).toBeVisible();
+    await expect.poll(async () => Math.round((await page.locator('.sbar.r').boundingBox())!.width), { message: `${window} px window` }).toBe(want);
+    await expect(page.locator('.sbar.l'), `${window} px window keeps the project tree`).not.toHaveAttribute('data-folded');
+    await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
   }
 });
 

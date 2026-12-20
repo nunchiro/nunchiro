@@ -60,9 +60,9 @@ fn closed_task(
         lead: false,
     };
     for _ in 0..fixes {
-        ledger.review(&t.id, review(false)).unwrap();
+        ledger.fixture_review(&t.id, review(false)).unwrap();
     }
-    ledger.review(&t.id, review(pass)).unwrap();
+    ledger.fixture_review(&t.id, review(pass)).unwrap();
     ledger.stamp_skill(&t.id, skill, h8).unwrap();
     ledger.close(&t.id, "merged", n).unwrap();
 }

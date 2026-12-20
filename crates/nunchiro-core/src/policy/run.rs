@@ -161,7 +161,7 @@ pub(crate) fn item_facts(
     let verdict = task
         .review
         .as_ref()
-        .filter(|r| at_rev(&r.revision))
+        .filter(|r| at_rev(&r.revision) && crate::ledger::round::valid(task, r))
         .map(|r| (r.at, r.pass));
     let signal_now = task
         .signal
@@ -358,7 +358,7 @@ fn item_pass(
     if let Some(w) = writer.as_mut() {
         w.quiet_from = quiet_from;
     }
-    let rev = crate::ledger::revision_of(task);
+    let rev = crate::ledger::round::current(task);
     if let Some(w) = writer.as_mut().filter(|w| w.live) {
         if let Some((dirty, head)) = gate::tree_state_bounded(&w.cwd, GIT_WAIT) {
             (w.dirty, w.head) = (dirty, Some(head));

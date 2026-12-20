@@ -46,10 +46,12 @@ Answer | owner=any agent=allow_check token=never home_lock=deny browser=answer p
 ApprovalGrant | owner=any agent=ask_owner token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 ApprovalStatus | owner=any agent=allow token=full home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardAdd | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
+BoardBrief | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardColumnsPut | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardDelete | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardDone | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardMove | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
+BoardPin | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardPut | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardResolve | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only hands=deny route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 BoardSeen | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only hands=deny route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true

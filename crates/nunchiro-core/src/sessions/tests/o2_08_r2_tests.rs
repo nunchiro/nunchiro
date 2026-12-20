@@ -338,6 +338,7 @@ fn r2_mf2_a_seated_reader_is_no_unseated_writer() {
         family: None,
         kind: None,
         follows: None,
+        brief_delivery: None,
         briefed_by: None,
         keep_open: false,
         caps: None,

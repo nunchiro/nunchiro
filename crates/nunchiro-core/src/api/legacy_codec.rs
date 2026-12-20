@@ -106,6 +106,8 @@ pub const ALL_OPS: &[&str] = &[
     "events",
     "cancel_send",
     "board_snapshot",
+    "board_brief",
+    "board_pin",
     "board_seen",
     "board_put",
     "board_delete",

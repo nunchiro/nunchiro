@@ -1520,10 +1520,17 @@ pub(super) fn mark_send(
     if !matches!(status, "queued" | "attempting") {
         let row = meta.send_queue.remove(index);
         entry.delivery.wake_keys.remove(send);
+        let review_delivery = row.sender == CORE && status == "delivered";
+        if row.sender == CORE && !review_delivery {
+            crate::ledger::round::failed(&crate::ledger::Ledger::open(&sessions.home), id, send);
+        }
         let agent = row.sender != "user";
         let owner_sent = !agent && row.submit && status == "delivered";
         let ended = deliver::Ended::of(&row);
         retire_send(meta, &mut sessions.send_meta.widget_hashes, row, status);
+        if review_delivery {
+            crate::ledger::round::delivered(&crate::ledger::Ledger::open(&sessions.home), id, send);
+        }
         // Record delivery time in the room's cursors.json (never onto the send row, so older cores
         // do not reject an unknown key).
         if agent

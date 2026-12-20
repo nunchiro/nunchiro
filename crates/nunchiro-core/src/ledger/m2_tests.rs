@@ -32,6 +32,7 @@ fn seat(session: &str, at: u64, follows: Option<&str>) -> Seat {
         family: None,
         kind: None,
         follows: follows.map(Into::into),
+        brief_delivery: None,
         briefed_by: None,
         keep_open: false,
         caps: None,
@@ -204,12 +205,14 @@ fn populated_m2_base_task() -> Task {
     task.seats = vec![
         Seat {
             follows: None,
+            brief_delivery: None,
             briefed_by: Some(BriefBy::Owner),
             worktree: Some(PathBuf::from("/proj/wt-a")),
             ..seat("s1", 10, None)
         },
         Seat {
             follows: Some("s1".into()),
+            brief_delivery: None,
             briefed_by: Some(BriefBy::Session("lead-1".into())),
             ..seat("s2", 12, Some("s1"))
         },
@@ -217,6 +220,7 @@ fn populated_m2_base_task() -> Task {
             writes: false,
             role: "reviewer".into(),
             follows: None,
+            brief_delivery: None,
             briefed_by: Some(BriefBy::Core),
             ..seat("s-rev", 18, None)
         },

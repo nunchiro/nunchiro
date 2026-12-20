@@ -130,7 +130,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       <Row
         label={t('lead.way.group')}
         desc={way && t(`lead.way.${way}Note`)}
-        reset={reset(t('lead.way.group'), way !== 'team', 'way', 'team')}
+        reset={reset(t('lead.way.group'), way !== 'auto', 'way', 'auto')}
         control={<Seg name="place-way" setting={PLACE_FIELD} value={way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
       />
       <Row

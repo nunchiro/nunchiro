@@ -605,3 +605,42 @@
     animation: none !important;
   }
 }
+
+.missions, .routeLine, .boardLineage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.missions {
+  padding: 6px 12px;
+  overflow-x: auto;
+  white-space: nowrap;
+  flex: none;
+}
+.boardRoute, .boardFacts, .missions {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.boardRoute { padding: 0 8px 4px; min-width: 0; }
+.boardRoute button, .missions button, .boardLineage button {
+  background: var(--tint-1);
+  color: var(--text);
+  border-radius: var(--r-6);
+  padding: 3px 6px;
+  text-align: start;
+}
+.boardRoute button:hover, .missions button:hover, .boardLineage button:hover { background: var(--hover); }
+.routeLine span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.routeMenu, .boardFacts {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  background: var(--panel);
+  border-radius: var(--r-8);
+  overflow-wrap: anywhere;
+}
+.boardFacts small { padding: 2px 4px; border: 1px dashed var(--line); border-radius: var(--r-6); }
+.boardFacts small[data-by='core'] { border-style: solid; color: var(--done); }
+.boardLineage { flex-wrap: wrap; }
+.boardLineage strong { flex-basis: 100%; }

@@ -229,7 +229,7 @@ export const GROUPS: Record<string, string[]> = {
     "Codex was not asked whether it runs Nunchiro's outward-action check before this restart; switch again", "this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again", // sessions/claude_modes.rs, sessions/spawn.rs: a Codex start or switch whose hook answer is stale
     "{} has another leader or none now: the goal was not sent", // sessions.rs: the goal card (Home view)
     "task {} is closed; nothing is kept from a closed task", "this task has no merge card: a lesson is kept from its card", "task {} is closed; there is nothing to merge", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
-    'account folder changed during the remove; nothing was removed', 'could not save the library: its stored file was removed meanwhile', 'card changed', 'template changed after this card was shown; stage a new install card', 'git origin remote changed after this card was shown; stage a new install card', 'fork message changed; select it again', 'chat changed while reading', 'transcript identity changed during read', 'the agent command changed since this start was prepared; start it again',
+    'account folder changed during the remove; nothing was removed', 'could not save the library: its stored file was removed meanwhile', 'card changed', 'board item not found', 'review brief delivery is pending', 'review requires an acknowledged brief for the current revision', 'template changed after this card was shown; stage a new install card', 'git origin remote changed after this card was shown; stage a new install card', 'fork message changed; select it again', 'chat changed while reading', 'transcript identity changed during read', 'the agent command changed since this start was prepared; start it again',
     'the branch changed while the worktree was made; try again', 'the worktree folder is there again; nothing was removed', 'handoff target changed; try again', 'this card offers another fix', 'act grant changed before the send; nothing sent', 'widget changed since the confirm; nothing sent (review {} again)', 'widget changed',
     'setup script changed since it was shown; review it again', // ticket 259
     'it is already sending: only Undo answers it now', // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
@@ -276,7 +276,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.missing': ["{} was not found.", '{} was not found', "{}'s folder is gone; resume it from the session"],
   'err.session': ['Side chat parent is not running', 'session has no live replay after restart'],
   'err.git': [
-    'git: the read timed out', 'git {}: the listing is too long to read safely', 'git: submodules nested too deep to read safely', 'git: too many filters configured to switch off safely', 'git {}: {}', 'origin/HEAD is not on origin',
+    'git: the read timed out', 'git {}: the listing is too long to read safely', 'git: submodules nested too deep to read safely', 'git: too many filters configured to switch off safely', 'git: the folder configures a merge driver', 'git {}: {}', 'origin/HEAD is not on origin',
     'checkout key lookup timed out', 'read-only checkout discovery timed out', 'read-only checkout discovery timed out: {}',
   ],
   'err.g.notGit': ['not a git top level'],

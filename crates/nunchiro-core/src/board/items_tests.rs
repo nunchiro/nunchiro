@@ -1163,6 +1163,14 @@ fn card_of_writer(
             Ok(true)
         })
         .unwrap();
+    let task = ledger.of_seat("w1").unwrap();
+    if let Some(mut review) = task.review {
+        fs::create_dir_all(&task.place).unwrap();
+        crate::ledger::policy_git(&task.place, &["init", "-q"]);
+        crate::ledger::policy_git(&task.place, &["commit", "-qm", "initial", "--allow-empty"]);
+        review.revision = crate::ledger::revision(&task.place).unwrap();
+        ledger.fixture_review(&item.id, review).unwrap();
+    }
     let card = find_card(&snap(&home, sessions, &[]), &item.id).clone();
     let _ = fs::remove_dir_all(&home);
     card
@@ -1250,4 +1258,51 @@ fn the_newer_of_signal_and_verdict_decides_review() {
     assert_eq!(status(Some((Done, 11)), Some((false, 11))), "planned");
     // An approval does not hide a later failure.
     assert_eq!(status(Some((Failed, 12)), Some((true, 11))), "planned");
+}
+
+#[test]
+fn board_review_regression_brief_provenance_lineage_and_pins() {
+    let home = temp_home("brief");
+    let project = home.join("repo");
+    let ledger = Ledger::open(&home);
+    let (parent, _) = ledger
+        .make(&project, None, "Mission", &[], false, 1)
+        .unwrap();
+    let (task, _) = ledger
+        .make(&project, Some("lead"), "Change", &[], false, 2)
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.parent = Some(parent.id.clone());
+            t.after.push("gone".into());
+            Ok(true)
+        })
+        .unwrap();
+    let call = |v| {
+        let req: BoardReq = serde_json::from_value(v).unwrap();
+        serde_json::to_value(serve(&home, &[], Writer::Owner, req.into()).unwrap()).unwrap()
+    };
+    let response = call(json!({"op":"board_brief","id":task.id}));
+    let brief = &response["briefing"];
+    assert_eq!(brief["title"]["by"], "lead");
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.auto = true;
+            Ok(true)
+        })
+        .unwrap();
+    assert_eq!(
+        call(json!({"op":"board_brief","id":task.id}))["briefing"]["title"]["by"],
+        "seat"
+    );
+    assert_eq!(brief["route_line"]["by"], "core");
+    assert_eq!(brief["review_stale"]["value"], false);
+    assert_eq!(brief["lineage"][0]["item"], parent.id);
+    assert_eq!(brief["blocked"][0]["value"]["stage"], "missing");
+    call(json!({"op":"board_pin","id":task.id,"kind":"codex"}));
+    assert_eq!(
+        serde_json::to_value(ledger.place(&project)).unwrap()["pins"]["reviewer"],
+        "codex"
+    );
+    fs::remove_dir_all(home).unwrap();
 }

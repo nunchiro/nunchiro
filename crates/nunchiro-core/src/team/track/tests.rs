@@ -47,9 +47,9 @@ fn task(
         lead: false,
     };
     for _ in 0..fixes {
-        l.review(&t.id, review(false)).unwrap();
+        l.fixture_review(&t.id, review(false)).unwrap();
     }
-    l.review(&t.id, review(pass)).unwrap();
+    l.fixture_review(&t.id, review(pass)).unwrap();
     l.close(&t.id, how, n).unwrap();
 }
 
@@ -213,10 +213,10 @@ fn a_review_counts_for_the_seat_that_gave_it() {
             l.seated_as(&s, Some(who), "codex").unwrap();
         }
         if let Some(who) = fix {
-            l.review(&t.id, review(&format!("{who}{n}"), false))
+            l.fixture_review(&t.id, review(&format!("{who}{n}"), false))
                 .unwrap();
         }
-        l.review(&t.id, review(&format!("{pass}{n}"), true))
+        l.fixture_review(&t.id, review(&format!("{pass}{n}"), true))
             .unwrap();
     }
     let r = of(&l.list().unwrap(), "ori");

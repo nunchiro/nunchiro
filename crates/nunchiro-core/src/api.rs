@@ -24,7 +24,7 @@ mod reply;
 pub use reply::{Envelope, Reply, Response, decode_response};
 mod session_types;
 pub use nunchiro_wire::approval::{APPROVAL_ALL_OPS, ApprovalReq};
-pub use nunchiro_wire::board::{BOARD_ALL_OPS, BoardReq};
+pub use nunchiro_wire::board::{BOARD_ALL_OPS, BoardReq, Briefing};
 pub use nunchiro_wire::chat::{CHAT_ALL_OPS, ChatReq};
 pub use nunchiro_wire::permission::{PERMISSION_ALL_OPS, PermissionReq};
 pub use nunchiro_wire::schedule::{SCHEDULE_ALL_OPS, ScheduleReq};

@@ -167,17 +167,32 @@ fn dispatch_owner_tree_or_close<'a>(
     crate::sessions::close_request_off_lock(sessions, home, request, false, relock)
 }
 
-fn prepare_board_close(
+fn prepare_board(
     registry: &Registry,
     home: &Path,
     caller: Option<&crate::grants::Caller>,
     request: &Request,
-) -> Result<Option<crate::ledger::close::BoardProbeScope>, String> {
+) -> Result<
+    (
+        crate::ledger::round::BoardScope,
+        Option<crate::ledger::close::BoardProbeScope>,
+    ),
+    String,
+> {
+    let reviews = crate::ledger::round::observe_board(home)?;
+    if !crate::ledger::close::is_board_close(request) {
+        return Ok((reviews, None));
+    }
     if let Some(agent) = caller {
         crate::ledger::close::guard_board_close(registry, home, agent, request)?;
-        Ok(None)
+        Ok((reviews, None))
     } else {
-        crate::ledger::close::prepare_owner_board_close(home, request).map(Some)
+        Ok((
+            reviews,
+            Some(crate::ledger::close::prepare_owner_board_close(
+                home, request,
+            )?),
+        ))
     }
 }
 
@@ -768,9 +783,9 @@ fn connection(
         // Git and PR probes run off both locks. Owner writes still go through board Undo.
         let _board_probes;
         let request = &env.request;
-        if crate::ledger::close::is_board_close(request) {
+        if crate::board::needs_projection(request) {
             drop(sessions);
-            _board_probes = prepare_board_close(registry, home, caller.as_ref(), request)?;
+            _board_probes = prepare_board(registry, home, caller.as_ref(), request)?;
             sessions = registry
                 .lock()
                 .map_err(|_| "session registry unavailable")?;

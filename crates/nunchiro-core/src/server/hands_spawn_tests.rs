@@ -10,7 +10,6 @@ fn a_yes_without_a_thread_gives_the_step_back() {
     std::fs::create_dir_all(&home).unwrap();
     let home = home.canonicalize().unwrap();
     let app = "com.apple.TextEdit";
-    let now = crate::queue::now_ms();
     AllowlistStore::with_lock(&home, |s| s.allow(app, "APPLE", false, false, 1_000)).unwrap();
     let registry: Registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let sid = {
@@ -36,9 +35,12 @@ fn a_yes_without_a_thread_gives_the_step_back() {
         crate::sessions::hands_steer::seen(&mut core, &session.id);
         session.id
     };
+    // Session startup and card creation can advance the lease clock.
     let leases = lease::for_home(&home);
     leases.set_kill_switch_ready(true);
-    leases.grant(&sid, app, "APPLE", now).unwrap();
+    leases
+        .grant(&sid, app, "APPLE", crate::queue::now_ms())
+        .unwrap();
 
     let verb = nunchiro_wire::HandVerb::Press { index: 2 };
     let hash = "a".repeat(64);
@@ -76,13 +78,13 @@ fn a_yes_without_a_thread_gives_the_step_back() {
         &card,
         crate::sessions::hands::AnswerOrigin::LocalWindow,
         false,
-        now,
+        crate::queue::now_ms(),
     );
     let run = match claimed {
         Ok(crate::sessions::hands::Claimed::Run(run)) => run,
         other => panic!("a Step's Yes runs it: {other:?}"),
     };
-    let ops = || leases.list(Some(&sid), now)[0].ops_left;
+    let ops = || leases.list(Some(&sid), crate::queue::now_ms())[0].ops_left;
     assert_eq!(ops(), lease::LEASE_OPS - 1);
 
     let no_thread = |_job| Err(std::io::Error::other("no more threads"));

@@ -382,6 +382,7 @@ impl Sessions {
         Ok(sessions)
     }
     fn post_open_cleanup(&mut self, existing_install: bool) {
+        super::seats::reconcile_briefs(self);
         if let Err(e) = crate::ledger::Ledger::open(&self.home).retire_budget_caps(queue::now_ms())
         {
             eprintln!("ledger budget retirement failed: {e}");

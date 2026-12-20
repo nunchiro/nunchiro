@@ -104,6 +104,12 @@ pub use decisions::{Decision, current as decisions, resolve};
 // v1b-16
 mod write;
 // ORCH-2 O2-07: Work Item (`Source::Item`) board cards, derived status, pin vs stored column.
+mod brief;
+
+pub(crate) fn needs_projection(request: &Request) -> bool {
+    use crate::api::BoardReq;
+    matches!(request,Request::Board(op) if !matches!(op,BoardReq::BoardResolve{..} | BoardReq::BoardSourceStatus{..} | BoardReq::BoardSourceGrant{..}))
+}
 mod items;
 #[cfg(test)]
 mod items_tests;
@@ -230,7 +236,12 @@ fn old_defaults() -> Vec<Column> {
 /// Called under the core's session registry lock, with its current attention snapshot.
 /// History records the window's writes as `owner`; ticket 183 calls `handle_as` with the caller.
 pub fn handle(home: &Path, sessions: &[Session], request: Request) -> Response {
-    handle_as(home, sessions, request, "owner")
+    match request {
+        Request::Board(
+            crate::api::BoardReq::BoardBrief { .. } | crate::api::BoardReq::BoardPin { .. },
+        ) => rights::serve(home, sessions, rights::Writer::Owner, request),
+        _ => handle_as(home, sessions, request, "owner"),
+    }
 }
 
 /// `handle` with the name history records for the writer.

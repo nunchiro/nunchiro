@@ -34,10 +34,14 @@ pub(super) fn on() -> bool {
 pub(super) fn is_on(auto: &bool) -> bool {
     *auto
 }
+pub(super) fn auto_way() -> String {
+    "auto".into()
+}
 impl Default for Place {
     fn default() -> Self {
         Self {
-            way: "team".into(),
+            way: auto_way(),
+            pins: Default::default(),
             seats: "auto".into(),
             auto: true,
             account: None,

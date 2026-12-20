@@ -285,9 +285,8 @@ impl Ledger {
                 return Ok((false, false));
             };
             s.tasks.remove(pos);
-            for t in &mut s.tasks {
-                t.after.retain(|a| a != id);
-            }
+            // Deleting a prerequisite proves nothing about its work. Keep incoming
+            // edges in the ledger even when the display card goes away.
             Ok((true, true))
         })
     }
@@ -369,6 +368,7 @@ fn observed_seat(
         family: None,
         kind: Some(session.kind),
         follows: None,
+        brief_delivery: None,
         briefed_by: Some(BriefBy::Core),
         keep_open: false,
         caps: None,

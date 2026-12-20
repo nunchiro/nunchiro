@@ -218,7 +218,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     let bare = ok(cli(&home, &lead, &["show", "t1"]));
     assert_eq!(
         bare,
-        "Merge gate here: team. Seats here run in auto mode (never full access); outward actions ask the user. Watch/policies: on. One writer per task.\nt1 [idle] Package card\n"
+        "Merge gate here: auto. Seats here run in auto mode (never full access); outward actions ask the user. Watch/policies: on. One writer per task.\nt1 [idle] Package card\n"
     );
     let created = raw(
         &home,
@@ -441,6 +441,8 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     assert_eq!(package(&owner)["excerpt"].as_array().unwrap().len(), 2);
 
     // Done, then a core restart: the package is still there, in `show` and with the closed tasks.
+    let stopped = raw(&home, &owner, json!({"op":"close","id":builder.id}));
+    assert!(stopped["Err"].is_null(), "{stopped}");
     user(&["way", "manual"]);
     ok(cli(&home, &lead, &["done", "t1"]));
     let closed = cli(&home, &lead, &["package", "t1", "see", "late"]);

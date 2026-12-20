@@ -592,6 +592,13 @@ impl Sessions {
     /// only to a live session that is a seat (or the lead's seat, a Lead bot's or the coordinator session) of an open task, in a place that still exists with
     /// auto-advance on, and whose own token (or the token it was started under) is not revoked.
     pub(crate) fn core_may(&self, id: &str) -> Result<(), crate::liveness::CoreLineErr> {
+        self.line_allowed(id, None)
+    }
+    fn line_allowed(
+        &self,
+        id: &str,
+        brief: Option<&str>,
+    ) -> Result<(), crate::liveness::CoreLineErr> {
         use crate::liveness::CoreLineErr;
         let meta = &self
             .entries
@@ -621,7 +628,13 @@ impl Sessions {
                             || l == id && ledger.coordinator(&t.place).as_deref() == Some(id)
                     })
             })
-            .any(|t| t.place.is_dir() && ledger.place(&t.place).auto)
+            .any(|t| {
+                t.place.is_dir()
+                    && match brief {
+                        Some(send) => crate::ledger::round::matches_brief(t, id, send),
+                        None => ledger.place(&t.place).auto,
+                    }
+            })
             .then_some(())
             .ok_or(CoreLineErr::Skipped(
                 "skipped: the seat is on no open task of a place with auto-advance on",
@@ -634,7 +647,7 @@ impl Sessions {
             return false;
         }
         if self.core_rows.contains(&row.id) {
-            return self.core_may(id).is_err();
+            return self.core_may(id).is_err() && self.line_allowed(id, Some(&row.id)).is_err();
         }
         if wake::is_joined_batch_row(self, &row.id) {
             return false;
@@ -660,9 +673,16 @@ impl Sessions {
         &mut self,
         id: &str,
         text: String,
-    ) -> Result<(), crate::liveness::CoreLineErr> {
-        use crate::liveness::CoreLineErr;
+    ) -> Result<Option<crate::delivery::Send>, crate::liveness::CoreLineErr> {
         self.core_may(id)?;
+        self.send_core_line(id, text)
+    }
+    fn send_core_line(
+        &mut self,
+        id: &str,
+        text: String,
+    ) -> Result<Option<crate::delivery::Send>, crate::liveness::CoreLineErr> {
+        use crate::liveness::CoreLineErr;
         let older: Vec<String> = self
             .entries
             .get(id)
@@ -677,19 +697,23 @@ impl Sessions {
                     .collect()
             })
             .unwrap_or_default();
-        if let Reply::Delivery { send } = self
+        let Reply::Delivery { send } = self
             .send_line(CORE, id, text)
             .map_err(CoreLineErr::Failed)?
-            && send.status == "queued"
-        {
+        else {
+            return Ok(None);
+        };
+        if matches!(send.status.as_str(), "queued" | "attempting") {
+            self.core_rows.insert(send.id.clone());
+        }
+        if send.status == "queued" {
             self.wake_rows.insert(send.id.clone());
-            self.core_rows.insert(send.id);
             for old in older {
                 self.finish_send(id, &old, "canceled")
                     .map_err(CoreLineErr::Failed)?;
             }
         }
-        Ok(())
+        Ok(Some(send))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
     /// A seat recorded on a ledger task: the level `task staff` opened it at, when it named one.
@@ -1509,4 +1533,43 @@ fn merge_policy_retires_only_fallback_cards() {
         kept,
         [None, Some("reviewed"), Some("proved"), Some("manual")]
     );
+}
+
+// Queue cancellation at shutdown or session exit can bypass finish_send.
+pub(super) fn reconcile_briefs(sessions: &Sessions) {
+    use crate::ledger::{Ledger, round};
+    let ledger = Ledger::open(&sessions.home);
+    let Ok(tasks) = ledger.list() else { return };
+    for task in tasks
+        .iter()
+        .filter(|t| t.closed.is_none() && round::pending(t))
+    {
+        let Some(seat) = round::latest(task) else {
+            continue;
+        };
+        let Some(d) = seat.brief_delivery.as_ref() else {
+            continue;
+        };
+        let id = &seat.session;
+        let send = d.send.as_deref().unwrap_or_default();
+        if !sessions.seat_now(id).live
+            || sessions.entries.get(id).is_some_and(|e| {
+                e.meta
+                    .send_log
+                    .iter()
+                    .any(|r| r.id == send && matches!(r.status.as_str(), "failed" | "canceled"))
+            })
+        {
+            round::failed(&ledger, id, send);
+        }
+    }
+}
+
+pub(crate) fn review_line(
+    sessions: &mut Sessions,
+    id: &str,
+    text: String,
+) -> Result<Option<crate::delivery::Send>, crate::liveness::CoreLineErr> {
+    sessions.line_allowed(id, Some(""))?;
+    sessions.send_core_line(id, text)
 }

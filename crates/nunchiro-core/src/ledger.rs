@@ -29,6 +29,7 @@ pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 pub mod review;
+pub(crate) mod round;
 mod staff; // a place's defaults and their serde helpers
 pub use defaults::SAFETY_LIMIT;
 mod view;
@@ -51,10 +52,10 @@ pub use close::{
 };
 use item::Stored;
 pub use item::{
-    Advance, Ask, AutoRisk, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemEvent,
-    ItemReceipt, Lesson, Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ProtectedSeen,
-    ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome,
-    Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
+    Advance, Ask, AutoRisk, Blocker, BriefBy, BriefDelivery, Closed, Custody, CustodyHolder,
+    ItemEvent, ItemReceipt, Lesson, Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen,
+    ProtectedSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal,
+    SignalOutcome, Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
 pub(crate) use item_ops::{DeriveFacts, answer_item_ask, derive_item_status, enrich_views};
 pub use item_ops::{
@@ -232,7 +233,9 @@ impl Ledger {
             let seen = stored.tasks.iter().map(|t| &t.place).chain(&stored.hosted);
             for place in seen.cloned().collect::<Vec<_>>() {
                 stored.places.entry(place).or_insert_with(|| Place {
+                    way: "team".into(),
                     seats: "ask".into(),
+                    profile: Some("classic".into()),
                     ..Place::default()
                 });
             }
@@ -368,8 +371,17 @@ impl Ledger {
                 .filter(|t| t.closed.is_some() && !t.is_board_manual())
                 .count();
             let mut over = closed.saturating_sub(CLOSED_KEPT);
+            let dependencies: std::collections::HashSet<_> = stored
+                .tasks
+                .iter()
+                .filter(|t| t.closed.is_none())
+                .flat_map(|t| t.after.iter().cloned())
+                .collect();
             stored.tasks.retain(|t| {
-                let drop = over > 0 && t.closed.is_some() && !t.is_board_manual();
+                let drop = over > 0
+                    && t.closed.is_some()
+                    && !t.is_board_manual()
+                    && !dependencies.contains(&t.id);
                 over -= drop as usize;
                 !drop
             });
@@ -634,6 +646,7 @@ impl Ledger {
         item: Option<NewItem<'_>>,
         now: u64,
     ) -> Result<(Task, bool), String> {
+        let checkout_base = round::in_checkout(place).then(|| head_of(place)).flatten();
         let req_id = trimmed_opt(item.as_ref().and_then(|i| i.request_id));
         let parent = trimmed_opt(item.as_ref().and_then(|i| i.parent));
         let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
@@ -718,6 +731,7 @@ impl Ledger {
                     orderer,
                     now,
                 )?;
+                task.checkout_base = checkout_base;
                 self.stamp_skills(&mut task);
                 s.next += 1;
                 s.tasks.push(task);
@@ -1135,6 +1149,7 @@ impl Ledger {
                     family: known.map(|k| k.1),
                     kind: None,
                     follows: None,
+                    brief_delivery: None,
                     briefed_by: None,
                     keep_open: false,
                     caps: None,
@@ -1184,8 +1199,9 @@ impl Ledger {
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if prior.contains(&seat.session) {
                     let old = std::mem::replace(&mut seat.session, next.into());
-                    if seat.follows.is_none() && old != next {
-                        seat.follows = Some(old);
+                    if old != next {
+                        round::reset_route(seat);
+                        seat.follows.get_or_insert(old);
                     }
                     seat.writes |= !read_only;
                     if seat.writes {
@@ -1264,7 +1280,7 @@ impl Ledger {
                 } else if let Some(prev) = prev {
                     let mut moved = prev.clone();
                     moved.session = next.into();
-                    moved.route = None;
+                    round::reset_route(&mut moved);
                     moved.writes |= !read_only;
                     if moved.writes {
                         moved.verdict = None;
@@ -1542,6 +1558,12 @@ pub fn revision(dir: &Path) -> Option<String> {
     if status.is_empty() {
         return Some(head);
     }
+    // Porcelain paths start at the repository root even for a place in a subdirectory.
+    let root = crate::process::git_read(dir, &["rev-parse", "--show-toplevel"], wait).ok()?;
+    let root = Path::new(std::ffi::OsStr::from_bytes(root.strip_suffix(b"\n")?));
+    if !root.is_absolute() {
+        return None;
+    }
     let mut h = sha2::Sha256::new();
     h.update(&status);
     let mut left = DIRTY_MAX;
@@ -1557,7 +1579,7 @@ pub fn revision(dir: &Path) -> Option<String> {
         {
             return None;
         }
-        let path = dir.join(inside);
+        let path = root.join(inside);
         let Ok(meta) = path.symlink_metadata() else {
             continue; // deleted: the listing says so
         };
@@ -1634,6 +1656,7 @@ fn build_new_task(
         seats: vec![],
         told: vec![],
         review: None,
+        checkout_base: None,
         protected_seen: None,
         proof_lines: None,
         auto_risk: AutoRisk::default(),

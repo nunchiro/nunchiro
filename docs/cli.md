@@ -1151,8 +1151,8 @@ Runs the place's configured judge in the `judge.rs` sandbox at the item's curren
 
 ### `nunchiro task pass`
 `nunchiro task pass ["<note>"] [--task <id>]` and `nunchiro task changes "<what must change>" [--task <id>]` record
-a review of the files as they are now. Only a seat of the task that does not write, or the owner, reviews; the
-builder cannot. The review holds for that revision only: after any edit the task reads `review` again. A note keeps its
+a review of the files as they are now. A reviewer needs a read-only verdict seat and a delivered `task review` brief for the current
+revision. The owner can also review directly. The review holds for that revision only: after any edit the task reads `review` again. A note keeps its
 lines, up to 4,000 characters: `task list` shows its first line, `task show <id>` and `--json` the whole note.
 
 ### `nunchiro task learn "<a lesson in one line>"`
@@ -1161,14 +1161,15 @@ proposes a lesson for the merge card (the newest two are kept). It becomes a not
 
 ### `nunchiro task way auto|always|manual`
 `nunchiro task way auto|always|manual --project DIR` sets the project's review policy. Only the owner can change it.
-Always is the default. A fresh reviewer must approve the current revision. The older words `team` and `strict` also mean Always.
+Auto is the default. With Always, a fresh reviewer must approve the current revision. The older words `team` and `strict` also mean Always.
 
 Auto requires review for risky changes, including edits to existing tests or files used by the judge, large changes,
 and work without a judge. For other changes, run `nunchiro task prove <id>`. The core must run the current judge
 on the exact commit. A receipt typed by a seat cannot replace that run.
 
 Manual (also `solo`) always shows a merge card. The owner decides whether to accept unreviewed work.
-In every mode, protected paths, requested reviews and outstanding changes from a review require a reviewer.
+In every mode, changes above five files or 80 lines, protected paths, requested reviews and outstanding
+changes from a review require a reviewer. This includes commits on the project checkout during a task.
 
 ### `nunchiro task ask-merge`
 `nunchiro task ask-merge <id>` checks the review policy for the current commits. Commit pending edits first.
@@ -1176,7 +1177,7 @@ When a card is required, the lead receives the owner's answer in the room. Other
 route allowed by the project's merge rules. Approval covers only the exact commits named in the answer.
 
 ### `nunchiro task done`
-`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the three-step close guard (refreshing linked PRs off-lock, refusing concurrent `item_changed` and missing `proof = core` receipts, and warning in Phase 1 `orch.close_guard = "warn"` or refusing under `"enforce"` when open work remains); owner closes are never refused and surface any open work as one confirm line. An agent marking work done must also satisfy the project's review policy.
+`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the three-step close guard (refreshing linked PRs off-lock, refusing concurrent `item_changed` and missing `proof = core` receipts, and refusing open work by default under `orch.close_guard = "enforce"` or warning when explicitly set to `"warn"`); owner closes are never refused and surface any open work as one confirm line. An agent marking work done must also satisfy the project's review policy.
 
 ### `nunchiro task seats ask|edits|auto`
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's

@@ -52,7 +52,7 @@ These rules are enforced by code or by the release build, not by instructions to
   the built-in Anthropic CLI integration use launch limits and a tool hook. This control covers files, not network access.
 - **G13. Outward actions ask first.** Recognized mail, calendar, posting and publishing actions wait for a card that
   shows the whole call. Approval has a 10-second undo, then works once, within 10 minutes. See N3 for the limits.
-- **G14. Review rules fail closed.** The review mode for agent changes is Always (the default), Auto or Manual. Paths you list
+- **G14. Review rules fail closed.** The review mode for agent changes is Always, Auto (the default) or Manual. Paths you list
   as protected need a reviewer in all three modes. Renames count as both paths. If Nunchiro cannot read the diff, it
   asks for a review. The protected list is empty until you fill it.
 - **G15. One writer at a time.** When a work item moves from a running writer to a new agent, Nunchiro stops the old agent

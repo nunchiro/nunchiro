@@ -21,10 +21,10 @@ const health = (name: string, cores = 10, active = 0) => ({
 
 /** The fleet on the socket. `aliases`: the SSH config candidates; `probe`: what a machine's folder search finds;
  *  `remote`: the labels of real local sessions the window is told run on `macbook`. */
-async function fleet(app: Page, specs: Spec[], opts: { aliases?: { name: string; host?: string }[]; origins?: Record<string, string>; probe?: Record<string, string[]>; localMax?: number; remote?: string[] } = {}) {
+async function fleet(app: Page, specs: Spec[], opts: { reverse?: boolean; aliases?: { name: string; host?: string }[]; origins?: Record<string, string>; probe?: Record<string, string[]>; localMax?: number; remote?: string[] } = {}) {
   const sent: Sent[] = [];
   const status = () => specs.map((m) => ({
-    machine: m.alias, status: 'x', error: null, channel: { state: m.state ?? 'up', since_ms: 0, local_protocol: 2, latency_ms: 30 },
+    machine: m.alias, display_name: opts.reverse ? 'MacBook' : undefined, status: 'x', error: null, channel: { state: m.state ?? 'up', since_ms: 0, local_protocol: 2, latency_ms: 30 },
     access: m.access ?? 'approval-required', projects: m.projects ?? {}, active_workers: m.active ?? 0,
     health: (m.state ?? 'up') === 'up' ? health(m.alias, m.cores ?? 10, m.active ?? 0) : undefined,
     policy: { placement: 'normal', pacing: 'automatic', max_workers: m.max ?? null }, folders: m.folders ?? {},
@@ -41,7 +41,7 @@ async function fleet(app: Page, specs: Spec[], opts: { aliases?: { name: string;
       if (r?.op === 'machine_status' && !r.label) return ok(msg.id, { type: 'machines', machines: status(), local: { label: 'This Mac', active_workers: 5, max_workers: opts.localMax ?? null }, health: health('This Mac', 10, 5), fleet: { runs_on: 'this' }, totals: { writable_machines: 1 + writable().length, read_only_machines: specs.length - writable().length, active_workers: 5, capacity: 24 } });
       if (r?.op === 'machine_status') return ok(msg.id, { type: 'machines', machines: status().filter((m) => m.machine === r.label) });
       if (r?.op === 'machine_details') return ok(msg.id, { type: 'machine_details', machines: writable().map((m) => ({ machine: m.alias, host: m.alias, user: null, port: null, keys: [], fingerprint: null, channel: { state: m.state ?? 'up', since_ms: 0, local_protocol: 2 }, access: m.access, projects: m.projects ?? {} })), local: { label: 'This Mac', active_workers: 5 } });
-      if (r?.op === 'links') return ok(msg.id, { type: 'links', machine_id: 'this', links: specs.map((m) => ({ from: 'this', to: m.alias, alias: m.alias, access: m.access ?? 'approval-required', transport: 'ssh', state: m.state === 'down' ? 'offline' : 'standby', editable: true })) });
+      if (r?.op === 'links') return ok(msg.id, { type: 'links', machine_id: '11111111-2222-4333-8444-555555555555', links: specs.map((m) => ({ from: '11111111-2222-4333-8444-555555555555', to: opts.reverse ? 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' : m.alias, alias: m.alias, access: m.access ?? 'approval-required', transport: 'ssh', state: m.state === 'down' ? 'offline' : 'standby', editable: true })).concat(opts.reverse ? [{ from: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', to: '11111111-2222-4333-8444-555555555555', alias: 'macbook', access: 'read-only', transport: 'ssh', state: 'standby', editable: false }] : []) });
       if (r?.op === 'machine_aliases') return ok(msg.id, { type: 'machine_aliases', aliases: opts.aliases ?? [] });
       if (r?.op === 'machine_policy') return ok(msg.id, { type: 'ack' });
       if (r?.op === 'remote' && (r.request as Sent).op === 'health') return ok(msg.id, { type: 'health', health: health(String(r.machine), 16) });
@@ -530,4 +530,30 @@ test('role_note_input_and_list_meter_gap_and_light_empty_cells: role note fits p
   const cellsBox = (await row.locator('.mach-cells').boundingBox())!;
   const numBox = (await row.locator('.mach-num').boundingBox())!;
   expect(numBox.x - (cellsBox.x + cellsBox.width)).toBeGreaterThanOrEqual(6);
+});
+
+test('bidirectional map and read-only incoming detail', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await fleet(app, TWO, { reverse: true });
+  await openMachines(app);
+  await expect(page(app).locator('[data-edge="macbook"] .mach-edge-arrow')).toHaveCount(2);
+  await openNode(app, 'macbook');
+  const peer = detail(app, 'macbook');
+  await peer.getByText('1 set here · 1 set on the other machine').click();
+  await expect(peer.locator('.mach-links li')).toHaveCount(2);
+  await expect(peer.locator('.mach-links li').last()).toContainText('MacBook → This Mac · Read only · set on MacBook');
+  await expect(peer.locator('.mach-links button')).toContainText('This Mac → MacBook');
+  expect(await app.locator('body').innerText()).not.toMatch(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i);
+  await expect(peer.locator('.mach-links button')).toHaveCount(1);
+});
+
+test('incoming arrow uses its own access', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await fleet(app, TWO, { reverse: true });
+  await openMachines(app);
+  await expect(app.locator('.settings .ssum')).toContainText('Links 1');
+  const arrows = page(app).locator('[data-edge="macbook"] .mach-edge-arrow');
+  await expect(arrows).toHaveCount(2);
+  const fills = await arrows.evaluateAll(nodes => nodes.map(n => getComputedStyle(n).fill));
+  expect(fills[1]).not.toBe(fills[0]);
 });

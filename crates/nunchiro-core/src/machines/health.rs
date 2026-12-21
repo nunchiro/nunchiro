@@ -152,6 +152,10 @@ pub struct Accepts {
     pub reasons: Vec<String>,
 }
 
+pub fn valid_peer_id(id: &str) -> bool {
+    store::valid_id(id) && id != "unknown"
+}
+
 /// Stable per-core machine identity persisted in `<home>/machine-id` (survives alias renames).
 pub fn machine_id(home: &Path) -> String {
     let path = home.join(MACHINE_ID_FILE);

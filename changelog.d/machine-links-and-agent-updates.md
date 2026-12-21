@@ -1,0 +1,2 @@
+- Settings shows machine names and both directions even after a restart when two Macs link to each other, with incoming access shown as read-only information.
+- Agent update badges open a menu with update actions or a Homebrew Cask command you can copy.

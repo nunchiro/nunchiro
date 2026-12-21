@@ -294,6 +294,29 @@ pub fn set_fields(
     Ok(file.to_v1_shadow())
 }
 
+// The flattened v2 metadata survives older writers and is removed when the alias is forgotten.
+const PEER_ID: &str = "peer_machine_id";
+
+pub(crate) fn learned_peer<'a>(
+    file: &'a super::policy::MetaFileV2,
+    alias: &str,
+) -> Option<&'a str> {
+    file.machines.get(alias)?.extra.get(PEER_ID)?.as_str()
+}
+
+pub(super) fn save_peer(home: &Path, mut file: super::policy::MetaFileV2, alias: &str, id: &str) {
+    if learned_peer(&file, alias) != Some(id) {
+        file.machines
+            .entry(alias.into())
+            .or_default()
+            .extra
+            .insert(PEER_ID.into(), id.into());
+        if let Err(error) = super::policy::save_v2(home, &file) {
+            eprintln!("machine identity not saved: {error}");
+        }
+    }
+}
+
 /// Removes `alias` metadata and records a single idempotent cleanup notice if any projects had their
 /// default machine reset to This Mac.
 pub fn remove_machine(

@@ -45,7 +45,7 @@ fn link_state(sessions: &Sessions, alias: &str) -> String {
     }
 }
 
-/// Read-only view of all outgoing links from this core (writable and `Read only`).
+/// Local links followed by any matching reverse links advertised on live channels.
 pub(crate) fn link_views(
     sessions: &Sessions,
     home: &Path,
@@ -53,18 +53,41 @@ pub(crate) fn link_views(
     let from = health::machine_id(home);
     let v2 = policy::load_v2_or_default(home);
     let writable = sessions.remote_aliases(known(home)?);
+    let aliases: std::collections::BTreeSet<_> = writable
+        .iter()
+        .chain(v2.machines.keys())
+        .map(|a| a.to_ascii_lowercase())
+        .collect();
+    let target = |alias: &str| {
+        let live = sessions
+            .remote
+            .health
+            .get(alias)
+            .map(|h| h.machine.id.as_str());
+        let channel = sessions
+            .remote
+            .channels
+            .get(alias)
+            .filter(|c| c.state == ChannelState::Up)
+            .and_then(|c| c.peer.as_ref())
+            .map(|(id, _)| id.as_str());
+        live.or(channel)
+            .or_else(|| meta::learned_peer(&v2, alias))
+            .filter(|id| {
+                health::valid_peer_id(id)
+                    && *id != from
+                    && !aliases.contains(&id.to_ascii_lowercase())
+            })
+            .unwrap_or(alias)
+            .to_owned()
+    };
     let mut views = Vec::new();
     for alias in writable {
         if v2.is_read_only(&alias) {
             continue;
         }
         let cfg = sessions.machine_config(&alias);
-        let to = sessions
-            .remote
-            .health
-            .get(&alias)
-            .map(|h| h.machine.id.clone())
-            .unwrap_or_else(|| alias.clone());
+        let to = target(&alias);
         let transport = sessions
             .remote
             .transports
@@ -85,12 +108,7 @@ pub(crate) fn link_views(
         let Some(ro) = &entry.read_only else {
             continue;
         };
-        let to = sessions
-            .remote
-            .health
-            .get(alias)
-            .map(|h| h.machine.id.clone())
-            .unwrap_or_else(|| alias.clone());
+        let to = target(alias);
         let transport = if tailscale::is_tailscale_transport(&ro.transport)
             || tailscale::classify_host(ro.host.as_deref(), alias) == "tailscale"
             || sessions
@@ -113,7 +131,38 @@ pub(crate) fn link_views(
             editable: true,
         });
     }
+    append_inbound(sessions, &from, &mut views);
     Ok((from, views))
+}
+
+fn append_inbound(sessions: &Sessions, local: &str, views: &mut Vec<LinkView>) {
+    let mut inbound = BTreeMap::new();
+    for view in views.iter() {
+        let Some(alias) = &view.alias else { continue };
+        let Some((id, link)) = sessions
+            .remote
+            .channels
+            .get(alias)
+            .filter(|c| c.state == ChannelState::Up)
+            .and_then(|c| c.peer.as_ref())
+        else {
+            continue;
+        };
+        let Some(link) = link else { continue };
+        if id != &view.to || id == alias || link.to != local {
+            continue;
+        }
+        inbound.entry(alias.clone()).or_insert_with(|| LinkView {
+            alias: Some(alias.clone()),
+            editable: false,
+            from: id.clone(),
+            to: link.to.clone(),
+            access: link.access,
+            transport: link.transport.clone(),
+            state: link.state.clone(),
+        });
+    }
+    views.extend(inbound.into_values());
 }
 
 /// RAII guard for `remote.updating_access`: guarantees cleanup even on panic or early return.

@@ -1,5 +1,5 @@
 // Ticket 358, mock #update: the 새 버전 popover (지금 업데이트, 명령 복사) and 모두 업데이트 (n). Every fact here is the core's
-// (agent_update.rs `Row`); the window never builds a command and a start sends the tool name alone.
+// (agent_update.rs `Row`); installer commands come from the core. Homebrew instructions are copy-only.
 // Adapted from T3 Code apps/web/src/components/settings/ProviderInstanceCard.tsx, apps/web/src/components/ProviderUpdatesAction.tsx
 // and apps/web/src/components/ProviderUpdateLaunchNotification.logic.ts (MIT, Copyright (c) 2026 T3 Tools Inc., commit d14ace8),
 // with the one-lock-per-installer rule of apps/server/src/provider/providerMaintenanceCommandCoordinator.ts.
@@ -73,15 +73,20 @@ export function UpdateMark({ t, core, tool, path, inline }: { t: T; core: CoreCl
   const reveal = () => {
     if (pop.current?.open) pop.current.querySelector('.acct-menu')?.scrollIntoView({ block: 'nearest' });
   };
-  const mark = !row?.newer || row.run ? null : row.command ? (
+  const command = row?.command || (row?.cask ? `brew upgrade --cask ${row.cask}` : null);
+  const mark = !row?.newer || row.run ? null : command ? (
     // The row toggles on any click that is not a button, and a portal still bubbles to it.
     <details ref={pop} className="acct-more upd-pop" onClick={(e) => e.stopPropagation()} onToggle={reveal}>
       <summary className="upd">{label}</summary>
       <div className="acct-menu">
-        <button type="button" className="acct-link" disabled={busy || isRemote} onClick={() => update(row.tool)}>
-          {t('providerUpdateUi.now')}
-        </button>
-        <button type="button" className="acct-link" onClick={() => (void copyText(row.command!), close())}>
+        {row.command ? (
+          <button type="button" className="acct-link" disabled={busy || isRemote} onClick={() => update(row.tool)}>
+            {t('providerUpdateUi.now')}
+          </button>
+        ) : (
+          <span className="upd-hint">{t('providerUpdate.caskHint', { cask: row.cask! })}</span>
+        )}
+        <button type="button" className="acct-link" onClick={() => (void copyText(command), close())}>
           {t('providerUpdateUi.copy')}
         </button>
         <ErrorLine t={t} error={error} className="upd-err" />

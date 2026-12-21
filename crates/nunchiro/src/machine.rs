@@ -1,7 +1,7 @@
 //! v1a-06: public status command and the SSH stdin relay (owner authority on that host).
 use nunchiro_core::{api::*, machines};
 use std::{
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     path::Path,
     time::Duration,
 };
@@ -241,7 +241,8 @@ fn format_meta_confirmation(
     format!("{label}  workers:{cap}{role}")
 }
 // V2-12m-a: the long-lived relay on the ControlMaster. It says hello first, then pushes this core's rows whenever
-// they change. It reads nothing from the channel and ends when the master closes its stdin or stops reading.
+// they change. The optional first input line names the only reverse link to report.
+// An old master sends nothing. Its open stdin still controls the relay lifetime.
 fn stream(home: &Path) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     let hello = serde_json::json!({
@@ -253,12 +254,24 @@ fn stream(home: &Path) -> Result<(), String> {
     writeln!(out, "{hello}")
         .and_then(|()| out.flush())
         .map_err(|e| e.to_string())?;
-    std::thread::spawn(|| {
-        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut input = std::io::stdin().lock();
+        let mut id = String::new();
+        if input.by_ref().take(82).read_line(&mut id).is_ok()
+            && id.ends_with('\n')
+            && machines::health::valid_peer_id(id.trim())
+        {
+            let _ = tx.send(id.trim().to_owned());
+        }
+        let _ = std::io::copy(&mut input, &mut std::io::sink());
         std::process::exit(0);
     });
     super::ensure_core(home)?;
     let mut last = String::new();
+    let mut peer = None;
+    let mut last_link = String::new();
+    let mut next_check = std::time::Instant::now();
     loop {
         // shortcut: the core has no push API, so this reads it over the local socket every 200 ms (never an SSH
         // request); upgrade to a core event stream when one exists.
@@ -276,9 +289,48 @@ fn stream(home: &Path) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             last = line;
         }
+        if let Ok(id) = rx.try_recv() {
+            peer = Some(id);
+        }
+        if let Some(id) = &peer
+            && std::time::Instant::now() >= next_check
+        {
+            let line = peer_link(home, id);
+            if line != last_link {
+                writeln!(out, "{line}")
+                    .and_then(|()| out.flush())
+                    .map_err(|e| e.to_string())?;
+                last_link = line;
+            }
+            next_check = std::time::Instant::now() + Duration::from_secs(5);
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+fn unique_peer_link(
+    links: Vec<machines::policy::LinkView>,
+    id: &str,
+) -> Option<machines::policy::LinkView> {
+    let mut matches = links.into_iter().filter(|l| l.editable && l.to == id);
+    let mut link = matches.next()?;
+    if matches.next().is_some() || link.alias.as_deref() == Some(id) {
+        return None;
+    }
+    link.alias = None;
+    Some(link)
+}
+
+// Only the local socket is queried. Never echo received links or disclose other aliases.
+fn peer_link(home: &Path, id: &str) -> String {
+    let machine_id = machines::health::machine_id(home);
+    let link = match super::call_local(home, Request::Machine(MachineReq::Links)) {
+        Ok(Reply::Links { links, .. }) => unique_peer_link(links, id),
+        _ => None,
+    };
+    serde_json::json!({"type":"peer", "machine_id":machine_id, "link":link}).to_string()
+}
+
 fn answer_item(request: &Request) -> Option<&str> {
     match request {
         Request::Approval(ApprovalReq::Answer { item, .. })
@@ -338,51 +390,5 @@ fn claim(home: &Path, item: &str) -> Result<std::path::PathBuf, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{format_meta_confirmation, parse_relay_request};
-    use nunchiro_core::api::{Request, SessionReq};
-    use nunchiro_core::machines::meta::{Meta, MetaTarget};
-
-    #[test]
-    fn meta_confirmation_formats_this_mac_and_alias_with_role_and_cap() {
-        let meta = |role: Option<&str>, max_workers| Meta {
-            role_note: role.map(str::to_owned),
-            max_workers,
-        };
-        let mbp = MetaTarget::Alias {
-            alias: "mbp".into(),
-        };
-        assert_eq!(
-            format_meta_confirmation(&MetaTarget::ThisMac, &meta(Some("orchestrator"), Some(4))),
-            "This Mac  workers:4  orchestrator"
-        );
-        assert_eq!(
-            format_meta_confirmation(&MetaTarget::ThisMac, &Meta::default()),
-            "This Mac  workers:unlimited"
-        );
-        assert_eq!(
-            format_meta_confirmation(&mbp, &meta(Some("heavy builds"), None)),
-            "mbp  workers:unlimited  heavy builds"
-        );
-        assert_eq!(
-            format_meta_confirmation(&mbp, &meta(None, Some(2))),
-            "mbp  workers:2"
-        );
-    }
-
-    #[test]
-    fn relay_rejects_duplicate_keys_in_request_payload() {
-        let v = env!("CARGO_PKG_VERSION");
-        let ok = format!(r#"{{"version":"{v}","request":{{"op":"list"}}}}"#);
-        assert!(matches!(
-            parse_relay_request(ok.as_bytes()),
-            Ok(Request::Session(SessionReq::List))
-        ));
-        let dup_op = format!(r#"{{"version":"{v}","request":{{"op":"list","op":"health"}}}}"#);
-        assert!(parse_relay_request(dup_op.as_bytes()).is_err());
-        let dup_nested = format!(
-            r#"{{"version":"{v}","request":{{"op":"forwarded","caller":{{"id":"c","id":"x","project":"/p"}},"request":{{"op":"list"}}}}}}"#
-        );
-        assert!(parse_relay_request(dup_nested.as_bytes()).is_err());
-    }
-}
+#[path = "machine_tests.rs"]
+mod tests;

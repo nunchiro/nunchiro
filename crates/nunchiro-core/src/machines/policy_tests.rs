@@ -703,6 +703,7 @@ fn read_only_link_refuses_every_non_read_request() {
                 remote_version: Some("0.1.101".into()),
                 latency_ms: Some(10),
                 slot: 0,
+                peer: None,
                 remote_chat: true,
             },
         );

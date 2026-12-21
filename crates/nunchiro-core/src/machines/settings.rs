@@ -550,8 +550,7 @@ mod tests {
                 remote_version: Some("0.1.1".into()),
                 latency_ms: None,
                 error: Some("version mismatch".into()),
-                slot: 0,
-                remote_chat: false,
+                ..crate::machines::Channel::new(0)
             },
         );
         let reg = Mutex::new(s);

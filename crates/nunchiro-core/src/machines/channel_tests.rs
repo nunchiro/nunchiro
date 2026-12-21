@@ -1,4 +1,4 @@
-use super::{Stop, accept, clean};
+use super::{Channel, ChannelState, Stop, accept, clean, set};
 use crate::api::{MachineReq, Request, Session};
 use crate::machines::policy::{Action, LinkAccess};
 use crate::queue::Attention;
@@ -260,4 +260,172 @@ fn clean_sanitizes_and_bounds_peer_activity() {
     row.attention.activity = Some("  \x1b[31m\n\t ".into());
     let cleaned_blank = clean("macbook", vec![row]);
     assert_eq!(cleaned_blank[0].attention.activity, None);
+}
+
+#[test]
+fn inbound_link_view_is_bound_to_the_connected_alias() {
+    with_peer(|registry, home, stop, frame| {
+        let id = super::super::health::machine_id(home);
+        let push = |frame: &serde_json::Value| {
+            accept(registry, "studio", stop, frame.to_string().as_bytes())
+        };
+        let views = || {
+            machine_links::link_views(&registry.lock().unwrap(), home)
+                .unwrap()
+                .1
+        };
+        push(&frame);
+        push(&frame);
+        let links = views();
+        assert_eq!(links.len(), 2, "expected outbound and inbound links");
+        assert_eq!(links[0].to, "peer-id");
+        let incoming = &links[1];
+        assert!(!incoming.editable);
+        assert_eq!(incoming.alias.as_deref(), Some("studio"));
+        assert_eq!(incoming.from, "peer-id");
+        assert_eq!(incoming.to, id);
+        assert_eq!(incoming.access, LinkAccess::ReadOnly);
+        let mut unrelated = frame.clone();
+        unrelated["link"]["to"] = "elsewhere".into();
+        push(&unrelated);
+        assert_eq!(views().len(), 1);
+        push(&frame);
+        set(
+            &mut registry.lock().unwrap(),
+            "studio",
+            ChannelState::Down,
+            None,
+        );
+        assert_eq!(views().len(), 1);
+    });
+}
+
+fn with_peer(check: impl FnOnce(&Mutex<Sessions>, &std::path::Path, &Stop, serde_json::Value)) {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("incoming-{}", crate::store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+    super::super::remember(&home, "studio").unwrap();
+    let mut s = Sessions::open(&home).unwrap();
+    let id = super::super::health::machine_id(&home);
+    let mut channel = Channel::new(1);
+    channel.state = ChannelState::Up;
+    s.remote.channels.insert("studio".into(), channel);
+    let registry = Mutex::new(s);
+    let stop = Stop {
+        core: Arc::default(),
+        machine: Arc::default(),
+        retry: Arc::default(),
+        pinned: Arc::new(AtomicBool::new(true)),
+        last_used: Arc::default(),
+    };
+    let frame = serde_json::json!({"type":"peer","machine_id":"peer-id","link":{
+        "from":"peer-id","to":id,"access":"read-only","transport":"ssh","state":"standby","editable":true
+    }});
+    check(&registry, &home, &stop, frame);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn ingress_discards_oversized_peer_transport() {
+    with_peer(|registry, _, stop, mut frame| {
+        frame["link"]["transport"] = "x".repeat(65536).into();
+        accept(registry, "studio", stop, frame.to_string().as_bytes());
+        assert!(
+            registry.lock().unwrap().remote.channels["studio"]
+                .peer
+                .as_ref()
+                .unwrap()
+                .1
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn duplicate_peer_ids_preserve_both_local_aliases() {
+    with_peer(|registry, home, stop, frame| {
+        super::super::remember(home, "alpha").unwrap();
+        let mut channel = Channel::new(2);
+        channel.state = ChannelState::Up;
+        registry
+            .lock()
+            .unwrap()
+            .remote
+            .channels
+            .insert("alpha".into(), channel);
+        for alias in ["studio", "alpha"] {
+            accept(registry, alias, stop, frame.to_string().as_bytes());
+        }
+        let views = || {
+            machine_links::link_views(&registry.lock().unwrap(), home)
+                .unwrap()
+                .1
+        };
+        assert_eq!(views().iter().filter(|l| !l.editable).count(), 2);
+        accept(
+            registry,
+            "alpha",
+            stop,
+            br#"{"type":"peer","machine_id":"studio","link":null}"#,
+        );
+        assert!(
+            !views()
+                .iter()
+                .any(|l| l.alias.as_deref() == Some("alpha") && l.to == "studio")
+        );
+    });
+}
+
+#[test]
+fn health_binding_survives_conflicting_stream_and_restart() {
+    with_peer(|registry, home, stop, frame| {
+        let mut snap = super::super::health::collect_counts(home, 0, 0);
+        snap.machine.id = "trusted-peer".into();
+        {
+            let mut s = registry.lock().unwrap();
+            assert!(super::learn_peer(&s, "studio", &snap.machine.id));
+            s.remote.health.insert("studio".into(), snap);
+        }
+        accept(registry, "studio", stop, frame.to_string().as_bytes());
+        let check = |s: &Sessions| {
+            let links = machine_links::link_views(s, home).unwrap().1;
+            assert_eq!(links.len(), 1);
+            assert_eq!(links[0].to, "trusted-peer");
+        };
+        check(&registry.lock().unwrap());
+        check(&Sessions::open(home).unwrap());
+    });
+}
+
+#[test]
+fn learn_peer_rejects_read_only_host_and_wrong_case_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Sessions::open(dir.path()).unwrap();
+    let mut file = super::super::policy::MetaFileV2::default();
+    let entry = file.machines.entry("studio".into()).or_default();
+    entry.read_only = Some(super::super::policy::ReadOnlyLink {
+        host: Some("studio.local".into()),
+        ..Default::default()
+    });
+    super::super::policy::save_v2(dir.path(), &file).unwrap();
+
+    assert!(!super::learn_peer(
+        &s,
+        "studio.local",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    ));
+    assert!(!super::learn_peer(
+        &s,
+        "Studio",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    ));
+    let after = super::super::policy::load_v2(dir.path()).unwrap();
+    assert!(!after.machines.contains_key("studio.local"));
+    assert!(!after.machines.contains_key("Studio"));
+    assert!(super::learn_peer(
+        &s,
+        "studio",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    ));
 }

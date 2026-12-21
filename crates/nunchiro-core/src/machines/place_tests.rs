@@ -1799,6 +1799,7 @@ fn resume_continues_remote_and_local_only_class_by_agent_session_id() {
             remote_version: None,
             latency_ms: None,
             slot: 1,
+            peer: None,
             remote_chat: false,
         },
     );
@@ -1967,6 +1968,7 @@ fn remote_session_cannot_chain_onto_second_peer() {
             remote_version: None,
             latency_ms: None,
             slot: 1,
+            peer: None,
             remote_chat: false,
         },
     );
@@ -2876,6 +2878,7 @@ fn protocol_two_peer_accepted_for_ordinary_placed_start_and_refused_for_typed_pe
             remote_version: None,
             latency_ms: None,
             slot: 1,
+            peer: None,
             remote_chat: false,
         },
     );

@@ -8,7 +8,7 @@ use std::{
     collections::BTreeSet,
     ffi::OsString,
     fs,
-    io::Read,
+    io::{Read, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::Stdio,
@@ -149,6 +149,9 @@ pub struct Channel {
     /// Milliseconds from starting ssh to the relay hello: the one-shot status time of the last connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u64>,
+    /// Informational only, scoped to this live stream. Never used to route or authorize requests.
+    #[serde(skip)]
+    pub(crate) peer: Option<(String, Option<PeerLink>)>,
     // The control socket's name in `mux/`.
     #[serde(skip)]
     pub slot: usize,
@@ -157,9 +160,10 @@ pub struct Channel {
     pub(crate) remote_chat: bool,
 }
 impl Channel {
-    fn new(slot: usize) -> Self {
+    pub(super) fn new(slot: usize) -> Self {
         Self {
             slot,
+            peer: None,
             remote_chat: false,
             state: ChannelState::Connecting,
             since_ms: crate::queue::now_ms(),
@@ -498,6 +502,7 @@ fn set(s: &mut Sessions, alias: &str, state: ChannelState, error: Option<String>
         return;
     };
     if channel.state == ChannelState::Up && state != ChannelState::Up {
+        channel.peer = None;
         channel.latency_ms = None;
     }
     if channel.state != state {
@@ -539,6 +544,10 @@ fn attempt(
         Ok(child) => child,
         Err(e) => return End::Lost(format!("machine {alias}: SSH {e}")),
     };
+    // Older relays drain stdin. Keep it open as the master's lifetime signal.
+    if let Some(input) = child.stdin.as_mut() {
+        let _ = writeln!(input, "{}", super::health::machine_id(home));
+    }
     let end = stream(&mut child, registry, alias, stopping, step, was_up);
     // The master's group ends here, before wait() frees its PID (and with the core: its stdin closes on exit).
     unsafe {
@@ -693,6 +702,85 @@ fn wait_readable(fds: [std::os::fd::RawFd; 2]) {
         TIMED_WAITS.set(TIMED_WAITS.get() + 1);
     }
 }
+#[derive(Debug, Clone)]
+pub(crate) struct PeerLink {
+    pub to: String,
+    pub access: super::policy::LinkAccess,
+    pub transport: String,
+    pub state: String,
+}
+
+impl PeerLink {
+    fn bounded(id: &str, link: super::policy::LinkView) -> Option<Self> {
+        if !link.editable
+            || link.from != id
+            || !super::health::valid_peer_id(&link.to)
+            || !matches!(
+                link.transport.as_str(),
+                "ssh" | "tailscale" | "ssh+tailscale"
+            )
+            || !matches!(
+                link.state.as_str(),
+                "standby" | "in_use" | "offline" | "update_needed" | "updating_access"
+            )
+        {
+            return None;
+        }
+        Some(Self {
+            to: link.to,
+            access: link.access,
+            transport: link.transport,
+            state: link.state,
+        })
+    }
+}
+
+// Called under the registry lock, like other metadata edits. Never create a link for a probe.
+pub(crate) fn learn_peer(s: &Sessions, alias: &str, id: &str) -> bool {
+    let home = s.home();
+    if !super::health::valid_peer_id(id) || id == super::health::machine_id(home) {
+        return false;
+    }
+    let (Ok(known), Ok(file)) = (super::known(home), super::policy::load_v2(home)) else {
+        return false;
+    };
+    let aliases = s.remote_aliases(known);
+    let is_ro_alias = file
+        .machines
+        .get(alias)
+        .is_some_and(|e| e.read_only.is_some());
+    if (!aliases.iter().any(|a| a == alias) && !is_ro_alias)
+        || aliases
+            .iter()
+            .chain(file.machines.keys())
+            .any(|a| a.eq_ignore_ascii_case(id))
+    {
+        return false;
+    }
+    super::meta::save_peer(home, file, alias, id);
+    true
+}
+
+fn accept_peer(s: &mut Sessions, alias: &str, stopping: &Stop, id: String, link: Option<PeerLink>) {
+    if stopping.stopped()
+        || s.remote
+            .channels
+            .get(alias)
+            .is_none_or(|c| c.state != ChannelState::Up)
+    {
+        return;
+    }
+    let allowed = s
+        .remote
+        .health
+        .get(alias)
+        .is_none_or(|h| h.machine.id == id)
+        && learn_peer(s, alias, &id);
+    if let Some(channel) = s.remote.channels.get_mut(alias) {
+        channel.peer = allowed.then_some((id, link));
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Line {
@@ -701,6 +789,10 @@ enum Line {
         version: String,
         #[serde(default)]
         capabilities: Vec<String>,
+    },
+    Peer {
+        machine_id: String,
+        link: Option<super::policy::LinkView>,
     },
     Sessions {
         sessions: Vec<Session>,
@@ -825,12 +917,21 @@ fn apply_pushed_rows(
 
 // A malformed, unknown or repeated-hello line is dropped; a sessions line replaces this alias' rows.
 fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8]) {
-    let Ok(Line::Sessions {
-        sessions,
-        ssh_login,
-    }) = serde_json::from_slice(line)
-    else {
-        return;
+    let (sessions, ssh_login) = match serde_json::from_slice(line) {
+        Ok(Line::Sessions {
+            sessions,
+            ssh_login,
+        }) => (sessions, ssh_login),
+        Ok(Line::Peer { machine_id, link }) => {
+            if super::health::valid_peer_id(&machine_id) {
+                let link = link.and_then(|l| PeerLink::bounded(&machine_id, l));
+                if let Ok(mut s) = registry.lock() {
+                    accept_peer(&mut s, alias, stopping, machine_id, link);
+                }
+            }
+            return;
+        }
+        _ => return,
     };
     let home = {
         let Ok(s) = registry.lock() else {

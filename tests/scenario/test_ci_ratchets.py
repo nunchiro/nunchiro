@@ -771,7 +771,10 @@ class Wired(unittest.TestCase):
 
     def test_ci_guard_protects_skip_deciders_and_architecture_ratchets(self):
         guard = (ROOT / ".github/workflows/ci-guard.yml").read_text()
+        revert = (ROOT / ".github/scripts/auto-revert.sh").read_text()
         pattern = re.search(r"grep -E '([^']+)'", guard).group(1)
+        revert_pattern = re.search(r"grep -E '([^']+)'", revert).group(1)
+        self.assertEqual(revert_pattern, pattern, "auto-revert.sh must check the exact same gate paths as ci-guard.yml")
         rx = re.compile(pattern)
         for path in (
             ".github/workflows/ci.yml",
@@ -782,10 +785,14 @@ class Wired(unittest.TestCase):
             "scripts/docs-only.sh",
             "scripts/web-only.sh",
             "scripts/check-app.sh",
+            "scripts/check-personal-data.sh",
+            "scripts/check-messages.sh",
             "scripts/fn-sizes.py",
             "scripts/arch-edges.py",
             "scripts/arch-ratchet.py",
             "scripts/test-deadlines.py",
+            "scripts/nextest.toml",
+            "scripts/measure/scorecard.py",
         ):
             self.assertRegex(path, rx, f"ci-guard must protect {path}")
         for unrelated in ("scripts/pre-pr.sh", "web/src/App.tsx", "crates/nunchiro-core/src/lib.rs"):
@@ -797,8 +804,7 @@ class Wired(unittest.TestCase):
         self.assertEqual(re.search(r"^    needs: (.*)$", job, re.M).group(1), "[changes]")
         self.assertEqual(
             self.cond(job),
-            "!cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'"
-            " && !(github.event_name == 'push' && needs.changes.outputs.tested == 'true')",
+            "!cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'",
         )
         self.assertIn("rustup target add aarch64-apple-darwin", job)
         self.assertIn("cargo test --locked -p nunchiro-vocab -p nunchiro-wire -p nunchiro-safety --features nunchiro-wire/schema", job)
@@ -813,8 +819,11 @@ class Wired(unittest.TestCase):
                                   event="pull_request", ready="false", docs_only="true"))
         self.assertTrue(self.gate({**off, "rust-linux": "skipped", "rust-build": "skipped", "rust-test": "skipped", "app": "skipped"},
                                   event="pull_request", ready="false", web_only="true"))
-        self.assertTrue(self.gate({**off, "rust-linux": "skipped", "rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"},
+        # on push(main), rust-linux runs (short-circuiting on exact cache-hit) so main always primes linux-rust-contracts
+        self.assertTrue(self.gate({**off, "rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"},
                                   event="push", tested="true"))
+        self.assertFalse(self.gate({**off, "rust-linux": "skipped", "rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"},
+                                   event="push", tested="true"))
         self.assertFalse(self.gate({**off, "rust-linux": "skipped"}, event="push", tested="false", queued="true"))
 
     def test_queued_push_uses_exact_cache_hit_and_skips_unused_archive_steps(self):
@@ -827,7 +836,7 @@ class Wired(unittest.TestCase):
             self.assertIn("!(github.event_name == 'push' && needs.changes.outputs.queued == 'true')", step, cmd)
         warm = next(s for s in self.steps(rust) if "Warm dependency cache on post-queue push to main" in s)
         self.assertIn("github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true'", warm)
-        self.assertIn("cargo build --locked --workspace --bin nunchiro --test version", warm)
+        self.assertIn("cargo clippy --locked --workspace --all-targets -- -D warnings && cargo build --locked --workspace --bin nunchiro --test version", warm)
         app = self.job("app")
         self.assertIn("id: app_rust_cache\n", app)
         helper_step = next(s for s in self.steps(app) if "sh helper/build-helper.sh" in s)

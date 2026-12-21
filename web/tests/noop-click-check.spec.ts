@@ -151,17 +151,24 @@ function ratchet(state: string, found: string[]) {
   expect(r.status, r.stderr).toBe(0);
 }
 
+/** Loads a clean same-origin HTML fixture (no mounted app or background WebSocket RPCs) with `seed()`'s `__ux` init script. */
+async function openSynthetic(page: Ctx['page'], body: string) {
+  await page.route('**/__noop_synthetic__', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><body>${body}</body></html>` }));
+  await page.goto('/__noop_synthetic__');
+}
+
 // Synthetic (not the RC2c build): the chat's "Answer in Decisions" row dispatched an event nobody heard (owner, 11-04), so the
 // click changed nothing. On RC2c ff220558 the real button still works in these fixtures (the widget is in the default
 // layout), so the dead case is pinned here with a page of its own. This does not prove the old build.
 test('noop_click_check_catches_answer_in_decisions', async ({ page, chatCore }) => {
   const c = await seed(page, chatCore, true);
-  await page.goto('/');
-  await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
-  await page.evaluate(() => {
-    document.body.innerHTML = `<style>button,a{cursor:pointer;display:block;width:140px;height:24px}</style>
+  await openSynthetic(
+    page,
+    `<style>button,a{cursor:pointer;display:block;width:140px;height:24px}</style>
       <div class="dline"><button id="dead">Answer in Decisions</button></div>
-      <button id="live">Open</button><button id="focus">Focus</button><input id="field">`;
+      <button id="live">Open</button><button id="focus">Focus</button><input id="field">`,
+  );
+  await page.evaluate(() => {
     // The dead one: an event with no listener. The live one adds a node; the third moves the focus to another element.
     document.getElementById('dead')!.onclick = () => window.dispatchEvent(new CustomEvent('nunchiro:decisions.open', { detail: { session: 'x' } }));
     document.getElementById('live')!.onclick = () => document.body.append(document.createElement('hr'));
@@ -220,13 +227,14 @@ for (const state of STATES)
 // a toggle whose aria-pressed flips on click is not; a radio that the walk saw turn off (its sibling was clicked) is not clicked.
 test('noop_click_static_pressed_still_caught', async ({ page, chatCore }) => {
   const c = await seed(page, chatCore, true);
-  await page.goto('/');
-  await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
-  await page.evaluate(() => {
-    document.body.innerHTML = `<style>button{cursor:pointer;display:block;width:140px;height:24px}</style>
+  await openSynthetic(
+    page,
+    `<style>button{cursor:pointer;display:block;width:140px;height:24px}</style>
       <button id="static" aria-pressed="true">Static</button>
       <button id="toggle" aria-pressed="true">Toggle</button>
-      <div role="radiogroup"><button id="ra" role="radio" aria-checked="true">RadioA</button><button id="rb" role="radio" aria-checked="false">RadioB</button></div>`;
+      <div role="radiogroup"><button id="ra" role="radio" aria-checked="true">RadioA</button><button id="rb" role="radio" aria-checked="false">RadioB</button></div>`,
+  );
+  await page.evaluate(() => {
     const flip = (el: Element, a: string) => el.setAttribute(a, el.getAttribute(a) === 'true' ? 'false' : 'true');
     document.getElementById('toggle')!.onclick = (e) => flip(e.currentTarget as Element, 'aria-pressed');
     document.getElementById('rb')!.onclick = () => (flip(document.getElementById('ra')!, 'aria-checked'), flip(document.getElementById('rb')!, 'aria-checked'));

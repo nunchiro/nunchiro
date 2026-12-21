@@ -370,3 +370,34 @@ test('project install toast only stages delegation until the owner confirms', as
   await expect.poll(() => fs.existsSync(file)).toBe(true);
   expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ enabled: true, reviews_only: true, project: place });
 });
+
+test('Advanced: the chevron turns down when open, and the confirm card scrolls into view', async ({ app, core }) => {
+  const place = repo(core, 'notes');
+  core.shell(place, 'notes');
+  await app.setViewportSize({ width: 1100, height: 520 });
+  await openWindow(app, {}, core);
+  await openBots(app);
+  await app.locator('[data-bots] [data-bots-templates]').click();
+  await app.locator('[data-template-pick="release-guardian"]').click();
+  const sheet = app.locator('[data-template-sheet="release-guardian"]');
+  await sheet.locator('select').selectOption(place);
+  await sheet.locator('[data-template-stage]').click();
+  const advanced = app.locator('details.bot-adv');
+  const chevron = advanced.locator('> summary svg');
+  await expect(advanced).not.toHaveAttribute('open', /.*/);
+  expect(await chevron.evaluate((el) => getComputedStyle(el).transform)).toBe('none');
+  await advanced.locator('> summary').click();
+  await expect(advanced).toHaveAttribute('open', '');
+  await expect
+    .poll(async () => (await chevron.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).b)).toFixed(2))
+    .toBe('1.00');
+  const toggle = advanced.getByRole('switch');
+  await expect(toggle).toBeVisible();
+  await toggle.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await toggle.click();
+  const review = advanced.locator('.bot-adv-review');
+  await expect(review).toBeVisible();
+  await expect(review.locator('p')).toBeInViewport({ ratio: 1 });
+  await expect(advanced.getByRole('button', { name: 'Apply' })).toBeInViewport({ ratio: 1 });
+  await expect(advanced.locator('.bot-acts').getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+});

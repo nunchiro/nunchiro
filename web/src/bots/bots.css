@@ -628,11 +628,11 @@ button.bot-sched:hover {
   color: var(--muted);
   font-weight: 400;
 }
-.bot-models > summary .icon {
+.bot-models > summary .oi {
   align-self: center;
   transition: transform var(--motion-fast);
 }
-.bot-models[open] > summary .icon {
+.bot-models[open] > summary .oi {
   transform: rotate(90deg);
 }
 .bot-models form {

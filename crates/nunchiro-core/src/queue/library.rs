@@ -3,6 +3,7 @@ use super::{ModelAdoptAsk, OwnerAsk};
 use crate::api::AgentKind;
 use crate::model_intel::{baseline, openrouter, scout, stats, valid_model_id};
 use crate::roles::{Role, Roles};
+use crate::staffing::taxonomy::SeatKind;
 use nunchiro_wire::staffing::{ConfigProposal, Style};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -23,21 +24,82 @@ fn check_why(why: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_harness(harness: &str) -> Result<(AgentKind, Option<String>), String> {
+/// Resolve a launchable harness name to `(AgentKind, Option<acp_agent>, canonical_harness)`.
+/// Service providers (e.g. `openrouter`) are never launchable ACP agents.
+pub(crate) fn parse_harness(
+    home: &Path,
+    harness: &str,
+) -> Result<(AgentKind, Option<String>, String), String> {
     let h = harness.trim().to_ascii_lowercase();
     match h.as_str() {
-        "claude" => Ok((AgentKind::Claude, None)),
-        "codex" => Ok((AgentKind::Codex, None)),
-        "openrouter" => Ok((AgentKind::Acp, Some("openrouter".into()))),
+        "claude" => Ok((AgentKind::Claude, None, "claude".into())),
+        "codex" => Ok((AgentKind::Codex, None, "codex".into())),
         _ => {
             if let Some(agent) = h.strip_prefix("acp:")
                 && crate::approval::valid_name(agent)
+                && !crate::acp::is_known_service(agent)
+                && crate::acp::config::find(home, agent).is_ok()
             {
-                return Ok((AgentKind::Acp, Some(agent.to_string())));
+                return Ok((
+                    AgentKind::Acp,
+                    Some(agent.to_string()),
+                    format!("acp:{agent}"),
+                ));
             }
             Err("model_harness_invalid".into())
         }
     }
+}
+
+fn check_not_media_generator(home: &Path, model: &str) -> Result<(), String> {
+    if baseline::bundled_baseline()
+        .ok()
+        .and_then(|c| c.find(model).map(|m| m.seat_kind))
+        == Some(SeatKind::MediaGenerator)
+    {
+        return Err("model_not_agent_seat".into());
+    }
+    let cache = openrouter::load_cache(home);
+    if cache.models.iter().any(|m| {
+        (m.id.eq_ignore_ascii_case(model)
+            || m.id
+                .split_once('/')
+                .is_some_and(|(_, slug)| slug.eq_ignore_ascii_case(model)))
+            && !m.output_modalities.is_empty()
+            && !m.output_modalities.iter().any(|out| out == "text")
+    }) {
+        return Err("model_not_agent_seat".into());
+    }
+    Ok(())
+}
+
+fn build_adopted_role(
+    home: &Path,
+    current: &Role,
+    harness: &str,
+    model: &str,
+) -> Result<(Role, String), String> {
+    if !valid_model_id(model) {
+        return Err("model_id_invalid".into());
+    }
+    check_not_media_generator(home, model)?;
+    let (kind, agent, canonical_harness) = parse_harness(home, harness)?;
+    let mut candidate = current.clone();
+    if candidate.kind != kind || candidate.agent != agent || kind == AgentKind::Acp {
+        candidate.effort = None;
+    }
+    candidate.kind = kind;
+    candidate.agent = agent;
+    candidate.model = Some(model.to_string());
+    let checked = match crate::roles::checked(candidate.clone()) {
+        Ok(role) => role,
+        Err(err) if err == "unknown effort for this model" && candidate.effort.is_some() => {
+            candidate.effort = None;
+            crate::roles::checked(candidate)?
+        }
+        Err(err) => return Err(err),
+    };
+    Ok((checked, canonical_harness))
 }
 
 pub(crate) fn propose(
@@ -65,15 +127,12 @@ pub(crate) fn propose(
             why,
         } => {
             check_why(&why)?;
-            if !valid_model_id(&model) {
-                return Err("model_id_invalid".into());
-            }
-            let _ = parse_harness(&harness)?;
             let roles = Roles::open(home).list()?;
             let current = roles
                 .iter()
                 .find(|r| r.name.eq_ignore_ascii_case(role.trim()))
                 .ok_or_else(|| "model_role_unknown".to_string())?;
+            let (_, canonical_harness) = build_adopted_role(home, current, &harness, &model)?;
             Ok(OwnerAsk::ConfigChange {
                 before: Style::Balanced,
                 after: Style::Balanced,
@@ -81,7 +140,7 @@ pub(crate) fn propose(
                 expected: roles_etag(&roles),
                 model_adopt: Some(ModelAdoptAsk {
                     role: current.name.clone(),
-                    harness: harness.trim().to_ascii_lowercase(),
+                    harness: canonical_harness,
                     before_model: current.model.clone(),
                     model,
                 }),
@@ -106,17 +165,14 @@ pub(crate) fn apply_model_adopt(
     if roles_etag(&roles) != hash {
         return Err("config_changed".into());
     }
-    let Some(mut role) = roles
+    let Some(current) = roles
         .into_iter()
         .find(|r| r.name.eq_ignore_ascii_case(&adopt.role))
     else {
         return Err("config_changed".into());
     };
-    let (kind, agent) = parse_harness(&adopt.harness)?;
-    role.kind = kind;
-    role.agent = agent;
-    role.model = Some(adopt.model.clone());
-    store.save(role)?;
+    let (updated, _) = build_adopted_role(home, &current, &adopt.harness, &adopt.model)?;
+    store.save(updated)?;
     let _ = scout::mark_adopted(home, &adopt.model);
     Ok(())
 }
@@ -139,41 +195,60 @@ fn default_target_role(home: &Path) -> (String, String, Option<String>) {
             AgentKind::Acp => builder
                 .agent
                 .as_deref()
-                .map(|a| {
-                    if a == "openrouter" {
-                        "openrouter".to_string()
-                    } else {
-                        format!("acp:{a}")
-                    }
-                })
-                .unwrap_or_else(|| "openrouter".to_string()),
-            AgentKind::Shell => "openrouter".to_string(),
+                .filter(|a| !crate::acp::is_known_service(a))
+                .map(|a| format!("acp:{a}"))
+                .unwrap_or_else(|| "claude".to_string()),
+            AgentKind::Shell => "claude".to_string(),
         };
         return (builder.name.clone(), harness, builder.model.clone());
     }
-    ("Builder".into(), "openrouter".into(), None)
+    ("Builder".into(), "claude".into(), None)
 }
 
-fn harness_for_model(model: &str, fallback_harness: &str) -> String {
-    if model.contains('/') {
-        return "openrouter".into();
-    }
+fn harness_for_model(home: &Path, model: &str, fallback_harness: &str) -> String {
     if matches!(model, "opus" | "sonnet" | "haiku" | "fable") {
         return "claude".into();
     }
-    if model.starts_with("gpt-") {
+    if crate::agent_models::codex()
+        .iter()
+        .chain(&crate::agent_models::fallback())
+        .any(|m| m.value == model)
+    {
         return "codex".into();
     }
-    fallback_harness.to_string()
+    if let Ok((_, _, canonical)) = parse_harness(home, fallback_harness) {
+        return canonical;
+    }
+    if let Ok(entries) = crate::acp::config::load(home)
+        && let Some(entry) = entries
+            .into_iter()
+            .find(|e| !crate::acp::is_known_service(&e.name))
+    {
+        return format!("acp:{}", entry.name);
+    }
+    "claude".into()
 }
 
-pub(crate) fn model_intel(home: &Path, seen_on_plan: &[String]) -> Result<Value, String> {
+pub(crate) fn model_intel(
+    home: &Path,
+    seen_on_plan: &[scout::ObservedModel],
+) -> Result<Value, String> {
     let catalog = baseline::bundled_baseline()?;
     let cache = openrouter::load_cache(home);
-    let state = scout::load_state(home);
-    let mut discovery = scout::discover_unseen(seen_on_plan, &state);
-    discovery.alerts = scout::detect_existing_alerts(seen_on_plan, &state, &catalog, &cache.models);
+    let roles = Roles::open(home).list().unwrap_or_default();
+    let configured_models: Vec<String> = roles.iter().filter_map(|r| r.model.clone()).collect();
+    let state = scout::ensure_baseline_seeded(
+        home,
+        seen_on_plan,
+        &configured_models,
+        &catalog,
+        &cache.models,
+    );
+    let mut discovery = scout::discover_unseen_observed(seen_on_plan, &state);
+    let seen_ids: Vec<String> = seen_on_plan.iter().map(|m| m.model.clone()).collect();
+    discovery.alerts = scout::detect_existing_alerts(&seen_ids, &state, &catalog, &cache.models);
     let stats_store = stats::load_stats(home);
+    let now = super::now_ms();
     let scoreboard: Vec<Value> = stats_store
         .cohorts
         .values()
@@ -186,6 +261,7 @@ pub(crate) fn model_intel(home: &Path, seen_on_plan: &[String]) -> Result<Value,
                 "total": row.explicit_samples(),
                 "unknown": row.unknown,
                 "raw_counts": row.format_raw_counts(),
+                "tie_break_weight": stats::cohort_tie_break_weight(row, now),
                 "demotion": stats::suggest_demotion(row),
             })
         })
@@ -206,7 +282,52 @@ pub(crate) fn model_intel(home: &Path, seen_on_plan: &[String]) -> Result<Value,
     }))
 }
 
-pub(crate) fn model_scout(home: &Path, model: &str, refresh: bool) -> Result<Value, String> {
+fn build_scout_reply(
+    home: &Path,
+    model: &str,
+    catalog: &baseline::BaselineCatalog,
+    cache: &openrouter::OpenRouterCache,
+    refreshed: bool,
+    refresh_error: Option<String>,
+) -> Result<Value, String> {
+    let (role, default_harness, current_model) = default_target_role(home);
+    let harness = harness_for_model(home, model, &default_harness);
+    let stats_store = stats::load_stats(home);
+    let report = scout::compare_model_with_stats(
+        model,
+        current_model.as_deref(),
+        &role,
+        &harness,
+        catalog,
+        &cache.models,
+        None,
+        Some(&stats_store),
+        super::now_ms(),
+    )?;
+    Ok(json!({
+        "report": report,
+        "refreshed": refreshed,
+        "refresh_error": refresh_error,
+        "cache_fetched_at_ms": cache.fetched_at_ms,
+    }))
+}
+
+/// Offline-only scout comparison using Layer 1 baseline, local cache, and Layer 3 scoreboard.
+pub(crate) fn model_scout_offline(home: &Path, model: &str) -> Result<Value, String> {
+    if !valid_model_id(model) {
+        return Err("model_id_invalid".into());
+    }
+    let catalog = baseline::bundled_baseline()?;
+    let cache = openrouter::load_cache(home);
+    build_scout_reply(home, model, &catalog, &cache, false, None)
+}
+
+/// Off-lock scout handler: runs optional OpenRouter HTTPS refresh outside the `Sessions` lock.
+pub(crate) fn model_scout_off_lock(
+    home: &Path,
+    model: &str,
+    refresh: bool,
+) -> Result<Value, String> {
     if !valid_model_id(model) {
         return Err("model_id_invalid".into());
     }
@@ -215,27 +336,26 @@ pub(crate) fn model_scout(home: &Path, model: &str, refresh: bool) -> Result<Val
     let mut refresh_error: Option<String> = None;
     if refresh {
         match openrouter::refresh_cache(home, super::now_ms()) {
-            Ok(fresh) => cache = fresh,
+            Ok(fresh) => {
+                let _ = scout::seed_missing_metadata(home, &catalog, &fresh.models);
+                cache = fresh;
+            }
             Err(e) => refresh_error = Some(e),
         }
     }
-    let (role, default_harness, current_model) = default_target_role(home);
-    let harness = harness_for_model(model, &default_harness);
-    let report = scout::compare_model(
+    build_scout_reply(
+        home,
         model,
-        current_model.as_deref(),
-        &role,
-        &harness,
         &catalog,
-        &cache.models,
-        None,
-    )?;
-    Ok(json!({
-        "report": report,
-        "refreshed": refresh && refresh_error.is_none(),
-        "refresh_error": refresh_error,
-        "cache_fetched_at_ms": cache.fetched_at_ms,
-    }))
+        &cache,
+        refresh && refresh_error.is_none(),
+        refresh_error,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn model_scout(home: &Path, model: &str, refresh: bool) -> Result<Value, String> {
+    model_scout_off_lock(home, model, refresh)
 }
 
 pub(crate) fn model_ignore(home: &Path, model: &str) -> Result<Value, String> {

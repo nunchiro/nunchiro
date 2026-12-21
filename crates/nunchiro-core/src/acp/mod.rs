@@ -11,9 +11,10 @@ pub mod config;
 mod home_hands;
 pub(crate) mod isolation;
 mod known;
+pub(crate) use known::is_known_service;
 #[cfg(test)]
 use known::parse_known_toml;
-use known::{KnownEntry, is_known_service, known};
+use known::{KnownEntry, known};
 pub mod mcp;
 pub(crate) mod modes;
 mod options;

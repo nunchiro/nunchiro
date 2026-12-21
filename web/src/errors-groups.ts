@@ -287,7 +287,8 @@ export const GROUPS: Record<string, string[]> = {
   'library.model_id_invalid': ['model_id_invalid'],
   'library.model_harness_invalid': ['model_harness_invalid'],
   'library.model_role_unknown': ['model_role_unknown'],
-  'library.openrouter_metadata_failed': ['openrouter_response_too_large', 'openrouter_invalid_json', 'openrouter_missing_data'],
+  'library.model_not_agent_seat': ['model_not_agent_seat'],
+  'library.openrouter_metadata_failed': ['openrouter_response_too_large', 'openrouter_invalid_json', 'openrouter_missing_data', 'OpenRouter model list answered HTTP {}'],
   'err.g.themeGone': ['not a valid theme file: {}'],
   'err.g.themeNet': ['the theme index is not UTF-8', 'the theme index lists no themes', 'the theme index has no licence for "{}"'],
 };

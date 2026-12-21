@@ -91,6 +91,7 @@ fn demotion_requires_twelve_explicit_real_samples_and_formats_raw_counts() {
         unknown: 10,
         kept_pct_sum: 0,
         kept_pct_count: 0,
+        first_recorded_at_ms: 0,
     };
     // 11 explicit samples (+ 10 unknown ignored) => must NOT suggest demotion.
     assert_eq!(row.explicit_samples(), 11);
@@ -117,6 +118,7 @@ fn demotion_requires_twelve_explicit_real_samples_and_formats_raw_counts() {
         unknown: 4,
         kept_pct_sum: 170,
         kept_pct_count: 2,
+        first_recorded_at_ms: 0,
     };
     assert_eq!(good.format_raw_counts(), "9 of 12 kept");
     assert!(suggest_demotion(&good).is_none());

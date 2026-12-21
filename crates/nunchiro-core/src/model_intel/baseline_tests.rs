@@ -19,8 +19,13 @@ fn bundled_models_toml_parses_with_valid_coarse_tiers_and_public_urls() {
         assert!(!model.output_modalities.is_empty());
         assert!(model.source_urls.iter().all(|u| u.starts_with("https://")));
     }
-    assert!(catalog.find("claude-sonnet-4").is_some());
-    assert!(catalog.find("anthropic/claude-sonnet-4").is_some());
+    assert!(catalog.find("claude-sonnet-4.5").is_some());
+    assert!(catalog.find("anthropic/claude-sonnet-4.5").is_some());
+    assert!(catalog.find("sonnet").is_some());
+    assert_eq!(
+        catalog.find("google/veo-2").map(|m| m.seat_kind),
+        Some(SeatKind::MediaGenerator)
+    );
 }
 
 #[test]

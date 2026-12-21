@@ -66,6 +66,8 @@ pub struct CohortStats {
     pub kept_pct_sum: u64,
     #[serde(default)]
     pub kept_pct_count: u32,
+    #[serde(default)]
+    pub first_recorded_at_ms: u64,
 }
 
 impl CohortStats {
@@ -191,6 +193,27 @@ pub fn record_outcome(
     origin: PreferenceOrigin,
     outcome: OwnerOutcome,
 ) -> Result<ModelStats, String> {
+    record_outcome_at(
+        home,
+        model,
+        cohort,
+        level,
+        origin,
+        outcome,
+        crate::queue::now_ms(),
+    )
+}
+
+/// Record one explicit owner outcome with an explicit timestamp (`now_ms`) for 90-day decay tracking.
+pub fn record_outcome_at(
+    home: &Path,
+    model: &str,
+    cohort: &str,
+    level: &str,
+    origin: PreferenceOrigin,
+    outcome: OwnerOutcome,
+    now_ms: u64,
+) -> Result<ModelStats, String> {
     if origin != PreferenceOrigin::OwnerExplicit {
         return Err("ai_judge_not_owner_preference".into());
     }
@@ -209,6 +232,9 @@ pub fn record_outcome(
         level: level.clone(),
         ..CohortStats::default()
     });
+    if !matches!(outcome, OwnerOutcome::Unknown) && entry.first_recorded_at_ms == 0 && now_ms > 0 {
+        entry.first_recorded_at_ms = now_ms;
+    }
     match outcome {
         OwnerOutcome::Kept => entry.kept = entry.kept.saturating_add(1),
         OwnerOutcome::KeptAfterEdits { kept_pct } => {
@@ -289,6 +315,113 @@ pub fn external_tie_break_weight(age_days: f64, real_samples: u32) -> f64 {
         };
     }
     (1.0 - age_days / TIE_BREAK_DECAY_DAYS).clamp(0.0, 1.0)
+}
+
+const MS_PER_DAY: f64 = 86_400_000.0;
+
+/// Compute the 90-day benchmark tie-break weight for one cohort row at `now_ms`.
+pub fn cohort_tie_break_weight(row: &CohortStats, now_ms: u64) -> f64 {
+    let age_days = if row.first_recorded_at_ms > 0 && now_ms > row.first_recorded_at_ms {
+        (now_ms - row.first_recorded_at_ms) as f64 / MS_PER_DAY
+    } else {
+        0.0
+    };
+    external_tie_break_weight(age_days, row.explicit_samples())
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LocalModelSummary {
+    pub kept: u32,
+    pub total: u32,
+    pub raw_counts: String,
+    pub tie_break_weight: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub demotion: Option<DemotionSuggestion>,
+}
+
+fn model_matches(recorded: &str, needle: &str) -> bool {
+    if recorded.eq_ignore_ascii_case(needle) {
+        return true;
+    }
+    recorded
+        .split_once('/')
+        .is_some_and(|(_, slug)| slug.eq_ignore_ascii_case(needle))
+        || needle
+            .split_once('/')
+            .is_some_and(|(_, slug)| slug.eq_ignore_ascii_case(recorded))
+}
+
+/// Aggregate local empirical outcomes for `model` at `now_ms`, applying the 90-day tie-break decay.
+pub fn summarize_model(stats: &ModelStats, model: &str, now_ms: u64) -> Option<LocalModelSummary> {
+    let mut kept = 0u32;
+    let mut total = 0u32;
+    let mut earliest_ms = 0u64;
+    let mut demotion = None;
+    for row in stats.cohorts.values() {
+        if !model_matches(&row.model, model) {
+            continue;
+        }
+        kept = kept.saturating_add(row.positive_samples());
+        total = total.saturating_add(row.explicit_samples());
+        if row.first_recorded_at_ms > 0
+            && (earliest_ms == 0 || row.first_recorded_at_ms < earliest_ms)
+        {
+            earliest_ms = row.first_recorded_at_ms;
+        }
+        if demotion.is_none() {
+            demotion = suggest_demotion(row);
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    let age_days = if earliest_ms > 0 && now_ms > earliest_ms {
+        (now_ms - earliest_ms) as f64 / MS_PER_DAY
+    } else {
+        0.0
+    };
+    Some(LocalModelSummary {
+        kept,
+        total,
+        raw_counts: format!("{kept} of {total} kept"),
+        tie_break_weight: external_tie_break_weight(age_days, total),
+        demotion,
+    })
+}
+
+/// Passively record one owner-explicit task completion or drop outcome into `model-stats.json`.
+/// Zero prompt or response text is stored; only role-configured model counts are updated.
+pub fn record_task_outcome(home: &Path, role: &str, redone_before_done: bool, how: &str) {
+    let Some(model) = crate::roles::Roles::open(home)
+        .get(role)
+        .and_then(|r| r.model)
+    else {
+        return;
+    };
+    let outcome = match how {
+        "done" if redone_before_done => OwnerOutcome::KeptAfterEdits { kept_pct: None },
+        "done" => OwnerOutcome::Kept,
+        _ => OwnerOutcome::Discarded,
+    };
+    let cohort = role
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect::<String>();
+    let cohort = if cohort.is_empty() {
+        "code".to_string()
+    } else {
+        cohort
+    };
+    let _ = record_outcome(
+        home,
+        &model,
+        &cohort,
+        "standard",
+        PreferenceOrigin::OwnerExplicit,
+        outcome,
+    );
 }
 
 #[cfg(test)]

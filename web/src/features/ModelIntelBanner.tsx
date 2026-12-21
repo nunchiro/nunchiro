@@ -11,17 +11,31 @@ type StatRow = {
   kept: number;
   total: number;
   raw_counts: string;
+  tie_break_weight?: number;
   demotion?: { summary: string } | null;
+};
+
+type ObservedModel = {
+  model: string;
+  harness: string;
+};
+
+type ModelAlert = {
+  model: string;
+  kind: string;
+  detail: string;
 };
 
 type IntelSnapshot = {
   discovery: {
     unseen_models: string[];
+    unseen_entries?: ObservedModel[];
     banner?: string;
-    alerts: { model: string; kind: string; detail: string }[];
+    alerts: ModelAlert[];
   };
   default_role: string;
   default_harness: string;
+  current_model?: string | null;
   stats: StatRow[];
 };
 
@@ -30,6 +44,8 @@ type ScoutReport = {
   lines: string[];
   unverified_signal: string[];
   proposal: ConfigProposal;
+  local_stats_summary?: string | null;
+  tie_break_weight?: number | null;
 };
 
 type ScoutReply = {
@@ -56,17 +72,26 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
     };
   }, [core, rev]);
 
-  const unseen = intel?.discovery.unseen_models ?? [];
-  const primary = unseen[0];
+  const entries: ObservedModel[] =
+    intel?.discovery.unseen_entries?.length
+      ? intel.discovery.unseen_entries
+      : (intel?.discovery.unseen_models ?? []).map((model) => ({
+          model,
+          harness: intel?.default_harness || 'claude',
+        }));
+  const unseen = entries.map((e) => e.model);
+  const primary = entries[0];
+  const alerts = intel?.discovery.alerts ?? [];
   const stats = intel?.stats ?? [];
-  if (!unseen.length && !stats.length && !report) return null;
+  const activeModel = report?.candidate || intel?.current_model || '';
+  if (!entries.length && !alerts.length && !stats.length && !report) return null;
 
-  async function scout(model: string) {
+  async function scout(model: string, refresh: boolean) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const res = await library<ScoutReply>(core, { do: 'model_scout', model, refresh: true });
+      const res = await library<ScoutReply>(core, { do: 'model_scout', model, refresh });
       setReport(res.report);
       if (res.refresh_error) setError(rawError(res.refresh_error));
     } catch (e) {
@@ -76,20 +101,21 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
     }
   }
 
-  async function adopt(model: string) {
+  async function adopt(entry: ObservedModel) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
+      const role = intel?.default_role || 'Builder';
       const proposal: ConfigProposal =
-        report?.candidate === model
+        report?.candidate === entry.model
           ? report.proposal
           : {
               key: 'roles.model',
-              role: intel?.default_role || 'Builder',
-              harness: model.includes('/') ? 'openrouter' : intel?.default_harness || 'openrouter',
-              model,
-              why: `Adopt ${model} for ${intel?.default_role || 'Builder'}`,
+              role,
+              harness: entry.harness || intel?.default_harness || 'claude',
+              model: entry.model,
+              why: `Adopt ${entry.model} for ${role}`,
             };
       await proposeConfig(core, proposal);
       setNotice(t('library.modelAdoptQueued'));
@@ -101,13 +127,31 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
     }
   }
 
-  async function ignore(model: string) {
+  async function ignore(models: string[]) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await library(core, { do: 'model_ignore', model });
-      if (report?.candidate === model) setReport(undefined);
+      for (const model of models) {
+        await library(core, { do: 'model_ignore', model });
+        if (report?.candidate === model) setReport(undefined);
+      }
+      setRev((n) => n + 1);
+    } catch (e) {
+      setError(rawError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function recordOutcome(model: string, outcome: 'kept' | 'redone') {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const cohort = (intel?.default_role || 'code').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'code';
+      await library(core, { do: 'model_outcome', model, cohort, level: 'standard', outcome });
+      setNotice(t('library.modelOutcomeSaved'));
       setRev((n) => n + 1);
     } catch (e) {
       setError(rawError(e));
@@ -118,23 +162,40 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
 
   return (
     <div className="lib-model-intel" role="region" aria-label={t('library.modelIntel')}>
-      {!!unseen.length && primary && (
+      {!!entries.length && primary && (
         <>
           <p role="status" className="lib-note">
             {t('library.modelNewBanner', { models: unseen.join(', ') })}
           </p>
           <div className="acts2 lib-presets">
-            <button type="button" className="btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void scout(primary)}>
+            <button type="button" className="btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void scout(primary.model, false)}>
               {t('library.modelResearch')}
+            </button>
+            <button type="button" className="btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void scout(primary.model, true)}>
+              {t('library.modelCheckOnline')}
             </button>
             <button type="button" className="btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void adopt(primary)}>
               {t('library.modelAdoptNow')}
             </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => void ignore(primary)}>
+            <button type="button" className="btn" disabled={busy} onClick={() => void ignore([primary.model])}>
               {t('library.modelIgnore')}
             </button>
+            {entries.length > 1 && (
+              <button type="button" className="btn" disabled={busy} onClick={() => void ignore(unseen)}>
+                {t('library.modelIgnoreAll')}
+              </button>
+            )}
           </div>
         </>
+      )}
+      {!!alerts.length && (
+        <ul className="lib-list" aria-label={t('library.modelAlerts')}>
+          {alerts.map((alert) => (
+            <li key={`${alert.model}|${alert.kind}`} className="lib-note">
+              {alert.detail}
+            </li>
+          ))}
+        </ul>
       )}
       {report && (
         <div className="lib-scout-report">
@@ -143,6 +204,11 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
               <li key={line}>{line}</li>
             ))}
           </ul>
+          <div className="acts2 lib-presets">
+            <button type="button" className="btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void scout(report.candidate, true)}>
+              {t('library.modelCheckOnline')}
+            </button>
+          </div>
           {!!report.unverified_signal.length && (
             <details className="lib-note">
               <summary>{t('library.modelUnverified')}</summary>
@@ -160,9 +226,20 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
           {stats.slice(0, 6).map((row) => (
             <li key={`${row.model}|${row.cohort}|${row.level}`}>
               <b>{row.model}</b> · {row.cohort}/{row.level} · {row.raw_counts}
+              {row.demotion ? ` · ${row.demotion.summary}` : ''}
             </li>
           ))}
         </ul>
+      )}
+      {activeModel && (!!stats.length || !!report) && (
+        <div className="acts2 lib-presets">
+          <button type="button" className="btn" disabled={busy} onClick={() => void recordOutcome(activeModel, 'kept')}>
+            {t('library.modelMarkKept')}
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => void recordOutcome(activeModel, 'redone')}>
+            {t('library.modelMarkRedone')}
+          </button>
+        </div>
       )}
       {notice && (
         <p role="status" className="lib-note">

@@ -120,6 +120,12 @@ impl Sessions {
             drop(sessions);
             return Ok(crate::team::face::handle_request(home, request));
         }
+        if crate::sessions::library::is_model_scout(&request) {
+            drop(sessions);
+            return Ok(crate::sessions::library::run_model_scout_off_lock(
+                home, request,
+            ));
+        }
         if matches!(
             request,
             Request::Machine(crate::api::MachineReq::MachineList)

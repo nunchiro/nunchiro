@@ -44,6 +44,11 @@ pub(crate) fn codex() -> Vec<Model> {
         .unwrap_or_else(fallback)
 }
 
+/// Models genuinely listed in Codex's local `models_cache.json` (never the hardcoded fallback).
+pub(crate) fn codex_observed_in(dir: &Path) -> Vec<Model> {
+    kept(&dir.join("models_cache.json")).unwrap_or_default()
+}
+
 pub fn fallback() -> Vec<Model> {
     CODEX_FALLBACK
         .iter()

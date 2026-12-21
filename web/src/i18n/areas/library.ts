@@ -52,16 +52,23 @@ declare module '../index' {
     'library.modelIntel': true;
     'library.modelNewBanner': true;
     'library.modelResearch': true;
+    'library.modelCheckOnline': true;
     'library.modelAdoptNow': true;
     'library.modelIgnore': true;
+    'library.modelIgnoreAll': true;
+    'library.modelAlerts': true;
     'library.modelUnverified': true;
     'library.modelStats': true;
+    'library.modelMarkKept': true;
+    'library.modelMarkRedone': true;
+    'library.modelOutcomeSaved': true;
     'library.modelAdoptTitle': true;
     'library.modelAdoptQueued': true;
     'library.modelDefault': true;
     'library.model_id_invalid': true;
     'library.model_harness_invalid': true;
     'library.model_role_unknown': true;
+    'library.model_not_agent_seat': true;
     'library.openrouter_metadata_failed': true;
   }
 }
@@ -119,16 +126,23 @@ export const en = {
   'library.modelIntel': "Model discovery",
   'library.modelNewBanner': "New on your plan: {models}. Not used automatically yet.",
   'library.modelResearch': "Research & compare",
+  'library.modelCheckOnline': "Check online (openrouter.ai)",
   'library.modelAdoptNow': "Adopt now",
   'library.modelIgnore': "Ignore",
+  'library.modelIgnoreAll': "Ignore all",
+  'library.modelAlerts': "Model alerts",
   'library.modelUnverified': "Unverified community notes",
   'library.modelStats': "Local model outcomes",
+  'library.modelMarkKept': "Kept",
+  'library.modelMarkRedone': "Redone",
+  'library.modelOutcomeSaved': "Outcome recorded.",
   'library.modelAdoptTitle': "Adopt model for role",
   'library.modelAdoptQueued': "Adoption proposal queued in Decisions.",
   'library.modelDefault': "Default",
   'library.model_id_invalid': "Model name is not valid.",
   'library.model_harness_invalid': "Model provider harness is not supported.",
   'library.model_role_unknown': "Role was not found.",
+  'library.model_not_agent_seat': "Media generator models cannot be assigned to an agent role.",
   'library.openrouter_metadata_failed': "Could not read live model metadata.",
 };
 
@@ -185,16 +199,23 @@ export const ko = {
   'library.modelIntel': "모델 탐색",
   'library.modelNewBanner': "요금제에 새 모델이 추가됨: {models}. 아직 자동 사용되지 않습니다.",
   'library.modelResearch': "조사 및 비교",
+  'library.modelCheckOnline': "온라인 확인 (openrouter.ai)",
   'library.modelAdoptNow': "지금 채택",
   'library.modelIgnore': "무시",
+  'library.modelIgnoreAll': "모두 무시",
+  'library.modelAlerts': "모델 알림",
   'library.modelUnverified': "미검증 커뮤니티 메모",
   'library.modelStats': "로컬 모델 결과",
+  'library.modelMarkKept': "유지됨",
+  'library.modelMarkRedone': "다시 작업",
+  'library.modelOutcomeSaved': "결과가 기록되었습니다.",
   'library.modelAdoptTitle': "역할에 모델 채택",
   'library.modelAdoptQueued': "채택 제안이 결정에 등록되었습니다.",
   'library.modelDefault': "기본값",
   'library.model_id_invalid': "유효한 모델 이름이 아닙니다.",
   'library.model_harness_invalid': "지원하지 않는 모델 실행기입니다.",
   'library.model_role_unknown': "역할을 찾을 수 없습니다.",
+  'library.model_not_agent_seat': "미디어 생성 모델은 에이전트 역할에 배정할 수 없습니다.",
   'library.openrouter_metadata_failed': "실시간 모델 정보를 읽지 못했습니다.",
 };
 
@@ -251,16 +272,23 @@ export const ja = {
   'library.modelIntel': "モデルの検出",
   'library.modelNewBanner': "プランに新しいモデルが追加されました：{models}。まだ自動的には使用されません。",
   'library.modelResearch': "調査して比較",
+  'library.modelCheckOnline': "オンラインで確認（openrouter.ai）",
   'library.modelAdoptNow': "今すぐ採用",
   'library.modelIgnore': "無視",
+  'library.modelIgnoreAll': "すべて無視",
+  'library.modelAlerts': "モデル通知",
   'library.modelUnverified': "未検証のコミュニティメモ",
   'library.modelStats': "ローカルモデル実績",
+  'library.modelMarkKept': "採用済み",
+  'library.modelMarkRedone': "やり直し",
+  'library.modelOutcomeSaved': "結果を記録しました。",
   'library.modelAdoptTitle': "ロールにモデルを採用",
   'library.modelAdoptQueued': "採用の提案が決定に追加されました。",
   'library.modelDefault': "既定",
   'library.model_id_invalid': "モデル名が無効です。",
   'library.model_harness_invalid': "対応していないモデル実行環境です。",
   'library.model_role_unknown': "ロールが見つかりません。",
+  'library.model_not_agent_seat': "メディア生成モデルはエージェントのロールに割り当てられません。",
   'library.openrouter_metadata_failed': "最新のモデル情報を取得できませんでした。",
 };
 
@@ -317,16 +345,23 @@ export const zhHans = {
   'library.modelIntel': "模型发现",
   'library.modelNewBanner': "套餐中出现新模型：{models}。尚未自动启用。",
   'library.modelResearch': "调研并对比",
+  'library.modelCheckOnline': "在线查看（openrouter.ai）",
   'library.modelAdoptNow': "立即采用",
   'library.modelIgnore': "忽略",
+  'library.modelIgnoreAll': "全部忽略",
+  'library.modelAlerts': "模型提醒",
   'library.modelUnverified': "未验证的社区说明",
   'library.modelStats': "本地模型记录",
+  'library.modelMarkKept': "已保留",
+  'library.modelMarkRedone': "已重做",
+  'library.modelOutcomeSaved': "结果已记录。",
   'library.modelAdoptTitle': "为角色采用模型",
   'library.modelAdoptQueued': "采用提案已加入决策列表。",
   'library.modelDefault': "默认",
   'library.model_id_invalid': "模型名称无效。",
   'library.model_harness_invalid': "不支持该模型运行方式。",
   'library.model_role_unknown': "未找到该角色。",
+  'library.model_not_agent_seat': "媒体生成模型不能分配给代理角色。",
   'library.openrouter_metadata_failed': "无法读取实时模型信息。",
 };
 
@@ -383,16 +418,23 @@ export const zhHant = {
   'library.modelIntel': "模型探索",
   'library.modelNewBanner': "方案中出現新模型：{models}。尚未自動啟用。",
   'library.modelResearch': "研究並比較",
+  'library.modelCheckOnline': "線上查看（openrouter.ai）",
   'library.modelAdoptNow': "立即採用",
   'library.modelIgnore': "忽略",
+  'library.modelIgnoreAll': "全部忽略",
+  'library.modelAlerts': "模型提醒",
   'library.modelUnverified': "未驗證的社群筆記",
   'library.modelStats': "本機模型紀錄",
+  'library.modelMarkKept': "已保留",
+  'library.modelMarkRedone': "已重做",
+  'library.modelOutcomeSaved': "結果已紀錄。",
   'library.modelAdoptTitle': "為角色採用模型",
   'library.modelAdoptQueued': "採用提案已加入決策清單。",
   'library.modelDefault': "預設",
   'library.model_id_invalid': "模型名稱無效。",
   'library.model_harness_invalid': "不支援該模型執行方式。",
   'library.model_role_unknown': "找不到該角色。",
+  'library.model_not_agent_seat': "媒體生成模型無法指派給代理角色。",
   'library.openrouter_metadata_failed': "無法讀取即時模型資訊。",
 };
 
@@ -449,16 +491,23 @@ export const es = {
   'library.modelIntel': "Descubrimiento de modelos",
   'library.modelNewBanner': "Nuevo en tu plan: {models}. Todavía no se activa automáticamente.",
   'library.modelResearch': "Investigar y comparar",
+  'library.modelCheckOnline': "Consultar en línea (openrouter.ai)",
   'library.modelAdoptNow': "Adoptar ahora",
   'library.modelIgnore': "Ignorar",
+  'library.modelIgnoreAll': "Ignorar todos",
+  'library.modelAlerts': "Avisos de modelos",
   'library.modelUnverified': "Notas de la comunidad sin verificar",
   'library.modelStats': "Resultados locales de modelos",
+  'library.modelMarkKept': "Conservado",
+  'library.modelMarkRedone': "Rehecho",
+  'library.modelOutcomeSaved': "Resultado registrado.",
   'library.modelAdoptTitle': "Adoptar modelo para el rol",
   'library.modelAdoptQueued': "Propuesta de adopción en cola en Decisiones.",
   'library.modelDefault': "Predeterminado",
   'library.model_id_invalid': "El nombre del modelo no es válido.",
   'library.model_harness_invalid': "El entorno del modelo no es compatible.",
   'library.model_role_unknown': "No se encontró el rol.",
+  'library.model_not_agent_seat': "Los modelos generadores de medios no se pueden asignar a un rol de agente.",
   'library.openrouter_metadata_failed': "No se pudieron leer los metadatos en vivo del modelo.",
 };
 
@@ -515,16 +564,23 @@ export const fr = {
   'library.modelIntel': "Découverte de modèles",
   'library.modelNewBanner': "Nouveau dans votre forfait : {models}. Pas encore utilisé automatiquement.",
   'library.modelResearch': "Comparer et analyser",
+  'library.modelCheckOnline': "Vérifier en ligne (openrouter.ai)",
   'library.modelAdoptNow': "Adopter maintenant",
   'library.modelIgnore': "Ignorer",
+  'library.modelIgnoreAll': "Tout ignorer",
+  'library.modelAlerts': "Alertes de modèles",
   'library.modelUnverified': "Notes communautaires non vérifiées",
   'library.modelStats': "Résultats locaux des modèles",
+  'library.modelMarkKept': "Conservé",
+  'library.modelMarkRedone': "Refait",
+  'library.modelOutcomeSaved': "Résultat enregistré.",
   'library.modelAdoptTitle': "Adopter un modèle pour le rôle",
   'library.modelAdoptQueued': "Proposition d’adoption placée dans Décisions.",
   'library.modelDefault': "Par défaut",
   'library.model_id_invalid': "Le nom du modèle est invalide.",
   'library.model_harness_invalid': "Ce moteur de modèle n’est pas pris en charge.",
   'library.model_role_unknown': "Rôle introuvable.",
+  'library.model_not_agent_seat': "Les modèles générateurs de médias ne peuvent pas être affectés à un rôle d’agent.",
   'library.openrouter_metadata_failed': "Impossible de lire les métadonnées en direct des modèles.",
 };
 
@@ -581,15 +637,22 @@ export const pt = {
   'library.modelIntel': "Descoberta de modelos",
   'library.modelNewBanner': "Novo no seu plano: {models}. Ainda não é usado automaticamente.",
   'library.modelResearch': "Pesquisar e comparar",
+  'library.modelCheckOnline': "Verificar on-line (openrouter.ai)",
   'library.modelAdoptNow': "Adotar agora",
   'library.modelIgnore': "Ignorar",
+  'library.modelIgnoreAll': "Ignorar todos",
+  'library.modelAlerts': "Alertas de modelos",
   'library.modelUnverified': "Notas da comunidade não verificadas",
   'library.modelStats': "Resultados locais dos modelos",
+  'library.modelMarkKept': "Mantido",
+  'library.modelMarkRedone': "Refeito",
+  'library.modelOutcomeSaved': "Resultado registrado.",
   'library.modelAdoptTitle': "Adotar modelo para a função",
   'library.modelAdoptQueued': "Proposta de adoção enviada para Decisões.",
   'library.modelDefault': "Padrão",
   'library.model_id_invalid': "O nome do modelo não é válido.",
   'library.model_harness_invalid': "Este ambiente de modelo não é compatível.",
   'library.model_role_unknown': "Função não encontrada.",
+  'library.model_not_agent_seat': "Modelos geradores de mídia não podem ser atribuídos a uma função de agente.",
   'library.openrouter_metadata_failed': "Não foi possível ler os metadados ao vivo dos modelos.",
 };

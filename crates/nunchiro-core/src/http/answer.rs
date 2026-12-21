@@ -411,7 +411,7 @@ pub(super) fn off_loop(request: &Request) -> bool {
             | Request::BotFaceUpload { .. }
             | Request::BotFaceGet { .. }
             | Request::BotFaceClear { .. }
-    )
+    ) || crate::sessions::library::is_model_scout(request)
 }
 pub(super) fn job(
     registry: &Arc<Mutex<Sessions>>,
@@ -419,18 +419,23 @@ pub(super) fn job(
     request: Request,
 ) -> impl FnOnce() -> Response + Send + 'static {
     let (registry, home) = (registry.clone(), home.to_path_buf());
-    move || match request {
-        Request::Plugin { .. } => {
-            let sessions = registry
-                .lock()
-                .map_err(|_| "session registry unavailable")?;
-            crate::plugins::handle(&home, sessions, request)
+    move || {
+        if crate::sessions::library::is_model_scout(&request) {
+            return crate::sessions::library::run_model_scout_off_lock(&home, request);
         }
-        Request::BotFaceSet { .. }
-        | Request::BotFaceUpload { .. }
-        | Request::BotFaceGet { .. }
-        | Request::BotFaceClear { .. } => crate::team::face::handle_request(&home, request),
-        _ => crate::pr::answer(&registry, request),
+        match request {
+            Request::Plugin { .. } => {
+                let sessions = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
+                crate::plugins::handle(&home, sessions, request)
+            }
+            Request::BotFaceSet { .. }
+            | Request::BotFaceUpload { .. }
+            | Request::BotFaceGet { .. }
+            | Request::BotFaceClear { .. } => crate::team::face::handle_request(&home, request),
+            _ => crate::pr::answer(&registry, request),
+        }
     }
 }
 fn read_chat_req(registry: &Reg, req: ChatReq) -> Response {

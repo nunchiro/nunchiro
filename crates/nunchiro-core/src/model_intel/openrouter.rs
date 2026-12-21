@@ -2,7 +2,6 @@
 //! Explicit on-demand fetch only: zero startup fetch, zero background polling, zero Authorization header.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -25,24 +24,19 @@ pub struct ModelPricing {
     pub completion: Option<f64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct DesignArenaMeta {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uicomponent: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub svg: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codetovideo: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blender3d: Option<Value>,
+/// Coarse boolean availability flags only; raw third-party numeric benchmark scores are never stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalBenchFlags {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_artificial_analysis: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_design_arena: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ExternalBenchMeta {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artificial_analysis: Option<BTreeMap<String, Value>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub design_arena: Option<DesignArenaMeta>,
+impl ExternalBenchFlags {
+    pub fn is_empty(&self) -> bool {
+        !self.has_artificial_analysis && !self.has_design_arena
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,8 +51,8 @@ pub struct OpenRouterModel {
     pub output_modalities: Vec<String>,
     #[serde(default)]
     pub pricing: ModelPricing,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub benchmarks: Option<ExternalBenchMeta>,
+    #[serde(default, skip_serializing_if = "ExternalBenchFlags::is_empty")]
+    pub benchmarks: ExternalBenchFlags,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,37 +97,22 @@ fn parse_string_list(val: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn parse_benchmarks(obj: &serde_json::Map<String, Value>) -> Option<ExternalBenchMeta> {
+fn parse_benchmarks(obj: &serde_json::Map<String, Value>) -> ExternalBenchFlags {
     let nested = obj.get("benchmarks").and_then(Value::as_object);
-    let aa_val = obj
+    let has_artificial_analysis = obj
         .get("artificial_analysis")
-        .or_else(|| nested.and_then(|b| b.get("artificial_analysis")));
-    let artificial_analysis = aa_val.and_then(Value::as_object).map(|map| {
-        map.iter()
-            .take(32)
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect::<BTreeMap<_, _>>()
-    });
-    let da_val = obj
+        .or_else(|| nested.and_then(|b| b.get("artificial_analysis")))
+        .and_then(Value::as_object)
+        .is_some_and(|map| !map.is_empty());
+    let has_design_arena = obj
         .get("design_arena")
-        .or_else(|| nested.and_then(|b| b.get("design_arena")));
-    let design_arena = da_val.and_then(Value::as_object).and_then(|map| {
-        let meta = DesignArenaMeta {
-            uicomponent: map.get("uicomponent").cloned(),
-            svg: map.get("svg").cloned(),
-            codetovideo: map.get("codetovideo").cloned(),
-            blender3d: map.get("blender3d").cloned(),
-        };
-        (meta.uicomponent.is_some()
-            || meta.svg.is_some()
-            || meta.codetovideo.is_some()
-            || meta.blender3d.is_some())
-        .then_some(meta)
-    });
-    (artificial_analysis.is_some() || design_arena.is_some()).then_some(ExternalBenchMeta {
-        artificial_analysis,
-        design_arena,
-    })
+        .or_else(|| nested.and_then(|b| b.get("design_arena")))
+        .and_then(Value::as_object)
+        .is_some_and(|map| !map.is_empty());
+    ExternalBenchFlags {
+        has_artificial_analysis,
+        has_design_arena,
+    }
 }
 
 fn parse_entry(entry: &Value) -> Option<OpenRouterModel> {
@@ -202,7 +181,15 @@ pub fn fetch_live_models() -> Result<Vec<OpenRouterModel>, String> {
 pub fn fetch_live_models_with_client(
     client: &crate::themes_online::Client,
 ) -> Result<Vec<OpenRouterModel>, String> {
-    let bytes = client.get(OPENROUTER_MODELS_PATH, RESPONSE_CAP_BYTES)?;
+    let bytes = match client.get(OPENROUTER_MODELS_PATH, RESPONSE_CAP_BYTES) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            if let Some(status) = err.strip_prefix("theme server answered HTTP ") {
+                return Err(format!("OpenRouter model list answered HTTP {status}"));
+            }
+            return Err(err);
+        }
+    };
     parse_models_response(&bytes)
 }
 

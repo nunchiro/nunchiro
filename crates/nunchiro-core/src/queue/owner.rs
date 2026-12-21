@@ -586,7 +586,7 @@ fn owner_text(ask: &OwnerAsk) -> String {
         OwnerAsk::ConfigChange {
             model_adopt: Some(m),
             ..
-        } => format!("Adopt {} for {}?", m.model, m.role),
+        } => format!("Adopt {} ({}) for {}?", m.model, m.harness, m.role),
         OwnerAsk::ConfigChange {
             model_adopt: None, ..
         } => "Change staffing style?".into(),
@@ -760,16 +760,11 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
-fn same_config_change(left: Option<&ModelAdoptAsk>, right: Option<&ModelAdoptAsk>) -> bool {
-    left.map(|m| (&m.role, &m.model)) == right.map(|m| (&m.role, &m.model))
-}
-
 fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
     match (&i.owner, ask) {
-        (
-            Some(OwnerAsk::ConfigChange { model_adopt: l, .. }),
-            OwnerAsk::ConfigChange { model_adopt: r, .. },
-        ) => i.session_id == session && same_config_change(l.as_ref(), r.as_ref()),
+        (Some(OwnerAsk::ConfigChange { .. }), OwnerAsk::ConfigChange { .. }) => {
+            i.session_id == session
+        }
         (
             Some(OwnerAsk::Approval { subject, name, .. }),
             OwnerAsk::Approval {

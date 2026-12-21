@@ -760,3 +760,43 @@ fn a_sign_in_card_survives_a_downgrade_and_back() {
     assert_eq!(kept.owner, Some(widget("a")));
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn model_adopt_card_includes_harness_and_caps_one_pending_per_session() {
+    let home = home("model-adopt-guard");
+    let mut q = Queue::open(&home).unwrap();
+    let first = OwnerAsk::ConfigChange {
+        before: nunchiro_wire::staffing::Style::Balanced,
+        after: nunchiro_wire::staffing::Style::Balanced,
+        why: "Adopt sonnet".into(),
+        expected: "h1".into(),
+        model_adopt: Some(ModelAdoptAsk {
+            role: "Builder".into(),
+            harness: "claude".into(),
+            before_model: None,
+            model: "sonnet".into(),
+        }),
+    };
+    let second = OwnerAsk::ConfigChange {
+        before: nunchiro_wire::staffing::Style::Balanced,
+        after: nunchiro_wire::staffing::Style::Balanced,
+        why: "Adopt opus".into(),
+        expected: "h2".into(),
+        model_adopt: Some(ModelAdoptAsk {
+            role: "Reviewer".into(),
+            harness: "claude".into(),
+            before_model: None,
+            model: "opus".into(),
+        }),
+    };
+    q.ask_owner("s1", first).unwrap();
+    q.ask_owner("s1", second).unwrap();
+    let items = q.owner_items();
+    assert_eq!(
+        items.len(),
+        1,
+        "one agent session must not queue multiple pending config adoption cards"
+    );
+    assert_eq!(items[0].text, "Adopt opus (claude) for Reviewer?");
+    fs::remove_dir_all(home).unwrap();
+}

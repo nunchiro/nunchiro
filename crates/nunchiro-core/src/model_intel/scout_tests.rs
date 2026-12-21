@@ -1,6 +1,6 @@
 use super::*;
 use crate::model_intel::baseline::bundled_baseline;
-use crate::model_intel::openrouter::{ModelPricing, OpenRouterModel};
+use crate::model_intel::openrouter::{ExternalBenchFlags, ModelPricing, OpenRouterModel};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -40,7 +40,7 @@ fn scout_compare_emits_max_three_lines_and_one_click_adopt_without_trial_gate() 
             prompt: Some(0.000003),
             completion: Some(0.000015),
         },
-        benchmarks: None,
+        benchmarks: ExternalBenchFlags::default(),
     }];
     let findings = ScoutFindings {
         release_notes_summary: Some("Improved coding and visual reasoning.".into()),
@@ -51,9 +51,9 @@ fn scout_compare_emits_max_three_lines_and_one_click_adopt_without_trial_gate() 
     };
     let report = compare_model(
         "acme/model-x",
-        Some("anthropic/claude-sonnet-4"),
+        Some("anthropic/claude-sonnet-4.5"),
         "Builder",
-        "openrouter",
+        "claude",
         &baseline,
         &live,
         Some(&findings),
@@ -71,7 +71,7 @@ fn scout_compare_emits_max_three_lines_and_one_click_adopt_without_trial_gate() 
             why,
         } => {
             assert_eq!(role, "Builder");
-            assert_eq!(harness, "openrouter");
+            assert_eq!(harness, "claude");
             assert_eq!(model, "acme/model-x");
             assert!(!why.is_empty() && why.chars().count() <= 160);
         }
@@ -97,4 +97,44 @@ fn ignore_model_persists_0600_and_suppresses_future_nags() {
     let batch = discover_unseen(&["acme/model-x".into()], &reloaded);
     assert!(batch.unseen_models.is_empty());
     assert!(batch.banner.is_none());
+}
+
+#[test]
+fn existing_alerts_deduplicate_retirement_skip_short_aliases_and_flag_price_change() {
+    let baseline = bundled_baseline().expect("baseline must parse");
+    let mut state = ScoutState::default();
+    state.known_models.insert("acme/model-x".into());
+    state.adopted_models.insert("acme/model-x".into());
+    state.known_models.insert("opus".into());
+    state.known_models.insert("sonnet".into());
+    state
+        .last_seen_prices
+        .insert("acme/model-x".into(), "$1.00/$2.00 per 1M".into());
+
+    // Retirement: deduplicated across known ∪ adopted, and never false-retires short aliases.
+    let retired = detect_existing_alerts(&["acme/model-y".into()], &state, &baseline, &[]);
+    assert_eq!(
+        retired.len(),
+        1,
+        "expected 1 deduplicated retirement alert, got {retired:?}"
+    );
+    assert_eq!(retired[0].model, "acme/model-x");
+    assert_eq!(retired[0].kind, "retired");
+
+    // Price change: emits exactly one pricing alert even when model is in both known and adopted.
+    let live = vec![OpenRouterModel {
+        id: "acme/model-x".into(),
+        name: "Acme Model X".into(),
+        context_length: Some(128_000),
+        input_modalities: vec!["text".into()],
+        output_modalities: vec!["text".into()],
+        pricing: ModelPricing {
+            prompt: Some(0.000003),
+            completion: Some(0.000006),
+        },
+        benchmarks: ExternalBenchFlags::default(),
+    }];
+    let priced = detect_existing_alerts(&["acme/model-x".into()], &state, &baseline, &live);
+    assert_eq!(priced.len(), 1, "expected 1 pricing alert, got {priced:?}");
+    assert_eq!(priced[0].kind, "pricing_changed");
 }

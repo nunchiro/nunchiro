@@ -69,9 +69,9 @@ impl BaselineCatalog {
             return None;
         }
         let alias = match needle.as_str() {
-            "opus" => "anthropic/claude-opus-4",
-            "sonnet" => "anthropic/claude-sonnet-4",
-            "haiku" => "anthropic/claude-haiku-3.5",
+            "opus" => "anthropic/claude-opus-4.5",
+            "sonnet" => "anthropic/claude-sonnet-4.5",
+            "haiku" => "anthropic/claude-haiku-4.5",
             _ => needle.as_str(),
         };
         if let Some(exact) = self

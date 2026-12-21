@@ -55,19 +55,8 @@ fn openrouter_parser_extracts_metadata_and_tolerates_schema_drift() {
     assert_eq!(first.output_modalities, vec!["text"]);
     assert!((first.pricing.prompt.unwrap() - 0.000003).abs() < 1e-12);
     assert!((first.pricing.completion.unwrap() - 0.000015).abs() < 1e-12);
-    let bench = first
-        .benchmarks
-        .as_ref()
-        .expect("benchmarks must be parsed");
-    assert!(bench.artificial_analysis.is_some());
-    let da = bench
-        .design_arena
-        .as_ref()
-        .expect("design_arena must be parsed");
-    assert!(da.uicomponent.is_some());
-    assert!(da.svg.is_some());
-    assert!(da.codetovideo.is_some());
-    assert!(da.blender3d.is_some());
+    assert!(first.benchmarks.has_artificial_analysis);
+    assert!(first.benchmarks.has_design_arena);
 
     let second = &models[1];
     assert_eq!(second.id, "acme/model-minimal");
@@ -100,7 +89,7 @@ fn openrouter_cache_is_0600_refuses_symlinks_and_recovers_from_corruption() {
                 prompt: Some(0.000001),
                 completion: Some(0.000005),
             },
-            benchmarks: None,
+            benchmarks: ExternalBenchFlags::default(),
         }],
     };
     save_cache(home, &cache).expect("save_cache must succeed");
@@ -149,4 +138,39 @@ fn openrouter_fetcher_uses_pinned_url_with_zero_auth_header_and_no_redirects() {
     assert!(argv.contains("--max-redirs\n0\n"));
     assert!(!argv.to_ascii_lowercase().contains("authorization"));
     assert!(!argv.contains("-H\n@-"));
+}
+
+#[test]
+fn openrouter_http_error_says_openrouter_and_cache_stores_no_raw_scores() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let stub = tmp.path().join("fake-curl-503.sh");
+    fs::write(&stub, "#!/bin/sh\nprintf '\\nstatus=503\\n' >&2\nexit 22\n").unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let client = crate::themes_online::Client::new(OPENROUTER_ORIGIN, Duration::from_secs(5))
+        .unwrap()
+        .with_program(stub);
+    let err = fetch_live_models_with_client(&client).unwrap_err();
+    assert_eq!(err, "OpenRouter model list answered HTTP 503");
+
+    let payload = json!({
+        "data": [{
+            "id": "acme/model-x",
+            "name": "Acme Model X",
+            "context_length": 200000,
+            "architecture": { "input_modalities": ["text"], "output_modalities": ["text"] },
+            "pricing": { "prompt": "0.000003", "completion": "0.000015" },
+            "artificial_analysis": { "coding_tier": "top", "speed_tps": 92 },
+            "design_arena": { "uicomponent": { "rank": 2 } }
+        }]
+    });
+    let models = parse_models_response(&serde_json::to_vec(&payload).unwrap()).unwrap();
+    let stored = serde_json::to_string(&models[0]).unwrap();
+    assert!(
+        !stored.contains("speed_tps") && !stored.contains("rank") && !stored.contains("92"),
+        "cache must not store raw third-party benchmark scores: {stored}"
+    );
 }

@@ -85,8 +85,8 @@ fn handle(s: &mut Sessions, action: LibraryReq) -> Response {
             let seen = seen_plan_models(s);
             crate::queue::library::model_intel(&home, &seen)?
         }
-        LibraryReq::ModelScout { model, refresh } => {
-            crate::queue::library::model_scout(&home, &model, refresh)?
+        LibraryReq::ModelScout { model, .. } => {
+            crate::queue::library::model_scout_offline(&home, &model)?
         }
         LibraryReq::ModelIgnore { model } => crate::queue::library::model_ignore(&home, &model)?,
         LibraryReq::ModelOutcome {
@@ -103,25 +103,76 @@ fn handle(s: &mut Sessions, action: LibraryReq) -> Response {
         text: data.to_string(),
     })
 }
-fn seen_plan_models(s: &Sessions) -> Vec<String> {
+pub(crate) fn is_model_scout(request: &crate::api::Request) -> bool {
+    matches!(
+        request,
+        crate::api::Request::Approval(ApprovalReq::Library {
+            action: LibraryReq::ModelScout { .. },
+        })
+    )
+}
+
+/// Runs `LibraryReq::ModelScout` strictly off the `Sessions` registry lock.
+pub(crate) fn run_model_scout_off_lock(home: &Path, request: crate::api::Request) -> Response {
+    let crate::api::Request::Approval(ApprovalReq::Library {
+        action: LibraryReq::ModelScout { model, refresh },
+    }) = request
+    else {
+        return Err("operation not granted".into());
+    };
+    crate::queue::library::model_scout_off_lock(home, &model, refresh).map(|data| Reply::Text {
+        text: data.to_string(),
+    })
+}
+
+fn codex_observed_models() -> Vec<crate::agent_models::Model> {
+    #[cfg(test)]
+    if let Some(dir) = crate::agent_permission::CODEX_HOME_IN_TEST.with_borrow(Clone::clone) {
+        return crate::agent_models::codex_observed_in(&dir);
+    }
+    crate::accounts::config_home(crate::api::AgentKind::Codex, None)
+        .map(|home| crate::agent_models::codex_observed_in(&home))
+        .unwrap_or_default()
+}
+
+fn observed_harness(home: &Path, key: &str) -> Option<String> {
+    let norm = key.trim().to_ascii_lowercase();
+    if let Ok((_, _, canonical)) = crate::queue::library::parse_harness(home, &norm) {
+        return Some(canonical);
+    }
+    let acp = format!("acp:{norm}");
+    crate::queue::library::parse_harness(home, &acp)
+        .ok()
+        .map(|(_, _, canonical)| canonical)
+}
+fn seen_plan_models(s: &Sessions) -> Vec<crate::model_intel::scout::ObservedModel> {
     let mut seen = Vec::new();
+    let home = s.queue.home();
     if let Some(stored) = s.settings.feature::<Value>("agents.custom_models")
         && let Some(obj) = stored.as_object()
     {
-        for list in obj.values().filter_map(Value::as_array) {
-            for entry in list {
+        for (raw_harness, list) in obj {
+            let Some(harness) = observed_harness(home, raw_harness) else {
+                continue;
+            };
+            let Some(entries) = list.as_array() else {
+                continue;
+            };
+            for entry in entries {
                 if let Some(id) = entry.get("id").and_then(Value::as_str) {
-                    seen.push(id.to_string());
+                    seen.push(crate::model_intel::scout::ObservedModel {
+                        model: id.to_string(),
+                        harness: harness.clone(),
+                    });
                 }
             }
         }
     }
-    if crate::accounts::config_home(crate::api::AgentKind::Codex, None)
-        .is_some_and(|dir| dir.join("models_cache.json").is_file())
-    {
-        for m in crate::agent_models::codex() {
-            seen.push(m.value);
-        }
+    for m in codex_observed_models() {
+        seen.push(crate::model_intel::scout::ObservedModel {
+            model: m.value,
+            harness: "codex".into(),
+        });
     }
     seen
 }

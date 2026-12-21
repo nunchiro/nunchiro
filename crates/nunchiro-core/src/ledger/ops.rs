@@ -1612,6 +1612,17 @@ fn close_task_op(
             now,
         },
     )?;
+    if is_owner
+        && closed.closed.is_some()
+        && let Some(seat) = closed.seats.iter().rev().find(|s| s.writes)
+    {
+        crate::model_intel::stats::record_task_outcome(
+            home,
+            &seat.role,
+            seat.follows.is_some(),
+            how,
+        );
+    }
     if (blockers.is_empty() || how == "drop")
         && let Ok(mut s) = registry.lock()
     {

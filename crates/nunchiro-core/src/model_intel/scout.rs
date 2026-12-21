@@ -2,7 +2,8 @@
 //! Zero synthetic trial burn: research and compare against the model currently doing the job,
 //! then offer a typed 1-click adoption proposal directly into real production work.
 use super::baseline::{BaselineCatalog, BaselineModel};
-use super::openrouter::OpenRouterModel;
+use super::openrouter::{self, OpenRouterModel};
+use super::stats::{self, LocalModelSummary, ModelStats};
 use crate::staffing::taxonomy::{CohortTier, SkillAxis};
 use nunchiro_vocab::Maker;
 use nunchiro_wire::staffing::ConfigProposal;
@@ -22,6 +23,8 @@ static STATE_LOCK: Mutex<()> = Mutex::new(());
 pub struct ScoutState {
     pub version: u32,
     #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
     pub known_models: BTreeSet<String>,
     #[serde(default)]
     pub adopted_models: BTreeSet<String>,
@@ -37,6 +40,7 @@ impl Default for ScoutState {
     fn default() -> Self {
         Self {
             version: STATE_VERSION,
+            initialized: false,
             known_models: BTreeSet::new(),
             adopted_models: BTreeSet::new(),
             ignored_models: BTreeSet::new(),
@@ -44,6 +48,12 @@ impl Default for ScoutState {
             last_seen_tiers: BTreeMap::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservedModel {
+    pub model: String,
+    pub harness: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +66,8 @@ pub struct ModelAlert {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoveryBatch {
     pub unseen_models: Vec<String>,
+    #[serde(default)]
+    pub unseen_entries: Vec<ObservedModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banner: Option<String>,
     #[serde(default)]
@@ -87,6 +99,10 @@ pub struct ScoutReport {
     pub source_urls: Vec<String>,
     pub proposal: ConfigProposal,
     pub synthetic_trial_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_stats_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie_break_weight: Option<f64>,
 }
 
 pub fn state_path(home: &Path) -> PathBuf {
@@ -137,15 +153,109 @@ pub fn ignore_model(home: &Path, model: &str) -> Result<ScoutState, String> {
     Ok(state)
 }
 
+fn populate_missing_metadata(
+    state: &mut ScoutState,
+    baseline: &BaselineCatalog,
+    live_models: &[OpenRouterModel],
+) -> bool {
+    let mut changed = false;
+    let tracked: Vec<String> = state
+        .adopted_models
+        .iter()
+        .chain(&state.known_models)
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    for model in tracked {
+        if !state.last_seen_prices.contains_key(&model)
+            && let Some(live) = find_live(live_models, &model)
+            && let Some(price_str) = format_price(live)
+        {
+            state.last_seen_prices.insert(model.clone(), price_str);
+            changed = true;
+        }
+        if !state.last_seen_tiers.contains_key(&model)
+            && let Some(base) = baseline.find(&model)
+        {
+            state
+                .last_seen_tiers
+                .insert(model.clone(), tier_signature(base));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Seed baseline state on first run so already-present plan and role models never flood `unseen_models`.
+pub fn ensure_baseline_seeded(
+    home: &Path,
+    seen_on_plan: &[ObservedModel],
+    configured_role_models: &[String],
+    baseline: &BaselineCatalog,
+    live_models: &[OpenRouterModel],
+) -> ScoutState {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = load_unlocked(home);
+    let mut dirty = false;
+    if !state.initialized {
+        for entry in seen_on_plan {
+            if super::valid_model_id(&entry.model) {
+                state.known_models.insert(entry.model.clone());
+            }
+        }
+        for model in configured_role_models {
+            if super::valid_model_id(model) {
+                state.known_models.insert(model.clone());
+            }
+        }
+        state.initialized = true;
+        dirty = true;
+    }
+    dirty |= populate_missing_metadata(&mut state, baseline, live_models);
+    if dirty {
+        let _ = save_unlocked(home, &state);
+    }
+    state
+}
+
+/// Record initial price and tier baselines for tracked models after an OpenRouter refresh without
+/// overwriting existing snapshots (so subsequent price or tier changes surface alerts).
+pub fn seed_missing_metadata(
+    home: &Path,
+    baseline: &BaselineCatalog,
+    live_models: &[OpenRouterModel],
+) -> Result<ScoutState, String> {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = load_unlocked(home);
+    if populate_missing_metadata(&mut state, baseline, live_models) {
+        save_unlocked(home, &state)?;
+    }
+    Ok(state)
+}
+
 pub fn mark_adopted(home: &Path, model: &str) -> Result<ScoutState, String> {
     if !super::valid_model_id(model) {
         return Err("model_id_invalid".into());
     }
+    let catalog = super::baseline::bundled_baseline().ok();
+    let cache = openrouter::load_cache(home);
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = load_unlocked(home);
+    state.initialized = true;
     state.ignored_models.remove(model);
     state.known_models.insert(model.to_string());
     state.adopted_models.insert(model.to_string());
+    if let Some(live) = find_live(&cache.models, model)
+        && let Some(price_str) = format_price(live)
+    {
+        state.last_seen_prices.insert(model.to_string(), price_str);
+    }
+    if let Some(base) = catalog.as_ref().and_then(|c| c.find(model)) {
+        state
+            .last_seen_tiers
+            .insert(model.to_string(), tier_signature(base));
+    }
     save_unlocked(home, &state)?;
     Ok(state)
 }
@@ -153,17 +263,41 @@ pub fn mark_adopted(home: &Path, model: &str) -> Result<ScoutState, String> {
 /// Compare seen plan models against known/adopted/ignored state and batch unseen models calmly.
 /// Never auto-enables any model.
 pub fn discover_unseen(seen_on_plan: &[String], state: &ScoutState) -> DiscoveryBatch {
-    let unseen: BTreeSet<String> = seen_on_plan
+    let observed: Vec<ObservedModel> = seen_on_plan
         .iter()
-        .filter(|m| super::valid_model_id(m))
-        .filter(|m| {
-            !state.known_models.contains(*m)
-                && !state.adopted_models.contains(*m)
-                && !state.ignored_models.contains(*m)
+        .map(|model| ObservedModel {
+            model: model.clone(),
+            harness: String::new(),
         })
-        .cloned()
         .collect();
-    let unseen_models: Vec<String> = unseen.into_iter().collect();
+    discover_unseen_observed(&observed, state)
+}
+
+/// Compare observed `(model, harness)` plan models against state while preserving each model's harness.
+pub fn discover_unseen_observed(
+    seen_on_plan: &[ObservedModel],
+    state: &ScoutState,
+) -> DiscoveryBatch {
+    let mut by_model: BTreeMap<String, String> = BTreeMap::new();
+    for entry in seen_on_plan {
+        if !super::valid_model_id(&entry.model) {
+            continue;
+        }
+        if state.known_models.contains(&entry.model)
+            || state.adopted_models.contains(&entry.model)
+            || state.ignored_models.contains(&entry.model)
+        {
+            continue;
+        }
+        by_model
+            .entry(entry.model.clone())
+            .or_insert_with(|| entry.harness.clone());
+    }
+    let unseen_models: Vec<String> = by_model.keys().cloned().collect();
+    let unseen_entries: Vec<ObservedModel> = by_model
+        .into_iter()
+        .map(|(model, harness)| ObservedModel { model, harness })
+        .collect();
     let banner = if unseen_models.is_empty() {
         None
     } else {
@@ -174,9 +308,16 @@ pub fn discover_unseen(seen_on_plan: &[String], state: &ScoutState) -> Discovery
     };
     DiscoveryBatch {
         unseen_models,
+        unseen_entries,
         banner,
         alerts: Vec::new(),
     }
+}
+
+fn is_canonical_slug(model: &str) -> bool {
+    model
+        .split_once('/')
+        .is_some_and(|(vendor, slug)| !vendor.is_empty() && !slug.is_empty() && !slug.contains('/'))
 }
 
 /// Existing models surface alerts only on retirement, pricing change, or tier shift.
@@ -187,15 +328,27 @@ pub fn detect_existing_alerts(
     live_models: &[OpenRouterModel],
 ) -> Vec<ModelAlert> {
     let seen_set: BTreeSet<&str> = seen_on_plan.iter().map(String::as_str).collect();
+    let seen_has_slugs = seen_set.iter().any(|s| is_canonical_slug(s));
+    let tracked: BTreeSet<&str> = state
+        .adopted_models
+        .iter()
+        .chain(&state.known_models)
+        .map(String::as_str)
+        .collect();
     let mut alerts = Vec::new();
-    for model in state.adopted_models.iter().chain(&state.known_models) {
-        if !seen_set.is_empty() && !seen_set.contains(model.as_str()) {
-            alerts.push(ModelAlert {
-                model: model.clone(),
-                kind: "retired".into(),
-                detail: format!("{model} is no longer listed on your signed-in plan."),
-            });
-            continue;
+    for model in tracked {
+        if is_canonical_slug(model) {
+            let retired_from_live =
+                !live_models.is_empty() && find_live(live_models, model).is_none();
+            let retired_from_plan = seen_has_slugs && !seen_set.contains(model);
+            if retired_from_live || retired_from_plan {
+                alerts.push(ModelAlert {
+                    model: model.to_string(),
+                    kind: "retired".into(),
+                    detail: format!("{model} is no longer listed on your signed-in plan."),
+                });
+                continue;
+            }
         }
         if let Some(live) = find_live(live_models, model)
             && let Some(price_str) = format_price(live)
@@ -203,7 +356,7 @@ pub fn detect_existing_alerts(
             && prev != &price_str
         {
             alerts.push(ModelAlert {
-                model: model.clone(),
+                model: model.to_string(),
                 kind: "pricing_changed".into(),
                 detail: format!("{model} pricing changed ({prev} -> {price_str})."),
             });
@@ -214,7 +367,7 @@ pub fn detect_existing_alerts(
                 && prev != &tier_sig
             {
                 alerts.push(ModelAlert {
-                    model: model.clone(),
+                    model: model.to_string(),
                     kind: "tier_shift".into(),
                     detail: format!("{model} baseline tier shifted."),
                 });
@@ -343,7 +496,7 @@ fn facts_line(
         parts.push("Watchout: grounding required for factual claims".into());
     }
     if parts.is_empty() {
-        "Facts: no cached pricing or context metadata yet (run Research & compare online).".into()
+        "Facts: no cached pricing or context metadata yet (use Check online to fetch).".into()
     } else {
         parts.join(" · ")
     }
@@ -353,7 +506,14 @@ fn lineage_line(
     cand_base: Option<&BaselineModel>,
     current_model: Option<&str>,
     findings: Option<&ScoutFindings>,
+    local_summary: Option<&LocalModelSummary>,
 ) -> String {
+    if let Some(local) = local_summary {
+        return format!(
+            "Local: {} (benchmark tie-break weight {:.2}; direct adoption, no trial burn).",
+            local.raw_counts, local.tie_break_weight
+        );
+    }
     let supersedes = findings
         .and_then(|f| f.supersedes.as_deref())
         .or_else(|| {
@@ -408,17 +568,48 @@ pub fn compare_model(
     live_models: &[OpenRouterModel],
     findings: Option<&ScoutFindings>,
 ) -> Result<ScoutReport, String> {
+    compare_model_with_stats(
+        candidate,
+        current_model,
+        role,
+        harness,
+        baseline,
+        live_models,
+        findings,
+        None,
+        0,
+    )
+}
+
+/// Compare candidate model X against the current model, incorporating Layer 3 local scoreboard stats
+/// and 90-day benchmark tie-break decay when available.
+#[allow(clippy::too_many_arguments)]
+pub fn compare_model_with_stats(
+    candidate: &str,
+    current_model: Option<&str>,
+    role: &str,
+    harness: &str,
+    baseline: &BaselineCatalog,
+    live_models: &[OpenRouterModel],
+    findings: Option<&ScoutFindings>,
+    local_stats: Option<&ModelStats>,
+    now_ms: u64,
+) -> Result<ScoutReport, String> {
     if !super::valid_model_id(candidate) {
         return Err("model_id_invalid".into());
     }
     let cand_base = baseline.find(candidate);
     let curr_base = current_model.and_then(|c| baseline.find(c));
     let cand_live = find_live(live_models, candidate);
+    let local_summary = local_stats.and_then(|s| {
+        stats::summarize_model(s, candidate, now_ms)
+            .or_else(|| current_model.and_then(|cur| stats::summarize_model(s, cur, now_ms)))
+    });
 
     let lines = vec![
         compare_axes_line(cand_base, curr_base, current_model),
         facts_line(cand_base, cand_live, findings),
-        lineage_line(cand_base, current_model, findings),
+        lineage_line(cand_base, current_model, findings, local_summary.as_ref()),
     ];
 
     let mut urls: BTreeSet<String> = BTreeSet::new();
@@ -466,6 +657,8 @@ pub fn compare_model(
         source_urls: urls.into_iter().collect(),
         proposal,
         synthetic_trial_required: false,
+        local_stats_summary: local_summary.as_ref().map(|s| s.raw_counts.clone()),
+        tie_break_weight: local_summary.map(|s| s.tie_break_weight),
     })
 }
 

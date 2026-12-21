@@ -51,7 +51,7 @@ mod home;
 mod launch;
 mod launch_args;
 pub(crate) mod launch_plan;
-mod library;
+pub(crate) mod library;
 mod mac; // the Mac's line for heavy work
 pub(crate) mod machine_links;
 mod machines;

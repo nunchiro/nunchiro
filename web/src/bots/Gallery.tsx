@@ -93,7 +93,7 @@ export function Gallery({ core, t, projects: listed, front, onClose }: Props) {
             <div className="tpl-head">
               <div>
                 <h2>{t('templates.title')}</h2>
-                <p className="tpl-subtitle">{t('templates.subtitle')}</p>
+                {templates && <p className="tpl-subtitle">{t('templates.subtitle', { count: templates.length })}</p>}
               </div>
               <button type="button" className="nb-btn quiet" onClick={onClose}>
                 {t('templates.close')}

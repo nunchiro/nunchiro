@@ -2,12 +2,18 @@
 key = "release-guardian"
 group = "specialist"
 name = "Release Guardian"
-job = "Runs pre-ship release gates, checks secrets and packaging checklists, drafts PR summaries, and triages incoming items."
-description = "On-demand release specialist for pre-ship verification, packaging checklists, and PR summaries."
+job = "Checks release gates, secrets and packaging, then drafts CHANGELOG.md."
+description = "Verifies a pinned release and offers a weekly release notes draft."
 seat = "none"
 level = "standard"
 soul = "soul.md"
 reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Weekly release notes draft"
+when = "weekly friday 16:00"
+mode = "in_chat"
+task = "Read commits and changelog fragments since the last release tag and prepare a concise draft update for CHANGELOG.md."
 
 [grants]
 native_mcp = "off"

@@ -22,6 +22,8 @@ pub const BUNDLED_PORTRAITS: &[BundledPortrait] = portraits![
     "bot-designer",
     "bug-investigation",
     "change-watcher",
+    "ci-build-doctor",
+    "migration-guardian",
     "deep-researcher",
     "dependency-updates",
     "design-director",
@@ -51,6 +53,11 @@ pub const BUNDLED_PORTRAITS: &[BundledPortrait] = portraits![
 
 /// Returns the embedded 256x256 PNG bytes for a known portrait slug or shipped template key.
 pub fn bundled_png(slug: &str) -> Option<&'static [u8]> {
+    let slug = match slug {
+        "daily-chief" => "morning-chief",
+        "pr-manager" => "pr-watcher",
+        _ => slug,
+    };
     BUNDLED_PORTRAITS
         .iter()
         .find(|entry| entry.slug == slug)

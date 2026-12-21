@@ -2,12 +2,19 @@
 key = "researcher"
 group = "research"
 name = "Researcher"
-job = "Searches the open web in a sealed browser with no personal logins and writes cited reports."
-description = "Open-web researcher isolated in a sealed browser with zero access to personal accounts."
+job = "Writes cited Standard or Deep reports and watches upstream changes in a sealed browser."
+description = "Choose a research depth or name tools and repositories for the weekly change watch."
 seat = "none"
 level = "standard"
 soul = "soul.md"
 reach = { private = false, web = "sealed", hands = false }
+
+[[routine]]
+label = "Weekly changelog watch"
+when = "weekly monday 09:00"
+mode = "alongside"
+page = "changes"
+task = "Check official release notes and changelogs for the owner's tracked tools or repositories in the sealed browser. Surface only workflow-impacting or breaking changes with versions and source links. Never modify code or install updates."
 
 [grants]
 native_mcp = "off"

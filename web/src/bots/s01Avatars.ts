@@ -1,4 +1,6 @@
 // Shipped Sunlit PixelBot 256x256 PNG portraits and shared portrait prompt builder.
+import ciBuildDoctorPng from './avatars/ci-build-doctor.png';
+import migrationGuardianPng from './avatars/migration-guardian.png';
 import botDesignerPng from './avatars/bot-designer.png';
 import errandRunnerPng from './avatars/errand-runner.png';
 import kuvisPng from './avatars/kuvis.png';
@@ -67,11 +69,15 @@ export const S01_AVATARS: readonly S01Avatar[] = [
   { slug: 'media-writer', label: 'Media Writer', archetype: 'Bird with clapperboard', palette: 'Berry & Cream', src: mediaWriterPng },
   { slug: 'agent-smith', label: 'Agent Smith', archetype: 'Smith robot with hammer', palette: 'Copper & Gold', src: agentSmithPng },
   { slug: 'release-guardian', label: 'Release Guardian', archetype: 'Hooded bear with glowing staff', palette: 'Forest Green & Brown', src: releaseGuardianPng },
+  { slug: 'ci-build-doctor', label: 'CI & Build Doctor', archetype: 'Medic robot with a wrench', palette: 'Cream & Mint', src: ciBuildDoctorPng },
+  { slug: 'migration-guardian', label: 'Migration & Data Guardian', archetype: 'Hard-hat robot with a key', palette: 'Slate Blue & Gold', src: migrationGuardianPng },
 ];
 
 const BY_SLUG = new Map(S01_AVATARS.map((a) => [a.slug, a]));
 
 export function bundledAvatarFor(slug: string): S01Avatar | undefined {
+  if (slug === 'daily-chief') return BY_SLUG.get('morning-chief');
+  if (slug === 'pr-manager') return BY_SLUG.get('pr-watcher');
   return BY_SLUG.get(slug);
 }
 

@@ -36,23 +36,17 @@ test('InstallSheet installs directly and opens the new bot without a Decisions c
   repo(core, 'nunchiro');
   await openWindow(app, {}, core);
 
-  // CLI lists all 28 shipped templates cleanly as JSON.
+  // CLI lists all 23 shipped templates cleanly as JSON.
   const cliList = JSON.parse(nunchiro(core.env, ['bot', 'templates', '--json'])) as { key: string; group: string }[];
   expect(cliList.map((t) => t.key)).toEqual([
     'bot-designer',
-    'pr-watcher',
-    'nightly-audit',
-    'release-notes',
-    'morning-chief',
+    'pr-manager',
+    'daily-chief',
     'receipts-clerk',
     'errand-runner',
     'researcher',
     'workspace-cleanup',
     'service-watcher',
-    'evening-chief',
-    'open-loops',
-    'change-watcher',
-    'pr-closer',
     'docs-sync',
     'triage',
     'bug-investigation',
@@ -63,10 +57,11 @@ test('InstallSheet installs directly and opens the new bot without a Decisions c
     'qa-breaker',
     'perf-sre',
     'product-strategist',
-    'deep-researcher',
     'media-writer',
     'agent-smith',
     'release-guardian',
+    'ci-build-doctor',
+    'migration-guardian',
   ]);
 
   // Open Bots -> Templates gallery.
@@ -74,25 +69,27 @@ test('InstallSheet installs directly and opens the new bot without a Decisions c
   await app.locator('[data-bots] [data-bots-templates]').click();
   const gallery = app.locator('[data-templates-gallery]');
   await expect(gallery).toBeVisible();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(23);
 
   const portraits = await gallery.locator('img.tpl-card-avatar').evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')));
-  expect(new Set(portraits).size).toBe(28);
+  expect(new Set(portraits).size).toBe(23);
+
+  await expect(gallery.locator('.tpl-subtitle')).toContainText('23 templates');
 
   // Category filters narrow the gallery cleanly across all groups including Specialists.
   await gallery.locator('[data-template-group="daily"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(5);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(3);
   await gallery.locator('[data-template-group="coding"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(10);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(7);
   await gallery.locator('[data-template-group="research"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(2);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(1);
   await gallery.locator('[data-template-group="meta"]').click();
   await expect(gallery.locator('[data-template-card]')).toHaveCount(1);
 
   const specialistTab = gallery.locator('[data-template-group="specialist"]');
   await expect(specialistTab).toHaveText('Specialists');
   await specialistTab.click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(10);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(11);
   const specialistKeys = [
     'design-director',
     'security-redteam',
@@ -100,10 +97,11 @@ test('InstallSheet installs directly and opens the new bot without a Decisions c
     'qa-breaker',
     'perf-sre',
     'product-strategist',
-    'deep-researcher',
     'media-writer',
     'agent-smith',
     'release-guardian',
+    'ci-build-doctor',
+    'migration-guardian',
   ];
   for (const key of specialistKeys) {
     const card = gallery.locator(`[data-template-card="${key}"]`);
@@ -122,15 +120,17 @@ test('InstallSheet installs directly and opens the new bot without a Decisions c
   const redteamSheet = gallery.locator('[data-template-sheet="security-redteam"]');
   await expect(redteamSheet).toBeVisible();
   await expect(redteamSheet.locator('.tpl-badge').first()).toHaveText('Specialists');
-  await expect(redteamSheet.locator('[data-part-kind="routine"]')).toHaveCount(0);
+  await expect(redteamSheet.locator('[data-part-kind="routine"]')).toHaveCount(1);
+  await expect(redteamSheet.locator('[data-part="routine:0"] input')).not.toBeChecked();
+  await expect(redteamSheet).toContainText('git log --since=yesterday');
   await redteamSheet.locator('[data-template-back]').click();
 
   await gallery.locator('[data-template-group="all"]').click();
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(23);
 
-  // Pick morning-chief -> InstallSheet shows origin, seat, consent details, bot + skill checked, routine unchecked.
-  await gallery.locator('[data-template-pick="morning-chief"]').click();
-  const sheet = gallery.locator('[data-template-sheet="morning-chief"]');
+  // Pick daily-chief -> InstallSheet shows origin, seat, consent details, bot + skill checked, routine unchecked.
+  await gallery.locator('[data-template-pick="daily-chief"]').click();
+  const sheet = gallery.locator('[data-template-sheet="daily-chief"]');
   await expect(sheet).toBeVisible();
   await expect(sheet.locator('[data-install-origin="builtin"]')).toBeVisible();
   await expect(sheet.locator('[data-install-seat="chief"]')).toBeVisible();
@@ -169,7 +169,7 @@ test('bot_templates_gallery_stage_refuse_and_approve: staged installs write noth
   await expect(icon.locator('.wdot')).toBeVisible();
   await icon.click();
 
-  const card = app.locator('.dw [data-install-card="morning-chief"]');
+  const card = app.locator('.dw [data-install-card="daily-chief"]');
   await expect(card).toBeVisible();
   await expect(card.locator('[data-install-origin="builtin"]')).toBeVisible();
   await expect(card.locator('[data-install-seat="chief"]')).toBeVisible();
@@ -188,8 +188,8 @@ test('bot_templates_gallery_stage_refuse_and_approve: staged installs write noth
   expect(readSchedules(core)).toHaveLength(0);
   expect(fs.existsSync(path.join(core.home, 'skills', 'brief-style', 'SKILL.md'))).toBe(false);
 
-  // Stage again via CLI `nunchiro bot install morning-chief --json`, opt into routine on the card, and approve.
-  const staged = JSON.parse(nunchiro(core.env, ['bot', 'install', 'morning-chief', '--json'])) as {
+  // Stage again via CLI `nunchiro bot install daily-chief --json`, opt into routine on the card, and approve.
+  const staged = JSON.parse(nunchiro(core.env, ['bot', 'install', 'daily-chief', '--json'])) as {
     item: string;
     installed: boolean;
   };
@@ -205,7 +205,7 @@ test('bot_templates_gallery_stage_refuse_and_approve: staged installs write noth
   // Verify bot, SOUL.md, reach.json, bot-scoped skill (not global), and paused routine are written cleanly.
   await expect.poll(() => readBots(core).length).toBe(1);
   const bot = readBots(core)[0]!;
-  expect(bot.name).toBe('Morning');
+  expect(bot.name).toBe('Daily Chief');
   expect(fs.readFileSync(path.join(core.home, 'team', bot.id, 'SOUL.md'), 'utf8')).toContain('crisp morning briefing');
   const reach = JSON.parse(fs.readFileSync(path.join(core.home, 'team', bot.id, 'reach.json'), 'utf8')) as {
     v: number;
@@ -220,7 +220,7 @@ test('bot_templates_gallery_stage_refuse_and_approve: staged installs write noth
   expect(schedules).toHaveLength(1);
   expect(schedules[0]!.paused).toBe(true);
   expect(schedules[0]!.run.teammate).toBe(bot.id);
-  expect(schedules[0]!.run.label).toBe('Morning');
+  expect(schedules[0]!.run.label).toBe('Daily Chief');
   expect(schedules[0]!.run.task).toContain('morning brief');
 });
 
@@ -301,21 +301,21 @@ test('modal_focus_template_gallery: Escape closes at once, Tab stays inside, foc
   const gallery = app.locator('[data-templates-gallery]');
   await opener.focus();
   await app.keyboard.press('Enter');
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(23);
   await expect(gallery).toBeFocused();
   await app.keyboard.press('Escape');
   await expect(gallery).toHaveCount(0);
   await expect(opener).toBeFocused();
 
   await app.keyboard.press('Enter');
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(23);
   await tabStaysIn(app, gallery);
   // The sheet replaces the focused card: Escape still reaches the dialog and goes back to the list.
-  await gallery.locator('[data-template-pick="morning-chief"]').focus();
+  await gallery.locator('[data-template-pick="daily-chief"]').focus();
   await app.keyboard.press('Enter');
-  await expect(gallery.locator('[data-template-sheet="morning-chief"]')).toBeVisible();
+  await expect(gallery.locator('[data-template-sheet="daily-chief"]')).toBeVisible();
   await app.keyboard.press('Escape');
-  await expect(gallery.locator('[data-template-card]')).toHaveCount(28);
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(23);
 
   for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme });
@@ -343,8 +343,8 @@ test('project install toast only stages delegation until the owner confirms', as
   await openWindow(app, {}, core);
   await openBots(app);
   await app.locator('[data-bots] [data-bots-templates]').click();
-  await app.locator('[data-template-pick="release-notes"]').click();
-  const sheet = app.locator('[data-template-sheet="release-notes"]');
+  await app.locator('[data-template-pick="release-guardian"]').click();
+  const sheet = app.locator('[data-template-sheet="release-guardian"]');
   await sheet.locator('select').selectOption(place);
   await sheet.locator('[data-template-stage]').click();
   const action = app.getByRole('button', { name: 'Let Lead use it for reviews here' });

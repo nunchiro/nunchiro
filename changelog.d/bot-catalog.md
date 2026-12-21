@@ -1,0 +1,1 @@
+- Choose from 23 bot templates, including CI & Build Doctor and Migration & Data Guardian. Daily Chief combines morning, evening and open-loop briefings. Older template names still work.

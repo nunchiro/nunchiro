@@ -23,59 +23,33 @@ const SHIPPED: &[ShippedEntry] = &[
         ],
     },
     ShippedEntry {
-        key: "pr-watcher",
+        key: "pr-manager",
         files: &[
             (
                 "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/pr-watcher/bot.toml"),
+                include_str!("../../../nunchiro/guides/templates/pr-manager/bot.toml"),
             ),
             (
                 "soul.md",
-                include_str!("../../../nunchiro/guides/templates/pr-watcher/soul.md"),
+                include_str!("../../../nunchiro/guides/templates/pr-manager/soul.md"),
             ),
         ],
     },
     ShippedEntry {
-        key: "nightly-audit",
+        key: "daily-chief",
         files: &[
             (
                 "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/nightly-audit/bot.toml"),
+                include_str!("../../../nunchiro/guides/templates/daily-chief/bot.toml"),
             ),
             (
                 "soul.md",
-                include_str!("../../../nunchiro/guides/templates/nightly-audit/soul.md"),
-            ),
-        ],
-    },
-    ShippedEntry {
-        key: "release-notes",
-        files: &[
-            (
-                "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/release-notes/bot.toml"),
-            ),
-            (
-                "soul.md",
-                include_str!("../../../nunchiro/guides/templates/release-notes/soul.md"),
-            ),
-        ],
-    },
-    ShippedEntry {
-        key: "morning-chief",
-        files: &[
-            (
-                "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/morning-chief/bot.toml"),
-            ),
-            (
-                "soul.md",
-                include_str!("../../../nunchiro/guides/templates/morning-chief/soul.md"),
+                include_str!("../../../nunchiro/guides/templates/daily-chief/soul.md"),
             ),
             (
                 "skills/brief-style/SKILL.md",
                 include_str!(
-                    "../../../nunchiro/guides/templates/morning-chief/skills/brief-style/SKILL.md"
+                    "../../../nunchiro/guides/templates/daily-chief/skills/brief-style/SKILL.md"
                 ),
             ),
         ],
@@ -142,58 +116,6 @@ const SHIPPED: &[ShippedEntry] = &[
             (
                 "soul.md",
                 include_str!("../../../nunchiro/guides/templates/service-watcher/soul.md"),
-            ),
-        ],
-    },
-    ShippedEntry {
-        key: "evening-chief",
-        files: &[
-            (
-                "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/evening-chief/bot.toml"),
-            ),
-            (
-                "soul.md",
-                include_str!("../../../nunchiro/guides/templates/evening-chief/soul.md"),
-            ),
-        ],
-    },
-    ShippedEntry {
-        key: "open-loops",
-        files: &[
-            (
-                "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/open-loops/bot.toml"),
-            ),
-            (
-                "soul.md",
-                include_str!("../../../nunchiro/guides/templates/open-loops/soul.md"),
-            ),
-        ],
-    },
-    ShippedEntry {
-        key: "change-watcher",
-        files: &[
-            (
-                "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/change-watcher/bot.toml"),
-            ),
-            (
-                "soul.md",
-                include_str!("../../../nunchiro/guides/templates/change-watcher/soul.md"),
-            ),
-        ],
-    },
-    ShippedEntry {
-        key: "pr-closer",
-        files: &[
-            (
-                "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/pr-closer/bot.toml"),
-            ),
-            (
-                "soul.md",
-                include_str!("../../../nunchiro/guides/templates/pr-closer/soul.md"),
             ),
         ],
     },
@@ -328,19 +250,6 @@ const SHIPPED: &[ShippedEntry] = &[
         ],
     },
     ShippedEntry {
-        key: "deep-researcher",
-        files: &[
-            (
-                "bot.toml",
-                include_str!("../../../nunchiro/guides/templates/deep-researcher/bot.toml"),
-            ),
-            (
-                "soul.md",
-                include_str!("../../../nunchiro/guides/templates/deep-researcher/soul.md"),
-            ),
-        ],
-    },
-    ShippedEntry {
         key: "media-writer",
         files: &[
             (
@@ -379,6 +288,32 @@ const SHIPPED: &[ShippedEntry] = &[
             ),
         ],
     },
+    ShippedEntry {
+        key: "ci-build-doctor",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/ci-build-doctor/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/ci-build-doctor/soul.md"),
+            ),
+        ],
+    },
+    ShippedEntry {
+        key: "migration-guardian",
+        files: &[
+            (
+                "bot.toml",
+                include_str!("../../../nunchiro/guides/templates/migration-guardian/bot.toml"),
+            ),
+            (
+                "soul.md",
+                include_str!("../../../nunchiro/guides/templates/migration-guardian/soul.md"),
+            ),
+        ],
+    },
 ];
 
 /// Keys of all shipped catalog templates, in display order.
@@ -386,8 +321,20 @@ pub fn keys() -> Vec<&'static str> {
     SHIPPED.iter().map(|entry| entry.key).collect()
 }
 
+fn canonical_key(key: &str) -> &str {
+    match key {
+        "pr-watcher" | "pr-closer" => "pr-manager",
+        "release-notes" => "release-guardian",
+        "morning-chief" | "evening-chief" | "open-loops" => "daily-chief",
+        "deep-researcher" | "change-watcher" => "researcher",
+        "nightly-audit" => "security-redteam",
+        _ => key,
+    }
+}
+
 /// Loads one shipped template bundle by its catalog key.
 pub fn get(key: &str) -> Option<Bundle> {
+    let key = canonical_key(key);
     let entry = SHIPPED.iter().find(|item| item.key == key)?;
     let files = entry
         .files

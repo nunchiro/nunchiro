@@ -1,0 +1,13 @@
+[bot]
+key = "ci-build-doctor"
+group = "specialist"
+name = "CI & Build Doctor"
+job = "Diagnoses GitHub Actions, self-hosted runners, merge queues, flaky tests and packaging failures."
+description = "Read-only diagnosis with evidence and a proposed verification plan."
+seat = "none"
+level = "deep"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[grants]
+native_mcp = "off"

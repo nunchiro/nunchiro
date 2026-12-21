@@ -1,4 +1,4 @@
-//! Catalog-wide schema, reach ceiling, secret-redaction, and 3-consecutive-clean-run verification for all 28 shipped templates.
+//! Catalog-wide schema, reach ceiling, secret-redaction, and 3-consecutive-clean-run verification for all 23 shipped templates.
 use super::apply::{apply_card, exercise_mid_apply_rollback, stage_card};
 use super::tests::scratch_dir;
 use super::*;
@@ -19,10 +19,11 @@ use std::sync::Mutex;
 const AUTOMATION_NEW_KEYS: &[&str] = &[
     "workspace-cleanup",
     "service-watcher",
-    "evening-chief",
-    "open-loops",
-    "change-watcher",
-    "pr-closer",
+    "daily-chief",
+    "researcher",
+    "security-redteam",
+    "release-guardian",
+    "pr-manager",
     "docs-sync",
     "triage",
     "bug-investigation",
@@ -36,7 +37,8 @@ const SPECIALIST_KEYS: &[&str] = &[
     "qa-breaker",
     "perf-sre",
     "product-strategist",
-    "deep-researcher",
+    "ci-build-doctor",
+    "migration-guardian",
     "media-writer",
     "agent-smith",
     "release-guardian",
@@ -155,9 +157,10 @@ fn check_template_bundle_and_ceilings(
 
     if SPECIALIST_KEYS.contains(&key) {
         assert_eq!(bot.group, TemplateGroup::Specialist, "{key} group");
-        assert!(
-            checked.manifest.routines.is_empty(),
-            "specialist {key} must have 0 routines"
+        assert_eq!(
+            checked.manifest.routines.len(),
+            usize::from(matches!(key, "security-redteam" | "release-guardian")),
+            "{key} routine count"
         );
         assert!(
             checked.manifest.triggers.is_empty(),
@@ -232,9 +235,9 @@ fn check_template_contracts() {
         true,
     )
     .unwrap();
-    assert_eq!(evening.manifest.routines[0].when, "weekdays 18:30");
+    assert_eq!(evening.manifest.routines[1].when, "weekdays 18:30");
     assert_eq!(
-        evening.manifest.routines[0].inputs,
+        evening.manifest.routines[1].inputs,
         vec!["digest", "loops", "outbox"]
     );
     assert!(evening.details.soul.contains("alongside brief inputs"));
@@ -246,7 +249,7 @@ fn check_template_contracts() {
         true,
     )
     .unwrap();
-    assert_eq!(loops.manifest.routines[0].inputs, vec!["loops", "digest"]);
+    assert_eq!(loops.manifest.routines[2].inputs, vec!["loops", "digest"]);
     assert!(loops.details.soul.contains("alongside brief inputs"));
 
     let alongside_keys: BTreeSet<&str> = catalog::keys()
@@ -263,15 +266,15 @@ fn check_template_contracts() {
         .collect();
     assert_eq!(
         alongside_keys,
-        BTreeSet::from(["evening-chief", "open-loops"]),
-        "only evening-chief and open-loops should write alongside sidecars"
+        BTreeSet::from(["daily-chief"]),
+        "only daily-chief should write alongside sidecars"
     );
 }
 
 #[test]
-fn all_28_shipped_templates_pass_schema_ceiling_and_redaction_checks() {
+fn all_23_shipped_templates_pass_schema_ceiling_and_redaction_checks() {
     let keys = catalog::keys();
-    assert_eq!(keys.len(), 28, "expected 28 shipped templates");
+    assert_eq!(keys.len(), 23, "expected 23 shipped templates");
 
     let spec_json = serde_json::to_string(&TemplateGroup::Specialist).unwrap();
     assert_eq!(spec_json, "\"specialist\"");
@@ -288,18 +291,18 @@ fn all_28_shipped_templates_pass_schema_ceiling_and_redaction_checks() {
     }
 
     assert_eq!(counts.get("meta").copied().unwrap_or(0), 1);
-    assert_eq!(counts.get("coding").copied().unwrap_or(0), 10);
-    assert_eq!(counts.get("daily").copied().unwrap_or(0), 5);
-    assert_eq!(counts.get("research").copied().unwrap_or(0), 2);
-    assert_eq!(counts.get("specialist").copied().unwrap_or(0), 10);
+    assert_eq!(counts.get("coding").copied().unwrap_or(0), 7);
+    assert_eq!(counts.get("daily").copied().unwrap_or(0), 3);
+    assert_eq!(counts.get("research").copied().unwrap_or(0), 1);
+    assert_eq!(counts.get("specialist").copied().unwrap_or(0), 11);
 
     check_template_contracts();
 }
 
 #[test]
-fn all_28_shipped_templates_pass_three_consecutive_clean_install_and_dry_run_passes() {
+fn all_23_shipped_templates_pass_three_consecutive_clean_install_and_dry_run_passes() {
     let keys = catalog::keys();
-    assert_eq!(keys.len(), 28);
+    assert_eq!(keys.len(), 23);
     let mut total_passes = 0usize;
 
     for key in keys {
@@ -403,7 +406,7 @@ fn all_28_shipped_templates_pass_three_consecutive_clean_install_and_dry_run_pas
         }
     }
 
-    assert_eq!(total_passes, 28 * 3);
+    assert_eq!(total_passes, 23 * 3);
 }
 
 fn verify_alongside_template_runtime(
@@ -431,13 +434,24 @@ fn verify_alongside_template_runtime(
 
     let mut sessions = Sessions::open(&home).unwrap();
     let staged = stage_card(&mut sessions, Some(key.to_string()), None, None, None).unwrap();
-    let selected = vec!["bot".to_string(), "routine:0".to_string()];
+    let selected = vec![
+        "bot".to_string(),
+        if expected_page == "evening" {
+            "routine:1"
+        } else {
+            "routine:2"
+        }
+        .to_string(),
+    ];
     let applied = apply_card(&mut sessions, &staged.item_id, Some(&selected)).unwrap();
     assert!(applied.installed, "{key} did not install");
 
     let bots = Team::open(&home).list().unwrap();
     assert_eq!(bots.len(), 1);
-    assert!(!bots[0].lead, "{key} must install with seat = none");
+    assert!(
+        !bots[0].lead,
+        "{key} must not take over the chief seat automatically"
+    );
 
     let schedules = sessions.schedules.list().unwrap();
     assert_eq!(schedules.len(), 1);
@@ -501,7 +515,7 @@ fn alongside_templates_write_sidecar_inject_data_and_rollback_cleanly() {
         true,
     )
     .unwrap();
-    let chosen: BTreeSet<String> = ["bot", "routine:0"].into_iter().map(String::from).collect();
+    let chosen: BTreeSet<String> = ["bot", "routine:1"].into_iter().map(String::from).collect();
     let known = BTreeSet::from([canon_home.to_string_lossy().into_owned()]);
     let err = exercise_mid_apply_rollback(
         &mut sessions,
@@ -533,7 +547,7 @@ fn alongside_templates_write_sidecar_inject_data_and_rollback_cleanly() {
     apply_card(
         &mut sessions,
         &staged.item_id,
-        Some(&["bot".into(), "routine:0".into()]),
+        Some(&["bot".into(), "routine:2".into()]),
     )
     .unwrap();
     let prior_ids: Vec<String> = AlongsideStore::load(&home)
@@ -543,6 +557,8 @@ fn alongside_templates_write_sidecar_inject_data_and_rollback_cleanly() {
         .map(|c| c.entry_id.clone())
         .collect();
     assert_eq!(prior_ids.len(), 1);
+    // The evening routine now attaches to the same installed Daily Chief.
+    let chosen = BTreeSet::from(["routine:1".to_string()]);
     let err = exercise_mid_apply_rollback(
         &mut sessions,
         &canon_home,
@@ -679,7 +695,10 @@ fn verify_second_run_and_forced_refresh(key: &str, use_loops: bool) {
     apply_card(
         &mut sessions,
         &staged.item_id,
-        Some(&["bot".into(), "routine:0".into()]),
+        Some(&[
+            "bot".into(),
+            if use_loops { "routine:2" } else { "routine:1" }.into(),
+        ]),
     )
     .unwrap();
     let entry = sessions.schedules.list().unwrap().remove(0);
@@ -756,18 +775,18 @@ fn alongside_templates_second_run_and_forced_refresh_preserve_context() {
 }
 
 #[test]
-fn all_28_shipped_templates_have_28_unique_portrait_sha256() {
+fn all_23_shipped_templates_have_23_unique_portrait_sha256() {
     use crate::team::{face, face_presets};
     let keys = catalog::keys();
-    assert_eq!(keys.len(), 28);
+    assert_eq!(keys.len(), 23);
     let mut hashes = BTreeSet::new();
     for key in keys {
         let png = face_presets::bundled_png(key).unwrap_or_else(|| panic!("no portrait for {key}"));
         hashes.insert(face::sha256_hex(png));
     }
-    assert_eq!(hashes.len(), 28);
+    assert_eq!(hashes.len(), 23);
     assert!(hashes.insert(face::sha256_hex(
         face_presets::bundled_png("kuvis").unwrap()
     )));
-    assert_eq!(face_presets::BUNDLED_PORTRAITS.len(), 29);
+    assert_eq!(face_presets::BUNDLED_PORTRAITS.len(), 31);
 }

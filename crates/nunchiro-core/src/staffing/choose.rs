@@ -669,7 +669,7 @@ fn style_rank_for(ctx: &Ctx, item: &Passed, anchor: &BalancedAnchor) -> u32 {
     let ask = ctx.ask;
     let p = pace_of(ctx, &item.cand.key.pool, item.cand.billing);
     match ask.style {
-        Style::Balanced => match p {
+        Style::Balanced | Style::QualityBoost => match p {
             Some(p) if p.reserve_only => 50_000 + surplus_penalty(p.surplus) * 2 + item.base,
             Some(p) if item.low_5h => 40_000 + surplus_penalty(p.surplus) * 2 + item.base,
             Some(p) if p.expiring_push => {

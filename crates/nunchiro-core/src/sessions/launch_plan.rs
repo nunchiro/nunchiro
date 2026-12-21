@@ -21,7 +21,9 @@ use std::{
     time::Instant,
 };
 pub(super) mod metered;
+mod preview;
 use crate::providers::openrouter::meter;
+use preview::decide_pace;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -499,32 +501,6 @@ fn decide(
     )
 }
 
-fn decide_pace(
-    s: &Sessions,
-    req: &Request,
-    place: &Place,
-    world: &Supply,
-    now: u64,
-    owner_move: bool,
-    record: bool,
-) -> (Result<RouteDecision, RouteRefusal>, pace::PaceSummary) {
-    let flight = in_flight(s, req.prior);
-    let learn = facts::pace_learn(&s.settings.features);
-    let (h, list) = crate::usage::history::load_forecasts(
-        &s.home,
-        &world.pools,
-        &flight,
-        now,
-        learn,
-        req.role.coordinates,
-        record,
-    );
-    let res = decide(s, req, place, world, (&flight, &list), now, owner_move);
-    let win = res.as_ref().ok().map(|d| &d.stamp.pool);
-    let summary = pace::summarize_pace(&h.pools, &list, win, learn);
-    (res, summary)
-}
-
 fn prior_pool(s: &Sessions, req: &Request, role: &RoleFacts) -> Option<PoolId> {
     if let Some(pool) = req
         .prior
@@ -592,8 +568,8 @@ pub(crate) fn explain(
     let now = crate::queue::now_ms();
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
-    let (res, pace) = decide_pace(&s, &req, &place, &world, now, false, false);
-    Ok(match res {
+    let (res, pace, boost) = decide_pace(&s, &req, &place, &world, now, false, false);
+    let preview = match res {
         Ok(d) => {
             let ranked = d
                 .ranked
@@ -610,7 +586,8 @@ pub(crate) fn explain(
         Err(e) => {
             json!({"winner":null,"code":e.code,"line":e.message,"pace":pace.line,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
         }
-    })
+    };
+    Ok(preview::with_boost(boost, preview))
 }
 
 pub(crate) fn recover(
@@ -1988,9 +1965,10 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
             })
         })
         .collect::<Vec<_>>();
-    let (res, pace) = decide_pace(s, &req, &place, &world, now, false, false);
-    Ok(match res {
+    let (res, pace, boost) = decide_pace(s, &req, &place, &world, now, false, false);
+    let preview = match res {
         Ok(choice) => json!({"winner":choice.stamp,"pools":pools,"pace":pace}),
         Err(e) => json!({"winner":null,"code":e.code,"pools":pools,"pace":pace}),
-    })
+    };
+    Ok(preview::with_boost(boost, preview))
 }

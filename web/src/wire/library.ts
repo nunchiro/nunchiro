@@ -1,6 +1,6 @@
 import type { CoreClient } from '../api';
 
-export type Style = 'balanced' | 'save' | 'one-plan' | 'all-plans';
+export type Style = 'balanced' | 'save' | 'one-plan' | 'all-plans' | 'quality-boost';
 export type LibraryAction =
   | { do: 'list'; project?: string }
   | { do: 'stage'; path: string }

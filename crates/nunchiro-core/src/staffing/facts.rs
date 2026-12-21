@@ -83,7 +83,7 @@ pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
     }
     match key {
         STYLE_KEY if Style::deserialize(value).is_err() => Err(format!(
-            "{STYLE_KEY}: expected \"balanced\", \"save\", \"one-plan\" or \"all-plans\""
+            "{STYLE_KEY}: expected \"balanced\", \"save\", \"one-plan\", \"all-plans\" or \"quality-boost\""
         )),
         PACE_LEARN_KEY if !value.is_boolean() => {
             Err(format!("{PACE_LEARN_KEY}: expected true or false"))

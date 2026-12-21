@@ -217,19 +217,24 @@ jobs:
       # puts the runner's architecture in its key (v0-rust-macos-dev-Darwin-arm64-..., on Intel -Darwin-x64-), and only
       # an arm64 job on main saves; the pnpm store and Playwright's browsers are cached on arm64 only (an Intel job
       # would find none on main and save one on every run, into a branch no other run can read).
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: macos-dev
           save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
         with:
           node-version: 26
           cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - name: Packages and web/dist (the core embeds it)
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
         run: scripts/setup-worktree.sh
       # .cargo/config.toml sets jobs=2 and rustc-slot.py (2 slots) to protect a shared 16 GB dev machine. Hosted runners
       # are dedicated VMs (3 arm64 / 4 Intel CPUs). Self-hosted runners default to full CPU parallelism (uncapped on a
@@ -237,6 +242,7 @@ jobs:
       # in its runner .env. Outputs (not GITHUB_ENV) keep overrides scoped to the cargo steps.
       - id: build_caps
         name: Resolve build parallelism
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true')
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
             echo "jobs=${NUNCHIRO_MAC_BUILD_JOBS:-$(sysctl -n hw.ncpu)}" >> "$GITHUB_OUTPUT"
@@ -249,26 +255,38 @@ jobs:
             echo "slots=0" >> "$GITHUB_OUTPUT"
           fi
       - run: cargo clippy --workspace --all-targets -- -D warnings
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       - run: cargo test --workspace --doc
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
       # The stamped core that holder.rs core_swap_keeps_sessions_and_the_window installs over the running one: `--workspace`
       # plus one tiny test target (`version`) keeps cargo's resolver=2 feature unification identical to `nextest archive`
       # (`schemars` dev-dep enables `serde/alloc` and `serde_json/alloc`), so `nunchiro-core` stays fresh and only `nunchiro`
       # compiles (~5 s instead of recompiling `nunchiro-core` for 1–3 min).
       - run: NUNCHIRO_BUILD=2 cargo build --locked --workspace --bin nunchiro --test version && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        env:
+          CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
+      # After the merge queue already passed this commit, main only needs a warm dependency cache when rust-cache missed;
+      # skip unused archive/doc/stamped-binary/upload work while preserving `--workspace` feature unification for rust-cache.
+      - name: Warm dependency cache on post-queue push to main
+        if: github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --workspace --bin nunchiro --test version
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       # Hosted builds only: an archive runs only where it was built (see the top), so the MacBook's stays on the
       # MacBook. An Intel build's archive (`-x64`) does not run on arm64, nor an arm64 one on Intel.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.environment != 'self-hosted'
+        if: runner.environment != 'self-hosted' && !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
         with:
           name: nextest-archive${{ runner.arch == 'X64' && '-x64' || '' }}
           path: |
@@ -474,6 +492,37 @@ jobs:
           READY: >-
             ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready-ci') }}
 
+  # Fast Linux Rust check on every Rust-touching pull request and merge-queue run (separate from `lint` so `lint` stays
+  # build-free): runs the 3 platform-independent contract crates (vocab, wire+schema, safety) plus cross-target workspace
+  # clippy for aarch64-apple-darwin, catching compile, clippy, schema and safety failures before macOS queue slots run.
+  rust-linux:
+    needs: [changes]
+    if: >-
+      !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+      && !(github.event_name == 'push' && needs.changes.outputs.tested == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install && rustup target add aarch64-apple-darwin
+      - id: rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-rust-contracts
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Pure-crate contract tests (vocab, wire+schema, safety)
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true')
+        run: cargo test --locked -p nunchiro-vocab -p nunchiro-wire -p nunchiro-safety --features nunchiro-wire/schema
+        env:
+          CARGO_BUILD_JOBS: '4'
+          NUNCHIRO_RUSTC_SLOTS: '0'
+      - name: Cross-target workspace clippy (aarch64-apple-darwin)
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true')
+        run: cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings
+        env:
+          CARGO_BUILD_JOBS: '4'
+          NUNCHIRO_RUSTC_SLOTS: '0'
+
   app:
     needs: changes
     if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.app == 'true' && needs.changes.outputs.tested != 'true'
@@ -499,26 +548,33 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build and self-test Nunchiro Hands.app Swift helper
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
         run: |
           helper_out="$RUNNER_TEMP/hands-helper"
           sh helper/build-helper.sh --out "$helper_out" --channel dev
           codesign --force --deep --sign - "$helper_out/Nunchiro Hands.app"
           "$helper_out/Nunchiro Hands.app/Contents/MacOS/Nunchiro Hands" --self-test --fixtures helper/Fixtures
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: app_rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri -> target
           shared-key: macos-app
           save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
         with:
           node-version: 26
           cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - run: scripts/setup-worktree.sh
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
       # gen-notices reads `cargo metadata --offline`, which needs every locked crate, other platforms' included, on disk.
       - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
       - run: scripts/check-app.sh
+        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
         env:
           CARGO_BUILD_JOBS: ${{ runner.arch == 'X64' && '4' || '3' }}
           NUNCHIRO_RUSTC_SLOTS: '0'
@@ -866,7 +922,7 @@ jobs:
   # arm64 one; the step's second command prints which runner each try had, into the run's summary too.
   gate:
     if: always()
-    needs: [lint, changes, route, watch-idle, watch-rust, watch-web, rust-build, rust-test, app, web, runner-1, rust-build-2, rust-test-2, app-2, web-2, runner-2, rust-build-3, rust-test-3, app-3, web-3]
+    needs: [lint, changes, rust-linux, route, watch-idle, watch-rust, watch-web, rust-build, rust-test, app, web, runner-1, rust-build-2, rust-test-2, app-2, web-2, runner-2, rust-build-3, rust-test-3, app-3, web-3]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -896,11 +952,11 @@ jobs:
             or (.key == "rust-build" and .value.result == "skipped" and $macrust == "ok")
             or (.key == "rust-test" and .value.result == "skipped" and $macrust == "ok" and $n["rust-build"].result == "skipped")
             or (.key == "web" and .value.result == "skipped" and $macweb == "ok")
-            or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
-            or ((.key == "rust-build" or .key == "rust-test") and .value.result == "skipped" and $webonly == "true")
+            or ((.key == "rust-linux" or .key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
+            or ((.key == "rust-linux" or .key == "rust-build" or .key == "rust-test") and .value.result == "skipped" and $webonly == "true")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or (.key == "web" and $web == "false"))
               and .value.result == "skipped" and $ready == "false" and $event == "pull_request")
-            or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or .key == "web")
+            or ((.key == "rust-linux" or .key == "rust-build" or .key == "rust-test" or .key == "app" or .key == "web")
               and .value.result == "skipped" and $tested == "true" and $event == "push")
             or (.key == "rust-test" and .value.result == "skipped" and $queued == "true" and $event == "push")
             or (.key == "web" and .value.result == "skipped" and $webrepeat == "true" and $event == "push"))' \

@@ -6,6 +6,7 @@
 //! refusal that says why.
 use super::facts::{Ask, BotFacts, Facts, HarnessFacts, ModelFacts, Pin, PoolFacts, Style};
 use super::makers::{binds, level_by_effort, level_of, maker_of, reserve_pct};
+use super::pace::PaceForecast;
 use crate::accounts::SignedIn;
 use crate::machines::place::{Candidate, MachineRef};
 use crate::team::Level;
@@ -124,6 +125,9 @@ struct Passed {
     authority: Authority,
     why: String,
     bot_rev: Option<String>,
+    base: u32,
+    low_5h: bool,
+    in_flight: u32,
 }
 
 fn label(machine: &MachineRef) -> String {
@@ -550,13 +554,173 @@ fn maker_key(ctx: &Ctx, maker: &Maker) -> u32 {
     }
 }
 
-fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u32; 9] {
-    let ask = ctx.ask;
-    let style = match ask.style {
-        Style::Balanced => u32::from(row.harness.harness != ask.role.harness),
-        Style::OnePlan => u32::from(ask.place.lead_pool.as_ref() != Some(&row.pool.id)),
-        Style::AllPlans => room.in_flight,
+fn pace_of<'a>(ctx: &'a Ctx<'a>, pool: &PoolId, billing: Billing) -> Option<&'a PaceForecast> {
+    if billing != Billing::Plan {
+        return None;
+    }
+    ctx.facts
+        .pace
+        .iter()
+        .find(|(id, f)| id == pool && f.verified_plan)
+        .map(|(_, f)| f)
+}
+
+/// Monotonic penalty in `0..=2000` (higher surplus -> smaller rank key, 0.1-pt resolution).
+fn surplus_penalty(surplus: f64) -> u32 {
+    let clamped = surplus.clamp(-100.0, 100.0);
+    ((100.0 - clamped) * 10.0).round() as u32
+}
+
+fn session_low_5h(row: &Row, seat: &Provider, pace: Option<&PaceForecast>) -> bool {
+    pace.is_some_and(|p| p.low_5h)
+        || (seat.shared
+            && row.pool.windows.iter().any(|w| {
+                w.key == "session"
+                    && matches!(w.freshness, Freshness::Fresh | Freshness::Stale)
+                    && w.left_pct
+                        .is_some_and(|pct| f64::from(pct) < super::pace::MIN_REM_5H)
+            }))
+}
+
+struct BalancedAnchor<'a> {
+    primary: Option<&'a PaceForecast>,
+    kept_shifted: Option<PoolId>,
+    shift_triggered: bool,
+}
+
+fn balanced_anchor<'a>(ctx: &'a Ctx<'a>, passed: &[Passed]) -> BalancedAnchor<'a> {
+    let better = |a: &PaceForecast, b: &PaceForecast| {
+        (a.expiring_push && !b.expiring_push)
+            || (a.expiring_push == b.expiring_push && a.surplus > b.surplus)
     };
+    let mut best_healthy: Option<&PaceForecast> = None;
+    let mut primary: Option<&PaceForecast> = None;
+    let mut prior_shifted: Option<(&PoolId, &PaceForecast)> = None;
+    for item in passed {
+        if item.cand.billing != Billing::Plan || item.low_5h || item.cand.rank[3] != 0 {
+            continue;
+        }
+        let Some(p) = pace_of(ctx, &item.cand.key.pool, item.cand.billing) else {
+            continue;
+        };
+        if p.reserve_only {
+            continue;
+        }
+        if best_healthy.is_none_or(|b| better(p, b)) {
+            best_healthy = Some(p);
+        }
+        if item.base == 0 && primary.is_none_or(|b| better(p, b)) {
+            primary = Some(p);
+        }
+        if item.base == 1
+            && ctx.ask.asked.prior_pool.as_ref() == Some(&item.cand.key.pool)
+            && prior_shifted.is_none_or(|(_, b)| better(p, b))
+        {
+            prior_shifted = Some((&item.cand.key.pool, p));
+        }
+    }
+    let kept_shifted = prior_shifted.and_then(|(pool_id, cur)| {
+        let returned = primary.is_some_and(|prim| {
+            super::pace::should_return_to_primary(prim, cur, prim.return_threshold)
+        });
+        let better_shift = best_healthy
+            .is_some_and(|best| super::pace::should_shift_pool(cur, best, cur.spread_threshold));
+        (!returned && !better_shift).then(|| pool_id.clone())
+    });
+    let shift_triggered = match (primary, best_healthy) {
+        (Some(prim), Some(best)) => {
+            super::pace::should_shift_pool(prim, best, prim.spread_threshold)
+        }
+        _ => false,
+    };
+    BalancedAnchor {
+        primary,
+        kept_shifted,
+        shift_triggered,
+    }
+}
+
+fn balanced_band(
+    keep_band: u32,
+    shift_band: u32,
+    item: &Passed,
+    p: &PaceForecast,
+    anchor: &BalancedAnchor,
+) -> u32 {
+    if anchor.kept_shifted.as_ref() == Some(&item.cand.key.pool) {
+        keep_band
+    } else if anchor.kept_shifted.is_some() || anchor.shift_triggered || anchor.primary.is_none() {
+        shift_band + surplus_penalty(p.surplus) * 2 + item.base
+    } else if item.base == 0 {
+        keep_band + surplus_penalty(p.surplus)
+    } else {
+        shift_band + surplus_penalty(p.surplus)
+    }
+}
+
+/// Strictly non-overlapping style rank bands (smaller wins):
+/// - `0..=9_001`: `expiring_push` healthy known Plan (hysteresis-banded when primary is also `expiring_push`)
+/// - `10_000..=12_000`: preferred (or hysteresis-kept) healthy known Plan within spread
+/// - `20_000..=24_001`: non-preferred or shifted healthy known Plan (and Save healthy known Plan)
+/// - `30_000..=30_001`: unknown-forecast Plan pool (preserves role-harness preference via `+ base`)
+/// - `40_000..=44_001`: `low_5h` (`rem_5h < 20%`, non-reserve-only)
+/// - `50_000..=54_001`: `reserve_only` (strictly last among Plan pools)
+fn style_rank_for(ctx: &Ctx, item: &Passed, anchor: &BalancedAnchor) -> u32 {
+    let ask = ctx.ask;
+    let p = pace_of(ctx, &item.cand.key.pool, item.cand.billing);
+    match ask.style {
+        Style::Balanced => match p {
+            Some(p) if p.reserve_only => 50_000 + surplus_penalty(p.surplus) * 2 + item.base,
+            Some(p) if item.low_5h => 40_000 + surplus_penalty(p.surplus) * 2 + item.base,
+            Some(p) if p.expiring_push => {
+                if anchor.primary.is_some_and(|prim| prim.expiring_push) {
+                    balanced_band(0, 5_000, item, p, anchor)
+                } else {
+                    surplus_penalty(p.surplus) * 2 + item.base
+                }
+            }
+            Some(p) => balanced_band(10_000, 20_000, item, p, anchor),
+            None if item.low_5h => 40_000 + item.base,
+            None if item.cand.freshness == Freshness::Unknown => 30_000 + item.base,
+            None => 10_000 + item.base,
+        },
+        Style::Save => match p {
+            Some(p) if p.reserve_only => 50_000 + surplus_penalty(p.surplus) * 2 + item.base,
+            Some(p) if item.low_5h => 40_000 + surplus_penalty(p.surplus) * 2 + item.base,
+            Some(p) if p.expiring_push => surplus_penalty(p.surplus) * 2 + item.base,
+            Some(p) => 20_000 + surplus_penalty(p.surplus) * 2 + item.base,
+            None if item.low_5h => {
+                40_000
+                    + u32::from(100u8.saturating_sub(item.cand.headroom_pct.min(100))) * 2
+                    + item.base
+            }
+            None if item.cand.freshness == Freshness::Unknown => 30_000 + item.base,
+            None => {
+                20_000
+                    + u32::from(100u8.saturating_sub(item.cand.headroom_pct.min(100))) * 20
+                    + item.base
+            }
+        },
+        Style::OnePlan => u32::from(ask.place.lead_pool.as_ref() != Some(&item.cand.key.pool)),
+        Style::AllPlans => item.in_flight,
+    }
+}
+
+fn apply_style_ranks(ctx: &Ctx, passed: &mut [Passed]) {
+    let anchor = balanced_anchor(ctx, passed);
+    for item in passed.iter_mut() {
+        item.cand.rank[4] = style_rank_for(ctx, item, &anchor);
+    }
+}
+
+fn rank(
+    ctx: &Ctx,
+    row: &Row,
+    seat: &Provider,
+    room: &Room,
+    maker: &Maker,
+    reserve_only: bool,
+) -> [u32; 9] {
     let freshness = match room.freshness {
         Freshness::Fresh => 0,
         Freshness::Stale => 1,
@@ -569,12 +733,19 @@ fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u
         None => 1,
         Some(_) => 2,
     };
+    let headroom_tier = if reserve_only {
+        2
+    } else if low_headroom(room) {
+        1
+    } else {
+        0
+    };
     [
         u32::from(!ctx.owner_pin),
         maker_key(ctx, maker),
         u32::from(seat.billing != Billing::Plan),
-        u32::from(low_headroom(room)),
-        style,
+        headroom_tier,
+        0,
         freshness,
         10 - u32::from(room.left.min(100)) / 10,
         // A machine whose core sent no facts goes after every machine that did.
@@ -692,8 +863,16 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
         (seat.unverified, "provider_unverified"),
         (low_headroom(&room), "low_headroom"),
     ];
+    let pace = pace_of(ctx, &row.pool.id, seat.billing);
     let cand = Cand {
-        rank: rank(ctx, row, &seat, &room, &maker),
+        rank: rank(
+            ctx,
+            row,
+            &seat,
+            &room,
+            &maker,
+            pace.is_some_and(|p| p.reserve_only),
+        ),
         key,
         effort: row.model.effort.clone(),
         maker,
@@ -707,11 +886,15 @@ fn judge(ctx: &Ctx, row: &Row) -> Judged {
             .map(|(_, code)| *code)
             .collect(),
     };
+    let low_5h = session_low_5h(row, &seat, pace);
     Judged::Pass(Box::new(Passed {
         why: why(ctx, row, &room, &cand),
         cand,
         authority,
         bot_rev: row.hat.and_then(|bot| bot.rev.clone()),
+        base: u32::from(row.harness.harness != ctx.ask.role.harness),
+        low_5h,
+        in_flight: room.in_flight,
     }))
 }
 
@@ -862,6 +1045,7 @@ pub fn choose(ask: &Ask, facts: &Facts) -> Result<RouteDecision, RouteRefusal> {
         }));
         passed = plan;
     }
+    apply_style_ranks(&ctx, &mut passed);
     passed.sort_by(|a, b| (a.cand.rank, &a.cand.key).cmp(&(b.cand.rank, &b.cand.key)));
     rejected.sort_by(|a, b| a.cand.cmp(&b.cand));
     let Some(best) = passed.first() else {

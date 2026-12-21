@@ -838,7 +838,7 @@ session carries `"level"` with the `"model"` and `"effort"` it resolved to (tick
 agent, an ACP agent's too), and `"why"` says in plain words when the level used is not the asked one, or when an ACP
 agent no longer reports the level's model. A lead's own seat keeps its level: a task's `--level` is not used for it.
 
-### `nunchiro lead propose-style <balanced|one-plan|all-plans> --why <reason>`
+### `nunchiro lead propose-style <balanced|save|one-plan|all-plans> --why <reason>`
 
 Suggest a staffing style with a one-line reason of up to 160 characters. Decisions shows the current and proposed styles. Only the owner window can apply the change, and editing settings invalidates the proposal.
 
@@ -846,7 +846,7 @@ Suggest a staffing style with a one-line reason of up to 160 characters. Decisio
 
 Explain always simulates the choice without reserving capacity. Settings previews a Builder seat for the selected project.
 
-Preview staffing for a task as its coordinator or owner. The first line explains the choice.
+Preview staffing for a task as its coordinator or owner. The first line explains the choice, and the output includes the current pace status line (`pace` in `--json`).
 The ranked and rejected candidates show each harness, pool, model and machine with any demotion
 or rejection codes. Use `--json` for the full decision, including effort and the next quota reset
 when known. A preview reserves no quota and starts no session. Automatic staffing uses signed-in,

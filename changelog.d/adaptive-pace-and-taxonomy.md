@@ -1,0 +1,1 @@
+- Added an open-domain 8-axis model capability taxonomy, a local 28-bucket adaptive pace learner with `Use my pattern` / `Forget pattern` controls in Settings > Team, and the `Save` staffing preset to preserve weekly plan headroom while keeping review and cross-maker floors intact.

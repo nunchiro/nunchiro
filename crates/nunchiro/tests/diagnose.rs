@@ -837,6 +837,7 @@ fn diagnose_features_drop_numbers() {
             "permissions.allow_full_access",
             "skills.night",
             "providers.auto_update_idle",
+            "team.pace_learn",
         ],
         "add a known id below when one ships"
     );

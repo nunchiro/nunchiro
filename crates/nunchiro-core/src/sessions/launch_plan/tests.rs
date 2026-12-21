@@ -1703,3 +1703,68 @@ fn vault_guard_claude_config_and_resume() {
     assert!(paid.runtime.paid.is_some() && paid.read_only && paid.no_mcp);
     command(&paid);
 }
+
+#[test]
+fn launch_plan_persists_pace_history_only_when_enabled_and_forget_wipes_it() {
+    let (home, _ledger, task) = fixture("pace-persist");
+    verified(&home, &task.place, Agent::Claude);
+    let now = (crate::queue::now_ms() / 1000) as i64;
+    let resets_at = now + 4 * 86_400;
+    let acct_id = crate::accounts::registered(&home)
+        .unwrap()
+        .into_iter()
+        .find(|(a, _)| *a == Agent::Claude)
+        .unwrap()
+        .1;
+    let acct_dir = crate::accounts::real_folder(&home, Agent::Claude, &acct_id, false).unwrap();
+    assert!(crate::usage::observe_status(
+        &home,
+        Some(&acct_dir),
+        &json!({
+            "five_hour": { "used_percentage": 20.0, "resets_at": now + 3600 },
+            "seven_day": { "used_percentage": 20.0, "resets_at": resets_at }
+        }),
+        now,
+    ));
+
+    let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();
+    // 1) With team.pace_learn = false, production plan() must NOT create usage-history.json.
+    let mut sessions = Sessions::open(&home).unwrap();
+    sessions
+        .settings
+        .features
+        .insert(PACE_LEARN_KEY.into(), json!(false));
+    let core = Mutex::new(sessions);
+    let _ = plan(&core, &home, request(&task, &role, "pace-off")).unwrap();
+    assert!(
+        !crate::usage::history::path(&home).exists(),
+        "usage-history.json must not be created when team.pace_learn is false"
+    );
+
+    // 2) With team.pace_learn = true, production plan() populates usage-history.json,
+    //    and an in-progress week is NOT counted as valid yet.
+    {
+        let mut s = core.lock().unwrap();
+        s.worker_slots.pending.clear();
+        s.settings
+            .features
+            .insert(PACE_LEARN_KEY.into(), json!(true));
+    }
+    let _ = plan(&core, &home, request(&task, &role, "pace-on")).unwrap();
+    assert!(
+        crate::usage::history::path(&home).exists(),
+        "usage-history.json must be created during production plan() when team.pace_learn is true"
+    );
+    let loaded = crate::usage::history::load(&home);
+    let pool_key = format!("claude:{acct_id}");
+    assert!(loaded.pools.contains_key(&pool_key), "{loaded:?}");
+    assert!(
+        loaded.pools[&pool_key].valid_weeks().is_empty(),
+        "in-progress week must not be counted as valid yet"
+    );
+
+    // 3) ForgetPace wipes usage-history.json cleanly.
+    let reply = crate::queue::library::forget_pace(&home).unwrap();
+    assert_eq!(reply["forgotten"], true);
+    assert!(!crate::usage::history::path(&home).exists());
+}

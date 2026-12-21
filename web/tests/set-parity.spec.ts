@@ -377,7 +377,7 @@ test('staffing presets write only the style setting', async ({ app, core }) => {
   await goPage(app, 'team');
   const before = features(core);
   const style = app.getByRole('region', { name: 'Staffing style' });
-  for (const [label, value] of [['One plan', 'one-plan'], ['All plans', 'all-plans'], ['Balanced', 'balanced']]) {
+  for (const [label, value] of [['Save', 'save'], ['One plan', 'one-plan'], ['All plans', 'all-plans'], ['Balanced', 'balanced']]) {
     await style.getByRole('button', { name: label }).click();
     await expect.poll(() => features(core)).toEqual({ ...before, 'team.style': value });
   }

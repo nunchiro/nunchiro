@@ -101,6 +101,7 @@ fn reviewer() -> RoleFacts {
         name: "Reviewer".into(),
         writes: false,
         verdict: true,
+        coordinates: false,
         pinned: false,
         harness: h("claude"),
         model: None,
@@ -137,6 +138,7 @@ struct World {
     in_flight: InFlight,
     cooldowns: Vec<Cooldown>,
     overflow: Option<OverflowFacts>,
+    pace: Vec<(PoolId, pace::PaceForecast)>,
     top: Authority,
     need: Need,
 }
@@ -162,6 +164,7 @@ impl World {
             in_flight: InFlight::default(),
             cooldowns: vec![],
             overflow: None,
+            pace: vec![],
             top: Authority::top(),
             need: Need::default(),
         }
@@ -190,6 +193,7 @@ impl World {
             in_flight: &self.in_flight,
             cooldowns: &self.cooldowns,
             overflow: self.overflow.as_ref(),
+            pace: &self.pace,
         };
         choose(&ask, &facts)
     }
@@ -675,7 +679,17 @@ fn the_routing_keys_are_checked_at_save_and_stay_out_of_diagnostics() {
         );
     }
     assert_eq!(check_feature(STYLE_KEY, &json!("one-plan")), Ok(()));
+    assert_eq!(check_feature(STYLE_KEY, &json!("save")), Ok(()));
     assert!(check_feature(STYLE_KEY, &json!("fastest")).is_err());
+    assert!(crate::api::KNOWN_FEATURES.contains(&PACE_LEARN_KEY));
+    assert_eq!(check_feature(PACE_LEARN_KEY, &json!(true)), Ok(()));
+    assert_eq!(check_feature(PACE_LEARN_KEY, &json!(false)), Ok(()));
+    assert_eq!(check_feature(PACE_LEARN_KEY, &json!(null)), Ok(()));
+    assert!(check_feature(PACE_LEARN_KEY, &json!("yes")).is_err());
+    assert!(pace_learn(&std::collections::BTreeMap::new()));
+    assert!(!pace_learn(
+        &[(PACE_LEARN_KEY.to_string(), json!(false))].into()
+    ));
     let cap = json!({"enabled":true, "harness":"codex","per_day_micro_usd":3_000_000,"per_run_micro_usd":2_000_000});
     assert_eq!(check_feature(OVERFLOW_KEY, &cap), Ok(()));
     for bad in [
@@ -948,5 +962,344 @@ fn library_cross_family_refusal_has_action() {
             .rejected
             .iter()
             .any(|r| r.codes.contains(&"same_maker".into()))
+    );
+}
+
+#[test]
+fn style_save_prefers_higher_surplus_verified_plan_while_keeping_review_floors() {
+    let mut w = World::new();
+    w.role.writes = true;
+    w.role.verdict = false;
+    w.role.harness = h("claude");
+    w.task = TaskFacts::default();
+    w.style = Style::Save;
+    // Role's own harness (claude:own) has low weekly room (22%), while codex:own has ample room (88%).
+    w.pools = vec![pool("claude:own", 22), pool("codex:own", 88)];
+    let decision = w.choose().unwrap();
+    assert_eq!(decision.stamp.pool.as_str(), "codex:own");
+    assert_eq!(decision.stamp.style, "save");
+
+    // Review floor (`below_floor`) and cross-maker rules are NEVER relaxed in Style::Save.
+    let mut rev = World::new();
+    rev.style = Style::Save;
+    rev.place.different_maker = true;
+    rev.pools = vec![pool("claude:own", 95), pool("codex:own", 25)];
+    let rev_decision = rev.choose().unwrap();
+    assert_eq!(
+        rev_decision.stamp.pool.as_str(),
+        "codex:own",
+        "cross-maker review rule must stay enforced in Save style"
+    );
+    assert_eq!(rev_decision.stamp.level.as_deref(), Some("deep"));
+
+    // With pace forecasts, Balanced redirects to a verified plan with expiring_push,
+    // and Save picks the highest-surplus verified plan while keeping reserve-only pools last.
+    let mut paced = World::new();
+    paced.role.writes = true;
+    paced.role.verdict = false;
+    paced.role.harness = h("claude");
+    paced.task = TaskFacts::default();
+    paced.style = Style::Balanced;
+    paced.pools = vec![pool("claude:own", 45), pool("codex:own", 70)];
+    let empty_hist = pace::PoolPaceHistory::default();
+    paced.pace = vec![
+        (
+            p("claude:own"),
+            pace::forecast(
+                &empty_hist,
+                pace::PaceInput {
+                    current_bucket: 16,
+                    hours_left: 96.0,
+                    rem_7d: 45.0,
+                    rem_5h: Some(80.0),
+                    billing: Billing::Plan,
+                    is_supervisor: false,
+                    learning_enabled: true,
+                },
+            ),
+        ),
+        (
+            p("codex:own"),
+            pace::forecast(
+                &empty_hist,
+                pace::PaceInput {
+                    current_bucket: 16,
+                    hours_left: 48.0,
+                    rem_7d: 70.0,
+                    rem_5h: Some(80.0),
+                    billing: Billing::Plan,
+                    is_supervisor: false,
+                    learning_enabled: true,
+                },
+            ),
+        ),
+    ];
+    assert!(paced.pace[1].1.expiring_push);
+    assert_eq!(paced.choose().unwrap().stamp.pool.as_str(), "codex:own");
+}
+
+#[test]
+fn style_save_demotes_low_5h_below_healthy_pool() {
+    let mut w = World::new();
+    w.role.writes = true;
+    w.role.verdict = false;
+    w.role.harness = h("claude");
+    w.task = TaskFacts::default();
+    w.style = Style::Save;
+    let mut low_5h = pool("claude:own", 90);
+    low_5h.windows[0] = window("session", 19, Freshness::Fresh);
+    low_5h.windows[1].resets_at = Some(NOW + 96 * 3600);
+    let mut healthy = pool("codex:own", 60);
+    healthy.windows[0] = window("session", 80, Freshness::Fresh);
+    healthy.windows[1].resets_at = Some(NOW + 96 * 3600);
+    w.pools = vec![low_5h, healthy];
+    w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+    let decision = w.choose().unwrap();
+    assert_eq!(
+        decision.stamp.pool.as_str(),
+        "codex:own",
+        "90% weekly / 19% 5h must lose to 60% weekly / 80% 5h in Style::Save"
+    );
+}
+
+#[test]
+fn balanced_ignores_ineligible_pool_when_computing_best_plan_surplus() {
+    let mut w = World::new();
+    w.role.writes = true;
+    w.role.verdict = false;
+    w.role.harness = h("claude");
+    w.task = TaskFacts::default();
+    w.style = Style::Balanced;
+    let mut claude = pool("claude:own", 55);
+    claude.windows[1].resets_at = Some(NOW + 96 * 3600);
+    let mut codex = pool("codex:own", 65);
+    codex.windows[1].resets_at = Some(NOW + 96 * 3600);
+    let mut ineligible = pool("codex:work", 95);
+    ineligible.auto = false;
+    ineligible.windows[1].resets_at = Some(NOW + 96 * 3600);
+    w.pools = vec![claude, codex, ineligible];
+    w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+    let decision = w.choose().unwrap();
+    assert_eq!(
+        decision.stamp.pool.as_str(),
+        "claude:own",
+        "rejected non-Auto 95% pool must not flip Balanced away from preferred 55% vs 65%"
+    );
+}
+
+#[test]
+fn known_healthy_plan_beats_unknown_quota_plan_in_balanced_and_save() {
+    // Balanced: known 80% weekly claude:own beats unknown-quota codex:own even when codex is preferred.
+    let mut w = World::new();
+    w.role.writes = true;
+    w.role.verdict = false;
+    w.role.harness = h("codex");
+    w.task = TaskFacts::default();
+    w.style = Style::Balanced;
+    let mut known = pool("claude:own", 80);
+    known.windows[1].resets_at = Some(NOW + 96 * 3600);
+    let unknown = PoolFacts {
+        windows: vec![],
+        ..pool("codex:own", 0)
+    };
+    w.pools = vec![known, unknown.clone()];
+    w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+    assert_eq!(
+        w.choose().unwrap().stamp.pool.as_str(),
+        "claude:own",
+        "known 80% plan must beat unknown-quota plan in Balanced"
+    );
+
+    // Save: known negative-surplus healthy plan (25% weekly, 120h left) beats unknown-quota plan.
+    w.style = Style::Save;
+    let mut neg = pool("claude:own", 25);
+    neg.windows[0] = window("session", 80, Freshness::Fresh);
+    neg.windows[1].resets_at = Some(NOW + 120 * 3600);
+    w.pools = vec![neg, unknown];
+    w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+    assert!(w.pace[0].1.surplus < 0.0 && !w.pace[0].1.reserve_only);
+    assert_eq!(
+        w.choose().unwrap().stamp.pool.as_str(),
+        "claude:own",
+        "known healthy plan must beat unknown-quota plan in Save even with negative surplus"
+    );
+}
+
+#[test]
+fn reserve_only_pool_never_outranks_healthy_plan_in_balanced() {
+    let mut w = World::new();
+    w.role.writes = true;
+    w.role.verdict = false;
+    w.role.harness = h("claude");
+    w.task = TaskFacts::default();
+    w.style = Style::Balanced;
+    // 10% weekly (reserve_only = true, unknown 5h) vs 40% weekly with 168h left (negative surplus -60)
+    // and 95% weekly ineligible or healthy pool triggering penalty: reserve_only must stay strictly last.
+    let mut reserve = pool("claude:own", 10);
+    reserve.windows[0] = window("session", 0, Freshness::Unknown);
+    reserve.windows[1].resets_at = Some(NOW + 168 * 3600);
+    let mut healthy = pool("codex:own", 40);
+    healthy.windows[1].resets_at = Some(NOW + 168 * 3600);
+    let mut fuller = pool("codex:work", 80);
+    fuller.windows[1].resets_at = Some(NOW + 168 * 3600);
+    w.pools = vec![reserve.clone(), healthy.clone(), fuller];
+    w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+    let ranked: Vec<_> = w
+        .choose()
+        .unwrap()
+        .ranked
+        .into_iter()
+        .map(|c| c.key.pool.0)
+        .collect();
+    assert_eq!(
+        ranked.last().map(String::as_str),
+        Some("claude:own"),
+        "reserve_only pool must rank strictly last: {ranked:?}"
+    );
+
+    // Also with 5% weekly, unknown 5h vs 40% weekly directly:
+    let mut reserve5 = pool("claude:own", 5);
+    reserve5.windows[0] = window("session", 0, Freshness::Unknown);
+    reserve5.windows[1].resets_at = Some(NOW + 168 * 3600);
+    w.pools = vec![reserve5, healthy];
+    w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+    assert_eq!(w.choose().unwrap().stamp.pool.as_str(), "codex:own");
+}
+
+#[test]
+fn balanced_hysteresis_shifts_at_spread_stays_shifted_above_return_and_returns_at_return() {
+    let make = |claude_pct: u8, codex_pct: u8, prior: Option<&str>| {
+        let mut w = World::new();
+        w.role.writes = true;
+        w.role.verdict = false;
+        w.role.harness = h("claude");
+        w.task = TaskFacts::default();
+        w.style = Style::Balanced;
+        w.asked.prior_pool = prior.map(p);
+        let mut c = pool("claude:own", claude_pct);
+        c.windows[1].resets_at = Some(NOW + 96 * 3600);
+        let mut x = pool("codex:own", codex_pct);
+        x.windows[1].resets_at = Some(NOW + 96 * 3600);
+        w.pools = vec![c, x];
+        w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+        w
+    };
+    // spread_threshold = 15, return_threshold = 7:
+    // Gap 20 (>= 15) shifts to codex:own.
+    assert_eq!(
+        make(50, 70, None).choose().unwrap().stamp.pool.as_str(),
+        "codex:own"
+    );
+    // Already shifted on codex:own: gap 10 (> 7) stays on codex:own.
+    assert_eq!(
+        make(55, 65, Some("codex:own"))
+            .choose()
+            .unwrap()
+            .stamp
+            .pool
+            .as_str(),
+        "codex:own",
+        "already shifted pool must stay shifted while gap (10) > return_threshold (7)"
+    );
+    // Already shifted on codex:own: gap 6 (<= 7) returns to preferred claude:own.
+    assert_eq!(
+        make(57, 63, Some("codex:own"))
+            .choose()
+            .unwrap()
+            .stamp
+            .pool
+            .as_str(),
+        "claude:own",
+        "shifted pool must return to preferred when gap (6) <= return_threshold (7)"
+    );
+}
+
+#[test]
+fn reserve_only_pool_never_outranks_low_5h_pool_in_balanced_and_save() {
+    for style in [Style::Balanced, Style::Save] {
+        let mut w = World::new();
+        w.role.writes = true;
+        w.role.verdict = false;
+        w.role.harness = h("claude");
+        w.task = TaskFacts::default();
+        w.style = style;
+
+        let mut reserve = pool("claude:own", 10);
+        reserve.windows[0] = window("session", 80, Freshness::Fresh);
+        reserve.windows[1].resets_at = Some(NOW + 96 * 3600);
+
+        let mut low_5h = pool("codex:own", 60);
+        low_5h.windows[0] = window("session", 9, Freshness::Fresh);
+        low_5h.windows[1].resets_at = Some(NOW + 96 * 3600);
+
+        w.pools = vec![reserve, low_5h];
+        w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+        assert!(w.pace[0].1.reserve_only);
+        assert!(!w.pace[1].1.reserve_only && w.pace[1].1.low_5h);
+
+        let decision = w.choose().unwrap();
+        assert_eq!(
+            decision.stamp.pool.as_str(),
+            "codex:own",
+            "60% weekly / 9% 5h must beat 10% weekly / 80% 5h reserve_only in {style:?}"
+        );
+    }
+}
+
+#[test]
+fn balanced_applies_hysteresis_when_both_pools_qualify_for_expiring_push() {
+    let make = |claude_pct: u8, codex_pct: u8, prior: Option<&str>| {
+        let mut w = World::new();
+        w.role.writes = true;
+        w.role.verdict = false;
+        w.role.harness = h("claude");
+        w.task = TaskFacts::default();
+        w.style = Style::Balanced;
+        w.asked.prior_pool = prior.map(p);
+        let mut c = pool("claude:own", claude_pct);
+        c.windows[0] = window("session", 80, Freshness::Fresh);
+        c.windows[1].resets_at = Some(NOW + 48 * 3600);
+        let mut x = pool("codex:own", codex_pct);
+        x.windows[0] = window("session", 80, Freshness::Fresh);
+        x.windows[1].resets_at = Some(NOW + 48 * 3600);
+        w.pools = vec![c, x];
+        w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+        assert!(w.pace[0].1.expiring_push && w.pace[1].1.expiring_push);
+        w
+    };
+
+    // 1pt gap (< 15pt): Balanced stays on primary.
+    assert_eq!(
+        make(60, 61, None).choose().unwrap().stamp.pool.as_str(),
+        "claude:own",
+        "1pt gap between two expiring_push pools must stay on primary"
+    );
+    // 16pt gap (>= 15pt): Balanced shifts to alternative.
+    assert_eq!(
+        make(60, 76, None).choose().unwrap().stamp.pool.as_str(),
+        "codex:own",
+        "16pt gap between two expiring_push pools must shift to alternative"
+    );
+    // Already shifted, 10pt gap (> 7pt): Balanced stays shifted on alternative.
+    assert_eq!(
+        make(60, 70, Some("codex:own"))
+            .choose()
+            .unwrap()
+            .stamp
+            .pool
+            .as_str(),
+        "codex:own",
+        "10pt gap (> 7pt) must stay shifted on alternative"
+    );
+    // Already shifted, 6pt gap (<= 7pt): Balanced returns to primary.
+    assert_eq!(
+        make(60, 66, Some("codex:own"))
+            .choose()
+            .unwrap()
+            .stamp
+            .pool
+            .as_str(),
+        "claude:own",
+        "6pt gap (<= 7pt) must return to primary"
     );
 }

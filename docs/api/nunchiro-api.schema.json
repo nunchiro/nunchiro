@@ -8491,6 +8491,19 @@
             "project"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "forget_pace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -26173,6 +26186,7 @@
     "Style": {
       "enum": [
         "balanced",
+        "save",
         "one-plan",
         "all-plans"
       ],

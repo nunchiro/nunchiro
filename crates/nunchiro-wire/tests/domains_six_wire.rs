@@ -242,6 +242,20 @@ fn all_four_wire_domains_round_trip_every_variant_exhaustively() {
         assert_eq!(back, req);
         assert!(seen_app.insert(req.op_name()));
     }
+    assert_eq!(
+        serde_json::to_value(nunchiro_wire::staffing::LibraryReq::ForgetPace).unwrap(),
+        json!({"do": "forget_pace"})
+    );
+    assert_eq!(
+        serde_json::from_value::<nunchiro_wire::staffing::LibraryReq>(json!({"do": "forget_pace"}))
+            .unwrap(),
+        nunchiro_wire::staffing::LibraryReq::ForgetPace
+    );
+    assert_eq!(
+        serde_json::from_value::<nunchiro_wire::staffing::Style>(json!("save")).unwrap(),
+        nunchiro_wire::staffing::Style::Save
+    );
+    assert_eq!(nunchiro_wire::staffing::Style::Save.word(), "save");
     assert_eq!(seen_app.len(), APPROVAL_ALL_OPS.len());
 
     let mut seen_chat = BTreeSet::new();

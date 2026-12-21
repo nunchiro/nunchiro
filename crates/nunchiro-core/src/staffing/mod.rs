@@ -6,13 +6,15 @@
 pub mod choose;
 pub mod facts;
 pub mod makers;
+pub mod pace;
+pub mod taxonomy;
 
 pub use choose::{Cand, CandKey, Rejected, RouteDecision, RouteRefusal, choose};
 pub(crate) use facts::check_feature;
 pub use facts::{
     Ask, Asked, BotFacts, Cooldown, Delegation, Facts, HarnessFacts, HatRefusal, InFlight,
-    ModelFacts, OVERFLOW_KEY, Overflow, OverflowFacts, Pin, PlaceFacts, PoolFacts, RoleFacts,
-    STYLE_KEY, Style, TaskFacts, Writer,
+    ModelFacts, OVERFLOW_KEY, Overflow, OverflowFacts, PACE_LEARN_KEY, Pin, PlaceFacts, PoolFacts,
+    RoleFacts, STYLE_KEY, Style, TaskFacts, Writer, pace_learn,
 };
 pub use makers::{maker_of, reserve_pct};
 

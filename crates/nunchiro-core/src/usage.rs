@@ -21,6 +21,7 @@ use crate::{
 mod acp_ledger;
 pub mod agy_limits;
 mod fs_roots;
+pub mod history;
 pub mod pools; // per-pool quota facts for the staffing router
 pub(crate) use acp_ledger::{
     CumulativeTracker, PromptUsage, TurnMeta, extract_prompt_usage, record_turn,

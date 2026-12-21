@@ -1,7 +1,8 @@
 //! Structured diffs are derived from the settings the owner would edit.
 use super::OwnerAsk;
 use nunchiro_wire::staffing::{ConfigProposal, Style};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::path::Path;
 pub(crate) fn etag(file: &Value) -> String {
     crate::library::scan::sha256_hex(file.to_string().as_bytes())
 }
@@ -20,3 +21,12 @@ pub(crate) fn propose(file: &Value, proposal: ConfigProposal) -> Result<OwnerAsk
         expected: etag(file),
     })
 }
+
+pub(crate) fn forget_pace(home: &Path) -> Result<Value, String> {
+    crate::usage::history::forget(home)?;
+    Ok(json!({ "forgotten": true }))
+}
+
+#[cfg(test)]
+#[path = "library_tests.rs"]
+mod tests;

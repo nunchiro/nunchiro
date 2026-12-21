@@ -241,7 +241,7 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.cond(self.job("rust-build-3")),
                          "${{ !cancelled() && needs.runner-1.outputs.build == 'true'"
                          " && (needs.runner-2.outputs.build == 'true' || needs.runner-2.outputs.test == 'true') }}")
-        self.assertEqual(re.search(r"^    needs: (.*)$", self.job("rust-build-3"), re.M).group(1), "[route, runner-1, runner-2]")
+        self.assertEqual(re.search(r"^    needs: (.*)$", self.job("rust-build-3"), re.M).group(1), "[changes, route, runner-1, runner-2]")
 
     # The archive's name in the upload and in the download: one per hosted architecture, and none for the MacBook.
     ARCHIVE = "${{ runner.arch == 'X64' && '-x64' || '' }}"
@@ -282,7 +282,7 @@ class Wired(unittest.TestCase):
         self.assertNotIn("-artifact@", self.job("web"))
         # the MacBook's archive is not uploaded: no job on another machine or in another folder can take it,
         # and a post-queue cache-warming push to main runs no tests that would download it
-        self.assertIn("\n        if: runner.environment != 'self-hosted' && !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')\n", up)
+        self.assertIn("\n        if: ${{ runner.environment != 'self-hosted' && !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}\n", up)
         self.assertIn(f"\n          name: nextest-archive{self.ARCHIVE}\n", up)
         down = next(s for s in self.steps(self.job("rust-test")) if "download-artifact@" in s)
         self.assertIn(f"\n          name: nextest-archive{self.ARCHIVE}\n", down + "\n")

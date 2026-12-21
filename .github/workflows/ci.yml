@@ -223,18 +223,18 @@ jobs:
           shared-key: macos-dev
           save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         with:
           node-version: 26
           cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - name: Packages and web/dist (the core embeds it)
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         run: scripts/setup-worktree.sh
       # .cargo/config.toml sets jobs=2 and rustc-slot.py (2 slots) to protect a shared 16 GB dev machine. Hosted runners
       # are dedicated VMs (3 arm64 / 4 Intel CPUs). Self-hosted runners default to full CPU parallelism (uncapped on a
@@ -242,7 +242,7 @@ jobs:
       # in its runner .env. Outputs (not GITHUB_ENV) keep overrides scoped to the cargo steps.
       - id: build_caps
         name: Resolve build parallelism
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true') }}
         run: |
           if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
             echo "jobs=${NUNCHIRO_MAC_BUILD_JOBS:-$(sysctl -n hw.ncpu)}" >> "$GITHUB_OUTPUT"
@@ -255,30 +255,30 @@ jobs:
             echo "slots=0" >> "$GITHUB_OUTPUT"
           fi
       - run: cargo clippy --workspace --all-targets -- -D warnings
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       - run: cargo test --workspace --doc
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
       # The stamped core that holder.rs core_swap_keeps_sessions_and_the_window installs over the running one: `--workspace`
       # plus one tiny test target (`version`) keeps cargo's resolver=2 feature unification identical to `nextest archive`
       # (`schemars` dev-dep enables `serde/alloc` and `serde_json/alloc`), so `nunchiro-core` stays fresh and only `nunchiro`
       # compiles (~5 s instead of recompiling `nunchiro-core` for 1–3 min).
       - run: NUNCHIRO_BUILD=2 cargo build --locked --workspace --bin nunchiro --test version && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       # After the merge queue already passed this commit, main only needs a warm dependency cache when rust-cache missed;
       # skip unused archive/doc/stamped-binary/upload work while preserving `--workspace` feature unification for rust-cache.
       - name: Warm dependency cache on post-queue push to main
-        if: github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true'
+        if: ${{ github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true' }}
         run: cargo build --locked --workspace --bin nunchiro --test version
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
@@ -286,7 +286,7 @@ jobs:
       # Hosted builds only: an archive runs only where it was built (see the top), so the MacBook's stays on the
       # MacBook. An Intel build's archive (`-x64`) does not run on arm64, nor an arm64 one on Intel.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: runner.environment != 'self-hosted' && !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ runner.environment != 'self-hosted' && !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         with:
           name: nextest-archive${{ runner.arch == 'X64' && '-x64' || '' }}
           path: |
@@ -511,13 +511,13 @@ jobs:
           shared-key: linux-rust-contracts
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Pure-crate contract tests (vocab, wire+schema, safety)
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true') }}
         run: cargo test --locked -p nunchiro-vocab -p nunchiro-wire -p nunchiro-safety --features nunchiro-wire/schema
         env:
           CARGO_BUILD_JOBS: '4'
           NUNCHIRO_RUSTC_SLOTS: '0'
       - name: Cross-target workspace clippy (aarch64-apple-darwin)
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit == 'true') }}
         run: cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings
         env:
           CARGO_BUILD_JOBS: '4'
@@ -548,7 +548,7 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build and self-test Nunchiro Hands.app Swift helper
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         run: |
           helper_out="$RUNNER_TEMP/hands-helper"
           sh helper/build-helper.sh --out "$helper_out" --channel dev
@@ -562,19 +562,19 @@ jobs:
           shared-key: macos-app
           save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true') }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true') }}
         with:
           node-version: 26
           cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - run: scripts/setup-worktree.sh
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true') }}
       # gen-notices reads `cargo metadata --offline`, which needs every locked crate, other platforms' included, on disk.
       - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true') }}
       - run: scripts/check-app.sh
-        if: !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')
+        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true') }}
         env:
           CARGO_BUILD_JOBS: ${{ runner.arch == 'X64' && '4' || '3' }}
           NUNCHIRO_RUSTC_SLOTS: '0'
@@ -819,7 +819,7 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
 
   rust-build-2:
-    needs: [route, runner-1]
+    needs: [changes, route, runner-1]
     if: ${{ !cancelled() && (needs.runner-1.outputs.build == 'true' || needs.runner-1.outputs.test == 'true') }}
     runs-on: macos-15-intel
     # Cold on Intel (4 CPUs, no cache) the build took 14 minutes, a test partition 14, app 19 and web 14.
@@ -838,7 +838,7 @@ jobs:
     steps: *rust_test_steps
 
   app-2:
-    needs: [runner-1]
+    needs: [changes, runner-1]
     if: ${{ !cancelled() && needs.runner-1.outputs.app == 'true' }}
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -870,7 +870,7 @@ jobs:
   # Only when the first build got no runner: otherwise its arm64 archive is there for `rust-test-3`, also when the
   # judge names the Intel build (which then only fed the Intel tests).
   rust-build-3:
-    needs: [route, runner-1, runner-2]
+    needs: [changes, route, runner-1, runner-2]
     if: ${{ !cancelled() && needs.runner-1.outputs.build == 'true' && (needs.runner-2.outputs.build == 'true' || needs.runner-2.outputs.test == 'true') }}
     runs-on: macos-latest
     timeout-minutes: 75
@@ -888,7 +888,7 @@ jobs:
     steps: *rust_test_steps
 
   app-3:
-    needs: [runner-2]
+    needs: [changes, runner-2]
     if: ${{ !cancelled() && needs.runner-2.outputs.app == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 45

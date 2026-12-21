@@ -23,6 +23,7 @@ declare module '../index' {
     'library.save': true;
     'library.one-plan': true;
     'library.all-plans': true;
+    'library.quality-boost': true;
     'library.paceUse': true;
     'library.paceForget': true;
     'library.paceLearned': true;
@@ -97,6 +98,7 @@ export const en = {
   'library.save': "Save",
   'library.one-plan': "One plan",
   'library.all-plans': "All plans",
+  'library.quality-boost': "Quality Boost",
   'library.paceUse': "Use my pattern",
   'library.paceForget': "Forget pattern",
   'library.paceLearned': "Learned from {weeks} weeks · keeping {pct}% for your pattern.",
@@ -170,6 +172,7 @@ export const ko = {
   'library.save': "절약",
   'library.one-plan': "단일 요금제",
   'library.all-plans': "모든 요금제",
+  'library.quality-boost': "품질 향상",
   'library.paceUse': "내 패턴 사용",
   'library.paceForget': "패턴 지우기",
   'library.paceLearned': "{weeks}주 학습됨 · 내 패턴을 위해 {pct}% 유지 중.",
@@ -243,6 +246,7 @@ export const ja = {
   'library.save': "節約",
   'library.one-plan': "単一プラン",
   'library.all-plans': "すべてのプラン",
+  'library.quality-boost': "品質向上",
   'library.paceUse': "自分のパターンを使用",
   'library.paceForget': "パターンを忘れる",
   'library.paceLearned': "{weeks}週間から学習済み · パターンのために {pct}% を確保しています。",
@@ -316,6 +320,7 @@ export const zhHans = {
   'library.save': "节省",
   'library.one-plan': "单个套餐",
   'library.all-plans': "所有套餐",
+  'library.quality-boost': "质量提升",
   'library.paceUse': "使用我的习惯",
   'library.paceForget': "清除习惯",
   'library.paceLearned': "已学习 {weeks} 周 · 为你的习惯保留 {pct}%。",
@@ -389,6 +394,7 @@ export const zhHant = {
   'library.save': "節省",
   'library.one-plan': "單一方案",
   'library.all-plans': "所有方案",
+  'library.quality-boost': "品質提升",
   'library.paceUse': "使用我的習慣",
   'library.paceForget': "清除習慣",
   'library.paceLearned': "已學習 {weeks} 週 · 為你的習慣保留 {pct}%。",
@@ -462,6 +468,7 @@ export const es = {
   'library.save': "Ahorro",
   'library.one-plan': "Un plan",
   'library.all-plans': "Todos los planes",
+  'library.quality-boost': "Mejora de calidad",
   'library.paceUse': "Usar mi patrón",
   'library.paceForget': "Olvidar patrón",
   'library.paceLearned': "Aprendido en {weeks} semanas · reservando {pct}% para tu patrón.",
@@ -535,6 +542,7 @@ export const fr = {
   'library.save': "Économie",
   'library.one-plan': "Un forfait",
   'library.all-plans': "Tous les forfaits",
+  'library.quality-boost': "Qualité renforcée",
   'library.paceUse': "Utiliser mon rythme",
   'library.paceForget': "Oublier le rythme",
   'library.paceLearned': "Appris sur {weeks} semaines · {pct}% réservés selon votre rythme.",
@@ -608,6 +616,7 @@ export const pt = {
   'library.save': "Economia",
   'library.one-plan': "Um plano",
   'library.all-plans': "Todos os planos",
+  'library.quality-boost': "Melhoria de qualidade",
   'library.paceUse': "Usar meu padrão",
   'library.paceForget': "Esquecer padrão",
   'library.paceLearned': "Aprendido em {weeks} semanas · reservando {pct}% para seu padrão.",

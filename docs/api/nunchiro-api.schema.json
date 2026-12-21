@@ -26342,7 +26342,8 @@
         "balanced",
         "save",
         "one-plan",
-        "all-plans"
+        "all-plans",
+        "quality-boost"
       ],
       "type": "string"
     },

@@ -1,0 +1,1 @@
+- Preview extra cross-review or two creative drafts with Quality Boost in Settings > Team. Extra seats use spare subscription quota only.

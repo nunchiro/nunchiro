@@ -487,6 +487,8 @@ pub struct PaceInput {
 /// Deterministic pace forecast for one pool.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaceForecast {
+    pub rem_7d: f64,
+    pub rem_5h: Option<f64>,
     pub valid_weeks: usize,
     pub weight: f64,
     pub even: f64,
@@ -662,6 +664,8 @@ pub fn forecast(history: &PoolPaceHistory, input: PaceInput) -> PaceForecast {
         DEFAULT_SPREAD_THRESHOLD
     };
     PaceForecast {
+        rem_7d,
+        rem_5h,
         valid_weeks: n,
         weight,
         even,
@@ -809,6 +813,8 @@ pub fn summarize_pace(
         .unwrap_or(0);
     let fallback = histories.values().any(|h| h.fallback_next_cycle);
     let baseline = PaceForecast {
+        rem_7d: 0.0,
+        rem_5h: None,
         valid_weeks: weeks,
         weight: 0.0,
         even: 50.0,

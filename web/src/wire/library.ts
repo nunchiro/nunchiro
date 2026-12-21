@@ -1,6 +1,6 @@
 import type { CoreClient } from '../api';
 
-export type Style = 'balanced' | 'save' | 'one-plan' | 'all-plans';
+export type Style = 'balanced' | 'save' | 'one-plan' | 'all-plans' | 'quality-boost';
 export type ConfigProposal =
   | { key: 'team.style'; value: Style; why: string }
   | { key: 'roles.model'; role: string; harness: string; model: string; why: string };

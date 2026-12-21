@@ -11,6 +11,7 @@ pub enum Style {
     Save,
     OnePlan,
     AllPlans,
+    QualityBoost,
 }
 
 impl Style {
@@ -20,6 +21,7 @@ impl Style {
             Self::Save => "save",
             Self::OnePlan => "one-plan",
             Self::AllPlans => "all-plans",
+            Self::QualityBoost => "quality-boost",
         }
     }
 }
@@ -86,4 +88,17 @@ pub enum LibraryReq {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kept_pct: Option<u8>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_boost_round_trip() {
+        let json = r#""quality-boost""#;
+        let style: Style = serde_json::from_str(json).unwrap();
+        assert_eq!(style.word(), "quality-boost");
+        assert_eq!(serde_json::to_string(&style).unwrap(), json);
+    }
 }

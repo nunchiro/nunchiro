@@ -3,6 +3,7 @@
 //!
 //! Facts come down, a decision goes up: this module never imports `ledger` or `sessions`. The caller reads the task,
 //! the place and the live seats, and passes them as plain facts.
+pub mod boost;
 pub mod choose;
 pub mod facts;
 pub mod makers;

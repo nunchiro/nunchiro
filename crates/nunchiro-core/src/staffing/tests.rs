@@ -1303,3 +1303,6 @@ fn balanced_applies_hysteresis_when_both_pools_qualify_for_expiring_push() {
         "6pt gap (<= 7pt) must return to primary"
     );
 }
+
+#[path = "boost_tests.rs"]
+mod boost_tests;

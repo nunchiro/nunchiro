@@ -183,6 +183,22 @@ fn lead_explain_is_pure_dry_run_and_reserves_no_lease() {
     let answer = explain(&core, &home, &task, "Builder", None).unwrap();
     assert_eq!(answer["winner"]["harness"], "codex", "{answer}");
     assert!(answer["rejected"].is_array());
+    assert!(answer.get("boost").is_none());
+    core.lock()
+        .unwrap()
+        .settings
+        .features
+        .insert(STYLE_KEY.into(), json!("quality-boost"));
+    let boosted = explain(&core, &home, &task, "Builder", None).unwrap();
+    let sim = simulate(&core.lock().unwrap(), &task.place).unwrap();
+    for preview in [boosted, sim] {
+        assert!(
+            preview["boost"]
+                .as_str()
+                .unwrap()
+                .starts_with("Quality Boost: standing by")
+        );
+    }
     assert_eq!(ledger.list().unwrap(), before);
     assert_eq!(core.lock().unwrap().worker_slots.pools.snapshot().len(), 0);
     let role = crate::roles::Roles::open(&home).preview("Builder").unwrap();

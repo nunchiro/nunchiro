@@ -838,13 +838,24 @@ session carries `"level"` with the `"model"` and `"effort"` it resolved to (tick
 agent, an ACP agent's too), and `"why"` says in plain words when the level used is not the asked one, or when an ACP
 agent no longer reports the level's model. A lead's own seat keeps its level: a task's `--level` is not used for it.
 
-### `nunchiro lead propose-style <balanced|save|one-plan|all-plans> --why <reason>`
+### `nunchiro lead propose-style <balanced|save|one-plan|all-plans|quality-boost> --why <reason>`
 
 Suggest a staffing style with a one-line reason of up to 160 characters. Decisions shows the current and proposed styles. Only the owner window can apply the change, and editing settings invalidates the proposal.
 
 ### `nunchiro lead explain --role NAME --task ID [--simulate] [--json]`
 
 Explain always simulates the choice without reserving capacity. Settings previews a Builder seat for the selected project.
+
+With `quality-boost`, the primary seat follows Balanced. A separate `boost` line previews what spare
+subscription quota could cover. Each extra seat needs a verified plan with at least 35% left in its
+five-hour window, 25% left this week, and either 20 percentage points of forecast surplus or an
+expiring quota push. Extra seats never use metered capacity.
+
+Standard or Deep technical work can get a second maker’s review. Deep work, security tasks and tasks
+stalled for two rounds can use two independent builders in separate worktrees and a blind judge from
+a third maker. With fewer makers the preview falls back to cross-review when possible. Writing,
+creative, visual-video and UI exploration tasks instead need two makers for drafts you pick between
+blindly. The preview starts no extra sessions.
 
 Preview staffing for a task as its coordinator or owner. The first line explains the choice, and the output includes the current pace status line (`pace` in `--json`).
 The ranked and rejected candidates show each harness, pool, model and machine with any demotion

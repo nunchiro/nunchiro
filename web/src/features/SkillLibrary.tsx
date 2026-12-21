@@ -30,6 +30,7 @@ type Simulation = {
   winner?: { pool: string; model?: string; effort?: string };
   pools: { pool: string; freshness: 'fresh' | 'stale' | 'unknown' | 'exhausted'; running: number }[];
   pace?: PaceStatus;
+  boost?: string;
 };
 
 export function SkillLibrary({ core, t, project }: Context) {
@@ -166,7 +167,7 @@ export function StylePresets({ core, t, project }: Context) {
     <section className="ssec" aria-label={t('library.style')}>
       <h3>{t('library.style')}</h3>
       <div className="acts2 lib-presets">
-        {(['balanced', 'save', 'one-plan', 'all-plans'] as const).map((value) => (
+        {(['balanced', 'save', 'one-plan', 'all-plans', 'quality-boost'] as const).map((value) => (
           <button
             key={value}
             type="button"
@@ -189,6 +190,9 @@ export function StylePresets({ core, t, project }: Context) {
       <p role="status" className="lib-note">
         {paceNote(t, paceLearn, sim?.pace)}
       </p>
+      {style === 'quality-boost' && sim?.boost && (
+        <p role="status" className="lib-note">{sim.boost}</p>
+      )}
       <div className="acts2 lib-presets">
         <button
           type="button"

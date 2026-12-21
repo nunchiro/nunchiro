@@ -88,7 +88,7 @@ const TEXT_OPS: &[&str] = &[
 ];
 pub const BAD_REQUEST: &str =
     "--request is only supported on task new, task settle, task staff and task review";
-pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|save|one-plan|all-plans> --why <reason>";
+pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|save|one-plan|all-plans|quality-boost> --why <reason>";
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
     if args[0] == "task" {
         return run(home, &args[1..]);
@@ -371,8 +371,10 @@ fn print_task_reply(
                 println!("{explanation}");
             } else {
                 println!("{}", explanation["line"].as_str().unwrap_or_default());
-                if let Some(pace) = explanation["pace"].as_str().filter(|s| !s.is_empty()) {
-                    println!("{pace}");
+                for key in ["pace", "boost"] {
+                    if let Some(line) = explanation[key].as_str().filter(|s| !s.is_empty()) {
+                        println!("{line}");
+                    }
                 }
                 for field in ["ranked", "rejected"] {
                     for row in explanation[field].as_array().into_iter().flatten() {

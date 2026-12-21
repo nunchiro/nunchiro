@@ -28,6 +28,7 @@ fn forget_pace_wipes_usage_history_file() {
         4.0,
         150.0,
         None,
+        true,
     );
     let reply = forget_pace(&home).unwrap();
     assert_eq!(reply["forgotten"], true);

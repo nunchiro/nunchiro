@@ -28,10 +28,28 @@ pub const MIN_SEAT_SAMPLES: usize = 20;
 const MAX_SEAT_SAMPLES: usize = 200;
 const ACTIVE_BUCKET_MIN_PTS: f64 = 0.25;
 const WEEK_HOURS: f64 = 168.0;
+const WEEK_SECS: i64 = 7 * 86_400;
+const RESET_JITTER_SECS: i64 = 3600;
 const BUCKET_HOURS: f64 = 6.0;
 
+fn default_true() -> bool {
+    true
+}
+
 fn sanitize(v: f64) -> f64 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
+    if v.is_finite() && v > 0.0 {
+        v.min(100.0)
+    } else {
+        0.0
+    }
+}
+
+fn sanitize_hours(v: f64) -> f64 {
+    if v.is_finite() && v > 0.0 {
+        v.min(WEEK_HOURS)
+    } else {
+        0.0
+    }
 }
 
 /// Origin of a recorded burn delta, isolating surplus boosts from organic demand.
@@ -58,20 +76,20 @@ impl BucketBurn {
     /// Record a tagged burn delta from Nunchiro (`Organic` or `SurplusBoost`).
     pub fn record(&mut self, origin: BurnOrigin, delta_pts: f64) {
         let d = sanitize(delta_pts);
-        self.total_pts = sanitize(self.total_pts) + d;
+        self.total_pts = (sanitize(self.total_pts) + d).min(100.0);
         if origin == BurnOrigin::SurplusBoost {
-            self.boost_pts = sanitize(self.boost_pts) + d;
+            self.boost_pts = (sanitize(self.boost_pts) + d).min(100.0);
         }
     }
 
     /// Record an observed total quota delta (external standalone CLI usage counts as organic).
     pub fn record_observed_total(&mut self, delta_pts: f64) {
-        self.total_pts = sanitize(self.total_pts) + sanitize(delta_pts);
+        self.total_pts = (sanitize(self.total_pts) + sanitize(delta_pts)).min(100.0);
     }
 
     /// Attribute a portion of already-observed burn to a surplus boost so organic demand stays clean.
     pub fn record_boost_attribution(&mut self, boost_pts: f64) {
-        self.boost_pts = sanitize(self.boost_pts) + sanitize(boost_pts);
+        self.boost_pts = (sanitize(self.boost_pts) + sanitize(boost_pts)).min(100.0);
     }
 
     pub(crate) fn sanitize_in_place(&mut self) {
@@ -85,6 +103,8 @@ impl BucketBurn {
 pub struct WeekRecord {
     pub week_start_secs: i64,
     pub known_hours: f64,
+    #[serde(default = "default_true")]
+    pub completed: bool,
     pub buckets: Vec<BucketBurn>,
 }
 
@@ -93,13 +113,22 @@ impl WeekRecord {
         Self {
             week_start_secs,
             known_hours: 0.0,
+            completed: true,
             buckets: vec![BucketBurn::default(); BUCKETS_PER_WEEK],
         }
     }
 
-    /// Valid only when at least 80% of the week's hours were observed.
+    pub fn in_progress(week_start_secs: i64) -> Self {
+        Self {
+            completed: false,
+            ..Self::new(week_start_secs)
+        }
+    }
+
+    /// Valid only when the weekly cycle completed and at least 80% of the week's hours were observed.
     pub fn is_valid(&self) -> bool {
-        self.buckets.len() == BUCKETS_PER_WEEK
+        self.completed
+            && self.buckets.len() == BUCKETS_PER_WEEK
             && self.known_hours.is_finite()
             && self.known_hours >= WEEK_HOURS * MIN_VALID_COVERAGE
     }
@@ -116,12 +145,24 @@ impl WeekRecord {
     }
 
     pub(crate) fn sanitize_in_place(&mut self) {
-        self.known_hours = sanitize(self.known_hours).min(WEEK_HOURS);
+        self.known_hours = sanitize_hours(self.known_hours);
         self.buckets.resize(BUCKETS_PER_WEEK, BucketBurn::default());
         for b in &mut self.buckets {
             b.sanitize_in_place();
         }
     }
+}
+
+/// Last observed fresh weekly quota snapshot for computing deltas and cycle boundaries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastObservation {
+    pub seen_at: i64,
+    pub resets_at: i64,
+    pub left_pct: f64,
+    #[serde(default)]
+    pub cycle_predicted_need: f64,
+    #[serde(default)]
+    pub in_flight: u32,
 }
 
 /// Persistent per-pool pace learning state (pure data; stored by `usage::history`).
@@ -135,6 +176,8 @@ pub struct PoolPaceHistory {
     pub seat_burns: Vec<f64>,
     #[serde(default)]
     pub fallback_next_cycle: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_obs: Option<LastObservation>,
 }
 
 impl PoolPaceHistory {
@@ -164,7 +207,7 @@ impl PoolPaceHistory {
     ) {
         self.check_plan_tag(plan_tag);
         let idx = bucket % BUCKETS_PER_WEEK;
-        let known = sanitize(known_hours).min(WEEK_HOURS);
+        let known = sanitize_hours(known_hours);
         if let Some(w) = self
             .weeks
             .iter_mut()
@@ -174,7 +217,7 @@ impl PoolPaceHistory {
             w.buckets[idx].record(origin, delta_pts);
             w.known_hours = w.known_hours.max(known);
         } else {
-            let mut w = WeekRecord::new(week_start_secs);
+            let mut w = WeekRecord::in_progress(week_start_secs);
             w.buckets[idx].record(origin, delta_pts);
             w.known_hours = known;
             self.weeks.push(w);
@@ -182,11 +225,136 @@ impl PoolPaceHistory {
         self.trim_weeks();
     }
 
+    /// Observe one fresh verified `Billing::Plan` weekly snapshot; returns `true` when state changed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn observe_weekly_snapshot(
+        &mut self,
+        seen_at: i64,
+        resets_at: i64,
+        left_pct: f64,
+        local_offset_secs: i64,
+        in_flight: u32,
+        surplus_boost: bool,
+    ) -> bool {
+        if self.last_obs.as_ref().is_some_and(|p| p.seen_at >= seen_at) {
+            return false;
+        }
+        let left = sanitize(left_pct);
+        let week_start = resets_at.saturating_sub(WEEK_SECS);
+        let bucket = bucket_from_local_secs(seen_at.saturating_add(local_offset_secs));
+        let hours_left = ((resets_at - seen_at).max(0) as f64 / 3600.0).min(WEEK_HOURS);
+        match self.last_obs.clone() {
+            None => {
+                self.ensure_in_progress_week(week_start);
+                let predicted = self.cycle_need_estimate(bucket, hours_left, left);
+                self.last_obs = Some(LastObservation {
+                    seen_at,
+                    resets_at,
+                    left_pct: left,
+                    cycle_predicted_need: predicted,
+                    in_flight,
+                });
+            }
+            Some(prev) if resets_at > prev.resets_at.saturating_add(RESET_JITTER_SECS) => {
+                let prev_start = prev.resets_at.saturating_sub(WEEK_SECS);
+                self.finish_week(prev_start, prev.cycle_predicted_need);
+                self.trim_weeks();
+                let w = self.ensure_in_progress_week(week_start);
+                let initial_burn = (100.0 - left).max(0.0);
+                if initial_burn > 0.0 {
+                    w.buckets[bucket].record(BurnOrigin::Organic, initial_burn);
+                }
+                let predicted = self.cycle_need_estimate(bucket, hours_left, left);
+                self.last_obs = Some(LastObservation {
+                    seen_at,
+                    resets_at,
+                    left_pct: left,
+                    cycle_predicted_need: predicted,
+                    in_flight,
+                });
+            }
+            Some(prev) => {
+                let prev_start = prev.resets_at.saturating_sub(WEEK_SECS);
+                let elapsed = ((seen_at - prev.seen_at).max(0) as f64 / 3600.0).min(WEEK_HOURS);
+                let delta = (prev.left_pct - left).max(0.0);
+                let origin = if surplus_boost && (prev.in_flight > 0 || in_flight > 0) {
+                    BurnOrigin::SurplusBoost
+                } else {
+                    BurnOrigin::Organic
+                };
+                let w = self.ensure_in_progress_week(prev_start);
+                if delta > 0.0 {
+                    w.buckets[bucket].record(origin, delta);
+                }
+                w.known_hours = (w.known_hours + elapsed).min(WEEK_HOURS);
+                if delta > 0.0 && prev.in_flight > 0 {
+                    self.record_seat_burn(delta / f64::from(prev.in_flight));
+                }
+                self.last_obs = Some(LastObservation {
+                    seen_at,
+                    resets_at: prev.resets_at,
+                    left_pct: left,
+                    cycle_predicted_need: prev.cycle_predicted_need,
+                    in_flight,
+                });
+            }
+        }
+        self.trim_weeks();
+        true
+    }
+
+    fn ensure_in_progress_week(&mut self, week_start_secs: i64) -> &mut WeekRecord {
+        if let Some(pos) = self
+            .weeks
+            .iter()
+            .position(|w| w.week_start_secs == week_start_secs)
+        {
+            self.weeks[pos].sanitize_in_place();
+            return &mut self.weeks[pos];
+        }
+        self.weeks.push(WeekRecord::in_progress(week_start_secs));
+        self.weeks.last_mut().unwrap()
+    }
+
+    fn finish_week(&mut self, week_start_secs: i64, predicted_need: f64) {
+        let actual_if_valid = self
+            .weeks
+            .iter_mut()
+            .find(|w| w.week_start_secs == week_start_secs)
+            .and_then(|w| {
+                w.completed = true;
+                w.is_valid()
+                    .then(|| w.buckets.iter().map(BucketBurn::organic_pts).sum::<f64>())
+            });
+        if let Some(actual) = actual_if_valid
+            && predicted_need > 0.0
+        {
+            self.evaluate_cycle_end(predicted_need, actual);
+        }
+    }
+
+    fn cycle_need_estimate(&self, bucket: usize, hours_left: f64, rem_7d: f64) -> f64 {
+        forecast(
+            self,
+            PaceInput {
+                current_bucket: bucket,
+                hours_left,
+                rem_7d,
+                rem_5h: None,
+                billing: Billing::Plan,
+                is_supervisor: false,
+                learning_enabled: true,
+            },
+        )
+        .need
+        .clamp(0.0, 100.0)
+    }
+
     pub fn record_seat_burn(&mut self, burn_pts: f64) {
         if !burn_pts.is_finite() || burn_pts < 0.0 {
             return;
         }
-        self.seat_burns.push(burn_pts);
+        self.seat_burns.push(burn_pts.min(100.0));
         if self.seat_burns.len() > MAX_SEAT_SAMPLES {
             let drop = self.seat_burns.len() - MAX_SEAT_SAMPLES;
             self.seat_burns.drain(0..drop);
@@ -198,6 +366,7 @@ impl PoolPaceHistory {
         self.weeks.clear();
         self.seat_burns.clear();
         self.fallback_next_cycle = false;
+        self.last_obs = None;
         self.plan_tag = new_plan_tag;
     }
 
@@ -235,6 +404,7 @@ impl PoolPaceHistory {
             .iter()
             .copied()
             .filter(|v| v.is_finite() && *v >= 0.0)
+            .map(|v| v.min(100.0))
             .collect();
         if samples.len() < MIN_SEAT_SAMPLES {
             return DEFAULT_SPREAD_THRESHOLD;
@@ -262,9 +432,16 @@ impl PoolPaceHistory {
             w.sanitize_in_place();
         }
         self.seat_burns.retain(|v| v.is_finite() && *v >= 0.0);
+        for v in &mut self.seat_burns {
+            *v = v.min(100.0);
+        }
         if self.seat_burns.len() > MAX_SEAT_SAMPLES {
             let drop = self.seat_burns.len() - MAX_SEAT_SAMPLES;
             self.seat_burns.drain(0..drop);
+        }
+        if let Some(obs) = &mut self.last_obs {
+            obs.left_pct = sanitize(obs.left_pct);
+            obs.cycle_predicted_need = sanitize(obs.cycle_predicted_need);
         }
         self.trim_weeks();
     }
@@ -297,7 +474,7 @@ pub struct PaceInput {
     pub current_bucket: usize,
     pub hours_left: f64,
     pub rem_7d: f64,
-    pub rem_5h: f64,
+    pub rem_5h: Option<f64>,
     pub billing: Billing,
     pub is_supervisor: bool,
     pub learning_enabled: bool,
@@ -316,6 +493,7 @@ pub struct PaceForecast {
     pub active_hours_left: f64,
     pub reserve_floor: f64,
     pub reserve_only: bool,
+    pub low_5h: bool,
     pub window_open: bool,
     pub expiring_push: bool,
     pub spread_threshold: u8,
@@ -361,7 +539,7 @@ pub fn bucket_from_local_secs(local_secs: i64) -> usize {
 }
 
 fn remaining_bucket_weights(current_bucket: usize, hours_left: f64) -> Vec<(usize, f64)> {
-    let mut rem = sanitize(hours_left).min(WEEK_HOURS);
+    let mut rem = sanitize_hours(hours_left);
     let mut out = Vec::new();
     let mut offset = 0usize;
     while rem > 1e-9 && offset < BUCKETS_PER_WEEK {
@@ -411,9 +589,9 @@ fn mean_organic_buckets(valid: &[&WeekRecord]) -> [f64; BUCKETS_PER_WEEK] {
 pub fn forecast(history: &PoolPaceHistory, input: PaceInput) -> PaceForecast {
     let valid = history.valid_weeks();
     let n = valid.len().min(MAX_WEEKS);
-    let hours_left = sanitize(input.hours_left).min(WEEK_HOURS);
-    let rem_7d = sanitize(input.rem_7d).min(100.0);
-    let rem_5h = sanitize(input.rem_5h).min(100.0);
+    let hours_left = sanitize_hours(input.hours_left);
+    let rem_7d = sanitize(input.rem_7d);
+    let rem_5h = input.rem_5h.map(sanitize);
     let even = (hours_left / WEEK_HOURS) * 100.0;
 
     let fallback_active = history.fallback_next_cycle;
@@ -424,34 +602,30 @@ pub fn forecast(history: &PoolPaceHistory, input: PaceInput) -> PaceForecast {
         0.0
     };
 
-    let replay_p80 = if n == 0 {
-        even
-    } else {
-        percentile_80(
+    let (replay_p80, active_hours_left, rem_demand_share) = if use_learned {
+        let replay = percentile_80(
             valid
                 .iter()
                 .map(|w| w.remaining_organic(input.current_bucket, hours_left))
                 .collect(),
-        )
-    };
-
-    let means = mean_organic_buckets(&valid);
-    let rem_weights = remaining_bucket_weights(input.current_bucket, hours_left);
-    let total_mean: f64 = means.iter().sum();
-    let rem_mean: f64 = rem_weights.iter().map(|(i, f)| f * means[*i]).sum();
-    let rem_demand_share = if total_mean > 0.0 {
-        (rem_mean / total_mean).clamp(0.0, 1.0)
-    } else {
-        hours_left / WEEK_HOURS
-    };
-    let active_hours_left = if n == 0 {
-        hours_left
-    } else {
-        rem_weights
+        );
+        let means = mean_organic_buckets(&valid);
+        let rem_weights = remaining_bucket_weights(input.current_bucket, hours_left);
+        let total_mean: f64 = means.iter().sum();
+        let rem_mean: f64 = rem_weights.iter().map(|(i, f)| f * means[*i]).sum();
+        let share = if total_mean > 0.0 {
+            (rem_mean / total_mean).clamp(0.0, 1.0)
+        } else {
+            hours_left / WEEK_HOURS
+        };
+        let active: f64 = rem_weights
             .iter()
             .filter(|(i, _)| means[*i] >= ACTIVE_BUCKET_MIN_PTS)
             .map(|(_, f)| f * BUCKET_HOURS)
-            .sum()
+            .sum();
+        (replay, active, share)
+    } else {
+        (even, hours_left, hours_left / WEEK_HOURS)
     };
 
     let used_7d = (100.0 - rem_7d).clamp(0.0, 100.0);
@@ -466,18 +640,23 @@ pub fn forecast(history: &PoolPaceHistory, input: PaceInput) -> PaceForecast {
         WEEKLY_RESERVE_FLOOR
     };
     let reserve_only = rem_7d <= reserve_floor;
+    let low_5h = rem_5h.is_some_and(|r| r < MIN_REM_5H);
     let verified_plan = input.billing == Billing::Plan;
     let window_open = hours_left <= EXPIRING_HOURS_DEFAULT
-        || (n >= MIN_LEARN_WEEKS
+        || (use_learned
             && active_hours_left <= EXPIRING_ACTIVE_HOURS_MAX
             && hours_left <= EXPIRING_HOURS_ADAPTIVE_MAX);
     let expiring_push = verified_plan
         && window_open
         && surplus >= EXPIRING_SURPLUS_MIN
-        && rem_5h >= MIN_REM_5H
+        && rem_5h.is_some_and(|r| r >= MIN_REM_5H)
         && rem_7d > reserve_floor;
 
-    let spread_threshold = history.spread_threshold();
+    let spread_threshold = if use_learned {
+        history.spread_threshold()
+    } else {
+        DEFAULT_SPREAD_THRESHOLD
+    };
     PaceForecast {
         valid_weeks: n,
         weight,
@@ -489,6 +668,7 @@ pub fn forecast(history: &PoolPaceHistory, input: PaceInput) -> PaceForecast {
         active_hours_left,
         reserve_floor,
         reserve_only,
+        low_5h,
         window_open,
         expiring_push,
         spread_threshold,
@@ -529,6 +709,49 @@ pub struct PaceSummary {
     pub line: String,
 }
 
+/// Build one deterministic pace forecast for a verified `Billing::Plan` pool with an observed weekly window.
+pub fn forecast_pool(
+    history: &PoolPaceHistory,
+    pool: &PoolFacts,
+    now_secs: i64,
+    local_offset_secs: i64,
+    learning_enabled: bool,
+    is_supervisor: bool,
+) -> Option<PaceForecast> {
+    if pool.billing != Billing::Plan {
+        return None;
+    }
+    let weekly = pool.windows.iter().find(|w| w.key == "weekly");
+    let w = weekly.filter(|w| w.freshness != Freshness::Unknown && w.left_pct.is_some())?;
+    let rem_7d = f64::from(w.left_pct.unwrap_or(0));
+    let hours_left = w.resets_at.map_or(WEEK_HOURS / 2.0, |at| {
+        ((at - now_secs).max(0) as f64 / 3600.0).min(WEEK_HOURS)
+    });
+    let rem_5h = pool
+        .windows
+        .iter()
+        .find(|s| s.key == "session")
+        .and_then(|s| {
+            (s.freshness != Freshness::Unknown)
+                .then_some(s.left_pct)
+                .flatten()
+        })
+        .map(f64::from);
+    let bucket = bucket_from_local_secs(now_secs.saturating_add(local_offset_secs));
+    Some(forecast(
+        history,
+        PaceInput {
+            current_bucket: bucket,
+            hours_left,
+            rem_7d,
+            rem_5h,
+            billing: pool.billing,
+            is_supervisor,
+            learning_enabled,
+        },
+    ))
+}
+
 /// Build pure pace forecasts for verified `Billing::Plan` pools with observed weekly windows.
 pub fn forecasts_for_pools(
     histories: &BTreeMap<String, PoolPaceHistory>,
@@ -536,49 +759,24 @@ pub fn forecasts_for_pools(
     now_secs: i64,
     local_offset_secs: i64,
     learning_enabled: bool,
+    is_supervisor: bool,
 ) -> Vec<(PoolId, PaceForecast)> {
-    let bucket = bucket_from_local_secs(now_secs.saturating_add(local_offset_secs));
-    let mut out = Vec::new();
-    for pool in pools {
-        if pool.billing != Billing::Plan {
-            continue;
-        }
-        let weekly = pool.windows.iter().find(|w| w.key == "weekly");
-        let Some(w) = weekly.filter(|w| w.freshness != Freshness::Unknown && w.left_pct.is_some())
-        else {
-            continue;
-        };
-        let rem_7d = f64::from(w.left_pct.unwrap_or(0));
-        let hours_left = w.resets_at.map_or(WEEK_HOURS / 2.0, |at| {
-            ((at - now_secs).max(0) as f64 / 3600.0).min(WEEK_HOURS)
-        });
-        let rem_5h = pool
-            .windows
-            .iter()
-            .find(|s| s.key == "session")
-            .and_then(|s| {
-                (s.freshness != Freshness::Unknown)
-                    .then_some(s.left_pct)
-                    .flatten()
-            })
-            .map_or(100.0, f64::from);
-        let empty = PoolPaceHistory::default();
-        let hist = histories.get(pool.id.as_str()).unwrap_or(&empty);
-        let f = forecast(
-            hist,
-            PaceInput {
-                current_bucket: bucket,
-                hours_left,
-                rem_7d,
-                rem_5h,
-                billing: pool.billing,
-                is_supervisor: false,
+    let empty = PoolPaceHistory::default();
+    pools
+        .iter()
+        .filter_map(|pool| {
+            let hist = histories.get(pool.id.as_str()).unwrap_or(&empty);
+            forecast_pool(
+                hist,
+                pool,
+                now_secs,
+                local_offset_secs,
                 learning_enabled,
-            },
-        );
-        out.push((pool.id.clone(), f));
-    }
-    out
+                is_supervisor,
+            )
+            .map(|f| (pool.id.clone(), f))
+        })
+        .collect()
 }
 
 /// One calm summary for `Simulate` and `lead explain` (picks winning pool, else first forecast, else baseline).
@@ -617,6 +815,7 @@ pub fn summarize_pace(
         active_hours_left: 0.0,
         reserve_floor: WEEKLY_RESERVE_FLOOR,
         reserve_only: false,
+        low_5h: false,
         window_open: false,
         expiring_push: false,
         spread_threshold: DEFAULT_SPREAD_THRESHOLD,

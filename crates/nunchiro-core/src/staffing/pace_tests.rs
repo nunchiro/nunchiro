@@ -25,7 +25,7 @@ fn pace_cold_start_uses_linear_even_baseline_below_three_valid_weeks() {
             current_bucket: 16, // Fri 00:00
             hours_left: 72.0,
             rem_7d: 55.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -58,7 +58,7 @@ fn pace_dirichlet_blending_p80_asymmetric_floor_and_regime_shift() {
             current_bucket: 16,
             hours_left: 72.0,
             rem_7d: 40.0,
-            rem_5h: 60.0,
+            rem_5h: Some(60.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -79,7 +79,7 @@ fn pace_dirichlet_blending_p80_asymmetric_floor_and_regime_shift() {
             current_bucket: 14,
             hours_left: 84.0,
             rem_7d: 60.0,
-            rem_5h: 60.0,
+            rem_5h: Some(60.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -98,7 +98,7 @@ fn pace_dirichlet_blending_p80_asymmetric_floor_and_regime_shift() {
             current_bucket: 2,
             hours_left: 156.0,
             rem_7d: 60.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -128,7 +128,7 @@ fn pace_post_cycle_self_correction_and_plan_change_reset() {
             current_bucket: 16,
             hours_left: 72.0,
             rem_7d: 50.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -182,7 +182,7 @@ fn pace_static_hard_invariants_billing_plan_only_and_floors() {
                 current_bucket: 16,
                 hours_left: 48.0,
                 rem_7d: 90.0,
-                rem_5h: 90.0,
+                rem_5h: Some(90.0),
                 billing,
                 is_supervisor: false,
                 learning_enabled: true,
@@ -199,7 +199,7 @@ fn pace_static_hard_invariants_billing_plan_only_and_floors() {
             current_bucket: 16,
             hours_left: 24.0,
             rem_7d: 80.0,
-            rem_5h: 19.0,
+            rem_5h: Some(19.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -214,7 +214,7 @@ fn pace_static_hard_invariants_billing_plan_only_and_floors() {
             current_bucket: 26,
             hours_left: 12.0,
             rem_7d: 10.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -230,7 +230,7 @@ fn pace_static_hard_invariants_billing_plan_only_and_floors() {
             current_bucket: 26,
             hours_left: 12.0,
             rem_7d: 5.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: true,
             learning_enabled: true,
@@ -270,7 +270,7 @@ fn pace_spread_threshold_bounds_and_hysteresis() {
             current_bucket: 4,
             hours_left: 100.0,
             rem_7d: 55.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -282,7 +282,7 @@ fn pace_spread_threshold_bounds_and_hysteresis() {
             current_bucket: 4,
             hours_left: 100.0,
             rem_7d: 75.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -294,7 +294,7 @@ fn pace_spread_threshold_bounds_and_hysteresis() {
             current_bucket: 4,
             hours_left: 100.0,
             rem_7d: 60.0,
-            rem_5h: 80.0,
+            rem_5h: Some(80.0),
             billing: Billing::Plan,
             is_supervisor: false,
             learning_enabled: true,
@@ -305,4 +305,222 @@ fn pace_spread_threshold_bounds_and_hysteresis() {
     // Hysteresis: return_threshold = 7 -> delta 5 returns, delta 20 does not.
     assert!(should_return_to_primary(&p1, &p2_close, 7));
     assert!(!should_return_to_primary(&p1, &p2_far, 7));
+}
+
+#[test]
+fn pace_learning_disabled_or_fallback_bypasses_all_learned_history() {
+    let mut hist = PoolPaceHistory::default();
+    // 3 valid weeks where Mon-Tue (buckets 0..8) are active and Wed-Sun (buckets 8..28) are idle.
+    for i in 0..3 {
+        let mut w = WeekRecord::new(i);
+        w.known_hours = 168.0;
+        for b in 0..8 {
+            w.buckets[b].record(BurnOrigin::Organic, 8.0);
+        }
+        hist.push_week(w);
+    }
+    // 20 low seat burns would adapt spread_threshold from 15 down to 10 when learning is active.
+    for _ in 0..20 {
+        hist.record_seat_burn(2.0);
+    }
+    assert_eq!(hist.spread_threshold(), 10);
+
+    // With learning enabled and no fallback, hours_left = 100 (> 72) opens adaptive window (active_hours_left = 0).
+    let learned = forecast(
+        &hist,
+        PaceInput {
+            current_bucket: 11,
+            hours_left: 100.0,
+            rem_7d: 80.0,
+            rem_5h: Some(80.0),
+            billing: Billing::Plan,
+            is_supervisor: false,
+            learning_enabled: true,
+        },
+    );
+    assert!(learned.window_open);
+    assert!(learned.expiring_push);
+    assert_eq!(learned.spread_threshold, 10);
+
+    // learning_enabled = false MUST bypass ALL learned history: no adaptive window, static spread 15.
+    let disabled = forecast(
+        &hist,
+        PaceInput {
+            current_bucket: 11,
+            hours_left: 100.0,
+            rem_7d: 80.0,
+            rem_5h: Some(80.0),
+            billing: Billing::Plan,
+            is_supervisor: false,
+            learning_enabled: false,
+        },
+    );
+    assert!(!disabled.window_open);
+    assert!(!disabled.expiring_push);
+    assert_eq!(disabled.spread_threshold, DEFAULT_SPREAD_THRESHOLD);
+
+    // fallback_next_cycle = true MUST also bypass ALL learned history: no adaptive window, static spread 15.
+    hist.fallback_next_cycle = true;
+    let fallback = forecast(
+        &hist,
+        PaceInput {
+            current_bucket: 11,
+            hours_left: 100.0,
+            rem_7d: 80.0,
+            rem_5h: Some(80.0),
+            billing: Billing::Plan,
+            is_supervisor: false,
+            learning_enabled: true,
+        },
+    );
+    assert!(!fallback.window_open);
+    assert!(!fallback.expiring_push);
+    assert_eq!(fallback.spread_threshold, DEFAULT_SPREAD_THRESHOLD);
+}
+
+#[test]
+fn pace_unknown_5h_session_window_never_triggers_expiring_push() {
+    use crate::accounts::{SignedIn, billing::Overage};
+    use crate::usage::pools::WindowFacts;
+    use nunchiro_vocab::Harness;
+
+    let now = 1_800_000_000i64;
+    let pool = PoolFacts {
+        folder_trusted: true,
+        id: PoolId("claude:own".into()),
+        harnesses: vec![Harness("claude".into())],
+        billing: Billing::Plan,
+        signed_in: SignedIn::Yes,
+        windows: vec![
+            WindowFacts {
+                key: "session".into(),
+                left_pct: None,
+                resets_at: None,
+                seen_at: None,
+                freshness: Freshness::Unknown,
+            },
+            WindowFacts {
+                key: "weekly".into(),
+                left_pct: Some(60),
+                resets_at: Some(now + 48 * 3600),
+                seen_at: Some(now - 60),
+                freshness: Freshness::Fresh,
+            },
+        ],
+        fingerprint: None,
+        auto: true,
+        overage: Overage::Unknown,
+    };
+    let list = forecasts_for_pools(&BTreeMap::new(), &[pool], now, 0, true, false);
+    assert_eq!(list.len(), 1);
+    assert!(
+        !list[0].1.expiring_push,
+        "unknown 5h session window must never trigger expiring_push"
+    );
+}
+
+#[test]
+fn pace_supervisor_seat_uses_3_percent_reserve_floor_vs_10_percent_worker() {
+    use crate::accounts::{SignedIn, billing::Overage};
+    use crate::staffing::facts::RoleFacts;
+    use crate::usage::pools::WindowFacts;
+    use nunchiro_vocab::Harness;
+
+    let now = 1_800_000_000i64;
+    let pool = PoolFacts {
+        folder_trusted: true,
+        id: PoolId("claude:own".into()),
+        harnesses: vec![Harness("claude".into())],
+        billing: Billing::Plan,
+        signed_in: SignedIn::Yes,
+        windows: vec![
+            WindowFacts {
+                key: "session".into(),
+                left_pct: Some(80),
+                resets_at: Some(now + 3600),
+                seen_at: Some(now - 60),
+                freshness: Freshness::Fresh,
+            },
+            WindowFacts {
+                key: "weekly".into(),
+                left_pct: Some(5),
+                resets_at: Some(now + 24 * 3600),
+                seen_at: Some(now - 60),
+                freshness: Freshness::Fresh,
+            },
+        ],
+        fingerprint: None,
+        auto: true,
+        overage: Overage::Unknown,
+    };
+    let worker = RoleFacts {
+        name: "Builder".into(),
+        writes: true,
+        verdict: false,
+        coordinates: false,
+        pinned: false,
+        harness: Harness("claude".into()),
+        model: None,
+        effort: None,
+        level: None,
+        tags: vec![],
+    };
+    let supervisor = RoleFacts {
+        name: "Lead".into(),
+        coordinates: true,
+        ..worker.clone()
+    };
+    let empty = PoolPaceHistory::default();
+    let worker_f = forecast_pool(&empty, &pool, now, 0, true, worker.is_supervisor()).unwrap();
+    let sup_f = forecast_pool(&empty, &pool, now, 0, true, supervisor.is_supervisor()).unwrap();
+    assert!((worker_f.reserve_floor - WEEKLY_RESERVE_FLOOR).abs() < 1e-9);
+    assert!(worker_f.reserve_only);
+    assert!((sup_f.reserve_floor - SUPERVISOR_RESERVE_FLOOR).abs() < 1e-9);
+    assert!(!sup_f.reserve_only);
+}
+
+#[test]
+fn pace_sanitize_clamps_extreme_values_without_nan_or_inf() {
+    let mut hist = PoolPaceHistory::default();
+    for i in 0..4 {
+        let mut w = WeekRecord::new(i);
+        w.known_hours = 1e308;
+        w.buckets[0] = BucketBurn {
+            total_pts: 1e308,
+            boost_pts: 1e308,
+        };
+        w.buckets[1] = BucketBurn {
+            total_pts: 1e308,
+            boost_pts: 0.0,
+        };
+        hist.push_week(w);
+    }
+    for _ in 0..20 {
+        hist.record_seat_burn(1e308);
+    }
+    hist.sanitize_in_place();
+    for w in &hist.weeks {
+        assert!(w.known_hours <= WEEK_HOURS);
+        for b in &w.buckets {
+            assert!(b.total_pts.is_finite() && b.total_pts <= 100.0);
+            assert!(b.boost_pts.is_finite() && b.boost_pts <= 100.0);
+        }
+    }
+    assert!(hist.seat_burns.iter().all(|v| v.is_finite() && *v <= 100.0));
+    let f = forecast(
+        &hist,
+        PaceInput {
+            current_bucket: 0,
+            hours_left: 72.0,
+            rem_7d: 50.0,
+            rem_5h: Some(80.0),
+            billing: Billing::Plan,
+            is_supervisor: false,
+            learning_enabled: true,
+        },
+    );
+    assert!(f.need.is_finite());
+    assert!(f.surplus.is_finite());
+    assert!(f.replay_p80.is_finite());
+    assert!(f.live_run_rate.is_finite());
 }

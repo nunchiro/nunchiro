@@ -127,6 +127,8 @@ pub struct RoleFacts {
     pub name: String,
     pub writes: bool,
     pub verdict: bool,
+    /// Coordinates a place (supervisor/lead seat: 3% weekly reserve floor instead of 10%).
+    pub coordinates: bool,
     /// `route: pinned`: the router never leaves the role's harness and model.
     pub pinned: bool,
     /// The role's own harness: `claude`, `codex` or `acp:<name>`.
@@ -143,6 +145,7 @@ impl RoleFacts {
             name: role.name.clone(),
             writes: role.writes,
             verdict: role.verdict,
+            coordinates: role.coordinates,
             pinned: role.route == RouteRule::Pinned,
             harness: Harness(crate::team::agent_key(role.kind, role.agent.as_deref())),
             model: role.model.clone(),
@@ -150,6 +153,10 @@ impl RoleFacts {
             level: role.level,
             tags: role.tags.clone(),
         }
+    }
+
+    pub fn is_supervisor(&self) -> bool {
+        self.coordinates
     }
 }
 
@@ -217,6 +224,8 @@ pub struct Asked {
     pub pin: Pin,
     /// The sessions the new seat continues (its hand-off chain), newest first.
     pub follows: Vec<String>,
+    /// Pool of the prior/active seat for this role/task (used for Balanced shift/return hysteresis).
+    pub prior_pool: Option<PoolId>,
 }
 
 /// One model a harness can start: a level cell, or a named model.

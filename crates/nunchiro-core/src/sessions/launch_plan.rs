@@ -400,6 +400,7 @@ fn decide(
     req: &Request,
     place: &Place,
     world: &Supply,
+    live: (&InFlight, &[(PoolId, pace::PaceForecast)]),
     now: u64,
     owner_move: bool,
 ) -> Result<RouteDecision, RouteRefusal> {
@@ -411,6 +412,7 @@ fn decide(
         owner_move,
         level: Some(level),
         effort: req.effort.clone(),
+        prior_pool: prior_pool(s, req, &role),
         ..Default::default()
     };
     if req.pin || role.model.is_some() || req.role.kind == AgentKind::Acp {
@@ -460,7 +462,6 @@ fn decide(
     limits.reach = nunchiro_safety::authority::Reach::TOP;
     let parent = ceiling(s, req.task, place, req.caller);
     let prior = req.prior.map(|id| ceiling(s, req.task, place, Some(id)));
-    let pace_list = pace_for_world(s, &world.pools, now);
     let ask = Ask {
         role: &role,
         task: &task,
@@ -490,47 +491,60 @@ fn decide(
             ),
             machines: &machines(place),
             ads: &[],
-            in_flight: &in_flight(s, req.prior),
+            in_flight: live.0,
             cooldowns: &s.worker_slots.cooldowns.active(now),
             overflow: world.overflow.as_ref(),
-            pace: &pace_list,
+            pace: live.1,
         },
     )
 }
 
-fn pace_for_world(
+fn decide_pace(
     s: &Sessions,
-    pools: &[PoolFacts],
+    req: &Request,
+    place: &Place,
+    world: &Supply,
     now: u64,
-) -> Vec<(PoolId, pace::PaceForecast)> {
-    let history = crate::usage::history::load(&s.home);
-    let now_secs = (now / 1000) as i64;
-    pace::forecasts_for_pools(
-        &history.pools,
-        pools,
-        now_secs,
-        crate::usage::local_offset(now_secs),
-        facts::pace_learn(&s.settings.features),
-    )
+    owner_move: bool,
+    record: bool,
+) -> (Result<RouteDecision, RouteRefusal>, pace::PaceSummary) {
+    let flight = in_flight(s, req.prior);
+    let learn = facts::pace_learn(&s.settings.features);
+    let (h, list) = crate::usage::history::load_forecasts(
+        &s.home,
+        &world.pools,
+        &flight,
+        now,
+        learn,
+        req.role.coordinates,
+        record,
+    );
+    let res = decide(s, req, place, world, (&flight, &list), now, owner_move);
+    let win = res.as_ref().ok().map(|d| &d.stamp.pool);
+    let summary = pace::summarize_pace(&h.pools, &list, win, learn);
+    (res, summary)
 }
 
-fn pace_summary(
-    s: &Sessions,
-    pools: &[PoolFacts],
-    winner: Option<&PoolId>,
-    now: u64,
-) -> pace::PaceSummary {
-    let history = crate::usage::history::load(&s.home);
-    let enabled = facts::pace_learn(&s.settings.features);
-    let now_secs = (now / 1000) as i64;
-    let list = pace::forecasts_for_pools(
-        &history.pools,
-        pools,
-        now_secs,
-        crate::usage::local_offset(now_secs),
-        enabled,
-    );
-    pace::summarize_pace(&history.pools, &list, winner, enabled)
+fn prior_pool(s: &Sessions, req: &Request, role: &RoleFacts) -> Option<PoolId> {
+    if let Some(pool) = req
+        .prior
+        .and_then(|id| s.entries.get(id))
+        .and_then(|e| session_pool(&e.meta))
+    {
+        return Some(pool);
+    }
+    req.task
+        .seats
+        .iter()
+        .rev()
+        .filter(|seat| seat.role.eq_ignore_ascii_case(&role.name))
+        .find_map(|seat| {
+            seat.route.as_ref().map(|r| r.pool.clone()).or_else(|| {
+                s.entries
+                    .get(&seat.session)
+                    .and_then(|e| session_pool(&e.meta))
+            })
+        })
 }
 
 fn rejected(rows: &[Rejected]) -> Vec<Value> {
@@ -578,9 +592,9 @@ pub(crate) fn explain(
     let now = crate::queue::now_ms();
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
-    Ok(match decide(&s, &req, &place, &world, now, false) {
+    let (res, pace) = decide_pace(&s, &req, &place, &world, now, false, false);
+    Ok(match res {
         Ok(d) => {
-            let pace_line = pace_summary(&s, &world.pools, Some(&d.stamp.pool), now).line;
             let ranked = d
                 .ranked
                 .iter()
@@ -591,11 +605,10 @@ pub(crate) fn explain(
                     })
                 })
                 .collect::<Vec<_>>();
-            json!({"winner":d.stamp, "line":d.stamp.why, "pace":pace_line, "rejected":rejected(&d.rejected), "ranked":ranked})
+            json!({"winner":d.stamp, "line":d.stamp.why, "pace":pace.line, "rejected":rejected(&d.rejected), "ranked":ranked})
         }
         Err(e) => {
-            let pace_line = pace_summary(&s, &world.pools, None, now).line;
-            json!({"winner":null,"code":e.code,"line":e.message,"pace":pace_line,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
+            json!({"winner":null,"code":e.code,"line":e.message,"pace":pace.line,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
         }
     })
 }
@@ -692,7 +705,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     }
     let mut world = supply(&s, req.folder.as_ref().unwrap_or(&task.place), &rows, now);
     include_acp(&s, &req, &mut world);
-    let d = match decide(&s, &req, &place, &world, now, false) {
+    let d = match decide_pace(&s, &req, &place, &world, now, false, true).0 {
         Ok(d) => d,
         Err(e) => {
             if let Some(retry) = e.retry_at_ms {
@@ -1093,18 +1106,20 @@ pub(super) fn replacement(
     }
     let mut limits = place.clone();
     limits.account = None;
-    let d = decide(s, &req, &limits, &world, now, owner_move).map_err(|e| {
-        if let Some(at) = e.retry_at_ms {
-            let to = caller
-                .or(meta.parent.as_deref())
-                .or(task.lead.as_deref())
-                .unwrap_or("owner");
-            if let Err(err) = wait_quota(&ledger, task, to, at) {
-                return err;
+    let d = decide_pace(s, &req, &limits, &world, now, owner_move, true)
+        .0
+        .map_err(|e| {
+            if let Some(at) = e.retry_at_ms {
+                let to = caller
+                    .or(meta.parent.as_deref())
+                    .or(task.lead.as_deref())
+                    .unwrap_or("owner");
+                if let Err(err) = wait_quota(&ledger, task, to, at) {
+                    return err;
+                }
             }
-        }
-        e.message
-    })?;
+            e.message
+        })?;
     let pool = world
         .pools
         .into_iter()
@@ -1973,14 +1988,9 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
             })
         })
         .collect::<Vec<_>>();
-    Ok(match decide(s, &req, &place, &world, now, false) {
-        Ok(choice) => {
-            let pace = pace_summary(s, &world.pools, Some(&choice.stamp.pool), now);
-            json!({"winner":choice.stamp,"pools":pools,"pace":pace})
-        }
-        Err(e) => {
-            let pace = pace_summary(s, &world.pools, None, now);
-            json!({"winner":null,"code":e.code,"pools":pools,"pace":pace})
-        }
+    let (res, pace) = decide_pace(s, &req, &place, &world, now, false, false);
+    Ok(match res {
+        Ok(choice) => json!({"winner":choice.stamp,"pools":pools,"pace":pace}),
+        Err(e) => json!({"winner":null,"code":e.code,"pools":pools,"pace":pace}),
     })
 }

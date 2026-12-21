@@ -23,6 +23,7 @@ fn usage_history_round_trip_mode_0600_and_forget() {
         5.5,
         140.0,
         Some("pro"),
+        true,
     )
     .unwrap();
     assert_eq!(updated.pools["claude:own"].weeks.len(), 1);
@@ -54,5 +55,96 @@ fn usage_history_corrupt_or_oversized_falls_back_cleanly() {
     fs::write(&file, vec![b' '; 600 * 1024]).unwrap();
     assert!(load(&home).pools.is_empty());
 
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn observe_pools_respects_enabled_in_progress_vs_completed_week_and_seat_burn() {
+    use crate::accounts::{SignedIn, billing::Overage};
+    use crate::usage::pools::WindowFacts;
+    use nunchiro_vocab::{Harness, PoolId};
+
+    let home = temp_home("observe-lifecycle");
+    let make_pool = |left: u8, resets_at: i64, seen_at: i64| PoolFacts {
+        folder_trusted: true,
+        id: PoolId("claude:own".into()),
+        harnesses: vec![Harness("claude".into())],
+        billing: Billing::Plan,
+        signed_in: SignedIn::Yes,
+        windows: vec![
+            WindowFacts {
+                key: "session".into(),
+                left_pct: Some(80),
+                resets_at: Some(seen_at + 3600),
+                seen_at: Some(seen_at),
+                freshness: Freshness::Fresh,
+            },
+            WindowFacts {
+                key: "weekly".into(),
+                left_pct: Some(left),
+                resets_at: Some(resets_at),
+                seen_at: Some(seen_at),
+                freshness: Freshness::Fresh,
+            },
+        ],
+        fingerprint: None,
+        auto: true,
+        overage: Overage::Unknown,
+    };
+
+    let t0 = 1_800_000_000i64;
+    let reset1 = t0 + 7 * 86_400;
+    let flight1 = InFlight::from_seats([(&PoolId("claude:own".into()), None)]);
+
+    // Disabled: never writes usage-history.json.
+    observe_pools(&home, &[make_pool(95, reset1, t0)], &flight1, t0, 0, false);
+    assert!(!path(&home).exists());
+    record_sample(
+        &home,
+        "claude:own",
+        t0,
+        0,
+        BurnOrigin::Organic,
+        5.0,
+        140.0,
+        None,
+        false,
+    )
+    .unwrap();
+    record_seat_burn(&home, "claude:own", 4.0, false).unwrap();
+    evaluate_cycle_end(&home, "claude:own", 20.0, 50.0, false).unwrap();
+    assert!(!path(&home).exists());
+
+    // Enabled: observe across 6 days (144h >= 80% of 168h) within week 1 -> STILL in-progress, NOT valid yet!
+    observe_pools(&home, &[make_pool(95, reset1, t0)], &flight1, t0, 0, true);
+    let t1 = t0 + 3 * 86_400;
+    observe_pools(&home, &[make_pool(75, reset1, t1)], &flight1, t1, 0, true);
+    let t2 = t0 + 6 * 86_400;
+    let mid = observe_pools(&home, &[make_pool(60, reset1, t2)], &flight1, t2, 0, true);
+    assert!(path(&home).exists());
+    let ph = &mid.pools["claude:own"];
+    assert_eq!(ph.weeks.len(), 1);
+    assert!(!ph.weeks[0].completed);
+    assert!(
+        ph.valid_weeks().is_empty(),
+        "in-progress week with 144h known must NOT be counted as valid yet"
+    );
+    assert!(
+        !ph.seat_burns.is_empty(),
+        "seat burn deltas must be recorded"
+    );
+
+    // Weekly reset advances into week 2 -> week 1 completes with 144h >= 134.4h and becomes valid!
+    let t3 = reset1 + 3600;
+    let reset2 = reset1 + 7 * 86_400;
+    let after_reset = observe_pools(&home, &[make_pool(98, reset2, t3)], &flight1, t3, 0, true);
+    let ph2 = &after_reset.pools["claude:own"];
+    assert_eq!(ph2.valid_weeks().len(), 1);
+    assert!(ph2.valid_weeks()[0].completed);
+    assert!(ph2.valid_weeks()[0].known_hours >= 144.0);
+
+    // Forget wipes file cleanly.
+    forget(&home).unwrap();
+    assert!(!path(&home).exists());
     let _ = fs::remove_dir_all(&home);
 }

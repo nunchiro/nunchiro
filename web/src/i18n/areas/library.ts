@@ -49,6 +49,20 @@ declare module '../index' {
     'library.count': true;
     'library.showAll': true;
     'library.showFewer': true;
+    'library.modelIntel': true;
+    'library.modelNewBanner': true;
+    'library.modelResearch': true;
+    'library.modelAdoptNow': true;
+    'library.modelIgnore': true;
+    'library.modelUnverified': true;
+    'library.modelStats': true;
+    'library.modelAdoptTitle': true;
+    'library.modelAdoptQueued': true;
+    'library.modelDefault': true;
+    'library.model_id_invalid': true;
+    'library.model_harness_invalid': true;
+    'library.model_role_unknown': true;
+    'library.openrouter_metadata_failed': true;
   }
 }
 
@@ -102,6 +116,20 @@ export const en = {
   'library.count': "{count} skills",
   'library.showAll': "Show all {count}",
   'library.showFewer': "Show fewer",
+  'library.modelIntel': "Model discovery",
+  'library.modelNewBanner': "New on your plan: {models}. Not used automatically yet.",
+  'library.modelResearch': "Research & compare",
+  'library.modelAdoptNow': "Adopt now",
+  'library.modelIgnore': "Ignore",
+  'library.modelUnverified': "Unverified community notes",
+  'library.modelStats': "Local model outcomes",
+  'library.modelAdoptTitle': "Adopt model for role",
+  'library.modelAdoptQueued': "Adoption proposal queued in Decisions.",
+  'library.modelDefault': "Default",
+  'library.model_id_invalid': "Model name is not valid.",
+  'library.model_harness_invalid': "Model provider harness is not supported.",
+  'library.model_role_unknown': "Role was not found.",
+  'library.openrouter_metadata_failed': "Could not read live model metadata.",
 };
 
 export const ko = {
@@ -154,6 +182,20 @@ export const ko = {
   'library.count': "스킬 {count}개",
   'library.showAll': "전체 {count}개 보기",
   'library.showFewer': "줄이기",
+  'library.modelIntel': "모델 탐색",
+  'library.modelNewBanner': "요금제에 새 모델이 추가됨: {models}. 아직 자동 사용되지 않습니다.",
+  'library.modelResearch': "조사 및 비교",
+  'library.modelAdoptNow': "지금 채택",
+  'library.modelIgnore': "무시",
+  'library.modelUnverified': "미검증 커뮤니티 메모",
+  'library.modelStats': "로컬 모델 결과",
+  'library.modelAdoptTitle': "역할에 모델 채택",
+  'library.modelAdoptQueued': "채택 제안이 결정에 등록되었습니다.",
+  'library.modelDefault': "기본값",
+  'library.model_id_invalid': "유효한 모델 이름이 아닙니다.",
+  'library.model_harness_invalid': "지원하지 않는 모델 실행기입니다.",
+  'library.model_role_unknown': "역할을 찾을 수 없습니다.",
+  'library.openrouter_metadata_failed': "실시간 모델 정보를 읽지 못했습니다.",
 };
 
 export const ja = {
@@ -206,6 +248,20 @@ export const ja = {
   'library.count': "スキル {count} 件",
   'library.showAll': "すべて表示 ({count})",
   'library.showFewer': "表示を減らす",
+  'library.modelIntel': "モデルの検出",
+  'library.modelNewBanner': "プランに新しいモデルが追加されました：{models}。まだ自動的には使用されません。",
+  'library.modelResearch': "調査して比較",
+  'library.modelAdoptNow': "今すぐ採用",
+  'library.modelIgnore': "無視",
+  'library.modelUnverified': "未検証のコミュニティメモ",
+  'library.modelStats': "ローカルモデル実績",
+  'library.modelAdoptTitle': "ロールにモデルを採用",
+  'library.modelAdoptQueued': "採用の提案が決定に追加されました。",
+  'library.modelDefault': "既定",
+  'library.model_id_invalid': "モデル名が無効です。",
+  'library.model_harness_invalid': "対応していないモデル実行環境です。",
+  'library.model_role_unknown': "ロールが見つかりません。",
+  'library.openrouter_metadata_failed': "最新のモデル情報を取得できませんでした。",
 };
 
 export const zhHans = {
@@ -258,6 +314,20 @@ export const zhHans = {
   'library.count': "{count} 个技能",
   'library.showAll': "显示全部 {count} 项",
   'library.showFewer': "收起",
+  'library.modelIntel': "模型发现",
+  'library.modelNewBanner': "套餐中出现新模型：{models}。尚未自动启用。",
+  'library.modelResearch': "调研并对比",
+  'library.modelAdoptNow': "立即采用",
+  'library.modelIgnore': "忽略",
+  'library.modelUnverified': "未验证的社区说明",
+  'library.modelStats': "本地模型记录",
+  'library.modelAdoptTitle': "为角色采用模型",
+  'library.modelAdoptQueued': "采用提案已加入决策列表。",
+  'library.modelDefault': "默认",
+  'library.model_id_invalid': "模型名称无效。",
+  'library.model_harness_invalid': "不支持该模型运行方式。",
+  'library.model_role_unknown': "未找到该角色。",
+  'library.openrouter_metadata_failed': "无法读取实时模型信息。",
 };
 
 export const zhHant = {
@@ -310,6 +380,20 @@ export const zhHant = {
   'library.count': "{count} 個技能",
   'library.showAll': "顯示全部 {count} 項",
   'library.showFewer': "收合",
+  'library.modelIntel': "模型探索",
+  'library.modelNewBanner': "方案中出現新模型：{models}。尚未自動啟用。",
+  'library.modelResearch': "研究並比較",
+  'library.modelAdoptNow': "立即採用",
+  'library.modelIgnore': "忽略",
+  'library.modelUnverified': "未驗證的社群筆記",
+  'library.modelStats': "本機模型紀錄",
+  'library.modelAdoptTitle': "為角色採用模型",
+  'library.modelAdoptQueued': "採用提案已加入決策清單。",
+  'library.modelDefault': "預設",
+  'library.model_id_invalid': "模型名稱無效。",
+  'library.model_harness_invalid': "不支援該模型執行方式。",
+  'library.model_role_unknown': "找不到該角色。",
+  'library.openrouter_metadata_failed': "無法讀取即時模型資訊。",
 };
 
 export const es = {
@@ -362,6 +446,20 @@ export const es = {
   'library.count': "{count} habilidades",
   'library.showAll': "Mostrar las {count}",
   'library.showFewer': "Mostrar menos",
+  'library.modelIntel': "Descubrimiento de modelos",
+  'library.modelNewBanner': "Nuevo en tu plan: {models}. Todavía no se activa automáticamente.",
+  'library.modelResearch': "Investigar y comparar",
+  'library.modelAdoptNow': "Adoptar ahora",
+  'library.modelIgnore': "Ignorar",
+  'library.modelUnverified': "Notas de la comunidad sin verificar",
+  'library.modelStats': "Resultados locales de modelos",
+  'library.modelAdoptTitle': "Adoptar modelo para el rol",
+  'library.modelAdoptQueued': "Propuesta de adopción en cola en Decisiones.",
+  'library.modelDefault': "Predeterminado",
+  'library.model_id_invalid': "El nombre del modelo no es válido.",
+  'library.model_harness_invalid': "El entorno del modelo no es compatible.",
+  'library.model_role_unknown': "No se encontró el rol.",
+  'library.openrouter_metadata_failed': "No se pudieron leer los metadatos en vivo del modelo.",
 };
 
 export const fr = {
@@ -414,6 +512,20 @@ export const fr = {
   'library.count': "{count} compétences",
   'library.showAll': "Tout afficher ({count})",
   'library.showFewer': "Afficher moins",
+  'library.modelIntel': "Découverte de modèles",
+  'library.modelNewBanner': "Nouveau dans votre forfait : {models}. Pas encore utilisé automatiquement.",
+  'library.modelResearch': "Comparer et analyser",
+  'library.modelAdoptNow': "Adopter maintenant",
+  'library.modelIgnore': "Ignorer",
+  'library.modelUnverified': "Notes communautaires non vérifiées",
+  'library.modelStats': "Résultats locaux des modèles",
+  'library.modelAdoptTitle': "Adopter un modèle pour le rôle",
+  'library.modelAdoptQueued': "Proposition d’adoption placée dans Décisions.",
+  'library.modelDefault': "Par défaut",
+  'library.model_id_invalid': "Le nom du modèle est invalide.",
+  'library.model_harness_invalid': "Ce moteur de modèle n’est pas pris en charge.",
+  'library.model_role_unknown': "Rôle introuvable.",
+  'library.openrouter_metadata_failed': "Impossible de lire les métadonnées en direct des modèles.",
 };
 
 export const pt = {
@@ -466,4 +578,18 @@ export const pt = {
   'library.count': "{count} habilidades",
   'library.showAll': "Mostrar todas ({count})",
   'library.showFewer': "Mostrar menos",
+  'library.modelIntel': "Descoberta de modelos",
+  'library.modelNewBanner': "Novo no seu plano: {models}. Ainda não é usado automaticamente.",
+  'library.modelResearch': "Pesquisar e comparar",
+  'library.modelAdoptNow': "Adotar agora",
+  'library.modelIgnore': "Ignorar",
+  'library.modelUnverified': "Notas da comunidade não verificadas",
+  'library.modelStats': "Resultados locais dos modelos",
+  'library.modelAdoptTitle': "Adotar modelo para a função",
+  'library.modelAdoptQueued': "Proposta de adoção enviada para Decisões.",
+  'library.modelDefault': "Padrão",
+  'library.model_id_invalid': "O nome do modelo não é válido.",
+  'library.model_harness_invalid': "Este ambiente de modelo não é compatível.",
+  'library.model_role_unknown': "Função não encontrada.",
+  'library.openrouter_metadata_failed': "Não foi possível ler os metadados ao vivo dos modelos.",
 };

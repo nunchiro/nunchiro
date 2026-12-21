@@ -251,6 +251,59 @@ fn all_four_wire_domains_round_trip_every_variant_exhaustively() {
             .unwrap(),
         nunchiro_wire::staffing::LibraryReq::ForgetPace
     );
+    for (req, expected_json) in [
+        (
+            nunchiro_wire::staffing::LibraryReq::ModelIntel,
+            json!({"do": "model_intel"}),
+        ),
+        (
+            nunchiro_wire::staffing::LibraryReq::ModelScout {
+                model: "acme/model-x".into(),
+                refresh: true,
+            },
+            json!({"do": "model_scout", "model": "acme/model-x", "refresh": true}),
+        ),
+        (
+            nunchiro_wire::staffing::LibraryReq::ModelIgnore {
+                model: "acme/model-x".into(),
+            },
+            json!({"do": "model_ignore", "model": "acme/model-x"}),
+        ),
+        (
+            nunchiro_wire::staffing::LibraryReq::ModelOutcome {
+                model: "acme/model-x".into(),
+                cohort: "writing".into(),
+                level: "standard".into(),
+                outcome: "kept_after_edits".into(),
+                kept_pct: Some(85),
+            },
+            json!({"do": "model_outcome", "model": "acme/model-x", "cohort": "writing", "level": "standard", "outcome": "kept_after_edits", "kept_pct": 85}),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&req).unwrap(), expected_json);
+        assert_eq!(
+            serde_json::from_value::<nunchiro_wire::staffing::LibraryReq>(expected_json).unwrap(),
+            req
+        );
+    }
+    let adopt = nunchiro_wire::staffing::ConfigProposal::ModelAdopt {
+        role: "Builder".into(),
+        harness: "openrouter".into(),
+        model: "acme/model-x".into(),
+        why: "Adopt improved model".into(),
+    };
+    let adopt_json = json!({
+        "key": "roles.model",
+        "role": "Builder",
+        "harness": "openrouter",
+        "model": "acme/model-x",
+        "why": "Adopt improved model"
+    });
+    assert_eq!(serde_json::to_value(&adopt).unwrap(), adopt_json);
+    assert_eq!(
+        serde_json::from_value::<nunchiro_wire::staffing::ConfigProposal>(adopt_json).unwrap(),
+        adopt
+    );
     assert_eq!(
         serde_json::from_value::<nunchiro_wire::staffing::Style>(json!("save")).unwrap(),
         nunchiro_wire::staffing::Style::Save

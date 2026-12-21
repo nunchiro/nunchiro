@@ -1960,3 +1960,46 @@ fn access_snapshot_is_current() {
         "docs/api/access/requests.snap is out of date; regenerate with NUNCHIRO_UPDATE_ACCESS_SNAPSHOT=1"
     );
 }
+
+#[test]
+fn model_intel_library_and_proposal_variants_round_trip_and_keep_owner_access() {
+    use nunchiro_wire::staffing::{ConfigProposal, LibraryReq};
+    for action in [
+        LibraryReq::ModelIntel,
+        LibraryReq::ModelScout {
+            model: "acme/model-x".into(),
+            refresh: false,
+        },
+        LibraryReq::ModelIgnore {
+            model: "acme/model-x".into(),
+        },
+        LibraryReq::ModelOutcome {
+            model: "acme/model-x".into(),
+            cohort: "writing".into(),
+            level: "standard".into(),
+            outcome: "kept".into(),
+            kept_pct: None,
+        },
+    ] {
+        let req: Request = crate::api::ApprovalReq::Library { action }.into();
+        let row = access_row(&req);
+        assert_eq!(row.owner, OwnerAccess::WindowOnly);
+        assert_eq!(row.agent_session, AgentAccess::Deny);
+        assert_eq!(row.token_session, TokenAccess::Never);
+        let back: Request = serde_json::from_value(serde_json::to_value(&req).unwrap()).unwrap();
+        assert_eq!(variant_name(&back), "Library");
+    }
+    let adopt_req: Request = crate::api::ApprovalReq::ConfigPropose {
+        proposal: ConfigProposal::ModelAdopt {
+            role: "Builder".into(),
+            harness: "openrouter".into(),
+            model: "acme/model-x".into(),
+            why: "Adopt new model".into(),
+        },
+    }
+    .into();
+    let row = access_row(&adopt_req);
+    assert_eq!(row.owner, OwnerAccess::Any);
+    let back: Request = serde_json::from_value(serde_json::to_value(&adopt_req).unwrap()).unwrap();
+    assert_eq!(variant_name(&back), "ConfigPropose");
+}

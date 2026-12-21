@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) fn propose(s: &mut Sessions, caller: &str, proposal: ConfigProposal) -> Response {
     let file = super::settings::settings_file(&s.home.join("settings.json"))?;
-    let card = crate::queue::library::propose(&file, proposal)?;
+    let card = crate::queue::library::propose(&file, &s.home, proposal)?;
     let text = s.queue.ask_owner(caller, card)?;
     Ok(Reply::Text { text })
 }
@@ -81,24 +81,70 @@ fn handle(s: &mut Sessions, action: LibraryReq) -> Response {
         } => delegation::set(&home, &id, &project, &expected, enabled)?,
         LibraryReq::Simulate { project } => crate::sessions::launch_plan::simulate(s, &project)?,
         LibraryReq::ForgetPace => crate::queue::library::forget_pace(&home)?,
+        LibraryReq::ModelIntel => {
+            let seen = seen_plan_models(s);
+            crate::queue::library::model_intel(&home, &seen)?
+        }
+        LibraryReq::ModelScout { model, refresh } => {
+            crate::queue::library::model_scout(&home, &model, refresh)?
+        }
+        LibraryReq::ModelIgnore { model } => crate::queue::library::model_ignore(&home, &model)?,
+        LibraryReq::ModelOutcome {
+            model,
+            cohort,
+            level,
+            outcome,
+            kept_pct,
+        } => crate::queue::library::model_outcome(
+            &home, &model, &cohort, &level, &outcome, kept_pct,
+        )?,
     };
     Ok(Reply::Text {
         text: data.to_string(),
     })
 }
+fn seen_plan_models(s: &Sessions) -> Vec<String> {
+    let mut seen = Vec::new();
+    if let Some(stored) = s.settings.feature::<Value>("agents.custom_models")
+        && let Some(obj) = stored.as_object()
+    {
+        for list in obj.values().filter_map(Value::as_array) {
+            for entry in list {
+                if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                    seen.push(id.to_string());
+                }
+            }
+        }
+    }
+    if crate::accounts::config_home(crate::api::AgentKind::Codex, None)
+        .is_some_and(|dir| dir.join("models_cache.json").is_file())
+    {
+        for m in crate::agent_models::codex() {
+            seen.push(m.value);
+        }
+    }
+    seen
+}
 fn apply(s: &mut Sessions, item: &str, hash: &str) -> Response {
     match s.queue.owner_decision(item).and_then(|d| d.owner) {
         Some(OwnerAsk::ConfigChange {
-            expected, after, ..
+            expected,
+            after,
+            model_adopt,
+            ..
         }) => {
-            if expected != hash {
-                return Err("config_changed".into());
+            if let Some(adopt) = model_adopt {
+                crate::queue::library::apply_model_adopt(&s.home, &adopt, &expected, hash)?;
+            } else {
+                if expected != hash {
+                    return Err("config_changed".into());
+                }
+                let patch = LifetimePatch {
+                    features: Some([("team.style".into(), json!(after))].into()),
+                    ..Default::default()
+                };
+                s.quit_settings(super::settings::Edit::Reviewed(patch, hash.to_owned()))?;
             }
-            let patch = LifetimePatch {
-                features: Some([("team.style".into(), json!(after))].into()),
-                ..Default::default()
-            };
-            s.quit_settings(super::settings::Edit::Reviewed(patch, hash.to_owned()))?;
         }
         Some(OwnerAsk::SkillInstall {
             name,

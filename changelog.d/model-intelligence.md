@@ -1,0 +1,1 @@
+- Added 3-layer grounded model intelligence: an offline coarse-tier baseline, explicit on-demand OpenRouter metadata refresh, calm new-model discovery with max-3-line comparisons and 1-click role adoption in Settings > Team, and a passive local outcome scoreboard (`n >= 12` demotion floor, raw counts, and 90-day tie-break decay).

@@ -82,6 +82,7 @@ modules = [
   "liveness",
   "loops",
   "machines",
+  "model_intel",
   "notes",
   "outbox",
   "outward",

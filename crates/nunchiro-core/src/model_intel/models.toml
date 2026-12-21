@@ -1,0 +1,243 @@
+# Legal-safe bundled offline model intelligence baseline.
+# Ships ONLY Nunchiro's own coarse tiers (top / strong / ok / weak / unknown),
+# factual capability gates, lineage families, watchouts, and public source links.
+# Zero third-party numeric benchmark tables are bundled here.
+
+version = 1
+
+[[sources]]
+id = "artificial_analysis"
+label = "Artificial Analysis"
+url = "https://artificialanalysis.ai/"
+
+[[sources]]
+id = "arena_agent"
+label = "Arena Agent Leaderboard"
+url = "https://arena.ai/leaderboard/agent"
+
+[[sources]]
+id = "openrouter_models"
+label = "OpenRouter Model Directory"
+url = "https://openrouter.ai/models"
+
+[[models]]
+id = "anthropic/claude-opus-4"
+family = "anthropic-claude"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["anthropic/claude-3-opus"]
+grounding_required = false
+watchouts = ["Higher quota burn per seat; best reserved for deep architecture and review."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://arena.ai/leaderboard/agent",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "top"
+visual = "strong"
+writing = "top"
+reasoning = "top"
+office_ops = "strong"
+tool_use = "top"
+factuality = "strong"
+steering = "top"
+
+[[models]]
+id = "anthropic/claude-sonnet-4"
+family = "anthropic-claude"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["anthropic/claude-3.7-sonnet", "anthropic/claude-3.5-sonnet"]
+grounding_required = false
+watchouts = ["Balanced default for daily engineering and writing seats."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://arena.ai/leaderboard/agent",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "top"
+visual = "strong"
+writing = "strong"
+reasoning = "strong"
+office_ops = "strong"
+tool_use = "top"
+factuality = "strong"
+steering = "top"
+
+[[models]]
+id = "anthropic/claude-haiku-3.5"
+family = "anthropic-claude"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["anthropic/claude-3-haiku"]
+grounding_required = false
+watchouts = ["Fast lightweight tier; avoid for deep security or multi-file refactors."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "ok"
+visual = "ok"
+writing = "ok"
+reasoning = "ok"
+office_ops = "strong"
+tool_use = "ok"
+factuality = "ok"
+steering = "strong"
+
+[[models]]
+id = "openai/o3"
+family = "openai-reasoning"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["openai/o1"]
+grounding_required = false
+watchouts = ["Verify factual claims against primary sources on open-ended research."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://arena.ai/leaderboard/agent",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "top"
+visual = "strong"
+writing = "strong"
+reasoning = "top"
+office_ops = "strong"
+tool_use = "top"
+factuality = "strong"
+steering = "strong"
+
+[[models]]
+id = "openai/gpt-4.1"
+family = "openai-gpt"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["openai/gpt-4o"]
+grounding_required = false
+watchouts = ["Strong instruction adherence; check deep math tasks against reasoning models."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://arena.ai/leaderboard/agent",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "strong"
+visual = "strong"
+writing = "strong"
+reasoning = "strong"
+office_ops = "strong"
+tool_use = "strong"
+factuality = "strong"
+steering = "top"
+
+[[models]]
+id = "google/gemini-2.5-pro"
+family = "google-gemini"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision", "audio", "video"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["google/gemini-2.0-pro"]
+grounding_required = false
+watchouts = ["Strong multimodal and long-context handling; verify tool-call formatting."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://arena.ai/leaderboard/agent",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "top"
+visual = "top"
+writing = "strong"
+reasoning = "top"
+office_ops = "strong"
+tool_use = "strong"
+factuality = "strong"
+steering = "strong"
+
+[[models]]
+id = "google/gemini-2.5-flash"
+family = "google-gemini"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision", "audio", "video"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["google/gemini-2.0-flash"]
+grounding_required = true
+watchouts = ["Fast multimodal tier; ground factual claims when used for research."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "strong"
+visual = "strong"
+writing = "ok"
+reasoning = "strong"
+office_ops = "strong"
+tool_use = "ok"
+factuality = "weak"
+steering = "ok"
+
+[[models]]
+id = "x-ai/grok-3"
+family = "xai-grok"
+seat_kind = "agent_seat"
+input_modalities = ["text", "vision"]
+output_modalities = ["text"]
+tools = true
+supersedes = ["x-ai/grok-2"]
+grounding_required = false
+watchouts = ["Check tool-use edge cases on strict workspace policies."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+  "https://openrouter.ai/models",
+]
+
+[models.tiers]
+code = "strong"
+visual = "ok"
+writing = "strong"
+reasoning = "strong"
+office_ops = "ok"
+tool_use = "ok"
+factuality = "ok"
+steering = "ok"
+
+[[models]]
+id = "google/veo-2"
+family = "google-veo"
+seat_kind = "media_generator"
+input_modalities = ["text", "vision"]
+output_modalities = ["video"]
+tools = false
+supersedes = []
+grounding_required = false
+watchouts = ["Media generator tool only; never assigned as an agent seat."]
+source_urls = [
+  "https://artificialanalysis.ai/",
+]
+
+[models.tiers]
+visual = "top"

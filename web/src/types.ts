@@ -90,7 +90,7 @@ export type OwnerAsk =
   | { type: 'loop'; change: 'add' | 'close' | 'overdue'; row: OpenLoop; from?: string; why?: string }
   // Managed skill diff proposal or measured-regression revert card (`team/skills.rs`).
   | { type: 'skill_install'; name: string; source: string; findings: ('script'|'network'|'environment'|'shell')[]; expected:string; ceiling:'read_only_no_outbound' }
-  | { type: 'config_change'; before:import('./wire/library').Style; after:import('./wire/library').Style; why:string; expected:string }
+  | { type: 'config_change'; before:import('./wire/library').Style; after:import('./wire/library').Style; why:string; expected:string; model_adopt?: { role: string; harness: string; before_model?: string; model: string } }
   | { type: 'skill_diff'; name: string; base?: string; next?: string; hunks: string[]; item?: string; outside?: boolean; revert?: boolean; staged?: string }
   // Witnessed Step (crates/nunchiro-core/src/browser/step.rs or hands/step.rs): the app or helper saw that `verb`
   // commits and pressed nothing. `hands` is set for witnessed Mac-app Hands Steps.

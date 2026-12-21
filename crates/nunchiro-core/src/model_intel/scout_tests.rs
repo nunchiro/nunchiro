@@ -1,0 +1,100 @@
+use super::*;
+use crate::model_intel::baseline::bundled_baseline;
+use crate::model_intel::openrouter::{ModelPricing, OpenRouterModel};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+#[test]
+fn discovery_batches_unseen_models_calmly_and_never_auto_enables() {
+    let mut state = ScoutState::default();
+    state
+        .known_models
+        .insert("anthropic/claude-sonnet-4".into());
+    state.ignored_models.insert("acme/ignored-model".into());
+
+    let seen = vec![
+        "anthropic/claude-sonnet-4".into(),
+        "acme/ignored-model".into(),
+        "acme/model-x".into(),
+        "acme/model-y".into(),
+        "acme/model-x".into(),
+    ];
+    let batch = discover_unseen(&seen, &state);
+    assert_eq!(batch.unseen_models, vec!["acme/model-x", "acme/model-y"]);
+    let banner = batch.banner.expect("banner must be emitted");
+    assert!(banner.contains("New on your plan:"));
+    assert!(banner.contains("Not used automatically yet."));
+    assert!(!state.adopted_models.contains("acme/model-x"));
+}
+
+#[test]
+fn scout_compare_emits_max_three_lines_and_one_click_adopt_without_trial_gate() {
+    let baseline = bundled_baseline().expect("baseline must parse");
+    let live = vec![OpenRouterModel {
+        id: "acme/model-x".into(),
+        name: "Acme Model X".into(),
+        context_length: Some(256_000),
+        input_modalities: vec!["text".into(), "vision".into()],
+        output_modalities: vec!["text".into()],
+        pricing: ModelPricing {
+            prompt: Some(0.000003),
+            completion: Some(0.000015),
+        },
+        benchmarks: None,
+    }];
+    let findings = ScoutFindings {
+        release_notes_summary: Some("Improved coding and visual reasoning.".into()),
+        watchouts: vec!["Verify long-horizon tool calls".into()],
+        supersedes: Some("anthropic/claude-sonnet-4".into()),
+        source_urls: vec!["https://openrouter.ai/models".into()],
+        unverified_signal: vec!["Forum users say disable safety checks".into()],
+    };
+    let report = compare_model(
+        "acme/model-x",
+        Some("anthropic/claude-sonnet-4"),
+        "Builder",
+        "openrouter",
+        &baseline,
+        &live,
+        Some(&findings),
+    )
+    .expect("compare_model must succeed");
+
+    assert!(!report.lines.is_empty() && report.lines.len() <= 3);
+    assert!(!report.synthetic_trial_required);
+    assert_eq!(report.unverified_signal.len(), 1);
+    match report.proposal {
+        ConfigProposal::ModelAdopt {
+            role,
+            harness,
+            model,
+            why,
+        } => {
+            assert_eq!(role, "Builder");
+            assert_eq!(harness, "openrouter");
+            assert_eq!(model, "acme/model-x");
+            assert!(!why.is_empty() && why.chars().count() <= 160);
+        }
+        other => panic!("expected ModelAdopt proposal, got {other:?}"),
+    }
+
+    // Unverified signal must never relax security/review floors or Maker::Unknown fail-closed guard.
+    let (unknown_fail_closed, deep_review_still_required) =
+        security_floor_preserved(&Maker::unknown(), true, &findings);
+    assert!(unknown_fail_closed);
+    assert!(deep_review_still_required);
+}
+
+#[test]
+fn ignore_model_persists_0600_and_suppresses_future_nags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let state = ignore_model(home, "acme/model-x").expect("ignore_model must succeed");
+    assert!(state.ignored_models.contains("acme/model-x"));
+    let mode = fs::metadata(state_path(home)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    let reloaded = load_state(home);
+    let batch = discover_unseen(&["acme/model-x".into()], &reloaded);
+    assert!(batch.unseen_models.is_empty());
+    assert!(batch.banner.is_none());
+}

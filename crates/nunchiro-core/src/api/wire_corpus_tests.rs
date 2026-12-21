@@ -1148,3 +1148,45 @@ fn core_sub_enum_schema_order_matches_all_ops() {
     check_ops(schemars::schema_for!(MachineReq), MACHINE_ALL_OPS);
     check_ops(schemars::schema_for!(SessionReq), SESSION_ALL_OPS);
 }
+
+#[test]
+fn model_intel_wire_variants_round_trip() {
+    use nunchiro_wire::staffing::{ConfigProposal, LibraryReq};
+    for req in [
+        Request::from(ApprovalReq::Library {
+            action: LibraryReq::ModelIntel,
+        }),
+        Request::from(ApprovalReq::Library {
+            action: LibraryReq::ModelScout {
+                model: "acme/model-x".into(),
+                refresh: true,
+            },
+        }),
+        Request::from(ApprovalReq::Library {
+            action: LibraryReq::ModelIgnore {
+                model: "acme/model-x".into(),
+            },
+        }),
+        Request::from(ApprovalReq::Library {
+            action: LibraryReq::ModelOutcome {
+                model: "acme/model-x".into(),
+                cohort: "code".into(),
+                level: "deep".into(),
+                outcome: "kept_after_edits".into(),
+                kept_pct: Some(90),
+            },
+        }),
+        Request::from(ApprovalReq::ConfigPropose {
+            proposal: ConfigProposal::ModelAdopt {
+                role: "Builder".into(),
+                harness: "openrouter".into(),
+                model: "acme/model-x".into(),
+                why: "Adopt model".into(),
+            },
+        }),
+    ] {
+        let json = serde_json::to_value(&req).unwrap();
+        let back: Request = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap(), json);
+    }
+}

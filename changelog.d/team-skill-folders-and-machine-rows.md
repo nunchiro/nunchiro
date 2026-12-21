@@ -1,0 +1,2 @@
+- Team settings open with the project's review controls first. Account labels use your language, and skill folders show shorter names with the full path available on hover or right-click.
+- Remote sessions stay visible in the sidebar when a local worktree has the same path.

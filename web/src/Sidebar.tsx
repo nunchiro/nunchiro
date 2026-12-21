@@ -341,7 +341,7 @@ export function Tree(p: Props) {
     // Ticket 1115 step 1: a session closed by hand, and a lead's worker, leave at once: no "just finished" row (History keeps them).
     // A child leaves with its Lead's Lineage (Previous agents): no "just finished" row and no place in the done bar.
     const justs = [...quiet.filter(hasRow), ...fading].filter((s) => !settled(s) && s.state !== 'closed' && !workers.has(s.id) && !owners.has(s.id) && isJust(s, now));
-    return { justs, today: [...quiet, ...rows.flatMap((w) => w.sessions.map(liveOf))].filter((s) => !justs.includes(s) && !owners.has(s.id) && isToday(s, now)), rows: new Set(rows.map((w) => w.path)) };
+    return { justs, today: [...quiet, ...rows.flatMap((w) => w.sessions.map(liveOf))].filter((s) => !justs.includes(s) && !owners.has(s.id) && isToday(s, now)), rows: new Set(rows) };
   };
   // Ticket 1022: a finished session's end is noted as this window sees it; the tree draws again when a "just finished"
   // row's 10 minutes end, and each minute while one shows (its "N min").
@@ -467,7 +467,7 @@ export function Tree(p: Props) {
   };
   // `pre`: under a folded group the row is the only one for its project, so it names the project too (mockup ③ "lumen · rehfix").
   const wtRow = (w: Worktree, state: ReturnType<typeof rowState>, sessions: Session[], sid: string | undefined, folded = false, pre?: string) => {
-    const l = managed(w.path);
+    const l = sessions[0]?.machine ? undefined : managed(w.path);
     const wt = p.wt;
     // V2.5-55 (needs 178 B1): a working or waiting main-folder session's own row (path `main:<id>`): its menu is `treerow`, F2 renames it.
     const main = w.path.startsWith('main:') && !!sid && !!wt && !l ? sid : undefined;
@@ -594,7 +594,7 @@ export function Tree(p: Props) {
     // Level 2 (the View menu's toggle): the Lead's running and failed children, one step in under its row.
     const under = !folded && view.kids && isLead && own ? kidsBlock(own, ctxNow.filter) : null;
     return (
-      <Fragment key={w.path}>
+      <Fragment key={JSON.stringify([where, w.path])}>
         {wrap(make(() => sid && p.onOpen(sid)))}
         {under}
       </Fragment>
@@ -672,16 +672,17 @@ export function Tree(p: Props) {
                 .filter((s) => hasRow(byId.get(s.id) ?? s) && (!(ended(s) || settled(s)) || status(s) === 'failed'))
                 .map((s) => ({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }));
               const wtRows = [...mainRows, ...structure.worktrees].map((w) => {
-                const fact = facts?.get(w.path);
+                const machine = w.sessions[0]?.machine;
+                const fact = machine ? undefined : facts?.get(w.path);
                 // Held, the row keeps its place but takes the live sessions of its folder: a shell restarted there names it (verify look, ticket 991 A7).
-                const sessions = (g.worktrees.find((x) => x.path === w.path) ?? w).sessions.map((s) => byId.get(s.id) ?? s);
+                const sessions = (g.worktrees.find((x) => x.path === w.path && x.sessions[0]?.machine === machine) ?? w).sessions.map((s) => byId.get(s.id) ?? s);
                 const order = rowState(w, w.sessions, fact, now, unreadLine(w.sessions.map((s) => byId.get(s.id) ?? s)), t, w.sessions.some(isLeadRole));
                 return { w, sessions, order, state: rowState(w, sessions, fact, now, unreadLine(sessions), t, sessions.some(isLeadRole)) };
               });
               const ordered = byUrgency(wtRows.map((r) => ({ ...r, state: r.order })));
               // Owner 11-17: the lead's row is the project's first row, whatever the urgency order says; the rest keep that order.
               const leads = (r: (typeof wtRows)[number]) => (r.sessions.some((s) => leadInfo(byId.get(s.id) ?? s)) ? 0 : 1);
-              const listedWt = ordered.filter((r) => !leaves(r.state) && !finishedRows.has(r.w.path)).map((r) => wtRows.find((x) => x.w === r.w)!).sort((a, b) => leads(a) - leads(b));
+              const listedWt = ordered.filter((r) => !leaves(r.state) && !finishedRows.has(r.w)).map((r) => wtRows.find((x) => x.w === r.w)!).sort((a, b) => leads(a) - leads(b));
               // Two levels: a row whose sessions are all children has no sidebar row (Lineage, or Level 2 under its Lead).
               const shownWt = listedWt.filter((r) => !(r.sessions.length > 0 && r.sessions.every((s) => owners.has(s.id))));
               // The head's bars and its folded wash read every seat (hidden children too), never the filtered rows.

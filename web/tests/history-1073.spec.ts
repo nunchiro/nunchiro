@@ -78,6 +78,8 @@ test('history_one_list_of_sessions_and_conversations', async ({ app, core }) => 
   const shop = core.project('shop');
   transcripts(core, shop, 'c1', 'c2');
   // A finished session that ran conversation c1 (the snapshot says so); c2 was started in a terminal.
+  // Anchor the snapshot to the transcript day even if the real shell exits across midnight.
+  const endedAt = fs.statSync(path.join(core.home, 'claude-home/projects/-shop/c2.jsonl')).mtimeMs;
   const ran = core.shell(shop, 'ran', '/usr/bin/true').id;
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
@@ -85,7 +87,7 @@ test('history_one_list_of_sessions_and_conversations', async ({ app, core }) => 
     server.onMessage((m) => {
       if (typeof m !== 'string' || !m.includes('"event":"snapshot"')) return ws.send(m);
       const f = JSON.parse(m);
-      for (const s of f.sessions ?? []) if (s.id === ran) s.agent_session_id = 'c1';
+      for (const s of f.sessions ?? []) if (s.id === ran) Object.assign(s, { agent_session_id: 'c1', started_at: endedAt - 1000, ended_at: endedAt });
       ws.send(JSON.stringify(f));
     });
   });

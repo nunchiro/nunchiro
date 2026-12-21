@@ -173,7 +173,8 @@ test('usage_redesign_tabs_charts_spotlight_and_breakdown', async ({ app, core })
   await expect(codexCard).toHaveClass(/dimmed/);
   await expect(root.locator('[data-spot-clear]')).toBeVisible();
   await expect(root.locator('table.u5-bt thead th.spot-col')).toContainText('Claude');
-  await expect(root.locator('table.u5-bt .u5-mini-seg.spotted').first()).toBeVisible();
+  // The newest day can be empty before 01:00. Both seeded Claude days must light up.
+  await expect(root.locator('table.u5-bt .u5-mini-seg.claude.spotted:visible')).toHaveCount(2);
 
   // Project Breakdown renders 3-segment stacked mini-bars + Roll up worktrees toggle.
   await root.locator('[data-dim="project"]').click();

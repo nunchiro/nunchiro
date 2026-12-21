@@ -1,5 +1,7 @@
 # Privacy
 
+> Draft updated for v1 review — pending owner sign-off before public release. Nothing in this file is approved yet.
+
 Nunchiro has **no telemetry**. It sends no usage analytics or crash reports. When Nunchiro runs `gh`, it sets
 `GH_TELEMETRY=0`. Nunchiro makes no model API calls of its own. Your agent CLIs make those calls.
 

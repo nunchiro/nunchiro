@@ -2,7 +2,7 @@
 //! A plan carries no authority, reservations or permission to launch.
 use super::{Cand, CandKey, PoolFacts, Style, pace::PaceForecast};
 use crate::team::Level;
-use nunchiro_vocab::{Billing, Maker, PoolId};
+use nunchiro_vocab::{Billing, Freshness, Maker, PoolId};
 
 pub struct BoostTask<'a> {
     pub tags: &'a [String],
@@ -126,6 +126,8 @@ fn pair(candidates: &[&Cand]) -> Option<[BoostSeat; 2]> {
 fn can_fund(c: &Cand, pools: &[PoolFacts], forecasts: &[(PoolId, PaceForecast)]) -> bool {
     let id = &c.key.pool;
     c.billing == Billing::Plan
+        && c.freshness == Freshness::Fresh
+        && c.demoted_by.is_empty()
         && !c.maker.is_unknown()
         && id.as_str().split(':').next() != Some(super::makers::OPENROUTER)
         && pools
@@ -164,9 +166,6 @@ impl BoostTask<'_> {
     }
 
     pub fn domain(&self) -> BoostDomain {
-        if self.stall_rounds >= 2 {
-            return BoostDomain::Verifiable;
-        }
         let mut domain = BoostDomain::Verifiable;
         for tag in self.tags() {
             match tag.to_ascii_lowercase().as_str() {

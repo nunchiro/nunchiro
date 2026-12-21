@@ -206,3 +206,48 @@ fn boost_is_opt_in_and_preserves_balanced_ranking() {
         ));
     }
 }
+
+#[test]
+fn stalled_writing_keeps_blind_owner_pick() {
+    let w = surplus();
+    assert!(matches!(
+        preview(&w, "writing", Level::Standard, 2),
+        BoostPlan::ParallelDivergentDrafts {
+            blind_owner_pick: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn local_surplus_cannot_fund_unknown_stale_or_demoted_reviewers() {
+    let w = surplus();
+    let ranked = w.choose().unwrap().ranked;
+    let BoostPlan::ExtraCrossReview { reviewer } = standard(&w) else {
+        panic!()
+    };
+    let eligible = ranked.iter().find(|c| c.key == reviewer.key).unwrap();
+    let mut funded = Vec::new();
+    for (freshness, demotions) in [
+        (Freshness::Unknown, vec![]),
+        (Freshness::Stale, vec![]),
+        (Freshness::Fresh, vec!["low_headroom"]),
+        (Freshness::Fresh, vec!["provider_unverified"]),
+    ] {
+        let mut candidate = eligible.clone();
+        candidate.freshness = freshness;
+        candidate.demoted_by = demotions;
+        let task = BoostTask {
+            tags: &[],
+            kind: None,
+            level: Level::Standard,
+            stall_rounds: 0,
+        };
+        let reviewers = std::slice::from_ref(&candidate);
+        let plan = plan_boost(w.style, task, &ranked, reviewers, &w.pools, &w.pace);
+        if !matches!(plan, BoostPlan::None { .. }) {
+            funded.push((freshness, candidate.demoted_by));
+        }
+    }
+    assert!(funded.is_empty(), "unexpectedly funded {funded:?}");
+}

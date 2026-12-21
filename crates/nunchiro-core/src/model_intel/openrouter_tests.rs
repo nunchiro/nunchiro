@@ -114,7 +114,6 @@ fn openrouter_cache_is_0600_refuses_symlinks_and_recovers_from_corruption() {
 #[test]
 fn openrouter_fetcher_uses_pinned_url_with_zero_auth_header_and_no_redirects() {
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Duration;
 
     let tmp = tempfile::tempdir().unwrap();
     let args_log = tmp.path().join("argv.txt");
@@ -126,9 +125,7 @@ fn openrouter_fetcher_uses_pinned_url_with_zero_auth_header_and_no_redirects() {
     fs::write(&stub, script).unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let client = crate::themes_online::Client::new(OPENROUTER_ORIGIN, Duration::from_secs(5))
-        .unwrap()
-        .with_program(stub);
+    let client = openrouter_client().unwrap().with_program(stub);
     let models = fetch_live_models_with_client(&client).expect("stub fetch must succeed");
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].id, "acme/model-x");
@@ -143,16 +140,13 @@ fn openrouter_fetcher_uses_pinned_url_with_zero_auth_header_and_no_redirects() {
 #[test]
 fn openrouter_http_error_says_openrouter_and_cache_stores_no_raw_scores() {
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Duration;
 
     let tmp = tempfile::tempdir().unwrap();
     let stub = tmp.path().join("fake-curl-503.sh");
     fs::write(&stub, "#!/bin/sh\nprintf '\\nstatus=503\\n' >&2\nexit 22\n").unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let client = crate::themes_online::Client::new(OPENROUTER_ORIGIN, Duration::from_secs(5))
-        .unwrap()
-        .with_program(stub);
+    let client = openrouter_client().unwrap().with_program(stub);
     let err = fetch_live_models_with_client(&client).unwrap_err();
     assert_eq!(err, "OpenRouter model list answered HTTP 503");
 

@@ -1361,6 +1361,24 @@ fn core_makes_no_other_network_call() {
             && openrouter.contains("const CREDITS_PATH: &str = \"api/v1/credits\";")
             && openrouter.contains("const EXCHANGE_PATH: &str = \"api/v1/auth/keys\";")
     );
+    // Model intelligence metadata builds one `Client`, and `openrouter.ai` is the only origin in
+    // the file (PRIVACY.md).
+    let model_intel = fs::read_to_string(root.join("model_intel/openrouter.rs")).unwrap();
+    assert_eq!(model_intel.matches("Client::new(").count(), 1);
+    assert_eq!(
+        model_intel.matches("://").count(),
+        2,
+        "model_intel/openrouter.rs names another URL"
+    );
+    assert_eq!(
+        model_intel.matches("https://openrouter.ai/").count(),
+        2,
+        "model_intel/openrouter.rs names another origin"
+    );
+    assert!(
+        model_intel.contains("pub const OPENROUTER_ORIGIN: &str = \"https://openrouter.ai/\";")
+            && model_intel.contains("pub const OPENROUTER_MODELS_PATH: &str = \"api/v1/models\";")
+    );
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
         for e in fs::read_dir(dir).unwrap() {
@@ -1387,6 +1405,7 @@ fn core_makes_no_other_network_call() {
                     | "acp/antigravity_runtime.rs"
                     | "claude_quota.rs"
                     | "providers/openrouter.rs"
+                    | "model_intel/openrouter.rs"
             ) {
                 assert!(
                     !text.contains("Client::new("),

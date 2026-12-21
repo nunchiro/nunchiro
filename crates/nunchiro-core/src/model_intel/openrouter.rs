@@ -173,8 +173,12 @@ pub fn parse_models_response(bytes: &[u8]) -> Result<Vec<OpenRouterModel>, Strin
 }
 
 /// Explicit on-demand HTTPS fetch of `https://openrouter.ai/api/v1/models` (zero API key, no redirects).
+fn openrouter_client() -> Result<crate::themes_online::Client, String> {
+    crate::themes_online::Client::new(OPENROUTER_ORIGIN, FETCH_TIMEOUT)
+}
+
 pub fn fetch_live_models() -> Result<Vec<OpenRouterModel>, String> {
-    let client = crate::themes_online::Client::new(OPENROUTER_ORIGIN, FETCH_TIMEOUT)?;
+    let client = openrouter_client()?;
     fetch_live_models_with_client(&client)
 }
 

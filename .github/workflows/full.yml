@@ -1,4 +1,4 @@
-# The weekly full run (ticket 1152; scorecard p12 TR2): every web spec on both Playwright projects, and the Rust tests
+# The weekly full run (ticket 1152; scorecard p12 TR2): every web spec on WebKit (matching Nunchiro.app's WKWebView), and the Rust tests
 # that leave the default suite through the `measure` feature (scripts/extended-tests.sh). It replaces the MacBook
 # nightly (scripts/web-nightly.sh), whose result stayed in that machine's .scratch. Owner rule (owner 11-25): the full web
 # suite runs weekly, not per change; an out-of-date spec is deleted, not fixed. The opt-in @shots project (pictures,
@@ -22,19 +22,19 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  WEB_SHARDS: 6 # keep equal to the length of the web job's `shard` list; summary expects twice this many reports (2 projects) plus shots-1
+  UI_SHARDS: 6 # keep equal to the length of the ui job's `shard` list; summary expects this many reports (webkit) plus shots-1
 
 jobs:
-  # Up to 4 web shards at once, about half the web job's wall clock at 2. With the shots and Rust jobs that can be more
+  # Up to 4 ui shards at once, about half the ui job's wall clock at 2. With the shots and Rust jobs that can be more
   # than the free plan's 5 macOS jobs: GitHub queues the rest, and pull requests' macOS jobs may wait during a run.
-  web:
+  ui:
     runs-on: macos-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        project: [chromium, webkit]
+        project: [webkit]
         shard: [1, 2, 3, 4, 5, 6]
     steps:
       # Setup as ci.yml's web job.
@@ -65,12 +65,12 @@ jobs:
       # --retries=1 as the gate and the old nightly: a test that passes on its retry counts as flaky, not passed.
       # --global-timeout 75 min, well above a 6-shard run (~18 to 26 min with 2 workers, down from 26 to 39 min at 4 shards):
       # a run that hangs or slows stops itself and names the tests it interrupted, before the 90-min job limit cancels it with no report.
-      - name: playwright test (${{ matrix.project }} ${{ matrix.shard }}/${{ env.WEB_SHARDS }})
+      - name: playwright test (${{ matrix.project }} ${{ matrix.shard }}/${{ env.UI_SHARDS }})
         working-directory: web
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/pw-json/${{ matrix.project }}-${{ matrix.shard }}.json
         run: >-
-          pnpm exec playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ env.WEB_SHARDS }}
+          pnpm exec playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ env.UI_SHARDS }}
           --workers=2 --retries=1 --global-timeout=4500000 --reporter=list,json
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -96,7 +96,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      # Setup as the web job, Chromium only.
+      # Setup as the ui job, Chromium only.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -166,7 +166,7 @@ jobs:
 
   summary:
     if: always()
-    needs: [web, shots, rust-extended]
+    needs: [ui, shots, rust-extended]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -185,12 +185,12 @@ jobs:
           path: rust-extended
         continue-on-error: true # missing when the Rust job died before its log line
       - env:
-          WEB_RESULT: ${{ needs.web.result }}
+          UI_RESULT: ${{ needs.ui.result }}
           RUST_RESULT: ${{ needs.rust-extended.result }}
           SHOTS_RESULT: ${{ needs.shots.result }}
         run: >-
-          python3 -I .github/scripts/full-counts.py pw-json "$((WEB_SHARDS * 2 + 1))" rust-extended/log.txt "$GITHUB_SHA"
-          "$(date -u +%F)" "$GITHUB_RUN_ID" "$WEB_RESULT" "$RUST_RESULT" "$SHOTS_RESULT" full-run.json >> "$GITHUB_STEP_SUMMARY"
+          python3 -I .github/scripts/full-counts.py pw-json "$((UI_SHARDS + 1))" rust-extended/log.txt "$GITHUB_SHA"
+          "$(date -u +%F)" "$GITHUB_RUN_ID" "$UI_RESULT" "$RUST_RESULT" "$SHOTS_RESULT" full-run.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: full-run-result

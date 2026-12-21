@@ -1,5 +1,0 @@
-- A risky or outward approval card now asks you to hold Allow for a moment; a quick click shakes the button and explains, and the keyboard still allows at once.
-- A permission that only the agent's terminal can still answer shows "answer in the terminal", which opens that terminal beside the chat, instead of an Allow button that did nothing.
-- Permission modes use the same five names everywhere and in every language: Manual, Accept edits, Plan, Auto, and Full access.
-- The composer has four triggers: @ adds files, # adds other sessions (⌘↵ opens one), / lists commands and skills in separate groups, and ! at the start switches to a bash command. Added files and sessions show as removable chips, and ACP agents get the @ and # menus too.
-- Sending a slash command that opens a panel in the agent's terminal, such as /model or /config, now also opens that terminal beside the chat.

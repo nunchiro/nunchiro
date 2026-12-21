@@ -1,1 +1,0 @@
-Review imported skills and their SHA-256 fingerprints in Decisions before installing them. Settings now shows the Skill Library, staffing presets and a preview of Lead’s choice. Bots can be approved for project reviews, and proposed staffing changes require owner confirmation.

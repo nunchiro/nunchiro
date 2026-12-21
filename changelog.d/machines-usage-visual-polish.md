@@ -1,2 +1,0 @@
-- The machine detail header in Settings > Machines now shows New session here, Test (for linked machines), and the overflow menu (`⋯`) directly without expanding Connection, widens the Role note input to fit its placeholder, adds spacing between the worker meter and count in List view, and improves empty meter cell visibility across light and dark themes.
-- The Usage chart in Bars mode now renders the average reference line and label pill above the bars so tall bars no longer paint over the average label.

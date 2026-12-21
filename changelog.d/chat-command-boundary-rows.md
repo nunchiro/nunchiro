@@ -1,2 +1,0 @@
-- The chat now shows a slash command and its answer as one quiet row (the answer without stray colour codes), a rule where the conversation was compacted or cleared, and "Compacting…" while a compaction runs.
-- Queued messages no longer wait 15 seconds behind a slash command: the next one goes as soon as the command is done.

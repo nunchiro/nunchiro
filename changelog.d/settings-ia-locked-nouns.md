@@ -1,5 +1,0 @@
-- Settings pages now use one set of names: **Machines** (was Environments) and **Needs you** (was Your turn) wherever the state is named.
-- The duplicate Paired machines card is gone, and Machines is the one place to see every machine.
-- Reporting (what comes to you as a card or a digest line) moved from Team to Notifications.
-- Two new opt-in themes, Warm Charcoal (dark) and Stone Light, are in the theme gallery under Show all. Your current theme does not change.
-- Choosing a default machine for a project is refused until the project has a folder on that machine.

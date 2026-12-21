@@ -1,1 +1,0 @@
-- Upgrading from v0.1.0 now completes cleanly even when the desktop window is open or a browser-isolation prompt is pending.

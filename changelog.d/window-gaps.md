@@ -1,3 +1,0 @@
-- A schedule that holds itself now says so. When Nunchiro did not see how its last run ended, for example after a crash, the schedule reads "held" instead of "running now", and its detail says why and what ends the hold.
-- When a crash or a timeout cuts an approved action in the middle (a calendar event, a reminder, a shortcut), Needs you now asks "Did this happen?". "It happened" or "It did not" settles it, and the same target can be used again.
-- Settings > Machines no longer shows Start pacing, because it changed nothing. A saved value stays in your settings file.

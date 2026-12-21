@@ -1,1 +1,0 @@
-- Added the isolated `Nunchiro Hands.app` background helper, strict inside-out signing, Unix socket peer code-signature verification, `nunchiro life` Calendar/Reminders/Notes/Shortcuts bridges with hash-pinned Shortcuts allowlisting, and main-app macOS TCC isolation warning checks.

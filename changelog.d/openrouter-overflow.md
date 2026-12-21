@@ -1,1 +1,0 @@
-- Teams can use OpenRouter on this Mac after eligible plans run out. Overflow requires explicit consent, fresh verified credits and both a per-run reservation and a daily budget.

@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "nunchiro-app"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -2232,21 +2232,21 @@ dependencies = [
 
 [[package]]
 name = "nunchiro-safety"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "nunchiro-vocab",
 ]
 
 [[package]]
 name = "nunchiro-vocab"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nunchiro-wire"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "nunchiro-vocab",
  "serde",

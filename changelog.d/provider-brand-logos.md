@@ -1,1 +1,0 @@
-- **Settings > Providers:** Show crisp vector brand logos for Claude, Codex, and Antigravity in the provider list, detail header, and new-session popover instead of letter monograms.

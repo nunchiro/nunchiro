@@ -1,5 +1,0 @@
-- Open loops, roadmap updates, oversize memory notices, applied memory tidies, and failed schedule runs now stay out of the Decisions card list and appear as Receipts in Digest.
-- Reversible receipts (added or closed open loops, roadmap updates, and applied memory tidies) offer an Undo button in Digest for 24 hours. If the underlying data changed afterwards, Undo refuses cleanly with "Changed after this. Not undone." (localized across all eight languages).
-- Oversize memory notices in Digest include a "Tidy now" button to ask the teammate to tidy the file right away.
-- Active undoable receipts and failed schedule notices are preserved when older history rolls off, and unrecognized receipt entries do not offer Undo.
-- Removed the retired "Answer it on its card in Decisions" wording from the web interface and error replies.

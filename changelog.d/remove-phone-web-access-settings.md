@@ -1,1 +1,0 @@
-- **Phone & web access** is removed from Desktop Settings and now starts off on launch (saved port and paired devices stay intact). The **Browser** page under Agents is unchanged.

@@ -1,1 +1,0 @@
-- Queued worker updates are now canceled automatically when the worker resumes, starts a new turn, or closes, instead of being delivered after the lead finishes its turn.

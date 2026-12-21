@@ -1,3 +1,0 @@
-- Session snapshots now include core-computed `children` and `by_machine` descendant counts (across nested child seats and running provider-native subagents), driving sidebar Lead count pills, urgency rings, and smart machine pins without extra client reads.
-- Working sessions now expose a concise, redacted `attention.activity` summary inline on the chat working row and in sidebar row tooltips without changing row height or tabular alignment.
-- Project headers now include a read-only `⋯` location popover showing folder paths, per-machine status, expandable start targets, and a link to Settings > Projects.

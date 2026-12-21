@@ -1,2 +1,0 @@
-- Read-only CLI snapshot commands now tolerate evolved owner asks, ask views, taint sources, and core problem variants from a newer core without failing the whole snapshot, while keeping unknown asks fail-closed on approval paths.
-- Updating or launching an installed `Nunchiro.app` now atomically refreshes an existing stale `~/.local/bin/nunchiro` symlink or old copied Nunchiro binary to match the active app bundle without touching unrelated user files.

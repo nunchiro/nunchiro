@@ -1,1 +1,0 @@
-- Replaced the Answer strip with an always-reserved **Needs you** tray directly above the composer that keeps a steady height without shifting chat scroll, defers incoming ask cards while you type, saves and restores your draft and selection when switching to review an ask, freezes tray order during review, and shows child session asks as Lead ▸ child.

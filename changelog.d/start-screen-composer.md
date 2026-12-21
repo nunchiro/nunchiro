@@ -1,1 +1,0 @@
-- The start screen now takes a message: type and press Enter to start a session in the current project. With no project yet, it offers to add one. A message typed before you trust a new folder waits for your answer, and comes back if you say no.

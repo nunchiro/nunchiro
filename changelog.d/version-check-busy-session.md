@@ -1,1 +1,0 @@
-- The quick check that runs after an agent CLI updates itself no longer waits behind a long-running session, so new seats on the new version are not held behind that session.

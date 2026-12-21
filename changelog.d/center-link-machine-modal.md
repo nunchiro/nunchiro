@@ -1,1 +1,0 @@
-- The Link a machine modal in Settings > Machines is now centered in the viewport instead of anchored to the top-left corner.

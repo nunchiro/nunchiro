@@ -1,1 +1,0 @@
-- Resize the Settings, Board and Bots windows from any edge or corner; each keeps its own size, and a double click on an edge restores full size.

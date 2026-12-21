@@ -1,3 +1,0 @@
-- Workers can no longer borrow a bot’s role when it has Hands access or a named browser profile. Transferring a bot clears delegation approval.
-- ACP workers receive their role notes and skill catalog once. Antigravity reports partial scoping when it cannot mount skills.
-- Codex workers can start offline with recently refreshed credentials. A refused model switch leaves the running worker’s skills intact.

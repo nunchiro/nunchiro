@@ -1,1 +1,0 @@
-- Upgraded the Settings > Machines Map view with a dot-grid interactive canvas, drag-pan, zoom with ⌘ + scroll and `−` / `+` / `Fit` controls, auto-fit for multi-machine fleets, a status legend, curved link lines with transport cues, a quick-link `+` button and outgoing link count on This Mac, and a shared `Find a machine` search input across Map and List views.

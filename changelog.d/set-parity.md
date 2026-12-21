@@ -1,4 +1,0 @@
-- Settings has a new Permissions & Approvals page: the Allow Full access switch, a Pause everything button (hold it for 0.3 seconds with the pointer; the keyboard runs it at once), and the Home chief of staff settings that were on the Assistants page. The chief's name is now changed at the top of its page in Bots.
-- Pause everything is also in the command palette. It stops every working agent and switches off this Mac's schedules and triggers. It does not hold back a new start.
-- The Permissions page is now called macOS permissions.
-- `nunchiro diagnose` now shows four security settings, and warns when one holds a value it does not know.

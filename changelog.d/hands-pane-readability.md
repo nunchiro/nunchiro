@@ -1,3 +1,0 @@
-- Hands pane: the Stop all shortcut, the LIVE badge, the Refused and MAY_HAVE_RUN labels and the bot cursor label are easier to read.
-- Hands pane: the bot cursor and its label now stay inside the picture near its edges. The frame fingerprint under the picture always shows in full, and pointing at the window name shows all of it.
-- Korean text in the Hands pane step list and on approval cards no longer breaks inside a word.

@@ -1,1 +1,0 @@
-- Add 1-click diagnostics in **Settings > About** and the `Cmd+K` command palette (**Copy diagnostics** for a closed-schema summary with versions, counts, and passive status — no prompts, tokens, or file paths — and **Save diagnostics bundle** with **Show in Finder**), backed by a new passive read-only `nunchiro diagnose --summary` CLI flag.

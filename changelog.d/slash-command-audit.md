@@ -1,1 +1,0 @@
-- The `/` menu lists each agent's built-in commands next to your project and personal commands and skills. Typing `/usage` or `/config` opens Nunchiro's own view, unless you have your own command or skill with that name, which still goes to the agent.

@@ -1,1 +1,0 @@
-- Remote SSH sessions now render full Chat View, Context Ring, Side Chat, Permission Chip, Diff, and Files parity over the owner's SSH relay, with raw terminal access in the PTY tab and graceful raw-terminal fallback when a remote machine runs an older Nunchiro version.

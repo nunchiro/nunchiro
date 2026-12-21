@@ -1,2 +1,0 @@
-- Added full chat view support for `codex-cli 0.178.0`, and kept user prompts and replies visible in chat for untested versions when Stop hooks do not report them.
-- Fixed switching a fresh Claude session to Codex so it starts in the matching or stricter permission mode while preserving Nunchiro hooks and permission ceilings.

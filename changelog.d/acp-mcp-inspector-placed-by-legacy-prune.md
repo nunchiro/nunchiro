@@ -1,3 +1,0 @@
-- ACP sessions now forward explicitly granted, sealed stdio MCP servers with resolved absolute executable paths in `session/new` and `session/load` (`mcpServers`), logging any dropped entries and keeping Inspector's `effective_grants` and `Native MCP` state readout in sync with what was sent.
-- Multi-machine sessions now record non-default placement provenance (`placed_by`) — persisted across restarts and resumes for local sessions and cached in hub memory for remote sessions — and display a localized `Placed by` readout inside the Session Inspector location strip.
-- Saved `layout.toml` files referencing the retired `agents` widget kind are now pruned cleanly on load in core so older layouts open without error and never re-emit `agents`.

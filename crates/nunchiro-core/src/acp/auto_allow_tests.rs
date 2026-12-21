@@ -542,10 +542,11 @@ fn edit_ask_over_queued_max_after_projection_still_refused() {
     assert!(queued.is_empty(), "{queued:?}");
 }
 
-/// A safe local ask, allowed by the core while the seat read nothing from outside.
+/// A safe non-read-only local ask, allowed by the core while the seat read nothing from outside
+/// and card-gated at once once outside content is read.
 fn safe_ask() -> Value {
     json!({
-        "toolCall": {"title": "ls", "kind": "execute", "rawInput": {"command": "ls"}},
+        "toolCall": {"title": "cargo test", "kind": "execute", "rawInput": {"command": "cargo test"}},
         "options": [
             {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
             {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
@@ -604,7 +605,7 @@ fn an_outside_read_in_the_acp_stream_stops_auto_allow_at_once() {
         );
         assert_eq!(chosen(&replies, "r-after"), None, "{what}: {replies:?}");
         assert!(
-            queued.iter().any(|d| d.text == "Allow: ls"),
+            queued.iter().any(|d| d.text == "Allow: cargo test"),
             "{what}: the next safe ask waits for the owner: {queued:?}"
         );
     }
@@ -952,4 +953,399 @@ fn acp_raw_input_spaced_command_with_args_and_unpaired_args_taint() {
     let clean_py = json!({"kind": "execute", "title": "Run script",
         "rawInput": {"command": "python3", "args": ["-c", "print('git fetch origin')"]}});
     assert_eq!(call_reads(&clean_py, false, false, None), (None, true));
+}
+
+#[test]
+fn tainted_and_readonly_non_home_acp_auto_allows_strict_readonly_inspection_only() {
+    let make_exec_ask = |title: &str, cmd: &str| {
+        json!({
+            "toolCall": {"title": title, "kind": "execute", "rawInput": {"CommandLine": cmd}},
+            "options": [
+                {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+            ]
+        })
+    };
+    let make_read_ask = |title: &str, kind: &str, path: &str| {
+        json!({
+            "toolCall": {"title": title, "kind": kind, "rawInput": {"path": path}},
+            "options": [
+                {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+            ]
+        })
+    };
+    let taint_fetch = json!({
+        "sessionUpdate": "tool_call", "toolCallId": "t-fetch", "kind": "fetch",
+        "title": "Fetch docs", "status": "completed"
+    });
+    let edit_ask = json!({
+        "toolCall": {"title": "Edit src/lib.rs", "kind": "edit", "rawInput": {"path": "src/lib.rs", "content": "x"}},
+        "options": [
+            {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+        ]
+    });
+    let switch_ask = json!({
+        "toolCall": {"title": "Switch mode", "kind": "switch_mode", "rawInput": {}},
+        "options": [
+            {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+        ]
+    });
+
+    // 1. Tainted non-Home seat with permission_answers: true auto-allows strictly read-only inspection
+    //    and card-gates all writes, mutations, code-exec, secrets, outside paths, redirects, outward, and switch_mode.
+    let allowed_asks = vec![
+        (
+            "r-git-ro",
+            make_exec_ask(
+                "git log && git diff",
+                "git log -n 5 --oneline && git diff --stat",
+            ),
+        ),
+        (
+            "r-rg-ro",
+            make_exec_ask("rg search", "rg -n auto_allow web/src/ 2>&1 | head -20"),
+        ),
+        ("r-ls-ro", make_exec_ask("ls workspace", "ls -la")),
+        (
+            "r-read-ro",
+            make_read_ask("Read src/lib.rs", "read", "src/lib.rs"),
+        ),
+        (
+            "r-search-ro",
+            make_read_ask("Search web/src", "search", "web/src"),
+        ),
+    ];
+    let blocked_asks = vec![
+        ("r-edit", edit_ask.clone()),
+        (
+            "r-git-commit",
+            make_exec_ask("git commit", "git commit -m hi"),
+        ),
+        (
+            "r-git-branch-del",
+            make_exec_ask("git branch -D", "git branch -D old"),
+        ),
+        (
+            "r-git-checkout",
+            make_exec_ask("git checkout", "git checkout main"),
+        ),
+        (
+            "r-git-cfg",
+            make_exec_ask("git -c", "git -c alias.x=!id status"),
+        ),
+        (
+            "r-git-out",
+            make_exec_ask("git diff --output", "git diff --output=out.txt"),
+        ),
+        ("r-pnpm", make_exec_ask("pnpm test", "pnpm test")),
+        ("r-cargo", make_exec_ask("cargo test", "cargo test")),
+        ("r-sh", make_exec_ask("sh -c", "sh -c 'git status'")),
+        ("r-py", make_exec_ask("python3", "python3 -c 'print(1)'")),
+        (
+            "r-rg-pre",
+            make_exec_ask("rg --pre", "rg --pre /bin/sh foo src/"),
+        ),
+        ("r-redir", make_exec_ask("ls redirect", "ls > out.txt")),
+        ("r-tail-f", make_exec_ask("tail -f", "tail -f src/lib.rs")),
+        (
+            "r-sort-o",
+            make_exec_ask("sort -o", "sort -o out.txt src/lib.rs"),
+        ),
+        (
+            "r-uniq-w",
+            make_exec_ask("uniq write", "uniq src/lib.rs out.txt"),
+        ),
+        ("r-sed", make_exec_ask("sed", "sed -n 1p src/lib.rs")),
+        ("r-awk", make_exec_ask("awk", "awk '{print}' src/lib.rs")),
+        ("r-ssh", make_exec_ask("cat ssh", "cat ~/.ssh/id_rsa")),
+        ("r-env", make_exec_ask("rg env", "rg SECRET .env")),
+        (
+            "r-parent",
+            make_exec_ask("cat parent", "cat ../outside.txt"),
+        ),
+        ("r-read-env", make_read_ask("Read .env", "read", ".env")),
+        (
+            "r-read-etc",
+            make_read_ask("Read passwd", "read", "/etc/passwd"),
+        ),
+        ("r-push", make_exec_ask("git push", "git push origin main")),
+        ("r-gh", make_exec_ask("gh pr", "gh pr view 1")),
+        ("r-curl", make_exec_ask("curl", "curl https://example.com")),
+        ("r-switch", switch_ask),
+    ];
+    let mut seq: Vec<(&str, Value)> = vec![("u-taint", taint_fetch)];
+    seq.extend(allowed_asks.iter().cloned());
+    seq.extend(blocked_asks.iter().cloned());
+    let (replies, queued) = run_asks(&seq, true, allowed_asks.len(), blocked_asks.len());
+    for (id, _) in &allowed_asks {
+        assert_eq!(
+            chosen(&replies, id).as_deref(),
+            Some("allow-1"),
+            "tainted non-Home seat must auto-allow read-only ask {id}: {replies:?}"
+        );
+    }
+    for (id, _) in &blocked_asks {
+        assert_eq!(
+            chosen(&replies, id),
+            None,
+            "tainted non-Home seat must card-gate non-readonly ask {id}: {replies:?}"
+        );
+    }
+    assert_eq!(
+        queued.len(),
+        blocked_asks.len(),
+        "every blocked ask must be queued: {queued:?}"
+    );
+
+    // 2. Direct classifier checks: Home seat, elicitation, symlink escape, cwd outside root, and --read-only policy.
+    let dir = TempDirGuard(std::env::temp_dir().join(format!(
+        "nunchiro-ro-cls-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    let root = dir.0.join("ws");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", root.join("src/leak")).unwrap();
+    let opts = vec![
+        json!({"kind": "allow_once", "optionId": "allow-1"}),
+        json!({"kind": "reject_once", "optionId": "deny-1"}),
+    ];
+    let git_ro = make_exec_ask("git log", "git log -n 5 && git diff --stat");
+    assert_eq!(
+        readonly_allow::allow_option(
+            "session/request_permission",
+            &git_ro,
+            &opts,
+            false,
+            &root,
+            None
+        ),
+        Some("allow-1")
+    );
+    // Home seat ALWAYS fails closed even on read-only git log.
+    assert_eq!(
+        readonly_allow::allow_option(
+            "session/request_permission",
+            &git_ro,
+            &opts,
+            true,
+            &root,
+            None
+        ),
+        None
+    );
+    // elicitation/create ALWAYS fails closed.
+    assert_eq!(
+        readonly_allow::allow_option("elicitation/create", &git_ro, &opts, false, &root, None),
+        None
+    );
+    // Symlink pointing outside workspace fails closed in both read tool and shell cat.
+    let sym_read = make_read_ask("Read src/leak", "read", "src/leak");
+    let sym_cat = make_exec_ask("cat src/leak", "cat src/leak");
+    assert_eq!(
+        readonly_allow::allow_option(
+            "session/request_permission",
+            &sym_read,
+            &opts,
+            false,
+            &root,
+            None
+        ),
+        None
+    );
+    assert_eq!(
+        readonly_allow::allow_option(
+            "session/request_permission",
+            &sym_cat,
+            &opts,
+            false,
+            &root,
+            None
+        ),
+        None
+    );
+    // Outside-workspace cwd in rawInput fails closed even when command looks read-only.
+    let bad_cwd = json!({
+        "toolCall": {
+            "title": "Run command",
+            "kind": "execute",
+            "rawInput": {"CommandLine": "ls -la", "cwd": "/etc"}
+        },
+        "options": opts.clone()
+    });
+    assert_eq!(
+        readonly_allow::allow_option(
+            "session/request_permission",
+            &bad_cwd,
+            &opts,
+            false,
+            &root,
+            None
+        ),
+        None
+    );
+}
+
+#[test]
+fn readonly_non_home_acp_seat_auto_allows_readonly_inspection_and_gates_writes() {
+    let dir = TempDirGuard(std::env::temp_dir().join(format!(
+        "nunchiro-acp-ro-seat-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    let home = dir.0.join("home");
+    let project = dir.0.join("project");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let log = dir.0.join("replies.jsonl");
+    let asks_file = dir.0.join("asks.json");
+    let asks = vec![
+        (
+            "r-ro-git",
+            json!({
+                "toolCall": {"title": "git log && git diff", "kind": "execute",
+                    "rawInput": {"CommandLine": "git log -n 3 && git diff --stat"}},
+                "options": [
+                    {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+                ]
+            }),
+        ),
+        (
+            "r-ro-cargo",
+            json!({
+                "toolCall": {"title": "cargo test", "kind": "execute",
+                    "rawInput": {"CommandLine": "cargo test"}},
+                "options": [
+                    {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+                ]
+            }),
+        ),
+        (
+            "r-ro-edit",
+            json!({
+                "toolCall": {"title": "Edit src/lib.rs", "kind": "edit",
+                    "rawInput": {"path": "src/lib.rs", "content": "x"}},
+                "options": [
+                    {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+                ]
+            }),
+        ),
+    ];
+    fs::write(
+        &asks_file,
+        Value::from(
+            asks.iter()
+                .map(|(id, p)| json!([id, p]))
+                .collect::<Vec<_>>(),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let agent = dir.0.join("fake_acp.py");
+    let script = r#"#!/usr/bin/env python3
+import json, sys
+log_path, asks_path = sys.argv[1], sys.argv[2]
+sid = "s-ro-1"
+asks = json.load(open(asks_path))
+ids = {a[0] for a in asks}
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif m == "session/new":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": sid}})
+        for rid, params in asks:
+            params["sessionId"] = sid
+            send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": params})
+    elif msg.get("id") in ids:
+        with open(log_path, "a") as f:
+            f.write(json.dumps(msg) + "\n")
+"#;
+    fs::write(&agent, script).unwrap();
+    let mut perms = fs::metadata(&agent).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&agent, perms).unwrap();
+    fs::write(
+        home.join("agents.toml"),
+        format!(
+            "[[agent]]\nname = \"fake_acp\"\ndisplay = \"Fake ACP\"\ncommand = \"/usr/bin/python3\"\nargs = [{:?}, {:?}, {:?}]\n",
+            agent.display().to_string(),
+            log.display().to_string(),
+            asks_file.display().to_string()
+        ),
+    )
+    .unwrap();
+    let view = crate::approval::agent_status(&home, "fake_acp").unwrap();
+    crate::approval::grant_agent(&home, "fake_acp", &view.hash).unwrap();
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    core.handle(crate::api::Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: true,
+        },
+    ))
+    .unwrap();
+    let start = crate::api::StartSession {
+        kind: crate::api::AgentKind::Acp,
+        project: project.clone(),
+        worktree: false,
+        label: "Fake RO".into(),
+        args: vec!["fake_acp".into(), crate::api::READ_ONLY_ARG.into()],
+        model: None,
+        effort: None,
+        resume: None,
+        account: None,
+        permission_mode: None,
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    let sess = core.start(&launch).unwrap();
+    let started = Instant::now();
+    let mut got: BTreeMap<String, Value> = BTreeMap::new();
+    let mut queued = Vec::new();
+    while started.elapsed() < Duration::from_secs(10) {
+        if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
+            core.handle(crate::api::Request::Session(crate::api::SessionReq::List))
+        {
+            queued = sessions
+                .into_iter()
+                .find(|s| s.id == sess.id)
+                .map(|s| s.pending)
+                .unwrap_or_default();
+        }
+        if let Ok(text) = fs::read_to_string(&log) {
+            for line in text.lines() {
+                if let Ok(v) = serde_json::from_str::<Value>(line)
+                    && let Some(id) = v["id"].as_str()
+                {
+                    got.insert(id.to_string(), v);
+                }
+            }
+        }
+        if !got.is_empty() && queued.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = core.close(&sess.id, true, true);
+    assert_eq!(chosen(&got, "r-ro-git").as_deref(), Some("allow-1"));
+    assert_eq!(chosen(&got, "r-ro-cargo"), None);
+    assert_eq!(chosen(&got, "r-ro-edit"), None);
+    assert_eq!(queued.len(), 2, "{queued:?}");
 }

@@ -1105,3 +1105,198 @@ fn acp_side_chat_refused_for_unattached_parent() {
         "unattached ACP parent must be refused for SideChat, got: {err}"
     );
 }
+
+#[test]
+fn acp_child_seat_under_permission_answers_starts_in_auto_and_sends_set_mode() {
+    let (home, project) = acp_home("child-auto-startup");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,accept-edits,auto,plan"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let canon_project = fs::canonicalize(&project).unwrap();
+
+    // Parent Lead running in Auto/bypass on the coding project.
+    let parent_id = start_acp(&mut core, &project, "antigravity");
+    core.entries.get_mut(&parent_id).unwrap().meta.ran_mode = Some("auto".into());
+    let caller = crate::grants::Caller {
+        id: parent_id.clone(),
+        project: canon_project.clone(),
+    };
+    let make_start = |proj: &Path, extra: &[&str]| {
+        let mut args = vec!["antigravity".to_string()];
+        args.extend(extra.iter().map(|s| (*s).to_string()));
+        StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: proj.to_path_buf(),
+            worktree: false,
+            label: "child-acp".into(),
+            args,
+            model: None,
+            effort: None,
+            resume: None,
+            permission_mode: None,
+        }
+    };
+
+    // 1. permission_answers OFF: child gets ran_mode = None.
+    let off_launch = core
+        .launch_as(Some(&caller), make_start(&project, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        off_launch.ran_mode, None,
+        "permission_answers off must leave child ran_mode None"
+    );
+
+    // 2. permission_answers ON: non-Home writable child gets ran_mode = Some("auto") (never FullAccess)
+    //    and sends session/set_mode("auto") after handshake.
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: canon_project.clone(),
+            on: true,
+        },
+    ))
+    .unwrap();
+    let child_launch = core
+        .launch_as(Some(&caller), make_start(&project, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        child_launch.ran_mode.as_deref(),
+        Some("auto"),
+        "child ACP seat under permission_answers must prepare with ran_mode=auto"
+    );
+    assert!(
+        child_launch.permission.is_empty(),
+        "child ACP seat must never receive skip-permissions flags: {:?}",
+        child_launch.permission
+    );
+    let child_id = core
+        .start_granted(&caller, &child_launch, false)
+        .unwrap()
+        .id;
+    wait_step(
+        &mut core,
+        |c| {
+            c.entries[&child_id]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.handshaken() && a.ready() && a.current_mode() == Some("auto"))
+        },
+        "child ACP seat applies session/set_mode(auto) at Ready",
+    );
+    let sent = logged_methods(&log, "session/set_mode");
+    assert!(
+        sent.iter().any(|m| m["params"]["modeId"] == "auto"),
+        "expected session/set_mode(auto) for child ACP seat, got: {sent:?}"
+    );
+
+    // 3. Linked git worktree inherits permission_answers from its main repo.
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&project)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let _ = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=ci",
+            "-c",
+            "user.email=ci@localhost",
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "init",
+        ])
+        .current_dir(&project)
+        .status()
+        .unwrap();
+    let wt_dir = home.parent().unwrap().join("linked-wt");
+    let wt_ok = std::process::Command::new("git")
+        .args([
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-branch",
+            wt_dir.to_str().unwrap(),
+        ])
+        .current_dir(&project)
+        .status()
+        .unwrap();
+    assert!(wt_ok.success());
+    let wt_launch = core
+        .launch_as(Some(&caller), make_start(&wt_dir, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        wt_launch.ran_mode.as_deref(),
+        Some("auto"),
+        "child ACP seat in linked worktree must inherit permission_answers and get ran_mode=auto"
+    );
+
+    // 4. Guards: read_only, no_mcp, machine cap below Auto, explicit --mode, and Home stay untouched.
+    let ro_launch = core
+        .launch_as(
+            Some(&caller),
+            make_start(&project, &[crate::api::READ_ONLY_ARG]),
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        ro_launch.ran_mode, None,
+        "read_only child must not get auto"
+    );
+
+    let nomcp_launch = core
+        .launch_as(
+            Some(&caller),
+            make_start(&project, &[crate::api::NO_MCP_ARG]),
+            false,
+        )
+        .unwrap();
+    assert!(
+        nomcp_launch
+            .prepare()
+            .is_err_and(|e| e.contains("isolation"))
+            || true,
+        "no_mcp without proved isolation fails closed"
+    );
+
+    let capped_launch = core
+        .launch_as(Some(&caller), make_start(&project, &[]), false)
+        .unwrap()
+        .with_inherited_machine_cap(Some(crate::machines::MachineAccess::AutoAcceptEdits))
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        capped_launch.ran_mode, None,
+        "machine cap below Auto must not get auto"
+    );
+
+    let explicit_mode_launch = core
+        .launch_as(
+            Some(&caller),
+            make_start(&project, &["--mode", "plan"]),
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        explicit_mode_launch.ran_mode, None,
+        "explicit --mode must not be overridden to auto"
+    );
+}

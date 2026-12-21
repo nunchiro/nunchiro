@@ -989,12 +989,38 @@ pub(super) fn acp_mode_ceiling_with(
     meta: &Session,
     allow_full: bool,
 ) -> PermissionChoice {
+    acp_ceiling_inner(sessions, ledger, id, meta, allow_full, true)
+}
+
+/// Same ceiling as `acp_mode_ceiling_with` without the `read_only` -> `Ask` short-circuit, so
+/// non-Home `--read-only` ACP reviewers still respect `machine_access`, `home_lock`, `place.seats`,
+/// parent mode, and `strict_mode_ceiling` when deciding strict read-only inspection auto-allow.
+pub(super) fn acp_readonly_auto_ceiling_with(
+    sessions: &Sessions,
+    ledger: &crate::ledger::LedgerSnapshot,
+    id: &str,
+    meta: &Session,
+    allow_full: bool,
+) -> PermissionChoice {
+    acp_ceiling_inner(sessions, ledger, id, meta, allow_full, false)
+}
+
+fn acp_ceiling_inner(
+    sessions: &Sessions,
+    ledger: &crate::ledger::LedgerSnapshot,
+    id: &str,
+    meta: &Session,
+    allow_full: bool,
+    cap_read_only: bool,
+) -> PermissionChoice {
     let ledger_task = ledger.of_seat(id);
-    let read_only = meta.read_only
-        || sessions.launched_read_only(id)
-        || ledger.seats_read_only(&[id.to_string()]);
-    if read_only {
-        return PermissionChoice::Ask;
+    if cap_read_only {
+        let read_only = meta.read_only
+            || sessions.launched_read_only(id)
+            || ledger.seats_read_only(&[id.to_string()]);
+        if read_only {
+            return PermissionChoice::Ask;
+        }
     }
     let mut cap = if allow_full {
         PermissionChoice::FullAccess
@@ -1028,7 +1054,7 @@ pub(super) fn acp_mode_ceiling_with(
         if let Some(task) = ledger_task
             && let Some(seat) = task.seats.iter().find(|s| s.session == id)
         {
-            if !seat.writes {
+            if cap_read_only && !seat.writes {
                 return PermissionChoice::Ask;
             }
             cap = crate::caps::meet(cap, crate::caps::of_seat(seat, &place).permission);

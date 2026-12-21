@@ -272,6 +272,76 @@ fn statement_mutates_env(seg: &[String]) -> bool {
     }
 }
 
+const STDERR_TO_STDOUT: &str = "2>&1";
+
+fn is_stderr_to_stdout_word(tail: &str) -> bool {
+    tail.strip_prefix(STDERR_TO_STDOUT).is_some_and(|rest| {
+        matches!(
+            rest.chars().next(),
+            None | Some(' ' | '\t' | ';' | '\n' | '|' | '&')
+        )
+    })
+}
+
+/// Strips exact unquoted whole-word `2>&1` redirections before shell tokenization, leaving
+/// `outward::tokenize_statements` fail-closed for publish checks while keeping every other
+/// redirection, quote boundary, and comment intact.
+pub(crate) fn strip_safe_stderr_dup(command: &str) -> std::borrow::Cow<'_, str> {
+    if !command.contains(STDERR_TO_STDOUT) {
+        return std::borrow::Cow::Borrowed(command);
+    }
+    let mut out = String::with_capacity(command.len());
+    let mut quote: Option<char> = None;
+    let mut in_word = false;
+    let mut chars = command.char_indices().peekable();
+    while let Some((idx, c)) = chars.next() {
+        match (quote, c) {
+            (Some('\''), '\'') | (Some('"'), '"') => {
+                quote = None;
+                out.push(c);
+            }
+            (Some('"'), '\\') => {
+                out.push(c);
+                if let Some((_, n)) = chars.next() {
+                    out.push(n);
+                }
+            }
+            (Some(_), _) => out.push(c),
+            (None, '2') if !in_word && is_stderr_to_stdout_word(&command[idx..]) => {
+                for _ in 0..STDERR_TO_STDOUT.len() - 1 {
+                    chars.next();
+                }
+                out.push(' ');
+            }
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                in_word = true;
+                out.push(c);
+            }
+            (None, '\\') => {
+                in_word = true;
+                out.push(c);
+                if let Some((_, n)) = chars.next() {
+                    out.push(n);
+                }
+            }
+            (None, ' ' | '\t' | '\n' | ';' | '|' | '&') => {
+                in_word = false;
+                out.push(c);
+            }
+            (None, '#') if !in_word => {
+                out.push_str(&command[idx..]);
+                break;
+            }
+            (None, _) => {
+                in_word = true;
+                out.push(c);
+            }
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 fn shell_command_outside(
     command: &str,
     depth: usize,
@@ -291,7 +361,8 @@ fn shell_command_outside(
     if command.len() > MAX_SHELL_SCAN_BYTES {
         return fallback();
     }
-    let Some((statements, _)) = crate::outward::tokenize_statements(command) else {
+    let cleaned = strip_safe_stderr_dup(command);
+    let Some((statements, _)) = crate::outward::tokenize_statements(&cleaned) else {
         return fallback();
     };
     if statements
@@ -1141,7 +1212,9 @@ fn git_outside(args: &[String], allow_git_sync: bool, raw_command: &str) -> Opti
 fn is_safe_git_sync_flag(a: &str) -> bool {
     if matches!(
         a,
-        "-q" | "--quiet"
+        "-a" | "--append"
+            | "-q"
+            | "--quiet"
             | "-v"
             | "--verbose"
             | "-p"
@@ -1179,7 +1252,7 @@ fn is_safe_git_sync_flag(a: &str) -> bool {
         && a.len() > 2
         && a[1..]
             .chars()
-            .all(|c| matches!(c, 'q' | 'v' | 'p' | 'P' | 't' | 'n' | 'f'))
+            .all(|c| matches!(c, 'a' | 'q' | 'v' | 'p' | 'P' | 't' | 'n' | 'f'))
 }
 
 /// Allows plain configured remote names (`origin`, `github`, `upstream`). Rejects slashes, colons, `@`, leading

@@ -863,6 +863,7 @@ impl Sessions {
             account_tab: false,
             owner: false,
             owner_terminal: false,
+            spawned_by_parent: false,
             machine: None,
             inherited_machine_cap: meta.machine_access,
             home_lock,

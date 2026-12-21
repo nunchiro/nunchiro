@@ -128,7 +128,7 @@ class Wired(unittest.TestCase):
     # The QUEUE_MAC_JOBS switch: the two merge-queue jobs a self-hosted MacBook may take, each with the step list of its
     # GitHub-hosted twin (a YAML alias).
     MAC = {"rust-mac": ("rust", "rust-build", "rust_build_steps"), "web-mac": ("web", "web", "web_steps")}
-    GATE_NEEDS = ["lint", "changes", "route", "watch-idle", "watch-rust", "watch-web", "rust-build", "rust-test", "app", "web",
+    GATE_NEEDS = ["lint", "changes", "rust-linux", "route", "watch-idle", "watch-rust", "watch-web", "rust-build", "rust-test", "app", "web",
                   "runner-1", "rust-build-2", "rust-test-2", "app-2", "web-2",
                   "runner-2", "rust-build-3", "rust-test-3", "app-3", "web-3"]
     # The macOS jobs with copies for a job that got no runner: the judge's output name and the shared step list.
@@ -241,7 +241,7 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.cond(self.job("rust-build-3")),
                          "${{ !cancelled() && needs.runner-1.outputs.build == 'true'"
                          " && (needs.runner-2.outputs.build == 'true' || needs.runner-2.outputs.test == 'true') }}")
-        self.assertEqual(re.search(r"^    needs: (.*)$", self.job("rust-build-3"), re.M).group(1), "[route, runner-1, runner-2]")
+        self.assertEqual(re.search(r"^    needs: (.*)$", self.job("rust-build-3"), re.M).group(1), "[changes, route, runner-1, runner-2]")
 
     # The archive's name in the upload and in the download: one per hosted architecture, and none for the MacBook.
     ARCHIVE = "${{ runner.arch == 'X64' && '-x64' || '' }}"
@@ -280,8 +280,9 @@ class Wired(unittest.TestCase):
         # the web job takes no archive either: it compiles the core in its own work folder (Playwright's global setup),
         # so `web-mac` may run on another runner process than the Rust job
         self.assertNotIn("-artifact@", self.job("web"))
-        # the MacBook's archive is not uploaded: no job on another machine or in another folder can take it
-        self.assertIn("\n        if: runner.environment != 'self-hosted'\n", up)
+        # the MacBook's archive is not uploaded: no job on another machine or in another folder can take it,
+        # and a post-queue cache-warming push to main runs no tests that would download it
+        self.assertIn("\n        if: ${{ runner.environment != 'self-hosted' && !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}\n", up)
         self.assertIn(f"\n          name: nextest-archive{self.ARCHIVE}\n", up)
         down = next(s for s in self.steps(self.job("rust-test")) if "download-artifact@" in s)
         self.assertIn(f"\n          name: nextest-archive{self.ARCHIVE}\n", down + "\n")
@@ -341,7 +342,7 @@ class Wired(unittest.TestCase):
         self.assertTrue(self.gate({**gone, "runner-1": judged}))
         self.assertFalse(self.gate({**gone, "runner-1": judged, "rust-test-2": "failure"}))
         # the summary says who ran the slot, not "skipped"
-        needs = {name: {"result": "skipped" if name[-2:] in ("-2", "-3") or name.startswith(("runner-", "rust-")) else "success",
+        needs = {name: {"result": "skipped" if name[-2:] in ("-2", "-3") or name.startswith("runner-") or name in ("rust-build", "rust-test") else "success",
                         "outputs": {}} for name in self.GATE_NEEDS}
         needs["changes"]["outputs"] = {"app": "true", "docs_only": "false", "web_only": "false", "web": "true", "ready": "true"}
         needs["watch-rust"]["outputs"] = {"result": "ok"}
@@ -432,7 +433,8 @@ class Wired(unittest.TestCase):
     def test_the_gate_says_which_runner_ran_each_try(self):
         # run 46709933213: the arm64 build passed, both test partitions got no runner after 15 minutes
         real = json.loads(self.REAL_NEEDS[46709933213])
-        needs = {name: real.get(name, {"result": "skipped", "outputs": {}}) for name in self.GATE_NEEDS}
+        needs = {name: real.get(name, {"result": "success" if name == "rust-linux" else "skipped", "outputs": {}})
+                 for name in self.GATE_NEEDS}
         flags = {"build": "false", "test": "true", "parts": "[1, 2]", "app": "false", "web": "false", "any": "true"}
         intel = {**needs, "runner-1": {"result": "success", "outputs": flags},
                  "rust-build-2": {"result": "success", "outputs": {}}, "rust-test-2": {"result": "success", "outputs": {}}}
@@ -643,8 +645,9 @@ class Wired(unittest.TestCase):
         slot = {name: s for name, (s, _) in self.RETRY.items()}
         for run, logged in self.REAL_NEEDS.items():
             real = json.loads(logged)
-            # the jobs that did not exist then: skipped, as when no judge runs
-            needs = {name: real.get(name, {"result": "skipped", "outputs": {}}) for name in self.GATE_NEEDS}
+            # the jobs that did not exist then: skipped for optional retries/watchers, success for required Linux jobs
+            needs = {name: real.get(name, {"result": "success" if name == "rust-linux" else "skipped", "outputs": {}})
+                     for name in self.GATE_NEEDS}
             self.assertFalse(self.run_gate(needs, "merge_group"), f"{run}: red without a judge, as it was")
             gone = [name for name, n in real.items() if n["result"] == "abandoned"]
             flags = {s: "false" for s in slot.values()}
@@ -765,6 +768,81 @@ class Wired(unittest.TestCase):
             self.assertIn("\n        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}", step, cmd)
         done = next(s for s in steps if s.startswith("name: mac-done"))
         self.assertNotIn("cancelled", done)
+
+    def test_ci_guard_protects_skip_deciders_and_architecture_ratchets(self):
+        guard = (ROOT / ".github/workflows/ci-guard.yml").read_text()
+        revert = (ROOT / ".github/scripts/auto-revert.sh").read_text()
+        pattern = re.search(r"grep -E '([^']+)'", guard).group(1)
+        revert_pattern = re.search(r"grep -E '([^']+)'", revert).group(1)
+        self.assertEqual(revert_pattern, pattern, "auto-revert.sh must check the exact same gate paths as ci-guard.yml")
+        rx = re.compile(pattern)
+        for path in (
+            ".github/workflows/ci.yml",
+            ".gitleaks.toml",
+            "scripts/raw-literal-ratchet.sh",
+            "scripts/file-size-ratchet.sh",
+            "scripts/raw-literals.sh",
+            "scripts/docs-only.sh",
+            "scripts/web-only.sh",
+            "scripts/check-app.sh",
+            "scripts/check-personal-data.sh",
+            "scripts/check-messages.sh",
+            "scripts/fn-sizes.py",
+            "scripts/arch-edges.py",
+            "scripts/arch-ratchet.py",
+            "scripts/test-deadlines.py",
+            "scripts/nextest.toml",
+            "scripts/measure/scorecard.py",
+        ):
+            self.assertRegex(path, rx, f"ci-guard must protect {path}")
+        for unrelated in ("scripts/pre-pr.sh", "web/src/App.tsx", "crates/nunchiro-core/src/lib.rs"):
+            self.assertNotRegex(unrelated, rx, f"ci-guard should not match {unrelated}")
+
+    def test_rust_linux_runs_pure_crate_tests_and_cross_clippy_on_pull_requests(self):
+        job = self.job("rust-linux")
+        self.assertIn("\n    runs-on: ubuntu-latest\n", job)
+        self.assertEqual(re.search(r"^    needs: (.*)$", job, re.M).group(1), "[changes]")
+        self.assertEqual(
+            self.cond(job),
+            "!cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'",
+        )
+        self.assertIn("rustup target add aarch64-apple-darwin", job)
+        self.assertIn("cargo test --locked -p nunchiro-vocab -p nunchiro-wire -p nunchiro-safety --features nunchiro-wire/schema", job)
+        self.assertIn("cargo clippy --workspace --all-targets --target aarch64-apple-darwin -- -D warnings", job)
+        self.assertIn("NUNCHIRO_RUSTC_SLOTS: '0'", job)
+        # gate requires rust-linux on unready pull requests unless docs_only or web_only
+        off = {"route": "skipped", "watch-rust": "skipped", "watch-web": "skipped"}
+        self.assertFalse(self.gate({**off, "rust-linux": "skipped", "rust-build": "skipped", "rust-test": "skipped", "app": "skipped"},
+                                   event="pull_request", ready="false"))
+        self.assertFalse(self.gate({**off, "rust-linux": "failure"}, event="pull_request", ready="false"))
+        self.assertTrue(self.gate({**off, "rust-linux": "skipped", "rust-build": "skipped", "rust-test": "skipped", "web": "skipped"},
+                                  event="pull_request", ready="false", docs_only="true"))
+        self.assertTrue(self.gate({**off, "rust-linux": "skipped", "rust-build": "skipped", "rust-test": "skipped", "app": "skipped"},
+                                  event="pull_request", ready="false", web_only="true"))
+        # on push(main), rust-linux runs (short-circuiting on exact cache-hit) so main always primes linux-rust-contracts
+        self.assertTrue(self.gate({**off, "rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"},
+                                  event="push", tested="true"))
+        self.assertFalse(self.gate({**off, "rust-linux": "skipped", "rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"},
+                                   event="push", tested="true"))
+        self.assertFalse(self.gate({**off, "rust-linux": "skipped"}, event="push", tested="false", queued="true"))
+
+    def test_queued_push_uses_exact_cache_hit_and_skips_unused_archive_steps(self):
+        rust = self.job("rust-build")
+        self.assertIn("id: rust_cache\n", rust)
+        self.assertIn("steps.rust_cache.outputs.cache-hit != 'true'", rust)
+        self.assertIn("steps.rust_cache.outputs.cache-hit == 'true'", rust)
+        for cmd in ("cargo clippy --workspace", "cargo nextest archive --workspace", "cargo test --workspace --doc", "NUNCHIRO_BUILD=2 cargo build"):
+            step = next(s for s in self.steps(rust) if cmd in s)
+            self.assertIn("!(github.event_name == 'push' && needs.changes.outputs.queued == 'true')", step, cmd)
+        warm = next(s for s in self.steps(rust) if "Warm dependency cache on post-queue push to main" in s)
+        self.assertIn("github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true'", warm)
+        self.assertIn("cargo clippy --locked --workspace --all-targets -- -D warnings && cargo build --locked --workspace --bin nunchiro --test version", warm)
+        app = self.job("app")
+        self.assertIn("id: app_rust_cache\n", app)
+        helper_step = next(s for s in self.steps(app) if "sh helper/build-helper.sh" in s)
+        self.assertIn("!(github.event_name == 'push' && needs.changes.outputs.queued == 'true')", helper_step)
+        check_app_step = next(s for s in self.steps(app) if "scripts/check-app.sh" in s)
+        self.assertIn("!(github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.app_rust_cache.outputs.cache-hit == 'true')", check_app_step)
 
 
 class Ratchets(unittest.TestCase):

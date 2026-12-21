@@ -27,3 +27,15 @@ pub(crate) fn forced_hands_peer() -> bool {
 pub(crate) fn forced_verified_sig() -> bool {
     THREAD_FORCE.with(|cell| cell.get() == Some(true))
 }
+
+#[test]
+fn channel_cell_is_write_once_and_defaults_to_dev() {
+    use super::{Channel, ChannelCell};
+    let cell = ChannelCell::new();
+    assert_eq!(cell.get(), Channel::Dev);
+    assert_eq!(cell.init(Channel::Rc), Ok(()));
+    assert_eq!(cell.get(), Channel::Rc);
+    assert_eq!(cell.init(Channel::Dev), Err(Channel::Dev));
+    assert_eq!(cell.init(Channel::Release), Err(Channel::Release));
+    assert_eq!(cell.get(), Channel::Rc);
+}

@@ -1,6 +1,42 @@
 // Only a start from an SSH login where the session matters (macOS, no test home) goes through the login session; a
 // restart from the old core's record keeps its place.
 #[test]
+fn channel_from_stamps_maps_rc_release_and_dev() {
+    use nunchiro_core::hands::Channel;
+    assert_eq!(super::channel_from_stamps(Some("2"), None), Channel::Rc);
+    assert_eq!(
+        super::channel_from_stamps(Some("2"), Some("1.0.0")),
+        Channel::Rc
+    );
+    assert_eq!(
+        super::channel_from_stamps(None, Some("1.0.0")),
+        Channel::Release
+    );
+    assert_eq!(super::channel_from_stamps(None, None), Channel::Dev);
+}
+
+#[test]
+fn main_seals_process_channel_before_running() {
+    let src = include_str!("main.rs");
+    let body = src
+        .split_once("\nfn main() {\n")
+        .expect("fn main() present")
+        .1;
+    let first_stmt = body
+        .split(';')
+        .next()
+        .expect("first statement in main")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        first_stmt
+            .contains("nunchiro_core::hands::peer_sig::init_process_channel(channel_from_stamps(BUILD, RELEASE))"),
+        "fn main() must seal process channel first, got: {first_stmt}"
+    );
+}
+
+#[test]
 fn a_core_for_an_ssh_login_starts_in_the_login_session() {
     use super::{CoreStart::*, core_start};
     assert_eq!(core_start(true, true, false), LoginSession);

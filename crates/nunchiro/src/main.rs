@@ -68,7 +68,22 @@ const RELEASE: Option<&str> = option_env!("NUNCHIRO_RELEASE");
 /// `serve update`, so a build swapped in place takes over the core without a stamp.
 const COMMIT: Option<&str> = option_env!("NUNCHIRO_GIT_SHA");
 
+fn channel_from_stamps(
+    build: Option<&str>,
+    release: Option<&str>,
+) -> nunchiro_core::hands::Channel {
+    if build.is_some() {
+        nunchiro_core::hands::Channel::Rc
+    } else if release.is_some() {
+        nunchiro_core::hands::Channel::Release
+    } else {
+        nunchiro_core::hands::Channel::Dev
+    }
+}
+
 fn main() {
+    nunchiro_core::hands::peer_sig::init_process_channel(channel_from_stamps(BUILD, RELEASE))
+        .expect("process channel initialized once at startup");
     if let Err(e) = run() {
         if env::args()
             .skip(1)

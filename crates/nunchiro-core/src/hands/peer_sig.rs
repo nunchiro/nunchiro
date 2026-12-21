@@ -8,6 +8,7 @@ use super::Channel;
 use nunchiro_wire::HandsRefusalCode;
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Bundle identifier for `Nunchiro Hands.app` on each signing channel.
 pub fn channel_bundle_id(channel: Channel) -> &'static str {
@@ -213,15 +214,35 @@ pub(crate) fn is_hands_helper_peer(stream: &UnixStream, peer: &crate::peer::Peer
 #[path = "peer_sig_tests.rs"]
 pub(crate) mod test_hooks;
 
-/// Returns the current core's channel from compile-time build markers.
-pub fn current_channel() -> Channel {
-    if option_env!("NUNCHIRO_BUILD").is_some() {
-        Channel::Rc
-    } else if option_env!("NUNCHIRO_RELEASE").is_some() {
-        Channel::Release
-    } else {
-        Channel::Dev
+struct ChannelCell(OnceLock<Channel>);
+
+impl ChannelCell {
+    const fn new() -> Self {
+        Self(OnceLock::new())
     }
+
+    fn init(&self, channel: Channel) -> Result<(), Channel> {
+        self.0.set(channel)
+    }
+
+    fn get(&self) -> Channel {
+        self.0.get().copied().unwrap_or(Channel::Dev)
+    }
+}
+
+static PROCESS_CHANNEL: ChannelCell = ChannelCell::new();
+
+/// Seals the running process's channel once from the binary entrypoint's compile-time stamps.
+/// Keeping build-stamp env reads in the binary crate avoids recompiling `nunchiro-core` for
+/// stamped builds, while `OnceLock` prevents any runtime code from altering the channel later.
+pub fn init_process_channel(channel: Channel) -> Result<(), Channel> {
+    PROCESS_CHANNEL.init(channel)
+}
+
+/// Returns the current core's channel initialized by the binary entrypoint, defaulting to
+/// `Channel::Dev` in uninitialized library or test contexts.
+pub fn current_channel() -> Channel {
+    PROCESS_CHANNEL.get()
 }
 
 /// Discovers the nested `Contents/Helpers/Nunchiro Hands.app` bundle next to the running core,

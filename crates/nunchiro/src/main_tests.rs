@@ -17,7 +17,8 @@ fn channel_from_stamps_maps_rc_release_and_dev() {
 
 #[test]
 fn main_seals_process_channel_before_running() {
-    let src = include_str!("main.rs");
+    let main_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs");
+    let src = std::fs::read_to_string(&main_path).expect("read crates/nunchiro/src/main.rs");
     let body = src
         .split_once("\nfn main() {\n")
         .expect("fn main() present")

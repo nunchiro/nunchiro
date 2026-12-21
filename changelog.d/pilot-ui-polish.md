@@ -1,0 +1,3 @@
+- Settings > Team: a project on another machine now shows that machine's name on its chip when it shares a folder name with a project on a different machine.
+- Bot profile: the Advanced arrow turns down when the section is open, and the "Let Lead use it for reviews here" confirmation scrolls into view with its Apply and Cancel buttons.
+- Settings > Machines: the map card keeps the machine's name readable by putting "This Mac" and warnings such as "Disk low" on their own row below it.

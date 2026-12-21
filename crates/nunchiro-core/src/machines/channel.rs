@@ -745,7 +745,11 @@ pub(crate) fn learn_peer(s: &Sessions, alias: &str, id: &str) -> bool {
         return false;
     };
     let aliases = s.remote_aliases(known);
-    if (!aliases.iter().any(|a| a == alias) && !file.is_read_only(alias))
+    let is_ro_alias = file
+        .machines
+        .get(alias)
+        .is_some_and(|e| e.read_only.is_some());
+    if (!aliases.iter().any(|a| a == alias) && !is_ro_alias)
         || aliases
             .iter()
             .chain(file.machines.keys())

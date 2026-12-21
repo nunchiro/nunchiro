@@ -397,3 +397,35 @@ fn health_binding_survives_conflicting_stream_and_restart() {
         check(&Sessions::open(home).unwrap());
     });
 }
+
+#[test]
+fn learn_peer_rejects_read_only_host_and_wrong_case_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Sessions::open(dir.path()).unwrap();
+    let mut file = super::super::policy::MetaFileV2::default();
+    let entry = file.machines.entry("studio".into()).or_default();
+    entry.read_only = Some(super::super::policy::ReadOnlyLink {
+        host: Some("studio.local".into()),
+        ..Default::default()
+    });
+    super::super::policy::save_v2(dir.path(), &file).unwrap();
+
+    assert!(!super::learn_peer(
+        &s,
+        "studio.local",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    ));
+    assert!(!super::learn_peer(
+        &s,
+        "Studio",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    ));
+    let after = super::super::policy::load_v2(dir.path()).unwrap();
+    assert!(!after.machines.contains_key("studio.local"));
+    assert!(!after.machines.contains_key("Studio"));
+    assert!(super::learn_peer(
+        &s,
+        "studio",
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    ));
+}

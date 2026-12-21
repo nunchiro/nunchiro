@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub enum Style {
     #[default]
     Balanced,
+    Save,
     OnePlan,
     AllPlans,
 }
@@ -16,6 +17,7 @@ impl Style {
     pub fn word(self) -> &'static str {
         match self {
             Self::Balanced => "balanced",
+            Self::Save => "save",
             Self::OnePlan => "one-plan",
             Self::AllPlans => "all-plans",
         }
@@ -59,4 +61,5 @@ pub enum LibraryReq {
     Simulate {
         project: PathBuf,
     },
+    ForgetPace,
 }

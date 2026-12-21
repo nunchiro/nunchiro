@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 
 /// `settings.json` `features`: how `Auto` spreads work over the owner's plans. Absent: `balanced`.
 pub const STYLE_KEY: &str = "team.style";
+/// `settings.json` `features`: adaptive usage-pattern pace learning. Absent: `true`.
+pub const PACE_LEARN_KEY: &str = "team.pace_learn";
 /// `settings.json` `features`: the paid capacity the owner allowed ahead of time. Absent, or either cap 0: off.
 pub const OVERFLOW_KEY: &str = "team.overflow";
 
@@ -73,7 +75,7 @@ impl Overflow {
     }
 }
 
-/// Settings save check for the four routing keys: `team.style`, `team.overflow`, `accounts.auto` and
+/// Settings save check for the routing keys: `team.style`, `team.pace_learn`, `team.overflow`, `accounts.auto` and
 /// `accounts.metered`. Null clears a key. Refused before anything is written.
 pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
     if value.is_null() {
@@ -81,8 +83,11 @@ pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
     }
     match key {
         STYLE_KEY if Style::deserialize(value).is_err() => Err(format!(
-            "{STYLE_KEY}: expected \"balanced\", \"one-plan\" or \"all-plans\""
+            "{STYLE_KEY}: expected \"balanced\", \"save\", \"one-plan\" or \"all-plans\""
         )),
+        PACE_LEARN_KEY if !value.is_boolean() => {
+            Err(format!("{PACE_LEARN_KEY}: expected true or false"))
+        }
         OVERFLOW_KEY if !Overflow::deserialize(value).is_ok_and(|o| o.valid()) => {
             Err("invalid team.overflow settings".into())
         }
@@ -97,6 +102,14 @@ pub fn style(features: &BTreeMap<String, Value>) -> Style {
         .get(STYLE_KEY)
         .and_then(|v| Style::deserialize(v).ok())
         .unwrap_or_default()
+}
+
+/// Whether adaptive pace learning is enabled (default `true`).
+pub fn pace_learn(features: &BTreeMap<String, Value>) -> bool {
+    features
+        .get(PACE_LEARN_KEY)
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 /// The stored overflow cap, when it is on: a value this build cannot read, or either cap 0, is off.
@@ -417,6 +430,7 @@ pub struct Facts<'a> {
     pub in_flight: &'a InFlight,
     pub cooldowns: &'a [Cooldown],
     pub overflow: Option<&'a OverflowFacts>,
+    pub pace: &'a [(PoolId, super::pace::PaceForecast)],
 }
 
 pub fn reach_of(reach: crate::caps::Reach) -> authority::Reach {

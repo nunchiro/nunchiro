@@ -137,6 +137,7 @@ struct World {
     in_flight: InFlight,
     cooldowns: Vec<Cooldown>,
     overflow: Option<OverflowFacts>,
+    pace: Vec<(PoolId, pace::PaceForecast)>,
     top: Authority,
     need: Need,
 }
@@ -162,6 +163,7 @@ impl World {
             in_flight: InFlight::default(),
             cooldowns: vec![],
             overflow: None,
+            pace: vec![],
             top: Authority::top(),
             need: Need::default(),
         }
@@ -190,6 +192,7 @@ impl World {
             in_flight: &self.in_flight,
             cooldowns: &self.cooldowns,
             overflow: self.overflow.as_ref(),
+            pace: &self.pace,
         };
         choose(&ask, &facts)
     }
@@ -675,7 +678,17 @@ fn the_routing_keys_are_checked_at_save_and_stay_out_of_diagnostics() {
         );
     }
     assert_eq!(check_feature(STYLE_KEY, &json!("one-plan")), Ok(()));
+    assert_eq!(check_feature(STYLE_KEY, &json!("save")), Ok(()));
     assert!(check_feature(STYLE_KEY, &json!("fastest")).is_err());
+    assert!(crate::api::KNOWN_FEATURES.contains(&PACE_LEARN_KEY));
+    assert_eq!(check_feature(PACE_LEARN_KEY, &json!(true)), Ok(()));
+    assert_eq!(check_feature(PACE_LEARN_KEY, &json!(false)), Ok(()));
+    assert_eq!(check_feature(PACE_LEARN_KEY, &json!(null)), Ok(()));
+    assert!(check_feature(PACE_LEARN_KEY, &json!("yes")).is_err());
+    assert!(pace_learn(&std::collections::BTreeMap::new()));
+    assert!(!pace_learn(
+        &[(PACE_LEARN_KEY.to_string(), json!(false))].into()
+    ));
     let cap = json!({"enabled":true, "harness":"codex","per_day_micro_usd":3_000_000,"per_run_micro_usd":2_000_000});
     assert_eq!(check_feature(OVERFLOW_KEY, &cap), Ok(()));
     for bad in [
@@ -949,4 +962,77 @@ fn library_cross_family_refusal_has_action() {
             .iter()
             .any(|r| r.codes.contains(&"same_maker".into()))
     );
+}
+
+#[test]
+fn style_save_prefers_higher_surplus_verified_plan_while_keeping_review_floors() {
+    let mut w = World::new();
+    w.role.writes = true;
+    w.role.verdict = false;
+    w.role.harness = h("claude");
+    w.task = TaskFacts::default();
+    w.style = Style::Save;
+    // Role's own harness (claude:own) has low weekly room (22%), while codex:own has ample room (88%).
+    w.pools = vec![pool("claude:own", 22), pool("codex:own", 88)];
+    let decision = w.choose().unwrap();
+    assert_eq!(decision.stamp.pool.as_str(), "codex:own");
+    assert_eq!(decision.stamp.style, "save");
+
+    // Review floor (`below_floor`) and cross-maker rules are NEVER relaxed in Style::Save.
+    let mut rev = World::new();
+    rev.style = Style::Save;
+    rev.place.different_maker = true;
+    rev.pools = vec![pool("claude:own", 95), pool("codex:own", 25)];
+    let rev_decision = rev.choose().unwrap();
+    assert_eq!(
+        rev_decision.stamp.pool.as_str(),
+        "codex:own",
+        "cross-maker review rule must stay enforced in Save style"
+    );
+    assert_eq!(rev_decision.stamp.level.as_deref(), Some("deep"));
+
+    // With pace forecasts, Balanced redirects to a verified plan with expiring_push,
+    // and Save picks the highest-surplus verified plan while keeping reserve-only pools last.
+    let mut paced = World::new();
+    paced.role.writes = true;
+    paced.role.verdict = false;
+    paced.role.harness = h("claude");
+    paced.task = TaskFacts::default();
+    paced.style = Style::Balanced;
+    paced.pools = vec![pool("claude:own", 45), pool("codex:own", 70)];
+    let empty_hist = pace::PoolPaceHistory::default();
+    paced.pace = vec![
+        (
+            p("claude:own"),
+            pace::forecast(
+                &empty_hist,
+                pace::PaceInput {
+                    current_bucket: 16,
+                    hours_left: 96.0,
+                    rem_7d: 45.0,
+                    rem_5h: 80.0,
+                    billing: Billing::Plan,
+                    is_supervisor: false,
+                    learning_enabled: true,
+                },
+            ),
+        ),
+        (
+            p("codex:own"),
+            pace::forecast(
+                &empty_hist,
+                pace::PaceInput {
+                    current_bucket: 16,
+                    hours_left: 48.0,
+                    rem_7d: 70.0,
+                    rem_5h: 80.0,
+                    billing: Billing::Plan,
+                    is_supervisor: false,
+                    learning_enabled: true,
+                },
+            ),
+        ),
+    ];
+    assert!(paced.pace[1].1.expiring_push);
+    assert_eq!(paced.choose().unwrap().stamp.pool.as_str(), "codex:own");
 }

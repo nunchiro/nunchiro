@@ -19,9 +19,17 @@ function poolLabel(t: T, pool: string) {
 const SHOWN = 8;
 type Context = { core: CoreClient; t: T; project?: string };
 type Listing = { roots: string[]; skills: { name: string; full: boolean; source: string }[]; pending: string[] };
+type PaceStatus = {
+  enabled: boolean;
+  weeks: number;
+  reserved_pct: number;
+  fallback: boolean;
+  line: string;
+};
 type Simulation = {
   winner?: { pool: string; model?: string; effort?: string };
   pools: { pool: string; freshness: 'fresh' | 'stale' | 'unknown' | 'exhausted'; running: number }[];
+  pace?: PaceStatus;
 };
 
 export function SkillLibrary({ core, t, project }: Context) {
@@ -126,15 +134,39 @@ function useSimulation(core: CoreClient, project: string, revision: string) {
   return data;
 }
 
+function paceNote(t: T, paceLearn: boolean, pace?: PaceStatus): string {
+  const pct = pace?.reserved_pct ?? 10;
+  if (!paceLearn || (pace && !pace.enabled)) return t('library.paceOff', { pct });
+  if (pace?.fallback) return t('library.paceFallback', { pct });
+  if (pace && pace.weeks >= 3) return t('library.paceLearned', { weeks: pace.weeks, pct });
+  return t('library.paceBaseline', { weeks: pace?.weeks ?? 0, pct });
+}
+
 export function StylePresets({ core, t, project }: Context) {
   const [style, set, error, , ready] = useCoreFeature<Style>('team.style', 'balanced', core);
+  const [paceLearn, setPaceLearn, paceError, , paceReady] = useCoreFeature<boolean>('team.pace_learn', true, core);
   const [revision, refresh] = useState(0);
-  const winner = useSimulation(core, project || '', String(revision))?.winner;
+  const [forgetting, setForgetting] = useState(false);
+  const [forgetError, setForgetError] = useState('');
+  const sim = useSimulation(core, project || '', String(revision));
+  const winner = sim?.winner;
+  async function forgetPattern() {
+    setForgetting(true);
+    setForgetError('');
+    try {
+      await library(core, { do: 'forget_pace' });
+      refresh((n) => n + 1);
+    } catch (e) {
+      setForgetError(rawError(e));
+    } finally {
+      setForgetting(false);
+    }
+  }
   return (
     <section className="ssec" aria-label={t('library.style')}>
       <h3>{t('library.style')}</h3>
       <div className="acts2 lib-presets">
-        {(['balanced', 'one-plan', 'all-plans'] as const).map((value) => (
+        {(['balanced', 'save', 'one-plan', 'all-plans'] as const).map((value) => (
           <button
             key={value}
             type="button"
@@ -154,7 +186,32 @@ export function StylePresets({ core, t, project }: Context) {
           ? t('library.preview', { pick: [poolLabel(t, winner.pool), winner.model, winner.effort].filter(Boolean).join(' · ') })
           : t('library.unavailable')}
       </p>
-      <ErrorLine t={t} error={error} />
+      <p role="status" className="lib-note">
+        {paceNote(t, paceLearn, sim?.pace)}
+      </p>
+      <div className="acts2 lib-presets">
+        <button
+          type="button"
+          className="btn"
+          disabled={!paceReady}
+          aria-pressed={paceLearn}
+          onClick={async () => {
+            if (await setPaceLearn(!paceLearn)) refresh((n) => n + 1);
+          }}
+        >
+          {t('library.paceUse')}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={forgetting}
+          aria-busy={forgetting || undefined}
+          onClick={() => void forgetPattern()}
+        >
+          {t('library.paceForget')}
+        </button>
+      </div>
+      <ErrorLine t={t} error={error || paceError || forgetError} />
     </section>
   );
 }

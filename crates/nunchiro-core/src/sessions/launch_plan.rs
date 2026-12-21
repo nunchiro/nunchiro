@@ -460,6 +460,7 @@ fn decide(
     limits.reach = nunchiro_safety::authority::Reach::TOP;
     let parent = ceiling(s, req.task, place, req.caller);
     let prior = req.prior.map(|id| ceiling(s, req.task, place, Some(id)));
+    let pace_list = pace_for_world(s, &world.pools, now);
     let ask = Ask {
         role: &role,
         task: &task,
@@ -492,8 +493,44 @@ fn decide(
             in_flight: &in_flight(s, req.prior),
             cooldowns: &s.worker_slots.cooldowns.active(now),
             overflow: world.overflow.as_ref(),
+            pace: &pace_list,
         },
     )
+}
+
+fn pace_for_world(
+    s: &Sessions,
+    pools: &[PoolFacts],
+    now: u64,
+) -> Vec<(PoolId, pace::PaceForecast)> {
+    let history = crate::usage::history::load(&s.home);
+    let now_secs = (now / 1000) as i64;
+    pace::forecasts_for_pools(
+        &history.pools,
+        pools,
+        now_secs,
+        crate::usage::local_offset(now_secs),
+        facts::pace_learn(&s.settings.features),
+    )
+}
+
+fn pace_summary(
+    s: &Sessions,
+    pools: &[PoolFacts],
+    winner: Option<&PoolId>,
+    now: u64,
+) -> pace::PaceSummary {
+    let history = crate::usage::history::load(&s.home);
+    let enabled = facts::pace_learn(&s.settings.features);
+    let now_secs = (now / 1000) as i64;
+    let list = pace::forecasts_for_pools(
+        &history.pools,
+        pools,
+        now_secs,
+        crate::usage::local_offset(now_secs),
+        enabled,
+    );
+    pace::summarize_pace(&history.pools, &list, winner, enabled)
 }
 
 fn rejected(rows: &[Rejected]) -> Vec<Value> {
@@ -543,6 +580,7 @@ pub(crate) fn explain(
     include_acp(&s, &req, &mut world);
     Ok(match decide(&s, &req, &place, &world, now, false) {
         Ok(d) => {
+            let pace_line = pace_summary(&s, &world.pools, Some(&d.stamp.pool), now).line;
             let ranked = d
                 .ranked
                 .iter()
@@ -553,10 +591,11 @@ pub(crate) fn explain(
                     })
                 })
                 .collect::<Vec<_>>();
-            json!({"winner":d.stamp, "line":d.stamp.why, "rejected":rejected(&d.rejected), "ranked":ranked})
+            json!({"winner":d.stamp, "line":d.stamp.why, "pace":pace_line, "rejected":rejected(&d.rejected), "ranked":ranked})
         }
         Err(e) => {
-            json!({"winner":null,"code":e.code,"line":e.message,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
+            let pace_line = pace_summary(&s, &world.pools, None, now).line;
+            json!({"winner":null,"code":e.code,"line":e.message,"pace":pace_line,"retry_at_ms":e.retry_at_ms,"rejected":rejected(&e.rejected)})
         }
     })
 }
@@ -1935,7 +1974,13 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
         })
         .collect::<Vec<_>>();
     Ok(match decide(s, &req, &place, &world, now, false) {
-        Ok(choice) => json!({"winner":choice.stamp,"pools":pools}),
-        Err(e) => json!({"winner":null,"code":e.code,"pools":pools}),
+        Ok(choice) => {
+            let pace = pace_summary(s, &world.pools, Some(&choice.stamp.pool), now);
+            json!({"winner":choice.stamp,"pools":pools,"pace":pace})
+        }
+        Err(e) => {
+            let pace = pace_summary(s, &world.pools, None, now);
+            json!({"winner":null,"code":e.code,"pools":pools,"pace":pace})
+        }
     })
 }

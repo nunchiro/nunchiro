@@ -80,6 +80,7 @@ fn handle(s: &mut Sessions, action: LibraryReq) -> Response {
             enabled,
         } => delegation::set(&home, &id, &project, &expected, enabled)?,
         LibraryReq::Simulate { project } => crate::sessions::launch_plan::simulate(s, &project)?,
+        LibraryReq::ForgetPace => crate::queue::library::forget_pace(&home)?,
     };
     Ok(Reply::Text {
         text: data.to_string(),

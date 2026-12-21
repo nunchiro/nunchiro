@@ -6,6 +6,7 @@
 //! refusal that says why.
 use super::facts::{Ask, BotFacts, Facts, HarnessFacts, ModelFacts, Pin, PoolFacts, Style};
 use super::makers::{binds, level_by_effort, level_of, maker_of, reserve_pct};
+use super::pace::PaceForecast;
 use crate::accounts::SignedIn;
 use crate::machines::place::{Candidate, MachineRef};
 use crate::team::Level;
@@ -550,13 +551,63 @@ fn maker_key(ctx: &Ctx, maker: &Maker) -> u32 {
     }
 }
 
-fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u32; 9] {
+fn pace_of<'a>(ctx: &'a Ctx<'a>, pool: &PoolId, billing: Billing) -> Option<&'a PaceForecast> {
+    if billing != Billing::Plan {
+        return None;
+    }
+    ctx.facts
+        .pace
+        .iter()
+        .find(|(id, f)| id == pool && f.verified_plan)
+        .map(|(_, f)| f)
+}
+
+fn surplus_penalty(surplus: f64) -> u32 {
+    (100.0 - surplus.clamp(-100.0, 100.0)).round() as u32
+}
+
+fn best_plan_surplus(ctx: &Ctx) -> Option<f64> {
+    ctx.facts
+        .pace
+        .iter()
+        .filter(|(_, f)| f.verified_plan && !f.reserve_only)
+        .map(|(_, f)| f.surplus)
+        .reduce(f64::max)
+}
+
+fn style_rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room) -> u32 {
     let ask = ctx.ask;
-    let style = match ask.style {
-        Style::Balanced => u32::from(row.harness.harness != ask.role.harness),
+    let base = u32::from(row.harness.harness != ask.role.harness);
+    match ask.style {
+        Style::Balanced => {
+            let Some(p) = pace_of(ctx, &row.pool.id, seat.billing) else {
+                return base;
+            };
+            if p.expiring_push {
+                base
+            } else if p.reserve_only {
+                300 + base
+            } else if best_plan_surplus(ctx)
+                .is_some_and(|best| best - p.surplus >= f64::from(p.spread_threshold))
+            {
+                200 + surplus_penalty(p.surplus)
+            } else {
+                10 + base
+            }
+        }
+        Style::Save => match pace_of(ctx, &row.pool.id, seat.billing) {
+            Some(p) if p.expiring_push => surplus_penalty(p.surplus),
+            Some(p) if !p.reserve_only => 300 + surplus_penalty(p.surplus),
+            Some(p) => 600 + surplus_penalty(p.surplus),
+            None => 300 + u32::from(100u8.saturating_sub(room.left.min(100))),
+        },
         Style::OnePlan => u32::from(ask.place.lead_pool.as_ref() != Some(&row.pool.id)),
         Style::AllPlans => room.in_flight,
-    };
+    }
+}
+
+fn rank(ctx: &Ctx, row: &Row, seat: &Provider, room: &Room, maker: &Maker) -> [u32; 9] {
+    let style = style_rank(ctx, row, seat, room);
     let freshness = match room.freshness {
         Freshness::Fresh => 0,
         Freshness::Stale => 1,

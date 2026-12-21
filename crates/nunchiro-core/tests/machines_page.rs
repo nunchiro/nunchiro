@@ -1607,3 +1607,47 @@ fn pre_link_check_saves_nothing_and_link_maps_found_folders() {
         "/srv/proj"
     );
 }
+
+#[test]
+fn two_streams_discover_reverse_links_without_a_health_probe() {
+    let a = core();
+    let b = core();
+    for (local, peer, alias) in [(&a, &b, "studio"), (&b, &a, "laptop")] {
+        std::os::unix::fs::symlink(&peer.root, local.root.join("peer")).unwrap();
+        std::os::unix::fs::symlink(home::cli::path(), local.root.join("bin/nunchiro")).unwrap();
+        write_ssh(
+            &local.root,
+            r#"
+for arg; do :; done
+case "$arg" in
+  *"machine relay --stream"*)
+    export NUNCHIRO_HOME="$(cd "$NUNCHIRO_HOME/peer" && pwd -P)" || exit 1
+    export HOME="$NUNCHIRO_HOME/user"
+    exec nunchiro machine relay --stream ;;
+  *) exit 1 ;;
+esac"#,
+        );
+        let added = local.call(json!({"op":"add_machine","alias":alias,"host":"test.local"}));
+        assert!(added["Ok"].is_object(), "{added}");
+        local.call(json!({"op":"snapshot"}));
+    }
+    for (local, alias) in [(&a, "studio"), (&b, "laptop")] {
+        let reply = home::wait_until("both directions", Duration::from_secs(15), || {
+            let reply = local.call(json!({"op":"links"}));
+            if reply["Ok"]["links"]
+                .as_array()
+                .is_some_and(|v| v.len() == 2)
+            {
+                Ok(reply)
+            } else {
+                Err(reply)
+            }
+        });
+        let links = &reply["Ok"]["links"];
+        assert_eq!(links[0]["editable"], true);
+        assert_eq!(links[1]["editable"], false);
+        assert_eq!(links[1]["alias"], alias);
+        assert_eq!(links[1]["from"], links[0]["to"]);
+        assert_eq!(links[1]["to"], reply["Ok"]["machine_id"]);
+    }
+}

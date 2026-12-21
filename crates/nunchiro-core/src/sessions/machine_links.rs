@@ -45,7 +45,7 @@ fn link_state(sessions: &Sessions, alias: &str) -> String {
     }
 }
 
-/// Read-only view of all outgoing links from this core (writable and `Read only`).
+/// Local links followed by any matching reverse links advertised on live channels.
 pub(crate) fn link_views(
     sessions: &Sessions,
     home: &Path,
@@ -113,7 +113,49 @@ pub(crate) fn link_views(
             editable: true,
         });
     }
+    append_inbound(sessions, &from, &mut views);
     Ok((from, views))
+}
+
+fn append_inbound(sessions: &Sessions, local: &str, views: &mut Vec<LinkView>) {
+    let mut inbound = BTreeMap::new();
+    for view in views.iter_mut() {
+        let Some(alias) = &view.alias else { continue };
+        let Some((id, link)) = sessions
+            .remote
+            .channels
+            .get(alias)
+            .filter(|c| c.state == ChannelState::Up)
+            .and_then(|c| c.peer.as_ref())
+        else {
+            continue;
+        };
+        if id == local {
+            continue;
+        }
+        view.to.clone_from(id);
+        let Some(link) = link else { continue };
+        if !link.editable
+            || link.from != *id
+            || link.to != local
+            || !matches!(
+                link.transport.as_str(),
+                "ssh" | "tailscale" | "ssh+tailscale"
+            )
+            || !matches!(
+                link.state.as_str(),
+                "standby" | "in_use" | "offline" | "update_needed" | "updating_access"
+            )
+        {
+            continue;
+        }
+        inbound.entry(id).or_insert_with(|| LinkView {
+            alias: Some(alias.clone()),
+            editable: false,
+            ..link.clone()
+        });
+    }
+    views.extend(inbound.into_values());
 }
 
 /// RAII guard for `remote.updating_access`: guarantees cleanup even on panic or early return.

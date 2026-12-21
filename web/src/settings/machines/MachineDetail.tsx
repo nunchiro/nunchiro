@@ -409,11 +409,14 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
         <Coll label={t('machineUi.links')} count={t('machineUi.linksCount', { out: mine.filter((l) => l.editable !== false).length, in: mine.filter((l) => l.editable === false).length })}>
           <ul className="mach-links">
             {mine.map((l) => (
-              <li key={`${l.from}>${l.to}`}>
-                <button type="button" className="mach-link" onClick={(e) => acts.editLink(list.find((x) => x.alias === l.to) ?? m, l, e.currentTarget)}>
-                  {l.editable === false ? l.from : t('machinesAccess.thisMac')} → {l.to} · {accessLabel(t, l.access)}
-                  {l.editable === false && ` · ${t('machineUi.setOn', { machine: l.from })}`}
-                </button>
+              <li key={`${l.alias}:${l.from}>${l.to}`}>
+                {l.editable === false ? (
+                  <span>{l.from} → {l.to} · {accessLabel(t, l.access)} · {t('machineUi.setOn', { machine: l.from })}</span>
+                ) : (
+                  <button type="button" className="mach-link" onClick={(e) => acts.editLink(list.find((x) => x.alias === (l.alias ?? l.to)) ?? m, l, e.currentTarget)}>
+                    {t('machinesAccess.thisMac')} → {l.to} · {accessLabel(t, l.access)}
+                  </button>
+                )}
               </li>
             ))}
           </ul>

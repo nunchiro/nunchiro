@@ -71,7 +71,7 @@
 151 crates/nunchiro-core/src/machines/aliases.rs
 291 crates/nunchiro-core/src/machines/channel.rs
 178 crates/nunchiro-core/src/machines/meta.rs
-379 crates/nunchiro-core/src/machines/settings.rs
+378 crates/nunchiro-core/src/machines/settings.rs
 299 crates/nunchiro-core/src/machines/share.rs
 158 crates/nunchiro-core/src/notes.rs
 78 crates/nunchiro-core/src/opener.rs

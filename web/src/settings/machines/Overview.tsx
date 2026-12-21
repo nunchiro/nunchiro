@@ -226,10 +226,11 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
 /** Curved SVG bezier link from This Mac to a peer: connection health by stroke style, transport capsule + clickable access
  *  chip, hollow arrowhead and eye glyph for `Read only`, amber outline for `Full access`, and `Updating access` while in
  *  flight. */
-function Edge({ t, m, link, host, transport, geom, onEdit, setRef }: {
+function Edge({ t, m, link, incoming, host, transport, geom, onEdit, setRef }: {
   t: T;
   m: FleetMachine;
   link?: LinkView;
+  incoming: boolean;
   host?: string | null;
   transport?: string | null;
   geom: EdgeGeom;
@@ -246,6 +247,7 @@ function Edge({ t, m, link, host, transport, geom, onEdit, setRef }: {
       <svg className="mach-edge-svg" width={geom.w} height={geom.h} viewBox={`0 0 ${geom.w} ${geom.h}`} aria-hidden="true" focusable="false">
         <path className="mach-edge-path" d={pathD} />
         <path className="mach-edge-arrow" d={arrowD} />
+        {incoming && <path className="mach-edge-arrow" transform={`translate(${geom.sx + 1} ${geom.sy})`} d="M8 -4.5 L0 0 L8 4.5 Z" />}
       </svg>
       <span className="mach-edge-mid">
         <Transport t={t} m={m} cue={cue} />
@@ -440,6 +442,7 @@ export function MachineMap({ t, list, links, hosts = {}, transports = {}, query 
                   <Edge
                     t={t}
                     m={m}
+                    incoming={links.some((l) => l.editable === false && l.alias === m.alias)}
                     link={links.find((l) => (l.alias === m.alias || l.to === m.alias) && l.editable !== false)}
                     host={m.alias ? hosts[m.alias] : undefined}
                     transport={m.alias ? transports[m.alias] : undefined}

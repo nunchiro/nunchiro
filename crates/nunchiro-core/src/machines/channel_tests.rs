@@ -1,4 +1,4 @@
-use super::{Stop, accept, clean};
+use super::{Channel, ChannelState, Stop, accept, clean, set};
 use crate::api::{MachineReq, Request, Session};
 use crate::machines::policy::{Action, LinkAccess};
 use crate::queue::Attention;
@@ -260,4 +260,61 @@ fn clean_sanitizes_and_bounds_peer_activity() {
     row.attention.activity = Some("  \x1b[31m\n\t ".into());
     let cleaned_blank = clean("macbook", vec![row]);
     assert_eq!(cleaned_blank[0].attention.activity, None);
+}
+
+#[test]
+fn inbound_link_view_is_bound_to_the_connected_alias() {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("incoming-{}", crate::store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+    super::super::remember(&home, "studio").unwrap();
+    let mut s = Sessions::open(&home).unwrap();
+    let id = super::super::health::machine_id(&home);
+    let mut channel = Channel::new(1);
+    channel.state = ChannelState::Up;
+    s.remote.channels.insert("studio".into(), channel);
+    let registry = Mutex::new(s);
+    let stop = Stop {
+        core: Arc::default(),
+        machine: Arc::default(),
+        retry: Arc::default(),
+        pinned: Arc::new(AtomicBool::new(true)),
+        last_used: Arc::default(),
+    };
+    let frame = serde_json::json!({"type":"peer","machine_id":"peer-id","link":{
+        "from":"peer-id","to":id,"access":"read-only","transport":"ssh","state":"standby","editable":true
+    }});
+    let push = |frame: &serde_json::Value| {
+        accept(&registry, "studio", &stop, frame.to_string().as_bytes())
+    };
+    let views = || {
+        machine_links::link_views(&registry.lock().unwrap(), &home)
+            .unwrap()
+            .1
+    };
+    push(&frame);
+    push(&frame);
+    let links = views();
+    assert_eq!(links.len(), 2, "expected outbound and inbound links");
+    assert_eq!(links[0].to, "peer-id");
+    let incoming = &links[1];
+    assert!(!incoming.editable);
+    assert_eq!(incoming.alias.as_deref(), Some("studio"));
+    assert_eq!(incoming.from, "peer-id");
+    assert_eq!(incoming.to, id);
+    assert_eq!(incoming.access, LinkAccess::ReadOnly);
+    let mut unrelated = frame.clone();
+    unrelated["link"]["to"] = "elsewhere".into();
+    push(&unrelated);
+    assert_eq!(views().len(), 1);
+    push(&frame);
+    set(
+        &mut registry.lock().unwrap(),
+        "studio",
+        ChannelState::Down,
+        None,
+    );
+    assert_eq!(views().len(), 1);
+    fs::remove_dir_all(home).unwrap();
 }

@@ -38,7 +38,7 @@ const selectAgent = (app: Page, name: string) => app.locator(`#s-accounts [role=
 const detail = (app: Page, name: string) => app.locator(`#s-accounts [data-agent-detail="${name}"]`);
 
 /** Claude is a native install and Gemini an npm-global install; `codex: false` leaves Codex where its path proves nothing, `geminiAdded: false` leaves Gemini on the PATH but not in Accounts. */
-async function setup(app: Page, core: Core, { codex = true, opencode = false, geminiAdded = true } = {}) {
+async function setup(app: Page, core: Core, { cask = false, codex = true, opencode = false, geminiAdded = true } = {}) {
   const user = core.env.HOME!;
   const bin = path.join(core.home, 'bin');
   const write = (name: string, text: string) => fs.writeFileSync(path.join(user, name), `${text}\n`);
@@ -55,7 +55,8 @@ async function setup(app: Page, core: Core, { codex = true, opencode = false, ge
     fs.symlinkSync(real, path.join(bin, name));
   };
   link(path.join(user, '.local/share/claude/versions/2.1.319'), 'claude');
-  if (codex) link(path.join(user, '.codex/packages/standalone/codex'), 'codex');
+  if (cask) link(path.join(user, 'homebrew/Caskroom/codex/0.161.0/codex'), 'codex');
+  else if (codex) link(path.join(user, '.codex/packages/standalone/codex'), 'codex');
   else install(FAKE, path.join(bin, 'codex'));
   link(path.join(user, 'npm/lib/node_modules/@google/gemini-cli/cli.js'), 'gemini');
   install(FAKE, path.join(user, 'npm/bin/npm'));
@@ -227,4 +228,18 @@ test('update_ui_screen: the popover and the header in Korean', async ({ app, cor
   await expect(codex.getByRole('button', { name: '지금 업데이트' })).toBeVisible();
   await expect(codex.getByRole('button', { name: '명령 복사' })).toBeVisible();
   ownerOk(core, { op: 'agent_update_cancel', tool: 'claude' });
+});
+
+test('cask update offers the Homebrew command without starting an update', async ({ app, core }) => {
+  const starts = await setup(app, core, { cask: true });
+  await selectAgent(app, 'codex');
+  const codex = detail(app, 'codex');
+  await expect(codex.locator('.upd')).toHaveText(`New version ${NEXT}`);
+  await expect(codex.locator('summary.upd')).toBeVisible();
+  await codex.locator('.upd').click();
+  await expect(codex.locator('.upd-pop').getByText('Installed with Homebrew: run brew upgrade --cask codex')).toBeVisible();
+  await expect(codex.getByRole('button', { name: 'Update now' })).toHaveCount(0);
+  await codex.getByRole('button', { name: 'Copy command' }).click();
+  expect(await clip(app)).toEqual(['brew upgrade --cask codex']);
+  expect(starts).toEqual([]);
 });

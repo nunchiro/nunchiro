@@ -8,7 +8,7 @@ use std::{
     collections::BTreeSet,
     ffi::OsString,
     fs,
-    io::Read,
+    io::{Read, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::Stdio,
@@ -149,6 +149,9 @@ pub struct Channel {
     /// Milliseconds from starting ssh to the relay hello: the one-shot status time of the last connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u64>,
+    /// Informational only, scoped to this live stream. Never used to route or authorize requests.
+    #[serde(skip)]
+    pub(crate) peer: Option<(String, Option<super::policy::LinkView>)>,
     // The control socket's name in `mux/`.
     #[serde(skip)]
     pub slot: usize,
@@ -157,9 +160,10 @@ pub struct Channel {
     pub(crate) remote_chat: bool,
 }
 impl Channel {
-    fn new(slot: usize) -> Self {
+    pub(super) fn new(slot: usize) -> Self {
         Self {
             slot,
+            peer: None,
             remote_chat: false,
             state: ChannelState::Connecting,
             since_ms: crate::queue::now_ms(),
@@ -498,6 +502,7 @@ fn set(s: &mut Sessions, alias: &str, state: ChannelState, error: Option<String>
         return;
     };
     if channel.state == ChannelState::Up && state != ChannelState::Up {
+        channel.peer = None;
         channel.latency_ms = None;
     }
     if channel.state != state {
@@ -539,6 +544,10 @@ fn attempt(
         Ok(child) => child,
         Err(e) => return End::Lost(format!("machine {alias}: SSH {e}")),
     };
+    // Older relays drain stdin. Keep it open as the master's lifetime signal.
+    if let Some(input) = child.stdin.as_mut() {
+        let _ = writeln!(input, "{}", super::health::machine_id(home));
+    }
     let end = stream(&mut child, registry, alias, stopping, step, was_up);
     // The master's group ends here, before wait() frees its PID (and with the core: its stdin closes on exit).
     unsafe {
@@ -702,6 +711,10 @@ enum Line {
         #[serde(default)]
         capabilities: Vec<String>,
     },
+    Peer {
+        machine_id: String,
+        link: Option<super::policy::LinkView>,
+    },
     Sessions {
         sessions: Vec<Session>,
         /// The relay's `core_in_ssh_login`; absent from a relay that does not say.
@@ -825,12 +838,24 @@ fn apply_pushed_rows(
 
 // A malformed, unknown or repeated-hello line is dropped; a sessions line replaces this alias' rows.
 fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8]) {
-    let Ok(Line::Sessions {
-        sessions,
-        ssh_login,
-    }) = serde_json::from_slice(line)
-    else {
-        return;
+    let (sessions, ssh_login) = match serde_json::from_slice(line) {
+        Ok(Line::Sessions {
+            sessions,
+            ssh_login,
+        }) => (sessions, ssh_login),
+        Ok(Line::Peer { machine_id, link }) => {
+            if store::valid_id(&machine_id)
+                && machine_id != "unknown"
+                && let Ok(mut s) = registry.lock()
+                && !stopping.stopped()
+                && let Some(channel) = s.remote.channels.get_mut(alias)
+                && channel.state == ChannelState::Up
+            {
+                channel.peer = Some((machine_id, link));
+            }
+            return;
+        }
+        _ => return,
     };
     let home = {
         let Ok(s) = registry.lock() else {

@@ -872,6 +872,26 @@
   width: auto;
   height: auto;
   color: var(--text);
+  border: 1px solid currentColor;
+  gap: var(--sp-6);
+}
+.upd-pop > summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.upd-pop[open] > summary::after {
+  transform: translateY(1px) rotate(225deg);
+}
+.upd-hint {
+  width: 24ch;
+  padding: var(--sp-4) var(--sp-8);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
 }
 .upd-pop .acct-menu {
   top: calc(100% + var(--sp-4));

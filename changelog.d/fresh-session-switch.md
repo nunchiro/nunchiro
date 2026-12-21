@@ -1,1 +1,0 @@
-- Before your first message in a chat, you can pick another agent or model and the chat starts again with it, keeping your draft and images. If the new start could have looser permissions than the current one, Nunchiro hands the chat over instead.

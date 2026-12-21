@@ -1,1 +1,0 @@
-- A switch that is on now takes your theme's accent colour in Settings, the Inspector, the permission sheet and the model picker, and the main button in Settings does too. Before, they were black or white in every theme. The knob and the button label stay readable on the accent in light and dark themes.

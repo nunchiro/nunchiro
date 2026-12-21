@@ -1,1 +1,0 @@
-- You can now give This Mac and any linked peer machine a custom display name from Settings > Machines (including via the peer's More > Rename menu), while keeping the canonical machine alias intact for routing and SSH. Clearing or resetting the field restores the default machine name.

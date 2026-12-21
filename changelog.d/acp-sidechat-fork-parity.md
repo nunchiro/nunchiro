@@ -1,1 +1,0 @@
-- ACP sessions now support read-only Side chat and conversation Fork from any message (while keeping `/rewind` Claude-only), with ACP assistant replies included in handoff and Side chat previews.

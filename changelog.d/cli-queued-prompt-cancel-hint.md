@@ -1,2 +1,0 @@
-- `nunchiro agent prompt` and `nunchiro agent send` now tell you when a prompt is queued (not yet delivered) and print the exact `nunchiro agent cancel <session> <send-id>` command to drop it.
-- Ambiguous agent name errors now clean hidden formatting characters from echoed names so terminal output stays readable.

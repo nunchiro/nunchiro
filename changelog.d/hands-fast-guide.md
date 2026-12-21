@@ -1,2 +1,0 @@
-- Hands can run small groups of safe steps, point to a safe control, and show the control behind a Mac app card. Payment previews show only a grey ring.
-- Pressing Esc during a card preview dismisses the ring and leaves the chat running. You can show the ring again after it fades.

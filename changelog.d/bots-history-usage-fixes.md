@@ -1,9 +1,0 @@
-- A session that leads a project can now be told to stop: "Stop leading" is in its menu and the tree row menu.
-- Ticking "Leads this place" on a bot no longer pins it to the top model, and a later chat with a bot no longer makes its finished or paused schedule look like it is running.
-- History: "Continue" on a Claude chat that never got a reply starts fresh instead of failing, the whole row opens the conversation, and the tab you are reading stays open.
-- Search lists sessions it could not search in a closed fold, apart from the matches.
-- "Review in Decisions" opens Decisions; a template card is named for the bot, and a double-click on "Open" no longer answers it.
-- "Mark read" clears the Digest's "new" count at once, and "Edit" under a bot's Mac apps opens on that bot.
-- Antigravity quota now reads as percent used, a spotlit provider's chart line shows its own values, and "One theme" keeps the theme on screen.
-- Quick setup starts at Manual approvals instead of Full access, and says which worktrees its auto-clean removes.
-- The Room explains why you cannot type and offers to start or continue an agent; the Watch board no longer offers column moves that do nothing.

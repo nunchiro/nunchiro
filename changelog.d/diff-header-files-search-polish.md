@@ -1,3 +1,0 @@
-- The Diff header now fits a narrow side panel: the scope tabs, "All files | One file", "Diff | Full file" and the viewed count wrap onto a second row instead of being cut off, and the Commit button and Refresh stay whole.
-- Each file in the Diff names the file first, in bold, with its folder in muted text after it. In a narrow panel the folder shrinks first, so two files in the same folder are always told apart.
-- The Files "Search files" box is one clean field again, without a second border drawn inside the first.

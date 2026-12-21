@@ -1,1 +1,0 @@
-- `gh pr create` and `git commit` no longer ask for publish approval when a quoted title or body contains `#`, single-quoted backticks, or words such as "release notes" alongside a separate step.

@@ -1,2 +1,0 @@
-- Closing the last session in a deleted folder, temporary `.scratch/` workspace, or linked git worktree no longer keeps it in the project sidebar as an empty ghost project, while preserving existing pins, groups, and custom names.
-- Worktree auto-clean now records and surfaces the exact reason a merged worktree was not removed yet (such as untracked files, `.scratch/` leftovers, uncommitted changes, or an active session) in worktree status details and logs.

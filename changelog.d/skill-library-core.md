@@ -1,1 +1,0 @@
-- Added a read-through multi-file skill library that discovers project-local, Nunchiro vault, and user skills (`.agents`, `.claude`, `.codex`, `.gemini`) without modifying existing files, per-seat skill selection and runtime projection for Claude Code, Codex CLI, Antigravity, and generic ACP agents, and `nunchiro skill list`, `find`, and `get` CLI commands.

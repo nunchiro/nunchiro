@@ -1,4 +1,0 @@
-- Settings fields no longer save, submit or close Settings while you are still composing a Korean or Japanese syllable.
-- Settings shows the scope bar's status pills with their colors, offers Try again when Notes cannot be read, and no longer says there are no widgets while the list is loading.
-- Chat typography resets from its section header, and the reset can be undone.
-- Onboarding, macOS permissions, In-app browser and other Settings pages have calmer, more consistent details.

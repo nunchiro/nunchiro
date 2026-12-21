@@ -1,1 +1,0 @@
-- Bot details now include a local Skills section to attach skills from local Claude, Agents, Codex, or Nunchiro folders to a single bot, with a reversible move-from-global backup and one-click global restore.

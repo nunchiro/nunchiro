@@ -1,6 +1,0 @@
-- Cmd+W closes the split you are in before it closes the tab, and closing a split with an agent in it only hides the agent: it keeps running, and only shells end.
-- Cmd+Z runs the Undo offer on screen, such as bringing back a closed tab, also from an empty message box and from Edit > Undo. With no offer, or in a box with words, it undoes your typing as before.
-- A message you started in a split is still there when you open that split again.
-- Diff shows added and removed lines in clearly visible green and red in Warm Charcoal, Stone Light and other muted themes.
-- Diff opens wider on large windows, its buttons and the Files buttons wrap instead of being cut off in a narrow panel, and it opens on your first tracked change and leaves out Nunchiro's own untracked playbook file.
-- Esc over the board's Columns dialog or a theme's `…` menu closes only that, and the theme menu opens downward when there is no room above it.

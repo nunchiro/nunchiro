@@ -1,3 +1,0 @@
-- Mac apps: a stop now holds for work that was already waiting. After you revoke an app, after its time is over, or after Nunchiro Hands restarts, a bot's waiting read or action no longer reaches the app, and a list of apps no longer names an app that was just revoked.
-- Mac apps: when a stop cannot be saved to disk, Nunchiro now tells you "not saved" instead of reporting success, and nothing of Nunchiro Hands runs until the stop is saved or you press Resume Hands.
-- Mac apps: after you stop Nunchiro Hands, no Calendar, Reminders or Shortcuts change can start in the moment before it quits.

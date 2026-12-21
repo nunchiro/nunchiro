@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "nunchiro"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "libc",
  "nunchiro-core",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "nunchiro-core"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "ignore",
  "libc",
@@ -352,14 +352,14 @@ dependencies = [
 
 [[package]]
 name = "nunchiro-safety"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "nunchiro-vocab",
 ]
 
 [[package]]
 name = "nunchiro-vocab"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "schemars",
  "serde",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "nunchiro-wire"
-version = "0.1.101"
+version = "1.0.100"
 dependencies = [
  "nunchiro-vocab",
  "schemars",

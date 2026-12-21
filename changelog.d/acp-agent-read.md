@@ -1,1 +1,0 @@
-- `nunchiro agent read` (and the MCP `agent_read` tool) now reads an ACP agent's chat: `screen` gives its messages as `user:` and `assistant:` lines with the turn state last, and `transcript` gives its chat events as JSON lines. Before, the screen read came back empty and the transcript read failed. After the agent ends, the read says its chat is not kept.

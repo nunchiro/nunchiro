@@ -1,1 +1,0 @@
-- Imported skills now run read-only with web and outbound tools disabled. OpenRouter staffing limits and harness choices save together.

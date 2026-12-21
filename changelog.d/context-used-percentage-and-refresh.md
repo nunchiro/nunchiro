@@ -1,1 +1,0 @@
-- Claude sessions now base the context ring, context widget, and handover threshold on Claude's reported context fill (while keeping token counts in the tooltip), skip synthetic zero-usage lines mid-turn, and refresh the active context ring every 30 seconds while working.

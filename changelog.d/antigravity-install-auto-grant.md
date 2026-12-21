@@ -1,1 +1,0 @@
-- Installing or upgrading Antigravity from Settings no longer asks you to approve it a second time: the runtime you just installed, whose download matched its pinned checksum, starts approved. Any later edit to its `agents.toml` entry still asks again, and agents you add yourself still need your approval.

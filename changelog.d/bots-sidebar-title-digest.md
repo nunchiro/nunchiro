@@ -1,6 +1,0 @@
-- The Bots group in the sidebar has its own New bot and Open Bots buttons, and each bot there shows its face. With no bot yet, Set up opens New bot with the office notes chosen.
-- You can give your main bot your own role title in place of Chief, when you first name it or later on its Bot page.
-- View options and All machines are no longer cut off beside a narrow sidebar.
-- You can open the Digest again after Mark read: from the command palette, from Settings > Notifications or from Bots.
-- Searching Settings for "bots" offers Open Bots. A schedule on a bot's page opens that schedule.
-- Worker models are set in one place, Bots under Models and limits, and no longer also in Settings > Team.

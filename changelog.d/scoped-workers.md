@@ -1,1 +1,0 @@
-- Workers can use pinned skill bundles, request named Claude MCP servers, and wear an approved project bot's role without taking over its chat. Delegated workers can propose memory lessons for review.

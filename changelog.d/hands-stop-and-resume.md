@@ -1,2 +1,0 @@
-- Hands: a card that lets an agent use a Mac app is now approved in the Nunchiro window on this Mac only. You can still say no from anywhere.
-- Hands: when you stop Hands (⌃⌥⌘., the menu bar or the Hands panel) it stays stopped, also after Nunchiro or the helper starts again, and Calendar, Notes, Reminders and Shortcuts stop with it. "Resume Hands" in the panel ends the stop. When you end the access of one chat to one app, the panel shows that too, and a Yes on a new request for that app also ends it.

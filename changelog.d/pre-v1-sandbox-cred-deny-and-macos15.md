@@ -1,2 +1,0 @@
-- Release builds now require macOS 15 (Sequoia) or later on Apple silicon (macOS 15.2 or later for Nunchiro Hands Screen Recording features).
-- Approved script widgets and board integration sources can no longer read `~/.npmrc`, `~/.cargo/credentials.toml`, `~/.cargo/credentials`, `~/.pypirc`, `~/.gemini`, or `~/.config/gcloud` inside the macOS sandbox.

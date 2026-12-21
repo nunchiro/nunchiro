@@ -1,2 +1,0 @@
-- Bottom status bar now shows a quiet clickable chip when installed provider CLIs have updates available, opening Settings > Providers directly.
-- Settings > Providers now shows a numeric update badge on its sidebar entry, inline update badges on outdated provider rows, and an opt-in idle auto-update toggle (off by default) that updates supported tools only when no live sessions of that tool are running and never touches Homebrew Cask installs.

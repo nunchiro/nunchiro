@@ -1,5 +1,0 @@
-- Keep the Reach control visible in Permissions & Approvals when `life.reach` is on so you can toggle it back off without editing settings files.
-- Support `--no-mcp` on `nunchiro session start` and `nunchiro agent start`, and list offending private connector or server names in browser reach refusals.
-- Add an explicit Private Reach opt-in toggle in Bot Details (off by default) and an actionable recovery hint when Layer 1 `nunchiro life` bridges refuse a seat without private Reach.
-- Hand browser control back to the agent when closing a browser payment hand-off card, and prevent Take over from broadcasting control or maximising when no browser page is open.
-- Exit non-zero with provider-specific install and PATH recovery guidance when starting a session for an uninstalled agent CLI.

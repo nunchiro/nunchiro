@@ -1,2 +1,0 @@
-- Settings > Usage > Limits now deduplicates shared Claude, Codex, and Antigravity accounts across linked machines under `All machines` (matching optional non-secret account fingerprints or agreeing reset timestamps within ±120s, keeping the freshest reading and updating the `Accounts` count while keeping distinct accounts separate).
-- Settings > Team replaces the 4-button preset strips for `Lead turn budget` and `Hand over at context` with compact numeric steppers (1–1000 turns and 50–95% context) plus an inline `None` toggle and default reset button.

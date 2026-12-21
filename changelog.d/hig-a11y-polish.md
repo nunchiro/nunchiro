@@ -1,5 +1,0 @@
-- Accessibility pass: the counts on an open project's status bars, cached Antigravity quota pills, and the reasons a machine cannot start a session or a remote branch cannot change now stay readable; the start list keeps those machines reachable with the keyboard.
-- The Link dialog in Settings > Machines keeps Tab inside the dialog and returns focus to the control that opened it; a machine card is now announced with its status.
-- The project and agent menus on the landing page show a focus ring for keyboard users; the Inspector schedule switch uses the same ink look as the Settings switches; small buttons reach the 24 pixel target size.
-- A very long machine name is cut with an ellipsis in the project location popover, and two missing spacing and divider values are fixed.
-- The Working and Compacting lines in chat, and the Working mark on board cards, the room and dialogs, no longer spin; only the plan strip does.

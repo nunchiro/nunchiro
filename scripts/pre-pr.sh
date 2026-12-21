@@ -39,6 +39,10 @@ step() {
 }
 git log --format=%B "$base..HEAD" > "$tmp/messages"
 step "commit messages" sh scripts/check-messages.sh "$tmp/messages"
+if [ -f .github/scripts/comment-check.py ] && [ -f architecture/comment-baseline.tsv ]; then
+  step "comment-check (warn-only)" python3 -B .github/scripts/comment-check.py \
+    --base "$base" --mode ratchet --baseline architecture/comment-baseline.tsv --warn-only
+fi
 step "cargo fmt --all --check" cargo fmt --all --check
 step "web typecheck" pnpm --dir web typecheck
 step "page-free web specs" env WEB_CORE_LIST=.github/scripts/page-free.txt \

@@ -4247,6 +4247,35 @@
             "why"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "harness": {
+              "type": "string"
+            },
+            "key": {
+              "const": "roles.model",
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "role",
+            "harness",
+            "model",
+            "why"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -8504,6 +8533,95 @@
             "do"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "model_intel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "model_scout",
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "refresh": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "do",
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "do": {
+              "const": "model_ignore",
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cohort": {
+              "type": "string"
+            },
+            "do": {
+              "const": "model_outcome",
+              "type": "string"
+            },
+            "kept_pct": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "outcome": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "model",
+            "cohort",
+            "level",
+            "outcome"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9852,6 +9970,32 @@
       ],
       "type": "object"
     },
+    "ModelAdoptAsk": {
+      "description": "Details for a 1-click model adoption card proposed via `ConfigProposal::ModelAdopt`.",
+      "properties": {
+        "before_model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "harness",
+        "model"
+      ],
+      "type": "object"
+    },
     "ModelRule": {
       "additionalProperties": false,
       "description": "`follow`: the agent's own newest model, and a task's level picks within it. `pinned`: this model, whatever is asked.",
@@ -10409,6 +10553,16 @@
             },
             "expected": {
               "type": "string"
+            },
+            "model_adopt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModelAdoptAsk"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "type": {
               "const": "config_change",

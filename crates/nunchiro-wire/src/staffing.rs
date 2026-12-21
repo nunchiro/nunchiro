@@ -32,6 +32,13 @@ impl Style {
 pub enum ConfigProposal {
     #[serde(rename = "team.style")]
     Style { value: Style, why: String },
+    #[serde(rename = "roles.model")]
+    ModelAdopt {
+        role: String,
+        harness: String,
+        model: String,
+        why: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,6 +71,23 @@ pub enum LibraryReq {
         project: PathBuf,
     },
     ForgetPace,
+    ModelIntel,
+    ModelScout {
+        model: String,
+        #[serde(default)]
+        refresh: bool,
+    },
+    ModelIgnore {
+        model: String,
+    },
+    ModelOutcome {
+        model: String,
+        cohort: String,
+        level: String,
+        outcome: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept_pct: Option<u8>,
+    },
 }
 
 #[cfg(test)]

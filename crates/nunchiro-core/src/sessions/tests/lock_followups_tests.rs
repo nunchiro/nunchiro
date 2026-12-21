@@ -177,3 +177,53 @@ fn codex_switch_reads_the_hooks_check_off_the_lock() {
     drop(core);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn model_scout_runs_off_sessions_registry_lock() {
+    let home = scratch("scout-off-lock");
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let req = Request::Approval(crate::api::ApprovalReq::Library {
+        action: nunchiro_wire::staffing::LibraryReq::ModelScout {
+            model: "sonnet".into(),
+            refresh: false,
+        },
+    });
+    let res = Sessions::run_off_lock_io(registry.lock().unwrap(), &home, req);
+    assert!(
+        res.is_ok(),
+        "ModelScout must be handled off the Sessions registry lock"
+    );
+    let _ = registry.lock().unwrap().handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn empty_codex_models_cache_produces_zero_discovered_models() {
+    let home = scratch("empty-codex-cache");
+    let codex_home = home.join("codex-empty");
+    fs::create_dir_all(&codex_home).unwrap();
+    fs::write(codex_home.join("models_cache.json"), r#"{"models":[]}"#).unwrap();
+    crate::agent_permission::CODEX_HOME_IN_TEST.set(Some(codex_home));
+    let mut core = Sessions::open(&home).unwrap();
+    let reply = core.handle(Request::Approval(crate::api::ApprovalReq::Library {
+        action: nunchiro_wire::staffing::LibraryReq::ModelIntel,
+    }));
+    crate::agent_permission::CODEX_HOME_IN_TEST.set(None);
+    let _ = core.handle(Request::Stop);
+    let Ok(Reply::Text { text }) = reply else {
+        panic!("expected Reply::Text from ModelIntel, got {reply:?}");
+    };
+    let val: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        val["discovery"]["unseen_models"],
+        serde_json::json!([]),
+        "empty models_cache.json must produce zero discovered models (no fallback leak)"
+    );
+    let state = crate::model_intel::scout::load_state(&home);
+    assert!(
+        !state.known_models.contains("gpt-6.1-terra"),
+        "fallback catalog models must not leak into known_models: {:?}",
+        state.known_models
+    );
+    let _ = fs::remove_dir_all(&home);
+}

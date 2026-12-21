@@ -1,4 +1,5 @@
 import { library, type Style } from '../wire/library';
+import { ModelIntelBanner } from './ModelIntelBanner';
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
@@ -216,6 +217,7 @@ export function StylePresets({ core, t, project }: Context) {
         </button>
       </div>
       <ErrorLine t={t} error={error || paceError || forgetError} />
+      <ModelIntelBanner core={core} t={t} />
     </section>
   );
 }

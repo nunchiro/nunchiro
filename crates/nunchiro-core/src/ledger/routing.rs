@@ -39,6 +39,18 @@ impl Task {
             .position(|r| r.receipt == receipt && !r.assigned && r.session.is_none())
             .ok_or_else(|| "operation not granted".into())
     }
+
+    pub(crate) fn writer_seat_model(&self, seat: &Seat) -> Option<String> {
+        let non_empty =
+            |m: Option<&str>| m.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        non_empty(seat.route.as_ref().and_then(|r| r.model.as_deref())).or_else(|| {
+            self.staffing
+                .iter()
+                .rev()
+                .find(|r| r.session.as_deref() == Some(seat.session.as_str()))
+                .and_then(|r| non_empty(r.route.as_ref().and_then(|rt| rt.model.as_deref())))
+        })
+    }
 }
 
 impl Ledger {

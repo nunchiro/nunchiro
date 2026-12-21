@@ -1644,3 +1644,148 @@ fn explicit_acp_review_starts_the_named_adapter_and_checks_live_model() {
     assert_eq!(seen.unwrap().as_str(), "google");
     verdict.unwrap();
 }
+
+fn seed_writer_task_with_model(
+    home: &std::path::Path,
+    project: &std::path::Path,
+    model: &str,
+) -> (Ledger, Task) {
+    let ledger = Ledger::open(home);
+    let (task, _) = ledger
+        .make(project, None, "track model outcome", &[], false, 1)
+        .unwrap();
+    let stamp = nunchiro_vocab::RouteStamp {
+        harness: nunchiro_vocab::Harness("claude".into()),
+        maker: nunchiro_vocab::Maker("anthropic".into()),
+        pool: nunchiro_vocab::PoolId("claude:own".into()),
+        billing: nunchiro_vocab::Billing::Plan,
+        model: Some(model.into()),
+        effort: None,
+        level: Some("standard".into()),
+        machine: "local".into(),
+        bot: None,
+        bot_rev: None,
+        rule: "pin".into(),
+        why: "test writer route".into(),
+        style: "balanced".into(),
+        at_ms: 1,
+        maker_seen: None,
+    };
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats.push(Seat {
+                session: "s-writer".into(),
+                name: "Builder".into(),
+                role: "Builder".into(),
+                writes: true,
+                briefed: false,
+                worktree: None,
+                at: 2,
+                bot: None,
+                family: None,
+                kind: Some(AgentKind::Claude),
+                follows: None,
+                brief_delivery: None,
+                briefed_by: None,
+                keep_open: false,
+                caps: None,
+                verdict: None,
+                route: Some(stamp.clone()),
+            });
+            Ok(true)
+        })
+        .unwrap();
+    (ledger, task)
+}
+
+#[test]
+fn owner_close_records_model_outcome_only_once_on_open_to_closed_transition() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(tmp.path()).unwrap();
+    let project = home.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut builder = crate::roles::Roles::open(&home).get("builder").unwrap();
+    builder.model = Some("sonnet".into());
+    crate::roles::Roles::open(&home).save(builder).unwrap();
+
+    let (_ledger, task) = seed_writer_task_with_model(&home, &project, "sonnet");
+    let reg = Mutex::new(Sessions::open(&home).unwrap());
+
+    // First owner `done` transitions open -> closed: must record 1 Kept.
+    dispatch(
+        &reg,
+        None,
+        task_req("done", Some(&task.id), "", &project, None),
+    )
+    .unwrap();
+    // Second owner `done` is an idempotent retry on an already-closed task: must NOT increment Kept.
+    dispatch(
+        &reg,
+        None,
+        task_req("done", Some(&task.id), "", &project, None),
+    )
+    .unwrap();
+    // Owner `drop` on an already-done task: must NOT record Discarded.
+    dispatch(
+        &reg,
+        None,
+        task_req("drop", Some(&task.id), "", &project, None),
+    )
+    .unwrap();
+
+    let stats = crate::model_intel::stats::load_stats(&home);
+    let row = stats
+        .cohorts
+        .get("sonnet|builder|standard")
+        .expect("sonnet builder cohort must be recorded once");
+    assert_eq!(row.kept, 1, "retry done must not double-count Kept");
+    assert_eq!(
+        row.discarded, 0,
+        "drop on already-done task must not record Discarded"
+    );
+}
+
+#[test]
+fn owner_close_credits_actual_writer_seat_model_not_mutable_roles_preset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(tmp.path()).unwrap();
+    let project = home.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut builder = crate::roles::Roles::open(&home).get("builder").unwrap();
+    builder.model = Some("sonnet".into());
+    crate::roles::Roles::open(&home)
+        .save(builder.clone())
+        .unwrap();
+
+    let (_ledger, task) = seed_writer_task_with_model(&home, &project, "sonnet");
+
+    // Owner changes Builder's preset to `opus` before closing the task that ran `sonnet`.
+    builder.model = Some("opus".into());
+    crate::roles::Roles::open(&home).save(builder).unwrap();
+
+    let reg = Mutex::new(Sessions::open(&home).unwrap());
+    dispatch(
+        &reg,
+        None,
+        task_req("done", Some(&task.id), "", &project, None),
+    )
+    .unwrap();
+
+    let stats = crate::model_intel::stats::load_stats(&home);
+    let sonnet_kept = stats
+        .cohorts
+        .get("sonnet|builder|standard")
+        .map_or(0, |r| r.kept);
+    let opus_kept = stats
+        .cohorts
+        .get("opus|builder|standard")
+        .map_or(0, |r| r.kept);
+    assert_eq!(
+        sonnet_kept, 1,
+        "actual writer model sonnet must be credited"
+    );
+    assert_eq!(
+        opus_kept, 0,
+        "mutable roles.json preset opus must not be credited"
+    );
+}

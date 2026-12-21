@@ -118,6 +118,7 @@ pub mod ledger; // ticket 990 slice g: the job ledger
 pub mod library;
 pub mod libs;
 pub mod liveness; // ORCH-2 O2-05: seat state and the item stall watch (Phase 0b: shadow only)
+pub mod model_intel; // 3-layer grounded model intelligence & new-model discovery
 pub mod notes; // ticket 990 slice h: accepted notes
 mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
 pub mod policy; // ORCH-2 O2-09: profiles, the 6 x 6 policy rows, rules U1-U7

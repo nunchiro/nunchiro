@@ -299,6 +299,7 @@ fn sample_owner_asks() -> Vec<(&'static str, OwnerAsk)> {
                 after: nunchiro_wire::staffing::Style::OnePlan,
                 why: "why".into(),
                 expected: "x".into(),
+                model_adopt: None,
             },
         ),
         (

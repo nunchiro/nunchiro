@@ -13,6 +13,7 @@ export function LibraryCard({ d, core, t }: { d: Decision; core: CoreClient; t: 
   const card = d.owner;
   if (card?.type !== 'skill_install' && card?.type !== 'config_change') return null;
   const install = card.type === 'skill_install';
+  const adopt = card.type === 'config_change' ? card.model_adopt : undefined;
   const send = async (apply: boolean) => {
     setBusy(true);
     try {
@@ -26,7 +27,7 @@ export function LibraryCard({ d, core, t }: { d: Decision; core: CoreClient; t: 
   return (
     <div role="group" className="deccard hosted sd-card" data-item={d.id}>
       <div className="dwh">
-        <b>{install ? plain(card.name) : t('library.style')}</b>
+        <b>{install ? plain(card.name) : adopt ? t('library.modelAdoptTitle') : t('library.style')}</b>
       </div>
       <div className="dc-item">
         {install ? (
@@ -35,6 +36,13 @@ export function LibraryCard({ d, core, t }: { d: Decision; core: CoreClient; t: 
             <p>{card.findings.map((k) => t(`library.${k}`)).join(' · ') || t('library.clear')}</p>
             <p>{t('library.ceiling')}</p>
             <code style={{ overflowWrap: 'anywhere' }}>SHA-256 {card.expected}</code>
+          </>
+        ) : adopt ? (
+          <>
+            <p>{plain(card.why)}</p>
+            <p>
+              {plain(adopt.role)} · {plain(adopt.harness)} · {plain(adopt.before_model ?? t('library.modelDefault'))} → <b>{plain(adopt.model)}</b>
+            </p>
           </>
         ) : (
           <>

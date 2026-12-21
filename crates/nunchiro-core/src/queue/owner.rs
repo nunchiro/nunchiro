@@ -3,6 +3,17 @@ use super::*;
 use crate::hands::lease::lease_sentence as mac_lease_sentence;
 use crate::hands::signin::card_text;
 
+/// Details for a 1-click model adoption card proposed via `ConfigProposal::ModelAdopt`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ModelAdoptAsk {
+    pub role: String,
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_model: Option<String>,
+    pub model: String,
+}
+
 /// v1a-23: what an owner item asks the owner to do, with what the core saw when the session asked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -21,6 +32,8 @@ pub enum OwnerAsk {
         after: nunchiro_wire::staffing::Style,
         why: String,
         expected: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model_adopt: Option<ModelAdoptAsk>,
     },
     /// Approve a widget or integration source folder at the hash shown when it was asked.
     Approval {
@@ -570,7 +583,13 @@ fn owner_text(ask: &OwnerAsk) -> String {
         },
         OwnerAsk::EffectUnknown { .. } => effect_unknown_text(ask),
         OwnerAsk::SkillInstall { name, .. } => format!("Install skill {name}?"),
-        OwnerAsk::ConfigChange { .. } => "Change staffing style?".into(),
+        OwnerAsk::ConfigChange {
+            model_adopt: Some(m),
+            ..
+        } => format!("Adopt {} ({}) for {}?", m.model, m.harness, m.role),
+        OwnerAsk::ConfigChange {
+            model_adopt: None, ..
+        } => "Change staffing style?".into(),
         _ => owner_text_more(ask),
     }
 }

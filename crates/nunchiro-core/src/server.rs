@@ -164,6 +164,12 @@ fn dispatch_owner_tree_or_close<'a>(
             .ok_or_else(|| "session registry unavailable".to_string())
             .and_then(|mut s| s.handle(Request::Tree(TreeReq::TreeEdit { edit }))));
     }
+    if crate::sessions::library::is_model_scout(&request) {
+        drop(sessions);
+        return Ok(crate::sessions::library::run_model_scout_off_lock(
+            home, request,
+        ));
+    }
     crate::sessions::close_request_off_lock(sessions, home, request, false, relock)
 }
 

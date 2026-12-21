@@ -1,0 +1,9 @@
+{
+  "ai_judge_not_owner_preference": "internal: pure guard refusing AI judge scores from being recorded as owner preferences in model-stats.json",
+  "baseline_model_entry_invalid": "internal: compile-time bundled models.toml integrity guard tested in unit tests and never triggered by window requests",
+  "baseline_parse_failed": "internal: compile-time bundled models.toml TOML parser guard tested in unit tests and never triggered by window requests",
+  "baseline_raw_scores_forbidden": "internal: compile-time legal guard ensuring bundled models.toml never embeds raw numeric score tables",
+  "baseline_source_url_invalid": "internal: compile-time bundled models.toml HTTPS source URL guard tested in unit tests",
+  "baseline_version_unsupported": "internal: compile-time bundled models.toml schema version guard tested in unit tests",
+  "model_stats_cohort_invalid": "guard: owner model outcome cohort and level slug validation for model-stats.json"
+}

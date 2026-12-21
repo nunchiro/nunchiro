@@ -14,7 +14,7 @@ import { fleetFrom, setFleet, type Fleet, type FleetMachine, type StatusReply } 
 import { readPermissions } from '../agents/newDefaults';
 import { aliasFor, MachineRow, sshPlain, SshError, target, type Alias, type Channel, type Machine, type RowActs, type T } from './MachineRow';
 import { PairMachine, type MachineSet } from './PairMachine';
-import { anyWritable, FleetRow, MachineList, MachineMap, SoloCard, type Placement } from './Overview';
+import { anyWritable, linksOutCount, FleetRow, MachineList, MachineMap, SoloCard, type Placement } from './Overview';
 import { MachineDetail, type DetailActs, type PolicyPatch } from './MachineDetail';
 import { LinkModal } from './LinkModal';
 import { machineCall, policyCall, type PolicyOp } from '../../machines/wire';
@@ -205,7 +205,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     {error && sshPlain(t, error) ? <div role="alert" data-error="plain"><SshError t={t} text={error} /></div> : <ErrorLine t={t} error={error} className="" foreign retry={fleet === null ? loadAll : undefined} />}
     {fleet === null && <p role="status">{t('machines.loading')}</p>}
     {/* The header count includes This Mac; the link and offline counts only once another machine is linked. */}
-    {fleet && <PageSummary parts={[[t('summary.machines'), n], [t('machineUi.sumLinks'), n > 1 && (links.length || peers.length)], [t('machineUi.sumOffline'), n > 1 && peers.filter((m) => !m.online).length]]} />}
+    {fleet && <PageSummary parts={[[t('summary.machines'), n], [t('machineUi.sumLinks'), n > 1 && linksOutCount(links, peers.length)], [t('machineUi.sumOffline'), n > 1 && peers.filter((m) => !m.online).length]]} />}
     {fleet && n === 1 && <SoloCard t={t} m={list[0]!} open={open === list[0]!.id} onOpen={() => toggleOpen(list[0]!.id)} />}
     {fleet && n > 1 && <>
       {anyWritable(list) && <FleetRow t={t} value={fleet.runsOn} localName={list.find((m) => m.local)?.name} busy={busy} onChange={(v) => void policy('set', { target: { kind: 'this_mac' }, fleet_runs_on: v })} />}
@@ -236,7 +236,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
             query={query}
             open={open}
             onOpen={toggleOpen}
-            onEdit={(m, from) => openLink({ edit: { machine: m, link: links.find((l) => l.alias === m.alias || l.to === m.alias) } }, from)}
+            onEdit={(m, from) => openLink({ edit: { machine: m, link: links.find((l) => l.alias === m.alias && l.editable !== false) } }, from)}
             onQuickLink={linkNew}
           />
         : <MachineList t={t} list={list} big={big} query={query} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}

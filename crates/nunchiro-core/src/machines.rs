@@ -22,6 +22,7 @@ pub mod share; // ticket 1050
 pub mod tailscale;
 mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
+pub(crate) use channel::learn_peer;
 pub use channel::{
     Channel, ChannelState, PROTOCOL, accepts, control_path, core_in_ssh_login,
     login_session_matters, parse_relay_envelope, private_dir, relay_accepts, ssh_login,
@@ -887,6 +888,7 @@ fn finish_dispatch(
     }
     let mut routes_to_save = None;
     if persist_health && let Reply::Health { health } = &reply {
+        channel::learn_peer(&sessions, alias, &health.machine.id);
         sessions
             .remote
             .health

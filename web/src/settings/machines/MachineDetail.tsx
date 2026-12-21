@@ -178,8 +178,8 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
   const pct = h?.health.power?.source === 'battery' ? h.health.power.pct : null;
   const cores = h?.hw.cores ?? 0;
   const heavyAuto = Math.max(1, Math.floor(cores / 5));
-  const mine = m.local ? links : links.filter((l) => l.alias === m.alias || l.to === m.alias || l.from === m.alias);
-  const peerLink = !m.local ? links.find((l) => (l.alias === m.alias || l.to === m.alias) && l.editable !== false) : undefined;
+  const mine = m.local ? links : links.filter((l) => l.alias === m.alias);
+  const peerLink = !m.local ? links.find((l) => l.alias === m.alias && l.editable !== false) : undefined;
   const isTs = !m.local && isTailscaleMachine({ linkTransport: peerLink?.transport, transport: row?.transport, host: row?.host, savedHost: row?.saved?.host, alias: m.alias });
   const rules = m.policy?.when ?? DEFAULT_WHEN;
   const inFolders = projects.filter((p) => m.projects[p]).length;
@@ -408,17 +408,21 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
       {mine.length > 0 && (
         <Coll label={t('machineUi.links')} count={t('machineUi.linksCount', { out: mine.filter((l) => l.editable !== false).length, in: mine.filter((l) => l.editable === false).length })}>
           <ul className="mach-links">
-            {mine.map((l) => (
-              <li key={`${l.alias}:${l.from}>${l.to}`}>
-                {l.editable === false ? (
-                  <span>{l.from} → {l.to} · {accessLabel(t, l.access)} · {t('machineUi.setOn', { machine: l.from })}</span>
-                ) : (
-                  <button type="button" className="mach-link" onClick={(e) => acts.editLink(list.find((x) => x.alias === (l.alias ?? l.to)) ?? m, l, e.currentTarget)}>
-                    {t('machinesAccess.thisMac')} → {l.to} · {accessLabel(t, l.access)}
-                  </button>
-                )}
-              </li>
-            ))}
+            {mine.map((l) => {
+              const peer = list.find((x) => x.alias === l.alias);
+              const name = peer?.name || l.alias;
+              return (
+                <li key={`${l.alias}:${l.from}>${l.to}`}>
+                  {l.editable === false ? (
+                    <span>{name} → {t('machinesAccess.thisMac')} · {accessLabel(t, l.access)} · {t('machineUi.setOn', { machine: name ?? '' })}</span>
+                  ) : (
+                    <button type="button" className="mach-link" onClick={(e) => acts.editLink(peer ?? m, l, e.currentTarget)}>
+                      {t('machinesAccess.thisMac')} → {name} · {accessLabel(t, l.access)}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </Coll>
       )}

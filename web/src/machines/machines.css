@@ -162,7 +162,7 @@
 .mach-edge.offline .mach-edge-arrow { fill: var(--muted); stroke: var(--muted); }
 .mach-edge.offline.error .mach-edge-arrow { fill: var(--bad); stroke: var(--bad); }
 /* After the state colours and as specific as the `error` one: a `Read only` arrow stays hollow in every state. */
-.mach-edge.read .mach-edge-svg .mach-edge-arrow { fill: var(--page); stroke-width: 1.5; }
+.mach-edge .mach-edge-svg .mach-edge-arrow.hollow { fill: var(--page); stroke-width: 1.5; }
 /* Two separate capsules on the line, both filled, so the curve passes behind them and never through their text:
    the transport above, the access pill centred on the line (the shift is half the transport row). */
 .mach-edge-mid { position: relative; z-index: 2; display: inline-flex; flex-direction: column; align-items: center; gap: var(--sp-4); transform: translateY(calc(-1 * var(--sp-8) - var(--sp-2))); }

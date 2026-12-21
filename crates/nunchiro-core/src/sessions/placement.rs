@@ -611,6 +611,7 @@ fn assemble_fleet<'a>(
                     peer.last_error = None;
                     peer.health = Some(snap.clone());
                     if let Ok(mut s) = lock() {
+                        crate::machines::learn_peer(&s, &peer.alias, &snap.machine.id);
                         s.remote.health.insert(peer.alias.clone(), snap);
                     }
                 }

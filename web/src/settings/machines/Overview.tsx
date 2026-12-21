@@ -109,8 +109,8 @@ export function matchesMachine(m: FleetMachine, query: string): boolean {
   return hay.includes(needle);
 }
 
-const linksOutCount = (links: LinkView[], peerCount: number) =>
-  links.filter((l) => l.editable !== false).length || peerCount;
+export const linksOutCount = (links: LinkView[], peerCount: number) =>
+  links.length ? links.filter((l) => l.editable !== false).length : peerCount;
 
 const linksOutText = (t: T, n: number) =>
   n === 0 ? t('machineUi.linksOut.none') : n === 1 ? t('machineUi.linksOut.one') : t('machineUi.linksOut.many', { n });
@@ -230,7 +230,7 @@ function Edge({ t, m, link, incoming, host, transport, geom, onEdit, setRef }: {
   t: T;
   m: FleetMachine;
   link?: LinkView;
-  incoming: boolean;
+  incoming?: LinkView;
   host?: string | null;
   transport?: string | null;
   geom: EdgeGeom;
@@ -246,8 +246,8 @@ function Edge({ t, m, link, incoming, host, transport, geom, onEdit, setRef }: {
     <span ref={setRef} className={`mach-edge ${connOf(m)}${m.error ? ' error' : ''}${access === 'read-only' ? ' read' : ''}${access === 'full-access' ? ' full' : ''}${m.updating ? ' upd' : ''}`} data-edge={m.id}>
       <svg className="mach-edge-svg" width={geom.w} height={geom.h} viewBox={`0 0 ${geom.w} ${geom.h}`} aria-hidden="true" focusable="false">
         <path className="mach-edge-path" d={pathD} />
-        <path className="mach-edge-arrow" d={arrowD} />
-        {incoming && <path className="mach-edge-arrow" transform={`translate(${geom.sx + 1} ${geom.sy})`} d="M8 -4.5 L0 0 L8 4.5 Z" />}
+        <path className={access === 'read-only' ? 'mach-edge-arrow hollow' : 'mach-edge-arrow'} d={arrowD} />
+        {incoming && <path className={incoming.access === 'read-only' ? 'mach-edge-arrow hollow' : 'mach-edge-arrow'} transform={`translate(${geom.sx + 1} ${geom.sy})`} d="M8 -4.5 L0 0 L8 4.5 Z" />}
       </svg>
       <span className="mach-edge-mid">
         <Transport t={t} m={m} cue={cue} />
@@ -442,8 +442,8 @@ export function MachineMap({ t, list, links, hosts = {}, transports = {}, query 
                   <Edge
                     t={t}
                     m={m}
-                    incoming={links.some((l) => l.editable === false && l.alias === m.alias)}
-                    link={links.find((l) => (l.alias === m.alias || l.to === m.alias) && l.editable !== false)}
+                    incoming={links.find((l) => l.editable === false && l.alias === m.alias)}
+                    link={links.find((l) => l.alias === m.alias && l.editable !== false)}
                     host={m.alias ? hosts[m.alias] : undefined}
                     transport={m.alias ? transports[m.alias] : undefined}
                     geom={geom}

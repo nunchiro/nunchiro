@@ -1610,6 +1610,10 @@ fn pre_link_check_saves_nothing_and_link_maps_found_folders() {
 
 #[test]
 fn two_streams_discover_reverse_links_without_a_health_probe() {
+    connected_cores();
+}
+
+fn connected_cores() -> (Core, Core) {
     let a = core();
     let b = core();
     for (local, peer, alias) in [(&a, &b, "studio"), (&b, &a, "laptop")] {
@@ -1650,4 +1654,38 @@ esac"#,
         assert_eq!(links[1]["from"], links[0]["to"]);
         assert_eq!(links[1]["to"], reply["Ok"]["machine_id"]);
     }
+    (a, b)
+}
+
+#[test]
+fn restarted_headless_peer_advertises_reverse_link() {
+    let (mut a, mut b) = connected_cores();
+    a.guard.stop();
+    b.guard.stop();
+    write_ssh(&b.root, "exit 1");
+    for c in [&mut b, &mut a] {
+        let path = format!("{}:/usr/bin:/bin", c.root.join("bin").display());
+        c.guard = home::spawn_serve(
+            &c.root,
+            &[
+                ("HOME", c.root.join("user").to_str().unwrap()),
+                ("PATH", &path),
+                ("NUNCHIRO_SSH", c.root.join("bin/ssh").to_str().unwrap()),
+            ],
+        );
+    }
+    a.call(json!({"op":"snapshot"}));
+    home::wait_until(
+        "reverse link after restart",
+        Duration::from_secs(15),
+        || {
+            let reply = a.call(json!({"op":"links"}));
+            let incoming = &reply["Ok"]["links"][1];
+            if incoming["editable"] == false && incoming["alias"] == "studio" {
+                Ok(())
+            } else {
+                Err(reply)
+            }
+        },
+    );
 }

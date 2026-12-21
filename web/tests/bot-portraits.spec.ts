@@ -260,13 +260,13 @@ test('bot_portrait_studio_and_gallery_s01: gallery shows S01 avatars, studio sup
   const studio = page.locator('[data-bot-face-studio]');
   await expect(studio).toBeVisible();
   const presets = studio.locator('.face-preset-grid .face-preset-btn');
-  await expect(presets).toHaveCount(29);
+  await expect(presets).toHaveCount(31);
   const sources = await presets.locator('img').evaluateAll((imgs) => imgs.map((img) => img.getAttribute('src')));
-  expect(new Set(sources).size).toBe(29);
+  expect(new Set(sources).size).toBe(31);
   // At desktop width the original nine still fit across, with the extra presets wrapping below.
   const tops = await presets.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
   expect(new Set(tops.slice(0, 9)).size).toBe(1);
-  expect(tops[28]).toBeGreaterThan(tops[0]);
+  expect(tops[30]).toBeGreaterThan(tops[0]);
 
   // User explicitly chooses a connected agent; prompt reflects Sunlit PixelBot style + team anti-duplicate roster.
   await expect(studio.locator('[data-face-agent-opt="claude"]')).toBeVisible();

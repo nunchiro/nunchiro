@@ -2851,7 +2851,7 @@ fn template_installed_reach_sidecar_is_never_deleted_when_private_reach_toggled_
         .unwrap()
     };
 
-    // (a) Template-installed bot with { private: true, web: None, hands: false } (e.g. morning-chief):
+    // (a) Template-installed bot with { private: true, web: None, hands: false } (e.g. daily-chief):
     // toggling Private Reach off must keep reach.json with private = false (NEVER delete it).
     let Reply::Team { teammates, .. } = save_bot(None, "ChiefTemplate", None) else {
         panic!("expected Reply::Team");
@@ -2899,7 +2899,7 @@ fn template_installed_reach_sidecar_is_never_deleted_when_private_reach_toggled_
         })
     );
 
-    // (b) Template-installed bot with { private: false, web: None, hands: false } (20/28 templates):
+    // (b) Template-installed bot with { private: false, web: None, hands: false }:
     // toggling Private Reach on then off must keep reach.json on disk with private = false.
     let Reply::Team { teammates, .. } = save_bot(None, "DefaultTemplate", None) else {
         panic!("expected Reply::Team");

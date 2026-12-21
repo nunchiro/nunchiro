@@ -454,7 +454,7 @@ fn parse_github_slug_validates_repo_and_dispatch_off_lock_runs() {
     let Reply::BotTemplates { templates } = list else {
         panic!("expected BotTemplates reply");
     };
-    assert_eq!(templates.len(), 28);
+    assert_eq!(templates.len(), 23);
     let staged = dispatch_off_lock(
         &registry,
         None,

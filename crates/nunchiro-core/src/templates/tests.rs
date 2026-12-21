@@ -62,9 +62,9 @@ pub(super) fn write_bundle_dir(dir: &Path, manifest: &str, soul: &str) {
 #[test]
 fn all_shipped_templates_pass_check() {
     let keys = catalog::keys();
-    assert_eq!(keys.len(), 28);
+    assert_eq!(keys.len(), 23);
     let list = catalog::list_info();
-    assert_eq!(list.len(), 28);
+    assert_eq!(list.len(), 23);
     for key in keys {
         let bundle = catalog::get(key).unwrap_or_else(|| panic!("missing catalog key {key}"));
         let checked = check_bundle(&bundle, ReachCeiling::home(), true)
@@ -85,16 +85,16 @@ fn all_shipped_templates_pass_check() {
                 );
             }
         }
-        if *key == *"nightly-audit" {
+        if *key == *"security-redteam" {
             let routine = checked
                 .parts
                 .iter()
                 .find(|p| p.id == "routine:0")
-                .expect("nightly-audit routine:0");
+                .expect("security-redteam routine:0");
             let cmd = routine
                 .precheck
                 .as_deref()
-                .expect("nightly-audit routine must surface verbatim precheck");
+                .expect("security-redteam routine must surface verbatim precheck");
             assert_eq!(cmd, cmd.trim());
             assert!(cmd.contains("git log"));
             assert!(crate::schedule::check_precheck(cmd).is_ok());
@@ -104,8 +104,8 @@ fn all_shipped_templates_pass_check() {
 
 #[test]
 fn deterministic_bundle_hash_matches_across_loads() {
-    let a = catalog::get("morning-chief").unwrap();
-    let b = catalog::get("morning-chief").unwrap();
+    let a = catalog::get("daily-chief").unwrap();
+    let b = catalog::get("daily-chief").unwrap();
     assert_eq!(hash_bundle(&a), hash_bundle(&b));
     let dir = scratch_dir("hash-dir");
     for (rel, body) in &a.files {
@@ -262,14 +262,7 @@ fn hidden_and_bidi_chars_are_refused() {
 fn install_writes_nothing_before_yes() {
     let home = scratch_dir("zero-writes");
     let mut sessions = Sessions::open(&home).unwrap();
-    let staged = stage_card(
-        &mut sessions,
-        Some("morning-chief".into()),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let staged = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
     assert!(!staged.installed);
     assert!(staged.bot_id.is_none());
     assert!(!home.join("bots.json").exists());
@@ -298,14 +291,7 @@ fn install_writes_nothing_before_yes() {
 fn unchecked_part_is_not_installed() {
     let home = scratch_dir("unchecked-part");
     let mut sessions = Sessions::open(&home).unwrap();
-    let staged = stage_card(
-        &mut sessions,
-        Some("morning-chief".into()),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let staged = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
 
     let applied = apply_card(&mut sessions, &staged.item_id, Some(&["bot".into()])).unwrap();
     assert!(applied.installed);
@@ -326,14 +312,7 @@ fn unchecked_part_is_not_installed() {
 fn routines_install_switched_off() {
     let home = scratch_dir("routines-off");
     let mut sessions = Sessions::open(&home).unwrap();
-    let staged = stage_card(
-        &mut sessions,
-        Some("morning-chief".into()),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let staged = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
 
     let applied = apply_card(
         &mut sessions,
@@ -355,7 +334,7 @@ fn routines_install_switched_off() {
         scheds[0].paused,
         "installed routine must always start paused (switched off)"
     );
-    assert_eq!(scheds[0].run.label, "Morning");
+    assert_eq!(scheds[0].run.label, "Daily Chief");
     assert_eq!(scheds[0].run.teammate.as_deref(), Some(bot_id.as_str()));
     assert!(
         scheds[0]
@@ -577,14 +556,7 @@ fn a_card_staged_after_outside_content_starts_unchecked() {
             .collect();
         (stored, shown)
     };
-    let owner = stage_card(
-        &mut sessions,
-        Some("morning-chief".into()),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let owner = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
     let (stored, shown) = ticked(&mut sessions, &owner.item_id);
     for part in ["bot", "skill:brief-style"] {
         assert!(stored.contains(&(part.into(), true)), "{part}: {stored:?}");
@@ -607,7 +579,7 @@ fn a_card_staged_after_outside_content_starts_unchecked() {
     crate::team::mark_outside(&home, &caller.id, crate::team::Source::Web).unwrap();
     let staged = stage_card(
         &mut sessions,
-        Some("morning-chief".into()),
+        Some("daily-chief".into()),
         None,
         None,
         Some(&caller),
@@ -626,7 +598,7 @@ fn a_card_staged_after_outside_content_starts_unchecked() {
 #[test]
 fn all_shipped_templates_declare_typed_grants_and_bundled_portraits() {
     let keys = catalog::keys();
-    assert_eq!(keys.len(), 28);
+    assert_eq!(keys.len(), 23);
     for key in keys {
         let bundle = catalog::get(key).expect("catalog bundle");
         let manifest_text = std::str::from_utf8(bundle.files.get("bot.toml").unwrap()).unwrap();
@@ -654,7 +626,7 @@ fn all_shipped_templates_declare_typed_grants_and_bundled_portraits() {
 fn installing_shipped_template_commits_bundled_portrait_sidecar() {
     let home = scratch_dir("bundled-face");
     let mut sessions = Sessions::open(&home).unwrap();
-    let staged = stage_card(&mut sessions, Some("pr-watcher".into()), None, None, None).unwrap();
+    let staged = stage_card(&mut sessions, Some("pr-manager".into()), None, None, None).unwrap();
     let applied = apply_card(&mut sessions, &staged.item_id, Some(&["bot".into()])).unwrap();
     let bot_id = applied.bot_id.expect("installed bot id");
     let sidecar = crate::team::face::read(&home, &bot_id).expect("bundled face sidecar");
@@ -669,7 +641,7 @@ fn installing_shipped_template_commits_bundled_portrait_sidecar() {
 }
 
 #[test]
-fn morning_chief_install_retires_seeded_morning_brief_and_keeps_evening_brief() {
+fn daily_chief_install_retires_seeded_morning_brief_and_keeps_evening_brief() {
     let home = scratch_dir("morning-dedupe");
     let mut sessions = Sessions::open(&home).unwrap();
     let team = Team::open(&home);
@@ -702,20 +674,29 @@ fn morning_chief_install_retires_seeded_morning_brief_and_keeps_evening_brief() 
     assert!(seeded.iter().any(|e| e.at == "08:30"));
     assert!(seeded.iter().any(|e| e.at == "18:00"));
 
-    let staged = stage_card(
-        &mut sessions,
-        Some("morning-chief".into()),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    // Evening and open loops share the bot but must leave the morning preset alone.
+    let staged = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
     apply_card(
         &mut sessions,
         &staged.item_id,
-        Some(&["bot".into(), "routine:0".into(), "skill:brief-style".into()]),
+        Some(&[
+            "bot".into(),
+            "routine:1".into(),
+            "routine:2".into(),
+            "skill:brief-style".into(),
+        ]),
     )
     .unwrap();
+    assert!(
+        sessions
+            .schedules
+            .list()
+            .unwrap()
+            .iter()
+            .any(|e| e.at == "08:30")
+    );
+    let staged = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
+    apply_card(&mut sessions, &staged.item_id, Some(&["routine:0".into()])).unwrap();
 
     let after = sessions.schedules.list().unwrap();
     assert!(
@@ -724,24 +705,24 @@ fn morning_chief_install_retires_seeded_morning_brief_and_keeps_evening_brief() 
     );
     assert!(
         after.iter().any(|e| e.at == "07:30"),
-        "morning-chief 07:30 routine must be present: {after:?}"
+        "daily-chief 07:30 routine must be present: {after:?}"
     );
     assert!(
         after.iter().any(|e| e.at == "18:00"),
         "seeded 18:00 evening brief must remain: {after:?}"
     );
-    assert_eq!(after.len(), 2);
+    assert_eq!(after.len(), 4);
 
     // Re-running seed_presets never brings back the retired 08:30 brief.
     crate::schedule::seed_presets(&mut sessions, 0, &|_| 0);
     let rechecked = sessions.schedules.list().unwrap();
-    assert_eq!(rechecked.len(), 2);
+    assert_eq!(rechecked.len(), 4);
     assert!(!rechecked.iter().any(|e| e.at == "08:30"));
     let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
-fn morning_chief_mid_apply_rollback_restores_seeded_morning_brief() {
+fn daily_chief_mid_apply_rollback_restores_seeded_morning_brief() {
     let home = scratch_dir("morning-rollback");
     let mut sessions = Sessions::open(&home).unwrap();
     let team = Team::open(&home);
@@ -769,7 +750,7 @@ fn morning_chief_mid_apply_rollback_restores_seeded_morning_brief() {
     crate::schedule::seed_presets(&mut sessions, 0, &|_| 0);
     assert_eq!(sessions.schedules.list().unwrap().len(), 2);
 
-    let bundle = catalog::get("morning-chief").unwrap();
+    let bundle = catalog::get("daily-chief").unwrap();
     let checked = check_bundle(&bundle, ReachCeiling::home(), true).unwrap();
     let chosen = ["bot", "routine:0", "skill:brief-style"]
         .into_iter()
@@ -798,22 +779,15 @@ fn morning_chief_mid_apply_rollback_restores_seeded_morning_brief() {
 }
 
 #[test]
-fn fresh_home_morning_chief_install_still_seeds_evening_brief_and_skips_morning() {
-    let home = scratch_dir("fresh-morning-chief");
+fn fresh_home_daily_chief_install_still_seeds_evening_brief_and_skips_morning() {
+    let home = scratch_dir("fresh-daily-chief");
     let mut sessions = Sessions::open(&home).unwrap();
     let team = Team::open(&home);
     let home_dir = team.home();
     fs::create_dir_all(&home_dir).unwrap();
 
-    // No Chief yet: install morning-chief first on a fresh home.
-    let staged = stage_card(
-        &mut sessions,
-        Some("morning-chief".into()),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    // No Chief yet: install daily-chief first on a fresh home.
+    let staged = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
     apply_card(
         &mut sessions,
         &staged.item_id,
@@ -846,7 +820,7 @@ fn fresh_home_morning_chief_install_still_seeds_evening_brief_and_skips_morning(
     let after = sessions.schedules.list().unwrap();
     assert!(
         after.iter().any(|e| e.at == "07:30"),
-        "morning-chief 07:30 routine must be present: {after:?}"
+        "daily-chief 07:30 routine must be present: {after:?}"
     );
     assert!(
         after.iter().any(|e| e.at == "18:00"),
@@ -854,14 +828,14 @@ fn fresh_home_morning_chief_install_still_seeds_evening_brief_and_skips_morning(
     );
     assert!(
         !after.iter().any(|e| e.at == "08:30"),
-        "seeded 08:30 morning brief must be skipped when morning-chief is already installed: {after:?}"
+        "seeded 08:30 morning brief must be skipped when daily-chief is already installed: {after:?}"
     );
     assert_eq!(after.len(), 2);
     let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
-fn owner_enabled_morning_brief_is_not_deleted_when_morning_chief_installs_paused() {
+fn owner_enabled_morning_brief_is_not_deleted_when_daily_chief_installs_paused() {
     let home = scratch_dir("owner-enabled-morning");
     let mut sessions = Sessions::open(&home).unwrap();
     let team = Team::open(&home);
@@ -900,14 +874,7 @@ fn owner_enabled_morning_brief_is_not_deleted_when_morning_chief_installs_paused
         .pause(&morning_id, false, 0, &|_| 0)
         .unwrap();
 
-    let staged = stage_card(
-        &mut sessions,
-        Some("morning-chief".into()),
-        None,
-        None,
-        None,
-    )
-    .unwrap();
+    let staged = stage_card(&mut sessions, Some("daily-chief".into()), None, None, None).unwrap();
     apply_card(
         &mut sessions,
         &staged.item_id,
@@ -927,10 +894,10 @@ fn owner_enabled_morning_brief_is_not_deleted_when_morning_chief_installs_paused
     let chief_routine = after
         .iter()
         .find(|e| e.at == "07:30")
-        .expect("morning-chief 07:30 routine must be present");
+        .expect("daily-chief 07:30 routine must be present");
     assert!(
         chief_routine.paused,
-        "morning-chief 07:30 routine installs paused"
+        "daily-chief 07:30 routine installs paused"
     );
     let evening = after
         .iter()
@@ -957,7 +924,7 @@ fn confirmed_install(target: &str, import: bool) -> Request {
 fn owner_builtin_template_confirmed_installs_directly_without_decision_card() {
     let home = scratch_dir("direct");
     let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
-    let req = confirmed_install("morning-chief", false);
+    let req = confirmed_install("daily-chief", false);
     let reply = dispatch::dispatch_off_lock(&registry, None, req.clone()).unwrap();
     let sessions = &mut *registry.lock().unwrap();
     assert!(sessions.queue.owner_items().is_empty());
@@ -1027,4 +994,42 @@ fn session_caller_confirmed_builtin_is_refused() {
     assert!(sessions.queue.owner_items().is_empty());
     assert!(Team::open(&home).list().unwrap().is_empty());
     fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn specialists_ship_with_safe_grants() {
+    for key in ["ci-build-doctor", "migration-guardian"] {
+        let bundle = catalog::get(key).unwrap_or_else(|| panic!("missing specialist {key}"));
+        let checked = check_bundle(&bundle, ReachCeiling::home(), true).unwrap();
+        assert_eq!(checked.manifest.bot.key, key);
+        assert!(!checked.manifest.bot.reach.private);
+        assert!(!checked.manifest.bot.reach.hands);
+        assert_eq!(
+            checked.manifest.grants.native_mcp,
+            Some(crate::api::NativeMcp::Off)
+        );
+        assert_eq!(checked.manifest.bot.reach.web, WebSpec::None);
+    }
+}
+
+#[test]
+fn legacy_catalog_keys_resolve_without_replacing_existing_portraits() {
+    for (old, current) in [
+        ("pr-watcher", "pr-manager"),
+        ("pr-closer", "pr-manager"),
+        ("morning-chief", "daily-chief"),
+        ("evening-chief", "daily-chief"),
+        ("open-loops", "daily-chief"),
+        ("nightly-audit", "security-redteam"),
+        ("release-notes", "release-guardian"),
+        ("change-watcher", "researcher"),
+        ("deep-researcher", "researcher"),
+    ] {
+        assert!(!catalog::keys().contains(&old));
+        assert_eq!(
+            catalog::get(old).unwrap().files,
+            catalog::get(current).unwrap().files
+        );
+        assert!(crate::team::face_presets::bundled_png(old).is_some());
+    }
 }

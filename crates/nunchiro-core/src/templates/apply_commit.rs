@@ -360,6 +360,7 @@ fn install_routines(
     journal: &mut RollbackJournal,
 ) -> Result<(), String> {
     let mut added_schedule = false;
+    let mut added_morning_brief = false;
     for (idx, routine) in checked.manifest.routines.iter().enumerate() {
         if !chosen.contains(&format!("routine:{idx}")) {
             continue;
@@ -407,8 +408,9 @@ fn install_routines(
             }
         }
         added_schedule = true;
+        added_morning_brief |= routine.page.as_deref() == Some("brief");
     }
-    if added_schedule && checked.manifest.bot.key == "morning-chief" {
+    if added_morning_brief && checked.is_catalog && checked.manifest.bot.key == "daily-chief" {
         journal.retired_schedules = crate::schedule::retire_seeded_morning_brief(sessions)?;
     }
     if added_schedule {

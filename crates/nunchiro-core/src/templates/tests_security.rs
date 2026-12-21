@@ -344,7 +344,7 @@ fn non_catalog_template_with_routine_inputs_is_refused() {
 
     // Defense-in-depth: apply_commit refuses writing an alongside sidecar when is_catalog is false.
     let mut forged = check_bundle(
-        &catalog::get("evening-chief").unwrap(),
+        &catalog::get("daily-chief").unwrap(),
         ReachCeiling::home(),
         true,
     )
@@ -354,7 +354,7 @@ fn non_catalog_template_with_routine_inputs_is_refused() {
     fs::create_dir_all(&team_home).unwrap();
     let canon_home = fs::canonicalize(&team_home).unwrap();
     let chosen: std::collections::BTreeSet<String> =
-        ["bot", "routine:0"].into_iter().map(String::from).collect();
+        ["bot", "routine:1"].into_iter().map(String::from).collect();
     let known = std::collections::BTreeSet::from([canon_home.to_string_lossy().into_owned()]);
     let commit_err = super::apply::exercise_mid_apply_rollback(
         &mut sessions,

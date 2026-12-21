@@ -10,7 +10,7 @@ type St = 'need' | 'fail' | 'work' | 'idle' | 'ended' | 'dead' | 'shut';
 /** A patch by label: `parent` names another label; `age` in minutes; `asks` pending permission asks. */
 type P = { st?: St; parent?: string; kind?: 'claude' | 'codex'; machine?: string; asks?: number; age?: number; children?: number };
 type Machine = string | { machine: string; access: string };
-type Opts = { machines?: Machine[]; gone?: { project: string; name: string }[] };
+type Opts = { now?: number; listed?: { project: string; path: string; label: string }[]; machines?: Machine[]; gone?: { project: string; name: string }[] };
 
 const MIN = 60_000;
 
@@ -20,7 +20,7 @@ async function harness(app: Page, opts: Opts = {}) {
   const sockets: { send(m: string): void }[] = [];
   const apply = (raw: string) => {
     const msg = JSON.parse(raw);
-    const now = Date.now();
+    const now = opts.now ?? Date.now();
     const id = (label: string) => (msg.sessions ?? []).find((s: { label: string }) => s.label === label)?.id;
     for (const s of msg.sessions ?? []) {
       const p = patches[s.label];
@@ -50,8 +50,8 @@ async function harness(app: Page, opts: Opts = {}) {
       const r = frame?.request;
       const ok = (body: unknown) => ws.send(JSON.stringify({ id: frame!.id, response: { Ok: body } }));
       if (r?.op === 'machine_status' && !r.label) return ok({ type: 'machines', machines: (opts.machines ?? []).map((m) => ({ status: 'x', channel: { state: 'up' }, ...(typeof m === 'string' ? { machine: m, access: 'full' } : m) })) });
-      if (r?.op === 'worktree' && r.operation === 'list' && opts.gone)
-        return ok({ type: 'worktree', worktrees: opts.gone.map((g) => ({ project: g.project, path: `${g.project}/.wt/${g.name}`, branch: `feat/${g.name}`, label: g.name, missing: true })) });
+      if (r?.op === 'worktree' && r.operation === 'list' && (opts.gone || opts.listed))
+        return ok({ type: 'worktree', worktrees: opts.listed ?? (opts.gone ?? []).map((g) => ({ project: g.project, path: `${g.project}/.wt/${g.name}`, branch: `feat/${g.name}`, label: g.name, missing: true })) });
       server.send(m);
     });
     server.onMessage((m) => ws.send(typeof m === 'string' && JSON.parse(m).event === 'snapshot' ? apply((last = m)) : m));
@@ -200,10 +200,12 @@ test('head_bars: blue, orange, red, green in that order; 1 is a bare bar, 2+ has
 
 test('machines: none of it with one Mac; with two, a filter that hides rows but never changes the bars, Group by Machine as a band, a pill on remote rows', async ({ app, core }) => {
   const { p, ids, patch } = nunchiro(core);
-  ids['remote-bench'] = core.wtShell(p, 'remote-bench').id;
+  const bench = core.wtShell(p, 'remote-bench');
+  ids['remote-bench'] = bench.id;
   ids['remote-ask'] = core.wtShell(p, 'remote-ask').id;
   const machines: string[] = [];
-  const set = await harness(app, { machines });
+  // This Mac also lists the same path. Its empty local row must not replace the remote session.
+  const set = await harness(app, { machines, listed: [{ project: p, path: bench.cwd, label: 'local-bench' }] });
   await openWindow(app, {}, core);
   set({ ...patch, 'remote-bench': { st: 'work', age: 8 } });
   // One machine: no filter, no machine word, no pill; the View menu holds the toggle only.
@@ -322,7 +324,10 @@ test('filter_never_changes_done_counts: finished sessions and merged worktrees o
   const { p, ids, patch } = nunchiro(core);
   core.wtShell(p, 'far');
   core.shell(p, 'finished');
-  const set = await harness(app, { machines: ['macbook'], gone: [{ project: p, name: 'merged-a' }] });
+  // The closed seat is one minute old and must still be on today's local calendar day.
+  const now = new Date().setHours(12, 0, 0, 0);
+  await app.clock.setFixedTime(new Date(now));
+  const set = await harness(app, { now, machines: ['macbook'], gone: [{ project: p, name: 'merged-a' }] });
   await openWindow(app, {}, core);
   set({ ...patch, far: { st: 'work', machine: 'macbook', age: 2 }, finished: { st: 'shut', age: 1 } });
   await link(app);

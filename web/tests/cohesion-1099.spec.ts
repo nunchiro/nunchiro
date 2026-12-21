@@ -30,7 +30,10 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
   const sec = app.locator('.settings .place-sec');
   await expect(app.locator('.settings .sbody section.ssec').first()).toHaveClass(/place-sec/); // first on the page
   await expect(app.locator('.settings .sbar [data-scope-trigger]')).toContainText('nunchiro');
-  await expect(sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Always' })).toBeChecked();
+  const way = sec.getByRole('radiogroup', { name: 'Way of working' });
+  await expect(way.getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
+  await way.getByRole('radio', { name: 'Always' }).click();
+  await expect.poll(() => place(core, project).way).toBe('team');
   await expect(sec).toContainText('A fresh reviewer checks every change before the merge.');
   await expect(sec).toContainText('One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).');
   await expect(sec).toContainText('A stalled seat gets one nudge; if it stays stalled, you get asked.');
@@ -52,7 +55,7 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
 test('panel_3_day_one_line: the day-one card says the way in one sentence; Change opens the section, and the sentence follows the stored way', async ({ app, core }) => {
   const { project, team } = await leadScene(app, core);
   const line = team.locator('[data-way-card] [data-way-line]');
-  await expect(line).toHaveText('Reviewers check each task automatically · Change');
+  await expect(line).toHaveText('Reviewers check risky changes. Nunchiro tests the rest. · Change');
   await line.getByRole('button', { name: 'Change' }).click();
   await app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Manual' }).click();
   await expect.poll(() => place(core, project).way).toBe('solo');

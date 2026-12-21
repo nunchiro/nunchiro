@@ -71,8 +71,8 @@ function TeamPage({ core, t, projects, sessions }: Pick<PageContext, 'core' | 't
       </PageActions>
       <PageSummary parts={[[t('summary.teammates'), team.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Project rules: how each project's lead works. */}
-      <StylePresets core={core} t={t} project={scopeProject || placeSum?.project || projects[0]} />
       <PlaceSection core={core} t={t} projects={projects} sessions={sessions ?? []} onSummary={setPlaceSum} />
+      <StylePresets core={core} t={t} project={scopeProject || placeSum?.project || projects[0]} />
       {/* The level table and Worker models are in the Bots view (Models and limits): one line that goes there. */}
       <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
         <Row

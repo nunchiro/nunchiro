@@ -2,8 +2,19 @@ import { library, type Style } from '../wire/library';
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
+import { PLAIN } from '../plainText';
 import type { T } from '../i18n';
 import { useCoreFeature } from '../settings/useFeatureSetting';
+
+const harnesses: Record<string, string> = { claude: 'Claude', codex: 'Codex', openrouter: 'OpenRouter', gemini: 'Gemini' };
+
+function poolLabel(t: T, pool: string) {
+  const split = pool.indexOf(':');
+  if (split < 0) return pool;
+  const agent = pool.slice(0, split);
+  const account = pool.slice(split + 1);
+  return `${harnesses[agent] ?? agent} · ${account === 'own' ? t('usage.own') : account}`;
+}
 
 const SHOWN = 8;
 type Context = { core: CoreClient; t: T; project?: string };
@@ -53,8 +64,8 @@ export function SkillLibrary({ core, t, project }: Context) {
       {!!data?.roots.length && (
         <div className="lib-roots" aria-label={t('library.roots')}>
           {data.roots.map((p) => (
-            <div key={p} className="mono">
-              {p}
+            <div key={p} className="mono" title={p} data-menu="path" data-menu-arg={p}>
+              {p.split('/').filter(Boolean).slice(-2).join('/')}
             </div>
           ))}
         </div>
@@ -75,13 +86,14 @@ export function SkillLibrary({ core, t, project }: Context) {
       )}
       <div className="lib-add">
         <input
+          {...PLAIN}
           className="sinp"
           aria-label={t('library.path')}
           placeholder={t('library.path')}
           value={path}
           onChange={(e) => setPath(e.target.value)}
         />
-        <button type="button" className="btn" disabled={busy || !path.trim()} onClick={() => void stage()}>
+        <button type="button" className="btn" disabled={busy || !path.trim()} aria-busy={busy || undefined} data-idle={(!busy && !path.trim()) || undefined} onClick={() => void stage()}>
           {t('library.stage')}
         </button>
       </div>
@@ -139,7 +151,7 @@ export function StylePresets({ core, t, project }: Context) {
       </div>
       <p role="status" className="lib-note">
         {winner
-          ? t('library.preview', { pick: [winner.pool, winner.model, winner.effort].filter(Boolean).join(' · ') })
+          ? t('library.preview', { pick: [poolLabel(t, winner.pool), winner.model, winner.effort].filter(Boolean).join(' · ') })
           : t('library.unavailable')}
       </p>
       <ErrorLine t={t} error={error} />
@@ -153,7 +165,7 @@ export function PoolStatus({ core, t }: Context) {
     <div className="acts2">
       {data?.pools.map((p) => (
         <span className="tpl-chip" key={p.pool}>
-          {p.pool} · {t(`library.${p.freshness}`)} · {t('library.running', { count: p.running })}
+          {poolLabel(t, p.pool)} · {t(`library.${p.freshness}`)} · {t('library.running', { count: p.running })}
         </span>
       ))}
     </div>

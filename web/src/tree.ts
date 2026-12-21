@@ -30,6 +30,11 @@ export interface Machine {
   groups: Group[];
 }
 
+export interface ProjectHome {
+  project: string;
+  machine?: string;
+}
+
 export const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 
 export function urgencyOf(statuses: Status[]): Group['urgency'] {

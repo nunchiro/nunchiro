@@ -348,7 +348,9 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
 
   const { handoff, setHandoff, sideChats, setSideChats, openSideChat } = useSideChats({ core, sessions, t, setPaneNote }); // v2-3b
   const board = useBoardItems(boardList, sessions); // v1b-18
-  const projectList = useMemo(() => withNames(withoutClosedHeads(buildTree(sessions, settings.order, board, pt.tree.added), pt.tree), pt.tree).flatMap((m) => m.groups), [sessions, settings.order, board, pt.tree]);
+  const machineTree = useMemo(() => withNames(withoutClosedHeads(buildTree(sessions, settings.order, board, pt.tree.added), pt.tree), pt.tree), [sessions, settings.order, board, pt.tree]);
+  const projectList = useMemo(() => machineTree.flatMap((m) => m.groups), [machineTree]);
+  const projectHomes = useMemo(() => machineTree.flatMap((m) => m.groups.map((g) => ({ project: g.project, machine: m.name === 'this Mac' ? undefined : m.name }))), [machineTree]);
   const pathsKey = projectList.map((g) => g.project).join('\n');
   const projectPaths = useMemo(() => (pathsKey ? pathsKey.split('\n') : []), [pathsKey]);
   const localKey = projectList.filter((g) => ![...g.main, ...g.worktrees.flatMap((w) => w.sessions)].some((s) => s.machine)).map((g) => g.project).join('\n');
@@ -714,7 +716,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
             </Suspense>
           ) : overlay === 'settings' ? (
             <Suspense fallback={null}>
-              <SettingsView core={core} settings={settings} commands={commands.filter((c) => !c.id.startsWith('session.open.') && !fieldCommand(c.id))} update={update} focus={settingsFocus} agent={agentSheet} toast={arrange.notify} hasProject={projectList.length > 0} projects={projectList.map((g) => g.project)} sessions={sessions} current={current} project={projectList[0] ? { path: projectList[0].project, name: projectList[0].name } : null} onClose={() => setOverlay(null)} />
+              <SettingsView core={core} settings={settings} commands={commands.filter((c) => !c.id.startsWith('session.open.') && !fieldCommand(c.id))} update={update} focus={settingsFocus} agent={agentSheet} toast={arrange.notify} hasProject={projectList.length > 0} projects={projectList.map((g) => g.project)} homes={projectHomes} sessions={sessions} current={current} project={projectList[0] ? { path: projectList[0].project, name: projectList[0].name } : null} onClose={() => setOverlay(null)} />
             </Suspense>
           ) : (
             // A card's session opens as its tab; `open` closes the modal for it.

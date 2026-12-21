@@ -22,6 +22,7 @@ import type { Command } from '../keys';
 import type { Settings } from '../settings';
 import type { T } from '../i18n';
 import type { Session } from '../types';
+import type { ProjectHome } from '../tree';
 import { BUILTIN_FIELDS, BUILTIN_GROUP, BUILTIN_PAGES, NAV } from './builtin';
 
 /** The nav groups in order; a group's heading is `settings.group.<id>` (General's group has none). */
@@ -57,6 +58,7 @@ export interface PageContext {
   project: { path: string; name: string } | null;
   /** Ticket 485: the paths in the window's live project list (added folders included), as the tree shows it now. */
   projects: string[];
+  homes: ProjectHome[];
   /** Ticket 370: closes the Settings modal, for a page that opens something over the main window. */
   closeSettings: () => void;
   /** q67 look (new 1): the window's live sessions. A running agent that completed a turn proves its account signed in;

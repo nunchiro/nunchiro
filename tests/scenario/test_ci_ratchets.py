@@ -29,6 +29,27 @@ class Wired(unittest.TestCase):
         for spec in ("dead-click.spec.ts", "overlap-check.spec.ts"):
             self.assertRegex(core, re.compile(rf"^{re.escape(spec)}$", re.M))
 
+    def test_ci_guard_protects_all_gate_scripts(self):
+        guard = (ROOT / ".github/workflows/ci-guard.yml").read_text()
+        pat = re.search(r"grep -E '([^']+)'", guard).group(1)
+        gate_re = re.compile(pat)
+        for path in (
+            ".github/workflows/ci.yml",
+            ".github/scripts/ratchets.py",
+            ".github/scripts/comment-check.py",
+            ".gitleaks.toml",
+            "scripts/raw-literals.sh",
+            "scripts/raw-literal-ratchet.sh",
+            "scripts/file-size-ratchet.sh",
+            "scripts/fn-sizes.py",
+            "scripts/arch-edges.py",
+            "scripts/arch-ratchet.py",
+            "scripts/test-deadlines.py",
+        ):
+            self.assertRegex(path, gate_re, f"{path} is not protected by ci-guard.yml")
+        for ordinary in ("web/src/App.tsx", "crates/nunchiro-core/src/api.rs", "scripts/pre-pr.sh"):
+            self.assertNotRegex(ordinary, gate_re, f"{ordinary} should not trigger ci-guard.yml")
+
     @staticmethod
     def job(name):
         """One job's text of ci.yml, up to the next job."""

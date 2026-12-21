@@ -1,9 +1,7 @@
 //! Local 0600-safe persistence for adaptive pace history (`usage-history.json`).
 //! Corrupt or oversized files fall back cleanly to an empty history without crashing.
 use crate::staffing::facts::{InFlight, PoolFacts};
-use crate::staffing::pace::{
-    BurnOrigin, PaceForecast, PoolPaceHistory, forecast_pool, forecasts_for_pools,
-};
+use crate::staffing::pace::{BurnOrigin, PaceForecast, PoolPaceHistory, forecasts_for_pools};
 use nunchiro_vocab::{Billing, Freshness, PoolId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -165,7 +163,7 @@ pub fn observe_pools(
     home: &Path,
     pools: &[PoolFacts],
     in_flight: &InFlight,
-    now_secs: i64,
+    _now_secs: i64,
     local_offset_secs: i64,
     pace_learn_enabled: bool,
 ) -> UsageHistory {
@@ -192,15 +190,12 @@ pub fn observe_pools(
         };
         let seats = in_flight.count(&pool.id, pool.fingerprint.as_deref());
         let entry = history.pools.entry(pool.id.0.clone()).or_default();
-        let boost = forecast_pool(entry, pool, now_secs, local_offset_secs, true, false)
-            .is_some_and(|f| f.expiring_push);
         if entry.observe_weekly_snapshot(
             seen_at,
             resets_at,
             f64::from(left_pct),
             local_offset_secs,
             seats,
-            boost,
         ) {
             dirty = true;
         }

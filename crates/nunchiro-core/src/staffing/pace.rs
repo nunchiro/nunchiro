@@ -226,7 +226,8 @@ impl PoolPaceHistory {
     }
 
     /// Observe one fresh verified `Billing::Plan` weekly snapshot; returns `true` when state changed.
-    #[allow(clippy::too_many_arguments)]
+    /// Passive snapshots always record deltas conservatively as `BurnOrigin::Organic`, and only credit
+    /// `known_hours` / bucket deltas when the observation gap fits within one 6-hour bucket (`<= 6.0`h).
     pub fn observe_weekly_snapshot(
         &mut self,
         seen_at: i64,
@@ -234,7 +235,6 @@ impl PoolPaceHistory {
         left_pct: f64,
         local_offset_secs: i64,
         in_flight: u32,
-        surplus_boost: bool,
     ) -> bool {
         if self.last_obs.as_ref().is_some_and(|p| p.seen_at >= seen_at) {
             return false;
@@ -242,7 +242,7 @@ impl PoolPaceHistory {
         let left = sanitize(left_pct);
         let week_start = resets_at.saturating_sub(WEEK_SECS);
         let bucket = bucket_from_local_secs(seen_at.saturating_add(local_offset_secs));
-        let hours_left = ((resets_at - seen_at).max(0) as f64 / 3600.0).min(WEEK_HOURS);
+        let hours_left = (resets_at.saturating_sub(seen_at).max(0) as f64 / 3600.0).min(WEEK_HOURS);
         match self.last_obs.clone() {
             None => {
                 self.ensure_in_progress_week(week_start);
@@ -275,20 +275,18 @@ impl PoolPaceHistory {
             }
             Some(prev) => {
                 let prev_start = prev.resets_at.saturating_sub(WEEK_SECS);
-                let elapsed = ((seen_at - prev.seen_at).max(0) as f64 / 3600.0).min(WEEK_HOURS);
-                let delta = (prev.left_pct - left).max(0.0);
-                let origin = if surplus_boost && (prev.in_flight > 0 || in_flight > 0) {
-                    BurnOrigin::SurplusBoost
-                } else {
-                    BurnOrigin::Organic
-                };
-                let w = self.ensure_in_progress_week(prev_start);
-                if delta > 0.0 {
-                    w.buckets[bucket].record(origin, delta);
-                }
-                w.known_hours = (w.known_hours + elapsed).min(WEEK_HOURS);
-                if delta > 0.0 && prev.in_flight > 0 {
-                    self.record_seat_burn(delta / f64::from(prev.in_flight));
+                let elapsed_secs = seen_at.saturating_sub(prev.seen_at);
+                let elapsed_hours = elapsed_secs.max(0) as f64 / 3600.0;
+                if elapsed_hours > 0.0 && elapsed_hours <= BUCKET_HOURS {
+                    let delta = (prev.left_pct - left).max(0.0);
+                    let w = self.ensure_in_progress_week(prev_start);
+                    if delta > 0.0 {
+                        w.buckets[bucket].record(BurnOrigin::Organic, delta);
+                    }
+                    w.known_hours = (w.known_hours + elapsed_hours).min(WEEK_HOURS);
+                    if delta > 0.0 && prev.in_flight > 0 {
+                        self.record_seat_burn(delta / f64::from(prev.in_flight));
+                    }
                 }
                 self.last_obs = Some(LastObservation {
                     seen_at,

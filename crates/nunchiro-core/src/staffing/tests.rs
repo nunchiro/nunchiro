@@ -1213,3 +1213,93 @@ fn balanced_hysteresis_shifts_at_spread_stays_shifted_above_return_and_returns_a
         "shifted pool must return to preferred when gap (6) <= return_threshold (7)"
     );
 }
+
+#[test]
+fn reserve_only_pool_never_outranks_low_5h_pool_in_balanced_and_save() {
+    for style in [Style::Balanced, Style::Save] {
+        let mut w = World::new();
+        w.role.writes = true;
+        w.role.verdict = false;
+        w.role.harness = h("claude");
+        w.task = TaskFacts::default();
+        w.style = style;
+
+        let mut reserve = pool("claude:own", 10);
+        reserve.windows[0] = window("session", 80, Freshness::Fresh);
+        reserve.windows[1].resets_at = Some(NOW + 96 * 3600);
+
+        let mut low_5h = pool("codex:own", 60);
+        low_5h.windows[0] = window("session", 9, Freshness::Fresh);
+        low_5h.windows[1].resets_at = Some(NOW + 96 * 3600);
+
+        w.pools = vec![reserve, low_5h];
+        w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+        assert!(w.pace[0].1.reserve_only);
+        assert!(!w.pace[1].1.reserve_only && w.pace[1].1.low_5h);
+
+        let decision = w.choose().unwrap();
+        assert_eq!(
+            decision.stamp.pool.as_str(),
+            "codex:own",
+            "60% weekly / 9% 5h must beat 10% weekly / 80% 5h reserve_only in {style:?}"
+        );
+    }
+}
+
+#[test]
+fn balanced_applies_hysteresis_when_both_pools_qualify_for_expiring_push() {
+    let make = |claude_pct: u8, codex_pct: u8, prior: Option<&str>| {
+        let mut w = World::new();
+        w.role.writes = true;
+        w.role.verdict = false;
+        w.role.harness = h("claude");
+        w.task = TaskFacts::default();
+        w.style = Style::Balanced;
+        w.asked.prior_pool = prior.map(p);
+        let mut c = pool("claude:own", claude_pct);
+        c.windows[0] = window("session", 80, Freshness::Fresh);
+        c.windows[1].resets_at = Some(NOW + 48 * 3600);
+        let mut x = pool("codex:own", codex_pct);
+        x.windows[0] = window("session", 80, Freshness::Fresh);
+        x.windows[1].resets_at = Some(NOW + 48 * 3600);
+        w.pools = vec![c, x];
+        w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+        assert!(w.pace[0].1.expiring_push && w.pace[1].1.expiring_push);
+        w
+    };
+
+    // 1pt gap (< 15pt): Balanced stays on primary.
+    assert_eq!(
+        make(60, 61, None).choose().unwrap().stamp.pool.as_str(),
+        "claude:own",
+        "1pt gap between two expiring_push pools must stay on primary"
+    );
+    // 16pt gap (>= 15pt): Balanced shifts to alternative.
+    assert_eq!(
+        make(60, 76, None).choose().unwrap().stamp.pool.as_str(),
+        "codex:own",
+        "16pt gap between two expiring_push pools must shift to alternative"
+    );
+    // Already shifted, 10pt gap (> 7pt): Balanced stays shifted on alternative.
+    assert_eq!(
+        make(60, 70, Some("codex:own"))
+            .choose()
+            .unwrap()
+            .stamp
+            .pool
+            .as_str(),
+        "codex:own",
+        "10pt gap (> 7pt) must stay shifted on alternative"
+    );
+    // Already shifted, 6pt gap (<= 7pt): Balanced returns to primary.
+    assert_eq!(
+        make(60, 66, Some("codex:own"))
+            .choose()
+            .unwrap()
+            .stamp
+            .pool
+            .as_str(),
+        "claude:own",
+        "6pt gap (<= 7pt) must return to primary"
+    );
+}

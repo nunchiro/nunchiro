@@ -524,3 +524,42 @@ fn pace_sanitize_clamps_extreme_values_without_nan_or_inf() {
     assert!(f.replay_p80.is_finite());
     assert!(f.live_run_rate.is_finite());
 }
+
+#[test]
+fn observe_weekly_snapshot_caps_gap_credit_at_one_bucket_and_handles_i64_min() {
+    let mut hist = PoolPaceHistory::default();
+    let t0 = 1_800_000_000i64;
+    let reset1 = t0 + 7 * 86_400;
+
+    // Observe at t=0, pause for 6 days (144h), then observe before reset and advance reset.
+    assert!(hist.observe_weekly_snapshot(t0, reset1, 90.0, 0, 1));
+    let t1 = t0 + 6 * 86_400;
+    assert!(hist.observe_weekly_snapshot(t1, reset1, 40.0, 0, 1));
+    let week1_before_reset = hist
+        .weeks
+        .iter()
+        .find(|w| w.week_start_secs == reset1 - WEEK_SECS)
+        .expect("week 1 record before reset");
+    assert!(
+        week1_before_reset.known_hours < WEEK_HOURS * MIN_VALID_COVERAGE,
+        "6-day gap must not credit known_hours (got {})",
+        week1_before_reset.known_hours
+    );
+    let t2 = reset1 + 3600;
+    let reset2 = reset1 + 7 * 86_400;
+    assert!(hist.observe_weekly_snapshot(t2, reset2, 98.0, 0, 1));
+    assert!(
+        hist.valid_weeks().is_empty(),
+        "week with 6-day unmonitored gap must not become valid"
+    );
+
+    // Extreme prev.seen_at = i64::MIN must not panic on subtraction.
+    hist.last_obs = Some(LastObservation {
+        seen_at: i64::MIN,
+        resets_at: reset2,
+        left_pct: 95.0,
+        cycle_predicted_need: 10.0,
+        in_flight: 1,
+    });
+    assert!(hist.observe_weekly_snapshot(t2 + 3600, reset2, 90.0, 0, 1));
+}

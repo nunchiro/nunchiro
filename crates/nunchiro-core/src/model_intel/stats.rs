@@ -390,17 +390,21 @@ pub fn summarize_model(stats: &ModelStats, model: &str, now_ms: u64) -> Option<L
 }
 
 /// Passively record one owner-explicit task completion or drop outcome into `model-stats.json`.
-/// Zero prompt or response text is stored; only role-configured model counts are updated.
-pub fn record_task_outcome(home: &Path, role: &str, redone_before_done: bool, how: &str) {
-    let Some(model) = crate::roles::Roles::open(home)
-        .get(role)
-        .and_then(|r| r.model)
-    else {
+/// Zero prompt or response text is stored; credits the task's actual recorded writer seat model.
+pub fn record_task_outcome(
+    home: &Path,
+    model: &str,
+    role: &str,
+    redone_before_done: bool,
+    how: &str,
+) {
+    let model = model.trim();
+    if model.is_empty() || !super::valid_model_id(model) {
         return;
-    };
+    }
     let outcome = match how {
-        "done" if redone_before_done => OwnerOutcome::KeptAfterEdits { kept_pct: None },
-        "done" => OwnerOutcome::Kept,
+        "done" | "merged" if redone_before_done => OwnerOutcome::KeptAfterEdits { kept_pct: None },
+        "done" | "merged" => OwnerOutcome::Kept,
         _ => OwnerOutcome::Discarded,
     };
     let cohort = role
@@ -416,7 +420,7 @@ pub fn record_task_outcome(home: &Path, role: &str, redone_before_done: bool, ho
     };
     let _ = record_outcome(
         home,
-        &model,
+        model,
         &cohort,
         "standard",
         PreferenceOrigin::OwnerExplicit,

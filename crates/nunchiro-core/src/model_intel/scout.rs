@@ -242,7 +242,6 @@ pub fn mark_adopted(home: &Path, model: &str) -> Result<ScoutState, String> {
     let cache = openrouter::load_cache(home);
     let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = load_unlocked(home);
-    state.initialized = true;
     state.ignored_models.remove(model);
     state.known_models.insert(model.to_string());
     state.adopted_models.insert(model.to_string());
@@ -338,9 +337,12 @@ pub fn detect_existing_alerts(
     let mut alerts = Vec::new();
     for model in tracked {
         if is_canonical_slug(model) {
-            let retired_from_live =
-                !live_models.is_empty() && find_live(live_models, model).is_none();
-            let retired_from_plan = seen_has_slugs && !seen_set.contains(model);
+            let on_plan = seen_set.contains(model);
+            let retired_from_live = !live_models.is_empty()
+                && state.last_seen_prices.contains_key(model)
+                && find_live(live_models, model).is_none()
+                && !on_plan;
+            let retired_from_plan = seen_has_slugs && !on_plan;
             if retired_from_live || retired_from_plan {
                 alerts.push(ModelAlert {
                     model: model.to_string(),
@@ -506,9 +508,10 @@ fn lineage_line(
     cand_base: Option<&BaselineModel>,
     current_model: Option<&str>,
     findings: Option<&ScoutFindings>,
-    local_summary: Option<&LocalModelSummary>,
+    candidate_local: Option<&LocalModelSummary>,
+    current_local: Option<(&str, &LocalModelSummary)>,
 ) -> String {
-    if let Some(local) = local_summary {
+    if let Some(local) = candidate_local {
         return format!(
             "Local: {} (benchmark tie-break weight {:.2}; direct adoption, no trial burn).",
             local.raw_counts, local.tie_break_weight
@@ -526,7 +529,7 @@ fn lineage_line(
         })
         .or_else(|| cand_base.and_then(|b| b.supersedes.first().map(String::as_str)));
     let summary = findings.and_then(|f| f.release_notes_summary.as_deref());
-    match (supersedes, summary) {
+    let base_line = match (supersedes, summary) {
         (Some(old), Some(note)) => format!(
             "Lineage: supersedes {old} · {} (direct adoption, no trial burn).",
             sanitize_line(note, 80)
@@ -543,7 +546,11 @@ fn lineage_line(
         (None, None) => {
             "Direct adoption ready: tracks real outcomes passively without synthetic trials.".into()
         }
+    };
+    if let Some((cur, local)) = current_local {
+        return format!("Current ({cur}): {} · {base_line}", local.raw_counts);
     }
+    base_line
 }
 
 fn sanitize_line(text: &str, max: usize) -> String {
@@ -601,15 +608,27 @@ pub fn compare_model_with_stats(
     let cand_base = baseline.find(candidate);
     let curr_base = current_model.and_then(|c| baseline.find(c));
     let cand_live = find_live(live_models, candidate);
-    let local_summary = local_stats.and_then(|s| {
-        stats::summarize_model(s, candidate, now_ms)
-            .or_else(|| current_model.and_then(|cur| stats::summarize_model(s, cur, now_ms)))
-    });
+    let cand_local = local_stats.and_then(|s| stats::summarize_model(s, candidate, now_ms));
+    let curr_local = if cand_local.is_none() {
+        current_model.and_then(|cur| {
+            local_stats
+                .and_then(|s| stats::summarize_model(s, cur, now_ms))
+                .map(|summary| (cur, summary))
+        })
+    } else {
+        None
+    };
 
     let lines = vec![
         compare_axes_line(cand_base, curr_base, current_model),
         facts_line(cand_base, cand_live, findings),
-        lineage_line(cand_base, current_model, findings, local_summary.as_ref()),
+        lineage_line(
+            cand_base,
+            current_model,
+            findings,
+            cand_local.as_ref(),
+            curr_local.as_ref().map(|(cur, s)| (*cur, s)),
+        ),
     ];
 
     let mut urls: BTreeSet<String> = BTreeSet::new();
@@ -649,6 +668,17 @@ pub fn compare_model_with_stats(
         why: sanitize_line(&why_raw, WHY_MAX_CHARS),
     };
 
+    let (local_stats_summary, tie_break_weight) = if let Some(ref s) = cand_local {
+        (Some(s.raw_counts.clone()), Some(s.tie_break_weight))
+    } else if let Some((cur, ref s)) = curr_local {
+        (
+            Some(format!("Current ({cur}): {}", s.raw_counts)),
+            Some(s.tie_break_weight),
+        )
+    } else {
+        (None, None)
+    };
+
     Ok(ScoutReport {
         candidate: candidate.to_string(),
         current_model: current_model.map(String::from),
@@ -657,8 +687,8 @@ pub fn compare_model_with_stats(
         source_urls: urls.into_iter().collect(),
         proposal,
         synthetic_trial_required: false,
-        local_stats_summary: local_summary.as_ref().map(|s| s.raw_counts.clone()),
-        tie_break_weight: local_summary.map(|s| s.tie_break_weight),
+        local_stats_summary,
+        tie_break_weight,
     })
 }
 

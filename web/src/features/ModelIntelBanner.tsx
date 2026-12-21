@@ -86,6 +86,15 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
   const activeModel = report?.candidate || intel?.current_model || '';
   if (!entries.length && !alerts.length && !stats.length && !report) return null;
 
+  async function refreshIntel() {
+    try {
+      const v = await library<IntelSnapshot>(core, { do: 'model_intel' });
+      setIntel(v);
+    } catch {
+      setIntel(undefined);
+    }
+  }
+
   async function scout(model: string, refresh: boolean) {
     setBusy(true);
     setError('');
@@ -93,6 +102,7 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
     try {
       const res = await library<ScoutReply>(core, { do: 'model_scout', model, refresh });
       setReport(res.report);
+      if (refresh) await refreshIntel();
       if (res.refresh_error) setError(rawError(res.refresh_error));
     } catch (e) {
       setError(rawError(e));
@@ -107,13 +117,18 @@ export function ModelIntelBanner({ core, t }: { core: CoreClient; t: T }) {
     setNotice('');
     try {
       const role = intel?.default_role || 'Builder';
+      const fallbackHarness = entry.harness || intel?.default_harness || 'claude';
+      const baseProposal = report?.candidate === entry.model ? report.proposal : undefined;
       const proposal: ConfigProposal =
-        report?.candidate === entry.model
-          ? report.proposal
+        baseProposal && baseProposal.key === 'roles.model'
+          ? {
+              ...baseProposal,
+              harness: entry.harness || baseProposal.harness || fallbackHarness,
+            }
           : {
               key: 'roles.model',
               role,
-              harness: entry.harness || intel?.default_harness || 'claude',
+              harness: fallbackHarness,
               model: entry.model,
               why: `Adopt ${entry.model} for ${role}`,
             };

@@ -1591,6 +1591,7 @@ fn close_task_op(
     how: &str,
     now: u64,
 ) -> crate::api::Response {
+    let was_open = task.closed.is_none();
     let close_how = if how == "done" { "done" } else { "dropped" };
     let is_owner = who.session.is_none();
     let enforce_close_guard = registry
@@ -1613,14 +1614,17 @@ fn close_task_op(
         },
     )?;
     if is_owner
-        && closed.closed.is_some()
+        && was_open
+        && let Some(ref close_info) = closed.closed
         && let Some(seat) = closed.seats.iter().rev().find(|s| s.writes)
+        && let Some(model) = closed.writer_seat_model(seat)
     {
         crate::model_intel::stats::record_task_outcome(
             home,
+            &model,
             &seat.role,
             seat.follows.is_some(),
-            how,
+            &close_info.how,
         );
     }
     if (blockers.is_empty() || how == "drop")

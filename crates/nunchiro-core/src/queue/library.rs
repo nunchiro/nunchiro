@@ -217,7 +217,20 @@ fn harness_for_model(home: &Path, model: &str, fallback_harness: &str) -> String
         return "codex".into();
     }
     if let Ok((_, _, canonical)) = parse_harness(home, fallback_harness) {
-        return canonical;
+        let accepted = Roles::open(home)
+            .list()
+            .ok()
+            .and_then(|roles| {
+                roles
+                    .iter()
+                    .find(|r| r.name.eq_ignore_ascii_case("Builder"))
+                    .or_else(|| roles.first())
+                    .cloned()
+            })
+            .is_none_or(|role| build_adopted_role(home, &role, &canonical, model).is_ok());
+        if accepted {
+            return canonical;
+        }
     }
     if let Ok(entries) = crate::acp::config::load(home)
         && let Some(entry) = entries

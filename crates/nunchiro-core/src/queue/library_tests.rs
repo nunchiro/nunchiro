@@ -380,3 +380,20 @@ fn price_change_after_cache_refresh_produces_single_pricing_alert() {
     assert_eq!(alerts[0]["kind"], "pricing_changed");
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn model_scout_infers_configured_acp_harness_for_non_claude_slug_model() {
+    let home = temp_home("scout-acp-harness");
+    fs::write(
+        home.join("agents.toml"),
+        "[[agent]]\nname = \"hermes\"\ncommand = \"/usr/local/bin/hermes\"\nargs = [\"acp\"]\n",
+    )
+    .unwrap();
+    // Builder defaults to Claude, but `hermes/qwen-local` is not a valid Claude model.
+    let res = model_scout(&home, "hermes/qwen-local", false).unwrap();
+    assert_eq!(
+        res["report"]["proposal"]["harness"], "acp:hermes",
+        "scout proposal must use configured ACP harness rather than claude fallback"
+    );
+    let _ = fs::remove_dir_all(&home);
+}

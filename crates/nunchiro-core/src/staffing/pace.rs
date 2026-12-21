@@ -260,8 +260,14 @@ impl PoolPaceHistory {
                 self.finish_week(prev_start, prev.cycle_predicted_need);
                 self.trim_weeks();
                 let w = self.ensure_in_progress_week(week_start);
+                let elapsed_since_reset = seen_at.saturating_sub(week_start).max(0) as f64 / 3600.0;
+                let elapsed_since_prev =
+                    seen_at.saturating_sub(prev.seen_at).max(0) as f64 / 3600.0;
                 let initial_burn = (100.0 - left).max(0.0);
-                if initial_burn > 0.0 {
+                if initial_burn > 0.0
+                    && elapsed_since_reset <= BUCKET_HOURS
+                    && elapsed_since_prev <= BUCKET_HOURS
+                {
                     w.buckets[bucket].record(BurnOrigin::Organic, initial_burn);
                 }
                 let predicted = self.cycle_need_estimate(bucket, hours_left, left);

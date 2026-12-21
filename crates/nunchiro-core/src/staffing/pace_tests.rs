@@ -563,3 +563,26 @@ fn observe_weekly_snapshot_caps_gap_credit_at_one_bucket_and_handles_i64_min() {
     });
     assert!(hist.observe_weekly_snapshot(t2 + 3600, reset2, 90.0, 0, 1));
 }
+
+#[test]
+fn observe_weekly_snapshot_does_not_dump_unobserved_post_reset_burn_into_one_bucket() {
+    let mut h = PoolPaceHistory::default();
+    let t0 = 1_800_000_000i64;
+    let reset1 = t0 + 24 * 3600;
+    let reset2 = reset1 + 7 * 86_400;
+    // Observe 24h before reset1.
+    assert!(h.observe_weekly_snapshot(t0, reset1, 80.0, 0, 0));
+    // Disable learning for 48h across reset1, resuming 24h into the new week with 60% left.
+    assert!(h.observe_weekly_snapshot(reset1 + 24 * 3600, reset2, 60.0, 0, 0));
+    let new_week = h
+        .weeks
+        .iter()
+        .find(|w| w.week_start_secs == reset2 - WEEK_SECS)
+        .expect("new week created");
+    assert_eq!(new_week.known_hours, 0.0);
+    let total_organic: f64 = new_week.buckets.iter().map(|b| b.total_pts).sum();
+    assert_eq!(
+        total_organic, 0.0,
+        "40 unobserved post-reset points must not be dumped into one bucket"
+    );
+}

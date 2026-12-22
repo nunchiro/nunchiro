@@ -3,8 +3,10 @@
 import { KNOWN_OWNER_TYPES, plan, screenCommand, summary, type Act } from '../queue/answer';
 import { mcpLine, mcpTool } from '../decisions/readable';
 import type { T } from '../i18n';
-import { checking, type Decision, type OpenLoop, type Session } from '../types';
+import { asks, checking, type Decision, type OpenLoop, type Session } from '../types';
 import { askOf, takesWords } from '../ask/asks';
+
+export { asks }; // one list of the kinds that wait, beside `status`
 
 /** The snapshot fields V2-8e adds to an item (crates/nunchiro-core/src/queue/mod.rs `Decision`). */
 export type Item = Decision & { risky?: boolean; deny_note?: boolean; allow_always?: string; allow_scope?: string; terminal_only?: boolean; tool?: string; outward?: 'mail' | 'calendar' | 'post' | 'publish' };
@@ -96,8 +98,6 @@ export const alsoInDecisions = (d: Item) => d.kind !== 'permission' || isRisky(d
 export const withoutFront = (sessions: Session[], front: string | null) =>
   // The session still waits (its card is above its composer): `waiting` keeps types.ts `status` as it was for the Team view's seats.
   front ? sessions.map((s) => (s.id === front ? { ...s, pending: s.pending.filter(alsoInDecisions), attention: { ...s.attention, waiting: s.attention.waiting || asks(s.pending).length > 0 } } : s)) : sessions;
-/** Items that wait for the user: stale flags and background notes are row states, not decisions. */
-export const asks = <D extends Decision>(items: D[]) => items.filter((d) => d.kind !== 'stale' && d.kind !== 'background');
 /** What the Decisions pane counts as waiting ("2 waiting"): every session's asks, and the owner items it draws as cards.
  *  The Home lead's chip says the same number (seventh look, Home S2: two counts read as one being wrong). */
 export const waitingCount = (sessions: Session[], owner: Decision[]) => waitingItems(sessions, owner).length;

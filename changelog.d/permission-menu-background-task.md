@@ -1,0 +1,1 @@
+- The permission menu of an idle Claude or ACP session now opens while only a background task is still running.

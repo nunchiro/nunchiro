@@ -79,6 +79,8 @@ export function forgetContext(core: CoreClient, id: string) {
   caches.get(core)?.delete(id);
 }
 
+export const readsContext = (s: Session) => s.kind === 'claude' || s.kind === 'codex' || s.kind === 'acp';
+
 /** The context read for the visible active conversation; B15 (ticket 991): the composer's model chip reads its `model` too. */
 export function useSessionContext(core: CoreClient, session: Session | null, active: boolean, connected: boolean): SessionContext | null {
   const [visible, setVisible] = useState(document.visibilityState === 'visible');
@@ -87,7 +89,7 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
   const before = useRef<{ id: string | undefined; eligible: boolean; working: boolean } | null>(null);
   const id = session?.id;
   const olderRemote = useOlderRemoteChat(id);
-  const supported = !!session && !olderRemote && (session.kind === 'claude' || session.kind === 'codex');
+  const supported = !!session && !olderRemote && readsContext(session);
   const eligible = supported && active && connected && visible;
   const activity = session ? status(session) : null;
   const working = activity === 'working';

@@ -157,6 +157,19 @@ fn wait_working(core: &Core, id: &str) {
     });
 }
 
+/// "working" is the core's state: the agent reads and logs the prompt a moment later. A test that stops the agent, or
+/// counts its prompts before the turn ends, waits for the log first.
+fn wait_first_prompt(core: &Core) {
+    home::wait_until("the agent logged the first prompt", TIMEOUT, || {
+        let prompts = prompt_texts(core);
+        if prompts.is_empty() {
+            Err(prompts)
+        } else {
+            Ok(())
+        }
+    });
+}
+
 fn wait_idle(core: &Core, id: &str, min_seq: u64) {
     home::wait_until("acp session idle", TIMEOUT, || {
         let s = core.session(id);
@@ -233,6 +246,7 @@ fn acp_steer_timeout_keeps_text_visible() {
         .raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
     assert!(p["Ok"].is_object(), "hold-deaf prompt: {p}");
     wait_working(&core, &id);
+    wait_first_prompt(&core);
 
     let steer = core.raw(json!({"op":"steer_now","id":id,"text":"say:after-slow","seen":[]}));
     assert_eq!(steer["Ok"]["send"]["status"], "queued", "{steer}");
@@ -459,6 +473,7 @@ fn acp_steer_close_cancels_the_row() {
         .raw(json!({"op":"agent_prompt","id":id,"text":format!("hold-deaf:{}", gate.display())}));
     assert!(p["Ok"].is_object(), "{p}");
     wait_working(&core, &id);
+    wait_first_prompt(&core);
 
     let steer = core.raw(json!({"op":"steer_now","id":id,"text":"say:closed-away","seen":[]}));
     let send_id = steer["Ok"]["send"]["id"].as_str().unwrap().to_string();

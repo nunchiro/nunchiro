@@ -161,7 +161,7 @@ impl Core {
         }
     }
     fn wait(&self, name: &str) -> String {
-        crate::home::wait_until(name, Duration::from_secs(15), || {
+        home::wait_until(name, Duration::from_secs(15), || {
             match fs::read_to_string(self.home.join(name)) {
                 Ok(text) if text.ends_with('\n') => Ok(text),
                 Ok(text) => Err(format!("partial line: {text:?}")),

@@ -1,0 +1,1 @@
+- Queued messages now reach Claude Code when its input box shows a grey hint. They still wait while you have a draft.

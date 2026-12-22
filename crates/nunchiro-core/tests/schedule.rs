@@ -2959,7 +2959,7 @@ fn waiting_list(home: &Path) -> Vec<Value> {
         .clone()
 }
 fn wait_long(what: &str, done: impl FnMut() -> bool) {
-    crate::home::wait_for(what, Duration::from_secs(60), done)
+    home::wait_for(what, Duration::from_secs(60), done)
 }
 
 /// A lead's `team open` held at warning waits, and the seat opens by itself once memory is free: it gets its brief,

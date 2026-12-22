@@ -617,7 +617,7 @@ fn the_first_frame_after_a_watch_marks_the_replay_even_when_empty() {
 #[test]
 fn an_owner_request_stays_fast_while_one_session_floods() {
     fn wait_until(what: &str, ready: impl FnMut() -> bool) {
-        crate::home::wait_for(what, Duration::from_secs(30), ready)
+        home::wait_for(what, Duration::from_secs(30), ready)
     }
     let core = Core::new();
     let stop_file = core.home.join("flood.stop");

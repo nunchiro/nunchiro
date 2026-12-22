@@ -52,6 +52,7 @@ interface Props {
   hasProject: boolean;
   project: PageContext['project'];
   projects: string[];
+  homes: PageContext['homes'];
   sessions?: Session[];
   current?: Session | null;
   onClose: () => void;
@@ -122,7 +123,7 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
 /** A13: the last deep link an open took (App keeps the last one in its state, so a link seen before is not this open's). */
 const linked = { focus: 0, agent: 0 };
 
-export function SettingsView({ core, settings, commands, update, focus, agent, toast, hasProject, project, projects, sessions, current, onClose }: Props) {
+export function SettingsView({ core, settings, commands, update, focus, agent, toast, hasProject, project, projects, homes, sessions, current, onClose }: Props) {
   const rawPage = settings.settingsPage;
   const page = Object.hasOwn(MOVED_PAGES, rawPage) ? MOVED_PAGES[rawPage]! : rawPage;
   const t = makeT(settings.language, navigator.language); // V2-14a
@@ -374,7 +375,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   };
   const bindings = merge(settings.bindings);
   const searchKey = bindings['settings.search']?.[0];
-  const ctx: PageContext = { core: activeCore, t, settings, commands, update, focus: want, agent, toast, reveal: (p, at) => open(p, at, at), hasProject, project, projects, closeSettings: onClose, sessions, current };
+  const ctx: PageContext = { core: activeCore, t, settings, commands, update, focus: want, agent, toast, reveal: (p, at) => open(p, at, at), hasProject, project, projects, homes, closeSettings: onClose, sessions, current };
   // `/` jumps to search while no field takes typing; Esc keeps its old work (clears search, else closes).
   const onRootKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;

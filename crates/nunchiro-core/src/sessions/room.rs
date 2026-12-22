@@ -286,7 +286,7 @@ impl Sessions {
             }
             Request::RoomCheck { .. } => {
                 let read = log.check(&seat)?;
-                lead_first::read(self, &read);
+                lead_first::read(self, log.dir(), &read);
                 // The seat has read its inbox: a notice still queued for it would tell it about messages it has
                 // (seen with a real lead: "2 new messages" after its own check cost one more turn).
                 if let Some(entry) = self.entries.get_mut(&seat) {

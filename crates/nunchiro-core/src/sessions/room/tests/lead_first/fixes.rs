@@ -458,3 +458,24 @@ fn a_replaced_lead_gets_no_line_that_it_read_from_a_stuck_log() {
         assert_eq!((threads(&f), cards(&f).len()), (1, owners));
     }
 }
+
+#[test]
+fn an_ask_of_another_room_starts_no_time() {
+    let (mut f, lead, worker, _) = led("lx-rooms");
+    f.core.queue.acp_turn(&lead, true).unwrap();
+    let ask = asks(&mut f, &worker);
+    let other = f.session("other", &f.home.join("q"), None);
+    let asker = f.session("asker", &f.home.join("wt9"), Some(&other));
+    let mut request = send(Some(&other), Some(&log(&f)[0].thread), "Which port?");
+    if let Request::RoomSend { ask, .. } = &mut request {
+        *ask = true;
+    }
+    let same = f.call(&asker, request).unwrap().pop().unwrap();
+    assert_eq!((&same.id, &same.thread), (&ask, &log(&f)[0].thread));
+    assert_eq!(check(&mut f, &other).len(), 1);
+    assert_eq!(right(&mut f).delivered, None, "the Lead read nothing");
+    assert_eq!(lines(&f, &lead), ["queued"]);
+    check(&mut f, &lead);
+    assert!(right(&mut f).delivered.is_some());
+    reply(&mut f, &lead, &ask, "8080").unwrap();
+}

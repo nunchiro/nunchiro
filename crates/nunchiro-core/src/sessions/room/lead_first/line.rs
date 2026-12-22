@@ -4,6 +4,7 @@ use crate::api::{AgentKind, Reply};
 use crate::room::{Kind, Message};
 use crate::sessions::{Entry, Sessions};
 use record::{At, Right};
+use std::path::Path;
 
 const LINE: &str = "a question of a worker waits for you: run nunchiro agent check";
 const ANSWER_MS: i64 = 3 * 60_000;
@@ -165,9 +166,10 @@ fn arrived(s: &mut Sessions, id: &str, right: Right) {
     record::set(s, id, At::Lead(Right { delivered, ..right }));
 }
 
-pub(in crate::sessions::room) fn read(s: &mut Sessions, messages: &[Message]) {
+/// `dir`: the room that was read. Another room can hold the same thread name and message id.
+pub(in crate::sessions::room) fn read(s: &mut Sessions, dir: &Path, messages: &[Message]) {
     for m in messages.iter().filter(|m| m.kind == Kind::Ask) {
-        let newest = |q: &&Question| q.message == m.id;
+        let newest = |q: &&Question| q.message == m.id && q.dir == dir;
         let Some(q) = s.room.lead.get(&m.thread).filter(newest).cloned() else {
             continue;
         };

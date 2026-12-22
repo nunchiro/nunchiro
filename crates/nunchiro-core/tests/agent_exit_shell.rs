@@ -125,7 +125,7 @@ fn call_as(home: &Path, token: &str, request: Request) -> Response {
 }
 
 fn wait(what: &str, done: impl FnMut() -> bool) {
-    home::wait_for(what, Duration::from_secs(20), done)
+    crate::home::wait_for(what, Duration::from_secs(20), done)
 }
 
 /// The user's own terminal keys (the terminal view's `send_text`).

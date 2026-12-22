@@ -3,7 +3,6 @@ name = "nunchiro"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-autotests = false
 
 [dependencies]
 nunchiro-core = { path = "../nunchiro-core" }
@@ -22,19 +21,3 @@ required-features = ["measure"]
 
 [dev-dependencies]
 tungstenite = "0.30" # S6: the window's WebSocket in the core-swap test
-
-[[test]]
-name = "joined"
-path = "tests/joined.rs"
-
-[[test]]
-name = "machine_transport"
-path = "tests/machine_transport.rs"
-
-[[test]]
-name = "sessions"
-path = "tests/sessions.rs"
-
-[[test]]
-name = "version"
-path = "tests/version.rs"

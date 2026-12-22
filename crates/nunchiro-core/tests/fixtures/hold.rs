@@ -18,20 +18,14 @@ impl Shim {
     pub fn build(source: &Path) -> Self {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.scratch");
-        fs::create_dir_all(&scratch).unwrap();
-        let dir = loop {
-            let dir = scratch.join(format!(
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!(
                 "shim-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            match fs::create_dir(&dir) {
-                Ok(()) => break dir,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => panic!("{}: {e}", dir.display()),
-            }
-        };
+        fs::create_dir_all(&dir).unwrap();
         let shim = Self {
             dylib: dir.join("hold.dylib"),
             dir,

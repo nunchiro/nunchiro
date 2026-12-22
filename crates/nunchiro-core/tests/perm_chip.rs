@@ -153,7 +153,7 @@ impl Core {
         }
     }
     fn wait(&self, what: &str, f: impl Fn() -> bool) {
-        home::wait_for(what, Duration::from_secs(10), f)
+        crate::home::wait_for(what, Duration::from_secs(10), f)
     }
     fn mode(&self, id: &str) -> Option<String> {
         self.session(id).permission_mode

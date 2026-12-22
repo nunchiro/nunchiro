@@ -3,7 +3,6 @@ name = "nunchiro-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-autotests = false
 
 [features]
 # Ticket 1130 A2: tests that leave the default run; scripts/extended-tests.sh runs them weekly. measure: slow
@@ -43,71 +42,3 @@ nunchiro-vocab = { path = "../nunchiro-vocab", features = ["schema"] }
 nunchiro-wire = { path = "../nunchiro-wire", features = ["schema"] }
 schemars = "1.2"
 tempfile = "3"
-
-[[test]]
-name = "joined"
-path = "tests/joined.rs"
-
-[[test]]
-name = "account_signin"
-path = "tests/account_signin.rs"
-
-[[test]]
-name = "approval_state"
-path = "tests/approval_state.rs"
-
-[[test]]
-name = "artifact_skill"
-path = "tests/artifact_skill.rs"
-
-[[test]]
-name = "board_logging"
-path = "tests/board_logging.rs"
-
-[[test]]
-name = "chat_image_source"
-path = "tests/chat_image_source.rs"
-
-[[test]]
-name = "chat_path"
-path = "tests/chat_path.rs"
-
-[[test]]
-name = "diff_idle"
-path = "tests/diff_idle.rs"
-
-[[test]]
-name = "flow_control"
-path = "tests/flow_control.rs"
-
-[[test]]
-name = "logs_redaction"
-path = "tests/logs_redaction.rs"
-
-[[test]]
-name = "machines_page"
-path = "tests/machines_page.rs"
-
-[[test]]
-name = "observe_lock"
-path = "tests/observe_lock.rs"
-
-[[test]]
-name = "owner_hardening"
-path = "tests/owner_hardening.rs"
-
-[[test]]
-name = "search_sessions"
-path = "tests/search_sessions.rs"
-
-[[test]]
-name = "serve_guard"
-path = "tests/serve_guard.rs"
-
-[[test]]
-name = "widgets_act"
-path = "tests/widgets_act.rs"
-
-[[test]]
-name = "widgets_web"
-path = "tests/widgets_web.rs"

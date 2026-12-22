@@ -26,7 +26,7 @@ fn core(home: &Path) -> home::ServeGuard {
 }
 
 fn wait(what: &str, done: impl FnMut() -> bool) {
-    home::wait_for(what, Duration::from_secs(60), done)
+    crate::home::wait_for(what, Duration::from_secs(60), done)
 }
 
 #[test]

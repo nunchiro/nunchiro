@@ -204,7 +204,7 @@ impl Core {
     }
     fn wait(&self, name: &str) -> String {
         let path = self.home.join(name);
-        home::wait_for(name, Duration::from_secs(15), || path.exists());
+        crate::home::wait_for(name, Duration::from_secs(15), || path.exists());
         fs::read_to_string(path).unwrap()
     }
     fn remove(&self, account: &Value, step: RemoveStep, leftovers: bool) -> Response {

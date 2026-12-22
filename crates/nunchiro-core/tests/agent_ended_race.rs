@@ -86,7 +86,7 @@ fn sessions(home: &Path) -> Vec<Session> {
 }
 
 fn wait(what: &str, done: impl FnMut() -> bool) {
-    home::wait_for(what, Duration::from_secs(20), done)
+    crate::home::wait_for(what, Duration::from_secs(20), done)
 }
 
 #[test]

@@ -18,8 +18,6 @@ case $bin in *:*) pkg=${bin%%:*}; name=${bin#*:} ;; *) pkg=nunchiro-core; name=$
 kind=--test; [ "$name" = lib ] && kind=--lib && name=
 shift $(( $# < 4 ? $# : 4 )); [ "${1:-}" = -- ] && shift
 cd "$(dirname "$0")/.." || exit 1
-module=
-grep -qsx "mod $name;" "crates/$pkg/tests/joined.rs" && module=$name && name=joined
 cargo build -q -p nunchiro || exit 1
 # Only test artifacts (`profile.test == true`): package nunchiro also prints its plain `nunchiro` binary.
 exe=$(cargo test -q -p "$pkg" "$kind" ${name:+"$name"} --no-run --message-format=json 2>/dev/null |
@@ -36,31 +34,6 @@ for line in sys.stdin:
 print(exe)
 ')
 [ -x "$exe" ] || { echo "no test binary for $bin" >&2; exit 1; }
-if [ -n "$module" ]; then
-  flags=(); want=(); skip=(); exact=0; next=
-  for a in "$@"; do
-    case $next in skip) skip+=("$a"); next=; continue ;; flag) flags+=("$a"); next=; continue ;; esac
-    case $a in
-      --exact) exact=1 ;;
-      --skip) next=skip ;;
-      --skip=*) skip+=("${a#--skip=}") ;;
-      --format|--color|--logfile|--shuffle-seed|-Z) flags+=("$a"); next=flag ;;
-      -*) flags+=("$a") ;;
-      *) want+=("$a") ;;
-    esac
-  done
-  match() { if [ "$exact" = 1 ]; then [ "$1" = "$2" ]; else case $1 in *"$2"*) ;; *) return 1 ;; esac; fi; }
-  names=()
-  while IFS= read -r t; do
-    short=${t#"$module"::}; keep=1
-    [ "${#want[@]}" = 0 ] || keep=0
-    for f in ${want[@]+"${want[@]}"}; do match "$short" "$f" && keep=1; done
-    for f in ${skip[@]+"${skip[@]}"}; do match "$short" "$f" && keep=0; done
-    [ "$keep" = 0 ] || names+=("$t")
-  done < <("$exe" --list | sed -n "s/^\($module::.*\): test\$/\1/p")
-  [ "${#names[@]}" -gt 0 ] || { echo "no test in $bin matches: $*" >&2; exit 1; }
-  set -- --exact "${names[@]}" ${flags[@]+"${flags[@]}"}
-fi
 pids=()
 # ${pids[@]+...}: macOS bash 3.2 under `set -u` calls an empty array unbound.
 stop() { for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null; done; }

@@ -81,7 +81,7 @@ impl Core {
         }
     }
     fn wait(&self, what: &str, f: impl Fn() -> bool) {
-        home::wait_for(what, Duration::from_secs(10), f)
+        crate::home::wait_for(what, Duration::from_secs(10), f)
     }
     /// Every stdin read the fake agent saw, as hex.
     fn reads(&self, id: &str) -> Vec<String> {

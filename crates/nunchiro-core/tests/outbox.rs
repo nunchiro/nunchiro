@@ -30,7 +30,7 @@ fn wait_long(what: &str, done: impl FnMut() -> bool) {
     wait_for(what, 30, done)
 }
 fn wait_for(what: &str, secs: u64, done: impl FnMut() -> bool) {
-    home::wait_for(what, Duration::from_secs(secs), done)
+    crate::home::wait_for(what, Duration::from_secs(secs), done)
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();

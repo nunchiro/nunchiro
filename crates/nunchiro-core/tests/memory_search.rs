@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
 
 fn wait(what: &str, done: impl FnMut() -> bool) {
-    home::wait_for(what, Duration::from_secs(15), done)
+    crate::home::wait_for(what, Duration::from_secs(15), done)
 }
 fn start(home: &Path) -> Session {
     match call(

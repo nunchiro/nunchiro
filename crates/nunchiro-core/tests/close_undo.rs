@@ -45,7 +45,7 @@ fn rows(home: &Path) -> Vec<Session> {
     }
 }
 fn wait(what: &str, done: impl FnMut() -> bool) {
-    home::wait_for(what, Duration::from_secs(10), done)
+    crate::home::wait_for(what, Duration::from_secs(10), done)
 }
 /// A shell that has ended and whose scrollback file the core has written.
 fn ended(home: &Path) -> String {

@@ -71,9 +71,7 @@ class Tree:
     """The checkout's integration test files and shared helpers, read once."""
 
     def __init__(self):
-        self.tests = sorted(str(p) for p in Path("crates").glob("*/tests/*.rs") if p.name != "joined.rs")
-        self.joined = {norm(os.path.join(j.parent, path)) for j in Path("crates").glob("*/tests/joined.rs")
-                       for path, _ in MOD_DECL.findall(j.read_text(errors="replace")) if path}
+        self.tests = sorted(str(p) for p in Path("crates").glob("*/tests/*.rs"))
         self.srcs = sorted(str(p) for p in Path("crates").glob("*/src/**/*.rs"))
         self.text = {f: Path(f).read_text(errors="replace") for f in self.tests + self.srcs}
         self.shared = self._shared()
@@ -102,12 +100,6 @@ class Tree:
                 seen.add(h)
                 todo += [x for x in self._decls(h) if os.path.exists(x)]
         return seen
-
-    def term(self, f):
-        whole = f"package({f.split('/')[1]}) & binary(joined)"
-        if f in self.joined:
-            return f"{whole} & test(/^{stem(f)}::/)"
-        return whole if stem(f) == "joined" else f"binary({stem(f)})"
 
     def naming(self, pattern):
         rx = re.compile(pattern)
@@ -146,8 +138,8 @@ def choose_rust(files, diffs, tree, say):
         elif f in tree.shared:
             whole.append(f"{f}: a test helper more than {SHARED} test files declare")
         elif re.fullmatch(r"crates/[^/]+/tests/[^/]+\.rs", f):
-            binaries.add(tree.term(f))
-            why.append(f"{tree.term(f)}: the test file changed")
+            binaries.add(stem(f))
+            why.append(f"binary({stem(f)}): the test file changed")
         elif re.fullmatch(r"crates/[^/]+/src/.+\.rs", f):
             crate, segs = module_of(f)
             if not segs:
@@ -160,8 +152,8 @@ def choose_rust(files, diffs, tree, say):
             if crate == "nunchiro":  # the CLI crate has no library: its tests (and core CLI tests) run the command
                 for t in tree.naming(r'"%s"' % re.escape(segs[-1])):
                     if t.startswith("crates/nunchiro/") or "cli::path()" in tree.text[t]:
-                        binaries.add(tree.term(t))
-                        why.append(f"{tree.term(t)}: runs the `{segs[-1]}` command ({f})")
+                        binaries.add(stem(t))
+                        why.append(f"binary({stem(t)}): runs the `{segs[-1]}` command ({f})")
                 continue
             ident = crate.replace("-", "_")
             wide = False
@@ -173,8 +165,8 @@ def choose_rust(files, diffs, tree, say):
                                  "files; the text match cannot tell them apart")
                     wide = True
                 for t in names:
-                    binaries.add(tree.term(t))
-                    why.append(f"{tree.term(t)}: names module {'::'.join(part)}")
+                    binaries.add(stem(t))
+                    why.append(f"binary({stem(t)}): names module {'::'.join(part)}")
             if wide:
                 continue
             items = sorted({m for line in diffs.get(f, []) for m in ITEM.findall(line)})
@@ -185,12 +177,12 @@ def choose_rust(files, diffs, tree, say):
                                  "text match cannot tell them apart")
                     continue
                 for t in hits:
-                    binaries.add(tree.term(t))
-                    why.append(f"{tree.term(t)}: names {item} ({f})")
+                    binaries.add(stem(t))
+                    why.append(f"binary({stem(t)}): names {item} ({f})")
             if crate == "nunchiro-core" and segs[0] == "api":  # requests and replies cross the socket
                 for t in tree.tests:
                     if t.startswith("crates/nunchiro/"):
-                        binaries.add(tree.term(t))
+                        binaries.add(stem(t))
                 why.append(f"every CLI integration test: {f} is a request or reply type")
         else:  # any other file: the Rust files whose text names it
             key = os.path.basename(f) if f.startswith("crates/") else f
@@ -205,7 +197,7 @@ def choose_rust(files, diffs, tree, say):
     for w in sorted(set(why)):
         say(f"  {w}")
     terms = [f"package({c}) & test(/^{m}::/)" for c, m in sorted(units)]
-    terms += sorted(binaries)
+    terms += [f"binary({b})" for b in sorted(binaries)]
     return " | ".join(f"({t})" if "&" in t else t for t in terms) or "none"
 
 

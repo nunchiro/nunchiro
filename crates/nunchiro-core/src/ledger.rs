@@ -84,7 +84,7 @@ const CLOSED_KEPT: usize = 200;
 const TITLE_MAX: usize = 200;
 const ACCEPT_MAX: usize = 8;
 const LINE_MAX: usize = 300;
-/// Ticket 1054: a reviewer's note says what to change; it keeps its lines.
+/// A reviewer's note says what to change; it keeps its lines.
 const NOTE_MAX: usize = 4000;
 /// What the user told a task's seats directly: the newest are kept.
 const TOLD_KEPT: usize = 50;
@@ -189,7 +189,6 @@ impl Ledger {
         }
     }
 
-    /// Reads and parses `ledger.json` once into an in-memory `LedgerSnapshot`.
     pub fn load_snapshot(&self) -> LedgerSnapshot {
         match self.read() {
             Ok(stored) => LedgerSnapshot {
@@ -215,6 +214,7 @@ impl Ledger {
                     hosted: Default::default(),
                     owed: vec![],
                     moves: Default::default(),
+                    move_count: 0,
                     classic_migrated: true,
                     defaults_v3_migrated: true,
                 });
@@ -362,10 +362,11 @@ impl Ledger {
             .iter()
             .map(|t| (t.id.clone(), t.clone()))
             .collect();
+        let stood = stays(&stored);
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
             finalize_tasks(&before, &mut stored.tasks);
-            note_moves(&before, &mut stored);
+            note_moves(&stood, &mut stored);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
             // Non-code board manual items are excluded so they never evict closed code-task history.
@@ -835,7 +836,7 @@ impl Ledger {
             |s| {
                 let new = !s.moves.contains_key(session);
                 if new {
-                    let next = s.moves.values().max().unwrap_or(&0) + 1;
+                    let next = next_move(s);
                     s.moves.insert(session.into(), next);
                 }
                 Ok(((), new))
@@ -1773,20 +1774,29 @@ fn open_of(tasks: Vec<Task>, session: &str) -> Option<Task> {
         .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
 }
 
-fn note_moves(before: &std::collections::HashMap<String, Task>, stored: &mut Stored) {
-    fn stay<'a>(
-        mut tasks: impl Iterator<Item = &'a Task>,
-        session: &str,
-    ) -> Option<(&'a str, CustodyHolder)> {
-        tasks
-            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
-            .map(|t| (t.id.as_str(), t.custody.holder))
-    }
-    let mut next = stored.moves.values().copied().max().unwrap_or(0);
-    for (session, number) in &mut stored.moves {
-        if stay(before.values(), session) != stay(stored.tasks.iter(), session) {
-            next += 1;
-            *number = next;
+type Stays = std::collections::BTreeMap<String, Option<(String, CustodyHolder)>>;
+
+fn stays(stored: &Stored) -> Stays {
+    let stay = |session: &str| {
+        let mine = |t: &&Task| t.closed.is_none() && t.seats.iter().any(|s| s.session == session);
+        let task = stored.tasks.iter().find(mine)?;
+        Some((task.id.clone(), task.custody.holder))
+    };
+    let watched = stored.moves.keys();
+    watched.map(|id| (id.clone(), stay(id))).collect()
+}
+
+fn next_move(stored: &mut Stored) -> u64 {
+    let given = stored.moves.values().copied().max().unwrap_or(0);
+    stored.move_count = stored.move_count.max(given) + 1;
+    stored.move_count
+}
+
+fn note_moves(before: &Stays, stored: &mut Stored) {
+    for (session, stay) in stays(stored) {
+        if before.get(&session).is_some_and(|old| *old != stay) {
+            let next = next_move(stored);
+            stored.moves.insert(session, next);
         }
     }
 }

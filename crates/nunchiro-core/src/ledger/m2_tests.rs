@@ -316,6 +316,7 @@ fn populated_m2_stored() -> Stored {
             at: 29,
         }],
         moves: Default::default(),
+        move_count: 0,
         classic_migrated: true,
         defaults_v3_migrated: true,
     }

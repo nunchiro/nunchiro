@@ -115,3 +115,39 @@ fn a_watch_keeps_its_number_until_it_ends() {
     f.seat(&a);
     assert_eq!(f.stand(), (Some(a), None));
 }
+
+#[test]
+fn a_number_is_never_given_twice() {
+    let f = fix("counter");
+    let a = f.task("A");
+    f.seat(&a);
+    let first = f.stand().1;
+    f.ledger.watch_only(|_| false).unwrap();
+    f.ledger.watch("s1").unwrap();
+    assert!(f.stand().1 > first, "{first:?}, then {:?}", f.stand().1);
+}
+
+#[test]
+fn a_session_on_two_tasks_does_not_move_by_itself() {
+    let f = fix("both");
+    let (a, b) = (f.task("A"), f.task("B"));
+    f.seat(&a);
+    let both = |t: &mut Task, seats: &[Seat]| t.seats = seats.to_vec();
+    let seats = f.ledger.of_seat("s1").unwrap().seats;
+    f.ledger
+        .change_task_with_wakes(&b, |t, _| {
+            both(t, &seats);
+            Ok(true)
+        })
+        .unwrap();
+    let on = f.stand();
+    for n in 0..20 {
+        f.ledger
+            .change_task_with_wakes(&b, |t, _| {
+                t.updated += 1;
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(f.stand(), on, "write {n}");
+    }
+}

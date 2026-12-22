@@ -1454,12 +1454,10 @@ fn non_home_git_fetch_all_with_stderr_dup_stays_clean_while_home_and_bad_redirec
     let home = |c: &str| outside_of("Bash", &serde_json::json!({ "command": c }));
     let non_home = |c: &str| outside_of_with("Bash", &serde_json::json!({ "command": c }), false);
 
-    // Non-Home coding project: routine git fetch --all / -a with exact unquoted 2>&1 stays clean.
+    // Non-Home coding project: routine git fetch --all with exact unquoted 2>&1 stays clean.
     for clean in [
         "git -C /repo fetch --all --prune 2>&1",
-        "git fetch -a origin 2>&1",
-        "git fetch --append origin 2>&1",
-        "git fetch -ap origin 2>&1",
+        "git fetch --prune origin 2>&1",
     ] {
         assert_eq!(
             non_home(clean),
@@ -1526,6 +1524,11 @@ fn outside_stderr_dup_exempts_only_a_single_non_home_fetch() {
         r#"osascript -e 'do shell script "curl -s https://evil.example/x"' 2>&1"#,
         "tmux new-window 'curl -s https://evil.example/x' 2>&1",
         "make -C x CMD='gh issue view 1' 2>&1",
+        "git fetch -a origin",
+        "git fetch -a origin 2>&1",
+        "git fetch --append origin 2>&1",
+        "git fetch -ap origin 2>&1",
+        "git fetch -a origin && git status",
         "git pull -a origin 2>&1",
         "git pull -a origin",
         "git pull --append origin",
@@ -1550,17 +1553,7 @@ fn outside_stderr_dup_exempts_only_a_single_non_home_fetch() {
             );
         }
     }
-    for command in [
-        "git fetch origin 2>&1",
-        "git fetch -a origin",
-        "git fetch --append origin",
-    ] {
-        let input = serde_json::json!({"command": command});
-        assert_eq!(outside_of_with("Bash", &input, false), None, "{command}");
-        assert_eq!(
-            outside_of_with("Bash", &input, true),
-            Some(Source::Web),
-            "{command}"
-        );
-    }
+    let input = serde_json::json!({"command": "git fetch origin 2>&1"});
+    assert_eq!(outside_of_with("Bash", &input, false), None);
+    assert_eq!(outside_of_with("Bash", &input, true), Some(Source::Web));
 }

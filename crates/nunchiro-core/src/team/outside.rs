@@ -9,8 +9,8 @@
 //! Non-Home coding project seats (`home_lock == false`) allow plain named-remote `git fetch`/`git pull`
 //! (with `-C <dir>` and safe sync flags only) while keeping URLs, SCP specs, local paths, unsafe git flags,
 //! env overrides, remote/config mutations, `git clone`, `git ls-remote`, `git submodule`, `curl`, `wget`, `gh`,
-//! web tools, and browsers marked `Source::Web`. Only fetch allows `-a` / `--append`. An unquoted
-//! `2>&1` keeps the whole-text fallback except for one simple, unwrapped non-Home fetch.
+//! web tools, and browsers marked `Source::Web`. An unquoted `2>&1` keeps the whole-text fallback
+//! except for one simple, unwrapped non-Home fetch.
 use super::memory::Source;
 
 /// Nunchiro's own MCP server, as docs/cli.md names it.
@@ -309,7 +309,7 @@ fn simple_fetch_with_stderr_dup(command: &str) -> bool {
     };
     git == "git"
         && args.get(idx).is_some_and(|s| s == "fetch")
-        && is_safe_named_remote_git_sync(&args[idx + 1..], true)
+        && is_safe_named_remote_git_sync(&args[idx + 1..])
 }
 
 fn shell_command_outside(
@@ -1150,10 +1150,7 @@ fn git_outside(args: &[String], allow_git_sync: bool, raw_command: &str) -> Opti
     let res = match sub.to_ascii_lowercase().as_str() {
         "clone" | "ls-remote" | "submodule" | "fetch-pack" => Some(Source::Web),
         "fetch" | "pull" => {
-            if allow_git_sync
-                && only_safe_global
-                && is_safe_named_remote_git_sync(&args[i + 1..], sub == "fetch")
-            {
+            if allow_git_sync && only_safe_global && is_safe_named_remote_git_sync(&args[i + 1..]) {
                 None
             } else {
                 Some(Source::Web)
@@ -1184,10 +1181,7 @@ fn git_outside(args: &[String], allow_git_sync: bool, raw_command: &str) -> Opti
     floor.max(res)
 }
 
-fn is_safe_git_sync_flag(a: &str, fetch: bool) -> bool {
-    if matches!(a, "-a" | "--append") {
-        return fetch;
-    }
+fn is_safe_git_sync_flag(a: &str) -> bool {
     if matches!(
         a,
         "-q" | "--quiet"
@@ -1228,7 +1222,7 @@ fn is_safe_git_sync_flag(a: &str, fetch: bool) -> bool {
         && a.len() > 2
         && a[1..]
             .chars()
-            .all(|c| (fetch && c == 'a') || matches!(c, 'q' | 'v' | 'p' | 'P' | 't' | 'n' | 'f'))
+            .all(|c| matches!(c, 'q' | 'v' | 'p' | 'P' | 't' | 'n' | 'f'))
 }
 
 /// Allows plain configured remote names (`origin`, `github`, `upstream`). Rejects slashes, colons, `@`, leading
@@ -1311,7 +1305,7 @@ fn is_safe_git_refspec(s: &str) -> bool {
     }
 }
 
-fn is_safe_named_remote_git_sync(args: &[String], fetch: bool) -> bool {
+fn is_safe_named_remote_git_sync(args: &[String]) -> bool {
     let mut i = 0;
     let mut after_dd = false;
     let mut has_all = false;
@@ -1349,7 +1343,7 @@ fn is_safe_named_remote_git_sync(args: &[String], fetch: bool) -> bool {
                 i += 1;
                 continue;
             }
-            if is_safe_git_sync_flag(a, fetch) {
+            if is_safe_git_sync_flag(a) {
                 i += 1;
                 continue;
             }

@@ -156,13 +156,15 @@ fn hint_box(row: &str) -> Screen {
 
 #[test]
 fn grey_hint_placeholder_and_korean_text() {
-    for text in ["Try \"fix typecheck errors\"", "유형 오류 수정하기"] {
-        let screen = hint_box(&format!("\x1b[38;2;95;95;95m{text}"));
-        assert_eq!(
-            screen.text().lines().nth(1),
-            Some(format!("❯\u{a0}{text}").as_str())
-        );
-        assert!(screen.composer_faint());
+    for colour in ["38;2;95;95;95", "38;5;240"] {
+        for text in ["Try \"fix typecheck errors\"", "유형 오류 수정하기"] {
+            let screen = hint_box(&format!("\x1b[{colour}m{text}"));
+            assert_eq!(
+                screen.text().lines().nth(1),
+                Some(format!("❯\u{a0}{text}").as_str())
+            );
+            assert!(screen.composer_faint(), "{colour}");
+        }
     }
 }
 
@@ -173,8 +175,10 @@ fn grey_hint_requires_every_text_cell() {
         "c\x1b[38;2;95;95;95mommit",
         "\x1b[38;2;95;95;96m/model",
         "\x1b[38;5;33m/help",
+        "\x1b[38;5;59mtyped",
+        "\x1b[38;5;241mtyped",
         "\x1b[48;2;95;95;95mtyped",
-        "\x1b[58;5;241mtyped",
+        "\x1b[58;5;240mtyped",
         "\x1b[38;2;95;95;95m ",
     ] {
         assert!(!hint_box(row).composer_faint(), "{row:?}");
@@ -190,7 +194,7 @@ fn grey_hint_requires_every_text_cell() {
 
 #[test]
 fn grey_hint_survives_intensity_reset_but_not_erase_or_overwrite() {
-    let mut screen = hint_box("\x1b[2;38;5;241;22mcommit");
+    let mut screen = hint_box("\x1b[2;38;5;240;22mcommit");
     assert!(screen.composer_faint());
     screen.feed(b"\x1b[2;3Hc");
     assert!(!screen.composer_faint());
@@ -203,7 +207,7 @@ fn grey_hint_survives_intensity_reset_but_not_erase_or_overwrite() {
 
 #[test]
 fn grey_hint_colour_is_independent_of_fast_mode_faint() {
-    for colour in ["38;2;95;95;95", "38;5;59", "38;5;241"] {
+    for colour in ["38;2;95;95;95", "38;5;240"] {
         let mut screen = hint_box(&format!("\x1b[{colour}mtry this"));
         screen.feed(format!("\x1b[{colour}m↯").as_bytes());
         assert_eq!(screen.fast_mark(), Some(false));

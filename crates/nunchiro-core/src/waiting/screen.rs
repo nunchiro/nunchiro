@@ -20,10 +20,10 @@ fn plain(cell: u32) -> char {
     char::from_u32(cell & !(FAINT | HINT_GREY)).unwrap_or('\u{fffd}')
 }
 fn colour(args: &mut impl Iterator<Item = usize>) -> u32 {
-    // Consume colour parameters together so their 2 cannot enable faint. Index 59 is #5f5f5f, 241 its nearest ramp grey.
+    // Consume colour parameters together so their 2 cannot enable faint. Claude draws its light hint at index 240.
     let grey = match (args.next(), args.next()) {
         (Some(2), red) => [red, args.next(), args.next()] == [Some(95); 3],
-        (Some(5), Some(59 | 241)) => true,
+        (Some(5), Some(240)) => true,
         _ => false,
     };
     if grey { HINT_GREY } else { 0 }

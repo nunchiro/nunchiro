@@ -1478,7 +1478,7 @@ fn regression_explicit_brief() {
 fn grey_hint_releases_the_line_only_after_typed_text_is_gone() {
     let mut f = redrawing_seat(
         "grey-hint",
-        &claude_box("c\x1b[38;2;95;95;95mommit\x1b[m"),
+        &claude_box("c\x1b[38;5;240mommit\x1b[m"),
         &claude_box("worker done"),
     );
     let line = agent_line(&mut f, "worker done");
@@ -1493,7 +1493,7 @@ fn grey_hint_releases_the_line_only_after_typed_text_is_gone() {
         .unwrap()
         .observer
         .screen
-        .feed(claude_box("\x1b[38;2;95;95;95mcommit\x1b[m").as_bytes());
+        .feed(claude_box("\x1b[38;5;240mcommit\x1b[m").as_bytes());
     f.core.flush_delivery().unwrap();
     assert_eq!(status(&f, &line.id), "attempting");
     tick_until_entered(&mut f);

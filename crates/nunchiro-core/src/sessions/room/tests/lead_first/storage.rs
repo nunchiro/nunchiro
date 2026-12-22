@@ -8,7 +8,7 @@ pub(super) fn newest(f: &Fix) -> String {
     let asked = log(f).into_iter().rfind(|m| m.kind == Kind::Ask);
     asked.expect("no ask").id
 }
-fn outcomes(f: &Fix) -> Vec<QuestionNote> {
+pub(super) fn outcomes(f: &Fix) -> Vec<QuestionNote> {
     log(f)
         .iter()
         .filter_map(Message::outcome)

@@ -1,5 +1,5 @@
 //! One question, one way to an answer: what the two reviews of the room log version found.
-use super::storage::{newest, refused, room_dir};
+use super::storage::{newest, outcomes, refused, room_dir};
 use super::*;
 use crate::room::faults::{self, Fail};
 use std::os::unix::fs::PermissionsExt;
@@ -31,6 +31,12 @@ fn replace(f: &mut Fix) -> String {
 
 fn stuck() {
     faults::fail(0, usize::MAX, Fail::Stuck);
+}
+
+/// A line of a seat that no question knows leaves the log of `p` uncut.
+fn freeze(f: &mut Fix, worker: &str, lead: &str) {
+    stuck();
+    assert!(f.call(worker, send(Some(lead), None, "hi")).is_err());
 }
 
 #[test]
@@ -127,4 +133,234 @@ fn a_task_that_changed_while_the_log_was_unreadable_is_seen() {
         let ask = newest(&f);
         assert_eq!(refused(&mut f, &lead, &ask), changed);
     }
+}
+
+#[test]
+fn the_three_minutes_start_when_the_send_says_delivered() {
+    let (mut f, lead, worker, _) = led("lx-at-once");
+    let ask = asks(&mut f, &worker);
+    assert_eq!(lines(&f, &lead), ["delivered"]);
+    // The Mac sleeps before the next check.
+    older(&mut f, 4 * MINUTE);
+    let late = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+    assert!(late.contains("no answer in 3 minutes"), "{late}");
+    assert_eq!(cards(&f).len(), 1);
+}
+
+#[test]
+fn a_queued_line_counts_from_the_tick_that_delivers_it() {
+    let (mut f, lead, worker, _) = led("lx-tick");
+    f.core.queue.acp_turn(&lead, true).unwrap();
+    asks(&mut f, &worker);
+    pass(&mut f);
+    assert_eq!(right(&mut f).delivered, None);
+    f.core.queue.acp_turn(&lead, false).unwrap();
+    // The full check runs once a second: these ticks do not reach it.
+    wait_for("the line", &mut || {
+        f.core.room.lead.checked = Some(Instant::now());
+        f.core.tick().unwrap();
+        lines(&f, &lead) == ["delivered"]
+    });
+    assert!(right(&mut f).delivered.is_some());
+}
+
+#[test]
+fn a_replaced_lead_gets_no_queued_line() {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        for by_task in [false, true] {
+            let (mut f, lead, worker, _) = led(&format!("lx-queued-{kind:?}-{by_task}"));
+            f.core.entries.get_mut(&lead).unwrap().meta.kind = kind;
+            f.core.queue.acp_turn(&lead, true).unwrap();
+            asks(&mut f, &worker);
+            f.call(&worker, send(Some(&lead), None, "by the way"))
+                .unwrap();
+            assert_eq!(lines(&f, &lead), ["queued"]);
+            if by_task {
+                seat(&f, &task(&f, "p", "B"), &worker);
+            } else {
+                replace(&mut f);
+            }
+            f.core.queue.acp_turn(&lead, false).unwrap();
+            // Delivery runs before the check of the questions.
+            f.core.deliver().unwrap();
+            assert_eq!(lines(&f, &lead), ["canceled"], "{kind:?} {by_task}");
+            for _ in 0..3 {
+                pass(&mut f);
+            }
+            assert!(!shown(&mut f, &lead).contains(LINE));
+            let other = |f: &Fix| {
+                sends(f, &lead)
+                    .iter()
+                    .any(|(t, s)| t != LINE && s == "delivered")
+            };
+            wait_for("the ordinary notice", &mut || {
+                pass(&mut f);
+                other(&f)
+            });
+            assert_eq!(cards(&f).len(), usize::from(by_task));
+        }
+    }
+}
+
+#[test]
+fn a_replaced_lead_gets_no_enter_for_its_pasted_line() {
+    let (mut f, lead, _) = pasted("lx-pasted");
+    replace(&mut f);
+    let long = Instant::now() - Duration::from_secs(60);
+    let entry = f.core.entries.get_mut(&lead).unwrap();
+    entry.delivery.pending_enter.as_mut().unwrap().written = long;
+    f.core.deliver().unwrap();
+    assert_eq!(lines(&f, &lead), ["canceled"]);
+    assert!(f.core.entries[&lead].delivery.pending_enter.is_none());
+}
+
+#[test]
+fn a_replaced_lead_gets_no_line_in_its_turn_or_from_a_stuck_log() {
+    for steers in [false, true] {
+        for stuck in [false, true] {
+            let (mut f, lead, worker, _) = led(&format!("lx-steer-{steers}-{stuck}"));
+            f.core.queue.acp_turn(&lead, true).unwrap();
+            asks(&mut f, &worker);
+            if stuck {
+                freeze(&mut f, &worker, &lead);
+            }
+            replace(&mut f);
+            if steers {
+                let pty = f.core.live(&lead).unwrap();
+                let rule = "\u{2500}".repeat(60);
+                let shown = format!("\x1b[2J\x1b[H{rule}\r\n\u{276f} \r\n{rule}\r\n");
+                crate::pty::write_seat_text(pty, &lead, shown.as_bytes()).unwrap();
+                wait_for("the box", &mut || {
+                    f.core.observe().unwrap();
+                    f.core.steer_ready(&lead).unwrap()
+                });
+            } else {
+                f.core.queue.acp_turn(&lead, false).unwrap();
+            }
+            assert_eq!(lines(&f, &lead), ["queued"]);
+            f.core.deliver().unwrap();
+            assert_eq!(lines(&f, &lead), ["canceled"], "{steers} {stuck}");
+            faults::heal();
+            pass(&mut f);
+            assert_eq!((threads(&f), cards(&f).len()), (1, 0), "asked again");
+        }
+    }
+}
+
+#[test]
+fn a_lead_that_stays_gets_its_queued_line() {
+    let (mut f, lead, worker, _) = led("lx-stays");
+    f.core.queue.acp_turn(&lead, true).unwrap();
+    let ask = asks(&mut f, &worker);
+    f.core.queue.acp_turn(&lead, false).unwrap();
+    wait_for("the line", &mut || {
+        f.core.deliver().unwrap();
+        lines(&f, &lead) == ["delivered"]
+    });
+    reply(&mut f, &lead, &ask, "8080").unwrap();
+}
+
+#[test]
+fn the_owner_hears_that_the_worker_is_closed() {
+    for tool in [false, true] {
+        for undo in [false, true] {
+            let (mut f, lead, worker, task) = led(&format!("lx-closed-{tool}-{undo}"));
+            if tool {
+                asks(&mut f, &worker);
+            } else {
+                task_asks(&mut f, &worker, &task).unwrap();
+            }
+            let ask = newest(&f);
+            reply(&mut f, &lead, &ask, "ask the owner").unwrap();
+            let card = cards(&f)[0].0.clone();
+            if undo {
+                // The close can still be undone: the card waits, and nobody takes an answer as given.
+                let entry = f.core.entries.get_mut(&worker).unwrap();
+                entry.meta.state = SessionState::Exited;
+                let id = worker.clone();
+                let close = Request::Session(crate::api::SessionReq::Close { id });
+                f.core.handle(close).unwrap();
+                assert!(f.core.close_hold.closing.is_some());
+            } else {
+                let entry = f.core.entries.get_mut(&worker).unwrap();
+                entry.meta.state = SessionState::Closed;
+            }
+            let got = owner(&mut f, &card, Answer::Choose { index: 1 });
+            if !tool {
+                got.unwrap();
+                assert!(matches!(
+                    outcomes(&f).last(),
+                    Some(QuestionNote::Answered { .. })
+                ));
+                continue;
+            }
+            let said = got.unwrap_err();
+            assert!(said.contains("worker") && said.contains("closed"), "{said}");
+            let end = if undo {
+                QuestionNote::Moved
+            } else {
+                QuestionNote::Withdrawn
+            };
+            assert_eq!(outcomes(&f).last(), Some(&end), "undo {undo}");
+            assert_eq!(cards(&f).len(), usize::from(undo));
+        }
+    }
+}
+
+#[test]
+fn a_notice_whose_log_cannot_be_read_comes_later() {
+    let (mut f, lead, worker, _) = led("lx-notice");
+    let ask = asks(&mut f, &worker);
+    reply(&mut f, &lead, &ask, "9090").unwrap();
+    let file = room_dir(&f, "p").join("log.jsonl");
+    let mode = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0);
+    pass(&mut f);
+    assert!(f.rows(&worker).is_empty());
+    mode(0o600);
+    pass(&mut f);
+    assert_eq!(f.rows(&worker), ["1 new message: run nunchiro agent check"]);
+}
+
+#[test]
+fn an_ordinary_thread_with_the_same_start_works_as_before() {
+    let ordinary = |f: &mut Fix, by: &str, to: &str| {
+        let mut request = send(Some(to), Some("lf-review"), "Which port?");
+        if let Request::RoomSend { ask, .. } = &mut request {
+            *ask = true;
+        }
+        f.call(by, request).unwrap().pop().unwrap().id
+    };
+    let (mut f, lead, worker, _) = led("lx-old-reply");
+    let ask = ordinary(&mut f, &worker, &lead);
+    restart(&mut f);
+    pass(&mut f);
+    assert!(f.core.room.lead.list.is_empty());
+    reply(&mut f, &lead, &ask, "8080").unwrap();
+    f.call(&worker, send(Some(&lead), Some("lf-review"), "thanks"))
+        .unwrap();
+    assert_eq!(check(&mut f, &worker)[0].body, "8080");
+
+    let kinds = |f: &Fix| log(f).iter().map(|m| m.kind).collect::<Vec<_>>();
+    let (mut f, lead, worker, _) = led("lx-old-late");
+    ordinary(&mut f, &worker, &lead);
+    f.core.room.ttl_ms = Some(0);
+    f.core.room_timeouts();
+    assert_eq!(kinds(&f), [Kind::Ask, Kind::Timeout]);
+
+    let (mut f, lead, worker, _) = led("lx-old-lost");
+    ordinary(&mut f, &worker, &lead);
+    f.core.entries.get_mut(&lead).unwrap().meta.state = SessionState::Failed;
+    f.core.room_lost();
+    assert_eq!(kinds(&f), [Kind::Ask, Kind::Lost]);
+
+    let (mut f, lead, worker, _) = led("lx-old-up");
+    let ask = ordinary(&mut f, &worker, &lead);
+    let give_up = Request::RoomAnswer {
+        ask,
+        give_up: true,
+        project: None,
+    };
+    f.call(&worker, give_up).unwrap();
+    assert_eq!(kinds(&f), [Kind::Ask, Kind::Timeout]);
 }

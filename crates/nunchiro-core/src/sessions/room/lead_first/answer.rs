@@ -1,5 +1,5 @@
 //! An answer: its line in the log is the moment it counts; what follows from it may run again after any stop.
-use super::{Next, Question, act, flat, judge, quote, record, retry};
+use super::{Next, Question, act, closed, flat, judge, quote, record, retry};
 use crate::api::Reply;
 use crate::ledger::{Ask, Ledger};
 use crate::queue::{self, OwnerAsk};
@@ -131,8 +131,12 @@ pub(in crate::sessions) fn answer_card(
     if text.is_empty() {
         return Err("an answer requires non-empty text".into());
     }
-    if matches!(s.room.lead.get(&ask_id), Some(q) if q.at.open()) {
+    if let Some(q) = s.room.lead.get(&ask_id).filter(|q| q.at.waits()).cloned() {
         record::step(s, &ask_id);
+        // Also while its close can still be undone: the card stays then.
+        if q.asked.tool && closed(s, &q).is_some() {
+            return Err("the worker that asked is closed: your answer was not given".into());
+        }
     }
     match s.room.lead.get(&ask_id).cloned() {
         Some(q) if matches!(q.at, At::Owner) => {

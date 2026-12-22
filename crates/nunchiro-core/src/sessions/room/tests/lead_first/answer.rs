@@ -61,11 +61,13 @@ fn a_card_is_answered_by_the_id_of_the_question() {
 #[test]
 fn no_agent_writes_into_the_thread_of_a_question() {
     let (mut f, lead, worker, _) = led("lf-forge");
-    let forged = format!("lf-{}", new_event());
-    let got = f.call(&worker, send(Some(&lead), Some(&forged), "Which port?"));
-    assert!(got.is_err());
-    // A question without a record: the reply is no plain message.
     let ask = asks(&mut f, &worker);
+    let real = log(&f)[0].thread.clone();
+    for (by, to) in [(&worker, &lead), (&lead, &worker)] {
+        let got = f.call(by, send(Some(to), Some(&real), "8080"));
+        assert!(got.unwrap_err().contains("only its own answer goes there"));
+    }
+    // A question without a record: the reply is no plain message.
     f.core.room.lead.list.clear();
     let refused = reply(&mut f, &lead, &ask, "8080").unwrap_err();
     assert!(refused.contains("try again"), "{refused}");

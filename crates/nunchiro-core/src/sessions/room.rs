@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 mod lead_first;
 pub(crate) use lead_first::question_unsent;
-pub(super) use lead_first::{answer_card, located, start, waits, waits_for_owner, with_lead};
+pub(super) use lead_first::{
+    answer_card, before_delivery, located, start, waits, waits_for_owner, with_lead,
+};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -467,7 +469,10 @@ impl Sessions {
         let Some(project) = self.room_project(seat) else {
             return;
         };
-        let unread = Log::open(&self.home, &project).unread(seat).unwrap_or(0);
+        let Ok(unread) = Log::open(&self.home, &project).unread(seat) else {
+            self.room.due.insert(seat.into()); // unreadable now: try the next tick
+            return;
+        };
         let Some(entry) = self.entries.get_mut(seat) else {
             return;
         };

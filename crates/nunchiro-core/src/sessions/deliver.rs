@@ -778,13 +778,13 @@ impl Sessions {
             .filter(|e| e.meta.send_queue.iter().any(|s| s.status == "queued"))
             .map(|e| e.meta.id.clone())
             .collect();
+        super::room::before_delivery(self);
         self.prune_delivery_maps();
         self.settle_hand_sent()?;
         self.verify_submits();
         let mut delivered = self.flush_enters()?;
-        let mut canceled = false;
-        // Home.rs: sessions whose row waits only for the owner's text in the box.
-        let mut wants_home = Vec::new();
+        // Home.rs: `wants_home` holds sessions whose row waits only for the owner's text in the box.
+        let (mut canceled, mut wants_home) = (false, Vec::new());
         for id in ids {
             // v1a-10: queued sends wait until a model switch has finished.
             // CHAT-MODELIST r2: and until a mode walk has ended (UX-MID-01: or a due pending switch).

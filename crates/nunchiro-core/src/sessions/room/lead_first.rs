@@ -16,6 +16,7 @@ mod record;
 use crate::room::faults::wrote;
 pub(in crate::sessions) use answer::answer_card;
 pub(super) use answer::reply;
+pub(in crate::sessions) use line::before_delivery;
 pub(super) use line::read;
 use line::{REACH_MS, now};
 pub(super) use record::Right;
@@ -363,11 +364,13 @@ fn give(s: &mut Sessions, id: &str, number: u64) {
     let Some(lead) = s.room.lead.get(id).map(|q| q.lead.clone()) else {
         return;
     };
+    let asked = now();
+    let (send, delivered) = line::tell(s, &lead);
     let right = Right {
         number,
-        asked: now(),
-        delivered: None,
-        send: line::tell(s, &lead),
+        asked,
+        delivered,
+        send,
     };
     record::set(s, id, At::Lead(right));
 }

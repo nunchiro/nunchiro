@@ -50,6 +50,7 @@ export const GROUPS: Record<string, string[]> = {
     "plugin {} has no panel, command or check {}", "plugin {} has no setting {}", "plugin {} has no command {}", "no run of {} to read", "no plugin {}", // plugins.rs: a plugin or part that left since the window read the list
     "no trigger {}", "install card is no longer waiting", // schedule/triggers.rs: Pause on a trigger's card after the trigger was removed
     'this question is no longer open', // ledger/item_ops.rs: an item question answered after its task asked another
+    'this question was answered already', // sessions/room/lead_first/answer.rs: the Lead or the owner answered it first
     'unknown skill: {}', // library/index.rs: skill lookup in library index
     'OpenRouter sign-in attempt not found',
   ],

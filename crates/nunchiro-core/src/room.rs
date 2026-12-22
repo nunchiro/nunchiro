@@ -45,6 +45,7 @@ pub fn notice(n: usize) -> String {
     format!("{n} {}", if n == 1 { NOTICE_ONE } else { NOTICE_TAIL })
 }
 const THREAD_MAX: usize = 40;
+/// How the core names a question of its own; an ordinary thread may start the same (`Message::asked_first`).
 pub(crate) const LEAD_FIRST: &str = "lf-";
 /// The room log's size cap: past it agents are refused and the person is told once.
 pub const LOG_MAX_MESSAGES: usize = 10_000;
@@ -272,8 +273,9 @@ impl Message {
     fn talk(&self) -> bool {
         matches!(self.kind, Kind::Message | Kind::Ask | Kind::Reply)
     }
+    /// A line of a question that went to a Lead first: only the note says so, never the name of the thread.
     pub(crate) fn asked_first(&self) -> bool {
-        self.thread.starts_with(LEAD_FIRST)
+        self.question.is_some()
     }
     pub(crate) fn outcome(&self) -> Option<&QuestionNote> {
         let asks = |note: &&QuestionNote| matches!(note, QuestionNote::Asked(_));
@@ -727,9 +729,6 @@ impl Log {
     }
     /// The guarded add: size, thread name, room size, the per-seat queue cap, repeats and the round caps.
     pub fn add(&self, draft: Draft) -> Result<Message, String> {
-        if (draft.thread.as_ref()).is_some_and(|t| t.starts_with(LEAD_FIRST)) {
-            return Err("a thread lf-... is a question that went to a Lead first: only its own answer goes there".into());
-        }
         self.guarded(draft, None)
     }
     fn guarded(&self, draft: Draft, note: Option<QuestionNote>) -> Result<Message, String> {
@@ -750,6 +749,11 @@ impl Log {
         }
         let cursors = self.cursors();
         let verdict = self.with(|log, bytes| {
+            let named = |t: &String| log.iter().any(|m| m.thread == *t && m.asked_first());
+            if note.is_none() && draft.thread.as_ref().is_some_and(named) {
+                let why = "this thread is a question that went to a Lead first: only its own answer goes there";
+                return Err((why.into(), None));
+            }
             admit(log, bytes, &cursors, &draft)?;
             // Q9 zh-hans-J10-2: the person may say the same words again ("continue"); the guard stops agent loops.
             if draft.created_by != By::Person

@@ -1,5 +1,5 @@
 //! The one fixed line to the Lead, and the time that the Lead has.
-use super::{Next, Question, act, judge, record, retry, say};
+use super::{Next, Question, Seat, act, closed, hears, judge, record, retry, say};
 use crate::api::{AgentKind, Reply};
 use crate::room::{Kind, Message};
 use crate::sessions::{Entry, Sessions};
@@ -23,8 +23,9 @@ pub(super) fn now() -> i64 {
     now.tv_sec * 1000 + now.tv_nsec / 1_000_000
 }
 
-/// `steer_now` stops the turn of every kind but Claude, so the others get a queued line.
-pub(super) fn tell(s: &mut Sessions, lead: &str) -> Option<String> {
+/// `steer_now` stops the turn of every kind but Claude, so the others get a queued line. Its id, and the time when it
+/// was delivered at once.
+pub(super) fn tell(s: &mut Sessions, lead: &str) -> (Option<String>, Option<i64>) {
     let steers = |e: &Entry| e.meta.kind == AgentKind::Claude && e.acp.is_none();
     let sent = if s.entries.get(lead).is_some_and(steers) {
         s.steer_now(lead, lead, LINE.into(), &[])
@@ -32,8 +33,11 @@ pub(super) fn tell(s: &mut Sessions, lead: &str) -> Option<String> {
         s.send_line(lead, lead, LINE.into())
     };
     match sent {
-        Ok(Reply::Delivery { send }) => Some(send.id),
-        _ => None,
+        Ok(Reply::Delivery { send }) => {
+            let delivered = (send.status == "delivered").then(now);
+            (Some(send.id), delivered)
+        }
+        _ => (None, None),
     }
 }
 
@@ -66,33 +70,79 @@ fn status<'a>(s: &'a Sessions, lead: &str, right: &Right) -> Option<&'a str> {
     rows.find(|r| r.id == *send).map(|r| r.status.as_str())
 }
 
+/// Directly before the queues are written: the line of a right that is over goes to nobody. A Lead whose turn runs gets
+/// no line now, and its question is looked at once a second.
+pub(in crate::sessions) fn before_delivery(s: &mut Sessions) {
+    let waits = |q: &&Question| matches!(&q.at, At::Lead(r) if r.delivered.is_none());
+    let open: Vec<Question> = s.room.lead.list.iter().filter(waits).cloned().collect();
+    for q in open {
+        let At::Lead(right) = &q.at else { continue };
+        let (Some(e), Some(send)) = (s.entries.get(&q.lead), &right.send) else {
+            continue;
+        };
+        let works = match &e.acp {
+            Some(acp) => !acp.ready(),
+            None => s.queue.attention(&q.lead).working,
+        };
+        let pasted = (e.delivery.pending_enter.as_ref()).is_some_and(|p| p.send == *send);
+        let steers = s.send_meta.steers.contains(send);
+        let goes = !works || pasted || steers && s.steer_ready(&q.lead).unwrap_or(false);
+        if goes && gone(s, &q, right) {
+            take_back(s, &q.lead, right);
+        }
+    }
+}
+fn gone(s: &Sessions, q: &Question, right: &Right) -> bool {
+    if let Some(next) = closed(s, q) {
+        return !matches!(next, Next::Wait);
+    }
+    let same = |seat: Seat| {
+        (&seat.lead, seat.number, seat.moves) == (&q.lead, right.number, q.moves)
+            && seat.task.map(|t| t.id) == q.asked.task
+    };
+    !hears(s, &q.worker).is_some_and(same) || over(s, q, right).is_some()
+}
+
 pub(super) fn over(s: &Sessions, q: &Question, right: &Right) -> Option<&'static str> {
     match right.delivered {
         Some(at) => (now() - at >= ANSWER_MS).then_some("no answer in 3 minutes"),
-        None if status(s, &q.lead, right) == Some("canceled") => {
-            Some("the line to the Lead was taken back by hand")
+        None if now() - right.asked >= REACH_MS => {
+            Some("the Lead could not be reached for 10 minutes")
         }
-        None => (now() - right.asked >= REACH_MS)
-            .then_some("the Lead could not be reached for 10 minutes"),
+        None => (status(s, &q.lead, right) == Some("canceled"))
+            .then_some("the line to the Lead was taken back by hand"),
     }
 }
 
+fn right_of(s: &Sessions, id: &str) -> Option<(String, Right)> {
+    let q = s.room.lead.get(id)?;
+    match &q.at {
+        At::Lead(right) => Some((q.lead.clone(), right.clone())),
+        _ => None,
+    }
+}
 pub(super) fn follow(s: &mut Sessions, id: &str) {
-    let Some(q) = s.room.lead.get(id) else {
+    let Some((lead, right)) = right_of(s, id) else {
         return;
     };
-    let (lead, At::Lead(right)) = (q.lead.clone(), q.at.clone()) else {
-        return;
-    };
-    if right.delivered.is_none() {
-        match status(s, &lead, &right) {
-            Some("delivered") => arrived(s, id, right),
-            Some(_) => {}
-            None => {
-                let send = tell(s, &lead);
-                record::set(s, id, At::Lead(Right { send, ..right }));
-            }
-        }
+    if right.delivered.is_none() && status(s, &lead, &right).is_none() {
+        let (send, delivered) = tell(s, &lead);
+        let told = Right {
+            send,
+            delivered,
+            ..right
+        };
+        record::set(s, id, At::Lead(told));
+    }
+}
+/// In each tick, not once a second: the Mac may sleep before the next check.
+pub(super) fn note_delivery(s: &mut Sessions, id: &str) {
+    if let Some((lead, right)) = right_of(s, id)
+        && right.delivered.is_none()
+        && now() - right.asked < REACH_MS
+        && status(s, &lead, &right) == Some("delivered")
+    {
+        arrived(s, id, right);
     }
 }
 fn arrived(s: &mut Sessions, id: &str, right: Right) {

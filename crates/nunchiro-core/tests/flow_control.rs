@@ -127,16 +127,21 @@ impl Core {
     /// Waits until the session's output ends with `tail`, and returns its end cursor: the PTY reader read it all.
     fn wait(&self, id: &str, tail: &[u8]) -> u64 {
         let until = Instant::now() + Duration::from_secs(30);
+        // After the first read only what is new, and room for `tail`: a whole replay (1 MiB) takes a debug core and
+        // this test about 0.3 s each time.
+        let mut after = 0;
         loop {
             if let Ok(Reply::Output { data, end, .. }) = call(
                 &self.home,
                 Request::Session(SessionReq::Read {
                     id: id.into(),
-                    after: 0,
+                    after,
                 }),
-            ) && data.ends_with(tail)
-            {
-                return end;
+            ) {
+                if data.ends_with(tail) {
+                    return end;
+                }
+                after = end.saturating_sub(tail.len() as u64);
             }
             assert!(
                 Instant::now() < until,
@@ -146,25 +151,19 @@ impl Core {
         }
     }
     /// Waits until the PTY reader read the whole stream, reading (never acking) the window's frames meanwhile, so
-    /// only pacing can stop its output. Returns them and the session's end cursor.
+    /// only pacing can stop its output. Returns them and the session's end cursor. The wait has its own thread: its
+    /// requests can take seconds on a busy host, and the core drops a window that is not read for `WRITE_TIMEOUT`.
     fn finish(&self, id: &str, w: &mut Window) -> (Vec<Frame>, u64) {
-        let until = Instant::now() + Duration::from_secs(30);
         let mut frames = vec![];
-        loop {
-            frames.extend(w.drain(Duration::from_millis(100)));
-            if let Ok(Reply::Output { data, end, .. }) = call(
-                &self.home,
-                Request::Session(SessionReq::Read {
-                    id: id.into(),
-                    after: 0,
-                }),
-            ) && data.ends_with(b"DONE")
-            {
-                frames.extend(w.drain(Duration::from_millis(500)));
-                return (frames, end);
+        let end = thread::scope(|s| {
+            let end = s.spawn(|| self.wait(id, b"DONE"));
+            while !end.is_finished() {
+                frames.extend(w.drain(Duration::from_millis(100)));
             }
-            assert!(Instant::now() < until, "the PTY reader stopped");
-        }
+            end.join().unwrap()
+        });
+        frames.extend(w.drain(Duration::from_millis(500)));
+        (frames, end)
     }
     fn window(&self) -> Window {
         self.try_window().unwrap()

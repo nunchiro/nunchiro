@@ -631,7 +631,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           aria-describedby={first && target && agentState(target) !== 'running' ? 'composer-why' : undefined}
           // While Continue starts the session the box takes words (they follow the new id as its draft); Enter waits below.
           disabled={!connected || !target || (agentState(target) !== 'running' && !resuming)}
-          placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t('composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
+          placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t(target.kind === 'acp' ? 'composer.placeholderAcp' : 'composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData('text/plain');
             const allowed = !!guarded?.next && guarded.text === pasted;

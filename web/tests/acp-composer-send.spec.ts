@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Session } from '../src/types';
 import { agentsToml, fakeAcp, owner, ownerOk, tomlEntry } from './acp-fakes';
 import { expect, test } from './fixtures';
+import { EN, TABLES } from './i18n-tables';
 
 test('acp_composer_send: typed words reach an ACP agent as one prompt, with no refusal shown', async ({ app, core }) => {
   const cmd = fakeAcp(core, 'talker', 'talker 1.0');
@@ -16,6 +17,7 @@ test('acp_composer_send: typed words reach an ACP agent as one prompt, with no r
   await app.goto('/');
   await app.locator(`.tab[data-tab="${id}"]`).click();
   const box = app.locator('.cbox textarea');
+  await expect(box).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions');
   await box.fill('hello from the composer');
   await box.press('Enter');
   const log = path.join(core.home, 'talker.log');
@@ -35,4 +37,15 @@ test('acp_composer_send: typed words reach an ACP agent as one prompt, with no r
   // The refusal's line ("That session has ended.") is not shown, and the box is empty (nothing was given back).
   await expect(app.getByText('That session has ended.')).toHaveCount(0);
   await expect(box).toHaveValue('');
+});
+
+// An ACP chat has the `@` and `#` menus only: `/` opens none there and `!` is sent as plain words.
+test('acp_placeholder: every language names @ and # as the full placeholder does, and neither / nor !', () => {
+  for (const [lang, table] of Object.entries(TABLES as unknown as Record<string, Record<string, string>>)) {
+    const acp = table['composer.placeholderAcp'];
+    expect(acp, lang).toMatch(/@.+#/);
+    expect(acp, lang).not.toMatch(/[/!！]/);
+    expect(table['composer.placeholder'].startsWith(acp), lang).toBe(true);
+  }
+  expect(EN['composer.placeholder']).toBe('Ask anything. @ files & apps, # sessions, / commands & skills, ! bash');
 });

@@ -68,6 +68,8 @@ const BEFORE: Record<string, string> = {
   // needs 130: the working state moves into its own row above the input, so the placeholder keeps its idle words.
   // Four triggers: the placeholder names @ files and apps, # sessions, / commands and skills, ! bash (no session name).
   'composer.placeholder': 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash',
+  // An ACP chat has no / menu and no ! mode, so its placeholder names the other two.
+  'composer.placeholderAcp': 'Ask anything. @ files & apps, # sessions',
   // Four triggers: bash mode, the menu's filter pills and section labels, and the removable context chips.
   'composer.bashPlaceholder': 'Enter a shell command',
   'composer.bash': 'bash',

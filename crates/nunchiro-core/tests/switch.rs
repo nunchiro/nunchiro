@@ -152,7 +152,7 @@ impl Core {
             .collect()
     }
     fn wait<T>(&self, what: &str, mut f: impl FnMut() -> Option<T>) -> T {
-        crate::home::wait_until(what, Duration::from_secs(30), || f().ok_or("None"))
+        home::wait_until(what, Duration::from_secs(30), || f().ok_or("None"))
     }
 }
 impl Drop for Core {

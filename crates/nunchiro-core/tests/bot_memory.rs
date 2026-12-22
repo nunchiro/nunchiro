@@ -21,7 +21,7 @@ use std::{
 };
 
 fn wait(what: &str, done: impl FnMut() -> bool) {
-    crate::home::wait_for(what, Duration::from_secs(15), done)
+    home::wait_for(what, Duration::from_secs(15), done)
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();

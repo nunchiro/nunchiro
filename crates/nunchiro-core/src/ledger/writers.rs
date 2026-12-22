@@ -82,11 +82,12 @@ pub fn checkout_key(path: &Path) -> Result<CheckoutKey, String> {
     checkout_key_with_timeout(path, CHECKOUT_KEY_TIMEOUT, None)
 }
 
-/// Like `checkout_key`, but clamps its git read to the remaining shared `deadline` and fails
-/// closed with a timeout error when `deadline` is exhausted.
+/// Like `checkout_key`, but its git read may take all that is left until the shared `deadline`; past it, it fails
+/// closed with a timeout error. No lower limit of its own: a read that times out refuses the whole start, so stopping
+/// it sooner saves nothing for the reads after it.
 pub(crate) fn checkout_key_within(path: &Path, deadline: Instant) -> Result<CheckoutKey, String> {
     let left = remaining_checkout_budget(deadline)?;
-    checkout_key_with_timeout(path, left.min(CHECKOUT_KEY_TIMEOUT), Some(deadline))
+    checkout_key_with_timeout(path, left, Some(deadline))
 }
 
 fn checkout_key_with_timeout(

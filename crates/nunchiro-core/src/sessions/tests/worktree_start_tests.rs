@@ -488,3 +488,44 @@ fn checkout_keys_budget_fails_closed_when_exhausted() {
 
     let _ = fs::remove_dir_all(home);
 }
+
+/// A busy Mac can take over 5 s for one git read. The start has `CHECKOUT_KEYS_BUDGET` for all its reads, so one slow
+/// read that still fits in it does not refuse the start.
+#[test]
+fn a_slow_checkout_read_may_use_the_whole_budget() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let home = scratch("wt-checkout-keys-slow");
+    let repo = init_repo(&home.join("repo"));
+    // The repository's config includes a pipe: every git here waits until something opens it for writing.
+    let pipe = home.join("slow-config");
+    let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    git_ok(&repo, &["config", "include.path", pipe.to_str().unwrap()]);
+
+    let mut launch = Sessions::open(&home).unwrap().launch(StartSession {
+        kind: AgentKind::Codex,
+        worktree: false,
+        ..worktree_shell_start(&repo)
+    });
+    launch.cwd = repo.clone();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let prepared = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(5500));
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                // Refused while no git has it open; each opening and closing lets one waiting git go on.
+                let _ = fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&pipe);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let prepared = launch.prepare_checkout_keys();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        prepared
+    });
+    prepared.expect("a read of 5.5 s fits the 10 s budget");
+    assert!(launch.checkout_key.as_ref().is_some_and(Result::is_ok));
+    let _ = fs::remove_dir_all(home);
+}

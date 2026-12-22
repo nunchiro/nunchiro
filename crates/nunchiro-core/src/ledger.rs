@@ -91,6 +91,7 @@ pub(crate) const SEATS_KEPT: usize = 40;
 pub const LEARNED_KEPT: usize = 2;
 /// Maximum pending durable owed wakes kept in `ledger.json` (oldest dropped on overflow).
 pub const OWED_MAX: usize = 256;
+const MOVES_MAX: usize = 1024;
 /// The same words to the same seat inside this window are one correction (the prompt paths can each report a send).
 const TOLD_TWICE_MS: u64 = 5_000;
 
@@ -212,6 +213,7 @@ impl Ledger {
                     places: Default::default(),
                     hosted: Default::default(),
                     owed: vec![],
+                    moves: Default::default(),
                     classic_migrated: true,
                     defaults_v3_migrated: true,
                 });
@@ -362,6 +364,7 @@ impl Ledger {
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
             finalize_tasks(&before, &mut stored.tasks);
+            note_moves(before.values(), &mut stored);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
             // Non-code board manual items are excluded so they never evict closed code-task history.
@@ -818,6 +821,17 @@ impl Ledger {
         tasks
             .into_iter()
             .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
+    }
+
+    /// The open task this session is a seat of, and a number that is another one after every change of it: a move away
+    /// and back gives the same task and a new number.
+    pub(crate) fn standing(&self, session: &str) -> Result<(Option<Task>, u64), String> {
+        let stored = self.read()?;
+        let task = stored
+            .tasks
+            .into_iter()
+            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session));
+        Ok((task, stored.moves.get(session).copied().unwrap_or(0)))
     }
 
     /// A lead's worktree joined its team: it goes to the open task of the same name, or to a task made for it.
@@ -1732,6 +1746,38 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
     }
 }
 
+fn note_moves<'a>(before: impl Iterator<Item = &'a Task>, stored: &mut Stored) {
+    use std::collections::{HashMap, HashSet};
+    fn stays<'a>(tasks: impl Iterator<Item = &'a Task>) -> HashMap<String, (String, bool)> {
+        tasks
+            .filter(|t| t.closed.is_none())
+            .flat_map(|t| {
+                let owner = t.custody.holder == CustodyHolder::Owner;
+                let stay = (t.id.clone(), owner);
+                t.seats
+                    .iter()
+                    .map(move |s| (s.session.clone(), stay.clone()))
+            })
+            .collect()
+    }
+    let (was, is) = (stays(before), stays(stored.tasks.iter()));
+    let moved: HashSet<&String> = was
+        .keys()
+        .chain(is.keys())
+        .filter(|s| was.get(*s) != is.get(*s))
+        .collect();
+    let mut next = stored.moves.values().copied().max().unwrap_or(0);
+    for session in moved {
+        next += 1;
+        stored.moves.insert(session.clone(), next);
+    }
+    while stored.moves.len() > MOVES_MAX {
+        let oldest = stored.moves.iter().min_by_key(|(_, n)| **n);
+        let oldest = oldest.map(|(s, _)| s.clone()).unwrap_or_default();
+        stored.moves.remove(&oldest);
+    }
+}
+
 fn cap_owed(owed: &mut Vec<OwedWake>) {
     if owed.len() > OWED_MAX {
         let excess = owed.len() - OWED_MAX;
@@ -1766,5 +1812,7 @@ mod o2_08_r2_tests;
 mod o2_08_tests;
 #[cfg(test)]
 mod observe_tests;
+#[cfg(test)]
+mod standing_tests;
 #[cfg(test)]
 mod tests;

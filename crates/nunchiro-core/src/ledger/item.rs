@@ -955,6 +955,9 @@ pub(super) struct Stored {
     /// Durable wakes committed atomically with item mutations; drained on delivery and surviving restart (K10; §3.1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) owed: Vec<OwedWake>,
+    /// Session id to the number of its last change of open task or of who holds that task (`Ledger::standing`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(super) moves: std::collections::BTreeMap<String, u64>,
     /// ORCH-2 §4.3 (Phase 2): the places of this file were marked `classic` once (`Ledger::read`). Every file with a
     /// place, a task or a hosted mark this build writes has it, so a place the owner later sets to `interactive` (no
     /// profile) is never marked again. A file with none of them has nothing to mark and is written without it.

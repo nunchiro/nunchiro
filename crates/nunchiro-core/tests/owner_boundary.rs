@@ -100,7 +100,7 @@ impl Core {
         self.wait("shell.done");
     }
     fn wait(&self, name: &str) -> String {
-        crate::home::wait_for(name, Duration::from_secs(30), || {
+        home::wait_for(name, Duration::from_secs(30), || {
             self.home.join(name).exists()
         });
         fs::read_to_string(self.home.join(name)).unwrap_or_default()

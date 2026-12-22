@@ -153,6 +153,23 @@ class Fixture(unittest.TestCase):
         self.assertIn("binary(ledger)", e)
         self.assertNotIn("binary(other)", e)
 
+    def test_a_file_in_a_joined_binary_chooses_its_module_there(self):
+        self.git("checkout", "-q", "main")
+        self.put(f"{CORE}/tests/joined.rs", '#[path = "ledger.rs"]\nmod ledger;\n#[path = "items.rs"]\nmod items;\n')
+        self.git("commit", "-qm", "joined")
+        self.git("checkout", "-qB", "pr")
+        module = "(package(nunchiro-core) & binary(joined) & test(/^%s::/))"
+        self.change(f"{CORE}/src/ledger.rs", "pub fn other() {}\n")
+        e = expression(self.choose())
+        self.assertIn(module % "ledger", e)
+        self.assertNotIn("binary(ledger)", e)
+        self.change(f"{CORE}/tests/items.rs")
+        e = expression(self.choose())
+        self.assertIn(module % "items", e)
+        self.assertNotIn("binary(items)", e)
+        self.change(f"{CORE}/tests/joined.rs")
+        self.assertIn("(package(nunchiro-core) & binary(joined))", expression(self.choose()))
+
     def test_a_touched_pub_item_chooses_the_files_that_name_it(self):
         with open(os.path.join(self.dir, CORE, "src/ledger.rs"), "w") as f:
             f.write(BOOK % 2)
@@ -401,8 +418,10 @@ def chosen(expr, failing):
     if expr == "all()":
         return True
     package, name = failing.split(" ", 1)
-    if "::" in package:  # integration test: <package>::<binary>
-        return f"binary({package.split('::', 1)[1]})" in expr
+    if "::" in package:  # <package>::<file>
+        crate, stem = package.split("::", 1)
+        joined = f"package({crate}) & binary(joined)"
+        return any(t in expr for t in (f"binary({stem})", f"({joined})", f"{joined} & test(/^{stem}::/)"))
     return any(f"package({package}) & test(/^{name[:i]}::/)" in expr
                for i in range(len(name)) if name[i:i + 2] == "::")
 

@@ -79,7 +79,7 @@ impl Core {
     /// The recorded file `<prefix>-<id>`, once the fake agent wrote it.
     fn wait_file(&self, prefix: &str, id: &str) -> String {
         let path = self.home.join(format!("{prefix}-{id}"));
-        crate::home::wait_for(
+        home::wait_for(
             &format!("{id} to write {prefix}"),
             Duration::from_secs(15),
             || path.exists(),

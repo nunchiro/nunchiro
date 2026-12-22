@@ -66,7 +66,7 @@ fn call_as(home: &Path, token: &str, request: Request) -> Response {
 }
 
 fn wait(what: &str, done: impl FnMut() -> bool) {
-    crate::home::wait_for(what, Duration::from_secs(20), done)
+    home::wait_for(what, Duration::from_secs(20), done)
 }
 
 /// Sends queued behind the exiting agent: as many as its send log keeps (`delivery::SEND_LOG_LIMIT`, 256), so each is

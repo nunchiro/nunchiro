@@ -408,7 +408,12 @@ impl Sessions {
         self.room_notice(project, &message);
         Ok(message)
     }
-    pub(crate) fn ask_lead(&mut self, task: &str, ask: &crate::ledger::Ask) -> bool {
+    /// `Err`: not certain whether the Lead has it, so the owner must not get it too.
+    pub(crate) fn ask_lead(
+        &mut self,
+        task: &str,
+        ask: &crate::ledger::Ask,
+    ) -> Result<bool, String> {
         lead_first::ask_task(self, task, ask)
     }
     /// Look 1117 v12 B N11-S2-3: the seat blocks in `agent ask --wait` on its open ask now (it polled within

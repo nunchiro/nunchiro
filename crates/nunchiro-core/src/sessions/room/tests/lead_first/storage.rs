@@ -4,7 +4,7 @@ use super::*;
 use crate::room::faults::{self, Fail};
 
 /// The newest message that asks: only its id takes an answer.
-fn newest(f: &Fix) -> String {
+pub(super) fn newest(f: &Fix) -> String {
     let asked = log(f).into_iter().rfind(|m| m.kind == Kind::Ask);
     asked.expect("no ask").id
 }
@@ -15,10 +15,10 @@ fn outcomes(f: &Fix) -> Vec<QuestionNote> {
         .cloned()
         .collect()
 }
-fn refused(f: &mut Fix, lead: &str, ask: &str) -> bool {
+pub(super) fn refused(f: &mut Fix, lead: &str, ask: &str) -> bool {
     reply(f, lead, ask, "8080").is_err()
 }
-fn room_dir(f: &Fix, project: &str) -> PathBuf {
+pub(super) fn room_dir(f: &Fix, project: &str) -> PathBuf {
     Log::open(&f.home, &f.home.join(project))
         .dir()
         .to_path_buf()

@@ -734,7 +734,7 @@ fn op_ask(
     let to_lead = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?
-        .ask_lead(&task.id, &item_ask);
+        .ask_lead(&task.id, &item_ask)?;
     if to_lead {
         return reply_task(registry, home, task);
     }

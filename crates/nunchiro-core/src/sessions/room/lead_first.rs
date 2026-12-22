@@ -221,7 +221,8 @@ fn event_of(payload: &Value) -> Option<String> {
 
 pub(super) fn ask_hook(s: &mut Sessions, id: &str, payload: &Value, seat: Seat) -> Option<String> {
     let ask = hook_ask(id, &payload["tool_input"]).ok()?;
-    assign(s, ask, Some(event_of(payload)), seat)
+    // Also when it is not certain: the question of a tool is never lost.
+    assign(s, ask, Some(event_of(payload)), seat).ok()
 }
 
 pub(crate) fn question_unsent(s: &mut Sessions, hook: Request) {
@@ -243,14 +244,48 @@ pub(crate) fn question_unsent(s: &mut Sessions, hook: Request) {
     }
 }
 
-pub(super) fn ask_task(s: &mut Sessions, task: &str, ask: &Ask) -> bool {
-    let on_it = |seat: &Seat| seat.task.as_ref().is_some_and(|t| t.id == task);
-    let seat = hears(s, &ask.by).filter(on_it);
-    seat.is_some_and(|seat| assign(s, ask.clone(), None, seat).is_some())
+/// The open question that this one repeats, whoever has it now, also before the first check after a start.
+fn repeated<'a>(
+    s: &'a Sessions,
+    ask: &Ask,
+    task: Option<&String>,
+    tool: bool,
+) -> Option<&'a Question> {
+    let moves = Ledger::open(&s.home).number(&ask.by);
+    s.room.lead.list.iter().find(|q| {
+        q.at.waits()
+            && (&q.worker, q.moves) == (&ask.by, moves)
+            && (q.asked.task.as_ref(), q.asked.tool) == (task, tool)
+            && (&q.asked.text, &q.asked.options) == (&ask.text, &ask.options)
+    })
 }
 
-/// `call`: the hook event of the worker's question tool.
-fn assign(s: &mut Sessions, ask: Ask, call: Option<Option<String>>, seat: Seat) -> Option<String> {
+pub(super) fn ask_task(s: &mut Sessions, task: &str, ask: &Ask) -> Result<bool, String> {
+    // Before a Lead is looked for: the next check moves it to the owner when none runs.
+    if repeated(s, ask, Some(&task.into()), false).is_some_and(|q| q.at.open()) {
+        return Ok(true);
+    }
+    let on_it = |seat: &Seat| seat.task.as_ref().is_some_and(|t| t.id == task);
+    let Some(seat) = hears(s, &ask.by).filter(on_it) else {
+        return Ok(false);
+    };
+    match assign(s, ask.clone(), None, seat) {
+        Err(e) if crate::room::unsure(&e) => Err(e),
+        asked => Ok(asked.is_ok()),
+    }
+}
+
+/// `call`: the hook event of the worker's question tool. The message that asks, or why the Lead was not asked.
+fn assign(
+    s: &mut Sessions,
+    ask: Ask,
+    call: Option<Option<String>>,
+    seat: Seat,
+) -> Result<String, String> {
+    let task = seat.task.as_ref().map(|t| &t.id);
+    if let Some(open) = repeated(s, &ask, task, call.is_some()) {
+        return Ok(open.message.clone());
+    }
     let (worker, lead) = (ask.by, seat.lead.clone());
     let name = flat(&s.label_of(&worker).unwrap_or_default());
     let asked = Asked {
@@ -262,25 +297,16 @@ fn assign(s: &mut Sessions, ask: Ask, call: Option<Option<String>>, seat: Seat) 
         tool: call.is_some(),
         delivery: 1,
     };
-    let same = |q: &&Question| {
-        matches!(&q.at, At::Lead(right) if right.number == seat.number)
-            && (&q.worker, &q.lead, q.moves) == (&worker, &lead, seat.moves)
-            && (&q.asked.task, q.asked.tool) == (&asked.task, asked.tool)
-            && (&q.asked.text, &q.asked.options) == (&asked.text, &asked.options)
-    };
-    if let Some(open) = s.room.lead.list.iter().find(same) {
-        return Some(open.message.clone());
-    }
     let open = s.room.lead.list.iter().filter(|q| q.at.waits()).count();
     if s.observe().is_err()
         || taken(seat.task.as_ref())
         || busy(s, &lead).is_some()
         || open >= OPEN_MAX
     {
-        return None;
+        return Err("the Lead cannot be asked now".into());
     }
-    let id = format!("{LEAD_FIRST}{}", crate::store::new_id().ok()?);
-    let project = s.room_project(&lead)?;
+    let id = format!("{LEAD_FIRST}{}", crate::store::new_id()?);
+    let project = s.room_project(&lead).ok_or("session not found")?;
     let log = Log::open(&s.home, &project);
     let mut q = Question {
         id,
@@ -295,19 +321,16 @@ fn assign(s: &mut Sessions, ask: Ask, call: Option<Option<String>>, seat: Seat) 
         at: At::open_now(None),
     };
     if !queue::card_fits(&card(&q)) {
-        return None;
+        return Err("the question does not fit on a card".into());
     }
-    q.message = match log.ask_first(asking(s, &q), q.asked.clone()) {
-        Ok(message) => message.id,
-        Err(e) => {
-            say(format!("a question did not go to the Lead: {e}"));
-            return None;
-        }
-    };
+    let asked = log.ask_first(asking(s, &q), q.asked.clone());
+    q.message = asked
+        .inspect_err(|e| say(format!("a question did not go to the Lead: {e}")))?
+        .id;
     let (id, message) = (q.id.clone(), q.message.clone());
     s.room.lead.list.push(q);
     give(s, &id, seat.number);
-    Some(message)
+    Ok(message)
 }
 fn asking(s: &Sessions, q: &Question) -> Draft {
     let read = s

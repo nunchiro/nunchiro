@@ -851,6 +851,10 @@ impl Ledger {
         let mine = numbers.of.get(&(self.file.clone(), of.into()));
         numbers.all.max(mine.copied().unwrap_or(0))
     }
+    /// No `number` is higher before the next change.
+    pub(crate) fn newest_number() -> u64 {
+        NUMBERS.lock().unwrap_or_else(|e| e.into_inner()).count
+    }
     pub(crate) fn raise(&self, moved: impl IntoIterator<Item = String>) {
         let mut numbers = NUMBERS.lock().unwrap_or_else(|e| e.into_inner());
         for of in moved {

@@ -10,6 +10,7 @@ const MINUTE: i64 = 60_000;
 mod answer;
 mod clock;
 mod crash;
+mod fixes;
 mod refusal;
 mod storage;
 

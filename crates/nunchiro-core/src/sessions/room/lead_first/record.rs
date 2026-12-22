@@ -73,6 +73,8 @@ pub(in crate::sessions::room) struct State {
     /// Logs that could not be read yet; the room folder itself stands for all of them.
     pub(in crate::sessions::room) unread: Vec<PathBuf>,
     pub(in crate::sessions::room) checked: Option<Instant>,
+    /// The ledger's newest number when this core started: a worker with a higher one changed its task since.
+    began: u64,
 }
 impl State {
     pub(super) fn get(&self, id: &str) -> Option<&Question> {
@@ -88,6 +90,7 @@ pub(super) fn set(s: &mut Sessions, id: &str, at: At) {
 
 /// Runs before the first request.
 pub(in crate::sessions) fn start(s: &mut Sessions) {
+    s.room.lead.began = Ledger::newest_number();
     s.room.lead.unread = vec![s.home.join("room")];
     read_logs(s);
 }
@@ -142,7 +145,8 @@ fn fold(s: &mut Sessions, dir: &Path) -> Result<(), String> {
             id,
             dir: dir.into(),
             project: project.unwrap_or_default(),
-            moves: Ledger::open(&s.home).number(&ask.from),
+            // A log that is read late: what changed since the start counts.
+            moves: (Ledger::open(&s.home).number(&ask.from)).min(s.room.lead.began),
             worker: ask.from,
             lead: ask.to,
             message: ask.id,

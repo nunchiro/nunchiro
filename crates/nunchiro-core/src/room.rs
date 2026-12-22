@@ -50,6 +50,10 @@ pub(crate) const LEAD_FIRST: &str = "lf-";
 pub const LOG_MAX_MESSAGES: usize = 10_000;
 pub const LOG_MAX_BYTES: u64 = 8 << 20;
 const UNSURE: &str = "not certain, check again in a moment";
+/// A write whose failed line is still in the log: it may count after a stop, so the caller must not go another way.
+pub(crate) fn unsure(e: &str) -> bool {
+    e.starts_with(UNSURE)
+}
 const ROOM_FULL_THREAD: &str = "room-full";
 
 #[derive(Default)]

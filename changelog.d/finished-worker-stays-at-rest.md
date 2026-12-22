@@ -1,0 +1,1 @@
+- A worker that finished its turn is no longer told to continue after 20 quiet minutes. Its lead is told once that the worker is finished and the task is still open; a worker that stopped in the middle still gets the reminder.

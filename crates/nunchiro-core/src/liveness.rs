@@ -110,6 +110,8 @@ pub fn step_ms() -> u64 {
 pub const HOLD_DIGEST_MS: u64 = 5 * MIN;
 /// The most lines one episode gets.
 pub const LINES: u8 = 3;
+/// The status of an open item whose writer finished its turn: one line to the coordinator, never the writer.
+const FINISHED: &str = "finished";
 /// What a seat whose queued row waits behind the owner's draft shows (§2.5).
 pub const DRAFT_NOTE: &str = "held: your draft is in the box";
 
@@ -298,8 +300,10 @@ pub struct ItemFacts {
     pub wait_live: bool,
     /// The live writer that holds the item.
     pub writer: Option<String>,
-    /// A `Signal` or a clean turn end at `R`.
+    /// A `Signal` or a verdict at `R`.
     pub settled: bool,
+    /// The writer rests after a turn that ended cleanly: it owes nothing until someone sends it more.
+    pub finished: bool,
     pub gate_needs_verdict: bool,
     pub verdict: Option<Verdict>,
     /// The coordinator, outside the item's tree.
@@ -365,6 +369,9 @@ fn table(item: &ItemFacts) -> Option<Next> {
         });
     }
     if let Some(w) = item.writer.as_ref().filter(|_| !item.settled) {
+        if item.finished {
+            return Some(row(NextActor::Coordinator, FINISHED, true));
+        }
         return Some(row(NextActor::Writer(w.clone()), "writing", true));
     }
     match item.verdict {
@@ -468,7 +475,8 @@ pub fn watch(
         .iter()
         .chain(coordinator.filter(|_| next.actor == NextActor::Coordinator))
         .collect();
-    if !next.alert || ep.lines >= LINES || relevant.iter().any(|s| s.state.moving()) {
+    let most = if next.status == FINISHED { 1 } else { LINES };
+    if !next.alert || ep.lines >= most || relevant.iter().any(|s| s.state.moving()) {
         return (Some(ep), None);
     }
     // T4: a coordinator waiting while a descendant moves is not done, and not alerted.
@@ -503,6 +511,8 @@ pub fn watch(
         // Nothing can be typed into a seat the core cannot see: its A1 is counted and not sent, so A2 and A3 still go.
         0 => first
             .filter(|s| s.state != SeatState::Unknown)
+            // A coordinator seated as the writer that finished is not told of itself: the line would start it again.
+            .filter(|s| next.status != FINISHED || item.writer.as_ref() != Some(&s.id))
             .map(|s| To::Seat(s.id.clone())),
         // A2 goes to the parent seat; a root (or a coordinator seated as writer) has no distinct parent, so its A2 is
         // counted and not sent.

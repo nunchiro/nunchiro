@@ -205,7 +205,7 @@ pub(crate) fn pass_in_mode(
         *mem = Memory::default();
         return;
     }
-    let Some((mut facts, leads)) = read_registry(registry, &tasks) else {
+    let Some((mut facts, leads, finished)) = read_registry(registry, &tasks) else {
         return;
     };
     settle_absent(home, &mut facts, &mut mem.absent);
@@ -216,10 +216,13 @@ pub(crate) fn pass_in_mode(
         .map(|(t, gate)| {
             let rev = crate::ledger::revision_of(t).unwrap_or_default();
             let place_asks = asks.get(&t.place);
-            (
-                t,
-                live_item_of(t, *gate, &rev, &facts, &leads, place_asks, now),
-            )
+            let mut item = live_item_of(t, *gate, &rev, &facts, &leads, place_asks, now);
+            item.finished = item.seats.iter().any(|s| {
+                item.writer.as_ref() == Some(&s.id)
+                    && s.state == SeatState::Resting
+                    && finished.contains(&s.id)
+            });
+            (t, item)
         })
         .collect();
     let planned = plan_live(&items, &facts, &mut mem, now);
@@ -244,8 +247,17 @@ type LiveLeads = BTreeMap<String, (String, LiveSeat)>;
 fn read_registry(
     registry: &Mutex<crate::sessions::Sessions>,
     tasks: &[(Task, bool)],
-) -> Option<(BTreeMap<String, LiveSeat>, LiveLeads)> {
+) -> Option<(BTreeMap<String, LiveSeat>, LiveLeads, BTreeSet<String>)> {
     let sessions = registry.lock().ok()?;
+    let finished = tasks
+        .iter()
+        .flat_map(|(t, _)| &t.seats)
+        .filter(|s| {
+            let turn = sessions.queue.attention(&s.session);
+            (sessions.session_meta(&s.session)).is_ok_and(|run| ended_cleanly(&turn, &run))
+        })
+        .map(|s| s.session.clone())
+        .collect();
     let mut facts: BTreeMap<String, LiveSeat> = tasks
         .iter()
         .flat_map(|(t, _)| &t.seats)
@@ -261,7 +273,16 @@ fn read_registry(
             Some((l.clone(), (seat, f)))
         })
         .collect();
-    Some((facts, leads))
+    Some((facts, leads, finished))
+}
+
+/// The last turn of `run` ended, and it was a turn of this run: a resumed run keeps the count of the one before it,
+/// which may have stopped in the middle.
+fn ended_cleanly(turn: &crate::queue::Attention, run: &crate::api::Session) -> bool {
+    !turn.working
+        && turn.completion_seq > 0
+        && turn.working_since >= run.started_at.unwrap_or(0)
+        && run.listed_state() == crate::api::SessionState::Running
 }
 
 /// A closed session's row leaves the registry, so a seat it does not hold is `Ended` when the event journal says so,
@@ -393,6 +414,7 @@ pub(crate) fn live_item_of(
             .find(|(s, v)| s.writes && v.state != SeatState::Ended)
             .map(|(s, _)| s.session.clone()),
         settled: signalled || verdict.is_some(),
+        finished: false,
         gate_needs_verdict: gate,
         verdict,
         coordinator: lead.map(|(seat, f)| SeatView {
@@ -597,6 +619,10 @@ fn alert_prompt(task: &Task, alert: &Alert, actor_name: &str, quiet_min: u64) ->
         "passed" => format!(
             "Task {} passed review at {} (quiet {} min) and awaits merge.",
             task.id, rev, quiet_min
+        ),
+        FINISHED => format!(
+            "Task {}: its worker finished its turn and the task is still open (quiet {} min). Check its work, send it the next step, or close the task.",
+            task.id, quiet_min
         ),
         _ => format!(
             "Task {} has been quiet for {} min with no signal or clean turn end. Continue, commit, or run `nunchiro task settle {} --outcome blocked`.",

@@ -9,8 +9,7 @@
 //! Non-Home coding project seats (`home_lock == false`) allow plain named-remote `git fetch`/`git pull`
 //! (with `-C <dir>` and safe sync flags only) while keeping URLs, SCP specs, local paths, unsafe git flags,
 //! env overrides, remote/config mutations, `git clone`, `git ls-remote`, `git submodule`, `curl`, `wget`, `gh`,
-//! web tools, and browsers marked `Source::Web`. An unquoted `2>&1` keeps the whole-text fallback
-//! except for one simple, unwrapped non-Home fetch.
+//! web tools, and browsers marked `Source::Web`.
 use super::memory::Source;
 
 /// Nunchiro's own MCP server, as docs/cli.md names it.
@@ -273,7 +272,6 @@ fn statement_mutates_env(seg: &[String]) -> bool {
     }
 }
 
-/// Only a standalone fetch may bypass the whole-text fallback for a bare stderr duplication.
 fn simple_fetch_with_stderr_dup(command: &str) -> bool {
     let Some((before, after)) = command.split_once("2>&1") else {
         return false;

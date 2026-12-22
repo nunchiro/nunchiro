@@ -1013,12 +1013,12 @@ fn tainted_and_readonly_non_home_acp_auto_allows_strict_readonly_inspection_only
             "r-read-ro",
             make_read_ask("Read src/lib.rs", "read", "src/lib.rs"),
         ),
+    ];
+    let blocked_asks = vec![
         (
             "r-search-ro",
             make_read_ask("Search web/src", "search", "web/src"),
         ),
-    ];
-    let blocked_asks = vec![
         ("r-edit", edit_ask.clone()),
         (
             "r-git-commit",
@@ -1364,6 +1364,7 @@ fn acp_readonly_workspace_boundaries() {
         std::os::unix::fs::symlink(dir.path().join("outside"), root.join(link)).unwrap();
     }
     std::os::unix::fs::symlink(&root, root.join("here")).unwrap();
+    std::os::unix::fs::symlink(root.join("id_rsa"), root.join("alias")).unwrap();
     let opts = [json!({"kind":"allow_once","optionId":"once"})];
     let mut wrong = Vec::new();
     let mut check = |expected: bool, kind: &str, raw: Value, locations: Value| {
@@ -1387,6 +1388,20 @@ fn acp_readonly_workspace_boundaries() {
         "git --git-dir=vendor/x status",
         "git --work-tree sub status",
         "cat lin*",
+        "cat alias",
+        "ls\npwd",
+        "pwd || ls",
+        "git diff -- link",
+        "git log --format='%h %GG'",
+        "git show HEAD:gh/hosts.yml",
+        "git log -n --stat",
+        "git status --short=bad",
+        "git log --pretty=reference",
+        "git branch -l",
+        "rg --glob='**/*.json' X",
+        "rg --glob='*.yml' X",
+        "rg -g '*.pem' X",
+        "rg -g '*.key' X",
         "cat id_rs?",
         "cat *",
         "cat id_rs[a]",
@@ -1439,20 +1454,91 @@ fn acp_readonly_workspace_boundaries() {
         "git diff -O../outside",
         "git diff -O link",
         "git diff -O/etc/passwd",
+        "git diff -OFILE",
+        "git ls-files --exclude-from=FILE",
+        "rg -g .env X",
+        "rg --glob '.e*' X",
+        "rg -g '*' X",
+        "rg -g '*.env' X",
+        "rg -g secrets.json X",
+        "rg -g '.ssh/**' X",
+        "rg --iglob .env X",
+        "rg -t sh X",
+        "rg -T sh X",
+        "rg --type all X",
+        "rg --type-not=rs X",
+        "git log '--format=%-GK'",
+        "git log '--format=% GS'",
+        "git log --pretty='%+GG'",
+        "git branch '--format=%(signature)'",
+        "git tag -l '--format=%(signature:key)'",
+        "git ls-files --exclude-per-directory=../x",
+        "git show :0:id_rsa",
+        "git log --pretty=unknown",
+        "git log --format=%H%",
+        "git log --forma=%h",
+        "git branch --list main",
+        "git branch -a -v",
+        "git status --graph",
+        "git log --cached",
+        "git cat-file -p HEAD",
+        "git remote",
+        "git ls-tree HEAD",
+        "git describe",
+        "git shortlog",
+        "git rev-list HEAD",
+        "git diff-tree HEAD",
+        "git name-rev HEAD",
+        "cat cert.pem",
+        "cat server.KEY",
+        "cat cert.p12",
+        "cat cert.pfx",
+        "cat .config/gh/hosts.yml",
+        "cut -f 1 FILE",
+        "tr a b",
+        "file FILE",
+        "stat FILE",
+        "dirname FILE",
+        "basename FILE",
+        "egrep x FILE",
+        "fgrep x FILE",
     ] {
         check(false, "execute", json!({"CommandLine":cmd}), Value::Null);
     }
     for cmd in [
+        "rg --glob='!**/*.tsx' X",
+        "rg -g '!*.md' X",
+        "git log --format='%h %an %s %%' -n 2",
+        "git show --pretty=fuller HEAD",
+        "git log --pretty=format:%H%n%B",
+        "git log --since=yesterday --until=now --author=dev --grep=fix -i --all --follow -- FILE",
+        "git log --pretty='%H %h %T %t %P %p %an %ae %ad %ar %cn %ce %cd %cr %cI %aI %s %b %B %d %D %n %%'",
+        "git log --stat --first-parent --no-merges --graph --decorate",
+        "git diff --name-only -w -S foo",
+        "git diff --numstat -G foo",
+        "git status --short -b",
+        "git rev-parse --abbrev-ref HEAD",
+        "git --no-pager log --max-count=3",
+        "git diff --cached -U 3 -- FILE",
+        "git rev-parse --verify HEAD",
+        "git ls-files --cached",
+        "git merge-base HEAD main",
+        "git branch",
+        "git branch --show-current",
+        "git branch -a",
+        "git branch -v",
+        "git branch -vv",
+        "git branch --list",
+        "pwd; ls -la && cat FILE | sort | uniq -c | tail -1",
         "rg PATTERN",
         "rg PATTERN sub",
         "rg -e 'foo.*bar' sub",
         "grep --regexp='foo.*bar' FILE",
-        "git diff -OFILE",
-        "git ls-files --exclude-from=FILE",
         "rg 'foo.*bar'",
         "rg -g '*.rs' x",
         "rg --glob='*.rs' --regexp='x[ab]'",
         "grep -e 'x?' FILE",
+        "grep -e=foo FILE",
         "rg -ni foo | head",
         "git -C . status",
         "git -C here status",
@@ -1479,19 +1565,64 @@ fn acp_readonly_workspace_boundaries() {
         json!({"command":"ls","unknown":["/bin/ls"]}),
         json!({"command":"ls","nested":{"filename":"/etc"}}),
         json!({"command":"ls","commandLine":"rm -rf x"}),
-    ] {
-        check(false, "execute", raw, Value::Null);
-    }
-    for raw in [
+        json!("ls"),
+        json!({"command":"ls","CommandLine":"pwd"}),
+        json!({"command":"ls","directory":"sub"}),
+        json!({"command":"ls","dir":"sub"}),
+        json!({"command":"ls","dir_path":"sub"}),
+        json!({"command":"ls","path":"FILE"}),
+        json!({"command":"ls","currentDirectory":"sub"}),
+        json!({"command":"ls","Env":{}}),
+        json!({"command":"ls","env":null}),
+        json!({"command":"ls","shell_cmd":"pwd"}),
+        json!({"command":"ls","timeout":"1"}),
+        json!({"command":"ls","cwd":root,"workingDirectory":null}),
+        json!({"command":"ls","description":{}}),
+        json!({"command":["cat","a b"]}),
+        json!({"command":["cat",1]}),
+        json!({"command":["pwd",";","ls"]}),
+        json!({"command":["cat",""]}),
+        json!({"command":["rg","x*"]}),
+        json!({"CommandLine":["ls"]}),
+        json!({"cmd":"ls"}),
+        json!({"program":"ls"}),
+        json!({"script":"ls"}),
         json!({"command":"git","args":["status"],"cwd":root}),
         json!({"argv":["rg","x","sub"]}),
         json!({"arguments":{"command":"ls","cwd":"here"}}),
     ] {
+        check(false, "execute", raw, Value::Null);
+    }
+    for raw in [
+        json!({"command":["git","status"],"cwd":root}),
+        json!({"command":"ls","cwd":null,"timeout":10,"description":"list","toolSummary":"files"}),
+        json!({"CommandLine":"ls","workingDirectory":"here"}),
+    ] {
         check(true, "execute", raw, Value::Null);
     }
+    for key in ["path", "file_path", "filePath", "AbsolutePath"] {
+        check(
+            true,
+            "read",
+            json!({key:"FILE","limit":5,"description":"inspect"}),
+            Value::Null,
+        );
+    }
+    check(true, "read", Value::Null, json!([{"path":"FILE"}]));
+    check(true, "read", json!({"offset":1}), json!([{"path":"FILE"}]));
+    check(false, "search", json!({"pattern":"/etc/*"}), Value::Null);
+    check(false, "search", json!({"path":"FILE"}), Value::Null);
     for kind in ["read", "search"] {
         for raw in [
             json!({"DirectoryPath":"/etc"}),
+            json!({"DirectoryPath":"sub"}),
+            json!({"path":"FILE","output_mode":"text"}),
+            json!({"path":"FILE","description":10}),
+            json!({"path":"FILE","toolSummary":0}),
+            json!({"path":"   "}),
+            json!({"path":"FILE","shell_cmd":"pwd"}),
+            json!({"path":"FILE","file_path":"FILE"}),
+            json!({"path":["FILE"]}),
             json!({"filename":"/etc/passwd"}),
             json!({}),
             json!({"query":"foo"}),
@@ -1504,12 +1635,17 @@ fn acp_readonly_workspace_boundaries() {
             check(false, kind, raw, Value::Null);
         }
         check(
-            true,
+            false,
             kind,
             json!({"filename":"FILE","pattern":"a.*","description":"Inspect"}),
             Value::Null,
         );
-        check(true, kind, json!({"query":"foo"}), json!([{"path":"FILE"}]));
+        check(
+            false,
+            kind,
+            json!({"query":"foo"}),
+            json!([{"path":"FILE"}]),
+        );
         check(
             false,
             kind,

@@ -1013,6 +1013,50 @@ fn acp_ceiling_inner(
     allow_full: bool,
     cap_read_only: bool,
 ) -> PermissionChoice {
+    let mut cap = if allow_full {
+        PermissionChoice::FullAccess
+    } else {
+        PermissionChoice::Auto
+    };
+    // Only the inspected seat can skip its own read-only cap. For each ancestor
+    // meet both its live mode and its limits, even if a child still records Auto.
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut current, mut seat) = (id, meta);
+    loop {
+        if seen.len() == 16 || !seen.insert(current) {
+            return PermissionChoice::Ask;
+        }
+        cap = crate::caps::meet(
+            cap,
+            acp_seat_ceiling(
+                sessions,
+                ledger,
+                current,
+                seat,
+                cap_read_only || current != id,
+            ),
+        );
+        let Some(parent) = seat.parent.as_deref() else {
+            return cap;
+        };
+        let Some(entry) = sessions.entries.get(parent) else {
+            return PermissionChoice::Ask;
+        };
+        cap = crate::caps::meet(cap, crate::caps::ran_choice(entry.meta.ran_mode.as_deref()));
+        if cap == PermissionChoice::Ask {
+            return cap;
+        }
+        (current, seat) = (parent, &entry.meta);
+    }
+}
+
+fn acp_seat_ceiling(
+    sessions: &Sessions,
+    ledger: &crate::ledger::LedgerSnapshot,
+    id: &str,
+    meta: &Session,
+    cap_read_only: bool,
+) -> PermissionChoice {
     let ledger_task = ledger.of_seat(id);
     if cap_read_only {
         let read_only = meta.read_only
@@ -1022,11 +1066,7 @@ fn acp_ceiling_inner(
             return PermissionChoice::Ask;
         }
     }
-    let mut cap = if allow_full {
-        PermissionChoice::FullAccess
-    } else {
-        PermissionChoice::Auto
-    };
+    let mut cap = PermissionChoice::FullAccess;
     if let Some(access) = meta.machine_access
         && access < crate::machines::MachineAccess::FullAccess
     {
@@ -1041,15 +1081,7 @@ fn acp_ceiling_inner(
     }
     if meta.parent.is_some() || meta.no_mcp || ledger_task.is_some() || meta.schedule.is_some() {
         let place = ledger.place(&meta.project);
-        let parent = meta.parent.as_deref().map(|p| {
-            crate::caps::ran_choice(
-                sessions
-                    .entries
-                    .get(p)
-                    .and_then(|e| e.meta.ran_mode.as_deref()),
-            )
-        });
-        let seat_cap = crate::caps::session_ceiling(&place.seats, false, parent);
+        let seat_cap = crate::caps::ceiling(&place.seats);
         cap = crate::caps::meet(cap, seat_cap);
         if let Some(task) = ledger_task
             && let Some(seat) = task.seats.iter().find(|s| s.session == id)

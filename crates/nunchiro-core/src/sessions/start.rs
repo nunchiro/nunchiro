@@ -294,14 +294,25 @@ impl Sessions {
             .and_then(|c| self.entries.get(&c.id))
             .is_some_and(|e| e.meta.home_lock);
         if let Some(caller) = caller {
-            let ran = self
-                .entries
-                .get(&caller.id)
-                .and_then(|e| e.meta.ran_mode.as_deref());
-            launch.runtime.parent_allows_auto = matches!(
-                crate::caps::ran_choice(ran),
-                crate::api::PermissionChoice::Auto | crate::api::PermissionChoice::FullAccess
-            );
+            if launch.start.kind == AgentKind::Acp
+                && let Some(entry) = self.entries.get(&caller.id)
+            {
+                let ledger = crate::ledger::Ledger::open(&self.home).load_snapshot();
+                let ceiling = super::model_mode::acp_mode_ceiling_with(
+                    self,
+                    &ledger,
+                    &caller.id,
+                    &entry.meta,
+                    super::settings::allow_full_access(&self.settings, &self.home),
+                );
+                launch.runtime.parent_allows_auto = matches!(
+                    crate::caps::meet(
+                        ceiling,
+                        crate::caps::ran_choice(entry.meta.ran_mode.as_deref())
+                    ),
+                    PermissionChoice::Auto | PermissionChoice::FullAccess
+                );
+            }
             if launch.start.resume.is_some() && (launch.hands_requested || launch.hands_carried) {
                 return Err(
                     "caps_escalation_denied: only the owner can resume a hands session".into(),

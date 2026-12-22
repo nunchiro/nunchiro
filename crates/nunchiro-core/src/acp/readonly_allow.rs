@@ -1,19 +1,8 @@
-//! Strict, fail-closed classifier for read-only local workspace inspection asks on non-Home ACP seats.
-//!
-//! When a non-Home coding seat has project `permission_answers: true` and effective ceiling >= Auto,
-//! untainted writable seats use full local auto-allow. When the seat is tainted by outside content
-//! (or is `--read-only`), this classifier allows ONLY strictly read-only, non-mutating, non-code-executing
-//! local workspace inspection (`git` read subcommands, `rg`, `grep`, `ls`, `wc`, `head`, `tail`, `cat`,
-//! `stat`, `file`, `pwd`, `dirname`, `basename`, `sort`, `uniq`, `cut`, `tr`, or `read`/`search` tool calls
-//! with workspace-contained non-sensitive paths). All writes, mutations, code execution, redirects, secret
-//! reads, outside-workspace paths, outward actions, elicitations, `terminal/create`, `switch_mode`, and
-//! Home seats fail closed to owner cards.
-use super::{
-    Acp, auto_allow_option_with, extract_raw_commands, home_hands, is_outward_permission_with,
-    is_truncated,
-};
+//! Non-Home ACP inspection asks. Tainted and read-only seats only get the
+//! listed command and read shapes, subject to the project and seat ceilings.
+use super::{Acp, auto_allow_option_with, home_hands, is_outward_permission_with, is_truncated};
 use serde_json::Value;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 const MAX_READONLY_CMD_BYTES: usize = 8192;
 
@@ -90,7 +79,7 @@ pub(super) fn allow_option<'a>(
     if kind == Some("switch_mode") || is_outward_permission_with(params, home_lock) {
         return None;
     }
-    if has_non_empty_env(&call["rawInput"], 8) || has_unsafe_tool_name(call) {
+    if has_unsafe_tool_name(call) {
         return None;
     }
     let option_id = options
@@ -99,30 +88,6 @@ pub(super) fn allow_option<'a>(
         .and_then(|o| o["optionId"].as_str())
         .filter(|id| !id.is_empty())?;
     is_readonly_local_call(call, kind, root).then_some(option_id)
-}
-
-fn has_non_empty_env(v: &Value, depth: usize) -> bool {
-    if depth == 0 {
-        return true;
-    }
-    match v {
-        Value::Object(map) => {
-            if let Some(env) = map.get("env") {
-                let non_empty = match env {
-                    Value::Null => false,
-                    Value::Array(a) => !a.is_empty(),
-                    Value::Object(o) => !o.is_empty(),
-                    _ => true,
-                };
-                if non_empty {
-                    return true;
-                }
-            }
-            map.values().any(|c| has_non_empty_env(c, depth - 1))
-        }
-        Value::Array(arr) => arr.iter().any(|c| has_non_empty_env(c, depth - 1)),
-        _ => false,
-    }
 }
 
 fn has_unsafe_tool_name(call: &Value) -> bool {
@@ -147,45 +112,110 @@ fn has_unsafe_tool_name(call: &Value) -> bool {
 }
 
 fn is_readonly_local_call(call: &Value, kind: Option<&str>, root: &Path) -> bool {
-    let raw = &call["rawInput"];
-    let title = call["title"].as_str().unwrap_or_default();
-    let (cmds, bad_shape) = extract_raw_commands(raw);
     let Some(located) = checked_locations(&call["locations"], root) else {
         return false;
     };
-    if bad_shape {
+    let title = call["title"].as_str().unwrap_or_default();
+    let raw = &call["rawInput"];
+    let Some(fields) = raw.as_object() else {
+        return raw.is_null()
+            && kind == Some("read")
+            && located
+            && !title_has_sensitive_path(title, root);
+    };
+    let command = match (fields.get("command"), fields.get("CommandLine")) {
+        (None, None) => {
+            return kind == Some("read")
+                && !title_has_sensitive_path(title, root)
+                && readonly_paths(fields, located, root);
+        }
+        (Some(cmd), None) => readonly_command(cmd, root),
+        (None, Some(cmd)) => cmd
+            .as_str()
+            .is_some_and(|s| is_readonly_shell_command(s, root)),
+        _ => false,
+    };
+    if !command
+        || matches!(
+            kind,
+            Some("edit" | "delete" | "move" | "fetch" | "switch_mode")
+        )
+    {
         return false;
     }
-    if cmds.is_empty() {
-        if !matches!(kind, Some("read" | "search")) {
-            return false;
+    let mut cwd = false;
+    for (key, value) in fields {
+        match key.as_str() {
+            "command" | "CommandLine" => (),
+            "description" | "toolSummary" if value.is_string() => (),
+            "timeout" if value.is_number() => (),
+            k if !cwd && is_cwd_key(k) => {
+                if !value.is_null() && !value.as_str().is_some_and(|s| is_workspace_root(s, root)) {
+                    return false;
+                }
+                cwd = true;
+            }
+            _ => return false,
         }
-        if !matches!(raw, Value::Null | Value::Object(_)) {
-            return false;
-        }
-        if title_has_sensitive_path(title, root) {
-            return false;
-        }
-        return checked_raw_paths(raw, root, false, 4).is_some_and(|found| located || found);
-    }
-    if matches!(
-        kind,
-        Some("edit" | "delete" | "move" | "fetch" | "switch_mode")
-    ) {
-        return false;
-    }
-    // A bare string is itself a command. Check all other fields alongside the command.
-    if !raw.is_string() && checked_raw_paths(raw, root, true, 4).is_none() {
-        return false;
     }
     if is_command_shaped_title(title) {
-        if !is_readonly_shell_command(title, root) {
+        is_readonly_shell_command(title, root)
+    } else {
+        !title_has_sensitive_path(title, root)
+    }
+}
+
+fn readonly_paths(fields: &serde_json::Map<String, Value>, located: bool, root: &Path) -> bool {
+    let mut found = false;
+    for (key, value) in fields {
+        match key.as_str() {
+            "path" | "file_path" | "filePath" | "AbsolutePath" => {
+                if found
+                    || !value
+                        .as_str()
+                        .is_some_and(|s| is_safe_workspace_path(s, root))
+                {
+                    return false;
+                }
+                found = true;
+            }
+            "description" | "toolSummary" => {
+                if !value.is_string() {
+                    return false;
+                }
+            }
+            _ if value.is_number() => (),
+            _ => return false,
+        }
+    }
+    located || found
+}
+
+fn readonly_command(value: &Value, root: &Path) -> bool {
+    if let Some(line) = value.as_str() {
+        return is_readonly_shell_command(line, root);
+    }
+    let Some(args) = value.as_array() else {
+        return false;
+    };
+    // Require the same words whether the peer runs argv directly or joins them for a shell.
+    let mut words = Vec::new();
+    for arg in args {
+        let Some(word) = arg.as_str() else {
+            return false;
+        };
+        if word.is_empty()
+            || word.contains(char::is_whitespace)
+            || has_glob(word)
+            || word.contains([
+                '\'', '"', '\\', '|', ';', '&', '<', '>', '$', '`', '(', ')', '{', '}', '#',
+            ])
+        {
             return false;
         }
-    } else if title_has_sensitive_path(title, root) {
-        return false;
+        words.push(word);
     }
-    cmds.iter().all(|cmd| is_readonly_shell_command(cmd, root))
+    is_readonly_shell_command(&words.join(" "), root)
 }
 
 // None means malformed or unsafe. A valid but empty list is not evidence of a path.
@@ -225,133 +255,6 @@ fn is_workspace_root(dir: &str, root: &Path) -> bool {
             .is_ok_and(|p| p == canonical)
 }
 
-fn is_path_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "path"
-            | "paths"
-            | "file"
-            | "files"
-            | "filename"
-            | "directorypath"
-            | "filepath"
-            | "file_path"
-            | "dir"
-            | "dirs"
-            | "directory"
-            | "folder"
-            | "cwd"
-            | "root"
-            | "target"
-            | "source"
-            | "src"
-            | "dest"
-            | "uri"
-            | "url"
-            | "searchpath"
-            | "search_path"
-            | "searchdirectory"
-            | "search_directory"
-            | "absolutepath"
-            | "absolute_path"
-            | "relativepath"
-            | "relative_path"
-            | "targetfile"
-            | "target_file"
-            | "targetdir"
-            | "target_dir"
-            | "workingdirectory"
-            | "working_directory"
-            | "workdir"
-    ) || lower.ends_with("_path")
-        || lower.ends_with("_dir")
-        || lower.ends_with("_file")
-}
-
-fn validate_path_value(val: &Value, root: &Path) -> bool {
-    match val {
-        Value::Null => true,
-        Value::String(s) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                return false;
-            }
-            let lower = trimmed.to_ascii_lowercase();
-            if lower.starts_with("http://") || lower.starts_with("https://") {
-                return false;
-            }
-            let path = trimmed.strip_prefix("file://").unwrap_or(trimmed);
-            is_safe_workspace_path(path, root)
-        }
-        Value::Array(arr) => arr.iter().all(|item| match item {
-            Value::String(_) => validate_path_value(item, root),
-            _ => false,
-        }),
-        _ => false,
-    }
-}
-
-// Command strings and argv are checked by the shell classifier. Never treat an
-// unrecognized spelling of a command field as a filename or as harmless metadata.
-fn checked_raw_paths(v: &Value, root: &Path, command: bool, depth: usize) -> Option<bool> {
-    if depth == 0 {
-        return None;
-    }
-    let mut found = false;
-    match v {
-        Value::Object(map) => {
-            for (key, val) in map {
-                let lower = key.to_ascii_lowercase();
-                if super::CMD_KEYS.contains(&key.as_str()) || key == "args" {
-                    if !command {
-                        return None;
-                    }
-                } else if super::CMD_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key))
-                    || matches!(
-                        lower.as_str(),
-                        "args"
-                            | "command_line"
-                            | "command-line"
-                            | "shell"
-                            | "shellcommand"
-                            | "shell_command"
-                    )
-                {
-                    return None;
-                } else if command && is_cwd_key(key) {
-                    is_workspace_root(val.as_str()?, root).then_some(())?;
-                } else if is_path_key(key) {
-                    validate_path_value(val, root).then_some(())?;
-                    found |= val.is_string() || val.as_array().is_some_and(|a| !a.is_empty());
-                } else if val.is_string()
-                    && matches!(
-                        lower.as_str(),
-                        "query" | "pattern" | "description" | "toolsummary" | "name" | "toolname"
-                    )
-                {
-                    continue;
-                } else {
-                    found |= checked_raw_paths(val, root, command, depth - 1)?;
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                found |= checked_raw_paths(item, root, command, depth - 1)?;
-            }
-        }
-        Value::String(s)
-            if !command || Path::new(s.trim().trim_start_matches("file://")).is_absolute() =>
-        {
-            validate_path_value(v, root).then_some(())?;
-            found = true;
-        }
-        _ => {}
-    }
-    Some(found)
-}
-
 fn title_has_sensitive_path(title: &str, root: &Path) -> bool {
     for tok in title.split_whitespace() {
         let clean =
@@ -365,10 +268,7 @@ fn title_has_sensitive_path(title: &str, root: &Path) -> bool {
         if clean.starts_with('/') && !is_safe_workspace_path(clean, root) {
             return true;
         }
-        if clean
-            .split(['/', '\\'])
-            .any(|c| c == ".." || is_sensitive_component(c))
-        {
+        if sensitive_path(clean) {
             return true;
         }
     }
@@ -389,56 +289,13 @@ fn is_command_shaped_title(title: &str) -> bool {
     if first.starts_with(['/', '.', '~']) || first.contains('=') {
         return true;
     }
+    // A command-like title must pass even when its program is not allowed.
     let base = first.rsplit('/').next().unwrap_or(first);
-    matches!(
+    in_list(
         base,
-        "git"
-            | "rg"
-            | "grep"
-            | "egrep"
-            | "fgrep"
-            | "ls"
-            | "wc"
-            | "head"
-            | "tail"
-            | "cat"
-            | "stat"
-            | "file"
-            | "pwd"
-            | "dirname"
-            | "basename"
-            | "sort"
-            | "uniq"
-            | "cut"
-            | "tr"
-            | "sh"
-            | "bash"
-            | "zsh"
-            | "env"
-            | "xargs"
-            | "eval"
-            | "exec"
-            | "sudo"
-            | "find"
-            | "sed"
-            | "awk"
-            | "python"
-            | "python3"
-            | "node"
-            | "pnpm"
-            | "npm"
-            | "cargo"
-            | "rm"
-            | "mv"
-            | "cp"
-            | "touch"
-            | "mkdir"
-            | "chmod"
-            | "chown"
-            | "curl"
-            | "wget"
-            | "gh"
-            | "tee"
+        "git rg grep egrep fgrep ls wc head tail cat stat file pwd dirname basename sort uniq cut tr \
+         sh bash zsh env xargs eval exec sudo find sed awk python python3 node pnpm npm cargo \
+         rm mv cp touch mkdir chmod chown curl wget gh tee",
     )
 }
 
@@ -448,9 +305,9 @@ fn has_glob(word: &str) -> bool {
 
 // Check before tokenize_statements discards quotes. Only search patterns and
 // rg glob values may contain these characters after tokenization.
-fn has_unquoted_glob(cmd: &str) -> bool {
+fn has_unsupported_syntax(cmd: &str) -> bool {
     let mut quote = None;
-    let mut chars = cmd.chars();
+    let mut chars = cmd.chars().peekable();
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if q == c => quote = None,
@@ -459,41 +316,29 @@ fn has_unquoted_glob(cmd: &str) -> bool {
                 chars.next();
             }
             (None, '*' | '?' | '[') => return true,
+            (None, '|') if chars.peek() == Some(&'|') => return true,
             _ => {}
         }
     }
     false
 }
 
-pub(crate) fn is_readonly_shell_command(cmd: &str, root: &Path) -> bool {
-    let trimmed = cmd.trim();
-    if trimmed.is_empty() || trimmed.len() > MAX_READONLY_CMD_BYTES {
+fn is_readonly_shell_command(cmd: &str, root: &Path) -> bool {
+    if cmd.len() > MAX_READONLY_CMD_BYTES || cmd.contains(['\r', '\n', '\0']) {
         return false;
     }
-    let cleaned = crate::team::strip_safe_stderr_dup(trimmed);
-    if has_unquoted_glob(&cleaned) {
+    let cleaned = crate::team::strip_safe_stderr_dup(cmd);
+    if has_unsupported_syntax(&cleaned) {
         return false;
     }
     let Some((statements, _)) = crate::outward::tokenize_statements(&cleaned) else {
         return false;
     };
-    if statements
-        .iter()
-        .any(|stmt| stmt.len() > 1 && stmt.iter().any(Vec::is_empty))
-    {
-        return false;
-    }
-    let mut count = 0usize;
-    for seg in statements.iter().flatten() {
-        if seg.is_empty() {
-            continue;
-        }
-        count += 1;
-        if !is_readonly_segment(seg, root) {
-            return false;
-        }
-    }
-    count > 0
+    !statements.is_empty()
+        && statements
+            .iter()
+            .flatten()
+            .all(|seg| is_readonly_segment(seg, root))
 }
 
 fn allowed_program_name(head: &str) -> Option<&str> {
@@ -520,20 +365,13 @@ fn allowed_program_name(head: &str) -> Option<&str> {
 }
 
 fn is_readonly_segment(words: &[String], root: &Path) -> bool {
-    let Some(head) = words.first() else {
+    let Some((head, args)) = words.split_first() else {
         return false;
     };
-    if head == "!"
-        || crate::outward::is_env_assignment(head)
-        || crate::outward::SHELL_RESERVED.contains(&head.as_str())
-    {
-        return false;
-    }
     let Some(prog) = allowed_program_name(head) else {
         return false;
     };
-    let args = &words[1..];
-    let search = matches!(prog, "rg" | "grep" | "egrep" | "fgrep");
+    let search = matches!(prog, "rg" | "grep");
     if args
         .iter()
         .any(|word| word.starts_with('=') || (!search && has_glob(word)))
@@ -542,556 +380,306 @@ fn is_readonly_segment(words: &[String], root: &Path) -> bool {
     }
     match prog {
         "git" => is_readonly_git(args, root),
-        "rg" => is_readonly_rg(args, root),
-        "grep" | "egrep" | "fgrep" => is_readonly_grep(args, root),
-        "ls" => is_readonly_ls(args, root),
-        "wc" => is_readonly_wc(args, root),
-        "head" => is_readonly_head_tail(args, root, false),
-        "tail" => is_readonly_head_tail(args, root, true),
-        "cat" => is_readonly_cat(args, root),
-        "stat" => is_readonly_stat(args, root),
-        "file" => is_readonly_file(args, root),
+        "rg" | "grep" => is_readonly_search(prog, args, root),
         "pwd" => args.iter().all(|a| matches!(a.as_str(), "-L" | "-P")),
-        "dirname" | "basename" => is_readonly_path_name(args, root),
-        "sort" => is_readonly_sort(args, root),
-        "uniq" => is_readonly_uniq(args, root),
-        "cut" => is_readonly_cut(args, root),
-        "tr" => is_readonly_tr(args),
+        "ls" | "wc" | "cat" | "head" | "tail" | "sort" | "uniq" => file_args(prog, args, root),
         _ => false,
     }
+}
+
+fn file_args(prog: &str, args: &[String], root: &Path) -> bool {
+    let mut words = args.iter().map(String::as_str);
+    let mut after_dd = false;
+    let mut paths = 0;
+    while let Some(arg) = words.next() {
+        if !after_dd && arg == "--" {
+            after_dd = true;
+            continue;
+        }
+        if after_dd || !arg.starts_with('-') {
+            paths += 1;
+            // uniq writes to its second positional argument.
+            if (prog == "uniq" && paths > 1) || !is_safe_workspace_path(arg, root) {
+                return false;
+            }
+            continue;
+        }
+        let ok = match prog {
+            "ls" => {
+                is_short_flag_set(arg, "laA1hRtrSdFGpsin")
+                    || in_list(
+                        arg,
+                        "--all --almost-all --human-readable --recursive --reverse --directory --color",
+                    )
+                    || arg.starts_with("--color=")
+            }
+            "wc" => {
+                is_short_flag_set(arg, "lwcmL")
+                    || in_list(arg, "--lines --words --bytes --chars --max-line-length")
+            }
+            "cat" => {
+                is_short_flag_set(arg, "nbsetvuETA")
+                    || in_list(
+                        arg,
+                        "- --number --number-nonblank --squeeze-blank --show-ends --show-tabs",
+                    )
+            }
+            "head" | "tail" => match arg {
+                "-n" | "-c" | "--lines" | "--bytes" => words.next().is_some_and(is_count_arg),
+                "-q" | "-v" | "--quiet" | "--verbose" => true,
+                "-r" => prog == "tail",
+                _ => ["--lines=", "--bytes=", "-n", "-c", "-"]
+                    .iter()
+                    .any(|prefix| arg.strip_prefix(prefix).is_some_and(is_count_arg)),
+            },
+            "sort" => match arg {
+                "-k" | "-t" | "--key" | "--field-separator" => words.next().is_some(),
+                _ => {
+                    arg.starts_with("--key=")
+                        || arg.starts_with("--field-separator=")
+                        || in_list(
+                            arg,
+                            "--reverse --numeric-sort --version-sort --unique --ignore-case --stable --check",
+                        )
+                        || is_short_flag_set(arg, "rnghVufbdiscC")
+                }
+            },
+            "uniq" => match arg {
+                "-f" | "-s" | "-w" => words.next().is_some_and(digits),
+                _ => {
+                    in_list(arg, "--count --repeated --unique --ignore-case")
+                        || is_short_flag_set(arg, "cdDui")
+                }
+            },
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_count_arg(s: &str) -> bool {
+    digits(s.strip_prefix('+').unwrap_or(s))
 }
 
 fn is_readonly_git(args: &[String], root: &Path) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if a == "-C" {
-            let Some(dir) = args.get(i + 1) else {
-                return false;
-            };
-            if dir.starts_with('-') || !is_workspace_root(dir, root) {
-                return false;
+    let mut words = args.iter().map(String::as_str);
+    let sub = loop {
+        match words.next() {
+            Some("--no-pager") => (),
+            Some("-C") => {
+                if !words
+                    .next()
+                    .is_some_and(|dir| !dir.starts_with('-') && is_workspace_root(dir, root))
+                {
+                    return false;
+                }
             }
-            i += 2;
-            continue;
+            Some("branch") => {
+                return matches!(
+                    words.next(),
+                    None | Some("--show-current" | "-a" | "-v" | "-vv" | "--list")
+                ) && words.next().is_none();
+            }
+            Some(sub) if in_list(sub, "status log diff show rev-parse ls-files merge-base") => {
+                break sub;
+            }
+            _ => return false,
         }
-        if matches!(
-            a,
-            "--no-pager" | "-P" | "--no-optional-locks" | "--literal-pathspecs" | "--no-advice"
-        ) {
-            i += 1;
-            continue;
-        }
-        if a.starts_with('-') {
-            return false;
-        }
-        break;
-    }
-    let Some(sub) = args.get(i).map(String::as_str) else {
-        return false;
     };
-    let rest = &args[i + 1..];
-    if !git_read_sub_flags_ok(rest) || !git_args_safe_paths(rest, root) {
+    while let Some(arg) = words.next() {
+        if arg == "--" {
+            return words.all(|path| is_safe_workspace_path(path, root));
+        }
+        if !arg.starts_with('-') {
+            if !is_safe_workspace_path(arg, root)
+                || arg
+                    .rsplit_once(':')
+                    .is_some_and(|(_, path)| !is_safe_workspace_path(path, root))
+            {
+                return false;
+            }
+            continue;
+        }
+        if git_switch(sub, arg) {
+            continue;
+        }
+        let (flag, attached) = arg
+            .split_once('=')
+            .map_or((arg, None), |(k, v)| (k, Some(v)));
+        if attached.is_some() && !flag.starts_with("--") {
+            return false;
+        }
+        let Some(value) = attached.or_else(|| words.next()) else {
+            return false;
+        };
+        if value.is_empty() || value.starts_with('-') {
+            return false;
+        }
+        // A separate value may also be parsed as a positional path by Git.
+        if attached.is_none() && !is_safe_workspace_path(value, root) {
+            return false;
+        }
+        let ok = match (sub, flag) {
+            ("log" | "show", "--format" | "--pretty") => git_format(value),
+            ("log" | "show", "-n" | "--max-count") | ("log" | "show" | "diff", "-U") => {
+                digits(value)
+            }
+            ("log" | "show", "--since" | "--until" | "--author" | "--grep")
+            | ("log" | "show" | "diff", "-S" | "-G") => true,
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn git_switch(sub: &str, arg: &str) -> bool {
+    match sub {
+        "status" => matches!(arg, "--short" | "--porcelain" | "-s" | "-b" | "--no-color"),
+        "rev-parse" => matches!(
+            arg,
+            "--short" | "--abbrev-ref" | "--verify" | "--show-toplevel"
+        ),
+        "ls-files" => arg == "--cached",
+        "merge-base" => arg == "--all",
+        "log" | "show" | "diff" => {
+            in_list(
+                arg,
+                "--stat --shortstat --numstat --name-only --name-status -p -w --no-color -s",
+            ) || (sub == "diff" && matches!(arg, "--cached" | "--staged"))
+                || (sub == "log"
+                    && in_list(arg, "--graph --all --no-merges --first-parent --follow"))
+                || (sub != "diff"
+                    && (in_list(arg, "--oneline --decorate -i")
+                        || arg.strip_prefix('-').is_some_and(digits)))
+        }
+        _ => false,
+    }
+}
+
+fn git_format(value: &str) -> bool {
+    if matches!(value, "oneline" | "short" | "medium" | "full" | "fuller") {
+        return true;
+    }
+    // A bare name can select a configured format. Require a built-in name or explicit placeholders.
+    let mut rest = value;
+    if !rest.contains('%') {
         return false;
     }
-    match sub {
-        "status" | "log" | "diff" | "show" | "rev-parse" | "ls-files" | "ls-tree"
-        | "merge-base" | "describe" | "shortlog" | "rev-list" | "diff-tree" | "name-rev"
-        | "cat-file" => true,
-        "branch" => is_readonly_git_branch(rest),
-        "remote" => is_readonly_git_remote(rest),
-        "tag" => is_readonly_git_tag(rest),
-        _ => false,
-    }
-}
-
-fn git_read_sub_flags_ok(args: &[String]) -> bool {
-    // Git accepts unambiguous long-option prefixes, including before '='.
-    let forbidden = [
-        "--output",
-        "--ext-diff",
-        "--exec",
-        "--textconv",
-        "--filters",
-        "--show-signature",
-        "--no-index",
-        "--git-dir",
-        "--work-tree",
-    ];
-    for arg in args.iter().take_while(|a| *a != "--") {
-        let flag = arg.split_once('=').map_or(arg.as_str(), |(flag, _)| flag);
-        if arg == "-x"
-            || arg.contains("%G")
-            || (flag.starts_with("--") && forbidden.iter().any(|name| name.starts_with(flag)))
-        {
+    while let Some((_, suffix)) = rest.split_once('%') {
+        let Some(next) = [
+            "H", "h", "T", "t", "P", "p", "an", "ae", "ad", "ar", "cn", "ce", "cd", "cr", "cI",
+            "aI", "s", "b", "B", "d", "D", "n", "%",
+        ]
+        .iter()
+        .find_map(|code| suffix.strip_prefix(code)) else {
             return false;
-        }
+        };
+        rest = next;
     }
     true
 }
 
-fn git_args_safe_paths(args: &[String], root: &Path) -> bool {
-    let mut after_dd = false;
-    let mut words = args.iter().peekable();
-    while let Some(a) = words.next() {
-        if !after_dd && a == "--" {
-            after_dd = true;
-            continue;
-        }
-        if after_dd {
-            if !is_safe_workspace_path(a, root) {
-                return false;
-            }
-            continue;
-        }
-        if a.starts_with('-') {
-            // Check attached and separate file arguments, including joined short flags.
-            let path = if a.starts_with("--") {
-                let (flag, value) = a.split_once('=').unwrap_or((a, ""));
-                "--exclude-from".starts_with(flag).then_some(value)
-            } else {
-                a.split_once(['X', 'O']).map(|(_, value)| value)
-            };
-            if let Some(path) = path {
-                let path = if path.is_empty() {
-                    let Some(next) = words.peek() else {
-                        return false;
-                    };
-                    next.as_str()
-                } else {
-                    path
-                };
-                if !is_safe_workspace_path(path, root) {
-                    return false;
-                }
-            }
-            continue;
-        }
-        if let Some((_, rhs)) = a.split_once(':')
-            && !rhs.is_empty()
-            && !is_safe_workspace_path(rhs, root)
-        {
-            return false;
-        }
-        if a.starts_with(['/', '~']) && !is_safe_workspace_path(a, root) {
-            return false;
-        }
-        if a.split(['/', '\\'])
-            .any(|c| c == ".." || is_sensitive_component(c))
-        {
-            return false;
-        }
-    }
-    true
+fn digits(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn is_readonly_git_branch(args: &[String]) -> bool {
-    let (mut i, mut list_mode, mut positionals) = (0, false, 0usize);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if matches!(a, "-l" | "--list") {
-            list_mode = true;
-            i += 1;
-            continue;
-        }
-        if matches!(
-            a,
-            "-a" | "--all"
-                | "-r"
-                | "--remotes"
-                | "-v"
-                | "-vv"
-                | "--verbose"
-                | "--show-current"
-                | "--no-color"
-                | "--color"
-                | "--no-column"
-                | "--column"
-                | "-q"
-                | "--quiet"
-                | "--abbrev"
-        ) || a.starts_with("--sort=")
-            || a.starts_with("--format=")
-            || a.starts_with("--color=")
-            || a.starts_with("--abbrev=")
-            || a.starts_with("--contains=")
-            || a.starts_with("--no-contains=")
-            || a.starts_with("--merged=")
-            || a.starts_with("--no-merged=")
-            || a.starts_with("--points-at=")
-        {
-            i += 1;
-            continue;
-        }
-        if matches!(
-            a,
-            "--contains"
-                | "--no-contains"
-                | "--merged"
-                | "--no-merged"
-                | "--points-at"
-                | "--sort"
-                | "--format"
-        ) {
-            if args.get(i + 1).is_none() {
-                return false;
-            }
-            i += 2;
-            continue;
-        }
-        if a.starts_with('-') {
-            return false;
-        }
-        positionals += 1;
-        i += 1;
-    }
-    positionals == 0 || list_mode
+fn in_list(word: &str, list: &str) -> bool {
+    list.split_ascii_whitespace().any(|item| item == word)
 }
 
-fn is_readonly_git_remote(args: &[String]) -> bool {
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [] | ["-v"] | ["--verbose"] => true,
-        ["get-url", rest @ ..] => {
-            let mut names = 0usize;
-            for a in rest {
-                if matches!(*a, "--push" | "--all") {
-                    continue;
-                }
-                if a.starts_with('-') {
-                    return false;
-                }
-                names += 1;
-            }
-            names == 1
-        }
-        _ => false,
-    }
+fn source_glob(value: &str) -> bool {
+    let glob = value.strip_prefix('!').unwrap_or(value);
+    glob.strip_prefix("**/*.")
+        .or_else(|| glob.strip_prefix("*."))
+        .is_some_and(|ext| in_list(ext, "rs ts tsx js jsx mjs css html py sh md swift toml"))
 }
 
-fn is_readonly_git_tag(args: &[String]) -> bool {
-    let (mut i, mut list_mode, mut positionals) = (0, false, 0usize);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if matches!(a, "-l" | "--list") {
-            list_mode = true;
-            i += 1;
+fn is_readonly_search(prog: &str, args: &[String], root: &Path) -> bool {
+    let rg = prog == "rg";
+    let (short, switches, values) = if rg {
+        (
+            "isSwFxvolcnNHIUPaq0b",
+            "--line-number --no-line-number --with-filename --no-filename --heading --no-heading \
+             --files --files-with-matches --files-without-match --count --count-matches --smart-case \
+             --ignore-case --case-sensitive --fixed-strings --word-regexp --line-regexp --invert-match \
+             --only-matching --multiline --multiline-dotall --pcre2 --json --vimgrep --quiet --stats \
+             --text --null --no-messages",
+            "-j -M -d -E --max-depth --max-columns --threads --encoding --colors --engine --sort \
+             --sortr --replace --field-context-separator --field-match-separator --context-separator --path-separator",
+        )
+    } else {
+        (
+            "EFGPivwxclLnHhoqsaIbZ",
+            "--extended-regexp --fixed-strings --basic-regexp --ignore-case --invert-match --word-regexp \
+             --line-regexp --count --files-with-matches --files-without-match --line-number --with-filename \
+             --no-filename --only-matching --quiet --silent --no-messages --text --null",
+            "--include --exclude --exclude-dir --colour --binary-files -D --devices",
+        )
+    };
+    let mut words = args.iter().map(String::as_str);
+    let mut paths = Vec::new();
+    let mut needs_pattern = true;
+    while let Some(arg) = words.next() {
+        if arg == "--" {
+            paths.extend(words);
+            break;
+        }
+        if !arg.starts_with('-') {
+            paths.push(arg);
             continue;
         }
-        if matches!(a, "-n" | "--no-color" | "--color")
-            || a.starts_with("-n")
-            || a.starts_with("--sort=")
-            || a.starts_with("--format=")
-            || a.starts_with("--color=")
-            || a.starts_with("--contains=")
-            || a.starts_with("--no-contains=")
-            || a.starts_with("--merged=")
-            || a.starts_with("--no-merged=")
-            || a.starts_with("--points-at=")
-        {
-            i += 1;
-            continue;
-        }
-        if matches!(
-            a,
-            "--contains"
-                | "--no-contains"
-                | "--merged"
-                | "--no-merged"
-                | "--points-at"
-                | "--sort"
-                | "--format"
-        ) {
-            if args.get(i + 1).is_none() {
-                return false;
+        if in_list(arg, switches) || is_short_flag_set(arg, short) {
+            if arg == "--files" {
+                needs_pattern = false;
             }
-            i += 2;
             continue;
         }
-        if a.starts_with('-') {
-            return false;
+        let (flag, value) = match arg.split_once('=') {
+            Some((key, v)) if key.starts_with("--") || (!rg && key != "-f") => (key, v),
+            Some(_) => return false,
+            None => {
+                let Some(v) = words.next() else {
+                    return false;
+                };
+                (arg, v)
+            }
+        };
+        match flag {
+            "-e" | "--regexp" => needs_pattern = false,
+            "-f" | "--file" => {
+                if !is_safe_workspace_path(value, root) {
+                    return false;
+                }
+                needs_pattern = false;
+            }
+            "--ignore-file" if rg => {
+                if !is_safe_workspace_path(value, root) {
+                    return false;
+                }
+            }
+            "-g" | "--glob" if rg => {
+                if !source_glob(value) {
+                    return false;
+                }
+            }
+            _ if (in_list(flag, values)
+                || in_list(
+                    flag,
+                    "-m --max-count -A -B -C --after-context --before-context --context --color",
+                ))
+                && !has_glob(value) => {}
+            _ => return false,
         }
-        positionals += 1;
-        i += 1;
     }
-    positionals == 0 || list_mode
-}
-
-const RG_VALUE_FLAGS: &[&str] = &[
-    "-A",
-    "-B",
-    "-C",
-    "-e",
-    "-g",
-    "-t",
-    "-T",
-    "-m",
-    "-j",
-    "-M",
-    "-d",
-    "-E",
-    "--after-context",
-    "--before-context",
-    "--context",
-    "--regexp",
-    "--glob",
-    "--iglob",
-    "--type",
-    "--type-not",
-    "--max-count",
-    "--max-depth",
-    "--max-columns",
-    "--threads",
-    "--encoding",
-    "--color",
-    "--colors",
-    "--engine",
-    "--sort",
-    "--sortr",
-    "--replace",
-    "--field-context-separator",
-    "--field-match-separator",
-    "--context-separator",
-    "--path-separator",
-];
-
-const RG_BOOL_FLAGS: &[&str] = &[
-    "--line-number",
-    "--no-line-number",
-    "--with-filename",
-    "--no-filename",
-    "--heading",
-    "--no-heading",
-    "--files",
-    "--files-with-matches",
-    "--files-without-match",
-    "--count",
-    "--count-matches",
-    "--smart-case",
-    "--ignore-case",
-    "--case-sensitive",
-    "--fixed-strings",
-    "--word-regexp",
-    "--line-regexp",
-    "--invert-match",
-    "--only-matching",
-    "--multiline",
-    "--multiline-dotall",
-    "--pcre2",
-    "--json",
-    "--vimgrep",
-    "--quiet",
-    "--stats",
-    "--text",
-    "--null",
-    "--no-messages",
-];
-
-fn is_readonly_rg(args: &[String], root: &Path) -> bool {
-    let (mut i, mut after_dd, mut has_pattern_flag, mut files_only) = (0, false, false, false);
-    let mut positionals: Vec<&str> = Vec::new();
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if a == "--pre"
-                || a.starts_with("--pre=")
-                || a == "--pre-glob"
-                || a.starts_with("--pre-glob=")
-            {
-                return false;
-            }
-            if matches!(a, "-f" | "--file" | "--ignore-file") {
-                let Some(p) = args.get(i + 1) else {
-                    return false;
-                };
-                if !is_safe_workspace_path(p, root) {
-                    return false;
-                }
-                if a != "--ignore-file" {
-                    has_pattern_flag = true;
-                }
-                i += 2;
-                continue;
-            }
-            if let Some(p) = a
-                .strip_prefix("--file=")
-                .or_else(|| a.strip_prefix("--ignore-file="))
-            {
-                if !is_safe_workspace_path(p, root) {
-                    return false;
-                }
-                if a.starts_with("--file=") {
-                    has_pattern_flag = true;
-                }
-                i += 1;
-                continue;
-            }
-            if RG_VALUE_FLAGS.contains(&a) {
-                let Some(value) = args.get(i + 1) else {
-                    return false;
-                };
-                if has_glob(value) && !matches!(a, "-e" | "--regexp" | "-g" | "--glob") {
-                    return false;
-                }
-                if matches!(a, "-e" | "--regexp") {
-                    has_pattern_flag = true;
-                }
-                i += 2;
-                continue;
-            }
-            if let Some((flag, _)) = a.split_once('=')
-                && RG_VALUE_FLAGS.contains(&flag)
-            {
-                if has_glob(a) && !matches!(flag, "-e" | "--regexp" | "-g" | "--glob") {
-                    return false;
-                }
-                if matches!(flag, "-e" | "--regexp") {
-                    has_pattern_flag = true;
-                }
-                i += 1;
-                continue;
-            }
-            if RG_BOOL_FLAGS.contains(&a) || is_short_flag_set(a, "isSwFxvolcnNHIUPaq0b") {
-                if a == "--files" {
-                    files_only = true;
-                }
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        positionals.push(a);
-        i += 1;
-    }
-    let path_start = if has_pattern_flag || files_only { 0 } else { 1 };
-    positionals
-        .get(path_start..)
-        .unwrap_or_default()
-        .iter()
-        .all(|p| is_safe_workspace_path(p, root))
-}
-
-const GREP_VALUE_FLAGS: &[&str] = &[
-    "-e",
-    "--regexp",
-    "-m",
-    "--max-count",
-    "-A",
-    "--after-context",
-    "-B",
-    "--before-context",
-    "-C",
-    "--context",
-    "--include",
-    "--exclude",
-    "--exclude-dir",
-    "--color",
-    "--colour",
-    "--binary-files",
-    "-D",
-    "--devices",
-];
-
-const GREP_BOOL_FLAGS: &[&str] = &[
-    "--extended-regexp",
-    "--fixed-strings",
-    "--basic-regexp",
-    "--ignore-case",
-    "--invert-match",
-    "--word-regexp",
-    "--line-regexp",
-    "--count",
-    "--files-with-matches",
-    "--files-without-match",
-    "--line-number",
-    "--with-filename",
-    "--no-filename",
-    "--only-matching",
-    "--quiet",
-    "--silent",
-    "--no-messages",
-    "--text",
-    "--null",
-];
-
-fn is_readonly_grep(args: &[String], root: &Path) -> bool {
-    let (mut i, mut after_dd, mut has_pattern_flag) = (0, false, false);
-    let mut positionals: Vec<&str> = Vec::new();
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if matches!(a, "-f" | "--file") {
-                let Some(p) = args.get(i + 1) else {
-                    return false;
-                };
-                if !is_safe_workspace_path(p, root) {
-                    return false;
-                }
-                has_pattern_flag = true;
-                i += 2;
-                continue;
-            }
-            if let Some(p) = a.strip_prefix("--file=") {
-                if !is_safe_workspace_path(p, root) {
-                    return false;
-                }
-                has_pattern_flag = true;
-                i += 1;
-                continue;
-            }
-            if GREP_VALUE_FLAGS.contains(&a) {
-                let Some(value) = args.get(i + 1) else {
-                    return false;
-                };
-                if has_glob(value) && !matches!(a, "-e" | "--regexp") {
-                    return false;
-                }
-                if matches!(a, "-e" | "--regexp") {
-                    has_pattern_flag = true;
-                }
-                i += 2;
-                continue;
-            }
-            if let Some((flag, _)) = a.split_once('=')
-                && GREP_VALUE_FLAGS.contains(&flag)
-            {
-                if has_glob(a) && !matches!(flag, "-e" | "--regexp") {
-                    return false;
-                }
-                if matches!(flag, "-e" | "--regexp") {
-                    has_pattern_flag = true;
-                }
-                i += 1;
-                continue;
-            }
-            if GREP_BOOL_FLAGS.contains(&a) || is_short_flag_set(a, "EFGPivwxclLnHhoqsaIbZ") {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        positionals.push(a);
-        i += 1;
-    }
-    let path_start = if has_pattern_flag { 0 } else { 1 };
-    positionals
-        .get(path_start..)
-        .unwrap_or_default()
-        .iter()
+    paths
+        .into_iter()
+        .skip(usize::from(needs_pattern))
         .all(|p| is_safe_workspace_path(p, root))
 }
 
@@ -1102,454 +690,79 @@ fn is_short_flag_set(a: &str, allowed: &str) -> bool {
         && a[1..].chars().all(|c| allowed.contains(c))
 }
 
-fn is_readonly_ls(args: &[String], root: &Path) -> bool {
-    let mut after_dd = false;
-    for a in args {
-        if !after_dd && a == "--" {
-            after_dd = true;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            let ok = matches!(
-                a.as_str(),
-                "--all"
-                    | "--almost-all"
-                    | "--human-readable"
-                    | "--recursive"
-                    | "--reverse"
-                    | "--directory"
-                    | "--color"
-            ) || a.starts_with("--color=")
-                || is_short_flag_set(a, "laA1hRtrSdFGpsin");
-            if !ok {
-                return false;
-            }
-            continue;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-    }
-    true
-}
-
-fn is_readonly_wc(args: &[String], root: &Path) -> bool {
-    let mut after_dd = false;
-    for a in args {
-        if !after_dd && a == "--" {
-            after_dd = true;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            let ok = matches!(
-                a.as_str(),
-                "--lines" | "--words" | "--bytes" | "--chars" | "--max-line-length"
-            ) || is_short_flag_set(a, "lwcmL");
-            if !ok {
-                return false;
-            }
-            continue;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-    }
-    true
-}
-
-fn is_count_arg(s: &str) -> bool {
-    let body = s.strip_prefix('+').unwrap_or(s);
-    !body.is_empty() && body.chars().all(|c| c.is_ascii_digit())
-}
-
-fn is_readonly_head_tail(args: &[String], root: &Path, is_tail: bool) -> bool {
-    let (mut i, mut after_dd) = (0, false);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if is_tail
-                && (matches!(a, "-f" | "-F" | "--follow" | "--retry") || a.starts_with("--follow="))
-            {
-                return false;
-            }
-            if matches!(a, "-n" | "-c" | "--lines" | "--bytes") {
-                let Some(n) = args.get(i + 1) else {
-                    return false;
-                };
-                if !is_count_arg(n) {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            let attached = a
-                .strip_prefix("--lines=")
-                .or_else(|| a.strip_prefix("--bytes="))
-                .or_else(|| a.strip_prefix("-n"))
-                .or_else(|| a.strip_prefix("-c"))
-                .or_else(|| a.strip_prefix('-'));
-            if attached.is_some_and(is_count_arg)
-                || matches!(a, "-q" | "-v" | "--quiet" | "--verbose")
-                || (is_tail && a == "-r")
-            {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn is_readonly_cat(args: &[String], root: &Path) -> bool {
-    let mut after_dd = false;
-    for a in args {
-        if !after_dd && a == "--" {
-            after_dd = true;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if a == "-" {
-                continue;
-            }
-            let ok = matches!(
-                a.as_str(),
-                "--number"
-                    | "--number-nonblank"
-                    | "--squeeze-blank"
-                    | "--show-ends"
-                    | "--show-tabs"
-            ) || is_short_flag_set(a, "nbsetvuETA");
-            if !ok {
-                return false;
-            }
-            continue;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-    }
-    true
-}
-
-fn is_readonly_stat(args: &[String], root: &Path) -> bool {
-    let (mut i, mut after_dd) = (0, false);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if matches!(a, "-f" | "-c" | "--format" | "--printf") {
-                if args.get(i + 1).is_none() {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            if a.starts_with("--format=")
-                || a.starts_with("--printf=")
-                || matches!(a, "--terse" | "--dereference")
-                || is_short_flag_set(a, "tLxsr")
-            {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn is_readonly_file(args: &[String], root: &Path) -> bool {
-    let mut after_dd = false;
-    for a in args {
-        if !after_dd && a == "--" {
-            after_dd = true;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            let ok = matches!(
-                a.as_str(),
-                "--brief" | "--mime" | "--mime-type" | "--mime-encoding" | "--dereference"
-            ) || is_short_flag_set(a, "biILhs");
-            if !ok {
-                return false;
-            }
-            continue;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-    }
-    true
-}
-
-fn is_readonly_path_name(args: &[String], root: &Path) -> bool {
-    let (mut i, mut after_dd) = (0, false);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if a == "-s" {
-                if args.get(i + 1).is_none() {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            if is_short_flag_set(a, "az") {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn is_readonly_sort(args: &[String], root: &Path) -> bool {
-    let (mut i, mut after_dd) = (0, false);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if matches!(a, "-k" | "-t" | "--key" | "--field-separator") {
-                if args.get(i + 1).is_none() {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            if a.starts_with("--key=")
-                || a.starts_with("--field-separator=")
-                || matches!(
-                    a,
-                    "--reverse"
-                        | "--numeric-sort"
-                        | "--version-sort"
-                        | "--unique"
-                        | "--ignore-case"
-                        | "--stable"
-                        | "--check"
-                )
-                || is_short_flag_set(a, "rnghVufbdiscC")
-            {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn is_readonly_uniq(args: &[String], root: &Path) -> bool {
-    let (mut i, mut after_dd, mut positionals) = (0, false, 0usize);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if matches!(a, "-f" | "-s" | "-w") {
-                if args.get(i + 1).is_none() {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            if matches!(a, "--count" | "--repeated" | "--unique" | "--ignore-case")
-                || is_short_flag_set(a, "cdDui")
-            {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        // `uniq INPUT OUTPUT` writes to a second positional argument; allow at most one (input).
-        positionals += 1;
-        if positionals > 1 || !is_safe_workspace_path(a, root) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn is_readonly_cut(args: &[String], root: &Path) -> bool {
-    let (mut i, mut after_dd) = (0, false);
-    while i < args.len() {
-        let a = args[i].as_str();
-        if !after_dd && a == "--" {
-            after_dd = true;
-            i += 1;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            if matches!(
-                a,
-                "-d" | "-f"
-                    | "-c"
-                    | "-b"
-                    | "--delimiter"
-                    | "--fields"
-                    | "--characters"
-                    | "--bytes"
-                    | "--output-delimiter"
-            ) {
-                if args.get(i + 1).is_none() {
-                    return false;
-                }
-                i += 2;
-                continue;
-            }
-            if a.starts_with("--delimiter=")
-                || a.starts_with("--fields=")
-                || a.starts_with("--characters=")
-                || a.starts_with("--bytes=")
-                || a.starts_with("--output-delimiter=")
-                || (a.len() > 2 && matches!(&a[..2], "-d" | "-f" | "-c" | "-b"))
-                || matches!(a, "--only-delimited" | "--complement")
-                || is_short_flag_set(a, "sn")
-            {
-                i += 1;
-                continue;
-            }
-            return false;
-        }
-        if !is_safe_workspace_path(a, root) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-fn is_readonly_tr(args: &[String]) -> bool {
-    let (mut after_dd, mut positionals) = (false, 0usize);
-    for a in args {
-        if !after_dd && a == "--" {
-            after_dd = true;
-            continue;
-        }
-        if !after_dd && a.starts_with('-') {
-            let ok = matches!(
-                a.as_str(),
-                "--complement" | "--delete" | "--squeeze-repeats"
-            ) || is_short_flag_set(a, "cCdsu");
-            if !ok {
-                return false;
-            }
-            continue;
-        }
-        positionals += 1;
-    }
-    (1..=2).contains(&positionals)
-}
-
 fn is_sensitive_component(comp: &str) -> bool {
     let lower = comp.to_ascii_lowercase();
-    if lower.starts_with('.') && lower.contains(['*', '?', '[']) {
-        return true;
-    }
-    matches!(
-        lower.as_str(),
-        ".env"
-            | ".ssh"
-            | ".aws"
-            | ".gnupg"
-            | ".nunchiro"
-            | ".claude"
-            | ".codex"
-            | ".netrc"
-            | ".npmrc"
-            | ".pypirc"
-            | ".git-credentials"
-            | ".docker"
-            | ".kube"
-            | ".git"
-            | "keychain"
-            | "secrets"
-            | "credentials"
-            | "id_rsa"
-            | "id_ed25519"
-            | "id_ecdsa"
-            | "id_dsa"
-    ) || lower.starts_with(".env.")
-        || lower.ends_with(".env")
-        || lower.starts_with("id_rsa.")
-        || lower.starts_with("id_ed25519.")
-        || lower.starts_with("id_ecdsa.")
-        || lower.starts_with("id_dsa.")
-        || lower.starts_with("credentials.")
-        || lower.starts_with("secrets.")
+    in_list(
+        &lower,
+        ".env .ssh .aws .gnupg .nunchiro .claude .codex .netrc .npmrc .pypirc \
+        .git-credentials .docker .kube .git keychain secrets credentials id_rsa id_ed25519 id_ecdsa id_dsa",
+    ) || [
+        ".env.",
+        "id_rsa.",
+        "id_ed25519.",
+        "id_ecdsa.",
+        "id_dsa.",
+        "credentials.",
+        "secrets.",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+        || [".env", ".pem", ".key", ".p12", ".pfx"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+        || (lower.starts_with('.') && has_glob(&lower))
 }
 
-pub(crate) fn is_safe_workspace_path(raw: &str, root: &Path) -> bool {
-    if raw.is_empty() || has_glob(raw) || raw.contains('\0') || raw.starts_with('~') {
+fn sensitive_path(path: &str) -> bool {
+    let mut gh = false;
+    for component in path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty() && *s != ".")
+    {
+        if component == ".."
+            || is_sensitive_component(component)
+            || (gh && component.eq_ignore_ascii_case("hosts.yml"))
+        {
+            return true;
+        }
+        gh = component.eq_ignore_ascii_case("gh");
+    }
+    false
+}
+
+fn is_safe_workspace_path(raw: &str, root: &Path) -> bool {
+    if raw.trim().is_empty()
+        || raw.trim() != raw
+        || has_glob(raw)
+        || raw.contains('\0')
+        || raw.starts_with('~')
+    {
         return false;
     }
     if raw == "/dev/null" {
         return true;
     }
-    if raw
-        .split(['/', '\\'])
-        .any(|c| c == ".." || is_sensitive_component(c))
-    {
+    if sensitive_path(raw) || raw.contains("://") {
         return false;
     }
-    let path = Path::new(raw);
-    if path.components().any(|c| matches!(c, Component::ParentDir)) {
-        return false;
-    }
-    let Ok(canon_root) = std::fs::canonicalize(root) else {
+    let Ok(canon_root) = root.canonicalize() else {
         return false;
     };
-    let candidate: PathBuf = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        canon_root.join(path)
-    };
-    let mut probe: Option<&Path> = Some(candidate.as_path());
-    while let Some(cur) = probe {
-        if let Ok(canon) = std::fs::canonicalize(cur) {
-            return canon.starts_with(&canon_root);
+    let candidate = canon_root.join(raw);
+    // A path may not exist yet. Check its nearest existing ancestor and
+    // inspect the resolved components too, including local symlink targets.
+    for path in candidate.ancestors() {
+        match path.canonicalize() {
+            Ok(canon) => {
+                return canon
+                    .strip_prefix(&canon_root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .is_some_and(|p| !sensitive_path(p));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => (),
+            Err(_) => return false,
         }
-        probe = cur.parent();
     }
     false
 }

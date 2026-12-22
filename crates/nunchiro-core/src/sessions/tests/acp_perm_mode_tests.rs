@@ -1420,3 +1420,202 @@ fn acp_child_seat_under_permission_answers_uses_core_auto_only() {
         "explicit --mode must not be overridden to auto"
     );
 }
+
+fn auto_lead(home: &Path, project: &Path) -> (Sessions, crate::grants::Caller) {
+    approve_fake_acp(
+        home,
+        "antigravity",
+        &home.join("agent.log"),
+        &["modes:request-review,auto"],
+    );
+    let mut core = Sessions::open(home).unwrap();
+    let project = fs::canonicalize(project).unwrap();
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: true,
+        },
+    ))
+    .unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().unwrap().ready(),
+        "lead ready",
+    );
+    set_lead_mode(&mut core, &id, "auto");
+    (core, crate::grants::Caller { id, project })
+}
+
+fn set_lead_mode(core: &mut Sessions, id: &str, mode: &str) {
+    let reply = core
+        .handle(Request::Permission(crate::api::PermissionReq::SetMode {
+            id: id.into(),
+            mode: mode.into(),
+        }))
+        .unwrap();
+    assert!(matches!(reply, Reply::ModeUpdated { live: true, .. }));
+    wait_step(
+        core,
+        |c| {
+            let entry = &c.entries[id];
+            entry.meta.ran_mode.as_deref() == Some(mode)
+                && entry.acp.as_ref().unwrap().current_mode()
+                    == Some(if mode == "manual" {
+                        "request-review"
+                    } else {
+                        mode
+                    })
+        },
+        mode,
+    );
+}
+
+fn start_auto_child(core: &mut Sessions, caller: &crate::grants::Caller) -> crate::grants::Caller {
+    let launch = core
+        .launch_as(Some(caller), make_start(&caller.project, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(launch.ran_mode.as_deref(), Some("auto"));
+    let id = core.start_granted(caller, &launch, false).unwrap().id;
+    wait_step(
+        core,
+        |c| c.entries[&id].acp.as_ref().unwrap().ready(),
+        "child ready",
+    );
+    crate::grants::Caller {
+        id,
+        project: caller.project.clone(),
+    }
+}
+
+#[test]
+fn acp_grandchild_mode_tracks_live_lead_for_launch_and_edits() {
+    let (home, project) = acp_home("grandchild-mode");
+    let (mut core, lead) = auto_lead(&home, &project);
+    let child = start_auto_child(&mut core, &lead);
+    let existing = start_auto_child(&mut core, &child);
+    set_lead_mode(&mut core, &lead.id, "manual");
+    assert_eq!(
+        core.entries[&child.id].meta.ran_mode.as_deref(),
+        Some("auto")
+    );
+    let launch = core
+        .launch_as(Some(&child), make_start(&project, &[]), false)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let new = core.start_granted(&child, &launch, false).unwrap();
+    let edit = |core: &mut Sessions, id: &str, file: &str| {
+        wait_step(
+            core,
+            |c| c.entries[id].acp.as_ref().unwrap().ready(),
+            "grandchild ready",
+        );
+        let path = lead.project.join(file);
+        core.send(
+            "user",
+            id,
+            format!("edit:{}", path.display()),
+            vec!["enter".into()],
+            false,
+        )
+        .unwrap();
+        core.deliver().unwrap();
+        wait_step(
+            core,
+            |c| path.exists() || !c.queue.items_of(id).is_empty(),
+            "edit or card",
+        );
+        (path.exists(), core.queue.items_of(id).len())
+    };
+    let old_edit = edit(&mut core, &existing.id, "existing.txt");
+    let new_edit = edit(&mut core, &new.id, "new.txt");
+    assert_eq!(
+        (launch.ran_mode.as_deref(), old_edit, new_edit),
+        (None, (false, 1), (false, 1))
+    );
+    let ledger = crate::ledger::Ledger::open(&home).load_snapshot();
+    let ceilings = |core: &Sessions| {
+        let id = &existing.id;
+        let meta = &core.entries[id].meta;
+        [
+            super::super::model_mode::acp_mode_ceiling_with(core, &ledger, id, meta, true),
+            super::super::model_mode::acp_readonly_auto_ceiling_with(core, &ledger, id, meta, true),
+        ]
+    };
+    assert_eq!(ceilings(&core), [PermissionChoice::Ask; 2]);
+    set_lead_mode(&mut core, &lead.id, "auto");
+    assert_eq!(ceilings(&core), [PermissionChoice::Auto; 2]);
+    let restored = start_auto_child(&mut core, &child);
+    assert_eq!(edit(&mut core, &restored.id, "restored.txt"), (true, 0));
+
+    for parent in [&existing.id, "missing"] {
+        core.entries.get_mut(&lead.id).unwrap().meta.parent = Some(parent.to_string());
+        assert_eq!(ceilings(&core), [PermissionChoice::Ask; 2]);
+    }
+}
+
+#[test]
+fn acp_tainted_child_allows_workspace_commands_once() {
+    let (home, project) = acp_home("tainted-commands");
+    let (mut core, lead) = auto_lead(&home, &project);
+    crate::team::mark_outside(&home, &lead.id, crate::team::Source::Web).unwrap();
+    let child = start_auto_child(&mut core, &lead);
+    assert!(
+        super::super::memory::seat_marked_outside(&home, &core.entries[&child.id].meta).is_some()
+    );
+    let commands = [
+        r#"rg -n "projects\b.*machine|m\.projects|remote.*project" web/src/"#,
+        r#"rg "fn main" src"#,
+        "rg -n 'foo.*bar' src -g '*.rs'",
+        "git log --oneline -5",
+        "git log --oneline | head -20",
+        "git status 2>&1",
+        "git diff",
+        "git diff --stat main...HEAD",
+        "git show HEAD",
+        "git show HEAD:src/main.rs",
+        "ls -la",
+        "cat src/main.rs",
+        "head -20 src/main.rs",
+        "wc -l src/main.rs",
+        &format!("git -C {} log --oneline -5", child.project.display()),
+    ];
+    core.send(
+        "user",
+        &child.id,
+        format!("inspect:{}", serde_json::to_string(&commands).unwrap()),
+        vec!["enter".into()],
+        false,
+    )
+    .unwrap();
+    core.deliver().unwrap();
+    let mut answers = BTreeMap::new();
+    wait_step(
+        &mut core,
+        |c| {
+            for line in fs::read_to_string(home.join("agent.log")).unwrap().lines() {
+                if let Ok(msg) = serde_json::from_str::<serde_json::Value>(line)
+                    && let Some(id) = msg["id"].as_str()
+                    && id.starts_with("inspect-")
+                {
+                    answers.insert(id.to_string(), msg["result"]["outcome"]["optionId"].clone());
+                }
+            }
+            answers.len() + c.queue.items_of(&child.id).len() >= commands.len()
+        },
+        "all inspection replies",
+    );
+    for (i, cmd) in commands.iter().enumerate() {
+        assert_eq!(
+            answers
+                .get(&format!("inspect-{i}"))
+                .and_then(|v| v.as_str()),
+            Some("once"),
+            "{cmd}"
+        );
+    }
+    assert!(core.queue.items_of(&child.id).is_empty());
+}

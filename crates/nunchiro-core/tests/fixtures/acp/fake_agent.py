@@ -23,6 +23,7 @@ A prompt's first text block picks the behaviour:
   later          end the turn, then ask permission with no prompt in flight
   elicit         ask a URL elicitation, end the turn once it is answered
   cancel-me      ask permission and hold the turn; on session/cancel ask again, end the turn once that is answered
+  inspect:JSON   request permission for each command in the array without executing it
   edit:PATH      ask permission, write PATH through fs/write_text_file, report it as a completed edit with a diff, end the turn
   opencode:DIR   OpenCode 2.2.5's own updates for a write (new file), a read and an edit in DIR, as it sent them on the
                  wire (it writes files itself: no fs request); the write's diff is only its in_progress rawInput, end turn
@@ -233,6 +234,12 @@ def on_prompt(message):
                     ]})
                 end_turn()
         threading.Thread(target=release_bad_mode, daemon=True).start()
+    elif text.startswith("inspect:"):
+        for i, cmd in enumerate(json.loads(text[8:])):
+            call = {"toolCallId": f"cmd-{i}", "title": cmd, "kind": "execute", "rawInput": {"CommandLine": cmd}}
+            send({"jsonrpc": "2.0", "id": f"inspect-{i}", "method": "session/request_permission",
+                  "params": {"sessionId": session, "toolCall": call, "options": ALL_OPTIONS}})
+        end_turn()
     elif text.startswith("edit:"):
         path = text[5:]
         body = "hello\nworld\n"

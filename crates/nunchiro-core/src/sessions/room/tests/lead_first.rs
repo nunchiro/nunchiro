@@ -691,41 +691,49 @@ fn task_ask(f: &mut Fix, by: &str, task: &str) {
 }
 
 #[test]
-fn task_ask_of_a_worker_goes_to_the_lead_first() {
-    let (mut f, lead, worker, task) = led("lf-taskask");
-    task_ask(&mut f, &worker, &task);
-    assert!(cards(&f).is_empty());
-    let ledger = Ledger::open(&f.home);
-    let open = || -> Option<Ask> { ledger.of_seat(&worker).unwrap().ask };
-    assert_eq!(open(), None, "the task does not need the owner");
-    let ask = check(&mut f, &lead).pop().unwrap();
-    assert!(
-        ask.body
-            .ends_with("\n> Which port?\n>   1. 8080\n>   2. 9090"),
-        "{}",
-        ask.body
-    );
-    reply(&mut f, &lead, &ask.id, "1").unwrap();
-    assert!(check(&mut f, &worker)[0].body.ends_with("\n> 8080"));
-    task_ask(&mut f, &worker, &task);
-    let again = first_open(&f);
-    reply(&mut f, &lead, &again, "ask the owner").unwrap();
-    assert_eq!(cards(&f)[0].1, task);
-    assert_eq!(open(), None, "the card has an id of its own");
-    // The Lead's own ask, and a worker's with no Lead, go to the owner as today.
-    let (mut f, lead, worker, task) = led("lf-taskask-own");
-    task_ask(&mut f, &lead, &task);
-    assert_eq!(cards(&f).len(), 1);
-    f.core.queue.answer_owner(|_| true).unwrap();
-    f.core.entries.get_mut(&lead).unwrap().meta.state = SessionState::Closed;
-    task_ask(&mut f, &worker, &task);
-    assert_eq!(cards(&f).len(), 1);
-    assert!(f.core.room.lead.list.is_empty());
-}
-fn first_open(f: &Fix) -> String {
-    let list = &f.core.room.lead.list;
-    let open = list.iter().find(|q| matches!(q.at, At::Lead(_)));
-    open.unwrap().message.clone()
+fn task_ask_goes_to_the_owner_with_and_without_a_lead() {
+    for dead in [false, true] {
+        for restarted in [false, true] {
+            let (mut f, lead, worker, task) = led(&format!("lf-taskask-{dead}-{restarted}"));
+            let set =
+                |f: &mut Fix, state| f.core.entries.get_mut(&lead).unwrap().meta.state = state;
+            if dead {
+                set(&mut f, SessionState::Closed);
+            }
+            let open = |f: &Fix| -> Ask {
+                let task = Ledger::open(&f.home).of_seat(&worker).unwrap();
+                task.ask.expect("the task holds its question")
+            };
+            task_ask(&mut f, &worker, &task);
+            let first = open(&f);
+            if restarted {
+                set(&mut f, SessionState::Running);
+                restart(&mut f);
+                if dead {
+                    set(&mut f, SessionState::Closed);
+                }
+            }
+            pass(&mut f);
+            task_ask(&mut f, &worker, &task);
+            pass(&mut f);
+            // The newest question takes the place of the one before: one card, one way to an answer.
+            let (ask, shown) = (open(&f), cards(&f));
+            assert_eq!(shown.len(), 1, "{shown:?}");
+            assert_ne!(ask.id, first.id);
+            let item = f.core.queue.owner_decision(&shown[0].0).unwrap();
+            assert!(
+                matches!(item.owner, Some(OwnerAsk::ItemAsk { ask_id, .. }) if ask_id == ask.id)
+            );
+            assert!(f.core.room.lead.list.is_empty() && lines(&f, &lead).is_empty());
+            assert!(log(&f).is_empty(), "nothing in the room");
+            owner(&mut f, &shown[0].0, Answer::Choose { index: 1 }).unwrap();
+            pass(&mut f);
+            assert!(cards(&f).is_empty());
+            assert_eq!(answers(&f, &worker).len(), 1);
+            let task = Ledger::open(&f.home).of_seat(&worker).unwrap();
+            assert_eq!(task.ask, None);
+        }
+    }
 }
 
 #[test]

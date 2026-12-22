@@ -50,11 +50,8 @@ pub(crate) const LEAD_FIRST: &str = "lf-";
 /// The room log's size cap: past it agents are refused and the person is told once.
 pub const LOG_MAX_MESSAGES: usize = 10_000;
 pub const LOG_MAX_BYTES: u64 = 8 << 20;
+/// A write whose failed line is still in the log: it may count after a stop.
 const UNSURE: &str = "not certain, check again in a moment";
-/// A write whose failed line is still in the log: it may count after a stop, so the caller must not go another way.
-pub(crate) fn unsure(e: &str) -> bool {
-    e.starts_with(UNSURE)
-}
 const ROOM_FULL_THREAD: &str = "room-full";
 
 #[derive(Default)]
@@ -202,7 +199,6 @@ pub struct Asked {
     pub place: PathBuf,
     pub text: String,
     pub options: Vec<String>,
-    pub tool: bool,
     pub delivery: u32,
 }
 #[derive(Debug, Default)]

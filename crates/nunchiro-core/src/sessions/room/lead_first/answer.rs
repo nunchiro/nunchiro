@@ -135,7 +135,7 @@ pub(in crate::sessions) fn answer_card(
     if let Some(q) = s.room.lead.get(&ask_id).filter(|q| q.at.waits()).cloned() {
         record::step(s, &ask_id);
         // Also while its close can still be undone: the card stays then.
-        if q.asked.tool && closed(s, &q).is_some() {
+        if closed(s, &q).is_some() {
             return Err("the worker that asked is closed: your answer was not given".into());
         }
     }

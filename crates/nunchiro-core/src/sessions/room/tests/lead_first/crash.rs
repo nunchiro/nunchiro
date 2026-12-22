@@ -134,12 +134,6 @@ fn a_crash_while_a_question_goes_to_the_lead() {
     }
 }
 #[test]
-fn a_crash_while_task_ask_goes_to_the_lead() {
-    let (f, lead, worker, task) = led("lf-c-task");
-    let by = worker.clone();
-    each_stop((f, lead, worker), |f| task_ask(f, &by, &task), &["lead"]);
-}
-#[test]
 fn a_crash_while_a_question_is_withdrawn() {
     let (mut f, lead, worker) = loose("lf-c-withdraw");
     asks(&mut f, &worker);

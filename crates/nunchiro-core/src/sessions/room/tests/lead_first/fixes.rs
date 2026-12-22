@@ -4,20 +4,10 @@ use super::*;
 use crate::room::faults::{self, Fail};
 use std::os::unix::fs::PermissionsExt;
 
-fn task_asks(f: &mut Fix, worker: &str, task: &str) -> Response {
-    let mut request = task_request("ask", task, "Which port?");
-    if let Request::Task { accept, .. } = &mut request {
-        *accept = vec!["8080".into(), "9090".into()];
-    }
-    serve_task(f, Some(worker), request)
-}
 fn threads(f: &Fix) -> usize {
     let asked = log(f).into_iter().filter(|m| m.kind == Kind::Ask);
     let ids: std::collections::BTreeSet<String> = asked.map(|m| m.thread).collect();
     ids.len()
-}
-fn ledger_ask(f: &Fix, worker: &str) -> Option<Ask> {
-    Ledger::open(&f.home).of_seat(worker).unwrap().ask
 }
 fn replace(f: &mut Fix) -> String {
     let next = f.session("lead2", &f.home.join("p"), None);
@@ -35,28 +25,6 @@ fn freeze(f: &mut Fix, worker: &str, lead: &str) {
 }
 
 #[test]
-fn an_uncertain_task_ask_makes_no_second_question() {
-    for stop in [false, true] {
-        let (mut f, lead, worker, task) = led(&format!("lx-unsure-{stop}"));
-        stuck();
-        for _ in 0..2 {
-            let said = task_asks(&mut f, &worker, &task).unwrap_err();
-            assert!(said.contains("not certain, check again"), "{said}");
-            assert_eq!((ledger_ask(&f, &worker), cards(&f).len()), (None, 0));
-        }
-        if stop {
-            restart(&mut f);
-        }
-        faults::heal();
-        task_asks(&mut f, &worker, &task).unwrap();
-        pass(&mut f);
-        assert_eq!((threads(&f), cards(&f).len()), (1, 0), "stop: {stop}");
-        let ask = newest(&f);
-        reply(&mut f, &lead, &ask, "9090").unwrap();
-        assert_eq!(answers(&f, &worker).len(), 1);
-    }
-}
-#[test]
 fn an_uncertain_tool_question_is_todays_card() {
     let (mut f, _, worker, _) = led("lx-unsure-tool");
     stuck();
@@ -69,39 +37,32 @@ fn an_uncertain_tool_question_is_todays_card() {
 
 #[test]
 fn a_repeated_ask_before_the_first_check_is_the_same_question() {
-    for tool in [false, true] {
-        for dead in [false, true] {
-            let (mut f, lead, worker, task) = led(&format!("lx-repeat-{tool}-{dead}"));
-            let ask = |f: &mut Fix| match tool {
-                true => drop(asks_for(f, &worker, "Which port?")),
-                false => drop(task_asks(f, &worker, &task).unwrap()),
-            };
-            ask(&mut f);
-            restart(&mut f);
-            if dead {
-                f.core.entries.get_mut(&lead).unwrap().meta.state = SessionState::Closed;
-            }
-            ask(&mut f);
-            assert_eq!(threads(&f), 1, "tool {tool}, dead {dead}");
-            pass(&mut f);
-            assert_eq!(threads(&f), 1, "tool {tool}, dead {dead}");
-            // A tool question without a Lead is the worker's own card too: accepted.
-            assert_eq!(cards(&f).len(), usize::from(dead), "tool {tool}");
-            assert_eq!(ledger_ask(&f, &worker), None);
+    for dead in [false, true] {
+        let (mut f, lead, worker, _) = led(&format!("lx-repeat-{dead}"));
+        asks(&mut f, &worker);
+        restart(&mut f);
+        if dead {
+            f.core.entries.get_mut(&lead).unwrap().meta.state = SessionState::Closed;
         }
+        asks_for(&mut f, &worker, "Which port?");
+        assert_eq!(threads(&f), 1, "dead {dead}");
+        pass(&mut f);
+        assert_eq!(threads(&f), 1, "dead {dead}");
+        // Without a Lead it is the worker's own card too: accepted.
+        assert_eq!(cards(&f).len(), usize::from(dead));
     }
 }
 #[test]
 fn a_repeated_ask_counts_a_question_of_the_old_lead_and_of_the_owner() {
-    let (mut f, _, worker, task) = led("lx-repeat-lead");
-    task_asks(&mut f, &worker, &task).unwrap();
+    let (mut f, _, worker, _) = led("lx-repeat-lead");
+    asks(&mut f, &worker);
     let next = replace(&mut f);
-    task_asks(&mut f, &worker, &task).unwrap();
+    asks(&mut f, &worker);
     pass(&mut f);
     assert_eq!(threads(&f), 1, "the old Lead's");
     let ask = newest(&f);
     reply(&mut f, &next, &ask, "ask the owner").unwrap();
-    task_asks(&mut f, &worker, &task).unwrap();
+    asks(&mut f, &worker);
     pass(&mut f);
     assert_eq!((threads(&f), cards(&f).len()), (1, 1), "the owner's");
 }
@@ -251,48 +212,31 @@ fn a_lead_that_stays_gets_its_queued_line() {
 
 #[test]
 fn the_owner_hears_that_the_worker_is_closed() {
-    for tool in [false, true] {
-        for undo in [false, true] {
-            let (mut f, lead, worker, task) = led(&format!("lx-closed-{tool}-{undo}"));
-            if tool {
-                asks(&mut f, &worker);
-            } else {
-                task_asks(&mut f, &worker, &task).unwrap();
-            }
-            let ask = newest(&f);
-            reply(&mut f, &lead, &ask, "ask the owner").unwrap();
-            let card = cards(&f)[0].0.clone();
-            if undo {
-                // The close can still be undone: the card waits, and nobody takes an answer as given.
-                let entry = f.core.entries.get_mut(&worker).unwrap();
-                entry.meta.state = SessionState::Exited;
-                let id = worker.clone();
-                let close = Request::Session(crate::api::SessionReq::Close { id });
-                f.core.handle(close).unwrap();
-                assert!(f.core.close_hold.closing.is_some());
-            } else {
-                let entry = f.core.entries.get_mut(&worker).unwrap();
-                entry.meta.state = SessionState::Closed;
-            }
-            let got = owner(&mut f, &card, Answer::Choose { index: 1 });
-            if !tool {
-                got.unwrap();
-                assert!(matches!(
-                    outcomes(&f).last(),
-                    Some(QuestionNote::Answered { .. })
-                ));
-                continue;
-            }
-            let said = got.unwrap_err();
-            assert!(said.contains("worker") && said.contains("closed"), "{said}");
-            let end = if undo {
-                QuestionNote::Moved
-            } else {
-                QuestionNote::Withdrawn
-            };
-            assert_eq!(outcomes(&f).last(), Some(&end), "undo {undo}");
-            assert_eq!(cards(&f).len(), usize::from(undo));
+    for undo in [false, true] {
+        let (mut f, lead, worker, _) = led(&format!("lx-closed-{undo}"));
+        let ask = asks(&mut f, &worker);
+        reply(&mut f, &lead, &ask, "ask the owner").unwrap();
+        let card = cards(&f)[0].0.clone();
+        let entry = f.core.entries.get_mut(&worker).unwrap();
+        if undo {
+            // The close can still be undone: the card waits, and nobody takes an answer as given.
+            entry.meta.state = SessionState::Exited;
+            let id = worker.clone();
+            let close = Request::Session(crate::api::SessionReq::Close { id });
+            f.core.handle(close).unwrap();
+            assert!(f.core.close_hold.closing.is_some());
+        } else {
+            entry.meta.state = SessionState::Closed;
         }
+        let said = owner(&mut f, &card, Answer::Choose { index: 1 }).unwrap_err();
+        assert!(said.contains("worker") && said.contains("closed"), "{said}");
+        let end = if undo {
+            QuestionNote::Moved
+        } else {
+            QuestionNote::Withdrawn
+        };
+        assert_eq!(outcomes(&f).last(), Some(&end), "undo {undo}");
+        assert_eq!(cards(&f).len(), usize::from(undo));
     }
 }
 

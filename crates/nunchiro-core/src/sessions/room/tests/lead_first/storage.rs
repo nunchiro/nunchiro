@@ -147,25 +147,6 @@ fn a_card_that_cannot_be_saved_leaves_the_question_with_the_lead() {
     assert_eq!(answers(&f, &worker).len(), 1);
 }
 #[test]
-fn a_closed_worker_keeps_its_task_ask_and_not_its_tool_question() {
-    for tool in [false, true] {
-        let (mut f, _, worker, task) = led(&format!("ls-closed-{tool}"));
-        if tool {
-            asks(&mut f, &worker);
-        } else {
-            task_ask(&mut f, &worker, &task);
-        }
-        f.core.entries.get_mut(&worker).unwrap().meta.state = SessionState::Closed;
-        pass(&mut f);
-        let want = if tool {
-            (0, QuestionNote::Withdrawn)
-        } else {
-            (1, QuestionNote::Moved)
-        };
-        assert_eq!((cards(&f).len(), outcomes(&f)), (want.0, vec![want.1]));
-    }
-}
-#[test]
 fn the_same_words_on_the_terminal_end_no_question() {
     for moved in [false, true] {
         let (mut f, lead, worker, _) = led(&format!("ls-words-{moved}"));

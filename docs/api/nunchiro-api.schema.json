@@ -13530,9 +13530,6 @@
         },
         "title": {
           "type": "string"
-        },
-        "tool": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -13540,7 +13537,6 @@
         "place",
         "text",
         "options",
-        "tool",
         "delivery"
       ],
       "type": "object"

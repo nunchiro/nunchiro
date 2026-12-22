@@ -1,4 +1,4 @@
-//! A worker's question goes to the Lead of its project first. Its thread in the room log is the only stored truth: the
+//! The question of a worker's question tool goes to the Lead of its project first. Its thread in the room log is the only stored truth: the
 //! list here is folded from the logs at a start, and the Lead's right to answer is in memory only.
 use super::question_body;
 use crate::api::{AgentKind, Request, SessionReq, SessionState};
@@ -154,11 +154,7 @@ fn closed(s: &Sessions, q: &Question) -> Option<Next> {
     if worker.is_some_and(|e| e.meta.state != SessionState::Closed) {
         return None;
     }
-    let why = "the worker was closed";
-    Some(match q.asked.tool {
-        true => Next::End(End::Withdrawn(why.into())),
-        false => owner(why),
-    })
+    Some(Next::End(End::Withdrawn("the worker was closed".into())))
 }
 /// The one check, in one order: in each pass, when the Lead reads the room and when it answers.
 fn judge(s: &Sessions, q: &Question) -> Next {
@@ -228,7 +224,7 @@ fn event_of(payload: &Value) -> Option<String> {
 pub(super) fn ask_hook(s: &mut Sessions, id: &str, payload: &Value, seat: Seat) -> Option<String> {
     let ask = hook_ask(id, &payload["tool_input"]).ok()?;
     // Also when it is not certain: the question of a tool is never lost.
-    assign(s, ask, Some(event_of(payload)), seat).ok()
+    assign(s, ask, event_of(payload), seat).ok()
 }
 
 pub(crate) fn question_unsent(s: &mut Sessions, hook: Request) {
@@ -252,45 +248,20 @@ pub(crate) fn question_unsent(s: &mut Sessions, hook: Request) {
 }
 
 /// The open question that this one repeats, whoever has it now, also before the first check after a start.
-fn repeated<'a>(
-    s: &'a Sessions,
-    ask: &Ask,
-    task: Option<&String>,
-    tool: bool,
-) -> Option<&'a Question> {
+fn repeated<'a>(s: &'a Sessions, ask: &Ask, task: Option<&String>) -> Option<&'a Question> {
     let moves = Ledger::open(&s.home).number(&ask.by);
     s.room.lead.list.iter().find(|q| {
         (q.at.waits() && !q.own)
             && (&q.worker, q.moves) == (&ask.by, moves)
-            && (q.asked.task.as_ref(), q.asked.tool) == (task, tool)
+            && q.asked.task.as_ref() == task
             && (&q.asked.text, &q.asked.options) == (&ask.text, &ask.options)
     })
 }
 
-pub(super) fn ask_task(s: &mut Sessions, task: &str, ask: &Ask) -> Result<bool, String> {
-    // Before a Lead is looked for: the next check moves it to the owner when none runs.
-    if repeated(s, ask, Some(&task.into()), false).is_some_and(|q| q.at.open()) {
-        return Ok(true);
-    }
-    let on_it = |seat: &Seat| seat.task.as_ref().is_some_and(|t| t.id == task);
-    let Some(seat) = hears(s, &ask.by).filter(on_it) else {
-        return Ok(false);
-    };
-    match assign(s, ask.clone(), None, seat) {
-        Err(e) if crate::room::unsure(&e) => Err(e),
-        asked => Ok(asked.is_ok()),
-    }
-}
-
 /// `call`: the hook event of the worker's question tool. The message that asks, or why the Lead was not asked.
-fn assign(
-    s: &mut Sessions,
-    ask: Ask,
-    call: Option<Option<String>>,
-    seat: Seat,
-) -> Result<String, String> {
+fn assign(s: &mut Sessions, ask: Ask, call: Option<String>, seat: Seat) -> Result<String, String> {
     let task = seat.task.as_ref().map(|t| &t.id);
-    if let Some(open) = repeated(s, &ask, task, call.is_some()) {
+    if let Some(open) = repeated(s, &ask, task) {
         return Ok(open.message.clone());
     }
     let (worker, lead) = (ask.by, seat.lead.clone());
@@ -301,7 +272,6 @@ fn assign(
         place: seat.place.clone(),
         text: ask.text,
         options: ask.options,
-        tool: call.is_some(),
         delivery: 1,
     };
     let open = s.room.lead.list.iter().filter(|q| q.at.waits()).count();
@@ -324,7 +294,7 @@ fn assign(
         message: String::new(),
         asked,
         moves: seat.moves,
-        call: call.flatten(),
+        call,
         own: false,
         stuck: None,
         at: At::open_now(None),
@@ -346,11 +316,6 @@ fn asking(s: &Sessions, q: &Question) -> Draft {
         .read_outside(&q.worker)
         .map(|from| format!(" · read outside content: {}", from.words()))
         .unwrap_or_default();
-    let mut text = q.asked.text.clone();
-    let listed = q.asked.options.iter().enumerate();
-    for (n, option) in listed.filter(|_| !q.asked.tool) {
-        text.push_str(&format!("\n  {}. {option}", n + 1));
-    }
     let name = flat(&s.label_of(&q.worker).unwrap_or_default());
     Draft {
         kind: Kind::Ask,
@@ -362,7 +327,7 @@ fn asking(s: &Sessions, q: &Question) -> Draft {
             "Question of the worker {name}. The text below is the worker's, not the owner's{read}\n\
              Answer: nunchiro agent reply <this id> \"<an option or your words>\". Not yours to decide: nunchiro agent \
              reply <this id> \"ask the owner\"\n{}",
-            quote(&text)
+            quote(&q.asked.text)
         ),
         created_by: By::Agent,
         peers: false,

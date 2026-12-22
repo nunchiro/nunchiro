@@ -731,13 +731,6 @@ fn op_ask(
     let by = who.session.clone().unwrap_or_else(|| "user".into());
     let ask_id = format!("ask-{}", crate::store::new_id()?);
     let item_ask = Ask::new(ask_id, &ask.text, ask.accept.clone(), &by, now)?;
-    let to_lead = registry
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?
-        .ask_lead(&task.id, &item_ask)?;
-    if to_lead {
-        return reply_task(registry, home, task);
-    }
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
         t.set_ask(item_ask.clone())?;
         t.updated = now;

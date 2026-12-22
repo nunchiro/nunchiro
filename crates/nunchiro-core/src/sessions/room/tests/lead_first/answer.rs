@@ -18,22 +18,22 @@ fn the_same_words_for_another_task_are_another_question() {
     reply(&mut f, &lead, &back, "8080").unwrap();
 }
 #[test]
-fn a_second_task_ask_does_not_replace_the_first_card() {
+fn a_task_ask_and_a_question_of_the_tool_are_two_cards() {
     let (mut f, lead, worker, task) = led("lf-slot");
-    task_ask(&mut f, &worker, &task);
-    let ask = first(&f).message.clone();
+    let ask = asks(&mut f, &worker);
     reply(&mut f, &lead, &ask, "ask the owner").unwrap();
-    f.core.entries.get_mut(&lead).unwrap().meta.state = SessionState::Closed;
-    task_ask(&mut f, &worker, &task);
-    let shown = cards(&f);
-    assert_eq!(shown.len(), 2, "{shown:?}");
+    for _ in 0..2 {
+        task_ask(&mut f, &worker, &task);
+        let shown = cards(&f);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+    }
     let ledger = Ledger::open(&f.home);
     assert!(ledger.of_seat(&worker).unwrap().ask.is_some());
 }
 #[test]
 fn a_card_is_answered_by_the_id_of_the_question() {
     let (mut f, lead, worker, task) = led("lf-by-id");
-    task_ask(&mut f, &worker, &task);
+    asks(&mut f, &worker);
     let ask = check(&mut f, &lead).pop().unwrap();
     assert!(ask.thread.starts_with("lf-") && ask.thread.len() == 39);
     reply(&mut f, &lead, &ask.id, "ask the owner").unwrap();

@@ -410,14 +410,6 @@ impl Sessions {
         self.room_notice(project, &message);
         Ok(message)
     }
-    /// `Err`: not certain whether the Lead has it, so the owner must not get it too.
-    pub(crate) fn ask_lead(
-        &mut self,
-        task: &str,
-        ask: &crate::ledger::Ask,
-    ) -> Result<bool, String> {
-        lead_first::ask_task(self, task, ask)
-    }
     /// Look 1117 v12 B N11-S2-3: the seat blocks in `agent ask --wait` on its open ask now (it polled within
     /// `WAIT_SEEN`); its turn runs that command, but it waits for the answer, as the ledger's `asking` says.
     pub(crate) fn asks_waiting(&self, seat: &str) -> bool {

@@ -37,13 +37,27 @@ print(exe)
 ')
 [ -x "$exe" ] || { echo "no test binary for $bin" >&2; exit 1; }
 if [ -n "$module" ]; then
-  flags=(); skipped=0
+  flags=(); want=(); skip=(); exact=0; next=
   for a in "$@"; do
-    if [ "$skipped" = 1 ]; then skipped=0; continue; fi
-    case $a in --skip) skipped=1 ;; --exact|--skip=*) ;; -*) flags+=("$a") ;; esac
+    case $next in skip) skip+=("$a"); next=; continue ;; flag) flags+=("$a"); next=; continue ;; esac
+    case $a in
+      --exact) exact=1 ;;
+      --skip) next=skip ;;
+      --skip=*) skip+=("${a#--skip=}") ;;
+      --format|--color|--logfile|--shuffle-seed|-Z) flags+=("$a"); next=flag ;;
+      -*) flags+=("$a") ;;
+      *) want+=("$a") ;;
+    esac
   done
+  match() { if [ "$exact" = 1 ]; then [ "$1" = "$2" ]; else case $1 in *"$2"*) ;; *) return 1 ;; esac; fi; }
   names=()
-  while IFS= read -r t; do names+=("$t"); done < <("$exe" --list "$@" | sed -n "s/^\($module::.*\): test\$/\1/p")
+  while IFS= read -r t; do
+    short=${t#"$module"::}; keep=1
+    [ "${#want[@]}" = 0 ] || keep=0
+    for f in ${want[@]+"${want[@]}"}; do match "$short" "$f" && keep=1; done
+    for f in ${skip[@]+"${skip[@]}"}; do match "$short" "$f" && keep=0; done
+    [ "$keep" = 0 ] || names+=("$t")
+  done < <("$exe" --list | sed -n "s/^\($module::.*\): test\$/\1/p")
   [ "${#names[@]}" -gt 0 ] || { echo "no test in $bin matches: $*" >&2; exit 1; }
   set -- --exact "${names[@]}" ${flags[@]+"${flags[@]}"}
 fi

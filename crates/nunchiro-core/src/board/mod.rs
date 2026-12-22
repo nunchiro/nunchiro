@@ -555,7 +555,7 @@ fn build_snapshot(
         let column = state_column(&columns, &state);
         let held = disk.held.get(&s.id);
         let updated_at = held.map_or(s.attention.last_activity, |h| h.updated_at.max(s.attention.last_activity));
-        serde_json::json!({
+        let mut card = serde_json::json!({
             "id": s.id, "source": "session", "title": s.label, "note": "", "text": s.label, "task": null,
             "session_id": s.id, "project": s.project, "column": held.map_or(&column.id, |h| &h.column),
             "state": state, "stale": s.attention.stale,
@@ -563,8 +563,12 @@ fn build_snapshot(
             // V2.5-36: task keys, empty on session cards.
             "group": "", "ref": "", "receipt": null, "waits_on": [], "attachments": [],
             "last_moved_at": updated_at, "history": [], "can_undo": false,
-            "wait_note": items::waits_for_lead(s).then_some(crate::ledger::LEAD_WAIT), "lead_wait": items::waits_for_lead(s),
-        })
+        });
+        if items::waits_for_lead(s) {
+            card["wait_note"] = crate::ledger::LEAD_WAIT.into();
+            card["lead_wait"] = true.into();
+        }
+        card
     }).collect();
     cards.extend(proj.cards);
     cards.extend(

@@ -1,3 +1,4 @@
 - A question of a worker now goes to the Lead of its project first. The Lead answers it with `nunchiro agent reply`, and it does not appear in Decisions.
 - When the Lead cannot answer in time, or passes it on, the question appears once in Decisions, and then only you answer it.
+- A question is never lost or answered twice when Nunchiro stops, restarts or cannot save in the middle of it.
 - The Board shows "waits for its Lead" on the task while the worker waits.

@@ -12,20 +12,25 @@ pub struct Detection {
 }
 #[cfg(test)]
 thread_local!(pub(crate) static TEXT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
-/// A faint cell's character is stored `FAINT` above its own code point (the last Unicode plane, private use); only
-/// characters below `FAINT_MAX` are moved, so the sum is always a valid `char`.
-const FAINT: u32 = 0x10_0000;
-const FAINT_MAX: u32 = 0x1_0000;
-fn plain(c: char) -> char {
-    if c as u32 >= FAINT {
-        char::from_u32(c as u32 - FAINT).unwrap_or(c)
-    } else {
-        c
-    }
+// Keep both attributes above the Unicode bits so scrolling and erasing move them with the character.
+const FAINT: u32 = 1 << 31;
+const HINT_GREY: u32 = 1 << 30;
+const SPACE: u32 = ' ' as u32;
+fn plain(cell: u32) -> char {
+    char::from_u32(cell & !(FAINT | HINT_GREY)).unwrap_or('\u{fffd}')
+}
+fn colour(args: &mut impl Iterator<Item = usize>) -> u32 {
+    // Consume colour parameters together so their 2 cannot enable faint. Index 59 is #5f5f5f, 241 its nearest ramp grey.
+    let grey = match (args.next(), args.next()) {
+        (Some(2), red) => [red, args.next(), args.next()] == [Some(95); 3],
+        (Some(5), Some(59 | 241)) => true,
+        _ => false,
+    };
+    if grey { HINT_GREY } else { 0 }
 }
 
 pub struct Screen {
-    cells: Vec<Vec<char>>,
+    cells: Vec<Vec<u32>>,
     cols: usize,
     rows: usize,
     x: usize,
@@ -34,9 +39,7 @@ pub struct Screen {
     escape: Vec<u8>,
     string: bool,
     utf8: Vec<u8>,
-    /// Ticket 991 (B2): SGR 2 (faint) is on. A cell written faint holds its character moved up by `FAINT`, so every
-    /// erase and scroll keeps working on plain `char`s; `text` moves it back.
-    faint: bool,
+    style: u32,
     /// Something was written or erased here since this screen was made (a mode switch or a cursor move is neither).
     drawn: bool,
     /// Look 1117 v11 A-S3-7: the program in front switched to the alternate screen (`CSI ? 1049 h`, 1047, 47): a
@@ -64,7 +67,7 @@ impl Screen {
         let cols = cols.clamp(1, 500);
         let rows = rows.clamp(1, 300);
         Self {
-            cells: vec![vec![' '; cols]; rows],
+            cells: vec![vec![SPACE; cols]; rows],
             cols,
             rows,
             x: 0,
@@ -73,7 +76,7 @@ impl Screen {
             escape: vec![],
             string: false,
             utf8: vec![],
-            faint: false,
+            style: 0,
             drawn: false,
             alt: false,
             started: std::sync::atomic::AtomicBool::new(false),
@@ -91,7 +94,7 @@ impl Screen {
     }
     /// Lane w96: every cell is a space (a redraw that has cleared the screen and not yet drawn on it).
     pub(crate) fn blank(&self) -> bool {
-        self.cells.iter().flatten().all(|c| *c == ' ')
+        self.cells.iter().flatten().all(|c| *c == SPACE)
     }
     /// This screen at another size, as a terminal keeps what it shows through a resize: rows leave at the top while
     /// the cursor is below the new last row, then rows and columns are cut or added at the bottom and the right.
@@ -103,9 +106,9 @@ impl Screen {
             self.cells.remove(0);
             self.y -= 1;
         }
-        self.cells.resize(rows, vec![' '; cols]);
+        self.cells.resize(rows, vec![SPACE; cols]);
         for row in &mut self.cells {
-            row.resize(cols, ' ');
+            row.resize(cols, SPACE);
         }
         (self.cols, self.rows) = (cols, rows);
         (self.x, self.y) = (self.x.min(cols - 1), self.y.min(rows - 1));
@@ -206,13 +209,13 @@ impl Screen {
         }
     }
     fn blank_rows(&mut self, from: usize, to: usize) {
-        self.cells[from..to].iter_mut().for_each(|r| r.fill(' '));
+        self.cells[from..to].iter_mut().for_each(|r| r.fill(SPACE));
     }
     fn newline(&mut self) {
         self.y += 1;
         if self.y >= self.rows {
             self.cells.rotate_left(1);
-            self.cells[self.rows - 1].fill(' ');
+            self.cells[self.rows - 1].fill(SPACE);
             self.y = self.rows - 1;
         }
     }
@@ -225,17 +228,12 @@ impl Screen {
             self.newline();
         }
         self.drawn = true;
-        // The last plane is where faint cells are kept; a real character from it is drawn as unknown.
-        let ch = if ch as u32 >= FAINT { '\u{fffd}' } else { ch };
-        self.cells[self.y][self.x] = if self.faint && ch != ' ' && (ch as u32) < FAINT_MAX {
-            char::from_u32(ch as u32 + FAINT).unwrap_or(ch)
-        } else {
-            ch
-        };
+        let style = if ch == ' ' { 0 } else { self.style };
+        self.cells[self.y][self.x] = ch as u32 | style;
         self.x += 1;
         if wide(ch) {
             if self.x < self.cols {
-                self.cells[self.y][self.x] = '\0';
+                self.cells[self.y][self.x] = 0;
             }
             self.x += 1;
         }
@@ -272,42 +270,38 @@ impl Screen {
             b'd' => self.y = n.saturating_sub(1).min(self.rows - 1),
             b'J' => match a {
                 0 => {
-                    self.cells[self.y][self.x.min(self.cols)..].fill(' ');
-                    for row in &mut self.cells[self.y + 1..] {
-                        row.fill(' ');
-                    }
+                    self.cells[self.y][self.x.min(self.cols)..].fill(SPACE);
+                    self.blank_rows(self.y + 1, self.rows);
                 }
                 1 => {
-                    for row in &mut self.cells[..self.y] {
-                        row.fill(' ');
-                    }
-                    self.cells[self.y][..=self.x.min(self.cols - 1)].fill(' ');
+                    self.blank_rows(0, self.y);
+                    self.cells[self.y][..=self.x.min(self.cols - 1)].fill(SPACE);
                 }
-                2 | 3 => self.cells.iter_mut().for_each(|r| r.fill(' ')),
+                2 | 3 => self.blank_rows(0, self.rows),
                 _ => {}
             },
             b'K' => match a {
-                0 => self.cells[self.y][self.x.min(self.cols)..].fill(' '),
-                1 => self.cells[self.y][..=self.x.min(self.cols - 1)].fill(' '),
-                2 => self.cells[self.y].fill(' '),
+                0 => self.cells[self.y][self.x.min(self.cols)..].fill(SPACE),
+                1 => self.cells[self.y][..=self.x.min(self.cols - 1)].fill(SPACE),
+                2 => self.cells[self.y].fill(SPACE),
                 _ => {}
             },
             b'P' => {
                 let x = self.x.min(self.cols - 1);
                 let n = n.min(self.cols - x);
                 self.cells[self.y].drain(x..x + n);
-                self.cells[self.y].extend(vec![' '; n]);
+                self.cells[self.y].extend(vec![SPACE; n]);
             }
             b'@' => {
                 let x = self.x.min(self.cols - 1);
                 for _ in 0..n.min(self.cols - x) {
-                    self.cells[self.y].insert(x, ' ');
+                    self.cells[self.y].insert(x, SPACE);
                     self.cells[self.y].pop();
                 }
             }
             b'X' => {
                 let x = self.x.min(self.cols - 1);
-                self.cells[self.y][x..x.saturating_add(n).min(self.cols)].fill(' ');
+                self.cells[self.y][x..x.saturating_add(n).min(self.cols)].fill(SPACE);
             }
             b'S' => {
                 let s = n.min(self.rows);
@@ -342,17 +336,20 @@ impl Screen {
             // drew next (the cursor mark on an option) landed at the top of the screen.
             b's' if !text.starts_with(['?', '>', '<', '=']) => self.saved = (self.x, self.y),
             b'u' if !text.starts_with(['?', '>', '<', '=']) => (self.x, self.y) = self.saved,
-            // Only faint is kept. A colour's own parameters (`38;2;r;g;b`, `38;5;n`) are skipped: their 2 is no faint.
             b'm' if !text.starts_with(['?', '>', '!']) => {
-                let mut i = 0;
-                while i < params.len() {
-                    match params[i] {
-                        0 | 22 => self.faint = false,
-                        2 => self.faint = true,
-                        38 | 48 | 58 => i += if params.get(i + 1) == Some(&2) { 4 } else { 2 },
+                let mut args = params.into_iter();
+                while let Some(code) = args.next() {
+                    match code {
+                        0 => self.style = 0,
+                        2 => self.style |= FAINT,
+                        22 => self.style &= !FAINT,
+                        30..=37 | 39 | 90..=97 => self.style &= !HINT_GREY,
+                        38 => self.style = (self.style & FAINT) | colour(&mut args),
+                        48 | 58 => {
+                            colour(&mut args);
+                        }
                         _ => {}
                     }
-                    i += 1;
                 }
             }
             _ => {}
@@ -367,7 +364,7 @@ impl Screen {
                     .iter()
                     .map(|r| {
                         r.iter()
-                            .filter(|c| **c != '\0')
+                            .filter(|c| **c != 0)
                             .map(|c| plain(*c))
                             .collect::<String>()
                             .trim_end()
@@ -378,17 +375,18 @@ impl Screen {
             })
             .clone()
     }
-    /// The composer has text and all of it is faint (a placeholder or suggestion).
+    /// Nonempty input drawn entirely faint or in Claude’s hint grey.
     pub(crate) fn composer_faint(&self) -> bool {
-        self.composer_row()
-            .map(|at| &self.cells[at])
-            .is_some_and(|r| {
-                let mut text = r[1..]
-                    .iter()
-                    .filter(|c| !plain(**c).is_whitespace() && **c != '\0')
-                    .peekable();
-                text.peek().is_some() && text.all(|c| *c as u32 >= FAINT)
-            })
+        let Some(at) = self.composer_row() else {
+            return false;
+        };
+        let row = &self.cells[at];
+        let claude = matches!(plain(row[0]), '❯' | '>');
+        let mut text = row[1..]
+            .iter()
+            .filter(|c| **c != 0 && !plain(**c).is_whitespace())
+            .peekable();
+        text.peek().is_some() && text.all(|c| c & FAINT != 0 || claude && c & HINT_GREY != 0)
     }
     /// Last column-zero composer mark (❯, › or a confirmed Vim >), indexed as in text().
     pub(crate) fn composer_row(&self) -> Option<usize> {
@@ -414,7 +412,7 @@ impl Screen {
             .skip_while(|r| plain(r[0]) != '─')
             .flatten()
             .find(|c| plain(**c) == '\u{21AF}')
-            .map(|c| *c as u32 >= FAINT)
+            .map(|c| c & FAINT != 0)
     }
     /// W35 picker: `read_once`'s second slot, for the fast mode sign: `fast_mark` while `boxed` finds Claude's input box
     /// in this screen's text, `None` when the box is not on the screen.

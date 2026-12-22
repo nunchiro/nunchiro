@@ -1,7 +1,7 @@
 // CHAT-PERMCHIP: when the permission-mode chip shows and when a click is allowed (the core re-checks every press).
 // CHAT-MODELIST (ticket 285): the rows of the mode list. Order is least to most access, as Orca's picker orders its
 // permission modes (MIT, orca-src/orca/src/shared/agent-chat-permission-mode.ts `AGENT_CHAT_PERMISSION_MODES`).
-import type { CanonicalMode, Session } from '../types';
+import { asks, type CanonicalMode, type Session } from '../types';
 
 /** Running Claude sessions (local or remote over the owner's SSH relay). */
 export const chipShown = (s: Session | null): s is Session => !!s && s.kind === 'claude' && s.state === 'running';
@@ -17,7 +17,7 @@ export const codexMode = (s: Session | null): CodexMode | null =>
   s && s.kind === 'codex' && s.state === 'running' && s.permission_mode && Object.hasOwn(CODEX_MODES, s.permission_mode) ? (s.permission_mode as CodexMode) : null;
 
 /** A press needs the composer: not while the agent works, a decision waits, or the last press is in flight. */
-export const chipDisabled = (s: Session, connected: boolean, busy: boolean) => !connected || busy || s.attention.working || s.pending.length > 0;
+export const chipDisabled = (s: Session, connected: boolean, busy: boolean) => !connected || busy || s.attention.working || asks(s.pending).length > 0;
 
 /** Claude's footer names, as the core reads them (`permission_mode`); the list shows each under a window name. */
 export const MODES = ['manual', 'accept edits', 'plan', 'auto', 'bypass permissions'] as const;
@@ -50,7 +50,7 @@ function currentMode(s: Session) {
 
 /** Only the label can fall back to the last mode while a turn or dialog obscures the footer. */
 export function displayedMode(s: Session, cached?: string) {
-  return currentMode(s) ?? (s.attention.working || s.pending.length ? cached : undefined);
+  return currentMode(s) ?? (s.attention.working || asks(s.pending).length ? cached : undefined);
 }
 
 /** Every mode of a Claude session, current marked. Full access goes last and is disabled when this session's

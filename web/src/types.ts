@@ -484,10 +484,12 @@ export const blockedInput = (s: Session) => !!s.attention.input_blocked && agent
 /** Ticket 1191: a live session whose agent process makes no progress reads as broken, "stuck", not idle. */
 export const stuckAgent = (s: Session) => !!s.attention.stuck && agentState(s) === 'running';
 
+/** Items that wait for the user: a stale flag reads as stale, a background note (N12-S2-4) as working. */
+export const asks = <D extends Decision>(items: D[]) => items.filter((d) => d.kind !== 'stale' && d.kind !== 'background');
+
 export function status(s: Session): Status {
-  // v1a-08: a stale flag is a queue item too, but it reads as stale, not waiting; a background note (N12-S2-4) as working.
   // Look v33 S3-3: orange is "your turn" only; an ended or failed agent waits for nothing (the core sends no items for it).
-  if (s.pending.some((d) => d.kind !== 'stale' && d.kind !== 'background') || (s.attention.waiting && agentState(s) === 'running')) return 'waiting';
+  if (asks(s.pending).length > 0 || (s.attention.waiting && agentState(s) === 'running')) return 'waiting';
   // A failed handoff check waits for the user's pick (lead/Turnover.tsx): the row reads "needs you".
   if (s.turnover?.state === 'failed' && agentState(s) === 'running') return 'waiting';
   if (s.limit) return 'limited'; // ticket 372: the core sends it for a live session while its screen shows the limit

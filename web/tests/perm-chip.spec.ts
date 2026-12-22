@@ -6,7 +6,7 @@ import path from 'node:path';
 import { chipDisabled, chipShown, CODEX_MODES, codexMode, displayedMode, modeRows } from '../src/chat/perm-chip';
 import * as agentWords from '../src/i18n/areas/agents';
 import * as modeWords from '../src/i18n/areas/mode-list';
-import type { Session } from '../src/types';
+import type { DecisionKind, Session } from '../src/types';
 import { ownerOk } from './acp-fakes';
 import { expect, openWindow, REPO, test, type Core, showComposer, codexFake } from './fixtures';
 
@@ -61,6 +61,26 @@ test('chip_refused_while_decision_pending: with a prompt on screen the chip is d
   expect(reads(core, s.id)).toEqual([]);
 });
 
+test('chip_opens_beside_a_background_note: Claude at its prompt with a shell still running changes its mode', async ({ app, core }) => {
+  fakeClaude(core);
+  const bin = path.join(core.home, 'bin/claude');
+  const footer = "FOOTERS[mode] + '";
+  const src = fs.readFileSync(bin, 'utf8');
+  expect(src).toContain(footer);
+  fs.writeFileSync(bin, src.replace(footer, `${footer}\\r\\n  1 shell still running`));
+  const s = core.agent(core.project('p'), 'mode', 'x');
+  const kinds = () => (core.cli('snapshot', '--json').sessions as Session[]).find((x) => x.id === s.id)!.pending.map((d) => d.kind);
+  await expect.poll(kinds).toEqual(['background']);
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${s.id}"]`).click();
+  const chip = app.getByRole('button', { name: 'Permission mode' });
+  await expect(chip).toHaveAttribute('data-mode', 'manual');
+  await chip.click();
+  await app.getByRole('menuitemradio', { name: /^Accept edits/ }).click();
+  await expect(chip).toHaveAttribute('data-mode', 'accept edits');
+  expect(kinds()).toEqual(['background']);
+});
+
 test('no_chip_for_codex: a shell session has no permission chip (a Codex one with no recorded mode: codex_chip_says_the_start_mode_read_only)', async ({ app, core }) => {
   const p = core.project('p');
   const sh = core.shell(p, 'plain');
@@ -88,6 +108,24 @@ test('shift_tab_never_queued (window): the chip is disabled while the agent work
   expect(chipDisabled(claude(), false, false)).toBe(true);
   expect(chipDisabled(claude({ pending: [{}] as Session['pending'] }), true, false)).toBe(true);
 });
+
+const pending = (...kinds: DecisionKind[]) => kinds.map((kind) => ({ kind })) as Session['pending'];
+for (const kind of ['claude', 'acp'] as const) {
+  const off = (over: Partial<Session> = {}) => chipDisabled(claude({ kind, ...over }), true, false);
+  for (const note of ['background', 'stale'] as const)
+    test(`${kind}_menu_on_beside_a_${note}_note: an idle session whose only pending item is a note can change its mode`, () => {
+      expect(off({ pending: pending(note) })).toBe(false);
+    });
+  test(`${kind}_menu_off_while_a_decision_waits_or_the_agent_works: a note beside either changes nothing`, () => {
+    for (const ask of ['permission', 'question', 'dialog'] as const) {
+      expect(off({ pending: pending(ask) }), ask).toBe(true);
+      expect(off({ pending: pending('background', ask) }), `${ask} beside a note`).toBe(true);
+    }
+    const attention = { working: true } as Session['attention'];
+    expect(off({ attention })).toBe(true);
+    expect(off({ attention, pending: pending('background') })).toBe(true);
+  });
+}
 
 // Ticket 991 (B6 chip): a Codex session the owner starts shows the mode it was started in (the stored choice of
 // Settings > Providers) as a read-only chip in the place of Claude's. A real core; the fake codex only stays open.
@@ -181,5 +219,6 @@ test('only the permission label uses cached text while the footer is obscured', 
     expect(checked(obscured)).toEqual([]);
   }
   expect(displayedMode(claude(), 'manual')).toBeUndefined();
+  expect(displayedMode(claude({ pending: pending('background') }), 'manual')).toBeUndefined();
   expect(checked(claude())).toEqual([]);
 });

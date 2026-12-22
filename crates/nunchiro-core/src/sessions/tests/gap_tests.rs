@@ -1473,3 +1473,33 @@ fn regression_restart_brief() {
 fn regression_explicit_brief() {
     check_review_delivery(false, false)
 }
+
+#[test]
+fn grey_hint_releases_the_line_only_after_typed_text_is_gone() {
+    let mut f = redrawing_seat(
+        "grey-hint",
+        &claude_box("c\x1b[38;2;95;95;95mommit\x1b[m"),
+        &claude_box("worker done"),
+    );
+    let line = agent_line(&mut f, "worker done");
+    f.core.flush_delivery().unwrap();
+    assert_eq!(status(&f, &line.id), "queued");
+    assert_eq!(wait_of(&mut f, &line.id).as_deref(), Some("terminal_text"));
+    assert_eq!(got(&f), b"");
+
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .observer
+        .screen
+        .feed(claude_box("\x1b[38;2;95;95;95mcommit\x1b[m").as_bytes());
+    f.core.flush_delivery().unwrap();
+    assert_eq!(status(&f, &line.id), "attempting");
+    tick_until_entered(&mut f);
+    assert_eq!(status(&f, &line.id), "delivered");
+    assert_eq!(
+        got(&f),
+        [paste_1085("worker done"), b"\r".to_vec()].concat()
+    );
+}

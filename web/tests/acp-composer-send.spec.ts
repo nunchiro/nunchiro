@@ -39,7 +39,6 @@ test('acp_composer_send: typed words reach an ACP agent as one prompt, with no r
   await expect(box).toHaveValue('');
 });
 
-// An ACP chat has the `@` and `#` menus only: `/` opens none there and `!` is sent as plain words.
 test('acp_placeholder: every language names @ and # as the full placeholder does, and neither / nor !', () => {
   for (const [lang, table] of Object.entries(TABLES as unknown as Record<string, Record<string, string>>)) {
     const acp = table['composer.placeholderAcp'];

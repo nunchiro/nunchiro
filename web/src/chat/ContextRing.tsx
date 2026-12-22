@@ -79,7 +79,6 @@ export function forgetContext(core: CoreClient, id: string) {
   caches.get(core)?.delete(id);
 }
 
-/** Whether the core reads this session's context: Claude and Codex from their transcript, an ACP agent from its own report. */
 export const readsContext = (s: Session) => s.kind === 'claude' || s.kind === 'codex' || s.kind === 'acp';
 
 /** The context read for the visible active conversation; B15 (ticket 991): the composer's model chip reads its `model` too. */

@@ -4,8 +4,7 @@ import { expect } from './fixtures/chat/harness';
 import type { Session } from '../src/types';
 
 type Counts = { type?: 'unknown'; used?: number; window?: number; used_percentage?: number; model?: string; breakdown?: unknown };
-/** `counts`: `{ type: 'unknown' }` is the core's answer when the agent reported no use. `older`: a session on a Mac whose
- *  Nunchiro is too old for the structured chat. `after`: the breakdown the core reports once a refresh came in (Claude wrote its /context table). */
+/** `after`: the breakdown the core reports once a refresh came in (Claude wrote its /context table). */
 export async function fake(page: Page, counts: Counts, after?: unknown) {
   const overrides = new Map<string, Partial<Session> | ((s: Session) => Partial<Session>)>();
   const refreshes: string[] = [];

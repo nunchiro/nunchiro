@@ -21,7 +21,6 @@ export function ContextWidget({ core, session, t }: { core: CoreClient; session:
   // shortcut: the window's connection state is not in WindowCtx; a read while disconnected fails and shows "no number yet".
   const value = useSessionContext(core, session, true, true);
   const olderRemote = useOlderRemoteChat(session?.id);
-  // An ACP agent may never report its use (it is optional there), so no number yet reads as "does not report".
   const acp = session?.kind === 'acp';
   const why = !session
     ? t('shell.context.none')
@@ -103,7 +102,6 @@ export function ContextWidget({ core, session, t }: { core: CoreClient; session:
             ) : (
               <p className="ctxw-why">{t('shell.context.unread')}</p>
             ))}
-          {/* The breakdown is Claude's /context, which an ACP agent does not have. */}
           {!acp && (
             <>
               <button type="button" className="btn ctxw-show" disabled={!!reason || (!!asking && !asking.error)} title={reason ?? undefined} onClick={show}>

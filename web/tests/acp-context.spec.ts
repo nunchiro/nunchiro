@@ -1,5 +1,3 @@
-// An ACP agent's own report of its context (`usage_update`), through the real core: the ring appears at a turn end after
-// the report, and nothing shows a number before it.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Session } from '../src/types';
@@ -24,8 +22,7 @@ test('acp_context: the ring and the widget follow what the agent reports', async
   await box.fill('usage:170000:200000');
   await box.press('Enter');
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as Session[]).find((x) => x.id === id)?.completion_seq).toBe(1);
-  // The window reads again at a turn end it saw. The fake's report turn is over inside one snapshot, so a turn of a
-  // second follows it, as a real agent's turn lasts.
+  // The report turn ends inside one snapshot, unseen by the window; this one lasts a second.
   await box.fill(`waits:1:${path.join(core.home, 'waits')}`);
   await box.press('Enter');
   await expect(ring).toHaveAttribute('aria-label', 'Context 170k / 200k');

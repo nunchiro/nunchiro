@@ -1,5 +1,5 @@
 // Ticket 1048: the Context widget, added from the widget list, shows the session's fill from a mocked SessionContext,
-// shows an ACP session's fill when its agent reports it and says why when it does not, and turns yellow then red near the limit.
+// says why there is no number for an ACP session, and turns yellow then red near the limit.
 // Ticket 1059: Show breakdown sends a refresh, the rows and "As of" show; disabled with a reason while working; the
 // /context table record draws no chat row.
 import { append, chat, expect, openChat, rec, test } from './fixtures/chat/harness';
@@ -32,9 +32,8 @@ test('acp_session_that_reports_its_use_shows_the_ring_and_the_widget', async ({ 
   await expect(w.locator('.ctxw-n')).toHaveText('45K / 200K');
   await expect(w.locator('.ctxw-bar')).toHaveAttribute('aria-valuenow', '23');
   await expect(w.locator('.ctxw-bar')).not.toHaveClass(/warn|bad/);
-  await expect(w.locator('.ctxw-model')).toHaveCount(0); // the agent named no model
+  await expect(w.locator('.ctxw-model')).toHaveCount(0);
   await expect(w.locator('.ctxw-why')).toHaveCount(0);
-  // The breakdown is Claude's /context: absent here, not a dead button.
   await expect(w.getByRole('button')).toHaveCount(0);
   await expect(w.locator('.ctxw-note')).toHaveCount(0);
 });

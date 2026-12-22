@@ -116,6 +116,19 @@ pub(crate) fn line(label: &str, id: &str, reached: Reached, signal: Option<&str>
     line
 }
 
+/// Whether the stored row proves that its parent, a session forwarded from another Mac, was given this worker: started
+/// from there, not closed, and still in its project or in a git worktree of it. A resume by the owner or the core
+/// copies the parent without giving the right; `owned_from` is empty only when the parent itself started the run.
+fn forwarded_link(meta: &Session) -> bool {
+    meta.remote_worker
+        && meta.state != SessionState::Closed
+        && meta.owned_from.is_empty()
+        && (meta.parent.as_deref()).is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
+        && (meta.cwd == meta.project
+            || crate::worktree_clean::linked_git_worktree(&meta.cwd)
+                .is_some_and(|(_, main)| main == meta.project))
+}
+
 impl Sessions {
     /// Ticket 990: the parent links of the stored records, read when the core opens (the grants map is memory only, so
     /// a lead stopped hearing the workers it had started before a restart). The state each worker is in now counts as
@@ -126,7 +139,9 @@ impl Sessions {
             .entries
             .values()
             .filter_map(|e| Some((e.meta.id.clone(), e.meta.parent.clone()?)))
-            .filter(|(_, parent)| self.entries.contains_key(parent))
+            .filter(|(child, parent)| {
+                self.entries.contains_key(parent) || forwarded_link(&self.entries[child].meta)
+            })
             .collect();
         for (child, parent) in links {
             let snapshot = self.snapshot_session(&self.entries[&child].meta);

@@ -339,11 +339,13 @@ fn route_mismatch_covers_remote_chat_ops_and_route_owner_guards_unlisted_alias()
 
 const EPOCH: &str = "12345678-1234-1234-1234-1234567890ab";
 
+type Change<'a> = &'a dyn Fn(&mut crate::api::Session, &std::path::Path);
+
 /// A core that opened on `rows`, as after a restart; each row is a worker a forwarded Lead started in `project`,
 /// changed by its closure. Returns, per row, whether that Lead reaches it.
 fn reached_after_restart(
     tag: &str,
-    rows: &[(&str, &dyn Fn(&mut crate::api::Session, &std::path::Path))],
+    rows: &[(&str, Change)],
     caller: impl Fn(&std::path::Path) -> crate::grants::Caller,
 ) -> Vec<bool> {
     let home = std::env::temp_dir().join(format!(

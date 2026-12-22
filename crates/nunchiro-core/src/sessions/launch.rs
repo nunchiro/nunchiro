@@ -644,13 +644,8 @@ impl Launch {
                 || (self.owner_terminal && self.start.permission_mode.is_some()))
         {
             self.apply_permission(limits)?;
-            if self.ran_mode.is_none() && self.child_acp_auto_eligible() {
-                self.ran_mode = Some("auto".into());
-            }
         } else if self.start.permission_mode.is_some() {
             return Err("operation not granted".into());
-        } else if self.child_acp_auto_eligible() {
-            self.ran_mode = Some("auto".into());
         }
         if self.start.kind == AgentKind::Acp && grants.native_mcp == crate::api::NativeMcp::Off {
             for arg in acp_proved_args {
@@ -1019,46 +1014,6 @@ impl Launch {
         crate::sandbox::readonly_checkout_policy(spec)?;
         Ok(())
     }
-    /// Whether a parent-spawned non-Home ACP child seat qualifies for startup `ran_mode = Some("auto")`
-    /// (never `FullAccess`, never `Plan`, never overriding explicit `--mode` or stricter ceilings).
-    fn child_acp_auto_eligible(&self) -> bool {
-        if self.start.kind != AgentKind::Acp
-            || !self.runtime.parent_allows_auto
-            || !self.permission.is_empty()
-            || self.start.permission_mode.is_some()
-            || self.start.args.is_empty()
-            || self.home_lock
-            || self.read_only
-            || crate::caps::launched_read_only(self.start.kind, &self.start.args)
-            || self.no_mcp
-            || self.explicit_no_mcp
-            || self.runtime.vaulted
-            || self.teammate.is_some()
-            || self.start.args.iter().any(|a| a == SIDE_CHAT_ARG)
-            || crate::agent_permission::has_explicit_acp_mode(&self.start.args)
-            || crate::home_lock::in_home(&self.home, &self.project)
-            || crate::home_lock::in_home(&self.home, &self.cwd)
-        {
-            return false;
-        }
-        if self.strict_acp_mode_ceiling.is_some_and(|strict| {
-            crate::acp::modes::mode_rank(crate::api::CanonicalMode::Auto)
-                > crate::acp::modes::mode_rank(strict)
-        }) {
-            return false;
-        }
-        if self.effective_machine_access().is_some_and(|access| {
-            !matches!(
-                access,
-                crate::machines::MachineAccess::Auto | crate::machines::MachineAccess::FullAccess
-            )
-        }) {
-            return false;
-        }
-        let linked = super::linked_worktree::linked_parent(&self.home, &self.project);
-        self.settings.acp_auto_on(&self.project, linked.as_deref())
-    }
-
     /// Applies stored `agents.permission` startup mode for an ACP session, respecting `read_only`,
     /// Home lock (`<= AcceptEdits`), machine link caps, and the `Allow Full access` lock.
     pub(super) fn apply_acp_permission(&mut self) -> Result<(), String> {

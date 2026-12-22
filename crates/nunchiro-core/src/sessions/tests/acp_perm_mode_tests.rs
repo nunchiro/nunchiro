@@ -1276,8 +1276,7 @@ fn acp_child_seat_under_permission_answers_uses_core_auto_only() {
         "permission_answers off must leave child ran_mode None"
     );
 
-    // 2. permission_answers ON: non-Home writable child gets ran_mode = Some("auto") (never FullAccess)
-    //    and leaves the agent in its advertised mode.
+    // 2. The core shows Auto while the agent stays in its advertised mode.
     core.handle(Request::Permission(
         crate::api::PermissionReq::PermissionAnswers {
             project: canon_project.clone(),
@@ -1290,11 +1289,6 @@ fn acp_child_seat_under_permission_answers_uses_core_auto_only() {
         .unwrap()
         .prepare()
         .unwrap();
-    assert_eq!(
-        child_launch.ran_mode.as_deref(),
-        Some("auto"),
-        "child ACP seat under permission_answers must prepare with ran_mode=auto"
-    );
     assert!(
         child_launch.permission.is_empty(),
         "child ACP seat must never receive skip-permissions flags: {:?}",
@@ -1317,6 +1311,12 @@ fn acp_child_seat_under_permission_answers_uses_core_auto_only() {
     assert_eq!(
         core.entries[&child_id].acp.as_ref().unwrap().current_mode(),
         Some("request-review")
+    );
+
+    assert_eq!(
+        core.snapshot_session(&core.entries[&child_id].meta)
+            .canonical_mode,
+        Some(CanonicalMode::Auto)
     );
 
     // 3. Linked git worktree inherits permission_answers from its main repo.
@@ -1360,10 +1360,16 @@ fn acp_child_seat_under_permission_answers_uses_core_auto_only() {
         .unwrap()
         .prepare()
         .unwrap();
+    let linked = core.start_granted(&caller, &wt_launch, false).unwrap();
+    wait_step(
+        &mut core,
+        |c| c.entries[&linked.id].acp.as_ref().unwrap().ready(),
+        "linked child ready",
+    );
     assert_eq!(
-        wt_launch.ran_mode.as_deref(),
-        Some("auto"),
-        "child ACP seat in linked worktree must inherit permission_answers and get ran_mode=auto"
+        core.snapshot_session(&core.entries[&linked.id].meta)
+            .canonical_mode,
+        Some(CanonicalMode::Auto)
     );
 
     // 4. Guards: read_only, no_mcp, machine cap below Auto, explicit --mode, and Home stay untouched.
@@ -1471,18 +1477,21 @@ fn set_lead_mode(core: &mut Sessions, id: &str, mode: &str) {
     );
 }
 
-fn start_auto_child(core: &mut Sessions, caller: &crate::grants::Caller) -> crate::grants::Caller {
+fn start_acp_child(core: &mut Sessions, caller: &crate::grants::Caller) -> crate::grants::Caller {
     let launch = core
         .launch_as(Some(caller), make_start(&caller.project, &[]), false)
         .unwrap()
         .prepare()
         .unwrap();
-    assert_eq!(launch.ran_mode.as_deref(), Some("auto"));
     let id = core.start_granted(caller, &launch, false).unwrap().id;
     wait_step(
         core,
         |c| c.entries[&id].acp.as_ref().unwrap().ready(),
         "child ready",
+    );
+    assert_eq!(
+        core.entries[&id].acp.as_ref().unwrap().current_mode(),
+        Some("request-review")
     );
     crate::grants::Caller {
         id,
@@ -1494,12 +1503,13 @@ fn start_auto_child(core: &mut Sessions, caller: &crate::grants::Caller) -> crat
 fn acp_grandchild_mode_tracks_live_lead_for_launch_and_edits() {
     let (home, project) = acp_home("grandchild-mode");
     let (mut core, lead) = auto_lead(&home, &project);
-    let child = start_auto_child(&mut core, &lead);
-    let existing = start_auto_child(&mut core, &child);
+    let child = start_acp_child(&mut core, &lead);
+    let existing = start_acp_child(&mut core, &child);
     set_lead_mode(&mut core, &lead.id, "manual");
     assert_eq!(
-        core.entries[&child.id].meta.ran_mode.as_deref(),
-        Some("auto")
+        core.snapshot_session(&core.entries[&child.id].meta)
+            .canonical_mode,
+        Some(CanonicalMode::Manual)
     );
     let launch = core
         .launch_as(Some(&child), make_start(&project, &[]), false)
@@ -1507,31 +1517,13 @@ fn acp_grandchild_mode_tracks_live_lead_for_launch_and_edits() {
         .prepare()
         .unwrap();
     let new = core.start_granted(&child, &launch, false).unwrap();
-    let edit = |core: &mut Sessions, id: &str, file: &str| {
-        wait_step(
-            core,
-            |c| c.entries[id].acp.as_ref().unwrap().ready(),
-            "grandchild ready",
-        );
-        let path = lead.project.join(file);
-        core.send(
-            "user",
-            id,
-            format!("edit:{}", path.display()),
-            vec!["enter".into()],
-            false,
-        )
-        .unwrap();
-        core.deliver().unwrap();
-        wait_step(
-            core,
-            |c| path.exists() || !c.queue.items_of(id).is_empty(),
-            "edit or card",
-        );
-        (path.exists(), core.queue.items_of(id).len())
-    };
-    let old_edit = edit(&mut core, &existing.id, "existing.txt");
-    let new_edit = edit(&mut core, &new.id, "new.txt");
+    wait_step(
+        &mut core,
+        |c| c.entries[&new.id].acp.as_ref().unwrap().ready(),
+        "new grandchild ready",
+    );
+    let old_edit = child_edit(&mut core, &existing.id, "existing.txt");
+    let new_edit = child_edit(&mut core, &new.id, "new.txt");
     assert_eq!(
         (launch.ran_mode.as_deref(), old_edit, new_edit),
         (None, (false, 1), (false, 1))
@@ -1550,8 +1542,11 @@ fn acp_grandchild_mode_tracks_live_lead_for_launch_and_edits() {
     assert_eq!(ceiling(&core), PermissionChoice::Ask);
     set_lead_mode(&mut core, &lead.id, "auto");
     assert_eq!(ceiling(&core), PermissionChoice::Auto);
-    let restored = start_auto_child(&mut core, &child);
-    assert_eq!(edit(&mut core, &restored.id, "restored.txt"), (true, 0));
+    let restored = start_acp_child(&mut core, &child);
+    assert_eq!(
+        child_edit(&mut core, &restored.id, "restored.txt"),
+        (true, 0)
+    );
 
     for parent in [&existing.id, "missing"] {
         core.entries.get_mut(&lead.id).unwrap().meta.parent = Some(parent.to_string());
@@ -1597,7 +1592,7 @@ fn acp_tainted_child_queues_every_command() {
     let (home, project) = acp_home("tainted-commands");
     let (mut core, lead) = auto_lead(&home, &project);
     crate::team::mark_outside(&home, &lead.id, crate::team::Source::Web).unwrap();
-    let child = start_auto_child(&mut core, &lead);
+    let child = start_acp_child(&mut core, &lead);
     assert!(
         super::super::memory::seat_marked_outside(&home, &core.entries[&child.id].meta).is_some()
     );
@@ -1667,4 +1662,108 @@ fn assert_command_cards(core: &mut Sessions, id: &str) {
             "{cmd}: {cards:?}"
         );
     }
+}
+
+fn child_edit(core: &mut Sessions, id: &str, file: &str) -> (bool, usize) {
+    let path = core.entries[id].meta.project.join(file);
+    core.send(
+        "user",
+        id,
+        format!("edit:{}", path.display()),
+        vec!["enter".into()],
+        false,
+    )
+    .unwrap();
+    core.deliver().unwrap();
+    wait_step(
+        core,
+        |c| {
+            !c.queue.items_of(id).is_empty()
+                || (path.exists() && c.entries[id].acp.as_ref().unwrap().ready())
+        },
+        "edit or card",
+    );
+    (path.exists(), core.queue.items_of(id).len())
+}
+
+#[test]
+fn acp_running_descendants_follow_permission_answers() {
+    let (home, project) = acp_home("running-switch");
+    let (mut core, lead) = auto_lead(&home, &project);
+    let log = home.join("agent.log");
+    let lead_switches = logged_methods(&log, "session/set_mode");
+    let child = start_acp_child(&mut core, &lead);
+    let grandchild = start_acp_child(&mut core, &child);
+    assert_eq!(child_edit(&mut core, &child.id, "child-on"), (true, 0));
+    assert_eq!(
+        child_edit(&mut core, &grandchild.id, "grandchild-on"),
+        (true, 0)
+    );
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: lead.project,
+            on: false,
+        },
+    ))
+    .unwrap();
+    let direct = child_edit(&mut core, &child.id, "child-off");
+    let nested = child_edit(&mut core, &grandchild.id, "grandchild-off");
+    assert_eq!((direct, nested), ((false, 1), (false, 1)));
+    assert_eq!(logged_methods(&log, "session/set_mode"), lead_switches);
+}
+
+#[test]
+fn acp_running_grandchild_rechecks_outside_read_by_child() {
+    let (home, project) = acp_home("running-mark");
+    let (mut core, lead) = auto_lead(&home, &project);
+    let child = start_acp_child(&mut core, &lead);
+    let grandchild = start_acp_child(&mut core, &child);
+    crate::team::mark_outside(&home, &child.id, crate::team::Source::Web).unwrap();
+    assert_eq!(
+        child_edit(&mut core, &grandchild.id, "after-mark"),
+        (false, 1)
+    );
+}
+
+#[test]
+fn acp_grandchild_handoff_to_claude_keeps_manual_ceiling() {
+    use super::super::handoff;
+    let (home, project) = acp_home("manual-handoff");
+    let (mut core, lead) = auto_lead(&home, &project);
+    let child = start_acp_child(&mut core, &lead);
+    set_lead_mode(&mut core, &lead.id, "manual");
+    let id = start_acp_child(&mut core, &child).id;
+    let ceiling = handoff::source_permission_ceiling(&core, &[], &id).unwrap();
+    let (_, target) = handoff::handoff_target_for_item(
+        &mut core,
+        &id,
+        AgentKind::Claude,
+        None,
+        handoff::Pick::default(),
+        false,
+        &[],
+    )
+    .unwrap();
+    let prepared = handoff::prepare_hand_launch(*target.expect_err("new Claude launch")).unwrap();
+    assert_eq!(ceiling, PermissionChoice::Ask);
+    assert_eq!(prepared.permission, ["--permission-mode", "manual"]);
+}
+
+#[test]
+fn acp_child_cannot_widen_claude_mode_after_lead_switch() {
+    let (home, project) = acp_home("manual-claude");
+    let (mut core, lead) = auto_lead(&home, &project);
+    let child = start_acp_child(&mut core, &lead);
+    let mut meta = core.entries[&child.id].meta.clone();
+    meta.id = "claude-child".into();
+    meta.kind = AgentKind::Claude;
+    meta.parent = Some(child.id);
+    meta.ran_mode = Some("manual".into());
+    core.entries.insert(
+        meta.id.clone(),
+        super::super::persist::loaded_entry(&home, meta),
+    );
+    set_lead_mode(&mut core, &lead.id, "manual");
+    let err = core.set_mode("user", "claude-child", "auto").unwrap_err();
+    assert!(err.contains("your ceiling is ask"), "{err}");
 }

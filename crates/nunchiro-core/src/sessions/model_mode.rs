@@ -994,26 +994,44 @@ pub(super) fn acp_mode_ceiling_with(
     } else {
         PermissionChoice::Auto
     };
-    // Each ancestor contributes both its live mode and its limits, even if a child still records Auto.
-    let mut seen = std::collections::BTreeSet::new();
-    let (mut current, mut seat) = (id, meta);
-    loop {
-        if seen.len() == 16 || !seen.insert(current) {
-            return PermissionChoice::Ask;
-        }
-        cap = crate::caps::meet(cap, acp_seat_ceiling(sessions, ledger, current, seat));
-        let Some(parent) = seat.parent.as_deref() else {
-            return cap;
-        };
+    // Resolve from the lead down so each parent answers under its own live ceiling.
+    let mut ancestors = Vec::new();
+    let mut next = meta.parent.as_deref();
+    while let Some(parent) = next {
         let Some(entry) = sessions.entries.get(parent) else {
             return PermissionChoice::Ask;
         };
-        cap = crate::caps::meet(cap, crate::caps::ran_choice(entry.meta.ran_mode.as_deref()));
-        if cap == PermissionChoice::Ask {
-            return cap;
+        // At most sixteen seats, including the requesting seat.
+        if ancestors.len() == 15 || parent == id || ancestors.contains(&parent) {
+            return PermissionChoice::Ask;
         }
-        (current, seat) = (parent, &entry.meta);
+        ancestors.push(parent);
+        next = entry.meta.parent.as_deref();
     }
+    for parent in ancestors.into_iter().rev() {
+        let entry = &sessions.entries[parent];
+        let seat = &entry.meta;
+        cap = crate::caps::meet(cap, acp_seat_ceiling(sessions, ledger, parent, seat));
+        if seat.kind == AgentKind::Acp && seat.parent.is_some() && seat.ran_mode.is_none() {
+            if !super::refresh::acp_answers_permissions_with(
+                &sessions.settings,
+                &sessions.home,
+                seat,
+                entry.linked.as_deref(),
+                cap,
+                Some(ledger),
+            ) {
+                return PermissionChoice::Ask;
+            }
+            cap = PermissionChoice::Auto;
+        } else {
+            if super::memory::seat_marked_outside(&sessions.home, seat).is_some() {
+                return PermissionChoice::Ask;
+            }
+            cap = crate::caps::meet(cap, crate::caps::ran_choice(seat.ran_mode.as_deref()));
+        }
+    }
+    crate::caps::meet(cap, acp_seat_ceiling(sessions, ledger, id, meta))
 }
 
 fn acp_seat_ceiling(

@@ -1,0 +1,1 @@
+- Outside Home, a single plain `git fetch` from a configured remote can use `2>&1` without marking the session as having read outside content, so the lead's agents no longer ask for permission because of it.

@@ -82,13 +82,15 @@ will land, so nothing merges untested. The `ready-ci` label asks for a pull requ
 queued, to see a failure early. A pull request that changes only safe docs skips the Rust and web jobs.
 
 - `lint` (Linux): `cargo fmt --check`, `sh -n` of the scenario scripts, `pnpm typecheck` in `web/`.
-- `rust-build` (macOS): clippy with warnings as errors, doctests, and one nextest archive of every Rust test.
+- `rust-linux` (Linux): the platform-independent crates' tests, and clippy of the whole workspace for macOS with
+  warnings as errors.
+- `rust-build` (macOS): doctests and one nextest archive of every Rust test.
 - `rust-test` (macOS, two runners): the archive, split with `cargo nextest run --partition count:k/2`.
 - `app` (macOS): `scripts/check-app.sh` (the Tauri app's fmt, clippy, tests and licence notices).
 - `web` (macOS): `scripts/check-cli-docs.sh`, `scripts/scenario-tests.sh`, and the Playwright core set
   (`web/tests/core-set.txt`) on Chromium through `.github/scripts/web-core.sh`.
 
-The Rust crates use macOS system calls and do not build on Linux, so every Rust job runs on macOS. A push to `main`
+The Rust crates use macOS system calls and do not build on Linux, so they are built and tested on macOS. A push to `main`
 only refreshes the build caches that pull requests read.
 
 ## Reporting a problem

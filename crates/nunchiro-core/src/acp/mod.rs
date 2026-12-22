@@ -25,8 +25,6 @@ mod outside;
 pub mod probe;
 pub(crate) use outside::runs_of;
 use outside::{call_reads, terminal_reads};
-mod readonly_allow;
-pub use readonly_allow::AcpAutoPolicy;
 mod steer;
 pub(crate) use steer::StopPhase;
 mod switch;
@@ -542,7 +540,6 @@ pub(crate) struct Acp {
     client: Client,
     /// Ticket 358: the core's home and this agent's entry name, where its model list is remembered.
     home: PathBuf,
-    root: PathBuf,
     agent: String,
     /// Canonical usage-ledger provider key: `"antigravity"` when `antigravity::applies`, else `"acp:<name>"`.
     usage_provider: String,
@@ -737,7 +734,6 @@ impl Acp {
                 paid.map(|(_, mark)| (home, mark)),
             )?,
             home: home.to_path_buf(),
-            root: std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
             agent: entry.name.clone(),
             usage_provider,
             models: None,
@@ -873,15 +869,11 @@ impl Acp {
         &mut self,
         meta: &mut Session,
         queue: &mut Queue,
-        policy: AcpAutoPolicy,
+        auto_allow: bool,
         ceiling: crate::api::PermissionChoice,
         allow_full: bool,
     ) -> Result<Result<bool, String>, String> {
-        let policy = if self.strict_allows_auto() {
-            policy
-        } else {
-            AcpAutoPolicy::default()
-        };
+        let auto_allow = auto_allow && self.strict_allows_auto();
         self.last_ceiling = (ceiling, allow_full);
         self.expire_setting(meta);
         self.expire_mode_timeout();
@@ -936,7 +928,7 @@ impl Acp {
                     rpc,
                     method,
                     params,
-                } => self.handle_ask(&id, &runs, queue, rpc, method, params, policy),
+                } => self.handle_ask(&id, &runs, queue, rpc, method, params, auto_allow),
                 Event::Update(update) => {
                     queue.activity(&id, queue::now_ms())?;
                     self.update(meta, &update, ceiling, allow_full);
@@ -1046,7 +1038,7 @@ impl Acp {
         rpc: Value,
         method: String,
         params: Value,
-        policy: AcpAutoPolicy,
+        auto_allow: bool,
     ) {
         // UX-MID-01 §4.3: a turn being stopped for a steer must get no new permission (before auto-allow, no card).
         if self.steer.is_some() {
@@ -1103,7 +1095,20 @@ impl Acp {
             self.mark(id, source);
         }
         let allowed = options.as_deref().and_then(|opts| {
-            self.pick_auto_allow(id, runs, &method, &params, opts, switch_mode, reads, policy)
+            if !switch_mode && auto_allow && crate::team::outside(&self.home, runs).is_none() {
+                auto_allow_option_with(&method, &params, opts, self.home_lock)
+            } else if !switch_mode && self.home_lock {
+                home_hands::allow_option(
+                    &self.home,
+                    id,
+                    &method,
+                    &params,
+                    opts,
+                    self.client.env_path(),
+                )
+            } else {
+                None
+            }
         });
         if let Some(option_id) = allowed {
             let reply = json!({"outcome": {"outcome": "selected", "optionId": option_id}});

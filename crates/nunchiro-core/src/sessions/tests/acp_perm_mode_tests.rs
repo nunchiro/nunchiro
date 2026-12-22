@@ -1537,28 +1537,63 @@ fn acp_grandchild_mode_tracks_live_lead_for_launch_and_edits() {
         (None, (false, 1), (false, 1))
     );
     let ledger = crate::ledger::Ledger::open(&home).load_snapshot();
-    let ceilings = |core: &Sessions| {
+    let ceiling = |core: &Sessions| {
         let id = &existing.id;
-        let meta = &core.entries[id].meta;
-        [
-            super::super::model_mode::acp_mode_ceiling_with(core, &ledger, id, meta, true),
-            super::super::model_mode::acp_readonly_auto_ceiling_with(core, &ledger, id, meta, true),
-        ]
+        super::super::model_mode::acp_mode_ceiling_with(
+            core,
+            &ledger,
+            id,
+            &core.entries[id].meta,
+            true,
+        )
     };
-    assert_eq!(ceilings(&core), [PermissionChoice::Ask; 2]);
+    assert_eq!(ceiling(&core), PermissionChoice::Ask);
     set_lead_mode(&mut core, &lead.id, "auto");
-    assert_eq!(ceilings(&core), [PermissionChoice::Auto; 2]);
+    assert_eq!(ceiling(&core), PermissionChoice::Auto);
     let restored = start_auto_child(&mut core, &child);
     assert_eq!(edit(&mut core, &restored.id, "restored.txt"), (true, 0));
 
     for parent in [&existing.id, "missing"] {
         core.entries.get_mut(&lead.id).unwrap().meta.parent = Some(parent.to_string());
-        assert_eq!(ceilings(&core), [PermissionChoice::Ask; 2]);
+        assert_eq!(ceiling(&core), PermissionChoice::Ask);
     }
 }
 
 #[test]
-fn acp_tainted_child_allows_workspace_commands_once() {
+fn acp_child_ceiling_checks_the_sixteenth_seat_and_refuses_longer_chains() {
+    let (home, project) = acp_home("child-depth");
+    let (mut core, lead) = auto_lead(&home, &project);
+    let ledger = crate::ledger::Ledger::open(&home).load_snapshot();
+    let mut id = lead.id.clone();
+    for n in 2..=17 {
+        let mut meta = core.entries[&lead.id].meta.clone();
+        meta.parent = Some(id);
+        id = format!("child-{n}");
+        meta.id = id.clone();
+        core.entries
+            .insert(id.clone(), super::super::persist::loaded_entry(&home, meta));
+        let ceiling = |core: &Sessions| {
+            super::super::model_mode::acp_mode_ceiling_with(
+                core,
+                &ledger,
+                &id,
+                &core.entries[&id].meta,
+                true,
+            )
+        };
+        if n == 16 {
+            assert_eq!(ceiling(&core), PermissionChoice::Auto);
+            core.entries.get_mut(&lead.id).unwrap().meta.read_only = true;
+            assert_eq!(ceiling(&core), PermissionChoice::Ask);
+            core.entries.get_mut(&lead.id).unwrap().meta.read_only = false;
+        } else if n == 17 {
+            assert_eq!(ceiling(&core), PermissionChoice::Ask);
+        }
+    }
+}
+
+#[test]
+fn acp_tainted_child_queues_every_command() {
     let (home, project) = acp_home("tainted-commands");
     let (mut core, lead) = auto_lead(&home, &project);
     crate::team::mark_outside(&home, &lead.id, crate::team::Source::Web).unwrap();
@@ -1566,26 +1601,36 @@ fn acp_tainted_child_allows_workspace_commands_once() {
     assert!(
         super::super::memory::seat_marked_outside(&home, &core.entries[&child.id].meta).is_some()
     );
-    let commands = [
-        r#"rg -n "projects\b.*machine|m\.projects|remote.*project" web/src/"#,
-        r#"rg "fn main" src"#,
-        "rg -n 'foo.*bar' src -g '*.rs'",
-        "git log --oneline -5",
-        "git log --oneline | head -20",
-        "git status 2>&1",
-        "git diff",
-        "git diff --stat main...HEAD",
-        "git show HEAD",
-        "git show HEAD:src/main.rs",
-        "ls -la",
-        "cat src/main.rs",
-        "head -20 src/main.rs",
-        "wc -l src/main.rs",
-        &format!("git -C {} log --oneline -5", child.project.display()),
-    ];
+    assert_command_cards(&mut core, &child.id);
+}
+
+#[test]
+fn acp_read_only_child_queues_every_command() {
+    let (home, project) = acp_home("read-only-commands");
+    let (mut core, lead) = auto_lead(&home, &project);
+    let launch = core
+        .launch_as(
+            Some(&lead),
+            make_start(&lead.project, &[crate::api::READ_ONLY_ARG]),
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let child = core.start_granted(&lead, &launch, false).unwrap();
+    wait_step(
+        &mut core,
+        |c| c.entries[&child.id].acp.as_ref().unwrap().ready(),
+        "read-only child ready",
+    );
+    assert_command_cards(&mut core, &child.id);
+}
+
+fn assert_command_cards(core: &mut Sessions, id: &str) {
+    let commands = [r#"rg "fn main" src"#, "git log --oneline -5", "cat .env"];
     core.send(
         "user",
-        &child.id,
+        id,
         format!("inspect:{}", serde_json::to_string(&commands).unwrap()),
         vec!["enter".into()],
         false,
@@ -1594,9 +1639,12 @@ fn acp_tainted_child_allows_workspace_commands_once() {
     core.deliver().unwrap();
     let mut answers = BTreeMap::new();
     wait_step(
-        &mut core,
+        core,
         |c| {
-            for line in fs::read_to_string(home.join("agent.log")).unwrap().lines() {
+            for line in fs::read_to_string(c.home.join("agent.log"))
+                .unwrap()
+                .lines()
+            {
                 if let Ok(msg) = serde_json::from_str::<serde_json::Value>(line)
                     && let Some(id) = msg["id"].as_str()
                     && id.starts_with("inspect-")
@@ -1604,18 +1652,19 @@ fn acp_tainted_child_allows_workspace_commands_once() {
                     answers.insert(id.to_string(), msg["result"]["outcome"]["optionId"].clone());
                 }
             }
-            answers.len() + c.queue.items_of(&child.id).len() >= commands.len()
+            answers.len() + c.queue.items_of(id).len() >= commands.len()
         },
-        "all inspection replies",
+        "all inspection replies or cards",
     );
-    for (i, cmd) in commands.iter().enumerate() {
-        assert_eq!(
-            answers
-                .get(&format!("inspect-{i}"))
-                .and_then(|v| v.as_str()),
-            Some("once"),
-            "{cmd}"
+    assert!(answers.is_empty(), "unexpected core replies: {answers:?}");
+    let cards = core.queue.items_of(id);
+    assert_eq!(cards.len(), commands.len());
+    for cmd in commands {
+        assert!(
+            cards
+                .iter()
+                .any(|card| card.text == format!("Allow: {cmd}")),
+            "{cmd}: {cards:?}"
         );
     }
-    assert!(core.queue.items_of(&child.id).is_empty());
 }

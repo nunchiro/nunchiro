@@ -79,27 +79,19 @@ impl Launch {
 }
 
 impl Sessions {
-    fn resume_prior(
-        &self,
-        start: &StartSession,
-        project: Option<&PathBuf>,
-    ) -> (Option<&Entry>, bool) {
-        let mut runs = self.entries.values().filter(|e| {
+    pub fn launch(&self, start: StartSession) -> Launch {
+        let project = fs::canonicalize(&start.project).ok();
+        let runs = self.entries.values().filter(|e| {
             start.resume.as_ref().is_some_and(|id| {
                 e.meta.kind == start.kind
                     && e.meta.owns_agent_session_id(id)
-                    && Some(&e.meta.project) == project
+                    && Some(&e.meta.project) == project.as_ref()
             })
         });
-        let prior = runs.next();
-        let running = prior.into_iter().chain(runs).any(|e| {
+        let prior = runs.clone().next();
+        let conversation_running = runs.into_iter().any(|e| {
             e.meta.state == SessionState::Running || e.pty.as_ref().is_some_and(Pty::agent_running)
         });
-        (prior, running)
-    }
-    pub fn launch(&self, start: StartSession) -> Launch {
-        let project = fs::canonicalize(&start.project).ok();
-        let (prior, conversation_running) = self.resume_prior(&start, project.as_ref());
         let start_resume_cwd = prior.map(|e| e.meta.cwd.clone()).filter(|cwd| cwd.is_dir());
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
         let ran_mode = prior.and_then(|e| e.meta.ran_mode.clone());

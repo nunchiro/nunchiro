@@ -989,53 +989,19 @@ pub(super) fn acp_mode_ceiling_with(
     meta: &Session,
     allow_full: bool,
 ) -> PermissionChoice {
-    acp_ceiling_inner(sessions, ledger, id, meta, allow_full, true)
-}
-
-/// Same ceiling as `acp_mode_ceiling_with` without the `read_only` -> `Ask` short-circuit, so
-/// non-Home `--read-only` ACP reviewers still respect `machine_access`, `home_lock`, `place.seats`,
-/// parent mode, and `strict_mode_ceiling` when deciding strict read-only inspection auto-allow.
-pub(super) fn acp_readonly_auto_ceiling_with(
-    sessions: &Sessions,
-    ledger: &crate::ledger::LedgerSnapshot,
-    id: &str,
-    meta: &Session,
-    allow_full: bool,
-) -> PermissionChoice {
-    acp_ceiling_inner(sessions, ledger, id, meta, allow_full, false)
-}
-
-fn acp_ceiling_inner(
-    sessions: &Sessions,
-    ledger: &crate::ledger::LedgerSnapshot,
-    id: &str,
-    meta: &Session,
-    allow_full: bool,
-    cap_read_only: bool,
-) -> PermissionChoice {
     let mut cap = if allow_full {
         PermissionChoice::FullAccess
     } else {
         PermissionChoice::Auto
     };
-    // Only the inspected seat can skip its own read-only cap. For each ancestor
-    // meet both its live mode and its limits, even if a child still records Auto.
+    // Each ancestor contributes both its live mode and its limits, even if a child still records Auto.
     let mut seen = std::collections::BTreeSet::new();
     let (mut current, mut seat) = (id, meta);
     loop {
         if seen.len() == 16 || !seen.insert(current) {
             return PermissionChoice::Ask;
         }
-        cap = crate::caps::meet(
-            cap,
-            acp_seat_ceiling(
-                sessions,
-                ledger,
-                current,
-                seat,
-                cap_read_only || current != id,
-            ),
-        );
+        cap = crate::caps::meet(cap, acp_seat_ceiling(sessions, ledger, current, seat));
         let Some(parent) = seat.parent.as_deref() else {
             return cap;
         };
@@ -1055,16 +1021,13 @@ fn acp_seat_ceiling(
     ledger: &crate::ledger::LedgerSnapshot,
     id: &str,
     meta: &Session,
-    cap_read_only: bool,
 ) -> PermissionChoice {
     let ledger_task = ledger.of_seat(id);
-    if cap_read_only {
-        let read_only = meta.read_only
-            || sessions.launched_read_only(id)
-            || ledger.seats_read_only(&[id.to_string()]);
-        if read_only {
-            return PermissionChoice::Ask;
-        }
+    if meta.read_only
+        || sessions.launched_read_only(id)
+        || ledger.seats_read_only(&[id.to_string()])
+    {
+        return PermissionChoice::Ask;
     }
     let mut cap = PermissionChoice::FullAccess;
     if let Some(access) = meta.machine_access
@@ -1086,7 +1049,7 @@ fn acp_seat_ceiling(
         if let Some(task) = ledger_task
             && let Some(seat) = task.seats.iter().find(|s| s.session == id)
         {
-            if cap_read_only && !seat.writes {
+            if !seat.writes {
                 return PermissionChoice::Ask;
             }
             cap = crate::caps::meet(cap, crate::caps::of_seat(seat, &place).permission);

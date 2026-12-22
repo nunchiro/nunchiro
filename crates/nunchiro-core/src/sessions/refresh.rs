@@ -15,12 +15,12 @@ impl Entry {
 }
 
 impl Sessions {
-    /// Computes `(allow_full, per-session (mode_cap, readonly_auto_cap), parsed ledger snapshot)` once per tick for live ACP entries.
+    /// Computes `(allow_full, per-session ceiling, parsed ledger snapshot)` once per tick for live ACP entries.
     fn acp_pump_caps(
         &self,
     ) -> (
         bool,
-        BTreeMap<String, (PermissionChoice, PermissionChoice)>,
+        BTreeMap<String, PermissionChoice>,
         Option<crate::ledger::LedgerSnapshot>,
     ) {
         let live_acp: Vec<&Entry> = self
@@ -38,13 +38,8 @@ impl Sessions {
             .map(|e| {
                 (
                     e.meta.id.clone(),
-                    (
-                        super::model_mode::acp_mode_ceiling_with(
-                            self, &ledger, &e.meta.id, &e.meta, allow_full,
-                        ),
-                        super::model_mode::acp_readonly_auto_ceiling_with(
-                            self, &ledger, &e.meta.id, &e.meta, allow_full,
-                        ),
+                    super::model_mode::acp_mode_ceiling_with(
+                        self, &ledger, &e.meta.id, &e.meta, allow_full,
                     ),
                 )
             })
@@ -596,29 +591,24 @@ fn pump_acp_entry(
     queue: &mut queue::Queue,
     acp_loading: &BTreeMap<String, Vec<String>>,
     acp_settled: &mut Vec<(String, bool)>,
-    caps: &BTreeMap<String, (PermissionChoice, PermissionChoice)>,
+    caps: &BTreeMap<String, PermissionChoice>,
     allow_full: bool,
     ledger: Option<&crate::ledger::LedgerSnapshot>,
 ) -> Result<bool, String> {
     let Some(acp) = entry.acp.as_mut() else {
         return Ok(false);
     };
-    let (mut cap, mut ro_cap) = caps
+    let mut cap = caps
         .get(&entry.meta.id)
         .copied()
-        .unwrap_or((PermissionChoice::Ask, PermissionChoice::Ask));
+        .unwrap_or(PermissionChoice::Ask);
     if let Some(strict) = acp.strict_mode_ceiling() {
-        let strict_choice = crate::caps::canonical::to_choice(strict);
-        cap = crate::caps::meet(cap, strict_choice);
-        ro_cap = crate::caps::meet(ro_cap, strict_choice);
+        cap = crate::caps::meet(cap, crate::caps::canonical::to_choice(strict));
     }
     let before = acp_meta_key(&entry.meta);
     let linked = entry.linked.as_deref();
-    let policy = crate::acp::AcpAutoPolicy {
-        full_local: acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger),
-        read_only_local: acp_read_only_auto_with(settings, home, &entry.meta, linked, ro_cap),
-    };
-    let state = match acp.pump(&mut entry.meta, queue, policy, cap, allow_full)? {
+    let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
+    let state = match acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)? {
         Ok(true) if acp.handshaken() && super::launch_plan::conflicting(&entry.meta) => {
             SessionState::Failed
         }
@@ -679,28 +669,6 @@ pub(super) fn acp_auto_allow(
     linked: Option<&Path>,
 ) -> bool {
     settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
-}
-
-/// Strict read-only local workspace inspection fallback for non-Home ACP seats with project
-/// `permission_answers: true` and base ceiling >= Auto (applies even when tainted or `read_only`).
-pub(super) fn acp_read_only_auto_with(
-    settings: &Settings,
-    home: &Path,
-    meta: &Session,
-    linked: Option<&Path>,
-    cap: PermissionChoice,
-) -> bool {
-    if meta.home_lock
-        || crate::home_lock::in_home(home, &meta.project)
-        || crate::home_lock::in_home(home, &meta.cwd)
-    {
-        return false;
-    }
-    let cap_rank = crate::caps::rank(crate::caps::resolve(cap, None)).unwrap_or(0);
-    if crate::acp::modes::mode_rank(crate::api::CanonicalMode::Auto) > cap_rank {
-        return false;
-    }
-    acp_auto_allow(settings, home, &meta.project, linked)
 }
 
 /// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower, nor for one

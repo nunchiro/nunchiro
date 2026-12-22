@@ -286,7 +286,7 @@ fn is_stderr_to_stdout_word(tail: &str) -> bool {
 /// Strips exact unquoted whole-word `2>&1` redirections before shell tokenization, leaving
 /// `outward::tokenize_statements` fail-closed for publish checks while keeping every other
 /// redirection, quote boundary, and comment intact.
-pub(crate) fn strip_safe_stderr_dup(command: &str) -> std::borrow::Cow<'_, str> {
+fn strip_safe_stderr_dup(command: &str) -> std::borrow::Cow<'_, str> {
     if !command.contains(STDERR_TO_STDOUT) {
         return std::borrow::Cow::Borrowed(command);
     }

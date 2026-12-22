@@ -1812,7 +1812,6 @@ mod chief;
 pub(crate) mod guide;
 mod memory;
 mod outside;
-pub(crate) use outside::strip_safe_stderr_dup;
 mod quote;
 pub mod skills;
 pub mod track;

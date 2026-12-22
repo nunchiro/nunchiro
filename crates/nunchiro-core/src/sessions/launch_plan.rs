@@ -1323,6 +1323,8 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Runtime {
+    /// Only a caller recorded at Auto or higher may pass Auto to a child.
+    pub(super) parent_allows_auto: bool,
     pub(super) vaulted: bool,
     pub(super) paid: Option<metered::Seat>,
     pub(super) defer_codex: bool,

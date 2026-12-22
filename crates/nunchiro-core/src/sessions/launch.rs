@@ -113,8 +113,6 @@ pub struct Launch {
     pub(super) owner: bool,
     /// Ticket 1008 round 2: started from the owner's own terminal (the socket without a session token).
     pub(super) owner_terminal: bool,
-    /// True when this launch was requested by a parent session caller (`launch_as` / `launch_as_review`).
-    pub(super) spawned_by_parent: bool,
     /// Started by another Mac's owner through its relay (`machine_start`), under that machine's access ceiling.
     pub(super) machine: Option<crate::machines::MachineAccess>,
     /// Machine access ceiling inherited from prior runs (resume/restart/failover). Caps permissions and
@@ -1025,7 +1023,7 @@ impl Launch {
     /// (never `FullAccess`, never `Plan`, never overriding explicit `--mode` or stricter ceilings).
     fn child_acp_auto_eligible(&self) -> bool {
         if self.start.kind != AgentKind::Acp
-            || !self.spawned_by_parent
+            || !self.runtime.parent_allows_auto
             || !self.permission.is_empty()
             || self.start.permission_mode.is_some()
             || self.start.args.is_empty()

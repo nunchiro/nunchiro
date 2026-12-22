@@ -953,6 +953,7 @@ impl super::Acp {
             return;
         }
         if meta.read_only
+            || meta.parent.is_some()
             || meta.no_mcp
             || meta.teammate.is_some()
             || meta.schedule.is_some()
@@ -968,21 +969,6 @@ impl super::Acp {
         else {
             return;
         };
-        if meta.parent.is_some() {
-            if self.home_lock || meta.home_lock || want != CanonicalMode::Auto {
-                return;
-            }
-            let Some((native, _)) = self.modes.live_target(want) else {
-                return;
-            };
-            self.allowed = Some(want);
-            if self.modes.now() != Some(want)
-                && crate::caps::check_acp_mode_option(ceiling, native).is_ok()
-            {
-                let _ = self.send_mode_switch(want, ceiling);
-            }
-            return;
-        }
         let Some((native, _)) = self.modes.live_target(want) else {
             return;
         };

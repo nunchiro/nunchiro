@@ -161,7 +161,6 @@ impl Sessions {
             account_tab: false,
             owner: false,
             owner_terminal: false,
-            spawned_by_parent: false,
             machine: None,
             inherited_machine_cap,
             home_lock,
@@ -295,7 +294,14 @@ impl Sessions {
             .and_then(|c| self.entries.get(&c.id))
             .is_some_and(|e| e.meta.home_lock);
         if let Some(caller) = caller {
-            launch.spawned_by_parent = true;
+            let ran = self
+                .entries
+                .get(&caller.id)
+                .and_then(|e| e.meta.ran_mode.as_deref());
+            launch.runtime.parent_allows_auto = matches!(
+                crate::caps::ran_choice(ran),
+                crate::api::PermissionChoice::Auto | crate::api::PermissionChoice::FullAccess
+            );
             if launch.start.resume.is_some() && (launch.hands_requested || launch.hands_carried) {
                 return Err(
                     "caps_escalation_denied: only the owner can resume a hands session".into(),

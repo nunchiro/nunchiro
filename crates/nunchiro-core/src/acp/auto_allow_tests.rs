@@ -1209,7 +1209,7 @@ fn readonly_non_home_acp_seat_auto_allows_readonly_inspection_and_gates_writes()
     fs::create_dir_all(&project).unwrap();
     let log = dir.0.join("replies.jsonl");
     let asks_file = dir.0.join("asks.json");
-    let asks = vec![
+    let asks = [
         (
             "r-ro-git",
             json!({
@@ -1348,4 +1348,174 @@ for line in sys.stdin:
     assert_eq!(chosen(&got, "r-ro-cargo"), None);
     assert_eq!(chosen(&got, "r-ro-edit"), None);
     assert_eq!(queued.len(), 2, "{queued:?}");
+}
+
+#[test]
+fn acp_readonly_workspace_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("ws");
+    fs::create_dir_all(root.join("vendor/x")).unwrap();
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(dir.path().join("outside"), "outside").unwrap();
+    for file in ["FILE", "id_rsa", "--pre=sh"] {
+        fs::write(root.join(file), "").unwrap();
+    }
+    for link in ["link", "sub/other"] {
+        std::os::unix::fs::symlink(dir.path().join("outside"), root.join(link)).unwrap();
+    }
+    std::os::unix::fs::symlink(&root, root.join("here")).unwrap();
+    let opts = [json!({"kind":"allow_once","optionId":"once"})];
+    let mut wrong = Vec::new();
+    let mut check = |expected: bool, kind: &str, raw: Value, locations: Value| {
+        let ask = json!({"toolCall":{"title":"Inspect workspace","kind":kind,
+            "rawInput":raw,"locations":locations}});
+        let allowed = readonly_allow::allow_option(
+            "session/request_permission",
+            &ask,
+            &opts,
+            false,
+            &root,
+            None,
+        )
+        .is_some();
+        if allowed != expected {
+            wrong.push(format!("{kind} {raw} {locations} allowed={allowed}"));
+        }
+    };
+    for cmd in [
+        "git -C vendor/x status",
+        "git --git-dir=vendor/x status",
+        "git --work-tree sub status",
+        "cat lin*",
+        "cat id_rs?",
+        "cat *",
+        "cat id_rs[a]",
+        "rg x *",
+        "cat 'lin*'",
+        "cat =ls",
+        "rg foo.*bar",
+        "rg 'foo.'*bar",
+        "rg -g *.rs x",
+        "rg --glob=*.rs x",
+        "rg -e x? sub",
+        "grep --regexp=x* FILE",
+        "rg --files '*.rs'",
+        "rg -e x 'lin*'",
+        "grep x 'lin*'",
+        "rg --sort 'x*' x",
+        "rg --hidden x",
+        "rg --no-ignore x",
+        "rg --no-ignore-vcs x",
+        "rg -u x",
+        "rg -uu x",
+        "rg -L x",
+        "rg -nL x",
+        "rg --follow x",
+        "grep -r x",
+        "grep -R x",
+        "grep -nr x",
+        "grep --recursive x",
+        "grep -d recurse x",
+        "grep --directories=recurse x",
+        "grep --dereference-recursive x",
+        "git diff --no-index FILE FILE",
+        "git cat-file --textc HEAD:FILE",
+        "git show --textconv",
+        "git diff --ext-d",
+        "git diff --ext-diff",
+        "git cat-file --filt HEAD:FILE",
+        "git cat-file --filters HEAD:FILE",
+        "git log --show-signature",
+        "git log --show-sig",
+        "git log --format=%G?",
+        "git show --pretty=format:%GS",
+        "git log --format %GK",
+        "git ls-files -X/etc/passwd",
+        "git ls-files -X link",
+        "git ls-files -cX/etc/passwd",
+        "git ls-files --exclude-fr=link",
+        "git ls-files --exclude-from=/etc/passwd",
+        "git ls-files --exclude-from link",
+        "git diff -O../outside",
+        "git diff -O link",
+        "git diff -O/etc/passwd",
+    ] {
+        check(false, "execute", json!({"CommandLine":cmd}), Value::Null);
+    }
+    for cmd in [
+        "rg PATTERN",
+        "rg PATTERN sub",
+        "rg -e 'foo.*bar' sub",
+        "grep --regexp='foo.*bar' FILE",
+        "git diff -OFILE",
+        "git ls-files --exclude-from=FILE",
+        "rg 'foo.*bar'",
+        "rg -g '*.rs' x",
+        "rg --glob='*.rs' --regexp='x[ab]'",
+        "grep -e 'x?' FILE",
+        "rg -ni foo | head",
+        "git -C . status",
+        "git -C here status",
+        "git log",
+        "git status",
+        "git diff",
+        "git show",
+        "ls",
+        "cat FILE",
+        "head",
+        "wc",
+        "cat FILE | head | wc",
+        "git log | rg x | head",
+    ] {
+        check(true, "execute", json!({"CommandLine":cmd}), Value::Null);
+    }
+    for raw in [
+        json!({"command":"cat other","cwd":"sub"}),
+        json!({"command":"git status","cwd":"vendor/x"}),
+        json!({"command":"ls","path":"../outside"}),
+        json!({"command":"ls","targetFile":"link"}),
+        json!({"command":"ls","unknown":"/etc"}),
+        json!({"command":"ls","nested":{"workingDirectory":"sub"}}),
+        json!({"command":"ls","unknown":["/bin/ls"]}),
+        json!({"command":"ls","nested":{"filename":"/etc"}}),
+        json!({"command":"ls","commandLine":"rm -rf x"}),
+    ] {
+        check(false, "execute", raw, Value::Null);
+    }
+    for raw in [
+        json!({"command":"git","args":["status"],"cwd":root}),
+        json!({"argv":["rg","x","sub"]}),
+        json!({"arguments":{"command":"ls","cwd":"here"}}),
+    ] {
+        check(true, "execute", raw, Value::Null);
+    }
+    for kind in ["read", "search"] {
+        for raw in [
+            json!({"DirectoryPath":"/etc"}),
+            json!({"filename":"/etc/passwd"}),
+            json!({}),
+            json!({"query":"foo"}),
+            json!({"name":"read","description":"Inspect"}),
+            json!({"path":null}),
+            json!({"commandLine":"rm -rf x"}),
+            json!({"path":"FILE","commandLine":"rm -rf x"}),
+            json!({"path":"FILE","extra":{"filename":"link"}}),
+        ] {
+            check(false, kind, raw, Value::Null);
+        }
+        check(
+            true,
+            kind,
+            json!({"filename":"FILE","pattern":"a.*","description":"Inspect"}),
+            Value::Null,
+        );
+        check(true, kind, json!({"query":"foo"}), json!([{"path":"FILE"}]));
+        check(
+            false,
+            kind,
+            json!({"path":"FILE"}),
+            json!([{"path":"link"}]),
+        );
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

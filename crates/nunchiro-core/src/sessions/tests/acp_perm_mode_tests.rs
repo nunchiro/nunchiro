@@ -1106,8 +1106,147 @@ fn acp_side_chat_refused_for_unattached_parent() {
     );
 }
 
+fn make_start(proj: &Path, extra: &[&str]) -> StartSession {
+    let mut args = vec!["antigravity".to_string()];
+    args.extend(extra.iter().map(|s| (*s).to_string()));
+    StartSession {
+        account: None,
+        kind: AgentKind::Acp,
+        project: proj.to_path_buf(),
+        worktree: false,
+        label: "child-acp".into(),
+        args,
+        model: None,
+        effort: None,
+        resume: None,
+        permission_mode: None,
+    }
+}
+
 #[test]
-fn acp_child_seat_under_permission_answers_starts_in_auto_and_sends_set_mode() {
+fn acp_child_restrictive_parent_cannot_grant_auto_to_grandchild() {
+    let (home, project) = acp_home("child-ask");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &home.join("agent.log"),
+        &["modes:request-review,auto"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let project = fs::canonicalize(project).unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+    let caller = crate::grants::Caller {
+        id,
+        project: project.clone(),
+    };
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: true,
+        },
+    ))
+    .unwrap();
+    for mode in [Some("ask"), Some("plan"), None, Some("accept edits")] {
+        core.entries.get_mut(&caller.id).unwrap().meta.ran_mode = mode.map(String::from);
+        let child = core
+            .launch_as(Some(&caller), make_start(&project, &[]), false)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        if mode == Some("ask") {
+            let seat = core.start_granted(&caller, &child, false).unwrap();
+            let parent = crate::grants::Caller {
+                id: seat.id,
+                project: project.clone(),
+            };
+            let grandchild = core
+                .launch_as(Some(&parent), make_start(&project, &[]), false)
+                .unwrap()
+                .prepare()
+                .unwrap();
+            assert_eq!(
+                grandchild.ran_mode, None,
+                "Ask lead must not grant Auto through its child"
+            );
+            let session = core.start_granted(&parent, &grandchild, false).unwrap();
+            let ledger = crate::ledger::Ledger::open(&home).load_snapshot();
+            assert_eq!(
+                super::super::model_mode::acp_mode_ceiling_with(
+                    &core,
+                    &ledger,
+                    &session.id,
+                    &core.entries[&session.id].meta,
+                    true,
+                ),
+                PermissionChoice::Ask
+            );
+        }
+        assert_eq!(child.ran_mode, None, "parent mode {mode:?}");
+    }
+}
+
+#[test]
+fn acp_child_core_answers_clean_edit_and_cards_inherited_web_edit() {
+    let (home, project) = acp_home("child-web");
+    let log = home.join("agent.log");
+    approve_fake_acp(&home, "antigravity", &log, &["modes:request-review,auto"]);
+    let mut core = Sessions::open(&home).unwrap();
+    let project = fs::canonicalize(project).unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+    core.entries.get_mut(&id).unwrap().meta.ran_mode = Some("auto".into());
+    let caller = crate::grants::Caller {
+        id,
+        project: project.clone(),
+    };
+    core.handle(Request::Permission(
+        crate::api::PermissionReq::PermissionAnswers {
+            project: project.clone(),
+            on: true,
+        },
+    ))
+    .unwrap();
+    for (file, marked) in [("clean.txt", false), ("marked.txt", true)] {
+        if marked {
+            crate::team::mark_outside(&home, &caller.id, crate::team::Source::Web).unwrap();
+        }
+        let launch = core
+            .launch_as(Some(&caller), make_start(&project, &[]), false)
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let id = core.start_granted(&caller, &launch, false).unwrap().id;
+        wait_step(
+            &mut core,
+            |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.ready()),
+            "child ready",
+        );
+        let path = project.join(file);
+        core.send(
+            "user",
+            &id,
+            format!("edit:{}", path.display()),
+            vec!["enter".into()],
+            false,
+        )
+        .unwrap();
+        core.deliver().unwrap();
+        wait_step(
+            &mut core,
+            |c| path.exists() || !c.queue.items_of(&id).is_empty(),
+            "child edit or card",
+        );
+        assert_eq!(!core.queue.items_of(&id).is_empty(), marked);
+        assert_eq!(path.exists(), !marked);
+    }
+    let sent = logged_methods(&log, "session/set_mode");
+    assert!(
+        sent.is_empty(),
+        "children must leave Auto to the core: {sent:?}"
+    );
+}
+
+#[test]
+fn acp_child_seat_under_permission_answers_uses_core_auto_only() {
     let (home, project) = acp_home("child-auto-startup");
     let log = home.join("agent.log");
     approve_fake_acp(
@@ -1126,23 +1265,6 @@ fn acp_child_seat_under_permission_answers_starts_in_auto_and_sends_set_mode() {
         id: parent_id.clone(),
         project: canon_project.clone(),
     };
-    let make_start = |proj: &Path, extra: &[&str]| {
-        let mut args = vec!["antigravity".to_string()];
-        args.extend(extra.iter().map(|s| (*s).to_string()));
-        StartSession {
-            account: None,
-            kind: AgentKind::Acp,
-            project: proj.to_path_buf(),
-            worktree: false,
-            label: "child-acp".into(),
-            args,
-            model: None,
-            effort: None,
-            resume: None,
-            permission_mode: None,
-        }
-    };
-
     // 1. permission_answers OFF: child gets ran_mode = None.
     let off_launch = core
         .launch_as(Some(&caller), make_start(&project, &[]), false)
@@ -1155,7 +1277,7 @@ fn acp_child_seat_under_permission_answers_starts_in_auto_and_sends_set_mode() {
     );
 
     // 2. permission_answers ON: non-Home writable child gets ran_mode = Some("auto") (never FullAccess)
-    //    and sends session/set_mode("auto") after handshake.
+    //    and leaves the agent in its advertised mode.
     core.handle(Request::Permission(
         crate::api::PermissionReq::PermissionAnswers {
             project: canon_project.clone(),
@@ -1188,14 +1310,13 @@ fn acp_child_seat_under_permission_answers_starts_in_auto_and_sends_set_mode() {
             c.entries[&child_id]
                 .acp
                 .as_ref()
-                .is_some_and(|a| a.handshaken() && a.ready() && a.current_mode() == Some("auto"))
+                .is_some_and(|a| a.handshaken() && a.ready())
         },
-        "child ACP seat applies session/set_mode(auto) at Ready",
+        "child ACP handshake",
     );
-    let sent = logged_methods(&log, "session/set_mode");
-    assert!(
-        sent.iter().any(|m| m["params"]["modeId"] == "auto"),
-        "expected session/set_mode(auto) for child ACP seat, got: {sent:?}"
+    assert_eq!(
+        core.entries[&child_id].acp.as_ref().unwrap().current_mode(),
+        Some("request-review")
     );
 
     // 3. Linked git worktree inherits permission_answers from its main repo.
@@ -1270,8 +1391,7 @@ fn acp_child_seat_under_permission_answers_starts_in_auto_and_sends_set_mode() {
     assert!(
         nomcp_launch
             .prepare()
-            .is_err_and(|e| e.contains("isolation"))
-            || true,
+            .is_err_and(|e| e.contains("isolation")),
         "no_mcp without proved isolation fails closed"
     );
 

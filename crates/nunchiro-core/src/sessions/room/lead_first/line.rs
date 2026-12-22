@@ -118,18 +118,28 @@ fn gone(s: &Sessions, q: &Question, right: &Right) -> bool {
         (&seat.lead, seat.number, seat.moves) == (&q.lead, right.number, q.moves)
             && seat.task.map(|t| t.id) == q.asked.task
     };
-    !hears(s, &q.worker).is_some_and(same) || over(s, q, right).is_some()
+    let stays = match hears(s, &q.worker) {
+        Ok(seat) => seat.is_some_and(same),
+        // The task file cannot be read now: the numbers in memory still say whether the Lead or the task changed.
+        Err(_) => {
+            let number = |of: &str| crate::ledger::Ledger::open(&s.home).number(of);
+            let place = q.asked.place.to_string_lossy();
+            (number(&place), number(&q.worker)) == (right.number, q.moves)
+        }
+    };
+    !stays || over(s, q, right).is_some()
 }
 
-pub(super) fn over(s: &Sessions, q: &Question, right: &Right) -> Option<&'static str> {
+pub(super) fn late(right: &Right) -> Option<&'static str> {
     match right.delivered {
         Some(at) => (now() - at >= ANSWER_MS).then_some("no answer in 3 minutes"),
-        None if now() - right.asked >= REACH_MS => {
-            Some("the Lead could not be reached for 10 minutes")
-        }
-        None => (status(s, &q.lead, right) == Some("canceled"))
-            .then_some("the line to the Lead was taken back by hand"),
+        None => (now() - right.asked >= REACH_MS)
+            .then_some("the Lead could not be reached for 10 minutes"),
     }
+}
+pub(super) fn over(s: &Sessions, q: &Question, right: &Right) -> Option<&'static str> {
+    let by_hand = || right.delivered.is_none() && status(s, &q.lead, right) == Some("canceled");
+    late(right).or_else(|| by_hand().then_some("the line to the Lead was taken back by hand"))
 }
 
 fn right_of(s: &Sessions, id: &str) -> Option<(String, Right)> {
@@ -182,7 +192,7 @@ pub(in crate::sessions::room) fn read(s: &mut Sessions, dir: &Path, messages: &[
         };
         let mended = q.log().mend().is_ok();
         match (judge(s, &q), &q.at) {
-            (Next::Stay, At::Lead(right)) if right.delivered.is_none() => {
+            (Next::Stay | Next::Wait, At::Lead(right)) if right.delivered.is_none() => {
                 if mended {
                     take_back(s, &q.lead, right);
                 }

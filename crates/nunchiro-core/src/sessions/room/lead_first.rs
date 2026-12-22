@@ -5,7 +5,7 @@ use crate::api::{AgentKind, Request, SessionReq, SessionState};
 use crate::ledger::{Ask, CustodyHolder, Ledger, Task};
 use crate::queue;
 use crate::room::{Asked, By, Draft, Kind, LEAD_FIRST, Log, Message, PERSON, QuestionNote};
-use crate::sessions::{Entry, Sessions};
+use crate::sessions::{Entry, Sessions, seats::lead_key};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -68,8 +68,9 @@ pub(super) struct Seat {
 }
 
 /// The one authority on who hears a worker: the live seat of its project's current Lead. Its open task decides first;
-/// only without one does its parent count, and only when that is the Lead. `None`: today's path.
-pub(super) fn hears(s: &Sessions, worker: &str) -> Option<Seat> {
+/// only without one does its parent count, and only when that is the Lead. `None`: today's path. An error says nothing
+/// about the task or the Lead: the task file cannot be read now.
+pub(super) fn hears(s: &Sessions, worker: &str) -> Result<Option<Seat>, String> {
     let agent = |id: &str| {
         s.entries.get(id).filter(|e| {
             e.agent_live()
@@ -81,28 +82,30 @@ pub(super) fn hears(s: &Sessions, worker: &str) -> Option<Seat> {
                 && !crate::sessions::memory::seat_is_home(&s.home, &e.meta)
         })
     };
-    let me: &Entry = agent(worker)?;
-    let moves = Ledger::open(&s.home).number(worker);
-    let task = Ledger::open(&s.home).standing(worker).ok()?;
+    let Some(me) = agent(worker) else {
+        return Ok(None);
+    };
+    let ledger = Ledger::open(&s.home);
+    let moves = ledger.number(worker);
+    let task = ledger.standing(worker)?;
     let place = match &task {
         Some(t) => t.place.clone(),
         None => me.linked.as_ref().unwrap_or(&me.meta.project).clone(),
     };
-    let number = Ledger::open(&s.home).number(&place.to_string_lossy());
-    let lead = s.coordinator_key(&place).and_then(|k| s.seat_of(&k))?;
-    if lead == worker || agent(&lead).is_none() {
-        return None;
-    }
-    if task.is_none() && s.grants.parents.get(worker) != Some(&lead) {
-        return None;
-    }
-    Some(Seat {
+    let number = ledger.number(&place.to_string_lossy());
+    let named = ledger.try_place(&place)?.coordinator;
+    let lead = lead_key(&s.home, &place, named).and_then(|k| s.seat_of(&k));
+    let its = |lead: &String| {
+        let started = || s.grants.parents.get(worker) == Some(lead);
+        lead != worker && agent(lead).is_some() && (task.is_some() || started())
+    };
+    Ok(lead.filter(its).map(|lead| Seat {
         lead,
         number,
         moves,
         task,
         place,
-    })
+    }))
 }
 
 fn busy(s: &Sessions, lead: &str) -> Option<&'static str> {
@@ -131,7 +134,7 @@ fn taken(task: Option<&Task>) -> bool {
 
 enum Next {
     Stay,
-    /// The close of its worker can still be undone.
+    /// Not known now: the close of its worker can still be undone, or the task file cannot be read.
     Wait,
     Again(Box<Seat>),
     End(End),
@@ -156,6 +159,13 @@ fn closed(s: &Sessions, q: &Question) -> Option<Next> {
     }
     Some(Next::End(End::Withdrawn("the worker was closed".into())))
 }
+/// The task file cannot be read now: nobody answers, and only the time that is over moves the question.
+fn unread(q: &Question) -> Next {
+    match &q.at {
+        At::Lead(right) => line::late(right).map_or(Next::Wait, owner),
+        _ => Next::Wait,
+    }
+}
 /// The one check, in one order: in each pass, when the Lead reads the room and when it answers.
 fn judge(s: &Sessions, q: &Question) -> Next {
     if let Some(next) = closed(s, q) {
@@ -166,7 +176,7 @@ fn judge(s: &Sessions, q: &Question) -> Next {
     }
     let moves = Ledger::open(&s.home).number(&q.worker);
     let Ok(task) = Ledger::open(&s.home).standing(&q.worker) else {
-        return owner("the worker's task could not be read");
+        return unread(q);
     };
     if taken(task.as_ref()) {
         return owner("the owner took the task");
@@ -174,8 +184,10 @@ fn judge(s: &Sessions, q: &Question) -> Next {
     if moves != q.moves || task.map(|t| t.id) != q.asked.task {
         return owner("the worker's task changed");
     }
-    let Some(seat) = hears(s, &q.worker) else {
-        return owner("the project's Lead changed: none runs now");
+    let seat = match hears(s, &q.worker) {
+        Ok(Some(seat)) => seat,
+        Ok(None) => return owner("the project's Lead changed: none runs now"),
+        Err(_) => return unread(q),
     };
     let reads = s.room_project(&seat.lead);
     if reads.is_none_or(|room| Log::open(&s.home, &room).dir() != q.dir) {

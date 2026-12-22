@@ -9,6 +9,13 @@ impl Drop for ClearOnDrop {
 }
 /// The asker of the playbook card: the user's own rules file, no session.
 pub(crate) const PLAYBOOK_ASKER: &str = "user";
+/// `named`: the session that the ledger names for `place`.
+pub(super) fn lead_key(home: &Path, place: &Path, named: Option<String>) -> Option<String> {
+    named.or_else(|| {
+        let team = crate::team::Team::open(home);
+        team.lead_of(team.place(place).as_deref()).map(|t| t.id)
+    })
+}
 impl Sessions {
     /// Ticket 990: the live session that is this teammate's seat, by the id the core stored on it when it opened the
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
@@ -162,12 +169,8 @@ impl Sessions {
     /// The lead key of a place: the session the user made its coordinator, else its lead bot's id. Tasks, room lines
     /// and the core's nudges go to this key's seat (`seat_of`).
     pub(crate) fn coordinator_key(&self, place: &Path) -> Option<String> {
-        crate::ledger::Ledger::open(&self.home)
-            .coordinator(place)
-            .or_else(|| {
-                let team = crate::team::Team::open(&self.home);
-                team.lead_of(team.place(place).as_deref()).map(|t| t.id)
-            })
+        let named = crate::ledger::Ledger::open(&self.home).coordinator(place);
+        lead_key(&self.home, place, named)
     }
     /// A session's close of a place's coordinator is refused: the coordinator is the user's choice, and its close would
     /// clear it. The user's own close still does.

@@ -507,3 +507,66 @@ fn a_failed_save_gives_the_lead_no_new_three_minutes() {
         assert_eq!(lines(&f, &lead), ["delivered"], "no second line");
     }
 }
+
+fn ledger_mode(f: &Fix, mode: u32) {
+    let file = f.home.join("ledger.json");
+    fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+}
+#[test]
+fn a_task_file_that_cannot_be_read_moves_no_question() {
+    for restarted in [false, true] {
+        let (mut f, lead, worker, _) = led(&format!("lx-tasks-{restarted}"));
+        asks(&mut f, &worker);
+        if restarted {
+            restart(&mut f);
+        }
+        ledger_mode(&f, 0);
+        for _ in 0..2 {
+            pass(&mut f);
+        }
+        assert!(cards(&f).is_empty(), "restarted: {restarted}");
+        let ask = newest(&f);
+        let said = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+        assert!(said.contains("try again"), "{said}");
+        ledger_mode(&f, 0o600);
+        pass(&mut f);
+        assert_eq!((threads(&f), cards(&f).len()), (1, 0));
+        let ask = newest(&f);
+        reply(&mut f, &lead, &ask, "8080").unwrap();
+    }
+    // The time of the Lead goes on meanwhile.
+    let (mut f, lead, worker, _) = led("lx-tasks-time");
+    f.core.queue.acp_turn(&lead, true).unwrap();
+    asks(&mut f, &worker);
+    ledger_mode(&f, 0);
+    check(&mut f, &lead);
+    assert!(right(&mut f).delivered.is_some());
+    older(&mut f, 3 * MINUTE);
+    pass(&mut f);
+    ledger_mode(&f, 0o600);
+    assert_eq!(cards(&f).len(), 1);
+}
+#[test]
+fn a_task_file_that_cannot_be_read_takes_back_only_a_replaced_leads_line() {
+    for replaced in [false, true] {
+        let (mut f, lead, worker, _) = led(&format!("lx-tasks-line-{replaced}"));
+        f.core.queue.acp_turn(&lead, true).unwrap();
+        let ask = asks(&mut f, &worker);
+        freeze(&mut f, &worker, &lead);
+        if replaced {
+            replace(&mut f);
+        }
+        f.core.queue.acp_turn(&lead, false).unwrap();
+        ledger_mode(&f, 0);
+        lead_first::before_delivery(&mut f.core);
+        let left = if replaced { "canceled" } else { "queued" };
+        assert_eq!(lines(&f, &lead), [left]);
+        faults::heal();
+        pass(&mut f);
+        assert!(cards(&f).is_empty(), "replaced: {replaced}");
+        ledger_mode(&f, 0o600);
+        pass(&mut f);
+        assert_eq!((threads(&f), cards(&f).len()), (1, 0));
+        assert_eq!(newest(&f) == ask, !replaced);
+    }
+}

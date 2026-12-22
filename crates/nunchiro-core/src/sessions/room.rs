@@ -732,7 +732,7 @@ impl Sessions {
             return None;
         }
         let parent = entry.meta.parent.clone();
-        if let Some(seat) = lead_first::hears(self, id) {
+        if let Ok(Some(seat)) = lead_first::hears(self, id) {
             return lead_first::ask_hook(self, id, payload, seat).map(|m| sent(&m));
         }
         let parent = parent?;

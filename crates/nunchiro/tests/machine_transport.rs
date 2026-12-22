@@ -145,6 +145,10 @@ impl Drop for Harness {
         let _ = self.core.kill();
         let _ = self.core.wait();
         let _ = fs::remove_dir_all(&self.home);
+        // Where a core on its own home makes its worktrees: beside the home.
+        let mut beside = self.home.clone().into_os_string();
+        beside.push("-worktrees");
+        let _ = fs::remove_dir_all(beside);
     }
 }
 #[test]
@@ -461,17 +465,23 @@ fn a_lead_keeps_its_worktree_worker_when_the_other_macs_core_restarts() {
         p.call(Some(&lead), read.clone())
             .is_ok_and(|r| r.to_string().contains("still-here"))
     });
-    // Another Lead of the same Mac and a guessed id stay outside.
-    assert!(p.call(Some(&other), read.clone()).is_err());
+    // Another Lead of the same Mac and a guessed id stay outside: the Lead's own core refuses them (the other Mac's
+    // side of it is in the core's remote policy tests).
+    let outside = Err("outside remote session grants".to_string());
+    assert_eq!(p.call(Some(&other), read.clone()), outside);
     let rows = p.call(Some(&other), json!({"op":"snapshot"})).unwrap();
     assert_eq!(rows["sessions"], json!([]), "{rows}");
-    assert!(
-        p.call(Some(&lead), json!({"op":"agent_get","id":"guessed"}))
-            .is_err()
+    assert_eq!(
+        p.call(Some(&lead), json!({"op":"agent_get","id":"guessed"})),
+        outside
     );
     p.call(Some(&lead), json!({"op":"close","id":id})).unwrap();
+    let rows = p.remote.call(None, json!({"op":"list"})).unwrap();
+    let row = (rows["sessions"].as_array().unwrap().iter()).find(|s| s["id"] == id);
+    assert_eq!(row.unwrap()["state"], "closed", "{rows}");
 }
-// Both cores replaced: the Lead's core has a new epoch, so the restored link names a caller that is gone.
+// Both cores replaced. This guards the side of the Lead's core only: it forgot its remote workers and refuses before it
+// asks the other Mac. That the other Mac refuses a caller of a new epoch is in the core's remote policy tests.
 #[test]
 fn both_cores_restarted_leave_the_worker_outside_the_leads_reach() {
     let p = Pair::new();
@@ -482,7 +492,7 @@ fn both_cores_restarted_leave_the_worker_outside_the_leads_reach() {
     let error = p
         .call(Some(&lead), json!({"op":"agent_get","id":worker["id"]}))
         .unwrap_err();
-    assert!(error.contains("outside remote session grants"), "{error}");
+    assert_eq!(error, "outside remote session grants");
     let rows = p.call(Some(&lead), json!({"op":"snapshot"})).unwrap();
     assert_eq!(rows["sessions"], json!([]), "{rows}");
 }

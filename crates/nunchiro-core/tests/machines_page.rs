@@ -1308,11 +1308,31 @@ fn window_shows_and_drives_a_remote_session() {
         &mut ws,
         json!({"id":7,"request":{"op":"close","id":"q10-remote"}}),
     );
-    assert_eq!(reply(&mut ws, 7)["Ok"]["type"], "ack");
-    // The machine's next push (here: none) decides; until then the closed row is gone from the cache.
-    snapshot_until(&mut ws, |rows| {
-        !rows.iter().any(|s| s["id"] == "q10-remote")
-    });
+    // The machine's next push (here: none) decides; until then the closed row is gone from the cache. The core sends the
+    // snapshot without it once, before or after the close's reply, so both are taken here in either order.
+    let (mut acked, mut gone) = (false, false);
+    home::wait_until(
+        "the close's reply and a snapshot without its row",
+        Duration::from_secs(30),
+        || {
+            match try_next(&mut ws) {
+                Some(Got::Text(v)) if v["id"] == 7 => {
+                    assert_eq!(v["response"]["Ok"]["type"], "ack");
+                    acked = true;
+                }
+                Some(Got::Text(v)) if v["event"] == "snapshot" => {
+                    let rows = v["sessions"].as_array().unwrap();
+                    gone = !rows.iter().any(|s| s["id"] == "q10-remote");
+                }
+                _ => {}
+            }
+            if acked && gone {
+                Ok(())
+            } else {
+                Err(format!("acked={acked}, gone={gone}"))
+            }
+        },
+    );
     ws.close(None).unwrap();
 }
 

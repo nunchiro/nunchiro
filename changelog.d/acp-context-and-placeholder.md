@@ -1,0 +1,1 @@
+- Chats with ACP agents show the context ring and the Context section when the agent reports its use.

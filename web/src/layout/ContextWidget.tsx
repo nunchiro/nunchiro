@@ -6,7 +6,7 @@
 // writes to its transcript and sends it with the context read.
 import { useState } from 'react';
 import type { ContextBreakdown, CoreClient } from '../api';
-import { contextFillPercent, contextWindowPercent, forgetContext, useSessionContext } from '../chat/ContextRing';
+import { contextFillPercent, contextWindowPercent, forgetContext, readsContext, useSessionContext } from '../chat/ContextRing';
 import { useOlderRemoteChat } from '../chat/remoteFallback';
 import { lineError } from '../errors';
 import type { T } from '../i18n';
@@ -21,16 +21,18 @@ export function ContextWidget({ core, session, t }: { core: CoreClient; session:
   // shortcut: the window's connection state is not in WindowCtx; a read while disconnected fails and shows "no number yet".
   const value = useSessionContext(core, session, true, true);
   const olderRemote = useOlderRemoteChat(session?.id);
+  // An ACP agent may never report its use (it is optional there), so no number yet reads as "does not report".
+  const acp = session?.kind === 'acp';
   const why = !session
     ? t('shell.context.none')
-    : session.kind !== 'claude' && session.kind !== 'codex'
+    : !readsContext(session)
       ? t('shell.context.agent')
       : olderRemote
         ? t('shell.context.remote')
         : value?.type === 'session_model'
           ? t('shell.context.noWindow', { model: value.model })
           : value?.type === 'unknown' || (value?.type === 'session_context' && value.window <= 0)
-            ? t('shell.context.noTurn')
+            ? t(acp ? 'shell.context.agent' : 'shell.context.noTurn')
             : null;
   const known = value?.type === 'session_context' && value.window > 0 ? value : null;
   const pct = known ? Math.round(contextWindowPercent(known)) : 0;
@@ -101,10 +103,15 @@ export function ContextWidget({ core, session, t }: { core: CoreClient; session:
             ) : (
               <p className="ctxw-why">{t('shell.context.unread')}</p>
             ))}
-          <button type="button" className="btn ctxw-show" disabled={!!reason || (!!asking && !asking.error)} title={reason ?? undefined} onClick={show}>
-            {asking && !asking.error ? t('shell.context.reading') : breakdown ? t('shell.context.refresh') : t('shell.context.show')}
-          </button>
-          <small className="ctxw-note">{t('shell.context.note')}</small>
+          {/* The breakdown is Claude's /context, which an ACP agent does not have. */}
+          {!acp && (
+            <>
+              <button type="button" className="btn ctxw-show" disabled={!!reason || (!!asking && !asking.error)} title={reason ?? undefined} onClick={show}>
+                {asking && !asking.error ? t('shell.context.reading') : breakdown ? t('shell.context.refresh') : t('shell.context.show')}
+              </button>
+              <small className="ctxw-note">{t('shell.context.note')}</small>
+            </>
+          )}
           {asking?.error ? (
             <p className="ctxw-why" role="alert">
               {lineError(t, asking.error)}

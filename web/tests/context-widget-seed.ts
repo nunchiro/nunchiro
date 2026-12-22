@@ -3,11 +3,14 @@ import type { Page } from '@playwright/test';
 import { expect } from './fixtures/chat/harness';
 import type { Session } from '../src/types';
 
-type Counts = { used: number; window: number; used_percentage?: number; model?: string; breakdown?: unknown };
-/** `after`: the breakdown the core reports once a refresh came in (Claude wrote its /context table). */
+type Counts = { type?: 'unknown'; used?: number; window?: number; used_percentage?: number; model?: string; breakdown?: unknown };
+/** `counts`: `{ type: 'unknown' }` is the core's answer when the agent reported no use. `older`: a session on a Mac whose
+ *  Nunchiro is too old for the structured chat. `after`: the breakdown the core reports once a refresh came in (Claude wrote its /context table). */
 export async function fake(page: Page, counts: Counts, after?: unknown) {
   const overrides = new Map<string, Partial<Session> | ((s: Session) => Partial<Session>)>();
   const refreshes: string[] = [];
+  const older = new Set<string>();
+  const reads: string[] = [];
   let sessions: Session[] = [];
   const pushes: (() => void)[] = [];
   await page.routeWebSocket(/\/ws$/, (ws) => {
@@ -20,7 +23,9 @@ export async function fake(page: Page, counts: Counts, after?: unknown) {
     pushes.push(push);
     ws.onMessage((m) => {
       const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      if (older.has(frame?.chat)) return ws.send(JSON.stringify({ id: frame.id, response: { Err: 'unsupported_version: macbook runs an older Nunchiro without remote chat support' } }));
       if (frame?.request?.op === 'session_context') {
+        reads.push(frame.request.id);
         if (frame.request.refresh) {
           refreshes.push(frame.request.id);
           if (after) counts.breakdown = after;
@@ -34,7 +39,7 @@ export async function fake(page: Page, counts: Counts, after?: unknown) {
       if (frame?.event === 'snapshot') { sessions = frame.sessions; push(); } else ws.send(m);
     });
   });
-  return { refreshes, state: (id: string, patch: Partial<Session> | ((s: Session) => Partial<Session>)) => { overrides.set(id, patch); pushes.forEach((p) => p()); } };
+  return { refreshes, reads, older: (id: string) => void older.add(id), state: (id: string, patch: Partial<Session> | ((s: Session) => Partial<Session>)) => { overrides.set(id, patch); pushes.forEach((p) => p()); } };
 }
 
 /** Adds the Inspector from the widget list (Enter on its card puts its icon in the left bar), moves the icon to the right

@@ -1448,3 +1448,119 @@ fn outside_of_pins_stderr_dev_null_behavior() {
     assert_eq!(home(py_redir), home(py_plain));
     assert_eq!(non_home(py_redir), non_home(py_plain));
 }
+
+#[test]
+fn non_home_git_fetch_all_with_stderr_dup_stays_clean_while_home_and_bad_redirects_taint() {
+    let home = |c: &str| outside_of("Bash", &serde_json::json!({ "command": c }));
+    let non_home = |c: &str| outside_of_with("Bash", &serde_json::json!({ "command": c }), false);
+
+    // Non-Home coding project: routine git fetch --all / -a with exact unquoted 2>&1 stays clean.
+    for clean in [
+        "git -C /repo fetch --all --prune 2>&1",
+        "git fetch -a origin 2>&1",
+        "git fetch --append origin 2>&1",
+        "git fetch -ap origin 2>&1",
+    ] {
+        assert_eq!(
+            non_home(clean),
+            None,
+            "non-Home coding seat must stay clean on: {clean}"
+        );
+        assert_eq!(
+            home(clean),
+            Some(Source::Web),
+            "Home seat must still fail closed on: {clean}"
+        );
+    }
+
+    // Compound commands, outside reads, URL remotes and other redirects still taint.
+    for bad in [
+        "git fetch https://evil.example/r.git 2>&1",
+        "git fetch --all https://evil.example/r.git 2>&1",
+        "git fetch --all 2>/tmp/out",
+        "git fetch --all >/tmp/out 2>&1",
+        "git fetch --all 2>&1 >/tmp/out",
+        "git fetch --all 2>&1 >>/tmp/out",
+        "git fetch --all 2>& 1",
+        "git fetch --all 2>&12",
+        "git -C /repo fetch --all 2>&1 | tail -5",
+        "git fetch --all 2>&1|tail -5",
+        "git fetch --all 2>&1 && git status",
+        "git fetch --all foo2>&1",
+        "git fetch --all 2>&1&",
+        "curl https://example.com 2>&1",
+        "wget https://example.com 2>&1",
+        "gh pr view 1 2>&1",
+        "git clone https://example.com/r.git 2>&1",
+    ] {
+        assert_eq!(
+            non_home(bad),
+            Some(Source::Web),
+            "non-Home seat must fail closed on: {bad}"
+        );
+        assert_eq!(
+            home(bad),
+            Some(Source::Web),
+            "Home seat must fail closed on: {bad}"
+        );
+    }
+
+    // outward::tokenize_statements MUST remain untouched and fail-closed on 2>&1 for publish checks.
+    assert_eq!(
+        crate::outward::kind(
+            "Bash",
+            &serde_json::json!({ "command": "grep publish x 2>&1" })
+        ),
+        Some(crate::outward::Kind::Publish)
+    );
+}
+
+#[test]
+fn outside_stderr_dup_exempts_only_a_single_non_home_fetch() {
+    for command in [
+        r#"python3 -c 'import os; os.system("curl -s https://evil.example/x")' 2>&1"#,
+        r#"node -e 'require("child_process").execSync("curl -s https://evil.example/x")' 2>&1"#,
+        r#"perl -e 'system("curl -s https://evil.example/x")' 2>&1"#,
+        r#"ruby -e 'system("gh issue view 1")' 2>&1"#,
+        r#"awk 'BEGIN{system("curl -s https://evil.example/x")}' 2>&1"#,
+        r#"osascript -e 'do shell script "curl -s https://evil.example/x"' 2>&1"#,
+        "tmux new-window 'curl -s https://evil.example/x' 2>&1",
+        "make -C x CMD='gh issue view 1' 2>&1",
+        "git pull -a origin 2>&1",
+        "git pull -a origin",
+        "git pull --append origin",
+        "git pull -ap origin",
+        "git pull origin 2>&1",
+        "git fetch origin 2>&1 && curl x",
+        "git fetch origin 2>&1 | head",
+        "git fetch origin 2>&1; true",
+        "git fetch origin 2>&1 || true",
+        "git fetch origin 2>&1\ntrue",
+        "git fetch origin 2>&1 & true",
+        "X=1 git fetch origin 2>&1",
+        "command git fetch origin 2>&1",
+        "sh -c 'git fetch origin 2>&1'",
+        "git -C $(pwd) fetch origin 2>&1",
+    ] {
+        for home in [false, true] {
+            assert_eq!(
+                outside_of_with("Bash", &serde_json::json!({"command": command}), home),
+                Some(Source::Web),
+                "{command} home={home}"
+            );
+        }
+    }
+    for command in [
+        "git fetch origin 2>&1",
+        "git fetch -a origin",
+        "git fetch --append origin",
+    ] {
+        let input = serde_json::json!({"command": command});
+        assert_eq!(outside_of_with("Bash", &input, false), None, "{command}");
+        assert_eq!(
+            outside_of_with("Bash", &input, true),
+            Some(Source::Web),
+            "{command}"
+        );
+    }
+}

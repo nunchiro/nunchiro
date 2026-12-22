@@ -392,6 +392,100 @@ fn local_restart_drops_remote_child_authority_while_the_coordinator_survives() {
             .is_ok()
     );
 }
+/// A Lead's worker on the other Mac, started in a new worktree of a repository there.
+fn worktree_worker(p: &Pair, token: &str) -> Value {
+    for args in [
+        &["init"][..],
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+    ] {
+        let out = home::git_env::scrubbed("git")
+            .arg("-C")
+            .arg(&p.project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let worker = p
+        .call(
+            Some(token),
+            json!({"op":"start","session":{"kind":"shell","project":p.project,"label":"w","args":["/bin/cat"],"worktree":true}}),
+        )
+        .unwrap()["session"]
+        .clone();
+    assert_ne!(worker["cwd"], worker["project"], "{worker}");
+    worker
+}
+fn restart(h: &Harness) {
+    let out = h.cli(&["serve", "restart"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+// The other Mac's core is replaced while the Lead's core runs on: the Lead keeps its worker, and nobody else gets it.
+#[test]
+fn a_lead_keeps_its_worktree_worker_when_the_other_macs_core_restarts() {
+    let p = Pair::new();
+    let lead = p.coordinator();
+    let other = p.coordinator();
+    let worker = worktree_worker(&p, &lead);
+    let id = worker["id"].as_str().unwrap();
+    restart(&p.remote);
+    let get = p.call(Some(&lead), json!({"op":"agent_get","id":id}));
+    assert!(get.is_ok(), "agent get: {get:?}");
+    let rows = p.call(Some(&lead), json!({"op":"snapshot"})).unwrap();
+    assert_eq!(rows["sessions"][0]["id"], id, "{rows}");
+    let read = json!({"op":"agent_read","id":id,"source":"screen","lines":10});
+    p.call(Some(&lead), read.clone()).unwrap();
+    p.call(
+        Some(&lead),
+        json!({"op":"agent_prompt","id":id,"text":"still-here"}),
+    )
+    .unwrap();
+    home::wait_for("the prompt on the screen", Duration::from_secs(10), || {
+        p.call(Some(&lead), read.clone())
+            .is_ok_and(|r| r.to_string().contains("still-here"))
+    });
+    // Another Lead of the same Mac and a guessed id stay outside.
+    assert!(p.call(Some(&other), read.clone()).is_err());
+    let rows = p.call(Some(&other), json!({"op":"snapshot"})).unwrap();
+    assert_eq!(rows["sessions"], json!([]), "{rows}");
+    assert!(
+        p.call(Some(&lead), json!({"op":"agent_get","id":"guessed"}))
+            .is_err()
+    );
+    p.call(Some(&lead), json!({"op":"close","id":id})).unwrap();
+}
+// Both cores replaced: the Lead's core has a new epoch, so the restored link names a caller that is gone.
+#[test]
+fn both_cores_restarted_leave_the_worker_outside_the_leads_reach() {
+    let p = Pair::new();
+    let lead = p.coordinator();
+    let worker = worktree_worker(&p, &lead);
+    restart(&p.remote);
+    restart(&p.local);
+    let error = p
+        .call(Some(&lead), json!({"op":"agent_get","id":worker["id"]}))
+        .unwrap_err();
+    assert!(error.contains("outside remote session grants"), "{error}");
+    let rows = p.call(Some(&lead), json!({"op":"snapshot"})).unwrap();
+    assert_eq!(rows["sessions"], json!([]), "{rows}");
+}
 // DF-01: retrying the same start_receipt after a local core restart (fresh remote_epoch) must fail closed on the
 // destination without spawning a duplicate worker and without restoring remote child authority.
 #[test]

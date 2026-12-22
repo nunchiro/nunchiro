@@ -91,7 +91,6 @@ pub(crate) const SEATS_KEPT: usize = 40;
 pub const LEARNED_KEPT: usize = 2;
 /// Maximum pending durable owed wakes kept in `ledger.json` (oldest dropped on overflow).
 pub const OWED_MAX: usize = 256;
-const MOVES_MAX: usize = 1024;
 /// The same words to the same seat inside this window are one correction (the prompt paths can each report a send).
 const TOLD_TWICE_MS: u64 = 5_000;
 
@@ -364,7 +363,7 @@ impl Ledger {
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
             finalize_tasks(&before, &mut stored.tasks);
-            note_moves(before.values(), &mut stored);
+            note_moves(&before, &mut stored);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
             // Non-code board manual items are excluded so they never evict closed code-task history.
@@ -823,15 +822,35 @@ impl Ledger {
             .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
     }
 
-    /// The open task this session is a seat of, and a number that is another one after every change of it: a move away
-    /// and back gives the same task and a new number.
-    pub(crate) fn standing(&self, session: &str) -> Result<(Option<Task>, u64), String> {
+    pub(crate) fn standing(&self, session: &str) -> Result<(Option<Task>, Option<u64>), String> {
         let stored = self.read()?;
-        let task = stored
-            .tasks
-            .into_iter()
-            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session));
-        Ok((task, stored.moves.get(session).copied().unwrap_or(0)))
+        let moves = stored.moves.get(session).copied();
+        Ok((open_of(stored.tasks, session), moves))
+    }
+
+    pub(crate) fn watch(&self, session: &str) -> Result<(Option<Task>, Option<u64>), String> {
+        self.change_then(
+            |s| {
+                let new = !s.moves.contains_key(session);
+                if new {
+                    let next = s.moves.values().max().unwrap_or(&0) + 1;
+                    s.moves.insert(session.into(), next);
+                }
+                Ok(((), new))
+            },
+            |s, ()| {
+                let moves = s.moves.get(session).copied();
+                Ok((open_of(s.tasks.clone(), session), moves))
+            },
+        )
+    }
+
+    pub(crate) fn watch_only(&self, keep: impl Fn(&str) -> bool) -> Result<(), String> {
+        self.change(|s| {
+            let before = s.moves.len();
+            s.moves.retain(|session, _| keep(session));
+            Ok(((), s.moves.len() != before))
+        })
     }
 
     /// A lead's worktree joined its team: it goes to the open task of the same name, or to a task made for it.
@@ -1746,35 +1765,27 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
     }
 }
 
-fn note_moves<'a>(before: impl Iterator<Item = &'a Task>, stored: &mut Stored) {
-    use std::collections::{HashMap, HashSet};
-    fn stays<'a>(tasks: impl Iterator<Item = &'a Task>) -> HashMap<String, (String, bool)> {
+fn open_of(tasks: Vec<Task>, session: &str) -> Option<Task> {
+    tasks
+        .into_iter()
+        .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
+}
+
+fn note_moves(before: &std::collections::HashMap<String, Task>, stored: &mut Stored) {
+    fn stay<'a>(
+        mut tasks: impl Iterator<Item = &'a Task>,
+        session: &str,
+    ) -> Option<(&'a str, CustodyHolder)> {
         tasks
-            .filter(|t| t.closed.is_none())
-            .flat_map(|t| {
-                let owner = t.custody.holder == CustodyHolder::Owner;
-                let stay = (t.id.clone(), owner);
-                t.seats
-                    .iter()
-                    .map(move |s| (s.session.clone(), stay.clone()))
-            })
-            .collect()
+            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
+            .map(|t| (t.id.as_str(), t.custody.holder))
     }
-    let (was, is) = (stays(before), stays(stored.tasks.iter()));
-    let moved: HashSet<&String> = was
-        .keys()
-        .chain(is.keys())
-        .filter(|s| was.get(*s) != is.get(*s))
-        .collect();
     let mut next = stored.moves.values().copied().max().unwrap_or(0);
-    for session in moved {
-        next += 1;
-        stored.moves.insert(session.clone(), next);
-    }
-    while stored.moves.len() > MOVES_MAX {
-        let oldest = stored.moves.iter().min_by_key(|(_, n)| **n);
-        let oldest = oldest.map(|(s, _)| s.clone()).unwrap_or_default();
-        stored.moves.remove(&oldest);
+    for (session, number) in &mut stored.moves {
+        if stay(before.values(), session) != stay(stored.tasks.iter(), session) {
+            next += 1;
+            *number = next;
+        }
     }
 }
 

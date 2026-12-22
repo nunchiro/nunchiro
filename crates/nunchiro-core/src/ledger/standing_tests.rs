@@ -18,8 +18,10 @@ fn fix(name: &str) -> Fix {
     ));
     let place = home.join("proj");
     std::fs::create_dir_all(&place).unwrap();
+    let ledger = Ledger::open(&home);
+    ledger.watch("s1").unwrap();
     Fix {
-        ledger: Ledger::open(&home),
+        ledger,
         home,
         place,
     }
@@ -35,7 +37,7 @@ impl Fix {
             .seat_on(task, "s1", "w1", None, 1, &|_| true)
             .unwrap();
     }
-    fn stand(&self) -> (Option<String>, u64) {
+    fn stand(&self) -> (Option<String>, Option<u64>) {
         let (task, moves) = self.ledger.standing("s1").unwrap();
         (task.map(|t| t.id), moves)
     }
@@ -99,4 +101,17 @@ fn the_owner_taking_the_task_and_handing_it_back_is_a_move() {
     let after = f.stand();
     assert_eq!(after.0, before.0);
     assert_ne!(after.1, before.1);
+}
+
+#[test]
+fn a_watch_keeps_its_number_until_it_ends() {
+    let f = fix("watch");
+    let a = f.task("A");
+    let first = f.stand();
+    assert!(first.1.is_some());
+    f.ledger.watch("s1").unwrap();
+    assert_eq!(f.stand(), first, "watched already");
+    f.ledger.watch_only(|s| s != "s1").unwrap();
+    f.seat(&a);
+    assert_eq!(f.stand(), (Some(a), None));
 }

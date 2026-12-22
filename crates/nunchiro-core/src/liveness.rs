@@ -110,7 +110,8 @@ pub fn step_ms() -> u64 {
 pub const HOLD_DIGEST_MS: u64 = 5 * MIN;
 /// The most lines one episode gets.
 pub const LINES: u8 = 3;
-/// The status of an open item whose writer finished its turn: one line to the coordinator, never the writer.
+/// The status of an open item whose live writers all ended their turn, cleanly or not: one line to the coordinator (to
+/// the Digest when none can be told here), never to a writer.
 const FINISHED: &str = "finished";
 /// What a seat whose queued row waits behind the owner's draft shows (§2.5).
 pub const DRAFT_NOTE: &str = "held: your draft is in the box";
@@ -298,18 +299,26 @@ pub struct ItemFacts {
     pub owner_ask: bool,
     /// An open `Wait` with a live watch.
     pub wait_live: bool,
-    /// The live writer that holds the item.
+    /// The live writer that holds the item: one whose turn has not ended, when there is one.
     pub writer: Option<String>,
     /// A `Signal` or a verdict at `R`.
     pub settled: bool,
-    /// The writer rests after a turn that ended cleanly: it owes nothing until someone sends it more.
-    pub finished: bool,
+    /// The live writers whose last turn began on this item and ended, each with that turn's number.
+    pub ended: Vec<(String, u64)>,
+    /// The line about each of those turns already went.
+    pub told: bool,
     pub gate_needs_verdict: bool,
     pub verdict: Option<Verdict>,
     /// The coordinator, outside the item's tree.
     pub coordinator: Option<SeatView>,
     /// The item's tree: its seats and their descendants.
     pub seats: Vec<SeatView>,
+}
+
+impl ItemFacts {
+    fn has_ended(&self, seat: &str) -> bool {
+        self.ended.iter().any(|(w, _)| w == seat)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -369,8 +378,8 @@ fn table(item: &ItemFacts) -> Option<Next> {
         });
     }
     if let Some(w) = item.writer.as_ref().filter(|_| !item.settled) {
-        if item.finished {
-            return Some(row(NextActor::Coordinator, FINISHED, true));
+        if item.has_ended(w) {
+            return Some(row(NextActor::Coordinator, FINISHED, !item.told));
         }
         return Some(row(NextActor::Writer(w.clone()), "writing", true));
     }
@@ -459,7 +468,14 @@ pub fn watch(
     let Some(next) = next_actor(item) else {
         return (None, None);
     };
-    let key = format!("{}:{}:{}", item.id, item.revision, next.status);
+    // An ended turn is told once, whatever the revision does after it.
+    let at = if next.status == FINISHED {
+        let turns = item.ended.iter().map(|(w, turn)| format!("{w}@{turn}"));
+        turns.collect::<Vec<_>>().join("+")
+    } else {
+        item.revision.clone()
+    };
+    let key = format!("{}:{at}:{}", item.id, next.status);
     let mut ep = match was {
         Some(e) if e.key == key => e.clone(),
         _ => Episode {
@@ -508,11 +524,16 @@ pub fn watch(
         _ => coordinator,
     };
     let to = match ep.lines {
+        // A coordinator that is itself a writer that ended is not told: the line would start it again.
+        0 if next.status == FINISHED => Some(
+            coordinator
+                .filter(|c| !matches!(c.state, SeatState::Unknown | SeatState::Ended))
+                .filter(|c| !item.has_ended(&c.id))
+                .map_or(To::Digest, |c| To::Seat(c.id.clone())),
+        ),
         // Nothing can be typed into a seat the core cannot see: its A1 is counted and not sent, so A2 and A3 still go.
         0 => first
             .filter(|s| s.state != SeatState::Unknown)
-            // A coordinator seated as the writer that finished is not told of itself: the line would start it again.
-            .filter(|s| next.status != FINISHED || item.writer.as_ref() != Some(&s.id))
             .map(|s| To::Seat(s.id.clone())),
         // A2 goes to the parent seat; a root (or a coordinator seated as writer) has no distinct parent, so its A2 is
         // counted and not sent.

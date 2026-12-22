@@ -734,7 +734,7 @@ fn op_ask(
     let to_lead = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?
-        .ask_lead(&task.id, &item_ask);
+        .ask_lead(&task.id, &item_ask)?;
     if to_lead {
         return reply_task(registry, home, task);
     }
@@ -764,17 +764,47 @@ fn op_answer(
         return Err("only the user may answer an item question".into());
     }
     let task = resolve_item(ledger, who, &ask.id, false)?;
-    if task.closed.is_some() {
-        return Err(format!("task {} is closed", task.id));
-    }
     let ask_id = ask
         .item
         .as_ref()
         .and_then(|p| p.ask_id.as_deref())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("answer requires --ask <ask-id>")?;
+        .filter(|s| !s.is_empty());
     let answer = redact::redact_secrets(&ask.text).trim().to_string();
+    if let Some(ask_id) = ask_id.filter(|id| id.starts_with(crate::room::LEAD_FIRST)) {
+        if answer.chars().count() > crate::queue::DENY_NOTE_MAX {
+            return Err(
+                "an answer holds at most 500 characters: write it to a file and send the path"
+                    .into(),
+            );
+        }
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let card = sessions.queue.card_of_ask(&task.id, ask_id);
+        let item = card.map(String::from).ok_or_else(|| {
+            format!(
+                "item_changed: no question {ask_id} waits for you on task {}",
+                task.id
+            )
+        })?;
+        let answer = crate::queue::Answer::ChooseWith {
+            index: 0,
+            text: answer,
+        };
+        let request = crate::api::ApprovalReq::Answer {
+            item,
+            answer,
+            confirmed: true,
+        };
+        sessions.handle(request.into())?;
+        drop(sessions);
+        return reply_task(registry, home, task);
+    }
+    if task.closed.is_some() {
+        return Err(format!("task {} is closed", task.id));
+    }
+    let ask_id = ask_id.ok_or("answer requires --ask <ask-id>")?;
     if answer.is_empty() {
         return Err("an answer requires non-empty text".into());
     }

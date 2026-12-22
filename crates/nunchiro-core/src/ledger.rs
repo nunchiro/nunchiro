@@ -825,6 +825,14 @@ impl Ledger {
             .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
     }
 
+    /// Deadlocks when `f` changes the ledger or waits for the session registry.
+    pub(crate) fn hold_still<T>(&self, f: impl FnOnce() -> T) -> Result<T, String> {
+        let _one = CHANGE
+            .lock()
+            .map_err(|_| "ledger unavailable".to_string())?;
+        Ok(f())
+    }
+
     pub(crate) fn standing(&self, session: &str) -> Result<(Option<Task>, Option<u64>), String> {
         let stored = self.read()?;
         let moves = stored.moves.get(session).copied();

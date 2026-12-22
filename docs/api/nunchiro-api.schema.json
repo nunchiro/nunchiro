@@ -9770,6 +9770,16 @@
         "kind": {
           "$ref": "#/$defs/RoomKind"
         },
+        "question": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionNote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reply_to": {
           "type": [
             "string",
@@ -13492,6 +13502,41 @@
         "key"
       ],
       "type": "object"
+    },
+    "QuestionNote": {
+      "properties": {
+        "copy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hooks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "QuestionOutcome": {
+      "enum": [
+        "answered",
+        "moved",
+        "withdrawn"
+      ],
+      "type": "string"
     },
     "QueueDecision": {
       "properties": {

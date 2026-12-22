@@ -236,7 +236,7 @@ impl Queue {
 /// dialog's tail (Claude 2.1.326 draws a rule above "4. Chat about this"), not the question.
 /// Look 11-18 v9 B N-S2-1/2: a long question is wrapped inside Claude's box or cut short on screen, so the whole
 /// question is never one run of the screen's words; its opening (the first 8 words, box gutters dropped) is enough.
-pub(super) fn asked_on_screen(kind: &Kind, input: &str, screen: &str) -> bool {
+pub(crate) fn asked_on_screen(kind: &Kind, input: &str, screen: &str) -> bool {
     const OPENING: usize = 8;
     let words = |t: &str| {
         t.split(|c: char| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))

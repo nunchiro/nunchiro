@@ -7,6 +7,12 @@ use crate::sessions::tests::wait_for;
 const LINE: &str = "a question of a worker waits for you: run nunchiro agent check";
 const MINUTE: u64 = 60_000;
 
+mod answer;
+mod clock;
+mod crash;
+mod refusal;
+mod storage;
+
 /// `Fix::room` whose lead is the Lead of the project `p`, with the worker `w1` on the open task "Port".
 fn led(name: &str) -> (Fix, String, String, String) {
     let (mut f, lead, worker, _) = Fix::room(name);
@@ -49,13 +55,76 @@ fn change(f: &Fix, task: &str, edit: impl FnOnce(&mut crate::ledger::Task)) {
         })
         .unwrap();
 }
-/// The worker's question, as its hook sends it: the room ask's id.
+fn new_event() -> String {
+    crate::store::new_id().unwrap()
+}
+fn words(event: &str, text: &str) -> Value {
+    let mut payload = question("AskUserQuestion");
+    payload["tool_input"]["questions"][0]["question"] = text.into();
+    // With it the screen and the hook would make two cards.
+    payload.as_object_mut().unwrap().remove("agent_id");
+    payload["nunchiro_event_id"] = event.into();
+    payload["nunchiro_created"] = queue::now_ms().into();
+    payload
+}
+fn ask_id(refusal: &Value) -> String {
+    let said = &refusal["hookSpecificOutput"]["permissionDecisionReason"];
+    let said = said.as_str().unwrap().strip_prefix("sent as ask ").unwrap();
+    said.split(' ').next().unwrap().into()
+}
+fn told(f: &mut Fix, worker: &str, payload: Value, sent: bool) {
+    let hook = Request::Session(crate::api::SessionReq::Hook {
+        id: worker.into(),
+        event: "PreToolUse".into(),
+        payload,
+    });
+    lead_first::question_told(&mut f.core, hook, sent);
+}
+fn asks_for(f: &mut Fix, worker: &str, text: &str) -> Option<String> {
+    let payload = words(&new_event(), text);
+    let refusal = hook(f, worker, "PreToolUse", payload.clone())?;
+    told(f, worker, payload, true);
+    Some(ask_id(&refusal))
+}
 fn asks(f: &mut Fix, worker: &str) -> String {
-    let d = hook(f, worker, "PreToolUse", question("AskUserQuestion")).expect("to the Lead");
-    let said = d["hookSpecificOutput"]["permissionDecisionReason"].clone();
-    let said = said.as_str().unwrap();
-    let id = said.strip_prefix("sent as ask ").unwrap().split(' ').next();
-    id.unwrap().into()
+    asks_for(f, worker, "Which port?").expect("to the Lead")
+}
+fn at(f: &Fix) -> String {
+    let list = serde_json::to_value(&f.core.room.lead.list).unwrap();
+    match &list[0]["at"] {
+        Value::String(at) => at.clone(),
+        Value::Object(at) => at.keys().next().unwrap().clone(),
+        _ => "none".into(),
+    }
+}
+/// As a crash: the agents run on.
+fn restart(f: &mut Fix) {
+    restart_over(f, |_| ());
+}
+fn restart_over(f: &mut Fix, files: impl FnOnce(&Path)) {
+    let spare = f.home.join("spare");
+    fs::create_dir_all(&spare).unwrap();
+    let mut core = std::mem::replace(&mut f.core, Sessions::open(&spare).unwrap());
+    core.leave().unwrap();
+    drop(core);
+    files(&f.home);
+    f.core = Sessions::open(&f.home).unwrap();
+}
+fn older(f: &mut Fix, ms: u64) {
+    f.core.room.lead.list[0].ask.at -= ms;
+    let bytes = serde_json::to_vec(&f.core.room.lead.list).unwrap();
+    fs::write(questions_file(&f.home), bytes).unwrap();
+}
+fn questions_file(home: &Path) -> PathBuf {
+    home.join("room").join("questions.json")
+}
+fn answers(f: &Fix, worker: &str) -> Vec<String> {
+    let room = f.core.room_project(worker).unwrap();
+    let all = Log::open(&f.home, &room).read().unwrap().into_iter();
+    let mine = all.filter(|m| m.to == worker && m.body.contains(" answered your question"));
+    let owed = Ledger::open(&f.home).owed_wakes().unwrap().into_iter();
+    let owed = owed.filter(|w| w.to == worker && w.line.starts_with("Owner answered ask "));
+    mine.map(|m| m.body).chain(owed.map(|w| w.line)).collect()
 }
 fn reply(f: &mut Fix, by: &str, ask: &str, body: &str) -> Result<Vec<Message>, String> {
     f.call(
@@ -119,7 +188,10 @@ fn a_question_goes_to_the_lead_who_answers_it() {
     for (n, (kind, tool)) in tools.into_iter().enumerate() {
         let (mut f, lead, worker, _) = led(&format!("lf-go{n}"));
         f.core.entries.get_mut(&worker).unwrap().meta.kind = kind;
-        let d = hook(&mut f, &worker, "PreToolUse", question(tool)).expect("denied");
+        let mut payload = words(&new_event(), "Which port?");
+        payload["tool_name"] = tool.into();
+        let d = hook(&mut f, &worker, "PreToolUse", payload.clone()).expect("denied");
+        told(&mut f, &worker, payload, true);
         assert_eq!(
             d["hookSpecificOutput"]["permissionDecisionReason"],
             "sent as ask m1 to your lead; end your turn, the answer arrives as a message"
@@ -132,7 +204,7 @@ fn a_question_goes_to_the_lead_who_answers_it() {
             .body
             .split_once("reply <this id> \"ask the owner\"\n")
             .unwrap();
-        assert_eq!(text, "Which port?\n  1. 8080: the default\n  2. 9090");
+        assert_eq!(text, "> Which port?\n>   1. 8080: the default\n>   2. 9090");
         assert!(
             head.contains("the worker's, not the owner's") && head.contains(" · request "),
             "{head}"
@@ -142,9 +214,9 @@ fn a_question_goes_to_the_lead_who_answers_it() {
         assert_eq!(got.len(), 1, "{got:?}");
         assert_eq!(
             got[0].body,
-            "The Lead answered your question \"Which port?\": 9090"
+            "The Lead answered your question: Which port?\n> 9090"
         );
-        f.core.room.lead.list[0].ask.at -= 60 * MINUTE;
+        assert!(f.core.room.lead.list.is_empty(), "its record ends");
         pass(&mut f);
         assert!(cards(&f).is_empty(), "answered: never in Decisions");
         assert!(
@@ -178,7 +250,7 @@ fn the_open_task_decides_before_the_parent() {
     assert_eq!(first(&f).lead, lead);
     reply(&mut f, &lead, &ask, "8080").unwrap();
     let got = check(&mut f, &other);
-    assert!(got[0].body.ends_with(": 8080"), "{got:?}");
+    assert!(got[0].body.ends_with("\n> 8080"), "{got:?}");
     // Its own worker on a task of a project without a Lead: the parent does not count, so today's way holds.
     let (mut f, _, worker, _) = led("lf-other-place");
     let elsewhere = task_in_q(&f);
@@ -219,7 +291,7 @@ fn three_minutes_after_the_line_the_question_is_the_owners_once() {
     let (mut f, lead, worker, task) = led("lf-3min");
     let ask = asks(&mut f, &worker);
     pass(&mut f);
-    f.core.room.lead.list[0].ask.at -= 60 * MINUTE;
+    f.core.room.lead.list[0].ask.at -= 12 * MINUTE;
     let at = first(&f).delivered.expect("delivered");
     f.core.room.lead.list[0].delivered = Some(at - 3 * MINUTE + 2_000);
     pass(&mut f);
@@ -238,9 +310,8 @@ fn three_minutes_after_the_line_the_question_is_the_owners_once() {
     assert!(check(&mut f, &worker).is_empty());
     owner(&mut f, &shown[0].0, Answer::Choose { index: 1 }).unwrap();
     assert!(cards(&f).is_empty());
-    let owed = Ledger::open(&f.home).owed_wakes().unwrap();
-    assert!(owed[0].line.starts_with("Owner answered ask ") && owed[0].line.ends_with(": 9090"));
-    assert_eq!(owed[0].to, worker);
+    let got = answers(&f, &worker);
+    assert!(got.len() == 1 && got[0].starts_with("The owner answered"));
 }
 
 #[test]
@@ -258,7 +329,7 @@ fn a_question_without_a_task_gets_one_card_of_its_own() {
     let got = check(&mut f, &worker);
     assert_eq!(
         got[0].body,
-        "The owner answered your question \"Which port?\": 8080"
+        "The owner answered your question: Which port?\n> 8080"
     );
     assert!(cards(&f).is_empty());
     assert!(reply(&mut f, &lead, &ask, "9090").is_err());
@@ -425,7 +496,8 @@ fn any_change_of_the_task_ends_the_assignment() {
             let ask = asks(&mut f, &worker);
             pass(&mut f);
             if restart {
-                f.core.room = State::load(&f.home);
+                self::restart(&mut f);
+                pass(&mut f);
                 assert_eq!(first(&f).message, ask, "stored");
             }
             act(&f, &worker, &a);
@@ -463,9 +535,9 @@ fn a_restart_keeps_the_assignment_and_its_clock() {
     pass(&mut f);
     let kept = f.core.room.lead.list.clone();
     assert!(kept[0].delivered.is_some());
-    f.core.room = State::load(&f.home);
-    assert_eq!(f.core.room.lead.list, kept);
+    restart(&mut f);
     pass(&mut f);
+    assert_eq!(f.core.room.lead.list, kept);
     assert_eq!(lines(&f, &lead).len(), 1, "told once");
     reply(&mut f, &lead, &ask, "8080").unwrap();
     // A core that comes back without its agents: the owner has the question.
@@ -479,18 +551,6 @@ fn a_restart_keeps_the_assignment_and_its_clock() {
 }
 
 #[test]
-fn a_line_a_restart_canceled_is_sent_again() {
-    let (mut f, lead, worker, _) = led("lf-resend");
-    f.core.queue.acp_turn(&lead, true).unwrap();
-    asks(&mut f, &worker);
-    let send = first(&f).send.clone().unwrap();
-    f.core.finish_send(&lead, &send, "canceled").unwrap();
-    f.core.room = State::load(&f.home);
-    pass(&mut f);
-    assert_eq!(lines(&f, &lead), ["canceled", "queued"]);
-}
-
-#[test]
 fn two_questions_are_two_assignments_and_two_cards() {
     let (mut f, lead, worker, task) = led("lf-two");
     let a = asks(&mut f, &worker);
@@ -499,9 +559,7 @@ fn two_questions_are_two_assignments_and_two_cards() {
         a,
         "the same question again is the same ask"
     );
-    let mut second = question("AskUserQuestion");
-    second["tool_input"]["questions"][0]["question"] = "Which host?".into();
-    hook(&mut f, &worker, "PreToolUse", second).unwrap();
+    asks_for(&mut f, &worker, "Which host?").unwrap();
     assert_eq!(f.core.room.lead.list.len(), 2);
     let b = f.core.room.lead.list[1].message.clone();
     for ask in [&a, &b] {
@@ -529,23 +587,10 @@ fn the_question_of_a_closed_worker_leaves_no_card() {
     f.core.entries.get_mut(&worker).unwrap().meta.state = SessionState::Closed;
     pass(&mut f);
     assert!(cards(&f).is_empty());
-    let lost = log(&f).into_iter().find(|m| m.kind == Kind::Lost).unwrap();
-    assert_eq!((lost.to, lost.reply_to), (lead, Some(ask)));
-}
-
-#[test]
-fn a_deny_that_does_not_reach_the_worker_takes_the_question_from_the_lead() {
-    let (mut f, lead, worker, _) = led("lf-unsent");
-    let ask = asks(&mut f, &worker);
-    let hook = Request::Session(crate::api::SessionReq::Hook {
-        id: worker.clone(),
-        event: "PreToolUse".into(),
-        payload: question("AskUserQuestion"),
-    });
-    lead_first::question_unsent(&mut f.core, hook).unwrap();
-    pass(&mut f);
-    assert_eq!((questions(&f, &worker), cards(&f).len()), (1, 0), "once");
-    assert!(reply(&mut f, &lead, &ask, "8080").is_err());
+    let end = log(&f).pop().unwrap();
+    assert_eq!(end.outcome(), Some(crate::room::Outcome::Withdrawn));
+    assert_eq!(end.reply_to, Some(ask));
+    assert!(check(&mut f, &lead).is_empty());
 }
 
 #[test]
@@ -598,21 +643,12 @@ fn a_session_that_waits_for_its_lead_says_so() {
     assert!(!asking(&f));
 }
 
-/// `task ask` through the request the socket serves.
-fn task_ask(f: &mut Fix, by: &str, task: &str) {
-    let spare = f.home.join("spare");
-    fs::create_dir_all(&spare).unwrap();
-    let core = std::mem::replace(&mut f.core, Sessions::open(&spare).unwrap());
-    let caller = crate::grants::Caller {
-        id: by.into(),
-        project: core.entries[by].meta.project.clone(),
-    };
-    let core = std::sync::Mutex::new(core);
-    let ask = Request::Task {
-        operation: "ask".into(),
+fn task_request(operation: &str, task: &str, text: &str) -> Request {
+    Request::Task {
+        operation: operation.into(),
         id: Some(task.into()),
-        text: "Which port?".into(),
-        accept: vec!["8080".into(), "9090".into()],
+        text: text.into(),
+        accept: vec![],
         project: None,
         path: None,
         session: None,
@@ -627,10 +663,28 @@ fn task_ask(f: &mut Fix, by: &str, task: &str) {
         account: None,
         after: vec![],
         item: None,
-    };
-    let reply = crate::ledger::dispatch(&core, Some(&caller), ask);
+    }
+}
+/// A task request as the socket serves it; `by` is the session that sends it, `None` the owner.
+fn serve_task(f: &mut Fix, by: Option<&str>, request: Request) -> Response {
+    let spare = f.home.join("spare");
+    fs::create_dir_all(&spare).unwrap();
+    let core = std::mem::replace(&mut f.core, Sessions::open(&spare).unwrap());
+    let caller = by.map(|by| crate::grants::Caller {
+        id: by.into(),
+        project: core.entries[by].meta.project.clone(),
+    });
+    let core = std::sync::Mutex::new(core);
+    let reply = crate::ledger::dispatch(&core, caller.as_ref(), request);
     f.core = core.into_inner().unwrap();
-    reply.unwrap();
+    reply
+}
+fn task_ask(f: &mut Fix, by: &str, task: &str) {
+    let mut request = task_request("ask", task, "Which port?");
+    if let Request::Task { accept, .. } = &mut request {
+        *accept = vec!["8080".into(), "9090".into()];
+    }
+    serve_task(f, Some(by), request).unwrap();
 }
 
 #[test]
@@ -643,21 +697,18 @@ fn task_ask_of_a_worker_goes_to_the_lead_first() {
     assert_eq!(open(), None, "the task does not need the owner");
     let ask = check(&mut f, &lead).pop().unwrap();
     assert!(
-        ask.body.ends_with("\nWhich port?\n  1. 8080\n  2. 9090"),
+        ask.body
+            .ends_with("\n> Which port?\n>   1. 8080\n>   2. 9090"),
         "{}",
         ask.body
     );
     reply(&mut f, &lead, &ask.id, "1").unwrap();
-    assert!(check(&mut f, &worker)[0].body.ends_with(": 8080"));
+    assert!(check(&mut f, &worker)[0].body.ends_with("\n> 8080"));
     task_ask(&mut f, &worker, &task);
     let again = first_open(&f);
     reply(&mut f, &lead, &again, "ask the owner").unwrap();
-    assert_eq!(cards(&f).len(), 1);
-    assert_eq!(
-        open().unwrap().options,
-        ["8080", "9090"],
-        "as task ask does today"
-    );
+    assert_eq!(cards(&f)[0].1, task);
+    assert_eq!(open(), None, "the card has an id of its own");
     // The Lead's own ask, and a worker's with no Lead, go to the owner as today.
     let (mut f, lead, worker, task) = led("lf-taskask-own");
     task_ask(&mut f, &lead, &task);
@@ -675,31 +726,10 @@ fn first_open(f: &Fix) -> String {
 }
 
 #[test]
-fn a_full_list_moves_the_right_question() {
-    let (mut f, _, worker, task) = led("lf-full");
-    asks(&mut f, &worker);
-    let mut last = f.core.room.lead.list.remove(0);
-    let mut gone = last.clone();
-    gone.ask.by = "gone".into();
-    let mut open = last.clone();
-    open.at = At::Owner;
-    last.delivered = Some(last.ask.at - 3 * MINUTE);
-    let list = &mut f.core.room.lead.list;
-    list.push(gone);
-    list.extend(std::iter::repeat_n(open, 256));
-    list.push(last);
-    pass(&mut f);
-    assert_eq!(cards(&f)[0].1, task);
-    assert_eq!(f.core.room.lead.list.last().unwrap().at, At::Done);
-}
-
-#[test]
 fn the_board_says_that_the_worker_waits_for_its_lead() {
-    let board = |f: &Fix, id: &str| {
-        let sessions = f.core.snapshot_sessions();
+    let board = |f: &mut Fix, id: &str| {
         let request = Request::Board(crate::api::BoardReq::BoardSnapshot);
-        let Ok(Reply::BoardSnapshot { board }) = crate::board::handle(&f.home, &sessions, request)
-        else {
+        let Ok(Reply::BoardSnapshot { board }) = f.core.handle(request) else {
             panic!("no board")
         };
         let board = serde_json::to_value(board).unwrap();
@@ -709,15 +739,26 @@ fn the_board_says_that_the_worker_waits_for_its_lead() {
     let (mut f, lead, worker, task) = led("lf-board");
     let ask = asks(&mut f, &worker);
     turn(&mut f, &worker);
-    let card = board(&f, &task);
+    let card = board(&mut f, &task);
     let said = "waits for its Lead";
     assert_eq!(
         (&card["item_status"], &card["why"], &card["wait_note"]),
         (&json!("waiting"), &json!(said), &json!(said))
     );
+    assert_eq!(card["lead_wait"], true, "the note is the core's own");
+    change(&f, &task, |t| {
+        let on = crate::ledger::WaitOn::Other;
+        t.wait = Some(crate::ledger::Wait::new(on, said, "user", 1).unwrap());
+    });
+    let card = board(&mut f, &task);
+    assert_eq!(
+        (&card["wait_note"], &card["lead_wait"]),
+        (&json!(said), &json!(false))
+    );
+    change(&f, &task, |t| t.wait = None);
     assert_eq!(f.core.seat_now(&worker).state, "asks_lead");
     reply(&mut f, &lead, &ask, "ask the owner").unwrap();
-    let card = board(&f, &task);
+    let card = board(&mut f, &task);
     assert_eq!(
         (&card["item_status"], &card["wait_note"]),
         (&json!("needs_you"), &json!(null))
@@ -725,7 +766,7 @@ fn the_board_says_that_the_worker_waits_for_its_lead() {
     let (mut f, lead, worker) = loose("lf-board-loose");
     let ask = asks(&mut f, &worker);
     turn(&mut f, &worker);
-    assert_eq!(board(&f, &worker)["wait_note"], said);
+    assert_eq!(board(&mut f, &worker)["wait_note"], said);
     reply(&mut f, &lead, &ask, "8080").unwrap();
-    assert_eq!(board(&f, &worker)["wait_note"], json!(null));
+    assert_eq!(board(&mut f, &worker)["wait_note"], json!(null));
 }

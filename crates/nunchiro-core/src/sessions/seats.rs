@@ -793,11 +793,13 @@ impl Sessions {
             live && self.queue.attention(id).working,
             asks.iter().map(|i| &i.kind),
         );
-        let asks_lead = state == "waiting" && super::room::waits(self, id);
-        crate::ledger::SeatNow {
-            live,
-            state: if asks_lead { "asks_lead" } else { state },
-        }
+        let rests = state == "waiting";
+        let state = match state {
+            _ if live && super::room::waits_for_owner(self, id) => "question",
+            _ if rests && super::room::waits(self, id) => "asks_lead",
+            _ => state,
+        };
+        crate::ledger::SeatNow { live, state }
     }
     /// Ask the owner to approve this revision with its review evidence and any fallback reason.
     pub(crate) fn ask_merge(
@@ -871,7 +873,7 @@ impl Sessions {
     /// Retires the open Decision card for `task`'s item ask (when answered or closed).
     pub(crate) fn retire_item_ask(&mut self, task: &str) -> Result<(), String> {
         self.queue.answer_owner(
-            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task && !ask_id.starts_with(queue::LEAD_FIRST)),
+            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task && !ask_id.starts_with(crate::room::LEAD_FIRST)),
         )
     }
     /// A closed task has no merge card: a task the user dropped kept its card, and a yes there would have kept

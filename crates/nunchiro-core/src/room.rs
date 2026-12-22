@@ -42,6 +42,7 @@ pub fn notice(n: usize) -> String {
     format!("{n} {}", if n == 1 { NOTICE_ONE } else { NOTICE_TAIL })
 }
 const THREAD_MAX: usize = 40;
+pub(crate) const LEAD_FIRST: &str = "lf-";
 /// The room log's size cap: past it agents are refused and the person is told once.
 pub const LOG_MAX_MESSAGES: usize = 10_000;
 pub const LOG_MAX_BYTES: u64 = 8 << 20;
@@ -116,6 +117,27 @@ pub struct Message {
     /// in the room would read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionNote>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(test, schemars(rename = "QuestionOutcome"))]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Answered,
+    Moved,
+    Withdrawn,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct QuestionNote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<PathBuf>,
 }
 /// What happened to a lead's team. `worktree` is the worktree's folder; `seat` the sub-bot's session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +173,12 @@ pub(crate) fn advance_note(line: &str, seat: Option<&str>) -> TeamNote {
 impl Message {
     fn talk(&self) -> bool {
         matches!(self.kind, Kind::Message | Kind::Ask | Kind::Reply)
+    }
+    pub(crate) fn asked_first(&self) -> bool {
+        self.thread.starts_with(LEAD_FIRST)
+    }
+    pub(crate) fn outcome(&self) -> Option<Outcome> {
+        self.question.as_ref()?.outcome
     }
 }
 
@@ -440,6 +468,7 @@ impl Log {
             None,
             send,
             self.changed.take(),
+            None,
         )
     }
     fn append(&self, draft: Draft) -> Result<Message, String> {
@@ -450,16 +479,13 @@ impl Log {
         self.changed.set(plugin);
         self
     }
-    fn append_changed(&self, draft: Draft) -> Result<Message, String> {
-        self.append_full(draft, None, None, self.changed.take())
-    }
     fn append_noted(
         &self,
         draft: Draft,
         team: Option<TeamNote>,
         send: Option<String>,
     ) -> Result<Message, String> {
-        self.append_full(draft, team, send, None)
+        self.append_full(draft, team, send, None, None)
     }
     fn append_full(
         &self,
@@ -467,12 +493,14 @@ impl Log {
         team: Option<TeamNote>,
         send: Option<String>,
         changed_by: Option<String>,
+        question: Option<QuestionNote>,
     ) -> Result<Message, String> {
         let id = format!("m{}", self.with(|log, _| log.len())? + 1);
         let message = Message {
             team,
             send,
             changed_by,
+            question,
             thread: draft.thread.unwrap_or_else(|| id.clone()),
             id,
             kind: draft.kind,
@@ -517,8 +545,20 @@ impl Log {
     pub fn event(&self, draft: Draft) -> Result<Message, String> {
         self.append(draft)
     }
+    pub(crate) fn ask_first(&self, draft: Draft, note: QuestionNote) -> Result<Message, String> {
+        self.guarded(draft, Some(note))
+    }
+    pub(crate) fn end_first(&self, draft: Draft, note: QuestionNote) -> Result<Message, String> {
+        self.append_full(draft, None, None, None, Some(note))
+    }
     /// The guarded add: size, thread name, room size, the per-seat queue cap, repeats and the round caps.
     pub fn add(&self, draft: Draft) -> Result<Message, String> {
+        if (draft.thread.as_ref()).is_some_and(|t| t.starts_with(LEAD_FIRST)) {
+            return Err("a thread lf-... is a question that went to a Lead first: only its own answer goes there".into());
+        }
+        self.guarded(draft, None)
+    }
+    fn guarded(&self, draft: Draft, note: Option<QuestionNote>) -> Result<Message, String> {
         if draft.body.len() > BODY_MAX {
             return Err("body over 8 KB: write it to a file and send the path".into());
         }
@@ -549,12 +589,17 @@ impl Log {
             }
             round_cap(log, &draft)
         })?;
-        self.settle(verdict, draft)
+        self.settle(verdict, draft, note)
     }
     /// A refusal may carry one note for the person; it is appended before the refusal returns.
-    fn settle(&self, verdict: Verdict, draft: Draft) -> Result<Message, String> {
+    fn settle(
+        &self,
+        verdict: Verdict,
+        draft: Draft,
+        note: Option<QuestionNote>,
+    ) -> Result<Message, String> {
         match verdict {
-            Ok(()) => self.append_changed(draft),
+            Ok(()) => self.append_full(draft, None, None, self.changed.take(), note),
             Err((reason, note)) => {
                 if let Some(note) = note {
                     self.append(*note)?;
@@ -747,6 +792,21 @@ pub fn is_hook_output(event: &str, output: &serde_json::Value) -> bool {
 /// `Err` holds the reason and, when the person must hear of it, the note to append.
 type Verdict = Result<(), (String, Option<Box<Draft>>)>;
 
+pub(crate) fn asked_first_events(home: &Path) -> std::collections::BTreeSet<String> {
+    let rooms = fs::read_dir(home.join("room"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    let logs = rooms.filter_map(|room| fs::read(room.path().join("log.jsonl")).ok());
+    let mut events = std::collections::BTreeSet::new();
+    for log in logs {
+        let lines = log.split(|b| *b == b'\n');
+        let messages = lines.filter_map(|l| serde_json::from_slice::<Message>(l).ok());
+        events.extend(messages.filter_map(|m| m.question).flat_map(|q| q.hooks));
+    }
+    events
+}
+
 fn note(from: &str, thread: &str, body: String) -> Option<Box<Draft>> {
     Some(Box::new(Draft {
         kind: Kind::Cap,
@@ -858,11 +918,10 @@ fn round_cap(log: &[Message], draft: &Draft) -> Verdict {
 
 fn taken_back(log: &[Message], ask: &Message) -> bool {
     ask.kind == Kind::Ask
-        && log.iter().rev().any(|m| {
-            m.kind == Kind::Reply
-                && m.created_by == By::Core
-                && m.reply_to.as_deref() == Some(&ask.id)
-        })
+        && log
+            .iter()
+            .rev()
+            .any(|m| m.outcome().is_some() && m.reply_to.as_deref() == Some(&ask.id))
 }
 fn unread(log: &[Message], cursors: &BTreeMap<String, usize>, seat: &str) -> Vec<Message> {
     let from = cursors.get(seat).copied().unwrap_or(0).min(log.len());
@@ -1361,7 +1420,7 @@ mod tests {
         let (log, home) = self::log("roomfull");
         fs::create_dir_all(&log.dir).unwrap();
         let line = |i: usize| {
-            let mut m = serde_json::to_string(&Message {
+            let m = serde_json::to_string(&Message {
                 id: format!("m{i}"),
                 kind: Kind::Message,
                 from: format!("a{i}"),
@@ -1374,10 +1433,10 @@ mod tests {
                 team: None,
                 send: None,
                 changed_by: None,
+                question: None,
             })
             .unwrap();
-            m.push('\n');
-            m
+            m + "\n"
         };
         let full: String = (1..=LOG_MAX_MESSAGES).map(line).collect();
         fs::write(log.dir.join("log.jsonl"), full).unwrap();

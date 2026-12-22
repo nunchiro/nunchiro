@@ -768,7 +768,9 @@ pub(super) fn item_name(task: &str, title: &str) -> String {
 }
 
 fn same_item_ask((task, id): (&str, &str), (t, a): (&str, &str)) -> bool {
-    let alone = [id, a].iter().any(|id| id.starts_with(LEAD_FIRST));
+    let alone = [id, a]
+        .iter()
+        .any(|id| id.starts_with(crate::room::LEAD_FIRST));
     task == t && (!alone || id == a)
 }
 
@@ -952,7 +954,9 @@ fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     }
 }
 
-pub(crate) const LEAD_FIRST: &str = "lead-";
+pub(crate) fn card_fits(ask: &OwnerAsk) -> bool {
+    owner_text(ask).len() <= super::OWNER_TEXT
+}
 
 impl Queue {
     /// The core home this queue is stored in.
@@ -961,6 +965,10 @@ impl Queue {
     }
     // v1a-23: owner items. One per subject (a new hash replaces the old ask) or per project; never a session item,
     // so `decision` (the only lookup session callers reach) cannot find them.
+    pub(crate) fn card_of_ask(&self, task: &str, ask: &str) -> Option<&str> {
+        let mine = |i: &&Decision| matches!(&i.owner, Some(OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task && ask_id == ask);
+        self.disk.owner.iter().find(mine).map(|i| i.id.as_str())
+    }
     pub fn owner_items(&self) -> Vec<Decision> {
         self.disk.owner.iter().map(|i| self.with_yes(i)).collect()
     }

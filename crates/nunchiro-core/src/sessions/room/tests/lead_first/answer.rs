@@ -1,6 +1,6 @@
 //! Which question, who may answer it, and the words in both directions.
-use super::lead_first::faults;
 use super::*;
+use crate::room::faults;
 
 #[test]
 fn the_same_words_for_another_task_are_another_question() {
@@ -68,7 +68,7 @@ fn no_agent_writes_into_the_thread_of_a_question() {
     let ask = asks(&mut f, &worker);
     f.core.room.lead.list.clear();
     let refused = reply(&mut f, &lead, &ask, "8080").unwrap_err();
-    assert!(refused.contains("too late"), "{refused}");
+    assert!(refused.contains("try again"), "{refused}");
     assert!(answers(&f, &worker).is_empty());
 }
 #[test]
@@ -119,12 +119,18 @@ fn no_task_changes_while_an_answer_is_saved() {
             });
             let early = changed.recv_timeout(Duration::from_millis(300));
             assert!(early.is_err(), "the owner took the task in between");
-        } else if writes == 2 {
-            assert!(changed.recv_timeout(Duration::from_secs(20)).unwrap());
         }
     })));
     reply(&mut f, &lead, &ask, "9090").unwrap();
     faults::on_write(None);
+    let holder = || {
+        Ledger::open(&f.home)
+            .of_seat(&worker)
+            .unwrap()
+            .custody
+            .holder
+    };
+    wait_for("the owner's task", &mut || holder() == CustodyHolder::Owner);
     assert_eq!(answers(&f, &worker).len(), 1);
 }
 #[test]

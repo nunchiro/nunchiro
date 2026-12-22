@@ -575,24 +575,29 @@ Lead first: when the project has a live Lead (Claude, Codex or ACP), such a ques
 does `task ask` of a worker. The worker's open task decides the project; only a worker without an open task is heard
 through its parent, and only when that parent is the Lead. The question is a room `ask` in a thread of its own and does
 not appear in Decisions. It starts with a header of the core (the text is the worker's, whether the worker read outside
-content, a short hash of the request); every line of the worker's text starts with `> `, and so does every line of the
-answer. The Lead gets the line `a question of a worker waits for you: run nunchiro agent check`: a Claude Lead in a turn
-takes it into the turn, any other Lead gets it when its turn ends. The core never presses Esc and never cancels a turn
-for it. The Lead answers with `nunchiro agent reply <id> "<an option, its number or your words>"`; the worker reads "The
-Lead answered your question: ...". `nunchiro agent reply <id> "ask the owner"` passes it on. The question moves to
-Decisions once, and from then on only the owner answers it: 3 minutes after the line reached the Lead, 10 minutes after
-the question when the line did not reach it, at the latest 13 minutes after the question, or at once when somebody takes
-the line back, when the clock was set back over a restart, when the Lead stops, fails, is at its usage limit, waits on a
-card itself or has text in its input box, when the owner takes the task, when the project gets another Lead, or when the
-worker's task changes in any way (also away and back). A line that has not reached the Lead is taken back. A later
-`agent reply` is refused with the reason. If the Lead is in one of these states when the question is asked, the person
-gets it as without a Lead. The record is kept in `room/questions.json`, so a restart keeps the question and its clock;
-what the rooms and the cards say wins over it, and a question whose record is lost or not readable goes to the owner.
-The Lead can answer only after the worker's tool call was surely refused; when that is not known, the worker's own
-terminal keeps the question if it shows it, else the owner gets it. At most 256 questions are open at a time; more, and
-a question too long for a card, go to the person as without a Lead. No agent can write to a thread `lf-...`. The
-30-minute `timeout` event does not apply to these asks. While it waits, the Board shows "waits for its Lead" on the task
-or session. A question that needs more than accept or decline over ACP stays with the person.
+content); every line of the worker's text starts with `> `, and so does every line of the answer. The Lead gets the line
+`a question of a worker waits for you: run nunchiro agent check`: a Claude Lead in a turn takes it into the turn, any
+other Lead gets it when its turn ends. The core never presses Esc and never cancels a turn for it. The Lead answers with
+`nunchiro agent reply <id> "<an option, its number or your words>"`; the worker reads "The Lead answered your question:
+...". `nunchiro agent reply <id> "ask the owner"` passes it on. The question moves to Decisions once, and from then on
+only the owner answers it: 3 minutes after the line reached the Lead, 10 minutes after the Lead was asked when the line
+did not reach it, or at once when somebody takes the line back, when the Lead stops, fails, is at its usage limit, waits
+on a card itself or has text in its input box, when the owner takes the task, when the project has no live Lead any more
+or one that reads another room, when the worker ends, or when its task changes in any way (also away and back). A line
+that has not reached the Lead is taken back. If the Lead is in one of these states when the question is asked, the
+person gets it as without a Lead. A tool question of a worker that is closed is withdrawn; its `task ask` goes to the
+owner.
+The room log is the only record. After a stop of the core, or when the project gets another Lead (also away and back),
+the present Lead is asked again: a new message with a new id and a new time limit, at most 3 messages for a question,
+then it goes to the owner. Only the newest id takes an answer; a reply to an older one says what happened. When the
+refusal could not be written to the worker's tool, the person gets the question as without a Lead and the Lead's is
+withdrawn. When the core stops between the message to the Lead and that refusal, the question can be with the Lead and
+in Decisions; it is never lost. A room log that cannot be read is tried again, and while a failed line cannot be cut off
+from it, `agent reply` says "not certain, check again in a moment". A planned restart waits for the questions that are
+with the Lead. At most 256 questions are open at a time; more, and a question too long for a card, go to the person as
+without a Lead. No agent can write to a thread `lf-...`. The 30-minute `timeout` event does not apply to these asks.
+While it waits, the Board shows "waits for its Lead" on the task or session. A question that needs more than accept or
+decline over ACP stays with the person.
 Limit for Codex (ticket 589, live Codex 0.161.0; ticket 690): Nunchiro gives a Codex session its hooks only when no
 `hooks.json` or `plugins` exists in the Codex home or any `.codex` folder above the project, and each `config.toml`
 there holds only what Codex writes itself: `[projects."<dir>"]` tables with only `trust_level` (the folder-trust

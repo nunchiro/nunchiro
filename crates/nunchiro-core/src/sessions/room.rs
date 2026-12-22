@@ -3,15 +3,15 @@
 //! send-when-ready queue; the body never goes to a terminal.
 use super::*;
 use crate::room::{
-    ASK_SENT, ASK_TAIL, ASK_TTL_MS, By, Draft, Kind, Log, Message, NOTICE_ONE, NOTICE_TAIL,
-    Outcome, PERSON, notice,
+    ASK_SENT, ASK_TAIL, ASK_TTL_MS, By, Draft, Kind, Log, Message, NOTICE_ONE, NOTICE_TAIL, PERSON,
+    QuestionNote, notice,
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 mod lead_first;
-pub(crate) use lead_first::question_told;
-pub(super) use lead_first::{answer_card, waits, waits_for_owner};
+pub(crate) use lead_first::question_unsent;
+pub(super) use lead_first::{answer_card, located, start, waits, waits_for_owner, with_lead};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -28,24 +28,6 @@ pub(crate) struct State {
     scanned: Option<Instant>,
     /// Tests only: a shorter deadline (ms) than `ASK_TTL_MS`.
     ttl_ms: Option<u64>,
-}
-impl State {
-    pub(super) fn open(home: &Path) -> (Self, lead_first::Events, usize) {
-        let recovered = crate::queue::journal::recover(home, crate::queue::now_ms());
-        let (events, warnings) = recovered.unwrap_or_else(|error| {
-            eprintln!("hook journal recovery/quarantine failed: {error}");
-            (vec![], 1)
-        });
-        let (lead, events) = lead_first::State::open(home, events);
-        let state = Self {
-            lead,
-            ..Self::default()
-        };
-        (state, events, warnings)
-    }
-}
-fn room_file(home: &Path) -> PathBuf {
-    home.join("room").join("questions.json")
 }
 /// The window shows the newest messages only; a room is capped at 10000 and the panel polls.
 const ROOM_READ_MAX: usize = 500;
@@ -343,7 +325,12 @@ impl Sessions {
             return Err("only the asker waits for its answer".into());
         }
         let key = (project.to_path_buf(), ask.clone());
-        let left = |m: &Message| (m.outcome()).is_some_and(|how| how != Outcome::Answered);
+        let left = |m: &Message| {
+            matches!(
+                m.outcome(),
+                Some(QuestionNote::Moved | QuestionNote::Withdrawn)
+            )
+        };
         let reply = all
             .iter()
             .find(|m| m.kind == Kind::Reply && m.reply_to.as_deref() == Some(&ask) && !left(m))
@@ -421,11 +408,7 @@ impl Sessions {
         self.room_notice(project, &message);
         Ok(message)
     }
-    pub(crate) fn ask_lead(
-        &mut self,
-        task: &str,
-        ask: &crate::ledger::Ask,
-    ) -> Result<bool, String> {
+    pub(crate) fn ask_lead(&mut self, task: &str, ask: &crate::ledger::Ask) -> bool {
         lead_first::ask_task(self, task, ask)
     }
     /// Look 1117 v12 B N11-S2-3: the seat blocks in `agent ask --wait` on its open ask now (it polled within
@@ -747,9 +730,6 @@ impl Sessions {
             return None;
         }
         let parent = entry.meta.parent.clone();
-        if let Some(known) = lead_first::again(self, payload) {
-            return known.map(|m| sent(&m));
-        }
         if let Some(seat) = lead_first::hears(self, id) {
             return lead_first::ask_hook(self, id, payload, seat).map(|m| sent(&m));
         }

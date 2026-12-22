@@ -189,8 +189,14 @@ impl Sessions {
         let mut queue = Queue::open_owned(home, |id| aside || entries.contains_key(id))?;
         register_entries(&mut queue, &entries, &live)?;
         crate::browser::step::prune_shots(&queue); // a Step picture no card shows goes
-        let (room, events, warnings) = room::State::open(home);
-        let mut recovery_warnings = warnings + bad;
+        let (events, mut recovery_warnings) = match queue::journal::recover(home, queue::now_ms()) {
+            Ok(batch) => batch,
+            Err(error) => {
+                eprintln!("hook journal recovery/quarantine failed: {error}");
+                (vec![], 1)
+            }
+        };
+        recovery_warnings += bad;
         // v1b-02: recover unacknowledged Stop text after replaying its queue effect.
         let mut chat = crate::chat::Cache::new(home);
         let replayed = !events.is_empty();
@@ -278,7 +284,7 @@ impl Sessions {
                 turn_seen: breaker_turn_seen,
                 crash_seen: breaker_crash_seen,
             },
-            room,
+            room: room::State::default(),
             folder_grants: BTreeMap::new(),
             size_waits: BTreeMap::new(), // ticket 1137
             send_meta: SendQueueMeta::default(),
@@ -376,6 +382,7 @@ impl Sessions {
         Ok(sessions)
     }
     fn post_open_cleanup(&mut self, existing_install: bool) {
+        room::start(self);
         super::seats::reconcile_briefs(self);
         if let Err(e) = crate::ledger::Ledger::open(&self.home).retire_budget_caps(queue::now_ms())
         {

@@ -1,363 +1,379 @@
-//! The stored questions: saved before every effect, and compared with the rooms and the cards at a start.
-use super::super::room_file;
-use super::{answer, card_ids, line, moves, say, step, write, wrote};
-use crate::api::{Request, SessionReq};
-use crate::ledger::Ask;
-use crate::queue::journal::Event;
-use crate::queue::{self};
-use crate::room::{Kind, Log, Message, Outcome};
+//! The open questions in memory: folded from the logs at a start, then kept with the core's own writes.
+use super::{
+    Asked, By, Draft, Kind, Ledger, Log, Message, Next, PERSON, QuestionNote, REACH_MS, ask_again,
+    closed, judge, line, now, queue, retry, say, wrote,
+};
+use crate::queue::OwnerAsk;
+use crate::room::NO_QUESTION;
 use crate::sessions::Sessions;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-const KEPT: usize = 256;
-const FILE_MAX: usize = 900 * 1024;
-/// Kept free by new questions, for the texts of answers.
-const ANSWERS: usize = 128 * 1024;
-const NOT_NOW: &str =
-    "the questions for the Lead cannot be read or saved now: try again in a moment";
+const CHECK: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::sessions::room) enum Who {
-    Lead,
-    Owner,
+#[derive(Debug, Clone)]
+pub(in crate::sessions::room) struct Right {
+    pub(super) number: u64,
+    pub(in crate::sessions::room) asked: i64,
+    pub(in crate::sessions::room) delivered: Option<i64>,
+    pub(super) send: Option<String>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone)]
+pub(in crate::sessions::room) enum End {
+    Owner(String),
+    Withdrawn(String),
+}
+#[derive(Debug, Clone)]
 pub(in crate::sessions::room) enum At {
-    New,
-    Lead,
-    Answering { who: Who, text: String },
-    Moving { why: String },
+    Lead(Right),
+    /// Nobody may answer: it is asked again, or `end` is written as soon as the log takes a line.
+    Open {
+        since: i64,
+        end: Option<End>,
+    },
     Owner,
+    /// An effect of its last line is missing: an answer to hand over, or the end of its card.
+    Ended(Option<Box<Message>>),
+}
+impl At {
+    pub(super) fn open_now(end: Option<End>) -> Self {
+        Self::Open { since: now(), end }
+    }
+    pub(super) fn open(&self) -> bool {
+        matches!(self, Self::Lead(_) | Self::Open { .. })
+    }
+    pub(super) fn waits(&self) -> bool {
+        !matches!(self, Self::Ended(_))
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::sessions::room) struct Call {
-    pub(super) id: String,
-    pub(super) refused: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::sessions::room) struct Assigned {
-    /// `ask.id` is also the room thread's and the card's.
-    pub(in crate::sessions::room) ask: Ask,
-    pub(super) tool: bool,
-    pub(super) calls: Vec<Call>,
-    pub(super) hash: String,
+#[derive(Debug, Clone)]
+pub(in crate::sessions::room) struct Question {
+    pub(in crate::sessions::room) id: String,
+    pub(super) dir: PathBuf,
+    pub(super) project: PathBuf,
+    pub(super) worker: String,
     pub(in crate::sessions::room) lead: String,
-    pub(in crate::sessions::room) task: Option<String>,
-    pub(super) title: String,
-    pub(super) parent: Option<String>,
-    /// Sees a move away and back, which the task's id does not show.
-    pub(super) moves: Option<u64>,
-    pub(super) place: PathBuf,
-    pub(super) room: PathBuf,
+    /// The newest message that asks: only its id takes an answer.
     pub(in crate::sessions::room) message: String,
-    pub(in crate::sessions::room) delivered: Option<u64>,
+    pub(in crate::sessions::room) asked: Asked,
+    pub(super) moves: u64,
+    pub(super) call: Option<String>,
     pub(in crate::sessions::room) at: At,
 }
-
-impl Assigned {
-    pub(super) fn refused(&self) -> bool {
-        self.calls.iter().all(|c| c.refused)
-    }
-    pub(super) fn events(&self) -> Vec<String> {
-        self.calls.iter().map(|c| c.id.clone()).collect()
+impl Question {
+    pub(super) fn log(&self) -> Log {
+        Log::at(&self.dir, &self.project)
     }
 }
-
-pub(super) struct Held {
-    pub(super) hook: Request,
-    pub(super) file: Option<PathBuf>,
-}
-
-pub(in crate::sessions::room) type Events = Vec<(PathBuf, Event)>;
 
 #[derive(Default)]
 pub(in crate::sessions::room) struct State {
-    pub(in crate::sessions::room) list: Vec<Assigned>,
-    /// False: the file and the rooms were not compared, and nobody may answer.
-    ready: bool,
-    more: bool,
+    pub(in crate::sessions::room) list: Vec<Question>,
+    /// Logs that could not be read yet; the room folder itself stands for all of them.
+    pub(in crate::sessions::room) unread: Vec<PathBuf>,
     pub(in crate::sessions::room) checked: Option<Instant>,
-    pub(in crate::sessions::room) lines: BTreeMap<String, line::Line>,
-    pub(super) written: BTreeSet<String>,
-    pub(super) held: BTreeMap<String, Held>,
 }
-
 impl State {
-    /// Keeps the events of known questions from the queue: `recover` decides them.
-    pub(in crate::sessions::room) fn open(home: &Path, events: Events) -> (Self, Events) {
-        let mut state = Self::default();
-        let asks = |e: &Event| {
-            let tool = e.payload["tool_name"].as_str().unwrap_or_default();
-            e.event == "PreToolUse" && queue::QUESTION_TOOLS.contains(&tool)
+    pub(super) fn get(&self, id: &str) -> Option<&Question> {
+        self.list.iter().find(|q| q.id == id)
+    }
+}
+pub(super) fn set(s: &mut Sessions, id: &str, at: At) {
+    if let Some(q) = s.room.lead.list.iter_mut().find(|q| q.id == id) {
+        q.at = at;
+        s.unsaved.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Runs before the first request.
+pub(in crate::sessions) fn start(s: &mut Sessions) {
+    s.room.lead.unread = vec![s.home.join("room")];
+    read_logs(s);
+}
+fn read_logs(s: &mut Sessions) {
+    let root = s.home.join("room");
+    let mut left = std::mem::take(&mut s.room.lead.unread);
+    if left.contains(&root) {
+        match Log::folders(&s.home) {
+            Ok(rooms) => left = rooms,
+            Err(e) => say(format!("the rooms cannot be read for questions: {e}")),
+        }
+    }
+    left.retain(|dir| match fold(s, dir) {
+        Ok(()) => *dir == root,
+        Err(e) => {
+            say(format!("a room cannot be read for questions: {e}"));
+            true
+        }
+    });
+    s.room.lead.unread = left;
+}
+fn fold(s: &mut Sessions, dir: &Path) -> Result<(), String> {
+    let log = Log::at(dir, Path::new(""));
+    let threads = log.threads()?;
+    let is = |project: &PathBuf| Log::open(&s.home, project).dir() == dir;
+    let mut rooms = s.entries.keys().filter_map(|id| s.room_project(id));
+    let known = rooms.find(is);
+    let mut found = vec![];
+    for (id, thread) in threads {
+        let Some((ask, asked)) = thread.ask else {
+            continue; // an answer from another room
         };
-        if !events.iter().any(|(_, e)| asks(e)) {
-            return (state, events);
+        if s.room.lead.get(&id).is_some() {
+            continue; // asked since the log can be read again
         }
-        let mut known = crate::room::asked_first_events(home);
-        let stored = read(home).unwrap_or_default();
-        known.extend(stored.iter().flat_map(Assigned::events));
-        let mut rest = vec![];
-        for (file, event) in events {
-            if !asks(&event) || !known.contains(&event.event_id) {
-                rest.push((file, event));
-                continue;
+        let task = asked.task.as_deref().unwrap_or_default();
+        let card = s.queue.card_of_ask(task, &id).is_some();
+        let at = match thread.end {
+            Some(end) => {
+                let answer = matches!(end.question, Some(QuestionNote::Answered { .. }));
+                let owed = answer && s.entries.contains_key(&end.to) && !log.has_read(&end);
+                if !owed && !card {
+                    continue;
+                }
+                At::Ended(owed.then_some(Box::new(end)))
             }
-            let hook = Request::Session(SessionReq::Hook {
-                id: event.session_id,
-                event: event.event,
-                payload: event.payload,
-            });
-            let file = Some(file);
-            state.held.insert(event.event_id, Held { hook, file });
-        }
-        (state, rest)
+            None if thread.moved => At::Owner,
+            None => At::open_now(card.then(|| End::Owner("it has a card already".into()))),
+        };
+        let project = known.clone().or(Some(asked.place.clone()).filter(is));
+        found.push(Question {
+            id,
+            dir: dir.into(),
+            project: project.unwrap_or_default(),
+            moves: Ledger::open(&s.home).number(&ask.from),
+            worker: ask.from,
+            lead: ask.to,
+            message: ask.id,
+            asked,
+            call: None,
+            at,
+        });
     }
-    pub(super) fn get(&self, id: &str) -> Option<&Assigned> {
-        self.list.iter().find(|a| a.ask.id == id)
-    }
-    pub(super) fn idle(&self) -> bool {
-        self.ready && !self.more && self.list.is_empty() && self.held.is_empty()
-    }
-    pub(super) fn reread(&mut self) {
-        self.ready = false;
-    }
-}
-
-enum Unread {
-    Corrupt,
-    Not(String),
-}
-impl From<Unread> for Vec<Assigned> {
-    fn from(_: Unread) -> Self {
-        vec![]
-    }
-}
-
-fn read(home: &Path) -> Result<Vec<Assigned>, Unread> {
-    use std::io::ErrorKind;
-    match crate::store::read_regular(&room_file(home)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Unread::Corrupt),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(vec![]),
-        Err(e) if e.kind() == ErrorKind::InvalidData => Err(Unread::Corrupt),
-        Err(e) => Err(Unread::Not(e.to_string())),
-    }
-}
-
-/// After an error the file itself says which list counts.
-pub(super) fn commit(
-    s: &mut Sessions,
-    edit: impl FnOnce(&mut Vec<Assigned>),
-) -> Result<(), String> {
-    commit_under(s, FILE_MAX, edit)
-}
-pub(super) fn add(s: &mut Sessions, a: Assigned) -> Result<(), String> {
-    commit_under(s, FILE_MAX - ANSWERS, |list| list.push(a))
-}
-fn commit_under(
-    s: &mut Sessions,
-    max: usize,
-    edit: impl FnOnce(&mut Vec<Assigned>),
-) -> Result<(), String> {
-    if !s.room.lead.ready {
-        return Err(NOT_NOW.into());
-    }
-    let mut next = s.room.lead.list.clone();
-    edit(&mut next);
-    let bytes = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
-    if next.len() > KEPT || bytes.len() > max {
-        return Err("too many questions wait for an answer".into());
-    }
-    let path = room_file(&s.home);
-    let saved = crate::store::private_dir(path.parent().unwrap_or(&s.home))
-        .and_then(|()| write(&path, &bytes));
-    if let Err(e) = saved {
-        say(format!(
-            "questions for the Lead: a save reported an error: {e}"
-        ));
-        match read(&s.home) {
-            Ok(held) if held == next => {}
-            Ok(held) if held == s.room.lead.list => return Err(NOT_NOW.into()),
-            _ => {
-                s.room.lead.ready = false;
-                return Err(NOT_NOW.into());
-            }
+    for q in found {
+        let (id, asks) = (q.id.clone(), matches!(q.at, At::Open { end: None, .. }));
+        s.room.lead.list.push(q);
+        if !asks {
+            step(s, &id);
         }
     }
-    let lead = &mut s.room.lead;
-    lead.list = next;
-    let State { list, lines, .. } = lead;
-    lines.retain(|id, _| list.iter().any(|a| a.ask.id == *id));
-    s.unsaved.store(true, std::sync::atomic::Ordering::SeqCst);
-    wrote();
     Ok(())
 }
-pub(super) fn put(s: &mut Sessions, id: &str, at: At) -> Result<(), String> {
-    commit(s, |list| {
-        if let Some(a) = list.iter_mut().find(|a| a.ask.id == id) {
-            a.at = at;
+pub(in crate::sessions) fn located(s: &mut Sessions, from: &Path, to: &Path) {
+    let [old, new] = [from, to].map(|p| Log::open(&s.home, p).dir().to_path_buf());
+    let lead = &mut s.room.lead;
+    for q in &mut lead.list {
+        if let Some(place) = crate::tree::moved_path(&q.asked.place, from, to) {
+            q.asked.place = place;
         }
-    })
-}
-
-#[derive(Default)]
-struct Found {
-    ask: Option<(PathBuf, Message)>,
-    moved: bool,
-    withdrawn: bool,
-    answered: Vec<(PathBuf, Message)>,
-}
-impl Found {
-    fn ended(&self) -> bool {
-        self.withdrawn || !self.answered.is_empty()
-    }
-}
-
-pub(super) fn ready(s: &mut Sessions) -> bool {
-    if s.room.lead.ready {
-        return true;
-    }
-    let done = recover(s);
-    s.room.lead.ready &= done.is_ok();
-    if let Err(e) = done {
-        say(format!(
-            "questions for the Lead: nobody can answer them until they can be read: {e}"
-        ));
-    }
-    s.room.lead.ready
-}
-pub(super) fn take_more(s: &mut Sessions) {
-    if s.room.lead.more && s.room.lead.list.is_empty() {
-        s.room.lead.ready = false;
-    }
-}
-
-pub(super) fn rooms(s: &Sessions) -> BTreeSet<PathBuf> {
-    let ids = s.entries.keys();
-    ids.filter_map(|id| s.room_project(id)).collect()
-}
-
-fn recover(s: &mut Sessions) -> Result<(), String> {
-    let stored = match read(&s.home) {
-        Ok(list) => list,
-        Err(Unread::Not(e)) => return Err(e),
-        Err(Unread::Corrupt) => {
-            let path = room_file(&s.home);
-            let judged = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-            crate::store::set_aside(&path, &judged, 1)?;
-            vec![]
-        }
-    };
-    let found = look(s, &stored)?;
-    let cards = card_ids(s);
-    let mut list = stored.clone();
-    list.retain(|a| {
-        let ended = found.get(&a.ask.id).is_some_and(Found::ended);
-        !ended || matches!(a.at, At::Answering { .. })
-    });
-    for a in &mut list {
-        let moved = found.get(&a.ask.id).is_some_and(|f| f.moved) || cards.contains(&a.ask.id);
-        // The owner's own answer follows the move.
-        let by_owner = matches!(
-            &a.at,
-            At::Answering {
-                who: Who::Owner,
-                ..
-            }
-        );
-        if moved && !by_owner {
-            a.at = At::Owner;
+        if q.dir == old && !old.exists() {
+            (q.dir, q.project) = (new.clone(), to.into());
         }
     }
-    let lost = found
-        .iter()
-        .filter(|(id, f)| !f.ended() && !list.iter().any(|a| a.ask.id == **id));
-    let mut lost: Vec<_> = lost
-        .filter_map(|(_, f)| f.ask.as_ref())
-        .map(|(room, ask)| moves::orphan(s, room, ask))
-        .collect();
-    let free = KEPT.saturating_sub(list.len());
-    s.room.lead.more = lost.len() > free;
-    lost.truncate(free);
-    list.extend(lost);
-    s.room.lead.list = stored.clone();
-    s.room.lead.ready = true;
-    if list != stored {
-        commit(s, |now| *now = list)?;
+    let unread = lead.unread.iter_mut();
+    unread
+        .filter(|dir| **dir == old && !old.exists())
+        .for_each(|dir| *dir = new.clone());
+}
+
+pub(in crate::sessions::room) fn pass(s: &mut Sessions) {
+    let lead = &mut s.room.lead;
+    if lead.list.is_empty() && lead.unread.is_empty()
+        || lead.checked.is_some_and(|at| at.elapsed() < CHECK)
+    {
+        return;
     }
-    finish_ended(s, &found);
-    decide_held(s, &found);
-    let ids: Vec<String> = s.room.lead.list.iter().map(|a| a.ask.id.clone()).collect();
+    lead.checked = Some(Instant::now());
+    if !lead.unread.is_empty() {
+        read_logs(s);
+    }
+    let ids: Vec<String> = s.room.lead.list.iter().map(|q| q.id.clone()).collect();
     for id in ids {
-        line::restore(s, &id);
         step(s, &id);
     }
+}
+pub(super) fn step(s: &mut Sessions, id: &str) {
+    let Some(q) = s.room.lead.get(id).cloned() else {
+        return;
+    };
+    let done = match &q.at {
+        At::Open { end: Some(end), .. } => leave(s, id, end.clone()).map(|_| ()),
+        At::Open { since, .. } if now() - since >= REACH_MS => {
+            let why = "it could not be asked again for 10 minutes";
+            leave(s, id, End::Owner(why.into())).map(|_| ())
+        }
+        At::Lead(_) | At::Open { .. } => {
+            let next = judge(s, &q);
+            act(s, id, next)
+        }
+        At::Owner => q.log().mend().and_then(|()| match closed(s, &q) {
+            Some(Next::End(end @ End::Withdrawn(_))) => leave(s, id, end).map(|_| ()),
+            _ => show_card(s, &q),
+        }),
+        At::Ended(answer) => (q.log().mend()).and_then(|()| finish(s, &q, answer.as_deref())),
+    };
+    retry(done);
+}
+pub(super) fn act(s: &mut Sessions, id: &str, next: Next) -> Result<(), String> {
+    match next {
+        Next::Stay => line::follow(s, id),
+        Next::Wait => {}
+        Next::Again(seat) => return ask_again(s, id, seat),
+        Next::End(end) => return leave(s, id, end).map(|_| ()),
+    }
+    Ok(())
+}
+pub(super) fn end_right(s: &mut Sessions, id: &str) {
+    if let Some(q) = s.room.lead.get(id).cloned()
+        && let At::Lead(right) = &q.at
+    {
+        line::take_back(s, &q.lead, right);
+        set(s, id, At::open_now(None));
+    }
+}
+pub(super) fn leave(s: &mut Sessions, id: &str, end: End) -> Result<Message, String> {
+    end_right(s, id);
+    let mut q = s.room.lead.get(id).cloned().ok_or(NO_QUESTION)?;
+    if let At::Open { end: last, .. } = &mut q.at {
+        *last = Some(end.clone());
+        set(s, id, q.at.clone());
+    }
+    let (note, body, at) = match &end {
+        End::Owner(why) => (
+            QuestionNote::Moved,
+            format!("this question went to Decisions: {why}"),
+            At::Owner,
+        ),
+        End::Withdrawn(why) => (
+            QuestionNote::Withdrawn,
+            format!("this question was withdrawn: {why}"),
+            At::Ended(None),
+        ),
+    };
+    let draft = Draft {
+        kind: Kind::Reply,
+        from: q.lead.clone(),
+        to: PERSON.into(),
+        thread: Some(q.id.clone()),
+        reply_to: Some(q.message.clone()),
+        body,
+        created_by: By::Core,
+        peers: false,
+    };
+    let done = q.log().question(draft, note);
+    let message = written(s, &q, done)?;
+    set(s, id, at);
+    step_effect(s, id);
+    Ok(message)
+}
+/// A question whose thread is gone ends: nobody can answer it.
+pub(super) fn written(
+    s: &mut Sessions,
+    q: &Question,
+    done: Result<Message, String>,
+) -> Result<Message, String> {
+    match &done {
+        Ok(message) => {
+            q.log().announce(message);
+        }
+        Err(e) if e == NO_QUESTION => {
+            set(s, &q.id, At::Ended(None));
+            step_effect(s, &q.id);
+        }
+        Err(_) => {}
+    }
+    done
+}
+pub(super) fn step_effect(s: &mut Sessions, id: &str) {
+    if let Some(q) = s.room.lead.get(id).cloned() {
+        retry(match &q.at {
+            At::Owner => show_card(s, &q),
+            At::Ended(answer) => finish(s, &q, answer.as_deref()),
+            _ => Ok(()),
+        });
+    }
+}
+
+pub(super) fn card(q: &Question) -> OwnerAsk {
+    OwnerAsk::ItemAsk {
+        task: q.asked.task.clone().unwrap_or_default(),
+        title: q.asked.title.clone(),
+        place: q.asked.place.clone(),
+        ask_id: q.id.clone(),
+        text: q.asked.text.clone(),
+        options: q.asked.options.clone(),
+        by: q.worker.clone(),
+    }
+}
+fn show_card(s: &mut Sessions, q: &Question) -> Result<(), String> {
+    let task = q.asked.task.as_deref().unwrap_or_default();
+    if s.queue.card_of_ask(task, &q.id).is_none() {
+        s.queue.ask_owner(&q.worker, card(q))?;
+        wrote();
+    }
+    Ok(())
+}
+pub(super) fn drop_card(s: &mut Sessions, id: &str) -> Result<(), String> {
+    let mine = |d: &queue::Decision| matches!(&d.owner, Some(OwnerAsk::ItemAsk { ask_id, .. }) if ask_id == id);
+    if s.queue.owner_items().iter().any(mine) {
+        s.queue.answer_owner(mine)?;
+        wrote();
+    }
+    Ok(())
+}
+fn finish(s: &mut Sessions, q: &Question, answer: Option<&Message>) -> Result<(), String> {
+    let dropped = drop_card(s, &q.id);
+    if let Some(answer) = answer {
+        copy(s, q, answer)?;
+        s.room.due.insert(answer.to.clone());
+    }
+    dropped?;
+    s.room.lead.list.retain(|open| open.id != q.id);
+    s.unsaved.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+fn copy(s: &Sessions, q: &Question, answer: &Message) -> Result<(), String> {
+    let Some(own) = s.room_project(&answer.to) else {
+        return Ok(());
+    };
+    let log = Log::open(&s.home, &own);
+    let (Some(note), true) = (&answer.question, log.dir() != q.dir) else {
+        return Ok(());
+    };
+    if log.thread(&q.id)?.end.is_none() {
+        let draft = Draft {
+            kind: Kind::Message,
+            from: answer.from.clone(),
+            to: answer.to.clone(),
+            thread: Some(q.id.clone()),
+            reply_to: None,
+            body: answer.body.clone(),
+            created_by: answer.created_by,
+            peers: false,
+        };
+        let copy = log.question(draft, note.clone())?;
+        log.announce(&copy);
+    }
     Ok(())
 }
 
-fn look(s: &Sessions, stored: &[Assigned]) -> Result<BTreeMap<String, Found>, String> {
-    let mine: BTreeSet<PathBuf> = stored.iter().map(|a| a.room.clone()).collect();
-    let mut found: BTreeMap<String, Found> = BTreeMap::new();
-    for room in rooms(s).union(&mine) {
-        let messages = match Log::open(&s.home, room).find(Message::asked_first) {
-            Ok(messages) => messages,
-            Err(e) if mine.contains(room) => return Err(e),
-            Err(e) => {
-                say(format!("a room was not read for open questions: {e}"));
-                continue;
-            }
-        };
-        for m in messages {
-            let f = found.entry(m.thread.clone()).or_default();
-            match m.outcome() {
-                Some(Outcome::Answered) => f.answered.push((room.clone(), m)),
-                Some(Outcome::Moved) => f.moved = true,
-                Some(Outcome::Withdrawn) => f.withdrawn = true,
-                None if m.kind == Kind::Ask => f.ask = Some((room.clone(), m)),
-                None => {}
-            }
-        }
-    }
-    Ok(found)
+fn any(s: &Sessions, worker: &str, at: impl Fn(&At) -> bool) -> bool {
+    let mut list = s.room.lead.list.iter();
+    list.any(|q| q.worker == worker && at(&q.at))
 }
-
-fn finish_ended(s: &mut Sessions, found: &BTreeMap<String, Found>) {
-    for (id, f) in found.iter().filter(|(_, f)| f.ended()) {
-        for (_, answered) in &f.answered {
-            if let Err(e) = answer::hand_over(s, answered) {
-                say(format!("an answer did not reach its worker's room: {e}"));
-                s.room.lead.more = true;
-            }
-        }
-        if s.room.lead.get(id).is_none() {
-            moves::drop_card(s, id);
-        }
-    }
+pub(in crate::sessions) fn waits(s: &Sessions, worker: &str) -> bool {
+    any(s, worker, At::open)
 }
-
-fn decide_held(s: &mut Sessions, found: &BTreeMap<String, Found>) {
-    let events: Vec<String> = s.room.lead.held.keys().cloned().collect();
-    for event in events {
-        let mine = |a: &&Assigned| a.calls.iter().any(|c| c.id == event);
-        match s.room.lead.list.iter().find(mine) {
-            Some(a) if a.refused() => moves::release(s, &event, false),
-            Some(_) => {}
-            None => {
-                let knows = |m: &Message| {
-                    let note = m.question.as_ref();
-                    note.is_some_and(|q| q.hooks.contains(&event))
-                };
-                let answered = found.values().flat_map(|f| &f.answered);
-                let answered = answered.into_iter().any(|(_, m)| knows(m));
-                moves::release(s, &event, !answered);
-            }
-        }
-    }
+pub(in crate::sessions) fn waits_for_owner(s: &Sessions, worker: &str) -> bool {
+    any(s, worker, |at| matches!(at, At::Owner))
+}
+/// A planned restart waits for these, but not for a log that takes no line.
+pub(in crate::sessions) fn with_lead(s: &Sessions) -> usize {
+    let waits = |q: &&Question| match q.at {
+        At::Lead(_) => true,
+        At::Open { since, .. } => now() - since < REACH_MS,
+        _ => false,
+    };
+    s.room.lead.list.iter().filter(waits).count()
 }

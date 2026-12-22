@@ -1053,18 +1053,18 @@ fn connection(
         });
     }
     let redact = (outside && !token.is_empty()).then_some(token);
-    let written = reply::write(&mut *stream, &response, redact);
-    if let Some(hook) = asked
-        && let Ok(mut sessions) = sessions.lock()
-    {
-        crate::sessions::question_told(&mut sessions, hook, written.is_ok());
-    }
-    match written {
+    match reply::write(&mut *stream, &response, redact) {
         Ok(()) => Ok(()),
         Err(reply::WriteError::Encode(e)) => Err(e),
         Err(reply::WriteError::Io(e)) => {
             if let Some(nudge) = nudged {
                 nudge.unsent(home, sessions);
+            }
+            // The deny did not leave: the question takes today's path too (the person's queue item).
+            if let Some(hook) = asked
+                && let Ok(mut sessions) = sessions.lock()
+            {
+                crate::sessions::question_unsent(&mut sessions, hook);
             }
             Err(e)
         }

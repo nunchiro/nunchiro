@@ -1,6 +1,6 @@
 //! A crash after each write: over the files of that moment, one way to an answer is left.
-use super::lead_first::faults;
 use super::*;
+use crate::room::faults;
 use std::{cell::Cell, rc::Rc};
 
 const STATE: [&str; 5] = [
@@ -48,7 +48,7 @@ fn stops(f: &mut Fix, act: impl FnOnce(&mut Fix)) -> Vec<PathBuf> {
     })));
     act(f);
     faults::on_write(None);
-    assert!(count.get() > 1, "no write was seen");
+    assert!(count.get() > 0, "no write was seen");
     (0..count.get())
         .map(|n| home.join(format!("stop-{n}")))
         .collect()
@@ -61,13 +61,13 @@ pub(super) fn one_way(f: &mut Fix, lead: &str, worker: &str) -> &'static str {
     let own = questions(f, worker);
     let (shown, answered) = (cards(f), answers(f, worker).len());
     let ask = Log::open(&f.home, &f.home.join("p")).read().unwrap();
-    let ask = ask.into_iter().find(|m| m.kind == Kind::Ask);
+    let ask = ask.into_iter().rfind(|m| m.kind == Kind::Ask);
     let by_lead = ask.is_some_and(|m| reply(f, lead, &m.id, "9090").is_ok());
     let ways = (by_lead, shown.len(), own, answered);
     match ways {
-        (true, 0, 0, 0) => {
+        (true, 0, 0 | 1, 0) => {
             assert_eq!(answers(f, worker).len(), 1, "{ways:?}");
-            "lead"
+            if own == 1 { "lead and worker" } else { "lead" }
         }
         (false, 1, 0, 0) => {
             owner(f, &shown[0].0, Answer::Choose { index: 1 }).unwrap();
@@ -129,33 +129,15 @@ fn a_crash_while_a_question_goes_to_the_lead() {
             |f| {
                 hook(f, &by, "PreToolUse", payload).expect("to the Lead");
             },
-            // Without the event the agent shows its own dialog.
-            &["owner", if left { "worker" } else { "nobody" }],
+            &[if left { "lead and worker" } else { "lead" }],
         );
     }
-}
-#[test]
-fn a_crash_after_the_refusal_was_written_keeps_the_leads_question() {
-    let (mut f, lead, worker, _) = led("lf-c-told");
-    let payload = words(&new_event(), "Which port?");
-    journal(&f, &worker, &payload);
-    hook(&mut f, &worker, "PreToolUse", payload.clone()).unwrap();
-    told(&mut f, &worker, payload, true);
-    restart(&mut f);
-    assert_eq!(one_way(&mut f, &lead, &worker), "lead");
-    let left = fs::read_dir(f.home.join("hook-journal")).unwrap();
-    let left = left.filter(|e| e.as_ref().unwrap().path().extension() == Some("json".as_ref()));
-    assert_eq!(left.count(), 0, "the leftover event is dropped");
 }
 #[test]
 fn a_crash_while_task_ask_goes_to_the_lead() {
     let (f, lead, worker, task) = led("lf-c-task");
     let by = worker.clone();
-    each_stop(
-        (f, lead, worker),
-        |f| task_ask(f, &by, &task),
-        &["lead", "nobody"],
-    );
+    each_stop((f, lead, worker), |f| task_ask(f, &by, &task), &["lead"]);
 }
 #[test]
 fn a_crash_while_a_question_is_withdrawn() {
@@ -164,7 +146,38 @@ fn a_crash_while_a_question_is_withdrawn() {
     let id = worker.clone();
     let close = Request::Session(crate::api::SessionReq::Close { id });
     f.core.handle(close).unwrap();
-    each_stop((f, lead, worker), pass, &["nobody"]);
+    let end = |f: &mut Fix| {
+        f.core.finish_close(u64::MAX);
+        pass(f);
+    };
+    each_stop((f, lead, worker), end, &["nobody"]);
+}
+#[test]
+fn a_crash_while_the_lead_is_asked_again() {
+    let (mut f, lead, worker, _) = led("lf-c-again");
+    asks(&mut f, &worker);
+    let other = f.session("lead2", &f.home.join("p"), None);
+    let by = lead.clone();
+    each_stop(
+        (f, lead, worker),
+        |f| {
+            coordinate(f, "p", &other);
+            coordinate(f, "p", &by);
+            pass(f);
+        },
+        &["lead"],
+    );
+}
+#[test]
+fn a_crash_between_the_workers_own_card_and_the_withdrawal() {
+    let (mut f, lead, worker, _) = led("lf-c-unsent");
+    let payload = words(&new_event(), "Which port?");
+    hook(&mut f, &worker, "PreToolUse", payload.clone()).unwrap();
+    faults::fail(0, usize::MAX, faults::Fail::Sync);
+    told(&mut f, &worker, payload, false);
+    faults::heal();
+    restart(&mut f);
+    assert_eq!(one_way(&mut f, &lead, &worker), "lead and worker");
 }
 #[test]
 fn a_crash_while_the_lead_answers() {
@@ -217,84 +230,6 @@ fn a_crash_while_the_owner_answers() {
     }
 }
 
-#[test]
-fn an_older_questions_file_gives_nobody_a_second_answer() {
-    for owner_too in [false, true] {
-        let (mut f, lead, worker, _) = led(&format!("lf-older-{owner_too}"));
-        asks_for(&mut f, &worker, "Which host?").unwrap();
-        let ask = asks(&mut f, &worker);
-        let old = fs::read(questions_file(&f.home)).unwrap();
-        reply(&mut f, &lead, &ask, "ask the owner").unwrap();
-        if owner_too {
-            let card = cards(&f)[0].0.clone();
-            owner(&mut f, &card, Answer::Choose { index: 1 }).unwrap();
-        }
-        restart_over(&mut f, |home| {
-            fs::write(questions_file(home), &old).unwrap()
-        });
-        pass(&mut f);
-        assert!(reply(&mut f, &lead, &ask, "8080").is_err());
-        assert_eq!(cards(&f).len(), usize::from(!owner_too));
-        assert_eq!(answers(&f, &worker).len(), usize::from(owner_too));
-    }
-    let (mut f, lead, worker, _) = led("lf-older-lead");
-    let ask = asks(&mut f, &worker);
-    let old = fs::read(questions_file(&f.home)).unwrap();
-    reply(&mut f, &lead, &ask, "9090").unwrap();
-    restart_over(&mut f, |home| {
-        fs::write(questions_file(home), &old).unwrap()
-    });
-    assert_eq!(one_way(&mut f, &lead, &worker), "answered");
-}
-
-#[test]
-fn a_lost_or_corrupt_questions_file_gives_the_question_to_the_owner() {
-    for corrupt in [false, true] {
-        let (mut f, lead, worker, _) = led(&format!("lf-lost-{corrupt}"));
-        asks(&mut f, &worker);
-        restart_over(&mut f, |home| match corrupt {
-            true => fs::write(questions_file(home), "[{\"ask\"").unwrap(),
-            false => fs::remove_file(questions_file(home)).unwrap(),
-        });
-        pass(&mut f);
-        let shown = cards(&f);
-        assert_eq!(shown.len(), 1);
-        let item = f.core.queue.owner_decision(&shown[0].0).unwrap();
-        let Some(OwnerAsk::ItemAsk { options, .. }) = item.owner else {
-            panic!("no question")
-        };
-        assert_eq!(options, ["8080: the default", "9090"]);
-        assert_eq!(one_way(&mut f, &lead, &worker), "owner");
-        let kept = fs::read_dir(f.home.join("room")).unwrap();
-        let kept = kept.filter(|e| {
-            let name = e.as_ref().unwrap().file_name();
-            let name = name.to_string_lossy().into_owned();
-            name.starts_with("questions.json.") && name.ends_with(".aside")
-        });
-        assert_eq!(
-            kept.count(),
-            usize::from(corrupt),
-            "kept under another name"
-        );
-    }
-}
-#[test]
-fn an_answer_reaches_the_workers_own_room_without_a_record() {
-    let (mut f, lead, worker) = two("lf-copy", true);
-    let ask = asks(&mut f, &worker);
-    let by = lead.clone();
-    let stops = stops(&mut f, |f| {
-        reply(f, &by, &ask, "9090").unwrap();
-    });
-    for stop in stops {
-        restart_over(&mut f, |home| {
-            put_back(home, &stop);
-            fs::write(questions_file(home), "broken").unwrap();
-        });
-        let way = one_way(&mut f, &lead, &worker);
-        assert!(["answered", "owner"].contains(&way), "{way}");
-    }
-}
 #[test]
 fn a_full_card_queue_keeps_the_question_until_there_is_room() {
     let (mut f, lead, worker, _) = led("lf-64");

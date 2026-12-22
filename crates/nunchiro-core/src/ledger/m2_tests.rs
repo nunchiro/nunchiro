@@ -315,8 +315,6 @@ fn populated_m2_stored() -> Stored {
             line: "s2 ended its turn · 1 commit ahead · tree clean".into(),
             at: 29,
         }],
-        moves: Default::default(),
-        move_count: 0,
         classic_migrated: true,
         defaults_v3_migrated: true,
     }

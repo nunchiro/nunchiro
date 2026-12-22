@@ -1,17 +1,15 @@
-//! An answer: saved first, then written to each room that needs it.
-use super::{
-    Assigned, At, Who, blocked, commit, content, drop_card, ending, hash_of, let_go, line, moves,
-    put, ready, retry, text, tidy, wrote,
-};
+//! An answer: its line in the log is the moment it counts; what follows from it may run again after any stop.
+use super::{Next, Question, act, flat, judge, quote, record, retry};
 use crate::api::Reply;
 use crate::ledger::{Ask, Ledger};
 use crate::queue::{self, OwnerAsk};
-use crate::room::{By, Draft, Kind, LEAD_FIRST, Log, Message, Outcome, PERSON, QuestionNote};
+use crate::room::{By, Draft, Kind, LEAD_FIRST, Log, Message, PERSON, QuestionNote};
 use crate::sessions::Sessions;
+use record::{At, End};
 use std::path::Path;
 
 const TO_OWNER: &str = "ask the owner";
-const TOO_LATE: &str = "too late: this question was answered already or went to the owner, and then only the owner answers it";
+const LATER: &str = "the question cannot be answered now: try again in a moment";
 
 pub(in crate::sessions::room) fn reply(
     s: &mut Sessions,
@@ -22,17 +20,37 @@ pub(in crate::sessions::room) fn reply(
     to.asked_first().then(|| by_lead(s, room, to, body))
 }
 
+fn refusal(log: &Log, to: &Message) -> String {
+    let thread = match log.thread(&to.thread) {
+        Ok(thread) => thread,
+        Err(_) => return LATER.into(),
+    };
+    let why = match (&thread.end, &thread.ask) {
+        (Some(end), _) if matches!(end.question, Some(QuestionNote::Withdrawn)) => {
+            "this question was withdrawn".into()
+        }
+        (Some(_), _) => "this question was answered already".into(),
+        _ if thread.moved => {
+            "this question went to the owner, and only the owner answers it".into()
+        }
+        (_, Some((ask, _))) if ask.id != to.id => {
+            format!(
+                "this question was asked again as {}: answer that one",
+                ask.id
+            )
+        }
+        _ => return LATER.into(),
+    };
+    format!("too late: {why}")
+}
+
 fn by_lead(s: &mut Sessions, room: &Path, to: &Message, body: &str) -> Result<Message, String> {
-    if !ready(s) {
-        return Err("the question cannot be read now: try again in a moment".into());
-    }
-    let mine = |a: &&Assigned| a.at == At::Lead && a.room == room && a.message == to.id;
-    let a = s.room.lead.get(&to.thread).filter(mine).cloned();
-    let a = a.ok_or(TOO_LATE)?;
-    let id = a.ask.id.as_str();
-    if !a.refused() {
-        return Err("the worker is not told to wait yet: try again in a moment".into());
-    }
+    let log = Log::open(&s.home, room);
+    let mine =
+        |q: &&Question| q.message == to.id && q.dir == log.dir() && matches!(q.at, At::Lead(_));
+    let Some(q) = s.room.lead.get(&to.thread).filter(mine).cloned() else {
+        return Err(refusal(&log, to));
+    };
     if body.len() > crate::room::BODY_MAX {
         return Err("body over 8 KB: write it to a file and send the path".into());
     }
@@ -42,107 +60,57 @@ fn by_lead(s: &mut Sessions, room: &Path, to: &Message, body: &str) -> Result<Me
     }
     let to_owner = said.trim_end_matches('.').eq_ignore_ascii_case(TO_OWNER);
     let nth = said.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-    let text = match nth.and_then(|n| a.ask.options.get(n)) {
-        Some(option) => option.clone(),
-        None => said,
-    };
-    let content = content(&a.ask, a.tool);
-    let same = hash_of(&content) == a.hash && to.body.ends_with(&text::quote(&content));
-    // Under the ledger's lock: nobody takes or moves the task between the check and the save.
-    let why = Ledger::open(&s.home).hold_still(|| {
-        let why = blocked(s, &a).or((!same).then_some("the request changed"));
-        if why.is_some() || to_owner {
-            return Ok(why);
-        }
-        let who = Who::Lead;
-        put(s, id, At::Answering { who, text }).map(|()| None)
+    let text = nth.and_then(|n| q.asked.options.get(n)).unwrap_or(&said);
+    // Under both locks: neither the Lead nor the task changes between the check and the line.
+    let checked = crate::team::Team::open(&s.home).hold_still(|| {
+        Ledger::open(&s.home).hold_still(|| match judge(s, &q) {
+            Next::Stay if !to_owner => Ok(write(&q, By::Agent, text)),
+            next => Err(next),
+        })
     })??;
-    if why.is_none() && !to_owner {
-        return finish(s, id)
-            .map_err(|e| format!("your answer is saved and reaches the worker later: {e}"));
-    }
-    moves::to_owner(s, id, why.unwrap_or("the Lead asks the owner"))?;
-    match why {
-        Some(why) => Err(format!(
-            "not taken: {why}. The question went to the owner, and only the owner answers it now"
-        )),
-        None => ending(s, &a, Outcome::Moved)?.ok_or("the question goes to the owner".into()),
+    match checked {
+        Ok(done) => ended(s, &q, done),
+        Err(Next::Stay) => record::leave(s, &q.id, End::Owner("the Lead asks the owner".into())),
+        Err(next) => {
+            let why = match &next {
+                Next::End(End::Owner(why) | End::Withdrawn(why)) => why.clone(),
+                Next::Again(_) => "the project's Lead changed".into(),
+                _ => return Err(LATER.into()),
+            };
+            act(s, &q.id, next)?;
+            Err(format!("not taken: {why}. {}", refusal(&log, to)))
+        }
     }
 }
 
-/// May run again after any stop.
-pub(super) fn finish(s: &mut Sessions, id: &str) -> Result<Message, String> {
-    let a = s.room.lead.get(id).cloned().ok_or(TOO_LATE)?;
-    let At::Answering { who, text } = &a.at else {
-        return Err(TOO_LATE.into());
+fn write(q: &Question, by: By, text: &str) -> Result<Message, String> {
+    let (name, from) = match by {
+        By::Person => ("owner", PERSON),
+        _ => ("Lead", q.lead.as_str()),
     };
-    let answered = match ending(s, &a, Outcome::Answered)? {
-        Some(message) => message,
-        None => write_answer(s, &a, *who, text)?,
-    };
-    hand_over(s, &answered)?;
-    drop_card(s, id);
-    line::cancel(s, &a);
-    retry(commit(s, |list| list.retain(|a| a.ask.id != id)));
-    let_go(s, &a, false);
-    tidy(s);
-    Ok(answered)
-}
-fn write_answer(s: &Sessions, a: &Assigned, who: Who, text: &str) -> Result<Message, String> {
-    let (name, from, created_by) = match who {
-        Who::Lead => ("Lead", a.lead.as_str(), By::Agent),
-        Who::Owner => ("owner", PERSON, By::Person),
-    };
-    let asked = text::flat(&a.ask.text);
     let draft = Draft {
         kind: Kind::Reply,
         from: from.into(),
-        to: a.ask.by.clone(),
-        thread: Some(a.ask.id.clone()),
-        reply_to: Some(a.message.clone()),
+        to: q.worker.clone(),
+        thread: Some(q.id.clone()),
+        reply_to: Some(q.message.clone()),
         body: format!(
-            "The {name} answered your question: {asked}\n{}",
-            text::quote(text)
+            "The {name} answered your question: {}\n{}",
+            flat(&q.asked.text),
+            quote(text)
         ),
-        created_by,
+        created_by: by,
         peers: false,
     };
-    let note = QuestionNote {
-        outcome: Some(Outcome::Answered),
-        hooks: a.events(),
-        copy: s.room_project(&a.ask.by).filter(|own| *own != a.room),
-    };
-    let message = Log::open(&s.home, &a.room).end_first(draft, note)?;
-    wrote();
-    Ok(message)
+    let answer = text.into();
+    Log::at(&q.dir, &q.project).question(draft, QuestionNote::Answered { answer })
 }
-pub(super) fn hand_over(s: &mut Sessions, answered: &Message) -> Result<(), String> {
-    let own = answered.question.as_ref().and_then(|q| q.copy.as_ref());
-    if let Some(own) = own {
-        let log = Log::open(&s.home, own);
-        let there =
-            |m: &Message| m.thread == answered.thread && m.outcome() == Some(Outcome::Answered);
-        if log.find(there)?.is_empty() {
-            let draft = Draft {
-                kind: Kind::Message,
-                from: answered.from.clone(),
-                to: answered.to.clone(),
-                thread: Some(answered.thread.clone()),
-                reply_to: None,
-                body: answered.body.clone(),
-                created_by: answered.created_by,
-                peers: false,
-            };
-            let note = QuestionNote {
-                outcome: Some(Outcome::Answered),
-                ..QuestionNote::default()
-            };
-            log.end_first(draft, note)?;
-            wrote();
-        }
-    }
-    s.room_notify(&answered.to);
-    Ok(())
+fn ended(s: &mut Sessions, q: &Question, done: Result<Message, String>) -> Result<Message, String> {
+    let answer = record::written(s, q, done)?;
+    record::end_right(s, &q.id);
+    record::set(s, &q.id, At::Ended(Some(Box::new(answer.clone()))));
+    record::step_effect(s, &q.id);
+    Ok(answer)
 }
 
 pub(in crate::sessions) fn answer_card(
@@ -159,29 +127,23 @@ pub(in crate::sessions) fn answer_card(
     if !ask_id.starts_with(LEAD_FIRST) {
         return Ok(None);
     }
-    if !ready(s) {
-        return Err("the question cannot be read now: try again in a moment".into());
-    }
     let text = Ask::clean(&crate::ledger::item_answer(&options, answer)?);
     if text.is_empty() {
         return Err("an answer requires non-empty text".into());
     }
+    if matches!(s.room.lead.get(&ask_id), Some(q) if q.at.open()) {
+        record::step(s, &ask_id);
+    }
     match s.room.lead.get(&ask_id).cloned() {
-        Some(a) if matches!(a.at, At::Moving { .. } | At::Owner) => {
-            if !a.refused() {
-                moves::unsure(s, &a)?;
-            }
-            if s.room.lead.get(&ask_id).is_none() {
-                return Err("the worker shows this question itself now: answer it there".into());
-            }
-            let who = Who::Owner;
-            put(s, &ask_id, At::Answering { who, text })?;
-            retry(finish(s, &ask_id));
-            Ok(Some(Reply::Ack))
+        Some(q) if matches!(q.at, At::Owner) => {
+            let done = write(&q, By::Person, &text);
+            ended(s, &q, done).map(|_| Some(Reply::Ack))
         }
+        Some(q) if q.at.open() => Err(LATER.into()),
         Some(_) => Err("this question was answered already".into()),
+        None if !s.room.lead.unread.is_empty() => Err(LATER.into()),
         None => {
-            drop_card(s, &ask_id);
+            retry(record::drop_card(s, &ask_id));
             Err("this question is no longer open".into())
         }
     }

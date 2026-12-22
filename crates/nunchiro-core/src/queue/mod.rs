@@ -59,8 +59,9 @@ use once::once_per_place;
 use owner::OWNER_KINDS;
 pub(crate) use owner::{Asked, AskedHow, card_fits};
 pub use owner::{ModelAdoptAsk, OwnerAsk, UNKNOWN_ASK};
-pub(crate) use screen::asked_on_screen;
-use screen::{another_request, other_prompt, own_frame, own_request, redrawn, unprovable};
+use screen::{
+    another_request, asked_on_screen, other_prompt, own_frame, own_request, redrawn, unprovable,
+};
 use seen::{SeenIds, SeenKey};
 /// V2-8e: the longest deny instruction, in characters.
 pub const DENY_NOTE_MAX: usize = 500;
@@ -455,7 +456,7 @@ fn over_cap_version(file: &fs::File) -> Option<u64> {
 }
 /// Look 1117 v10 N10-S2-5: Claude's plan approval (`ExitPlanMode`) is its own dialog ("Ready to code?") whose options are
 /// typed like a question's; a hook allow does not end it (Claude still asked after the card's Allow).
-pub(crate) const QUESTION_TOOLS: [&str; 4] = [
+const QUESTION_TOOLS: [&str; 4] = [
     "AskUserQuestion",
     "request_user_input",
     "request_user_input_async",

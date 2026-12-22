@@ -411,11 +411,25 @@ impl Team {
                 .map(|(_, face)| face.clone()),
         };
         let bots = with_faces(teammates, kept);
+        let leads = |bots: &[Bot]| -> std::collections::BTreeSet<(String, String)> {
+            let place = |b: &Bot| match &b.seat {
+                Seat::Lead { project } => Some(project.clone()),
+                Seat::Chief => Some(self.home()),
+                Seat::None => None,
+            };
+            let of = |b: &Bot| Some((place(b)?.to_string_lossy().into_owned(), b.id.clone()));
+            bots.iter().filter_map(of).collect()
+        };
+        let (was, now) = (leads(&old), leads(&bots));
         let bytes =
             serde_json::to_vec_pretty(&Stored { version: 1, bots }).map_err(|e| e.to_string())?;
         let v1_before = store::read_regular(&self.file()).ok();
         let mirrored = self.mirror_new(teammates)?;
         let written = self.commit(&bytes);
+        if let Some(home) = self.dir.parent() {
+            let moved = was.symmetric_difference(&now);
+            crate::ledger::Ledger::open(home).raise(moved.map(|(place, _)| place.clone()));
+        }
         if written.is_err() && mirrored {
             let back = match &v1_before {
                 Some(bytes) => store::atomic_write(&self.file(), bytes),

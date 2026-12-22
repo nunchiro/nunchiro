@@ -253,8 +253,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(target_os = "macos")]
-pub(crate) fn lint_probe(bytes: &Vec<u8>) -> bool {
-    bytes.len() == 0
-}

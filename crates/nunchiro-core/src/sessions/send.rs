@@ -1528,6 +1528,9 @@ pub(super) fn mark_send(
         let owner_sent = !agent && row.submit && status == "delivered";
         let ended = deliver::Ended::of(&row);
         retire_send(meta, &mut sessions.send_meta.widget_hashes, row, status);
+        if status == "delivered" {
+            super::room::line_delivered(sessions, send);
+        }
         if review_delivery {
             crate::ledger::round::delivered(&crate::ledger::Ledger::open(&sessions.home), id, send);
         }

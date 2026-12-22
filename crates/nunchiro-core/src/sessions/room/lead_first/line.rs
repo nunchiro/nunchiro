@@ -27,19 +27,23 @@ pub(super) fn now() -> i64 {
 /// `steer_now` stops the turn of every kind but Claude, so the others get a queued line. Its id, and the time when it
 /// was delivered at once.
 pub(super) fn tell(s: &mut Sessions, lead: &str) -> (Option<String>, Option<i64>) {
+    let newest = |s: &Sessions| s.entries.get(lead)?.meta.send_log.last().cloned();
+    let before = newest(s).map(|row| row.id);
     let steers = |e: &Entry| e.meta.kind == AgentKind::Claude && e.acp.is_none();
     let sent = if s.entries.get(lead).is_some_and(steers) {
         s.steer_now(lead, lead, LINE.into(), &[])
     } else {
         s.send_line(lead, lead, LINE.into())
     };
-    match sent {
-        Ok(Reply::Delivery { send }) => {
-            let delivered = (send.status == "delivered").then(now);
-            (Some(send.id), delivered)
-        }
-        _ => (None, None),
-    }
+    let sent = match sent {
+        Ok(Reply::Delivery { send }) => Some(send),
+        // The line went in and only the save after it failed: it is not sent again.
+        _ => newest(s).filter(|row| {
+            row.content == LINE && row.status == "delivered" && Some(&row.id) != before.as_ref()
+        }),
+    };
+    let delivered = sent.as_ref().is_some_and(|row| row.status == "delivered");
+    (sent.map(|row| row.id), delivered.then(now))
 }
 
 /// `left_typed` lets the next submit clear the box: not over a person's words.
@@ -151,14 +155,17 @@ pub(super) fn follow(s: &mut Sessions, id: &str) {
         record::set(s, id, At::Lead(told));
     }
 }
-/// In each tick, not once a second: the Mac may sleep before the next check. A line after the ten minutes counts not.
-pub(super) fn note_delivery(s: &mut Sessions, id: &str) {
-    if let Some((lead, right)) = right_of(s, id)
-        && right.delivered.is_none()
-        && now() - right.asked < REACH_MS
-        && status(s, &lead, &right) == Some("delivered")
-    {
-        arrived(s, id, right);
+/// As a queued line is marked delivered, before that is saved: the save can fail, and the Mac may sleep before the next
+/// check. A line after the ten minutes counts not.
+pub(in crate::sessions) fn line_delivered(s: &mut Sessions, send: &str) {
+    for q in &mut s.room.lead.list {
+        if let At::Lead(right) = &mut q.at
+            && right.send.as_deref() == Some(send)
+            && right.delivered.is_none()
+            && now() - right.asked < REACH_MS
+        {
+            right.delivered = Some(now());
+        }
     }
 }
 fn arrived(s: &mut Sessions, id: &str, right: Right) {

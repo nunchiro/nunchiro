@@ -454,6 +454,8 @@ impl Sessions {
         self.changed();
         #[cfg(test)]
         self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        crate::room::faults::save()?;
         // V2-1b: after `exit` the file keeps what the next core reattaches.
         if self.left {
             return Ok(());

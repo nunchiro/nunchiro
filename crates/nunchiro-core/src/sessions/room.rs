@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 mod lead_first;
 pub(crate) use lead_first::question_unsent;
 pub(super) use lead_first::{
-    answer_card, before_delivery, located, start, waits, waits_for_owner, with_lead,
+    answer_card, before_delivery, line_delivered, located, start, waits, waits_for_owner, with_lead,
 };
 
 #[derive(Default)]

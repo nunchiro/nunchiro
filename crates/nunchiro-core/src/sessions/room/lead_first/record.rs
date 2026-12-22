@@ -188,10 +188,6 @@ pub(in crate::sessions) fn located(s: &mut Sessions, from: &Path, to: &Path) {
 }
 
 pub(in crate::sessions::room) fn pass(s: &mut Sessions) {
-    let ids: Vec<String> = s.room.lead.list.iter().map(|q| q.id.clone()).collect();
-    for id in ids {
-        line::note_delivery(s, &id);
-    }
     let lead = &mut s.room.lead;
     if lead.list.is_empty() && lead.unread.is_empty()
         || lead.checked.is_some_and(|at| at.elapsed() < CHECK)

@@ -479,3 +479,31 @@ fn an_ask_of_another_room_starts_no_time() {
     assert!(right(&mut f).delivered.is_some());
     reply(&mut f, &lead, &ask, "8080").unwrap();
 }
+
+#[test]
+fn a_failed_save_gives_the_lead_no_new_three_minutes() {
+    for at_once in [false, true] {
+        let (mut f, lead, worker, _) = led(&format!("lx-save-{at_once}"));
+        f.core.save().unwrap();
+        // The save of "attempting" works, the one of "delivered" does not.
+        let ask = if at_once {
+            faults::fail_save(1);
+            asks(&mut f, &worker)
+        } else {
+            f.core.queue.acp_turn(&lead, true).unwrap();
+            let ask = asks(&mut f, &worker);
+            f.core.queue.acp_turn(&lead, false).unwrap();
+            faults::fail_save(1);
+            assert!(f.core.deliver().is_err());
+            ask
+        };
+        assert_eq!(lines(&f, &lead), ["delivered"], "at once: {at_once}");
+        // The Mac sleeps before the next check.
+        older(&mut f, 4 * MINUTE);
+        let late = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+        assert!(late.contains("no answer in 3 minutes"), "{late}");
+        pass(&mut f);
+        assert_eq!(cards(&f).len(), 1);
+        assert_eq!(lines(&f, &lead), ["delivered"], "no second line");
+    }
+}

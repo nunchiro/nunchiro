@@ -14,6 +14,7 @@ thread_local! {
     static FAIL: Cell<Option<(usize, usize, Fail)>> = const { Cell::new(None) };
     static LOOK: RefCell<Option<Look>> = const { RefCell::new(None) };
     pub(crate) static READS: Cell<usize> = const { Cell::new(0) };
+    static SAVE: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 pub(crate) fn fail(skip: usize, times: usize, how: Fail) {
@@ -58,4 +59,16 @@ pub(crate) fn wrote() {
         look();
         look
     }));
+}
+/// Of the next saves of the sessions, the one after `skip` others fails.
+pub(crate) fn fail_save(skip: usize) {
+    SAVE.set(Some(skip));
+}
+pub(crate) fn save() -> std::result::Result<(), String> {
+    let left = SAVE.get();
+    SAVE.set(left.and_then(|n| n.checked_sub(1)));
+    match left {
+        Some(0) => Err(Error::other("no space left").to_string()),
+        _ => Ok(()),
+    }
 }

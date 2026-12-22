@@ -340,6 +340,62 @@ fn steer_now_interrupts_working_codex_cancels_pending_enter_and_flushes_followup
     wait_for_bytes(&f, b"followup task");
 }
 
+/// A row the owner may have sent with a hand-typed Enter is not canceled until that is settled; its neighbour is.
+#[test]
+fn cancel_send_waits_for_the_proof_of_a_hand_typed_enter() {
+    let mut f = unobserved("char-cancel-hand", &composer_bytes("", false));
+    f.core.observe().unwrap();
+    f.core
+        .queue
+        .observe(
+            &f.id,
+            "UserPromptSubmit",
+            &serde_json::json!({}),
+            "hook",
+            queue::now_ms(),
+        )
+        .unwrap();
+    let mut rows = vec![];
+    for text in ["maybe sent", "plain"] {
+        let Reply::Delivery { send } = f
+            .core
+            .handle(Request::Session(SessionReq::AgentPrompt {
+                id: f.id.clone(),
+                text: text.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("expected queued send");
+        };
+        assert_eq!(send.status, "queued");
+        rows.push(send.id);
+    }
+    let cancel = |f: &mut Flood, send: &str| {
+        f.core.handle(Request::Chat(ChatReq::CancelSend {
+            id: f.id.clone(),
+            send: send.into(),
+        }))
+    };
+    f.core.entries.get_mut(&f.id).unwrap().delivery.hand_sent = Some(HandSent {
+        send_id: rows[0].clone(),
+        completion_seq: 0,
+        working: true,
+        at_ms: queue::now_ms(),
+        at: Instant::now(),
+    });
+    assert_eq!(
+        cancel(&mut f, &rows[0]).unwrap_err(),
+        "send may already be with the agent; wait a moment, then try again"
+    );
+    assert_eq!(send_row(&f, &rows[0]).status, "queued");
+    cancel(&mut f, &rows[1]).unwrap();
+    assert_eq!(send_row(&f, &rows[1]).status, "canceled");
+    // No turn started from that Enter: the row is an ordinary waiting row again.
+    f.core.entries.get_mut(&f.id).unwrap().delivery.hand_sent = None;
+    cancel(&mut f, &rows[0]).unwrap();
+    assert_eq!(send_row(&f, &rows[0]).status, "canceled");
+}
+
 #[test]
 fn cancel_send_ended_agent_and_restart_cancel_queued_rows() {
     let mut f = unobserved("char-cancel-ended", &composer_bytes("", false));

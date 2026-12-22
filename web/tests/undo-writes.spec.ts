@@ -88,20 +88,22 @@ test('undo_given_back: ⌘Z takes out words a canceled send gave back; after an 
   await app.locator(`.tab[data-tab="${s.id}"]`).click();
   const box = app.locator('.composer textarea');
   await box.fill(MINE);
-  // A message the core holds behind a card (held.ts cardHeldRows): Cancel send gives its words back to the box.
+  // A message the core holds behind a card (held.ts cardHeldRows): Edit gives its words back to the box.
+  let send = 'm1';
   w.edit = (x) => {
     if (x.id !== s.id) return;
-    const row = { id: 'm1', sender: 'user', content: 'held words', status: 'queued', at: 1, completion_seq: 0, last_activity: 0, keys: [], submit: true };
+    const row = { id: send, sender: 'user', content: 'held words', status: 'queued', at: 1, completion_seq: 0, last_activity: 0, keys: [], submit: true };
     x.send_queue = [row];
     x.send_log = [row];
     x.pending = [{ id: 'q1', session_id: s.id, scope: 'main', kind: 'permission', text: 'Bash ls', choices: [], observed_at: 1, actionable: true }];
   };
-  const cancel = app.locator('.composer').getByRole('button', { name: 'Cancel send' });
+  const cancel = app.locator('.composer').getByRole('button', { name: 'Edit' });
   await expect.poll(() => (w.again(), cancel.count())).toBeGreaterThan(0);
   await cancel.first().click();
   await expect(box).toHaveValue(`held words\n${MINE}`);
   await undo(app);
   expect(await box.inputValue()).toBe(MINE);
+  send = 'm2'; // a row once taken back does not wait again
   // Given back again, then edited: ⌘Z is the textarea's own undo, never the take-out.
   await expect.poll(() => (w.again(), cancel.count())).toBeGreaterThan(0);
   await cancel.first().click();

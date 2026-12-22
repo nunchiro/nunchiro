@@ -9,9 +9,12 @@ const BEFORE: Record<string, string> = {
   // V2.5-25 (ticket 146, 17ed2130): the approved working row adds two keys in areas/chat.ts; the spec follows, no string changed.
   // v25-quiet-chat (ticket 294 item 2): the held first message in areas/chat.ts.
   'chat.held.lead': 'Waiting for the agent to be ready:',
-  'chat.held.cancel': 'Cancel send',
   'chat.held.second': 'One message is already waiting; yours stays in the box.',
-  'chat.held.cancelTip': 'Cancel send: put the words back in the box (Esc)',
+  'chat.held.editTip': 'Edit: put the words back in the box (Esc)',
+  'chat.held.deleted': 'Message deleted',
+  'chat.held.unknown': 'No answer came, so Nunchiro does not know if this message was taken back. If it no longer waits here, you can put its words in the box.',
+  'chat.held.unknownPut': 'Put its words in the box',
+  'chat.held.input': "Waiting for the agent's input box:",
   // Look 1117 v14 N14-S3-1: a message the core holds behind a permission or question card.
   'chat.held.card': 'Held until you answer:',
   // CMD-CHAT-01: the compaction line and the boundary rule, all eight languages in areas/chat.ts.
@@ -58,7 +61,7 @@ const BEFORE: Record<string, string> = {
   'composer.queue.stopped': "Stopped",
   'composer.queue.stoppedNote': "Nothing is sent automatically. Press the message you want to send.",
   'composer.queue.edit': "Edit",
-  'composer.queue.remove': "Discard",
+  'composer.queue.remove': "Delete",
   'composer.queue.send': "Send",
   'composer.queue.sendTitle': "Send this message now",
   'composer.queue.label': "Queued messages",
@@ -281,9 +284,9 @@ const BEFORE: Record<string, string> = {
   // Ticket 1094 (English only until ticket 1035).
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:',
   // Ticket 1121 (English only until ticket 1035).
-  'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Cancel send puts it back in the box:',
+  'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Edit puts it back in the box:',
   // Ticket 1191: a message held for a stuck agent, in areas/chat.ts.
-  'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Cancel send puts it back in the box:',
+  'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Edit puts it back in the box:',
   'composer.steerNowTitleClaude': "Send now. The message goes in at the agent's next step; the turn goes on.",
   'composer.queue.sentWaiting': 'Sent. Waiting for the agent to take it.',
   // Ticket 1087: the composer's shell look and the chat's shell row (English only until ticket 1035).

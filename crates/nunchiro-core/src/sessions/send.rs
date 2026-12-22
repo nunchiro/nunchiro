@@ -1090,6 +1090,10 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
     if row.status != "queued" {
         return Err("send is not queued".into());
     }
+    // The owner's own Enter may have sent it: canceled now, its words could go in twice (`settle_hand_sent`).
+    if (sessions.entries[id].delivery.hand_sent.as_ref()).is_some_and(|h| h.send_id == send) {
+        return Err("send may already be with the agent; wait a moment, then try again".into());
+    }
     // A prompt canceled after a dropped Enter needed human intervention (counted once).
     if (sessions.send_meta.drops.contains_key(send) || sessions.send_meta.retried.contains(send))
         && !sessions.send_meta.spent.contains(send)

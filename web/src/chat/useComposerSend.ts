@@ -254,10 +254,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const page = ((await core.request({ op: 'chat_page', id: s.id })) as { page?: { events?: { data?: Record<string, unknown> }[] } }).page;
     return (page?.events ?? []).filter(({ data }) => data?.kind === 'message' && data.role === 'user' && typeof data.text === 'string' && data.text.includes(text.trim())).length;
   };
-  /** Rows of a session that ended: first in its draft, any draft kept. A box showing that session is the draft's truth. */
-  const rowsToDraft = (id: string, text: string) => {
+  /** Words that go back to a session: first in its draft, any draft kept. A box showing that session is the draft's truth.
+   *  A session that runs on under a new id (a model switch, a resume) has its draft there. */
+  const rowsToDraft = (old: string, text: string) => {
+    const id = latest.current.find((s) => s.state === 'running' && s.resumed_from?.includes(old))?.id ?? old;
     const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-draft-for="${CSS.escape(id)}"]`);
-    const kept = box ? box.value : getDraft(id);
+    const kept = box ? boxText(box) : getDraft(id);
+    // shortcut: the saved draft is capped at 100,000 characters (composer-drafts.ts), so words and a draft that together
+    // pass it lose the draft's end. Upgrade to a second draft slot if a real report shows it.
     const merged = kept ? `${text}\n${kept}` : text;
     if (box) {
       box.value = merged;
@@ -281,7 +285,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     };
     window.addEventListener(STOP_RETURN_EVENT, on);
     return () => window.removeEventListener(STOP_RETURN_EVENT, on);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- rowsToDraft reads no state
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- rowsToDraft reads refs only
   useEffect(() => syncPendingSteers(sessions), [sessions]);
   /** A row already out of storage goes in through a detached box: the live box belongs to whatever the user is typing. */
   const deliver = (target: Session, row: Row) => {

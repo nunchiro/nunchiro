@@ -15,8 +15,13 @@ declare module '../index' {
     'chat.held.lead': true;
     // Look 1117 v14 N14-S3-1: a message the core holds behind a permission or question card.
     'chat.held.card': true;
-    'chat.held.cancel': true;
-    'chat.held.cancelTip': true;
+    'chat.held.editTip': true;
+    'chat.held.deleted': true;
+    // The core gave no answer to an Edit or Delete.
+    'chat.held.unknown': true;
+    'chat.held.unknownPut': true;
+    // No turn runs and the core gives no reason.
+    'chat.held.input': true;
     'chat.held.second': true;
     // Ticket 1056: the true reason a held message waits (English only until ticket 1035).
     'chat.held.working': true;
@@ -96,14 +101,19 @@ export const en = {
   'chat.held.working': 'Waiting for the agent to finish its turn:', 'chat.held.behind': 'Waiting for earlier messages to go first ({n}):', // ticket 1056
   'chat.held.starting': 'Waiting for the agent to finish starting:',
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:', // ticket 1094
-  'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Cancel send puts it back in the box:', // ticket 1121
-  'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Cancel send puts it back in the box:', // ticket 1191
+  'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Edit puts it back in the box:', // ticket 1121
+  'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Edit puts it back in the box:', // ticket 1191
   'chat.held.stopping': 'Stopping the turn. This goes in next.',
   'chat.held.stopSlow': 'The agent has not stopped yet. Your message is kept and goes in when it does.',
   'chat.held.switch': 'Waiting for the model change.',
   'knock.why.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again.', // ticket 1191
   'chat.held.second': 'One message is already waiting; yours stays in the box.',
-  'chat.held.lead': 'Waiting for the agent to be ready:', 'chat.held.card': 'Held until you answer:', 'chat.held.cancel': 'Cancel send', 'chat.held.cancelTip': 'Cancel send: put the words back in the box (Esc)',
+  'chat.held.lead': 'Waiting for the agent to be ready:', 'chat.held.card': 'Held until you answer:',
+  'chat.held.input': "Waiting for the agent's input box:",
+  'chat.held.editTip': 'Edit: put the words back in the box (Esc)',
+  'chat.held.deleted': 'Message deleted',
+  'chat.held.unknown': 'No answer came, so Nunchiro does not know if this message was taken back. If it no longer waits here, you can put its words in the box.',
+  'chat.held.unknownPut': 'Put its words in the box',
   'chat.v25.working': 'Working', 'chat.v25.workingFor': 'Working for {time}',
   'chat.v25.waitingForYou': 'Waiting for you', 'chat.noTranscript': 'no transcript: {reason}',
   'chat.plan.region': 'Plan',
@@ -125,7 +135,12 @@ export const en = {
 };
 export const ko = {
   'chat.held.second': '이미 보낼 메시지가 하나 기다리는 중입니다. 입력한 내용은 입력창에 남아 있습니다.',
-  'chat.held.lead': '에이전트 준비를 기다리는 중:', 'chat.held.card': '답하면 보냅니다:', 'chat.held.cancel': '보내기 취소', 'chat.held.cancelTip': '보내기를 취소하고 입력창으로 되돌립니다 (Esc)',
+  'chat.held.lead': '에이전트 준비를 기다리는 중:', 'chat.held.card': '답하면 보냅니다:',
+  'chat.held.input': '에이전트의 입력창을 기다리는 중:',
+  'chat.held.editTip': '편집: 입력창으로 되돌립니다 (Esc)',
+  'chat.held.deleted': '메시지를 삭제했습니다',
+  'chat.held.unknown': '응답이 오지 않아 이 메시지를 거둬들였는지 알 수 없습니다. 여기서 더 기다리고 있지 않으면 내용을 입력창에 넣을 수 있습니다.',
+  'chat.held.unknownPut': '내용을 입력창에 넣기',
   'chat.v25.working': '작업 중', 'chat.v25.workingFor': '{time}째 작업 중',
   'chat.v25.waitingForYou': '내 답 대기', 'chat.noTranscript': '대화 기록 없음: {reason}',
   'chat.plan.region': '계획',
@@ -170,8 +185,8 @@ export const ko = {
   'chat.held.behind': '앞의 메시지가 먼저 가기를 기다리는 중({n}):',
   'chat.held.starting': '에이전트 시작이 끝나기를 기다리는 중:',
   'chat.held.retry': '에이전트가 아직 받지 않았습니다. 에이전트가 준비되면 다시 보냅니다:',
-  'chat.held.stopped': '에이전트가 받지 않았고 다시 붙여 넣지 않습니다. 보내기 취소를 누르면 입력창으로 돌아옵니다:',
-  'chat.held.stuck': '전달되지 않음: 에이전트가 멈췄습니다. 에이전트가 다시 실행되면 전달되며, 보내기 취소를 누르면 입력창으로 돌아옵니다:',
+  'chat.held.stopped': '에이전트가 받지 않았고 다시 붙여 넣지 않습니다. 편집을 누르면 입력창으로 돌아옵니다:',
+  'chat.held.stuck': '전달되지 않음: 에이전트가 멈췄습니다. 에이전트가 다시 실행되면 전달되며, 편집을 누르면 입력창으로 돌아옵니다:',
   'knock.why.stuck': '전달되지 않음: 에이전트가 멈췄습니다. 에이전트가 다시 실행되면 전달됩니다.',
   'chat.remote.olderProtocol': '{machine}의 이전 Nunchiro 버전은 아직 채팅을 지원하지 않습니다. 원시 터미널을 표시합니다.',
   'chat.command.compacting': '압축 중…', 'chat.boundary.compacted': '대화가 압축되었습니다',
@@ -179,7 +194,12 @@ export const ko = {
 };
 export const ja = {
   'chat.held.second': 'すでに 1 件のメッセージが待機中です。入力内容は入力欄に残っています。',
-  'chat.held.lead': 'エージェントの準備を待っています：', 'chat.held.card': '回答するまで保留中：', 'chat.held.cancel': '送信を取り消す', 'chat.held.cancelTip': '送信を取り消して、入力欄に戻す（Esc）',
+  'chat.held.lead': 'エージェントの準備を待っています：', 'chat.held.card': '回答するまで保留中：',
+  'chat.held.input': 'エージェントの入力欄を待っています：',
+  'chat.held.editTip': '編集：入力欄に戻す（Esc）',
+  'chat.held.deleted': 'メッセージを削除しました',
+  'chat.held.unknown': '応答がなかったため、このメッセージを取り消せたか分かりません。ここで待機していなければ、内容を入力欄に入れられます。',
+  'chat.held.unknownPut': '内容を入力欄に入れる',
   'chat.v25.working': '作業中', 'chat.v25.workingFor': '作業中 {time}',
   'chat.v25.waitingForYou': 'あなたの対応待ち', 'chat.noTranscript': 'トランスクリプトなし：{reason}',
   'chat.plan.region': 'プラン',
@@ -224,8 +244,8 @@ export const ja = {
   'chat.held.behind': '先のメッセージが送られるのを待っています（{n}）：',
   'chat.held.starting': 'エージェントの起動が終わるのを待っています：',
   'chat.held.retry': 'エージェントはまだ受け取っていません。準備ができたら再送します：',
-  'chat.held.stopped': 'エージェントは受け取らず、もう貼り付けられません。「送信を取り消す」で入力欄に戻せます：',
-  'chat.held.stuck': '未配信：エージェントが停滞しています。エージェントが再び動き出すと配信されます。「送信を取り消す」で入力欄に戻せます：',
+  'chat.held.stopped': 'エージェントは受け取らず、もう貼り付けられません。「編集」で入力欄に戻せます：',
+  'chat.held.stuck': '未配信：エージェントが停滞しています。エージェントが再び動き出すと配信されます。「編集」で入力欄に戻せます：',
   'knock.why.stuck': '未配信：エージェントが停滞しています。エージェントが再び動き出すと配信されます。',
   'chat.remote.olderProtocol': '{machine} の古い Nunchiro はまだチャットに対応していません。元のターミナルを表示しています。',
   'chat.command.compacting': '圧縮中…', 'chat.boundary.compacted': '会話を圧縮しました',
@@ -233,7 +253,12 @@ export const ja = {
 };
 export const zhHans = {
   'chat.held.second': '已有一条消息在等待发送；你输入的内容保留在输入框中。',
-  'chat.held.lead': '正在等待代理就绪：', 'chat.held.card': '回答后发送：', 'chat.held.cancel': '取消发送', 'chat.held.cancelTip': '取消发送，并把内容放回输入框 (Esc)',
+  'chat.held.lead': '正在等待代理就绪：', 'chat.held.card': '回答后发送：',
+  'chat.held.input': '正在等待代理的输入框：',
+  'chat.held.editTip': '编辑：把内容放回输入框 (Esc)',
+  'chat.held.deleted': '消息已删除',
+  'chat.held.unknown': '没有收到回应，因此不知道这条消息是否已撤回。如果它不再在这里等待，可以把内容放进输入框。',
+  'chat.held.unknownPut': '把内容放进输入框',
   'chat.v25.working': '工作中', 'chat.v25.workingFor': '已工作 {time}',
   'chat.v25.waitingForYou': '等你处理', 'chat.noTranscript': '无对话记录：{reason}',
   'chat.plan.region': '计划',
@@ -278,8 +303,8 @@ export const zhHans = {
   'chat.held.behind': '等待更早的消息先发送 ({n})：',
   'chat.held.starting': '等待代理完成启动：',
   'chat.held.retry': '代理还没有接收。代理就绪时会再次发送：',
-  'chat.held.stopped': '代理没有接收，也不会再次粘贴。“取消发送”会把它放回输入框：',
-  'chat.held.stuck': '未送达：代理已停滞。代理再次运行时会送达；“取消发送”会把它放回输入框：',
+  'chat.held.stopped': '代理没有接收，也不会再次粘贴。“编辑”会把它放回输入框：',
+  'chat.held.stuck': '未送达：代理已停滞。代理再次运行时会送达；“编辑”会把它放回输入框：',
   'knock.why.stuck': '未送达：代理已停滞。代理再次运行时会送达。',
   'chat.remote.olderProtocol': '{machine} 上的旧版 Nunchiro 尚不支持聊天。正在显示原始终端。',
   'chat.command.compacting': '正在压缩…', 'chat.boundary.compacted': '对话已压缩',
@@ -287,7 +312,12 @@ export const zhHans = {
 };
 export const zhHant = {
   'chat.held.second': '已有一則訊息在等待傳送；你輸入的內容保留在輸入框中。',
-  'chat.held.lead': '正在等待代理就緒：', 'chat.held.card': '回答後傳送：', 'chat.held.cancel': '取消傳送', 'chat.held.cancelTip': '取消傳送，並把內容放回輸入框（Esc）',
+  'chat.held.lead': '正在等待代理就緒：', 'chat.held.card': '回答後傳送：',
+  'chat.held.input': '正在等代理的輸入框：',
+  'chat.held.editTip': '編輯：把內容放回輸入框（Esc）',
+  'chat.held.deleted': '訊息已刪除',
+  'chat.held.unknown': '沒有收到回應，因此不知道這則訊息是否已收回。如果它不再在這裡等待，可以把內容放進輸入框。',
+  'chat.held.unknownPut': '把內容放進輸入框',
   'chat.v25.working': '工作中', 'chat.v25.workingFor': '已工作 {time}',
   'chat.v25.waitingForYou': '等你處理', 'chat.noTranscript': '無對話記錄：{reason}',
   'chat.plan.region': '計畫',
@@ -332,8 +362,8 @@ export const zhHant = {
   'chat.held.behind': '正在等較早的訊息先送出（{n}）：',
   'chat.held.starting': '正在等代理完成啟動：',
   'chat.held.retry': '代理還沒接收。代理準備好時會再送一次：',
-  'chat.held.stopped': '代理沒有接收，也不會再貼上。「取消傳送」會把它放回輸入框：',
-  'chat.held.stuck': '尚未送達：代理已停滯。代理再次執行時會送達；「取消傳送」會把它放回輸入框：',
+  'chat.held.stopped': '代理沒有接收，也不會再貼上。「編輯」會把它放回輸入框：',
+  'chat.held.stuck': '尚未送達：代理已停滯。代理再次執行時會送達；「編輯」會把它放回輸入框：',
   'knock.why.stuck': '尚未送達：代理已停滯。代理再次執行時會送達。',
   'chat.remote.olderProtocol': '{machine} 上的舊版 Nunchiro 尚未支援聊天。正在顯示原始終端。',
   'chat.command.compacting': '正在壓縮…', 'chat.boundary.compacted': '對話已壓縮',
@@ -341,7 +371,12 @@ export const zhHant = {
 };
 export const es = {
   'chat.held.second': 'Ya hay un mensaje en espera; el tuyo se queda en el cuadro.',
-  'chat.held.lead': 'Esperando a que el agente esté listo:', 'chat.held.card': 'Retenido hasta que respondas:', 'chat.held.cancel': 'Cancelar el envío', 'chat.held.cancelTip': 'Cancelar el envío y devolver el texto al cuadro (Esc)',
+  'chat.held.lead': 'Esperando a que el agente esté listo:', 'chat.held.card': 'Retenido hasta que respondas:',
+  'chat.held.input': 'Esperando el cuadro de entrada del agente:',
+  'chat.held.editTip': 'Editar: devolver el texto al cuadro (Esc)',
+  'chat.held.deleted': 'Mensaje eliminado',
+  'chat.held.unknown': 'No llegó respuesta, así que no se sabe si este mensaje se retiró. Si ya no espera aquí, puedes poner su texto en el cuadro.',
+  'chat.held.unknownPut': 'Poner su texto en el cuadro',
   'chat.v25.working': 'Trabajando', 'chat.v25.workingFor': 'Trabajando desde hace {time}',
   'chat.v25.waitingForYou': 'Esperándote', 'chat.noTranscript': 'sin transcripción: {reason}',
   'chat.plan.region': 'Plan',
@@ -386,8 +421,8 @@ export const es = {
   'chat.held.behind': 'Esperando a que salgan antes los mensajes anteriores ({n}):',
   'chat.held.starting': 'Esperando a que el agente termine de iniciarse:',
   'chat.held.retry': 'El agente aún no lo tomó. Se vuelve a enviar cuando el agente esté listo:',
-  'chat.held.stopped': 'El agente no lo tomó y no se volverá a pegar. Cancelar el envío lo devuelve al cuadro:',
-  'chat.held.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente se reanude; Cancelar el envío lo devuelve al cuadro:',
+  'chat.held.stopped': 'El agente no lo tomó y no se volverá a pegar. Editar lo devuelve al cuadro:',
+  'chat.held.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente se reanude; Editar lo devuelve al cuadro:',
   'knock.why.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente se reanude.',
   'chat.remote.olderProtocol': 'La versión anterior de Nunchiro en {machine} aún no admite el chat. Mostrando el terminal sin formato.',
   'chat.command.compacting': 'Compactando…', 'chat.boundary.compacted': 'Conversación compactada',
@@ -395,7 +430,12 @@ export const es = {
 };
 export const fr = {
   'chat.held.second': 'Un message attend déjà ; le vôtre reste dans la zone de saisie.',
-  'chat.held.lead': "En attente que l’agent soit prêt :", 'chat.held.card': 'Retenu jusqu’à votre réponse :', 'chat.held.cancel': "Annuler l’envoi", 'chat.held.cancelTip': "Annuler l’envoi et remettre le texte dans la zone (Échap)",
+  'chat.held.lead': "En attente que l’agent soit prêt :", 'chat.held.card': 'Retenu jusqu’à votre réponse :',
+  'chat.held.input': 'En attente de la zone de saisie de l’agent :',
+  'chat.held.editTip': 'Modifier : remettre le texte dans la zone (Échap)',
+  'chat.held.deleted': 'Message supprimé',
+  'chat.held.unknown': 'Aucune réponse n’est arrivée : on ne sait pas si ce message a été repris. S’il n’attend plus ici, vous pouvez mettre son texte dans la zone.',
+  'chat.held.unknownPut': 'Mettre son texte dans la zone',
   'chat.v25.working': 'En cours', 'chat.v25.workingFor': 'En cours depuis {time}',
   'chat.v25.waitingForYou': "En attente de votre réponse", 'chat.noTranscript': 'pas de transcription : {reason}',
   'chat.plan.region': 'Plan',
@@ -440,8 +480,8 @@ export const fr = {
   'chat.held.behind': 'En attente du passage des messages précédents ({n}) :',
   'chat.held.starting': 'En attente de la fin du démarrage de l’agent :',
   'chat.held.retry': 'L’agent ne l’a pas encore pris. Il repart quand l’agent est prêt :',
-  'chat.held.stopped': 'L’agent ne l’a pas pris et il ne sera plus collé. Annuler l’envoi le remet dans la zone :',
-  'chat.held.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent reprendra ; Annuler l’envoi le remet dans la zone :',
+  'chat.held.stopped': 'L’agent ne l’a pas pris et il ne sera plus collé. Modifier le remet dans la zone :',
+  'chat.held.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent reprendra ; Modifier le remet dans la zone :',
   'knock.why.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent reprendra.',
   'chat.remote.olderProtocol': 'La version antérieure de Nunchiro sur {machine} ne prend pas encore en charge le chat. Affichage du terminal brut.',
   'chat.command.compacting': 'Compactage…', 'chat.boundary.compacted': 'Conversation compactée',
@@ -449,7 +489,12 @@ export const fr = {
 };
 export const pt = {
   'chat.held.second': 'Já há uma mensagem aguardando; a sua fica na caixa.',
-  'chat.held.lead': 'Aguardando o agente ficar pronto:', 'chat.held.card': 'Retido até você responder:', 'chat.held.cancel': 'Cancelar envio', 'chat.held.cancelTip': 'Cancelar o envio e devolver o texto à caixa (Esc)',
+  'chat.held.lead': 'Aguardando o agente ficar pronto:', 'chat.held.card': 'Retido até você responder:',
+  'chat.held.input': 'Esperando a caixa de entrada do agente:',
+  'chat.held.editTip': 'Editar: devolver o texto à caixa (Esc)',
+  'chat.held.deleted': 'Mensagem excluída',
+  'chat.held.unknown': 'Nenhuma resposta chegou, então não se sabe se esta mensagem foi retirada. Se ela não espera mais aqui, você pode pôr o texto na caixa.',
+  'chat.held.unknownPut': 'Pôr o texto na caixa',
   'chat.v25.working': 'Trabalhando', 'chat.v25.workingFor': 'Trabalhando há {time}',
   'chat.v25.waitingForYou': 'Aguardando você', 'chat.noTranscript': 'sem transcrição: {reason}',
   'chat.plan.region': 'Plano',
@@ -494,8 +539,8 @@ export const pt = {
   'chat.held.behind': 'Esperando mensagens anteriores irem primeiro ({n}):',
   'chat.held.starting': 'Esperando o agente terminar de iniciar:',
   'chat.held.retry': 'O agente ainda não a recebeu. Ela vai de novo quando o agente estiver pronto:',
-  'chat.held.stopped': 'O agente não a recebeu e ela não será colada de novo. Cancelar envio a devolve à caixa:',
-  'chat.held.stuck': 'Não entregue: o agente está sem progresso. Ela será entregue quando o agente rodar de novo; Cancelar envio a devolve à caixa:',
+  'chat.held.stopped': 'O agente não a recebeu e ela não será colada de novo. Editar a devolve à caixa:',
+  'chat.held.stuck': 'Não entregue: o agente está sem progresso. Ela será entregue quando o agente rodar de novo; Editar a devolve à caixa:',
   'knock.why.stuck': 'Não entregue: o agente está sem progresso. Ela será entregue quando o agente rodar de novo.',
   'chat.remote.olderProtocol': 'A versão anterior do Nunchiro em {machine} ainda não suporta o chat. Mostrando o terminal bruto.',
   'chat.command.compacting': 'Compactando…', 'chat.boundary.compacted': 'Conversa compactada',

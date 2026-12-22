@@ -187,9 +187,10 @@ export const finishSteer = (id: string, rowId: string, s: Session) =>
 /** Ticket 1056: Claude took the send-now into its running turn: the row stays, marked as sent, until the transcript shows it. */
 export const markSent = (id: string, rowId: string, sent: Sent) =>
   void change(id, ({ busy: _, ...q }) => ({ ...q, rows: q.rows.map((r) => (r.id === rowId ? { ...r, sent } : r)) }));
-/** The send did not reach the agent (canceled, stopped, never shown): the row is an ordinary row again, once, and the list waits. */
+/** The send did not reach the agent (canceled, stopped, never shown): the row is an ordinary row again, once, and the list waits.
+ *  A row that left meanwhile (its Edit or Delete) changes nothing. */
 export const unsend = (id: string, rowId: string) =>
-  void change(id, (q) => ({ ...q, paused: true, rows: q.rows.map((r) => (r.id === rowId ? { id: r.id, text: r.text } : r)) }));
+  void (read()[id]?.rows.some((r) => r.id === rowId) && change(id, (q) => ({ ...q, paused: true, rows: q.rows.map((r) => (r.id === rowId ? { id: r.id, text: r.text } : r)) })));
 /** A row may be typed now: never while starting, into a question (where text would be taken as the answer),
  *  while compacting, or ahead of rows the core's own send_queue still holds. */
 const rested = (s: Session) => !s.attention.working && !s.attention.compacting;

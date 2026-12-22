@@ -121,13 +121,18 @@ pub fn own_plans(home: &Path) {
 /// fit, so a long tag fails here instead of as a core that never becomes ready.
 pub fn short(tag: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let home = std::env::temp_dir().join(format!(
-        "ns-{tag}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&home);
-    fs::create_dir_all(&home).unwrap();
+    let home = loop {
+        let home = std::env::temp_dir().join(format!(
+            "ns-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match fs::create_dir(&home) {
+            Ok(()) => break home,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => panic!("{}: {e}", home.display()),
+        }
+    };
     let home = home.canonicalize().unwrap();
     let sock = home.join("core.sock");
     assert!(

@@ -18,6 +18,8 @@ case $bin in *:*) pkg=${bin%%:*}; name=${bin#*:} ;; *) pkg=nunchiro-core; name=$
 kind=--test; [ "$name" = lib ] && kind=--lib && name=
 shift $(( $# < 4 ? $# : 4 )); [ "${1:-}" = -- ] && shift
 cd "$(dirname "$0")/.." || exit 1
+module=
+grep -qsx "mod $name;" "crates/$pkg/tests/joined.rs" && module=$name && name=joined
 cargo build -q -p nunchiro || exit 1
 # Only test artifacts (`profile.test == true`): package nunchiro also prints its plain `nunchiro` binary.
 exe=$(cargo test -q -p "$pkg" "$kind" ${name:+"$name"} --no-run --message-format=json 2>/dev/null |
@@ -34,6 +36,17 @@ for line in sys.stdin:
 print(exe)
 ')
 [ -x "$exe" ] || { echo "no test binary for $bin" >&2; exit 1; }
+if [ -n "$module" ]; then
+  flags=(); skipped=0
+  for a in "$@"; do
+    if [ "$skipped" = 1 ]; then skipped=0; continue; fi
+    case $a in --skip) skipped=1 ;; --exact|--skip=*) ;; -*) flags+=("$a") ;; esac
+  done
+  names=()
+  while IFS= read -r t; do names+=("$t"); done < <("$exe" --list "$@" | sed -n "s/^\($module::.*\): test\$/\1/p")
+  [ "${#names[@]}" -gt 0 ] || { echo "no test in $bin matches: $*" >&2; exit 1; }
+  set -- --exact "${names[@]}" ${flags[@]+"${flags[@]}"}
+fi
 pids=()
 # ${pids[@]+...}: macOS bash 3.2 under `set -u` calls an empty array unbound.
 stop() { for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null; done; }

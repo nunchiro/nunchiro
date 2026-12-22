@@ -70,11 +70,24 @@ fn status<'a>(s: &'a Sessions, lead: &str, right: &Right) -> Option<&'a str> {
     rows.find(|r| r.id == *send).map(|r| r.status.as_str())
 }
 
+/// Whether the line of a right still waits to go in: also after the Lead read the question by itself.
+fn queued(s: &Sessions, q: &Question) -> bool {
+    let (
+        At::Lead(Right {
+            send: Some(send), ..
+        }),
+        Some(e),
+    ) = (&q.at, s.entries.get(&q.lead))
+    else {
+        return false;
+    };
+    e.meta.send_queue.iter().any(|r| r.id == *send)
+}
 /// Directly before the queues are written: the line of a right that is over goes to nobody, also while its log is
 /// stuck. A line that cannot go in now is left to the check of each second.
 pub(in crate::sessions) fn before_delivery(s: &mut Sessions) {
-    let waits = |q: &&Question| matches!(&q.at, At::Lead(r) if r.delivered.is_none());
-    let open: Vec<Question> = s.room.lead.list.iter().filter(waits).cloned().collect();
+    let list = s.room.lead.list.iter();
+    let open: Vec<Question> = list.filter(|q| queued(s, q)).cloned().collect();
     for q in open {
         let At::Lead(right) = &q.at else { continue };
         let (Some(e), Some(send)) = (s.entries.get(&q.lead), &right.send) else {

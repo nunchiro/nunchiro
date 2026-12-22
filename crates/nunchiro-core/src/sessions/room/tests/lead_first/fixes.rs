@@ -432,3 +432,29 @@ fn a_stuck_log_holds_a_restart_for_ten_minutes() {
     pass(&mut f);
     assert_eq!(cards(&f).len(), 1);
 }
+
+#[test]
+fn a_replaced_lead_gets_no_line_that_it_read_from_a_stuck_log() {
+    for by_task in [false, true] {
+        let (mut f, lead, worker, _) = led(&format!("lx-read-{by_task}"));
+        f.core.queue.acp_turn(&lead, true).unwrap();
+        asks(&mut f, &worker);
+        freeze(&mut f, &worker, &lead);
+        check(&mut f, &lead);
+        assert!(right(&mut f).delivered.is_some());
+        assert_eq!(lines(&f, &lead), ["queued"]);
+        if by_task {
+            seat(&f, &task(&f, "p", "B"), &worker);
+        } else {
+            replace(&mut f);
+        }
+        f.core.queue.acp_turn(&lead, false).unwrap();
+        f.core.deliver().unwrap();
+        assert_eq!(lines(&f, &lead), ["canceled"], "by task: {by_task}");
+        faults::heal();
+        pass(&mut f);
+        assert!(!shown(&mut f, &lead).contains(LINE));
+        let owners = usize::from(by_task);
+        assert_eq!((threads(&f), cards(&f).len()), (1, owners));
+    }
+}

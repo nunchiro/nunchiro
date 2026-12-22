@@ -178,3 +178,46 @@ fn explicit_owner_move_accepts_metered_task_account() {
 fn explicit_owner_move_accepts_unprobed_standalone_account() {
     move_to_paid_account(true);
 }
+
+/// A Codex failover starts a new conversation, so the replaced run's row stays. A restart of this Mac's core does not
+/// give it back to the Lead on another Mac that started it.
+#[test]
+fn a_replaced_run_is_out_of_its_forwarded_leads_reach_after_a_restart() {
+    let (core, _, id) = running("forwarded");
+    let lead = {
+        let mut s = core.lock().unwrap();
+        let meta = &mut s.entries.get_mut(&id).unwrap().meta;
+        let epoch = "12345678-1234-1234-1234-1234567890ab";
+        let lead = crate::grants::Caller {
+            id: crate::machines::forwarded_caller_id(epoch, "lead"),
+            project: meta.project.clone(),
+        };
+        meta.parent = Some(lead.id.clone());
+        meta.remote_worker = true;
+        meta.start_receipt = Some("r-1".into());
+        s.grants.parents.insert(id.clone(), lead.id.clone());
+        lead
+    };
+    let reaches = |s: &mut Sessions, id: &str| {
+        let get = crate::api::SessionReq::AgentGet { id: id.into() };
+        s.check_remote_agent(&lead, &get.into()).is_ok()
+    };
+    assert!(reaches(&mut core.lock().unwrap(), &id));
+    let moved = serve(&core, None, &id, Some("plan".into()), None);
+    let mut s = core.into_inner().unwrap();
+    let home = s.home.clone();
+    let new = match &moved {
+        Ok(Reply::Started { session, .. }) => Some(session.id.clone()),
+        _ => None,
+    };
+    let follows = new.map(|new| reaches(&mut s, &new));
+    let _ = s.handle(Request::Stop);
+    drop(s);
+    assert_eq!(follows, Some(true), "{moved:?}");
+    let mut s = Sessions::open(&home).unwrap();
+    assert!(!reaches(&mut s, &id));
+    // The row itself stays what it was: ended, not closed, and still the answer to a repeated start.
+    assert_ne!(s.entries[&id].meta.state, SessionState::Closed);
+    let repeated = s.find_session_by_receipt(Some(&lead.id), "r-1");
+    assert_eq!(repeated.map(|s| s.id), Some(id));
+}

@@ -808,3 +808,44 @@ fn remote_lead_retains_worktree_grant_and_delivers_carried_send_after_codex_rest
     }
     let _ = fs::remove_dir_all(&home);
 }
+
+/// A model switch replaces the run of a worker that a Lead on another Mac started: the old run's row goes with it, so
+/// a restart of this core has nothing to give the Lead back.
+#[test]
+fn a_switched_worker_s_old_run_does_not_come_back_to_its_forwarded_lead() {
+    let home = scratch("carry-forwarded");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(&project).unwrap();
+    setup_fake_agent(&home, AgentKind::Codex);
+    let lead = crate::grants::Caller {
+        id: crate::machines::forwarded_caller_id("12345678-1234-1234-1234-1234567890ab", "lead"),
+        project: project.clone(),
+    };
+    let reaches = |s: &mut Sessions, id: &str| {
+        let get = SessionReq::AgentGet { id: id.into() };
+        s.check_remote_agent(&lead, &get.into()).is_ok()
+    };
+    let mut core = Sessions::open(&home).unwrap();
+    let [kept, switched] = ["kept", "switched"].map(|label| {
+        let model = Some("gpt-5");
+        let kind = AgentKind::Codex;
+        let id = start_fake_session(&mut core, &project, kind, label, model, Some(&lead.id));
+        core.entries.get_mut(&id).unwrap().meta.remote_worker = true;
+        assert!(reaches(&mut core, &id));
+        id
+    });
+    let registry = std::sync::Mutex::new(core);
+    let reply = switch_codex(&registry, &switched, "gpt-6-luna");
+    let mut core = registry.into_inner().unwrap();
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    assert!(matches!(reply, Ok(Reply::Started { .. })), "{reply:?}");
+    let mut core = Sessions::open(&home).unwrap();
+    assert!(!core.entries.contains_key(&switched), "the old row is gone");
+    assert!(!core.grants.parents.contains_key(&switched));
+    assert!(!reaches(&mut core, &switched));
+    assert!(reaches(&mut core, &kept), "the other worker comes back");
+    drop(core);
+    let _ = fs::remove_dir_all(&home);
+}

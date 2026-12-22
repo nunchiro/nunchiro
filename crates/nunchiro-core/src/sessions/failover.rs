@@ -999,6 +999,12 @@ fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &
         entry.args = Some(plan.carried_args.clone());
         entry.launch = Some(plan.carried_args.clone());
     }
+    // Codex starts a new conversation, so the replaced run's row stays: without the mark it no longer proves the right
+    // of a Lead on another Mac to a restarted core (`wake::forwarded_link`). Its parent stays, a repeated start finds
+    // the row by it.
+    if let Some(old) = sessions.entries.get_mut(&plan.old_id) {
+        old.meta.remote_worker = false;
+    }
     session.teammate = plan.teammate.clone();
     session.machine_access = sessions
         .entries

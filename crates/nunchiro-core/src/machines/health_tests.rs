@@ -419,3 +419,58 @@ fn a_caller_killed_before_the_write_leaves_no_id_and_no_lock() {
     assert!(valid_peer_id(&id));
     assert_eq!(id, on_disk(&home));
 }
+
+#[test]
+fn a_lock_file_that_is_a_hard_link_is_refused_before_the_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = paused_home("machine-id-lock-hard-link");
+    let other = home.join("core.lock");
+    std::fs::write(&other, "held").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::hard_link(&other, home.join(MACHINE_ID_LOCK_FILE)).unwrap();
+    let holder = std::fs::File::open(&other).unwrap();
+    // SAFETY: `holder` is an open file of this test.
+    let locked = unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(locked, 0);
+
+    let (tell, told) = std::sync::mpsc::channel();
+    let id = std::thread::scope(|s| {
+        s.spawn(|| tell.send(machine_id(&home)).unwrap());
+        let id = told.recv_timeout(std::time::Duration::from_secs(5));
+        drop(holder); // a caller that waits for the lock can end now, so a failure does not hang the test
+        id
+    });
+    assert_eq!(id.as_deref(), Ok("unknown"), "the caller did not come back");
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    assert_eq!(ids_made(&home), 0);
+    assert_eq!(std::fs::read(&other).unwrap(), b"held");
+    let mode = std::fs::metadata(&other).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[test]
+fn a_lock_file_that_is_a_symbolic_link_is_not_followed() {
+    let home = paused_home("machine-id-lock-link");
+    let lock = home.join(MACHINE_ID_LOCK_FILE);
+    let target = home.join("target");
+    std::os::unix::fs::symlink(&target, &lock).unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert!(!target.exists(), "the link was followed");
+    std::fs::write(&target, "kept").unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert_eq!(std::fs::read(&target).unwrap(), b"kept");
+    assert!(lock.symlink_metadata().unwrap().is_symlink());
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    assert_eq!(ids_made(&home), 0);
+}
+
+#[test]
+fn a_folder_at_the_lock_file_is_refused() {
+    let home = paused_home("machine-id-lock-folder");
+    let lock = home.join(MACHINE_ID_LOCK_FILE);
+    std::fs::create_dir(&lock).unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert!(lock.is_dir());
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    assert_eq!(ids_made(&home), 0);
+}

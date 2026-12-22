@@ -1564,3 +1564,32 @@ fn peer_display_name_reads_entry_only_and_rejects_peer_policy_display_name() {
     let h = TempHome::new("pol-peer-dn");
     assert!(save_v2(h.path(), &v2).is_err());
 }
+
+#[test]
+fn an_unknown_own_id_never_makes_an_origin_local() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = TempHome::new("pol-local-origin");
+    let id_file = h.path().join("machine-id");
+    fs::write(&id_file, "own-id").unwrap();
+    let mode = |m| fs::set_permissions(&id_file, fs::Permissions::from_mode(m)).unwrap();
+    let local = |from| check_local_origin(h.path(), from).is_ok();
+    let always = [
+        None,
+        Some(""),
+        Some("this"),
+        Some("this-mac"),
+        Some("local"),
+    ];
+
+    mode(0o000);
+    assert_eq!(health::machine_id(h.path()), "unknown");
+    assert!(!local(Some("unknown")), "\"unknown\" counted as local");
+    assert!(!local(Some("own-id")));
+    assert!(always.into_iter().all(local));
+
+    mode(0o600);
+    assert!(local(Some("own-id")));
+    assert!(!local(Some("unknown")));
+    assert!(!local(Some("other-id")));
+    assert!(always.into_iter().all(local));
+}

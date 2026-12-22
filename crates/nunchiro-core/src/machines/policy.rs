@@ -1414,12 +1414,14 @@ pub fn check_machine_folders(projects: &BTreeMap<PathBuf, PathBuf>) -> Result<()
 }
 
 /// Check that a link mutation originates on This Mac. Remote-origin links are read-only here in v1.
+/// An own id that could not be read or saved ("unknown") matches no origin.
 pub fn check_local_origin(home: &Path, from: Option<&str>) -> Result<(), String> {
     let Some(origin) = from.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(());
     };
     let local_id = health::machine_id(home);
-    if origin == "this" || origin == "this-mac" || origin == "local" || origin == local_id {
+    let own = health::valid_peer_id(&local_id) && origin == local_id;
+    if origin == "this" || origin == "this-mac" || origin == "local" || own {
         return Ok(());
     }
     Err(format!(

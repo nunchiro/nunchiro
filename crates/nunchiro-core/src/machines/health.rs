@@ -4,7 +4,10 @@ use crate::{probe, store};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
 };
 
@@ -205,7 +208,8 @@ impl Drop for IdLock {
 }
 
 /// Waits for the lock that one maker of the id holds. Each call opens the file itself, so it also keeps out the other
-/// threads of this process; the kernel frees it when its holder dies.
+/// threads of this process; the kernel frees it when its holder dies. A file that is not this user's own, with one link,
+/// is refused before the lock: a hard link to a file that something else keeps locked would block the caller for good.
 fn lock_id(home: &Path) -> std::io::Result<IdLock> {
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -214,6 +218,14 @@ fn lock_id(home: &Path) -> std::io::Result<IdLock> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .mode(0o600)
         .open(home.join(MACHINE_ID_LOCK_FILE))?;
+    let meta = file.metadata()?;
+    // SAFETY: geteuid takes no argument and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != euid {
+        return Err(std::io::Error::other(
+            "machine id lock is not a plain file of this user",
+        ));
+    }
     // SAFETY: `file` is a valid fd opened only for locking.
     while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
         let e = std::io::Error::last_os_error();

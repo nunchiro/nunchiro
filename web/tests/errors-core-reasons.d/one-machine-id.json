@@ -1,0 +1,3 @@
+{
+  "machine id was not saved": "internal: machines::health::machine_id turns every failure to make or save the id into \"unknown\"; the text is never returned to a window request"
+}

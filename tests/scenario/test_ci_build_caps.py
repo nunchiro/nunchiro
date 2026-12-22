@@ -32,7 +32,7 @@ class CiBuildCaps(unittest.TestCase):
 
     def test_cargo_overrides_do_not_leak_into_scenario_tests(self):
         text = CI_YML.read_text(encoding="utf-8")
-        for frag in ("cargo clippy --workspace", "cargo nextest archive --workspace", ".github/scripts/web-core.sh"):
+        for frag in ("cargo nextest archive --workspace", ".github/scripts/web-core.sh"):
             block = step_block(text, frag)
             self.assertIn("CARGO_BUILD_JOBS:", block, frag)
             self.assertIn("NUNCHIRO_RUSTC_SLOTS:", block, frag)

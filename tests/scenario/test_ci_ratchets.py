@@ -847,17 +847,24 @@ class Wired(unittest.TestCase):
                                    event="push", tested="true"))
         self.assertFalse(self.gate({**off, "rust-linux": "skipped"}, event="push", tested="false", queued="true"))
 
+    def test_workspace_clippy_runs_on_linux_only(self):
+        rust = self.job("rust-build")
+        self.assertEqual([s for s in self.steps(rust) if "cargo clippy" in s], [])
+        off = {"route": "skipped", "watch-rust": "skipped", "watch-web": "skipped"}
+        for bad in ("failure", "cancelled", "skipped"):
+            self.assertFalse(self.gate({**off, "rust-linux": bad}, event="merge_group", ready="true"), bad)
+
     def test_queued_push_uses_exact_cache_hit_and_skips_unused_archive_steps(self):
         rust = self.job("rust-build")
         self.assertIn("id: rust_cache\n", rust)
         self.assertIn("steps.rust_cache.outputs.cache-hit != 'true'", rust)
         self.assertIn("steps.rust_cache.outputs.cache-hit == 'true'", rust)
-        for cmd in ("cargo clippy --workspace", "cargo nextest archive --workspace", "cargo test --workspace --doc", "NUNCHIRO_BUILD=2 cargo build"):
+        for cmd in ("cargo nextest archive --workspace", "cargo test --workspace --doc", "NUNCHIRO_BUILD=2 cargo build"):
             step = next(s for s in self.steps(rust) if cmd in s)
             self.assertIn("!(github.event_name == 'push' && needs.changes.outputs.queued == 'true')", step, cmd)
         warm = next(s for s in self.steps(rust) if "Warm dependency cache on post-queue push to main" in s)
         self.assertIn("github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true'", warm)
-        self.assertIn("cargo clippy --locked --workspace --all-targets -- -D warnings && cargo build --locked --workspace --bin nunchiro --test version", warm)
+        self.assertIn("run: cargo build --locked --workspace --bin nunchiro --test chat_image_source\n", warm)
         app = self.job("app")
         self.assertIn("id: app_rust_cache\n", app)
         helper_step = next(s for s in self.steps(app) if "sh helper/build-helper.sh" in s)

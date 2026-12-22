@@ -172,8 +172,8 @@ jobs:
         env:
           WEB_CORE_LIST: .github/scripts/page-free.txt
 
-  # clippy, doctests and one build of every test binary; the partitions below run the archive, on main too (one job
-  # running every test made a main run take twice as long as a merge-queue run).
+  # Doctests and one build of every test binary (clippy: `rust-linux`); the partitions below run the archive, on main
+  # too (one job running every test made a main run take twice as long as a merge-queue run).
   # `!cancelled()`: `route` and `watch-rust` are skipped unless the switch sent this run's Rust slot to the MacBook, and a
   # skipped need would otherwise skip this job. It runs unless the watcher said the MacBook's job finished green.
   rust-build:
@@ -257,11 +257,6 @@ jobs:
             echo "jobs=3" >> "$GITHUB_OUTPUT"
             echo "slots=0" >> "$GITHUB_OUTPUT"
           fi
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-        if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
-        env:
-          CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
-          NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
         if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         env:
@@ -279,11 +274,11 @@ jobs:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       # After the merge queue already passed this commit, main only needs a warm dependency cache when rust-cache missed;
-      # run clippy + single-target build so both check (.rmeta) and codegen (.rlib) dep artifacts are cached without
-      # linking 180+ test binaries, packing archives, or uploading unused artifacts.
+      # run a single-target build so the dep artifacts are cached without linking 180+ test binaries, packing archives, or
+      # uploading unused artifacts.
       - name: Warm dependency cache on post-queue push to main
         if: ${{ github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true' }}
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings && cargo build --locked --workspace --bin nunchiro --test version
+        run: cargo build --locked --workspace --bin nunchiro --test chat_image_source
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}

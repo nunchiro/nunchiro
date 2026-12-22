@@ -864,7 +864,7 @@ class Wired(unittest.TestCase):
             self.assertIn("!(github.event_name == 'push' && needs.changes.outputs.queued == 'true')", step, cmd)
         warm = next(s for s in self.steps(rust) if "Warm dependency cache on post-queue push to main" in s)
         self.assertIn("github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true'", warm)
-        self.assertIn("run: cargo build --locked --workspace --bin nunchiro --test version\n", warm)
+        self.assertIn("run: cargo build --locked --workspace --bin nunchiro --test chat_image_source\n", warm)
         app = self.job("app")
         self.assertIn("id: app_rust_cache\n", app)
         helper_step = next(s for s in self.steps(app) if "sh helper/build-helper.sh" in s)

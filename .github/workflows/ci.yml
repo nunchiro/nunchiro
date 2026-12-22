@@ -278,7 +278,7 @@ jobs:
       # uploading unused artifacts.
       - name: Warm dependency cache on post-queue push to main
         if: ${{ github.event_name == 'push' && needs.changes.outputs.queued == 'true' && steps.rust_cache.outputs.cache-hit != 'true' }}
-        run: cargo build --locked --workspace --bin nunchiro --test version
+        run: cargo build --locked --workspace --bin nunchiro --test chat_image_source
         env:
           CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
           NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}

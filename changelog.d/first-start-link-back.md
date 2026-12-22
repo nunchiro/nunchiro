@@ -1,0 +1,1 @@
+- A newly linked Mac no longer misses the link back on its first start.

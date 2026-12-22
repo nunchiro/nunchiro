@@ -4,11 +4,13 @@ use crate::{probe, store};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
 pub const SCHEMA_VERSION: u32 = 1;
 const MACHINE_ID_FILE: &str = "machine-id";
+const MACHINE_ID_LOCK_FILE: &str = ".machine-id.lock";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -156,20 +158,70 @@ pub fn valid_peer_id(id: &str) -> bool {
     store::valid_id(id) && id != "unknown"
 }
 
-/// Stable per-core machine identity persisted in `<home>/machine-id` (survives alias renames).
+/// Stable per-core machine identity persisted in `<home>/machine-id` (survives alias renames). Made once: every caller,
+/// in this process or another, gets the id on disk. "unknown" when it cannot be read or saved: `valid_peer_id` refuses
+/// that value, so no peer learns an id that is not on disk.
 pub fn machine_id(home: &Path) -> String {
     let path = home.join(MACHINE_ID_FILE);
-    if let Ok(bytes) = store::read_regular(&path)
-        && let Ok(text) = std::str::from_utf8(&bytes)
-    {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() && store::valid_id(trimmed) {
-            return trimmed.to_string();
+    let id = match saved_id(&path) {
+        Ok(None) => create_id(home, &path),
+        Ok(Some(id)) => Ok(id),
+        Err(e) => Err(e),
+    };
+    id.unwrap_or_else(|_| "unknown".into())
+}
+
+/// The id in the file; `None` when there is no file or it holds no valid id, so one may be made. A file that is there
+/// but cannot be read is an error: it may hold this machine's identity.
+fn saved_id(path: &Path) -> Result<Option<String>, String> {
+    let bytes = match store::read_regular(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        read => read.map_err(|e| e.to_string())?,
+    };
+    let id = std::str::from_utf8(&bytes).map(str::trim).ok();
+    Ok(id.filter(|id| valid_peer_id(id)).map(str::to_owned))
+}
+
+/// Makes the id unless another caller did since the first look, and returns what the disk then holds.
+fn create_id(home: &Path, path: &Path) -> Result<String, String> {
+    let _lock = lock_id(home).map_err(|e| e.to_string())?;
+    if let Some(id) = saved_id(path)? {
+        return Ok(id);
+    }
+    let id = store::new_id()?;
+    #[cfg(test)]
+    tests::pause_before_write(home);
+    store::atomic_write(path, id.as_bytes())?;
+    saved_id(path)?.ok_or_else(|| "machine id was not saved".into())
+}
+
+struct IdLock(std::fs::File);
+
+impl Drop for IdLock {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an open lock file owned by this guard.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
+/// Waits for the lock that one maker of the id holds. Each call opens the file itself, so it also keeps out the other
+/// threads of this process; the kernel frees it when its holder dies.
+fn lock_id(home: &Path) -> std::io::Result<IdLock> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .mode(0o600)
+        .open(home.join(MACHINE_ID_LOCK_FILE))?;
+    // SAFETY: `file` is a valid fd opened only for locking.
+    while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
         }
     }
-    let id = store::new_id().unwrap_or_else(|_| "unknown".into());
-    let _ = store::atomic_write(&path, id.as_bytes());
-    id
+    Ok(IdLock(file))
 }
 
 /// Facts extracted under `Mutex<Sessions>` so hardware/disk probing runs off-lock.

@@ -141,6 +141,11 @@ fn owner(why: &str) -> Next {
     Next::End(End::Owner(why.into()))
 }
 fn closed(s: &Sessions, q: &Question) -> Option<Next> {
+    if q.own {
+        return Some(Next::End(End::Withdrawn(
+            "the worker shows it itself".into(),
+        )));
+    }
     let closing = s.close_hold.closing.as_ref();
     if closing.is_some_and(|c| c.entry.meta.id == q.worker) {
         return Some(Next::Wait);
@@ -238,10 +243,11 @@ pub(crate) fn question_unsent(s: &mut Sessions, hook: Request) {
     let own = |i: &queue::Decision| i.kind == queue::Kind::Question && i.text == input;
     let first = |q: &&Question| event.is_some() && q.call == event && q.at.open();
     if s.queue.items_of(&worker).iter().any(own)
-        && let Some(id) = s.room.lead.list.iter().find(first).map(|q| q.id.clone())
+        && let Some(q) = s.room.lead.list.iter_mut().find(|q| first(&&**q))
     {
-        let why = "the worker shows it itself";
-        retry(record::leave(s, &id, End::Withdrawn(why.into())));
+        q.own = true;
+        let id = q.id.clone();
+        record::step(s, &id);
     }
 }
 
@@ -254,7 +260,7 @@ fn repeated<'a>(
 ) -> Option<&'a Question> {
     let moves = Ledger::open(&s.home).number(&ask.by);
     s.room.lead.list.iter().find(|q| {
-        q.at.waits()
+        (q.at.waits() && !q.own)
             && (&q.worker, q.moves) == (&ask.by, moves)
             && (q.asked.task.as_ref(), q.asked.tool) == (task, tool)
             && (&q.asked.text, &q.asked.options) == (&ask.text, &ask.options)
@@ -319,6 +325,8 @@ fn assign(
         asked,
         moves: seat.moves,
         call: call.flatten(),
+        own: false,
+        stuck: None,
         at: At::open_now(None),
     };
     if !queue::card_fits(&card(&q)) {

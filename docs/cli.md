@@ -592,10 +592,12 @@ the present Lead is asked again: a new message with a new id and a new time limi
 then it goes to the owner. Only the newest id takes an answer; a reply to an older one says what happened. When the
 refusal could not be written to the worker's tool, the person gets the question as without a Lead and the Lead's is
 withdrawn. When the core stops between the message to the Lead and that refusal, the question can be with the Lead and
-in Decisions; it is never lost. A room log that cannot be read is tried again, and while a failed line cannot be cut off
-from it, `agent reply` says "not certain, check again in a moment". A planned restart waits for the questions that are
-with the Lead. At most 256 questions are open at a time; more, and a question too long for a card, go to the person as
-without a Lead. No agent can write to a thread `lf-...`. The 30-minute `timeout` event does not apply to these asks.
+in Decisions; it is never lost. A room log that cannot be read is tried again. While a failed line cannot be cut off
+from it, nothing happens to its questions, and `agent reply` and `task ask` say "not certain, check again in a moment"
+(such a `task ask` made no question for the owner; ask again). The same question asked again while it is open is still
+one question. A planned restart waits for the questions that are with the Lead, but only 10 minutes for a log that takes
+no line. At most 256 questions are open at a time; more, and a question too long for a card, go to the person as without
+a Lead. No agent can write to the thread of such a question. The 30-minute `timeout` event does not apply to these asks.
 While it waits, the Board shows "waits for its Lead" on the task or session. A question that needs more than accept or
 decline over ACP stays with the person.
 Limit for Codex (ticket 589, live Codex 0.161.0; ticket 690): Nunchiro gives a Codex session its hooks only when no

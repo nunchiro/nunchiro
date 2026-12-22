@@ -110,6 +110,8 @@ fn older(f: &mut Fix, ms: i64) {
     let right = right(f);
     right.asked -= ms;
     right.delivered = right.delivered.map(|at| at - ms);
+    let stuck = &mut f.core.room.lead.list[0].stuck;
+    *stuck = stuck.map(|since| since - ms);
 }
 fn right(f: &mut Fix) -> &mut Right {
     match &mut f.core.room.lead.list[0].at {

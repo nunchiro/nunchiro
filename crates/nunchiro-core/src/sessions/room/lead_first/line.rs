@@ -43,7 +43,7 @@ pub(super) fn tell(s: &mut Sessions, lead: &str) -> (Option<String>, Option<i64>
 
 /// `left_typed` lets the next submit clear the box: not over a person's words.
 pub(super) fn take_back(s: &mut Sessions, lead: &str, right: &Right) {
-    let (Some(send), None) = (&right.send, right.delivered) else {
+    let Some(send) = &right.send else {
         return;
     };
     let edited = s.box_edited(lead);
@@ -70,8 +70,8 @@ fn status<'a>(s: &'a Sessions, lead: &str, right: &Right) -> Option<&'a str> {
     rows.find(|r| r.id == *send).map(|r| r.status.as_str())
 }
 
-/// Directly before the queues are written: the line of a right that is over goes to nobody. A Lead whose turn runs gets
-/// no line now, and its question is looked at once a second.
+/// Directly before the queues are written: the line of a right that is over goes to nobody, also while its log is
+/// stuck. A line that cannot go in now is left to the check of each second.
 pub(in crate::sessions) fn before_delivery(s: &mut Sessions) {
     let waits = |q: &&Question| matches!(&q.at, At::Lead(r) if r.delivered.is_none());
     let open: Vec<Question> = s.room.lead.list.iter().filter(waits).cloned().collect();
@@ -125,7 +125,9 @@ pub(super) fn follow(s: &mut Sessions, id: &str) {
     let Some((lead, right)) = right_of(s, id) else {
         return;
     };
-    if right.delivered.is_none() && status(s, &lead, &right).is_none() {
+    if right.delivered.is_some() {
+        take_back(s, &lead, &right); // the Lead read it while the log could not be cut back
+    } else if status(s, &lead, &right).is_none() {
         let (send, delivered) = tell(s, &lead);
         let told = Right {
             send,
@@ -135,7 +137,7 @@ pub(super) fn follow(s: &mut Sessions, id: &str) {
         record::set(s, id, At::Lead(told));
     }
 }
-/// In each tick, not once a second: the Mac may sleep before the next check.
+/// In each tick, not once a second: the Mac may sleep before the next check. A line after the ten minutes counts not.
 pub(super) fn note_delivery(s: &mut Sessions, id: &str) {
     if let Some((lead, right)) = right_of(s, id)
         && right.delivered.is_none()
@@ -156,12 +158,15 @@ pub(in crate::sessions::room) fn read(s: &mut Sessions, messages: &[Message]) {
         let Some(q) = s.room.lead.get(&m.thread).filter(newest).cloned() else {
             continue;
         };
+        let mended = q.log().mend().is_ok();
         match (judge(s, &q), &q.at) {
             (Next::Stay, At::Lead(right)) if right.delivered.is_none() => {
-                take_back(s, &q.lead, right);
+                if mended {
+                    take_back(s, &q.lead, right);
+                }
                 arrived(s, &q.id, right.clone());
             }
-            (next, At::Lead(_)) => retry(act(s, &q.id, next)),
+            (next, At::Lead(_)) if mended => retry(act(s, &q.id, next)),
             _ => {}
         }
     }

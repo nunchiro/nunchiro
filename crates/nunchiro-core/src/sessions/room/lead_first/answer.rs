@@ -61,6 +61,7 @@ fn by_lead(s: &mut Sessions, room: &Path, to: &Message, body: &str) -> Result<Me
     let to_owner = said.trim_end_matches('.').eq_ignore_ascii_case(TO_OWNER);
     let nth = said.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
     let text = nth.and_then(|n| q.asked.options.get(n)).unwrap_or(&said);
+    q.log().mend()?;
     // Under both locks: neither the Lead nor the task changes between the check and the line.
     let checked = crate::team::Team::open(&s.home).hold_still(|| {
         Ledger::open(&s.home).hold_still(|| match judge(s, &q) {

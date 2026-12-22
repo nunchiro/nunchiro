@@ -59,6 +59,10 @@ pub(in crate::sessions::room) struct Question {
     pub(in crate::sessions::room) asked: Asked,
     pub(super) moves: u64,
     pub(super) call: Option<String>,
+    /// The worker shows it itself: it is withdrawn as soon as the log takes a line.
+    pub(super) own: bool,
+    /// Since when a failed line cannot be cut off its log.
+    pub(in crate::sessions::room) stuck: Option<i64>,
     pub(in crate::sessions::room) at: At,
 }
 impl Question {
@@ -152,6 +156,8 @@ fn fold(s: &mut Sessions, dir: &Path) -> Result<(), String> {
             message: ask.id,
             asked,
             call: None,
+            own: false,
+            stuck: None,
             at,
         });
     }
@@ -201,13 +207,27 @@ pub(in crate::sessions::room) fn pass(s: &mut Sessions) {
         step(s, &id);
     }
 }
+/// Nothing happens to a question while a failed line cannot be cut off its log.
 pub(super) fn step(s: &mut Sessions, id: &str) {
     let Some(q) = s.room.lead.get(id).cloned() else {
         return;
     };
+    let mended = q.log().mend();
+    let stuck = mended.is_err().then(|| q.stuck.unwrap_or_else(now));
+    if let Some(q) = s.room.lead.list.iter_mut().find(|q| q.id == id) {
+        q.stuck = stuck;
+    }
+    if let (Some(since), At::Lead(right)) = (stuck, &q.at)
+        && now() - since >= REACH_MS
+    {
+        line::take_back(s, &q.lead, right); // a queued line would block a planned restart by itself
+    }
+    if mended.is_err() {
+        return retry(mended);
+    }
     let done = match &q.at {
-        At::Open { end: Some(end), .. } => leave(s, id, end.clone()).map(|_| ()),
-        At::Open { since, .. } if now() - since >= REACH_MS => {
+        At::Open { end: Some(end), .. } if !q.own => leave(s, id, end.clone()).map(|_| ()),
+        At::Open { since, .. } if !q.own && now() - since >= REACH_MS => {
             let why = "it could not be asked again for 10 minutes";
             leave(s, id, End::Owner(why.into())).map(|_| ())
         }
@@ -215,11 +235,11 @@ pub(super) fn step(s: &mut Sessions, id: &str) {
             let next = judge(s, &q);
             act(s, id, next)
         }
-        At::Owner => q.log().mend().and_then(|()| match closed(s, &q) {
+        At::Owner => match closed(s, &q) {
             Some(Next::End(end @ End::Withdrawn(_))) => leave(s, id, end).map(|_| ()),
             _ => show_card(s, &q),
-        }),
-        At::Ended(answer) => (q.log().mend()).and_then(|()| finish(s, &q, answer.as_deref())),
+        },
+        At::Ended(answer) => finish(s, &q, answer.as_deref()),
     };
     retry(done);
 }
@@ -379,9 +399,10 @@ pub(in crate::sessions) fn waits_for_owner(s: &Sessions, worker: &str) -> bool {
 }
 /// A planned restart waits for these, but not for a log that takes no line.
 pub(in crate::sessions) fn with_lead(s: &Sessions) -> usize {
+    let lately = |since: i64| now() - since < REACH_MS;
     let waits = |q: &&Question| match q.at {
-        At::Lead(_) => true,
-        At::Open { since, .. } => now() - since < REACH_MS,
+        At::Lead(_) => q.stuck.is_none_or(lately),
+        At::Open { since, .. } => lately(since) && q.stuck.is_none_or(lately),
         _ => false,
     };
     s.room.lead.list.iter().filter(waits).count()

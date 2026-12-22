@@ -869,7 +869,7 @@ impl Sessions {
     /// Retires the open Decision card for `task`'s item ask (when answered or closed).
     pub(crate) fn retire_item_ask(&mut self, task: &str) -> Result<(), String> {
         self.queue.answer_owner(
-            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, .. }) if t == task),
+            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task && !ask_id.starts_with(queue::LEAD_FIRST)),
         )
     }
     /// A closed task has no merge card: a task the user dropped kept its card, and a yes there would have kept
@@ -887,14 +887,12 @@ impl Sessions {
         }
         // Ticket 1004: nor a stall card or receipt. M2: nor an open item ask card.
         self.queue.clear_stall_receipt(task);
+        self.retire_item_ask(task)?;
         self.queue.answer_owner(|i| {
             matches!(
                 &i.owner,
-                Some(
-                    queue::OwnerAsk::Merge { task: t, .. }
-                        | queue::OwnerAsk::Stall { task: t, .. }
-                        | queue::OwnerAsk::ItemAsk { task: t, .. }
-                ) if t == task
+                Some(queue::OwnerAsk::Merge { task: t, .. } | queue::OwnerAsk::Stall { task: t, .. })
+                    if t == task
             )
         })
     }

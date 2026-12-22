@@ -1,0 +1,694 @@
+use super::super::lead_first::{self, Assigned, At};
+use super::*;
+use crate::ledger::{Ask, CustodyHolder, Ledger};
+use crate::queue::{Answer, OwnerAsk};
+use crate::sessions::tests::wait_for;
+
+const LINE: &str = "a question of a worker waits for you: run nunchiro agent check";
+const MINUTE: u64 = 60_000;
+
+/// `Fix::room` whose lead is the Lead of the project `p`, with the worker `w1` on the open task "Port".
+fn led(name: &str) -> (Fix, String, String, String) {
+    let (mut f, lead, worker, _) = Fix::room(name);
+    turn(&mut f, &lead);
+    coordinate(&f, "p", &lead);
+    let task = task(&f, "p", "Port");
+    seat(&f, &task, &worker);
+    (f, lead, worker, task)
+}
+/// The same with a worker on no task: it sits in a linked worktree of `p`, and the Lead started it.
+fn loose(name: &str) -> (Fix, String, String) {
+    let (mut f, lead, worker, _) = Fix::room(name);
+    turn(&mut f, &lead);
+    coordinate(&f, "p", &lead);
+    f.core.entries.get_mut(&worker).unwrap().linked = Some(f.home.join("p"));
+    (f, lead, worker)
+}
+fn coordinate(f: &Fix, place: &str, lead: &str) {
+    Ledger::open(&f.home)
+        .set_rule(&f.home.join(place), |p| {
+            p.coordinator = Some(lead.into());
+            Ok(())
+        })
+        .unwrap();
+}
+fn task(f: &Fix, place: &str, title: &str) -> String {
+    let made = Ledger::open(&f.home).make(&f.home.join(place), None, title, &[], false, 1);
+    made.unwrap().0.id
+}
+fn seat(f: &Fix, task: &str, worker: &str) {
+    Ledger::open(&f.home)
+        .seat_on(task, worker, "w1", None, 1, &|_| true)
+        .unwrap();
+}
+fn change(f: &Fix, task: &str, edit: impl FnOnce(&mut crate::ledger::Task)) {
+    Ledger::open(&f.home)
+        .change_task_with_wakes(task, |t, _| {
+            edit(t);
+            Ok(true)
+        })
+        .unwrap();
+}
+/// The worker's question, as its hook sends it: the room ask's id.
+fn asks(f: &mut Fix, worker: &str) -> String {
+    let d = hook(f, worker, "PreToolUse", question("AskUserQuestion")).expect("to the Lead");
+    let said = d["hookSpecificOutput"]["permissionDecisionReason"].clone();
+    let said = said.as_str().unwrap();
+    let id = said.strip_prefix("sent as ask ").unwrap().split(' ').next();
+    id.unwrap().into()
+}
+fn reply(f: &mut Fix, by: &str, ask: &str, body: &str) -> Result<Vec<Message>, String> {
+    f.call(
+        by,
+        Request::RoomReply {
+            message: ask.into(),
+            body: body.into(),
+            project: None,
+        },
+    )
+}
+fn check(f: &mut Fix, id: &str) -> Vec<Message> {
+    f.call(id, Request::RoomCheck { project: None }).unwrap()
+}
+/// One tick with the full check, which else runs once a second.
+fn pass(f: &mut Fix) {
+    f.core.room.lead.checked = None;
+    f.core.tick().unwrap();
+}
+fn first(f: &Fix) -> &Assigned {
+    f.core.room.lead.list.first().expect("no assignment")
+}
+/// The question cards in Decisions: (item id, task, text).
+fn cards(f: &Fix) -> Vec<(String, String, String)> {
+    let items = f.core.queue.owner_items().into_iter();
+    items
+        .filter_map(|i| match i.owner {
+            Some(OwnerAsk::ItemAsk { task, text, .. }) => Some((i.id, task, text)),
+            _ => None,
+        })
+        .collect()
+}
+fn lines(f: &Fix, id: &str) -> Vec<String> {
+    sends(f, id)
+        .into_iter()
+        .filter(|(text, _)| text == LINE)
+        .map(|(_, status)| status)
+        .collect()
+}
+fn log(f: &Fix) -> Vec<Message> {
+    Log::open(&f.home, &f.home.join("p")).read().unwrap()
+}
+fn owner(f: &mut Fix, item: &str, answer: Answer) -> Response {
+    f.core.handle(
+        crate::api::ApprovalReq::Answer {
+            item: item.into(),
+            answer,
+            confirmed: true,
+        }
+        .into(),
+    )
+}
+
+#[test]
+fn a_question_goes_to_the_lead_who_answers_it() {
+    let tools = [
+        (AgentKind::Claude, "AskUserQuestion"),
+        (AgentKind::Codex, "request_user_input"),
+        (AgentKind::Codex, "request_user_input_async"),
+    ];
+    for (n, (kind, tool)) in tools.into_iter().enumerate() {
+        let (mut f, lead, worker, _) = led(&format!("lf-go{n}"));
+        f.core.entries.get_mut(&worker).unwrap().meta.kind = kind;
+        let d = hook(&mut f, &worker, "PreToolUse", question(tool)).expect("denied");
+        assert_eq!(
+            d["hookSpecificOutput"]["permissionDecisionReason"],
+            "sent as ask m1 to your lead; end your turn, the answer arrives as a message"
+        );
+        pass(&mut f);
+        assert_eq!((questions(&f, &worker), cards(&f).len()), (0, 0));
+        assert_eq!(lines(&f, &lead), ["delivered"], "one fixed line");
+        let ask = check(&mut f, &lead).pop().unwrap();
+        let (head, text) = ask
+            .body
+            .split_once("reply <this id> \"ask the owner\"\n")
+            .unwrap();
+        assert_eq!(text, "Which port?\n  1. 8080: the default\n  2. 9090");
+        assert!(
+            head.contains("the worker's, not the owner's") && head.contains(" · request "),
+            "{head}"
+        );
+        reply(&mut f, &lead, &ask.id, "2").unwrap();
+        let got = check(&mut f, &worker);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(
+            got[0].body,
+            "The Lead answered your question \"Which port?\": 9090"
+        );
+        f.core.room.lead.list[0].ask.at -= 60 * MINUTE;
+        pass(&mut f);
+        assert!(cards(&f).is_empty(), "answered: never in Decisions");
+        assert!(
+            reply(&mut f, &lead, &ask.id, "1")
+                .unwrap_err()
+                .contains("too late")
+        );
+    }
+}
+
+#[test]
+fn the_text_says_what_the_worker_read_from_outside() {
+    let (mut f, lead, worker, _) = led("lf-outside");
+    crate::team::mark_outside(&f.home, &worker, crate::team::Source::Web).unwrap();
+    asks(&mut f, &worker);
+    let ask = check(&mut f, &lead).pop().unwrap();
+    assert!(
+        ask.body.contains("read outside content: web"),
+        "{}",
+        ask.body
+    );
+}
+
+#[test]
+fn the_open_task_decides_before_the_parent() {
+    // Started by nobody here, on a task of the Lead's project: the Lead hears it, and the answer reaches its own room.
+    let (mut f, lead, _, _) = led("lf-task-first");
+    let other = f.session("w2", &f.home.join("wt3"), None);
+    seat(&f, &task(&f, "p", "Host"), &other);
+    let ask = asks(&mut f, &other);
+    assert_eq!(first(&f).lead, lead);
+    reply(&mut f, &lead, &ask, "8080").unwrap();
+    let got = check(&mut f, &other);
+    assert!(got[0].body.ends_with(": 8080"), "{got:?}");
+    // Its own worker on a task of a project without a Lead: the parent does not count, so today's way holds.
+    let (mut f, _, worker, _) = led("lf-other-place");
+    let elsewhere = task_in_q(&f);
+    seat(&f, &elsewhere, &worker);
+    asks(&mut f, &worker);
+    assert!(f.core.room.lead.list.is_empty());
+    assert_eq!(
+        log(&f)[0].body,
+        "Which port?\n  1. 8080: the default\n  2. 9090\n"
+    );
+}
+fn task_in_q(f: &Fix) -> String {
+    fs::create_dir_all(f.home.join("q")).unwrap();
+    task(f, "q", "Elsewhere")
+}
+
+#[test]
+fn a_worker_without_a_task_is_heard_only_by_the_lead_that_started_it() {
+    let (mut f, lead, worker) = loose("lf-loose");
+    asks(&mut f, &worker);
+    assert_eq!(
+        (first(&f).lead.clone(), first(&f).task.clone()),
+        (lead, None)
+    );
+    let (mut f, _, worker) = loose("lf-loose-other");
+    let rev = f.session("boss", &f.home.join("p"), None);
+    f.core.entries.get_mut(&worker).unwrap().meta.parent = Some(rev.clone());
+    f.core.grants.parents.insert(worker.clone(), rev);
+    asks(&mut f, &worker);
+    assert!(
+        f.core.room.lead.list.is_empty(),
+        "today's ask to its parent"
+    );
+}
+
+#[test]
+fn three_minutes_after_the_line_the_question_is_the_owners_once() {
+    let (mut f, lead, worker, task) = led("lf-3min");
+    let ask = asks(&mut f, &worker);
+    pass(&mut f);
+    f.core.room.lead.list[0].ask.at -= 60 * MINUTE;
+    let at = first(&f).delivered.expect("delivered");
+    f.core.room.lead.list[0].delivered = Some(at - 3 * MINUTE + 2_000);
+    pass(&mut f);
+    assert!(cards(&f).is_empty(), "the clock counts from the delivery");
+    f.core.room.lead.list[0].delivered = Some(at - 3 * MINUTE);
+    f.core.room.ttl_ms = Some(30 * MINUTE);
+    for _ in 0..3 {
+        pass(&mut f);
+    }
+    let shown = cards(&f);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].1, task);
+    assert!(log(&f).iter().all(|m| m.kind != Kind::Timeout));
+    let late = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+    assert!(late.contains("only the owner answers it"), "{late}");
+    assert!(check(&mut f, &worker).is_empty());
+    owner(&mut f, &shown[0].0, Answer::Choose { index: 1 }).unwrap();
+    assert!(cards(&f).is_empty());
+    let owed = Ledger::open(&f.home).owed_wakes().unwrap();
+    assert!(owed[0].line.starts_with("Owner answered ask ") && owed[0].line.ends_with(": 9090"));
+    assert_eq!(owed[0].to, worker);
+}
+
+#[test]
+fn a_question_without_a_task_gets_one_card_of_its_own() {
+    let (mut f, lead, worker) = loose("lf-own-card");
+    let ask = asks(&mut f, &worker);
+    reply(&mut f, &lead, &ask, "Ask the owner.").unwrap();
+    pass(&mut f);
+    let shown = cards(&f);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].1, "", "no task");
+    let item = f.core.queue.owner_decision(&shown[0].0).unwrap();
+    assert!(item.text.starts_with("w1: Which port?"), "{}", item.text);
+    owner(&mut f, &shown[0].0, Answer::Choose { index: 0 }).unwrap();
+    let got = check(&mut f, &worker);
+    assert_eq!(
+        got[0].body,
+        "The owner answered your question \"Which port?\": 8080"
+    );
+    assert!(cards(&f).is_empty());
+    assert!(reply(&mut f, &lead, &ask, "9090").is_err());
+}
+
+#[test]
+fn ten_minutes_without_delivery_move_the_question_and_take_the_line_back() {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        let (mut f, lead, worker, _) = led(&format!("lf-10min-{kind:?}"));
+        f.core.entries.get_mut(&lead).unwrap().meta.kind = kind;
+        f.core.queue.acp_turn(&lead, true).unwrap();
+        asks(&mut f, &worker);
+        assert_eq!(lines(&f, &lead), ["queued"], "{kind:?} works");
+        let steers = !f.core.send_meta.steers.is_empty();
+        assert_eq!(steers, kind == AgentKind::Claude, "{kind:?}");
+        let meta = &f.core.entries[&lead].meta;
+        let mut rows = meta.send_log.iter().chain(&meta.send_queue);
+        assert!(rows.all(|r| r.keys.is_empty()), "no Esc");
+        assert!(f.core.queue.attention(&lead).working, "the turn goes on");
+        f.core.room.lead.list[0].ask.at -= 10 * MINUTE - 2_000;
+        pass(&mut f);
+        assert!(cards(&f).is_empty());
+        f.core.room.lead.list[0].ask.at -= 2_000;
+        pass(&mut f);
+        assert_eq!(cards(&f).len(), 1);
+        assert_eq!(lines(&f, &lead), ["canceled"]);
+        f.core.queue.acp_turn(&lead, false).unwrap();
+        for _ in 0..3 {
+            pass(&mut f);
+        }
+        assert_eq!(lines(&f, &lead), ["canceled"], "nothing after its turn");
+        assert!(!shown(&mut f, &lead).contains(LINE));
+        assert!(check(&mut f, &lead).is_empty(), "nor in its inbox");
+    }
+}
+
+/// The Lead's terminal takes a paste, so the line waits for its Enter.
+fn pasted(name: &str) -> (Fix, String, String) {
+    let (mut f, lead, worker, _) = led(name);
+    let pty = f.core.live(&lead).unwrap();
+    crate::pty::write_seat_text(pty, &lead, b"\x1b[?2004h").unwrap();
+    wait_for("the paste mode", &mut || {
+        f.core.observe().unwrap();
+        f.core.entries[&lead]
+            .pty
+            .as_ref()
+            .unwrap()
+            .bracketed_paste()
+    });
+    asks(&mut f, &worker);
+    assert_eq!(lines(&f, &lead), ["attempting"]);
+    (f, lead, worker)
+}
+
+#[test]
+fn a_pasted_line_without_its_enter_has_not_reached_the_lead() {
+    let (mut f, lead, _) = pasted("lf-paste");
+    pass(&mut f);
+    assert!(f.core.entries[&lead].delivery.pending_enter.is_some());
+    assert_eq!(first(&f).delivered, None);
+    f.core.room.lead.list[0].ask.at -= 10 * MINUTE;
+    pass(&mut f);
+    assert_eq!(cards(&f).len(), 1);
+    let left = &f.core.entries[&lead].delivery;
+    assert!(left.pending_enter.is_none() && left.left_typed);
+    for _ in 0..3 {
+        pass(&mut f);
+    }
+    assert_eq!(lines(&f, &lead), ["canceled"]);
+}
+
+#[test]
+fn a_line_that_waits_for_its_retry_is_taken_back() {
+    let (mut f, lead, _) = pasted("lf-retry");
+    std::thread::sleep(Duration::from_millis(300));
+    let long = Instant::now() - Duration::from_secs(60);
+    let enter = f.core.entries.get_mut(&lead).unwrap();
+    enter.delivery.pending_enter.as_mut().unwrap().written = long;
+    wait_for("the dropped Enter", &mut || {
+        f.core.tick().unwrap();
+        lines(&f, &lead) == ["queued"]
+    });
+    f.core.queue.acp_turn(&lead, true).unwrap();
+    assert_eq!(f.core.send_meta.retried.len(), 1, "an automatic retry");
+    f.core.room.lead.list[0].ask.at -= 10 * MINUTE;
+    pass(&mut f);
+    assert_eq!(
+        (lines(&f, &lead), cards(&f).len()),
+        (vec!["canceled".into()], 1)
+    );
+}
+
+#[test]
+fn a_lead_that_cannot_answer_loses_the_question_at_once() {
+    type Act = fn(&mut Fix, &str, &str);
+    let acts: [(&str, Act); 6] = [
+        ("closed", |f, lead, _| {
+            f.core.entries.get_mut(lead).unwrap().meta.state = SessionState::Closed;
+        }),
+        ("failed", |f, lead, _| {
+            f.core.entries.get_mut(lead).unwrap().meta.state = SessionState::Failed;
+        }),
+        ("limit", |f, lead, _| {
+            let now = queue::now_ms() as i64 / 1000;
+            let hour = (now / 3600 + 2) % 24;
+            let line = format!("You've hit your 5-hour limit \u{b7} resets {hour}:00 (UTC)");
+            let kind = AgentKind::Claude;
+            crate::usage::observe_limit(&f.home, lead, kind, None, &line, now, &|_| 0);
+            assert!(f.core.quota_until(lead).is_some());
+        }),
+        ("card", |f, lead, _| {
+            hook(f, lead, "PreToolUse", question("AskUserQuestion"));
+        }),
+        ("text", |f, lead, _| key(f, lead, "x")),
+        ("taken", |f, _, task| {
+            change(f, task, |t| t.custody.holder = CustodyHolder::Owner);
+        }),
+    ];
+    for (name, act) in acts {
+        let (mut f, lead, worker, task) = led(&format!("lf-once-{name}"));
+        let ask = asks(&mut f, &worker);
+        pass(&mut f);
+        assert!(cards(&f).is_empty(), "{name}");
+        act(&mut f, &lead, &task);
+        pass(&mut f);
+        assert_eq!(cards(&f).len(), 1, "{name}");
+        assert!(reply(&mut f, &lead, &ask, "8080").is_err(), "{name}");
+    }
+}
+
+#[test]
+fn a_lead_that_cannot_answer_is_not_asked() {
+    let (mut f, lead, worker, _) = led("lf-busy");
+    key(&mut f, &lead, "x");
+    let payload = question("AskUserQuestion");
+    assert!(hook(&mut f, &worker, "PreToolUse", payload).is_none());
+    assert_eq!(questions(&f, &worker), 1, "the worker's own question card");
+    assert!(log(&f).is_empty());
+}
+
+#[test]
+fn any_change_of_the_task_ends_the_assignment() {
+    type Act = fn(&Fix, &str, &str);
+    let acts: [(&str, Act); 4] = [
+        ("move", |f, worker, _| seat(f, &task(f, "p", "B"), worker)),
+        ("back", |f, worker, a| {
+            seat(f, &task(f, "p", "B"), worker);
+            seat(f, a, worker);
+        }),
+        ("leave", |f, _, a| change(f, a, |t| t.seats.clear())),
+        ("close", |f, _, a| {
+            change(f, a, |t| {
+                t.closed = Some(crate::ledger::Closed {
+                    at: 2,
+                    how: "done".into(),
+                    open_work: false,
+                });
+            });
+        }),
+    ];
+    for (name, act) in acts {
+        for restart in [false, true] {
+            let (mut f, lead, worker, a) = led(&format!("lf-{name}-{restart}"));
+            let ask = asks(&mut f, &worker);
+            pass(&mut f);
+            if restart {
+                f.core.room = State::load(&f.home);
+                assert_eq!(first(&f).message, ask, "stored");
+            }
+            act(&f, &worker, &a);
+            let refused = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+            assert!(refused.contains("task changed"), "{name}: {refused}");
+            assert_eq!(cards(&f).len(), 1, "{name}");
+            pass(&mut f);
+            assert_eq!(cards(&f).len(), 1, "{name}: once");
+            assert!(check(&mut f, &worker).is_empty(), "{name}");
+        }
+    }
+    let (mut f, lead, worker) = loose("lf-join");
+    let ask = asks(&mut f, &worker);
+    seat(&f, &task(&f, "p", "First"), &worker);
+    let refused = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+    assert!(refused.contains("task changed"), "{refused}");
+    assert_eq!(cards(&f).len(), 1);
+}
+
+#[test]
+fn a_new_lead_does_not_answer_the_old_leads_question() {
+    let (mut f, lead, worker, _) = led("lf-newlead");
+    let ask = asks(&mut f, &worker);
+    let next = f.session("lead2", &f.home.join("p"), None);
+    coordinate(&f, "p", &next);
+    let refused = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+    assert!(refused.contains("Lead changed"), "{refused}");
+    assert_eq!(cards(&f).len(), 1);
+}
+
+#[test]
+fn a_restart_keeps_the_assignment_and_its_clock() {
+    let (mut f, lead, worker, _) = led("lf-restart");
+    let ask = asks(&mut f, &worker);
+    pass(&mut f);
+    let kept = f.core.room.lead.list.clone();
+    assert!(kept[0].delivered.is_some());
+    f.core.room = State::load(&f.home);
+    assert_eq!(f.core.room.lead.list, kept);
+    pass(&mut f);
+    assert_eq!(lines(&f, &lead).len(), 1, "told once");
+    reply(&mut f, &lead, &ask, "8080").unwrap();
+    // A core that comes back without its agents: the owner has the question.
+    let (mut f, _, worker, _) = led("lf-restart-dead");
+    asks(&mut f, &worker);
+    f.core.save().unwrap();
+    f.core.handle(Request::Stop).unwrap();
+    f.core = Sessions::open(&f.home).unwrap();
+    pass(&mut f);
+    assert_eq!(cards(&f).len(), 1);
+}
+
+#[test]
+fn a_line_a_restart_canceled_is_sent_again() {
+    let (mut f, lead, worker, _) = led("lf-resend");
+    f.core.queue.acp_turn(&lead, true).unwrap();
+    asks(&mut f, &worker);
+    let send = first(&f).send.clone().unwrap();
+    f.core.finish_send(&lead, &send, "canceled").unwrap();
+    f.core.room = State::load(&f.home);
+    pass(&mut f);
+    assert_eq!(lines(&f, &lead), ["canceled", "queued"]);
+}
+
+#[test]
+fn two_questions_are_two_assignments_and_two_cards() {
+    let (mut f, lead, worker, task) = led("lf-two");
+    let a = asks(&mut f, &worker);
+    assert_eq!(
+        asks(&mut f, &worker),
+        a,
+        "the same question again is the same ask"
+    );
+    let mut second = question("AskUserQuestion");
+    second["tool_input"]["questions"][0]["question"] = "Which host?".into();
+    hook(&mut f, &worker, "PreToolUse", second).unwrap();
+    assert_eq!(f.core.room.lead.list.len(), 2);
+    let b = f.core.room.lead.list[1].message.clone();
+    for ask in [&a, &b] {
+        reply(&mut f, &lead, ask, "ask the owner").unwrap();
+    }
+    let shown = cards(&f);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    let of = |words: &str| shown.iter().find(|c| c.2.starts_with(words)).unwrap();
+    owner(&mut f, &of("Which port?").0, Answer::Choose { index: 0 }).unwrap();
+    assert_eq!(cards(&f).len(), 1, "the other question stays");
+    f.core.retire_merge_card(&task).unwrap();
+    assert_eq!(cards(&f).len(), 1, "also when its task closes");
+    owner(&mut f, &of("Which host?").0, Answer::Choose { index: 1 }).unwrap();
+    assert!(
+        check(&mut f, &worker)[0]
+            .body
+            .starts_with("The owner answered")
+    );
+}
+
+#[test]
+fn the_question_of_a_closed_worker_leaves_no_card() {
+    let (mut f, lead, worker) = loose("lf-gone");
+    let ask = asks(&mut f, &worker);
+    f.core.entries.get_mut(&worker).unwrap().meta.state = SessionState::Closed;
+    pass(&mut f);
+    assert!(cards(&f).is_empty());
+    let lost = log(&f).into_iter().find(|m| m.kind == Kind::Lost).unwrap();
+    assert_eq!((lost.to, lost.reply_to), (lead, Some(ask)));
+}
+
+#[test]
+fn a_deny_that_does_not_reach_the_worker_takes_the_question_from_the_lead() {
+    let (mut f, lead, worker, _) = led("lf-unsent");
+    let ask = asks(&mut f, &worker);
+    let hook = Request::Session(crate::api::SessionReq::Hook {
+        id: worker.clone(),
+        event: "PreToolUse".into(),
+        payload: question("AskUserQuestion"),
+    });
+    lead_first::question_unsent(&mut f.core, hook).unwrap();
+    pass(&mut f);
+    assert_eq!((questions(&f, &worker), cards(&f).len()), (1, 0), "once");
+    assert!(reply(&mut f, &lead, &ask, "8080").is_err());
+}
+
+#[test]
+fn the_lead_gets_no_second_line_for_the_end_of_that_turn() {
+    let (mut f, lead, worker) = loose("lf-wake");
+    asks(&mut f, &worker);
+    turn(&mut f, &worker);
+    for _ in 0..3 {
+        pass(&mut f);
+    }
+    assert_eq!(f.rows(&lead), [LINE]);
+    let ask = first(&f).message.clone();
+    reply(&mut f, &lead, &ask, "ask the owner").unwrap();
+    pass(&mut f);
+    assert_eq!(f.rows(&lead), [LINE]);
+}
+
+#[test]
+fn a_changed_request_is_refused() {
+    let (mut f, lead, worker, _) = led("lf-hash");
+    let ask = asks(&mut f, &worker);
+    f.core.room.lead.list[0].ask.text = "Delete it?".into();
+    let refused = reply(&mut f, &lead, &ask, "yes").unwrap_err();
+    assert!(refused.contains("the request changed"), "{refused}");
+    assert_eq!(cards(&f).len(), 1);
+}
+
+#[test]
+fn a_late_answer_is_refused_before_the_next_check() {
+    let (mut f, lead, worker, _) = led("lf-late");
+    let ask = asks(&mut f, &worker);
+    pass(&mut f);
+    *f.core.room.lead.list[0].delivered.as_mut().unwrap() -= 3 * MINUTE;
+    let refused = reply(&mut f, &lead, &ask, "8080").unwrap_err();
+    assert!(refused.contains("no answer in 3 minutes"), "{refused}");
+    assert_eq!(cards(&f).len(), 1);
+}
+
+#[test]
+fn a_session_that_waits_for_its_lead_says_so() {
+    let (mut f, lead, worker, _) = led("lf-says");
+    let ask = asks(&mut f, &worker);
+    turn(&mut f, &worker);
+    let asking = |f: &Fix| {
+        let meta = &f.core.entries[&worker].meta;
+        f.core.snapshot_session(meta).attention.asking
+    };
+    assert!(asking(&f));
+    reply(&mut f, &lead, &ask, "8080").unwrap();
+    assert!(!asking(&f));
+}
+
+/// `task ask` through the request the socket serves.
+fn task_ask(f: &mut Fix, by: &str, task: &str) {
+    let spare = f.home.join("spare");
+    fs::create_dir_all(&spare).unwrap();
+    let core = std::mem::replace(&mut f.core, Sessions::open(&spare).unwrap());
+    let caller = crate::grants::Caller {
+        id: by.into(),
+        project: core.entries[by].meta.project.clone(),
+    };
+    let core = std::sync::Mutex::new(core);
+    let ask = Request::Task {
+        operation: "ask".into(),
+        id: Some(task.into()),
+        text: "Which port?".into(),
+        accept: vec!["8080".into(), "9090".into()],
+        project: None,
+        path: None,
+        session: None,
+        cites: None,
+        all: false,
+        level: None,
+        who: None,
+        due: None,
+        effort: None,
+        package: None,
+        why: None,
+        account: None,
+        after: vec![],
+        item: None,
+    };
+    let reply = crate::ledger::dispatch(&core, Some(&caller), ask);
+    f.core = core.into_inner().unwrap();
+    reply.unwrap();
+}
+
+#[test]
+fn task_ask_of_a_worker_goes_to_the_lead_first() {
+    let (mut f, lead, worker, task) = led("lf-taskask");
+    task_ask(&mut f, &worker, &task);
+    assert!(cards(&f).is_empty());
+    let ledger = Ledger::open(&f.home);
+    let open = || -> Option<Ask> { ledger.of_seat(&worker).unwrap().ask };
+    assert_eq!(open(), None, "the task does not need the owner");
+    let ask = check(&mut f, &lead).pop().unwrap();
+    assert!(
+        ask.body.ends_with("\nWhich port?\n  1. 8080\n  2. 9090"),
+        "{}",
+        ask.body
+    );
+    reply(&mut f, &lead, &ask.id, "1").unwrap();
+    assert!(check(&mut f, &worker)[0].body.ends_with(": 8080"));
+    task_ask(&mut f, &worker, &task);
+    let again = first_open(&f);
+    reply(&mut f, &lead, &again, "ask the owner").unwrap();
+    assert_eq!(cards(&f).len(), 1);
+    assert_eq!(
+        open().unwrap().options,
+        ["8080", "9090"],
+        "as task ask does today"
+    );
+    // The Lead's own ask, and a worker's with no Lead, go to the owner as today.
+    let (mut f, lead, worker, task) = led("lf-taskask-own");
+    task_ask(&mut f, &lead, &task);
+    assert_eq!(cards(&f).len(), 1);
+    f.core.queue.answer_owner(|_| true).unwrap();
+    f.core.entries.get_mut(&lead).unwrap().meta.state = SessionState::Closed;
+    task_ask(&mut f, &worker, &task);
+    assert_eq!(cards(&f).len(), 1);
+    assert!(f.core.room.lead.list.is_empty());
+}
+fn first_open(f: &Fix) -> String {
+    let list = &f.core.room.lead.list;
+    let open = list.iter().find(|a| a.at == At::Lead);
+    open.unwrap().message.clone()
+}
+
+#[test]
+fn a_full_list_moves_the_right_question() {
+    let (mut f, _, worker, task) = led("lf-full");
+    asks(&mut f, &worker);
+    let mut last = f.core.room.lead.list.remove(0);
+    let mut gone = last.clone();
+    gone.ask.by = "gone".into();
+    let mut open = last.clone();
+    open.at = At::Owner;
+    last.delivered = Some(last.ask.at - 3 * MINUTE);
+    let list = &mut f.core.room.lead.list;
+    list.push(gone);
+    list.extend(std::iter::repeat_n(open, 256));
+    list.push(last);
+    pass(&mut f);
+    assert_eq!(cards(&f)[0].1, task);
+    assert_eq!(f.core.room.lead.list.last().unwrap().at, At::Done);
+}

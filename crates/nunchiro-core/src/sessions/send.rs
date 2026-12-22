@@ -239,7 +239,7 @@ impl Sessions {
     }
     /// Ticket 286 item 1 (card C-20261106-03): the composer writes to the agent only; once the agent ended its text and
     /// Enter would run in the shell it left. Refused before any write; the terminal's own keys (`composer: false`) pass.
-    pub(super) fn composer_live(&mut self, id: &str) -> Result<(), String> {
+    fn composer_live(&mut self, id: &str) -> Result<(), String> {
         if self.close_hold.handoff_stopping.contains(id) {
             return Err("agent is not running".into());
         }

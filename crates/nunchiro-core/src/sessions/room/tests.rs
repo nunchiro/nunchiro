@@ -1,5 +1,6 @@
 use super::*;
 use crate::room::Message;
+mod lead_first;
 
 /// Agent sessions that are shell scripts: `cat` prints every byte typed into it, so the screen shows what reached
 /// the terminal. Only the kind decides delivery.

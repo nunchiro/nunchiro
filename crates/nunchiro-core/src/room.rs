@@ -856,6 +856,14 @@ fn round_cap(log: &[Message], draft: &Draft) -> Verdict {
     Ok(())
 }
 
+fn taken_back(log: &[Message], ask: &Message) -> bool {
+    ask.kind == Kind::Ask
+        && log.iter().rev().any(|m| {
+            m.kind == Kind::Reply
+                && m.created_by == By::Core
+                && m.reply_to.as_deref() == Some(&ask.id)
+        })
+}
 fn unread(log: &[Message], cursors: &BTreeMap<String, usize>, seat: &str) -> Vec<Message> {
     let from = cursors.get(seat).copied().unwrap_or(0).min(log.len());
     log[from..]
@@ -863,6 +871,7 @@ fn unread(log: &[Message], cursors: &BTreeMap<String, usize>, seat: &str) -> Vec
         // A timeout is addressed to the person, and the asker that it names as `from` is told too.
         .filter(|m| m.kind != Kind::Typed)
         .filter(|m| m.to == seat || (m.kind == Kind::Timeout && m.from == seat))
+        .filter(|m| !taken_back(log, m))
         .cloned()
         .collect()
 }

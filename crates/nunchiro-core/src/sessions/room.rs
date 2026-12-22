@@ -8,8 +8,13 @@ use crate::room::{
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
+mod lead_first;
+pub(crate) use lead_first::question_unsent;
+pub(super) use lead_first::{answer_card, waits};
+
 #[derive(Default)]
 pub(crate) struct State {
+    lead: lead_first::State,
     /// Seats whose notice was refused before anything was written (seat blocked, screen behind).
     due: std::collections::BTreeSet<String>,
     /// (room, ask id) -> last poll of an `ask --wait` and the asker: its reply comes back as output, so it needs no notice.
@@ -22,6 +27,17 @@ pub(crate) struct State {
     scanned: Option<Instant>,
     /// Tests only: a shorter deadline (ms) than `ASK_TTL_MS`.
     ttl_ms: Option<u64>,
+}
+impl State {
+    pub(super) fn load(home: &Path) -> Self {
+        Self {
+            lead: lead_first::State::load(home),
+            ..Self::default()
+        }
+    }
+}
+fn room_file(home: &Path) -> PathBuf {
+    home.join("room").join("questions.json")
 }
 /// The window shows the newest messages only; a room is capped at 10000 and the panel polls.
 const ROOM_READ_MAX: usize = 500;
@@ -274,29 +290,11 @@ impl Sessions {
                 vec![message]
             }
             Request::RoomReply { message, body, .. } => {
-                let original = log
-                    .find(|m| m.id == message)?
-                    .pop()
-                    .ok_or("message not found in this room")?;
-                if original.to != seat {
-                    return Err("only the seat a message went to replies to it".into());
-                }
-                self.locked_reach(&seat, &original.from)?;
-                let message = log.add(Draft {
-                    kind: Kind::Reply,
-                    peers: self.room_peers(&seat, &original.from),
-                    from: seat,
-                    to: original.from,
-                    thread: Some(original.thread),
-                    reply_to: Some(message),
-                    body,
-                    created_by: by,
-                })?;
-                self.room_notice(&project, &message);
-                vec![message]
+                vec![self.room_reply(&log, &project, seat, by, message, body)?]
             }
             Request::RoomCheck { .. } => {
                 let read = log.check(&seat)?;
+                lead_first::read(self, &project, &read);
                 // The seat has read its inbox: a notice still queued for it would tell it about messages it has
                 // (seen with a real lead: "2 new messages" after its own check cost one more turn).
                 if let Some(entry) = self.entries.get_mut(&seat) {
@@ -370,6 +368,42 @@ impl Sessions {
             self.hear(&c.id, &messages);
         }
         Ok(Reply::Room { messages })
+    }
+    fn room_reply(
+        &mut self,
+        log: &Log,
+        project: &Path,
+        seat: String,
+        by: By,
+        message: String,
+        body: String,
+    ) -> Result<crate::room::Message, String> {
+        let original = log
+            .find(|m| m.id == message)?
+            .pop()
+            .ok_or("message not found in this room")?;
+        if original.to != seat {
+            return Err("only the seat a message went to replies to it".into());
+        }
+        self.locked_reach(&seat, &original.from)?;
+        if let Some(done) = lead_first::reply(self, project, &original, &body) {
+            return done;
+        }
+        let message = log.add(Draft {
+            kind: Kind::Reply,
+            peers: self.room_peers(&seat, &original.from),
+            from: seat,
+            to: original.from,
+            thread: Some(original.thread),
+            reply_to: Some(message),
+            body,
+            created_by: by,
+        })?;
+        self.room_notice(project, &message);
+        Ok(message)
+    }
+    pub(crate) fn ask_lead(&mut self, task: &str, ask: &crate::ledger::Ask) -> bool {
+        lead_first::ask_task(self, task, ask)
     }
     /// Look 1117 v12 B N11-S2-3: the seat blocks in `agent ask --wait` on its open ask now (it polled within
     /// `WAIT_SEEN`); its turn runs that command, but it waits for the answer, as the ledger's `asking` says.
@@ -647,6 +681,7 @@ impl Sessions {
     }
     /// Each tick: notices that were refused before anything was written.
     pub(super) fn room_notices(&mut self) {
+        lead_first::pass(self);
         self.room_lost();
         self.room_timeouts();
         let due = std::mem::take(&mut self.room.due);
@@ -686,7 +721,11 @@ impl Sessions {
         if event != "PreToolUse" || !mine.contains(&tool) {
             return None;
         }
-        let parent = entry.meta.parent.clone()?;
+        let parent = entry.meta.parent.clone();
+        if let Some(seat) = lead_first::hears(self, id) {
+            return lead_first::ask_hook(self, id, &payload["tool_input"], seat).map(|m| sent(&m));
+        }
+        let parent = parent?;
         let project = self.room_project(id)?;
         // An agent seat, as `room_notify` delivers to: only these hear the notice and can answer.
         let agent = |e: &Entry| {
@@ -713,14 +752,7 @@ impl Sessions {
             })
             .ok()?;
         self.room_notice(&project, &ask);
-        Some(json!({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": format!(
-                "{ASK_SENT}{}{ASK_TAIL}",
-                ask.id.strip_prefix('m').unwrap_or(&ask.id)
-            ),
-        }}))
+        Some(sent(&ask.id))
     }
     /// Look v9 B N2-S2-1: an ask from `seat` to `lead` is open in their room (`open_ask`, the room log's own rule).
     pub(crate) fn asks_lead(&self, seat: &str, lead: &str) -> bool {
@@ -819,6 +851,17 @@ pub(crate) fn open_ask(thread: &[crate::room::Message], ask: &crate::room::Messa
                     m.from == ask.to
                 })
     })
+}
+
+fn sent(ask: &str) -> Value {
+    json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": format!(
+            "{ASK_SENT}{}{ASK_TAIL}",
+            ask.strip_prefix('m').unwrap_or(ask)
+        ),
+    }})
 }
 
 /// The question as the ask body: each question, then its numbered options. Both tools send `questions` with

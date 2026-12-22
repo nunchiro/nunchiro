@@ -146,6 +146,7 @@ impl Sessions {
         let entries = &self.entries;
         self.wakes.retain(|id, _| entries.contains_key(id));
         let mut due = Vec::new();
+        let mut told_already = Vec::new();
         for (child, parent) in &self.grants.parents {
             let Some(entry) = self.entries.get(child) else {
                 continue;
@@ -173,6 +174,10 @@ impl Sessions {
                 }
                 if !told(Reached::Done) && self.asks_lead(child, parent) {
                     reached = Reached::AsksLead;
+                }
+                if reached == Reached::AsksLead && super::room::waits(self, child) {
+                    told_already.push((child.clone(), (reached, seq)));
+                    continue;
                 }
             }
             let key = (reached, seq);
@@ -205,6 +210,9 @@ impl Sessions {
                 key,
                 text,
             ));
+        }
+        for (child, key) in told_already {
+            self.wakes.entry(child).or_default().insert(key);
         }
         for (child, parent, project, key, text) in due {
             self.deliver_parent_wake(child, parent, project, key, text);

@@ -57,7 +57,7 @@ pub use hooks::{
 pub use nunchiro_wire::approval::Answer;
 use once::once_per_place;
 use owner::OWNER_KINDS;
-pub(crate) use owner::{Asked, AskedHow};
+pub(crate) use owner::{Asked, AskedHow, LEAD_FIRST};
 pub use owner::{ModelAdoptAsk, OwnerAsk, UNKNOWN_ASK};
 use screen::{
     another_request, asked_on_screen, other_prompt, own_frame, own_request, redrawn, unprovable,

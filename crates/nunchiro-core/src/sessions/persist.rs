@@ -284,7 +284,7 @@ impl Sessions {
                 turn_seen: breaker_turn_seen,
                 crash_seen: breaker_crash_seen,
             },
-            room: room::State::default(),
+            room: room::State::load(home),
             folder_grants: BTreeMap::new(),
             size_waits: BTreeMap::new(), // ticket 1137
             send_meta: SendQueueMeta::default(),

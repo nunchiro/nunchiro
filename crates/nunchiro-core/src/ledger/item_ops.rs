@@ -731,6 +731,13 @@ fn op_ask(
     let by = who.session.clone().unwrap_or_else(|| "user".into());
     let ask_id = format!("ask-{}", crate::store::new_id()?);
     let item_ask = Ask::new(ask_id, &ask.text, ask.accept.clone(), &by, now)?;
+    let to_lead = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?
+        .ask_lead(&task.id, &item_ask);
+    if to_lead {
+        return reply_task(registry, home, task);
+    }
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
         t.set_ask(item_ask.clone())?;
         t.updated = now;
@@ -1216,8 +1223,33 @@ fn op_policy(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response 
     })
 }
 
-/// Handles the owner answering an `OwnerAsk::ItemAsk` question in the chat: an option by its index (`Choose`), the
-/// owner's own words (`ChooseWith`, any index: the words are the answer), or the legacy yes (the first option) and no.
+/// The words of the owner's answer to an item question: an option by its index (`Choose`), the owner's own words
+/// (`ChooseWith`, any index: the words are the answer), or the legacy yes (the first option) and no.
+pub(crate) fn item_answer(
+    options: &[String],
+    answer: &crate::queue::Answer,
+) -> Result<String, String> {
+    let text = match answer {
+        crate::queue::Answer::AllowOnce => options
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "approved".into()),
+        crate::queue::Answer::Deny => "declined".into(),
+        crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
+        crate::queue::Answer::Choose { index } => {
+            options.get(*index).cloned().ok_or("no such option")?
+        }
+        crate::queue::Answer::ChooseWith { text, .. } => crate::queue::deny_note(text),
+        crate::queue::Answer::AllowAlways => {
+            return Err("an item question takes an option or your own words".into());
+        }
+    };
+    if text.is_empty() {
+        return Err("an answer requires non-empty text".into());
+    }
+    Ok(redact::redact_secrets(&text).trim().to_string())
+}
+
 pub(crate) fn answer_item_ask(
     sessions: &mut crate::sessions::Sessions,
     decision_id: &str,
@@ -1235,27 +1267,9 @@ pub(crate) fn answer_item_ask(
     else {
         return Ok(None);
     };
-    let reply_text = match answer {
-        crate::queue::Answer::AllowOnce => options
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "approved".into()),
-        crate::queue::Answer::Deny => "declined".into(),
-        crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
-        crate::queue::Answer::Choose { index } => {
-            options.get(*index).cloned().ok_or("no such option")?
-        }
-        crate::queue::Answer::ChooseWith { text, .. } => crate::queue::deny_note(text),
-        crate::queue::Answer::AllowAlways => {
-            return Err("an item question takes an option or your own words".into());
-        }
-    };
-    if reply_text.is_empty() {
-        return Err("an answer requires non-empty text".into());
-    }
+    let answer_clean = item_answer(&options, answer)?;
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(sessions.home());
-    let answer_clean = redact::redact_secrets(&reply_text).trim().to_string();
     let lead = ledger
         .list()?
         .into_iter()

@@ -1065,7 +1065,7 @@ fn connection(
             if let Some(hook) = asked
                 && let Ok(mut sessions) = sessions.lock()
             {
-                let _ = sessions.handle(hook);
+                let _ = crate::sessions::question_unsent(&mut sessions, hook);
             }
             Err(e)
         }

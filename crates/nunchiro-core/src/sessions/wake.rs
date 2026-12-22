@@ -117,16 +117,14 @@ pub(crate) fn line(label: &str, id: &str, reached: Reached, signal: Option<&str>
 }
 
 /// Whether the stored row proves that its parent, a session forwarded from another Mac, was given this worker: started
-/// from there, not closed, and still in its project or in a git worktree of it. A resume by the owner or the core
-/// copies the parent without giving the right; `owned_from` is empty only when the parent itself started the run.
+/// from there and not closed. A resume by the owner or the core copies the parent without giving the right;
+/// `owned_from` is empty only when the parent itself started the run. The folder is not asked: the right never
+/// depended on it (`Grants::owns_as`), and a volume that does not answer would hold the start of the core.
 fn forwarded_link(meta: &Session) -> bool {
     meta.remote_worker
         && meta.state != SessionState::Closed
         && meta.owned_from.is_empty()
         && (meta.parent.as_deref()).is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
-        && (meta.cwd == meta.project
-            || crate::worktree_clean::linked_git_worktree(&meta.cwd)
-                .is_some_and(|(_, main)| main == meta.project))
 }
 
 impl Sessions {
@@ -144,12 +142,18 @@ impl Sessions {
             })
             .collect();
         for (child, parent) in links {
-            let snapshot = self.snapshot_session(&self.entries[&child].meta);
-            if let Some(reached) = reached(&snapshot) {
-                self.wakes
-                    .entry(child.clone())
-                    .or_default()
-                    .insert((reached, snapshot.completion_seq));
+            let meta = &self.entries[&child].meta;
+            // A snapshot of an ended row reads its folder; a forwarded parent's worker is seeded without it, as
+            // `wake_parents` reads ended rows.
+            let told = if meta.state != SessionState::Running && !self.entries.contains_key(&parent)
+            {
+                reached_ended(meta.state).map(|r| (r, self.queue.attention(&child).completion_seq))
+            } else {
+                let snapshot = self.snapshot_session(meta);
+                reached(&snapshot).map(|r| (r, snapshot.completion_seq))
+            };
+            if let Some(told) = told {
+                self.wakes.entry(child.clone()).or_default().insert(told);
             }
             self.grants.parents.insert(child, parent);
         }

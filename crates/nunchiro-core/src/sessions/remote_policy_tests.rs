@@ -342,12 +342,12 @@ const EPOCH: &str = "12345678-1234-1234-1234-1234567890ab";
 type Change<'a> = &'a dyn Fn(&mut crate::api::Session, &std::path::Path);
 
 /// A core that opened on `rows`, as after a restart; each row is a worker a forwarded Lead started in `project`,
-/// changed by its closure. Returns, per row, whether that Lead reaches it.
-fn reached_after_restart(
+/// changed by its closure.
+fn after_restart<T>(
     tag: &str,
     rows: &[(&str, Change)],
-    caller: impl Fn(&std::path::Path) -> crate::grants::Caller,
-) -> Vec<bool> {
+    look: impl FnOnce(&mut Sessions, &std::path::Path) -> T,
+) -> T {
     let home = std::env::temp_dir().join(format!(
         "nunchiro-remote-link-{tag}-{}",
         crate::store::new_id().unwrap()
@@ -374,19 +374,14 @@ fn reached_after_restart(
     core.save().unwrap();
     drop(core);
     let mut core = Sessions::open(&home).unwrap();
-    let caller = caller(&home);
-    let reached = rows
-        .iter()
-        .map(|(id, _)| {
-            let get = crate::api::SessionReq::AgentGet {
-                id: (*id).to_string(),
-            };
-            core.check_remote_agent(&caller, &get.into()).is_ok()
-        })
-        .collect();
+    let seen = look(&mut core, &home);
     drop(core);
     let _ = fs::remove_dir_all(&home);
-    reached
+    seen
+}
+fn reaches(core: &mut Sessions, caller: &crate::grants::Caller, id: &str) -> bool {
+    let get = crate::api::SessionReq::AgentGet { id: id.into() };
+    core.check_remote_agent(caller, &get.into()).is_ok()
 }
 fn lead_of(epoch: &str, lead: &str, project: std::path::PathBuf) -> crate::grants::Caller {
     crate::grants::Caller {
@@ -394,56 +389,32 @@ fn lead_of(epoch: &str, lead: &str, project: std::path::PathBuf) -> crate::grant
         project,
     }
 }
-fn git(at: &std::path::Path, args: &[&str]) {
-    let mut command = std::process::Command::new("git");
-    for name in crate::process::FIXTURE_SCRUB {
-        command.env_remove(name);
-    }
-    let out = command.arg("-C").arg(at).args(args).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-fn repository(at: &std::path::Path) {
-    fs::create_dir_all(at).unwrap();
-    git(at, &["init", "-q"]);
-    let name = [
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-    ];
-    let commit = ["commit", "-q", "--allow-empty", "-m", "initial"];
-    git(at, &[&name[..], &commit[..]].concat());
-}
-fn worktree(repo: &std::path::Path, at: &std::path::Path) {
-    git(
-        repo,
-        &["worktree", "add", "-q", "--detach", at.to_str().unwrap()],
-    );
-}
 
 #[test]
 fn a_restart_gives_a_forwarded_lead_only_the_workers_it_was_given() {
     use crate::api::SessionState;
-    let reached = reached_after_restart(
-        "rows",
-        &[
-            ("given", &|_, _| {}),
-            ("closed", &|row, _| row.state = SessionState::Closed),
-            ("not-remote", &|row, _| row.remote_worker = false),
-            ("no-parent", &|row, _| row.parent = None),
-            ("other-form", &|row, _| row.parent = Some("lead".into())),
-            // The owner's resume of a worker copies its parent; the Lead was never given that run.
-            ("owner-resumed", &|row, _| {
-                row.owned_from = vec!["given".into()]
-            }),
-        ],
-        |home| lead_of(EPOCH, "lead", home.join("project")),
-    );
+    let rows: &[(&str, Change)] = &[
+        ("given", &|_, _| {}),
+        ("closed", &|row, _| row.state = SessionState::Closed),
+        ("not-remote", &|row, _| row.remote_worker = false),
+        ("no-parent", &|row, _| row.parent = None),
+        ("other-form", &|row, _| row.parent = Some("lead".into())),
+        // The owner's resume of a worker copies its parent; the Lead was never given that run.
+        ("owner-resumed", &|row, _| {
+            row.owned_from = vec!["given".into()]
+        }),
+    ];
+    let (reached, linked) = after_restart("rows", rows, |core, home| {
+        let lead = lead_of(EPOCH, "lead", home.join("project"));
+        let reached: Vec<_> = rows
+            .iter()
+            .map(|(id, _)| reaches(core, &lead, id))
+            .collect();
+        (reached, core.grants.parents.clone())
+    });
     assert_eq!(reached, [true, false, false, false, false, false]);
+    // No link at all for the others: a parent of another form names no caller this Lead could be refused as.
+    assert_eq!(linked.into_keys().collect::<Vec<_>>(), ["given"]);
 }
 #[test]
 fn a_restored_worker_answers_only_the_same_lead_core_run_and_project() {
@@ -455,34 +426,115 @@ fn a_restored_worker_answers_only_the_same_lead_core_run_and_project() {
         ("project", (EPOCH, "lead", "other"), false),
     ] {
         let (epoch, lead, project) = caller;
-        let reached = reached_after_restart(tag, &[("given", &|_, _| {})], |home| {
-            lead_of(epoch, lead, home.join(project))
+        let reached = after_restart(tag, &[("given", &|_, _| {})], |core, home| {
+            reaches(core, &lead_of(epoch, lead, home.join(project)), "given")
         });
-        assert_eq!(reached, [expected], "{tag}");
+        assert_eq!(reached, expected, "{tag}");
     }
 }
+/// The right before the restart never looked at the worker's folder, so the start of the core does not either: a volume
+/// that does not answer would hold it. A folder condition loses these rows; a full snapshot of an ended row, which
+/// reads its folder, is counted.
 #[test]
-fn a_restored_worker_must_still_sit_in_a_worktree_of_its_project() {
-    let reached = reached_after_restart(
-        "folders",
-        &[
-            ("worktree", &|row, home| {
-                repository(&home.join("project"));
-                row.cwd = home.join("wt");
-                worktree(&row.project, &row.cwd);
-            }),
-            ("gone", &|row, home| row.cwd = home.join("gone")),
-            ("plain", &|row, home| {
-                row.cwd = home.join("plain");
-                fs::create_dir(&row.cwd).unwrap();
-            }),
-            ("foreign", &|row, home| {
-                repository(&home.join("foreign"));
-                row.cwd = home.join("foreign-wt");
-                worktree(&home.join("foreign"), &row.cwd);
-            }),
-        ],
-        |home| lead_of(EPOCH, "lead", home.join("project")),
-    );
-    assert_eq!(reached, [true, false, false, false]);
+fn the_start_restores_a_forwarded_worker_without_its_folder() {
+    let rows: &[(&str, Change)] = &[
+        ("gone", &|row, home| row.cwd = home.join("gone")),
+        ("plain", &|row, home| {
+            row.cwd = home.join("plain");
+            fs::create_dir(&row.cwd).unwrap();
+        }),
+        ("subfolder", &|row, home| {
+            row.project = home.join("project/sub");
+            row.cwd = home.join("gone/sub");
+        }),
+    ];
+    after_restart("folders", rows, |core, home| {
+        let built = core.snapshots.load(std::sync::atomic::Ordering::SeqCst);
+        for (id, project) in [
+            ("gone", "project"),
+            ("plain", "project"),
+            ("subfolder", "project/sub"),
+        ] {
+            let lead = lead_of(EPOCH, "lead", home.join(project));
+            assert!(reaches(core, &lead, id), "{id}");
+            // The state it ended in counts as told, as for a worker of a local parent.
+            let seq = core.queue.attention(id).completion_seq;
+            let told = [(crate::sessions::wake::Reached::Exited, seq)];
+            assert!(core.wakes[id].iter().eq(&told), "{id}");
+        }
+        assert_eq!(built, 0, "the start built snapshots of ended rows");
+    });
+}
+/// The owner resumes the worker from another Mac: the run is marked as started from there and copies the parent, but
+/// the Lead was not given it, before or after a restart.
+#[test]
+fn an_owners_resume_from_another_mac_gives_the_earlier_lead_nothing() {
+    use crate::api::{AgentKind, MachineReq, Reply, Request, SessionReq};
+    crate::sessions::tests::fake_agents();
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-remote-resume-{}",
+        crate::store::new_id().unwrap()
+    ));
+    fs::create_dir_all(home.join("project")).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let project = home.join("project");
+    let lead = lead_of(EPOCH, "lead", project.clone());
+    let conversation = crate::store::new_id().unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let worker = crate::sessions::tests::cat_as(&mut core, &project, AgentKind::Claude);
+    let meta = &mut core.entry(&worker).unwrap().meta;
+    meta.agent_session_id = Some(conversation.clone());
+    meta.parent = Some(lead.id.clone());
+    meta.remote_worker = true;
+    core.grants.parents.insert(worker.clone(), lead.id.clone());
+    assert!(reaches(&mut core, &lead, &worker));
+    core.handle(SessionReq::Close { id: worker.clone() }.into())
+        .unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let start = SessionReq::Start {
+        session: crate::api::StartSession {
+            kind: AgentKind::Claude,
+            project,
+            worktree: false,
+            label: "resumed".into(),
+            args: vec![],
+            model: None,
+            effort: None,
+            resume: Some(conversation),
+            account: None,
+            permission_mode: None,
+        },
+        folder: None,
+        env: BTreeMap::new(),
+        receipt: None,
+    };
+    let admitted = Request::Machine(MachineReq::Admit {
+        cap: Some(4),
+        start: Box::new(Request::Machine(MachineReq::MachineStart {
+            access: crate::machines::MachineAccess::FullAccess,
+            start: Box::new(start.into()),
+        })),
+    });
+    let reply = crate::server::dispatch_destination_start_for_test(&registry, &home, admitted);
+    let mut core = registry.into_inner().unwrap();
+    let before = reply.as_ref().ok().map(|reply| {
+        let Reply::Started { session, .. } = reply else {
+            panic!("not started: {reply:?}")
+        };
+        (session.id.clone(), reaches(&mut core, &lead, &session.id))
+    });
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    let (resumed, before) = before.unwrap_or_else(|| panic!("{reply:?}"));
+    let mut core = Sessions::open(&home).unwrap();
+    let row = core.entry(&resumed).unwrap().meta.clone();
+    let after = reaches(&mut core, &lead, &resumed);
+    drop(core);
+    let _ = fs::remove_dir_all(&home);
+    // Only `owned_from` tells this row from one the Lead was given.
+    assert!(row.remote_worker);
+    assert_ne!(row.state, crate::api::SessionState::Closed);
+    assert_eq!(row.parent, Some(lead.id));
+    assert_eq!(row.owned_from, [worker]);
+    assert_eq!((before, after), (false, false));
 }

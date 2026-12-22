@@ -692,3 +692,40 @@ fn a_full_list_moves_the_right_question() {
     assert_eq!(cards(&f)[0].1, task);
     assert_eq!(f.core.room.lead.list.last().unwrap().at, At::Done);
 }
+
+#[test]
+fn the_board_says_that_the_worker_waits_for_its_lead() {
+    let board = |f: &Fix, id: &str| {
+        let sessions = f.core.snapshot_sessions();
+        let request = Request::Board(crate::api::BoardReq::BoardSnapshot);
+        let Ok(Reply::BoardSnapshot { board }) = crate::board::handle(&f.home, &sessions, request)
+        else {
+            panic!("no board")
+        };
+        let board = serde_json::to_value(board).unwrap();
+        let cards = board["cards"].as_array().unwrap().clone();
+        cards.into_iter().find(|c| c["id"] == id).unwrap()
+    };
+    let (mut f, lead, worker, task) = led("lf-board");
+    let ask = asks(&mut f, &worker);
+    turn(&mut f, &worker);
+    let card = board(&f, &task);
+    let said = "waits for its Lead";
+    assert_eq!(
+        (&card["item_status"], &card["why"], &card["wait_note"]),
+        (&json!("waiting"), &json!(said), &json!(said))
+    );
+    assert_eq!(f.core.seat_now(&worker).state, "asks_lead");
+    reply(&mut f, &lead, &ask, "ask the owner").unwrap();
+    let card = board(&f, &task);
+    assert_eq!(
+        (&card["item_status"], &card["wait_note"]),
+        (&json!("needs_you"), &json!(null))
+    );
+    let (mut f, lead, worker) = loose("lf-board-loose");
+    let ask = asks(&mut f, &worker);
+    turn(&mut f, &worker);
+    assert_eq!(board(&f, &worker)["wait_note"], said);
+    reply(&mut f, &lead, &ask, "8080").unwrap();
+    assert_eq!(board(&f, &worker)["wait_note"], json!(null));
+}

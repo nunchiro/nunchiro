@@ -58,7 +58,7 @@ pub use item::{
     SignalOutcome, Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
 pub(crate) use item_ops::{
-    DeriveFacts, answer_item_ask, derive_item_status, enrich_views, item_answer,
+    DeriveFacts, LEAD_WAIT, answer_item_ask, derive_item_status, enrich_views, item_answer,
 };
 pub use item_ops::{
     ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,

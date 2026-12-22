@@ -54,6 +54,11 @@ pub(super) fn derive_code(
             writer_unsettled,
             in_review: phase == State::Review,
             review_stale,
+            lead_wait: !any_working
+                && task.seats.iter().any(|seat| {
+                    let mut s = sessions.iter();
+                    s.any(|s| s.id == seat.session && waits_for_lead(s))
+                }),
         },
     );
     let board_state = status_board_state(core.status);
@@ -77,6 +82,10 @@ pub(super) fn derive_code(
         review_stale,
         stale: task.closed.is_none() && stale,
     }
+}
+
+pub(super) fn waits_for_lead(s: &Session) -> bool {
+    s.attention.asking && !s.attention.working
 }
 
 fn seat_is_stale(task: &Task, sessions: &[Session]) -> bool {

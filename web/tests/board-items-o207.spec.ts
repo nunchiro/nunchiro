@@ -45,6 +45,16 @@ async function dragToColumn(app: Page, title: string, targetColumnId: string) {
   await app.mouse.up();
 }
 
+test('board_lead_first_waiting_chip_reads_as_one_sentence', async ({ app, core }) => {
+  const p = core.project('nunchiro');
+  const now = Date.now();
+  writeLedger(core, [
+    { id: 't1', place: p, title: 'Asks its Lead', worktrees: [path.join(p, 'wt-1')], wait: { on: 'other', note: 'waits for its Lead', by: 'owner', since: now }, created: now, updated: now },
+  ]);
+  await openBoard(app, core);
+  await expect(cardOf(app, 'Asks its Lead').locator('[data-chip="waiting"]')).toHaveText('waits for its Lead');
+});
+
 test('board_o207_item_card_anatomy_chips_waiting_and_session_dedup: BRD-1 meta row, chip folding, waiting isolation, session dedup', async ({ app, core }) => {
   const p = core.project('nunchiro');
   const w1 = busyShell(core, p, 'codex-1');

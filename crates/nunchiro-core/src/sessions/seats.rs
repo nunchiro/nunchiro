@@ -787,14 +787,16 @@ impl Sessions {
         } else {
             vec![]
         };
+        let state = crate::events::state(
+            e.meta.state,
+            e.agent_ended,
+            live && self.queue.attention(id).working,
+            asks.iter().map(|i| &i.kind),
+        );
+        let asks_lead = state == "waiting" && super::room::waits(self, id);
         crate::ledger::SeatNow {
             live,
-            state: crate::events::state(
-                e.meta.state,
-                e.agent_ended,
-                live && self.queue.attention(id).working,
-                asks.iter().map(|i| &i.kind),
-            ),
+            state: if asks_lead { "asks_lead" } else { state },
         }
     }
     /// Ask the owner to approve this revision with its review evidence and any fallback reason.

@@ -563,6 +563,7 @@ fn build_snapshot(
             // V2.5-36: task keys, empty on session cards.
             "group": "", "ref": "", "receipt": null, "waits_on": [], "attachments": [],
             "last_moved_at": updated_at, "history": [], "can_undo": false,
+            "wait_note": items::waits_for_lead(s).then_some(crate::ledger::LEAD_WAIT),
         })
     }).collect();
     cards.extend(proj.cards);

@@ -1322,7 +1322,9 @@ pub(crate) struct DeriveFacts<'a> {
     pub writer_unsettled: bool,
     pub in_review: bool,
     pub review_stale: bool,
+    pub lead_wait: bool,
 }
+pub(crate) const LEAD_WAIT: &str = "waits for its Lead";
 
 /// Unified derived §3.3 status, explanation, next actor, and optional wait note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1364,6 +1366,14 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why,
             next_actor: if owner_held { "owner" } else { "external" },
             wait_note: Some(note),
+        };
+    }
+    if facts.lead_wait {
+        return DerivedStatus {
+            status: "waiting",
+            why: LEAD_WAIT.into(),
+            next_actor: "coordinator",
+            wait_note: Some(LEAD_WAIT.into()),
         };
     }
     if facts.any_working || facts.writer_unsettled {
@@ -1542,6 +1552,11 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
             writer_unsettled,
             in_review,
             review_stale: v.stale,
+            lead_wait: !any_working
+                && t.seats.iter().any(|s| {
+                    now.get(&s.session)
+                        .is_some_and(|n| n.live && n.state == "asks_lead")
+                }),
         },
     )
 }

@@ -1,0 +1,1 @@
+- Agents start more reliably on a busy Mac: a slow git check may now use the whole 10 seconds set aside for it, instead of refusing the start after 5.

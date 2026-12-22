@@ -20,6 +20,8 @@ export function Advanced({ core, t, mate }: { core: CoreClient; t: T; mate: Team
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const fold = useRef<HTMLDetailsElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const acts = useRef<HTMLDivElement>(null);
   const eligible = !!mate.project && !mate.lead;
   useEffect(() => {
     if (!open) return;
@@ -33,6 +35,14 @@ export function Advanced({ core, t, mate }: { core: CoreClient; t: T; mate: Team
       live = false;
     };
   }, [core, mate.id, mate.project, open]);
+
+  const confirming = review && eligible && !!access && !access.enabled;
+  // The confirm card opens below the switch, often past the bottom of a short window: bring it into view.
+  useEffect(() => {
+    if (!confirming) return;
+    card.current?.scrollIntoView({ block: 'nearest' });
+    acts.current?.scrollIntoView({ block: 'nearest' });
+  }, [confirming]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -118,14 +128,14 @@ export function Advanced({ core, t, mate }: { core: CoreClient; t: T; mate: Team
                 </label>
               )}
               {review && eligible && !access.enabled && (
-                <div className="bot-adv-review">
+                <div className="bot-adv-review" ref={card}>
                   <p>{t('library.confirm', { project: mate.project! })}</p>
                   <pre className="sd-diff">{access.soul}</pre>
                 </div>
               )}
             </>
           )}
-          <div className="bot-acts">
+          <div className="bot-acts" ref={acts}>
             {review && eligible && !!access && !access.enabled && (
               <>
                 <button className="btn p" type="button" disabled={busy} onClick={() => void change(true)}>

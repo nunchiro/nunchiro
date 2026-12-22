@@ -15,7 +15,7 @@ import { Reset, Row, Sec, Seg, Select, StepBox, Switch } from '../settings/shell
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import { SCOPE_PROJECT, useScope } from '../settings/shell/scope';
 import { writeFeature } from '../settings/useFeatureSetting';
-import { basename } from '../tree';
+import { basename, type ProjectHome } from '../tree';
 import type { Session } from '../types';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
@@ -53,7 +53,7 @@ export function PlaceGear({ t, project }: { t: T; project: string }) {
 }
 
 /** Settings > Team's first section (mockup panel 1). Reads active project from the shared Settings Scope bar. */
-export function PlaceSection({ core, t, projects, sessions, onSummary }: { core: CoreClient; t: T; projects: string[]; sessions: Session[]; onSummary?: (s: { project: string; place: Place } | null) => void }) {
+export function PlaceSection({ core, t, projects, homes, sessions, onSummary }: { core: CoreClient; t: T; projects: string[]; homes: ProjectHome[]; sessions: Session[]; onSummary?: (s: { project: string; place: Place } | null) => void }) {
   const { project: scopeProject, setProject } = useScope();
   const shown = scopeProject && projects.includes(scopeProject) ? scopeProject : '';
   const { place } = useTasks(core, shown || null, true, sessions);
@@ -85,15 +85,17 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
     );
   }
   if (!shown) {
+    const shares = (h: ProjectHome) => h.machine && homes.some((q) => q.machine !== h.machine && basename(q.project) === basename(h.project));
     return (
       <Sec id="h-place" className="place-sec" title={t('lead.place.title')}>
         <div className="sempty-card">
           <Icon name="file-directory" size={16} />
           <p>{t('lead.place.chooseProject')}</p>
           <div className="place-pick">
-            {projects.map((p, i) => (
-              <button key={p} type="button" className="btn" data-setting={i === 0 ? PLACE_FIELD : undefined} onClick={() => setProject(p)}>
-                {basename(p)}
+            {homes.map((h, i) => (
+              <button key={`${h.machine ?? ''}|${h.project}`} type="button" className="btn" data-setting={i === 0 ? PLACE_FIELD : undefined} onClick={() => setProject(h.project)}>
+                {basename(h.project)}
+                {shares(h) && <span className="sbar-local-tag" data-machine-badge>{h.machine}</span>}
               </button>
             ))}
           </div>

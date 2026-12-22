@@ -60,7 +60,7 @@ const Field = ({ caption, info, children }: { caption: string; info?: ReactNode;
   </div>
 );
 
-function TeamPage({ core, t, projects, sessions }: Pick<PageContext, 'core' | 't' | 'projects' | 'sessions'>) {
+function TeamPage({ core, t, projects, homes, sessions }: Pick<PageContext, 'core' | 't' | 'projects' | 'homes' | 'sessions'>) {
   const { project: scopeProject } = useScope();
   const [placeSum, setPlaceSum] = useState<{ project: string; place: Place } | null>(null); // ticket 1099
   const team = useTeam(core, true);
@@ -71,7 +71,7 @@ function TeamPage({ core, t, projects, sessions }: Pick<PageContext, 'core' | 't
       </PageActions>
       <PageSummary parts={[[t('summary.teammates'), team.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Project rules: how each project's lead works. */}
-      <PlaceSection core={core} t={t} projects={projects} sessions={sessions ?? []} onSummary={setPlaceSum} />
+      <PlaceSection core={core} t={t} projects={projects} homes={homes} sessions={sessions ?? []} onSummary={setPlaceSum} />
       <StylePresets core={core} t={t} project={scopeProject || placeSum?.project || projects[0]} />
       {/* The level table and Worker models are in the Bots view (Models and limits): one line that goes there. */}
       <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
@@ -421,5 +421,5 @@ registerSettingsPage({
     { key: PLACE_FIELD, at: '[data-setting="place"]' },
     { key: 'levels', at: '[data-setting="levels"]' },
   ],
-  render: (ctx) => <TeamPage core={ctx.core} t={ctx.t} projects={ctx.projects} sessions={ctx.sessions} />,
+  render: (ctx) => <TeamPage core={ctx.core} t={ctx.t} projects={ctx.projects} homes={ctx.homes} sessions={ctx.sessions} />,
 });

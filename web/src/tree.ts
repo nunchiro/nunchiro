@@ -30,6 +30,13 @@ export interface Machine {
   groups: Group[];
 }
 
+export interface ProjectHome {
+  project: string;
+  machine?: string;
+}
+
+export const homesOf = (machines: Machine[]): ProjectHome[] => machines.flatMap((m) => m.groups.map((g) => ({ project: g.project, machine: m.name === 'this Mac' ? undefined : m.name })));
+
 export const basename = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 
 export function urgencyOf(statuses: Status[]): Group['urgency'] {

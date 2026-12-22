@@ -192,6 +192,8 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
         <span className="mach-node-top">
           <span className="mach-node-ico"><StrokeIcon name={deviceOf(m)} /></span>
           <span className="mach-node-name">{m.name}</span>
+        </span>
+        <span className="mach-node-badges">
           {m.local && m.name !== t('machinesAccess.thisMac') && (
             <span className="mach-chip mut" data-local-badge="">{t('machinesAccess.thisMac')}</span>
           )}

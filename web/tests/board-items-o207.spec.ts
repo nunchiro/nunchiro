@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
-import { busyShell, cardOf, openBoard } from './fixtures/board/coord';
+import { busyShell, cardOf, openBoard, overlay } from './fixtures/board/coord';
 import * as boardItemsI18n from '../src/i18n/areas/board-items';
 import { bucketOf } from '../src/board/watch';
 import type { Card, Column } from '../src/board/model';
@@ -45,14 +45,21 @@ async function dragToColumn(app: Page, title: string, targetColumnId: string) {
   await app.mouse.up();
 }
 
-test('board_lead_first_waiting_chip_reads_as_one_sentence', async ({ app, core }) => {
+test('board_lead_first_waiting_chip: the core\'s own note is one sentence, a person\'s note with the same words keeps its label', async ({ app, core }) => {
   const p = core.project('nunchiro');
   const now = Date.now();
+  const task = (id: string, title: string, note: string) => ({ id, place: p, title, worktrees: [path.join(p, `wt-${id}`)], wait: { on: 'other', note, by: 'owner', since: now }, created: now, updated: now });
   writeLedger(core, [
-    { id: 't1', place: p, title: 'Asks its Lead', worktrees: [path.join(p, 'wt-1')], wait: { on: 'other', note: 'waits for its Lead', by: 'owner', since: now }, created: now, updated: now },
+    task('t1', 'Asks its Lead', 'waits for its Lead'),
+    task('t2', 'Waits by hand', 'waits for its Lead'),
+    task('t3', 'Waits for a key', 'waits for the API key'),
   ]);
+  await overlay(app, { board: (b) => ({ ...b, cards: (b.cards as Card[]).map((c) => (c.id === 't1' ? { ...c, lead_wait: true } : c)) }) });
   await openBoard(app, core);
-  await expect(cardOf(app, 'Asks its Lead').locator('[data-chip="waiting"]')).toHaveText('waits for its Lead');
+  const chip = (title: string) => cardOf(app, title).locator('[data-chip="waiting"]');
+  await expect(chip('Asks its Lead')).toHaveText('waits for its Lead');
+  await expect(chip('Waits by hand')).toHaveText('waiting · waits for its Lead');
+  await expect(chip('Waits for a key')).toHaveText('waiting · waits for the API key');
 });
 
 test('board_o207_item_card_anatomy_chips_waiting_and_session_dedup: BRD-1 meta row, chip folding, waiting isolation, session dedup', async ({ app, core }) => {

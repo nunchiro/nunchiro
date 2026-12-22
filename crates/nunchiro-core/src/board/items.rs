@@ -26,6 +26,7 @@ pub(super) struct Derived {
     pub why: String,
     pub next_actor: &'static str,
     pub wait_note: Option<String>,
+    pub lead_wait: bool,
     pub stale: bool,
     pub review_stale: bool,
 }
@@ -79,6 +80,7 @@ pub(super) fn derive_code(
         why,
         next_actor: core.next_actor,
         wait_note: core.wait_note,
+        lead_wait: core.lead_wait,
         review_stale,
         stale: task.closed.is_none() && stale,
     }
@@ -728,7 +730,7 @@ fn build_item_card(
         "can_undo": meta.is_some_and(|m| m.undo.is_some()),
         "item_status": item_status, "is_code_item": is_code, "links": task.links,
         "custody": task.custody, "next_actor": derived.next_actor, "why": derived.why,
-        "workers": workers_json, "wait_note": derived.wait_note, "pin": active_pin,
+        "workers": workers_json, "wait_note": derived.wait_note, "lead_wait": derived.lead_wait, "pin": active_pin,
         "receipt_by": task.receipt.as_ref().map(|r| r.by),
         "item_events": item_events(task),
         "open_work": open_work_summary(task, all, &collapsed),

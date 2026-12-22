@@ -120,6 +120,7 @@ export interface Card {
   why?: string | null;
   workers?: ItemWorker[];
   wait_note?: string | null;
+  lead_wait?: boolean;
   pin?: ItemPin | null;
   receipt_by?: 'seat' | 'core' | null;
   item_events?: ItemEvent[];

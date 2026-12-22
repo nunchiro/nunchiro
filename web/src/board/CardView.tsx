@@ -170,7 +170,7 @@ export function CardView({
   const chips: ChipItem[] = [];
   const project = (name: string): ChipItem => ({ key: 'proj', label: name, node: <span className="btag" title={card.project!}>{name}</span> });
   if (card.wait_note && (item ? card.item_status === 'waiting' : card.source === 'session')) {
-    const waitText = card.wait_note.startsWith('waits ') ? card.wait_note : t('board.item.waitingChip', { note: card.wait_note });
+    const waitText = card.lead_wait ? card.wait_note : t('board.item.waitingChip', { note: card.wait_note });
     chips.push({ key: 'wait', label: waitText, pin: true, node: <span className="bwait" data-chip="waiting" title={waitText}>{waitText}</span> });
   }
   if (item) {

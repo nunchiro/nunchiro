@@ -1333,6 +1333,7 @@ pub(crate) struct DerivedStatus {
     pub why: String,
     pub next_actor: &'static str,
     pub wait_note: Option<String>,
+    pub lead_wait: bool,
 }
 
 /// Derives a Work Item's status in exact §3.3 priority order:
@@ -1349,6 +1350,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why: format!("closed ({})", c.how),
             next_actor: "none",
             wait_note: None,
+            lead_wait: false,
         };
     }
     let owner_held = task.custody.holder == CustodyHolder::Owner;
@@ -1358,6 +1360,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why,
             next_actor: "owner",
             wait_note: None,
+            lead_wait: false,
         };
     }
     if let Some((why, note)) = derive_wait(task, facts.blockers, facts.review_stale) {
@@ -1366,6 +1369,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why,
             next_actor: if owner_held { "owner" } else { "external" },
             wait_note: Some(note),
+            lead_wait: false,
         };
     }
     if facts.lead_wait {
@@ -1374,6 +1378,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why: LEAD_WAIT.into(),
             next_actor: "coordinator",
             wait_note: Some(LEAD_WAIT.into()),
+            lead_wait: true,
         };
     }
     if facts.any_working || facts.writer_unsettled {
@@ -1389,6 +1394,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why: why.into(),
             next_actor: if owner_held { "owner" } else { "writer" },
             wait_note: None,
+            lead_wait: false,
         };
     }
     if facts.in_review {
@@ -1401,6 +1407,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             },
             next_actor: if owner_held { "owner" } else { "coordinator" },
             wait_note: None,
+            lead_wait: false,
         };
     }
     DerivedStatus {
@@ -1412,6 +1419,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
         },
         next_actor: if owner_held { "owner" } else { "coordinator" },
         wait_note: None,
+        lead_wait: false,
     }
 }
 

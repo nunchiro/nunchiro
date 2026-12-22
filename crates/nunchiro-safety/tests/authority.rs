@@ -259,9 +259,3 @@ fn no_memory_or_soul_text_is_an_input() {
     let m = meet(&a, &b, &Authority::top(), None, None, &[], &Need::default()).unwrap();
     assert_eq!(m.skills, names(&["review"]));
 }
-
-#[test]
-fn lint_probe() {
-    let bytes: Vec<u8> = Vec::new();
-    assert!(bytes.len() == 0);
-}

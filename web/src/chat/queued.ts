@@ -80,6 +80,10 @@ function change(id: string, fn: (q: Queue) => Queue): boolean {
   return true;
 }
 
+/** Core rows this window is taking back, or took: a second press asks nothing, also before the next snapshot, and the
+ *  list's own copy waits for the answer (useComposerSend `watchSent`). */
+export const taking = new Set<string>();
+
 const without = (q: Queue, rowId: string) => q.rows.filter((r) => r.id !== rowId);
 /** A `!` row runs a shell command and a non-Claude agent's local command is its own: neither raises `completion_seq`. */
 const gateFor = (s: Session, text: string): Gate => ({ seq: seqOf(s), ...(s.kind !== 'claude' || text.startsWith('!') ? { soft: Date.now() } : {}) });

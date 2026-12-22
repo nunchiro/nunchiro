@@ -7,7 +7,7 @@ import { CoreRefusal, CoreClient, hasRefusalCode, type Account } from '../api';
 import { on as onMachine } from '../files/api';
 import { sessionName } from '../Sidebar';
 import { bracketedPaste } from '../Terminal';
-import { getDraft, setDraft } from '../composer-drafts';
+import { getDraft, movedTo, setDraft } from '../composer-drafts';
 import { clearReviewStashFor } from './reviewStash';
 import { agentState, status, type Session } from '../types';
 import type { Pending as Handoff, Preview } from './HandoffChip';
@@ -16,10 +16,10 @@ import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
 import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
-import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, type Row } from './queued';
+import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
-import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
+import { dropRef, putRefs, refKey, refsOf, withRefs, type Ref } from './contextRefs';
 import { leaving } from '../picker/fresh';
 import { panelCommand } from './panelCommands';
 import { ownCommand } from './ComposerMenu';
@@ -56,6 +56,14 @@ const LOOK_MS = 1_000;
 const seqOf = (s: Session) => (s as Session & { completion_seq?: number }).completion_seq ?? 0;
 /** The box's message: in bash mode (data-shell) the leading "!" that grow took out of the text goes back in front. */
 export const boxText = (el: HTMLTextAreaElement) => (el.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + el.value;
+/** Words that come back go above what the box holds; a lone "!" is an empty shell-mode box, not text to keep. */
+export const putAbove = (text: string, kept: string) => (kept && kept !== '!' ? `${text}\n${kept}` : text);
+/** What stays once `sent` went out: words put above it or typed after it meanwhile.
+ *  ponytail: a text edited in its middle during an upload stays whole; keep the box read-only then if that bites. */
+const withoutSent = (now: string, sent: string) =>
+  !sent ? now : now.endsWith(`\n${sent}`) ? now.slice(0, -sent.length - 1) : now.startsWith(sent) ? now.slice(sent.length).replace(/^\n/, '') : now;
+/** The shared box shows another session after a tab switch. */
+const shows = (el: HTMLTextAreaElement, s: Session) => (el.dataset.draftFor ?? s.id) === s.id;
 /** The core's row of a send (the snapshot's send_log carries the queue too). */
 /** The composer's send path: Enter (`send`, a handoff or a fork), Ctrl+Enter (`steerNow`), Cmd+Enter (`backgroundSend`)
  *  and Stop (`stopAgent`), with the per-session send state the composer shows (drafts, given-back text) and the queued rows' release (queued.ts),
@@ -96,10 +104,28 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // the CSS height, or the composer shifts by 0.03px when a send resets it (ticket 599, v25-empty).
     if (el.scrollHeight > el.clientHeight) el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   };
+  /** `typed` went out: it leaves the box, or the saved draft when the box shows another session by now (an image upload
+   *  takes a while). Newer words stay. */
+  const clearSent = (el: HTMLTextAreaElement, target: Session, typed: string) => {
+    const here = shows(el, target);
+    const left = withoutSent(here ? boxText(el) : getDraft(target.id), typed);
+    if (here) {
+      const cbox = el.closest('.cbox');
+      const shell = !!cbox?.hasAttribute('data-shell');
+      el.value = left;
+      el.style.height = '';
+      cbox?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
+      if (left) grow(el, false, shell);
+    }
+    noDraft(target.id);
+    if (left) (setDraft(target.id, left), setDrafts((d) => ({ ...d, [target.id]: true })));
+  };
   // The box draws its own text from here, so a box mounted a frame or two after the refusal starts with it, and no
-  // frame loop races the mount. Never over text the user typed meanwhile.
-  const giveBack = (text: HTMLTextAreaElement, target: Session | null, value: string) => {
-    if (!target || !value) return;
+  // frame loop races the mount. Above text that came in meanwhile, never over it.
+  const giveBack = (text: HTMLTextAreaElement, target: Session | null, words: string) => {
+    if (!target || !words) return;
+    if (!shows(text, target)) return rowsToDraft(target.id, words);
+    const value = putAbove(words, boxText(text));
     text.value = value;
     grow(text);
     setGivenBack((b) => ({ ...b, [target.id]: value }));
@@ -231,6 +257,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   const watchSent = async (s: Session, row: Row) => {
     const sent = row.sent;
     if (!sent) return;
+    // Its Edit or Delete is on its way: the answer decides (ComposerWidget `takeBack`), not a snapshot quicker than it.
+    if (taking.has(sent.send)) return void setTimeout(() => setWake((n) => n + 1), LOOK_MS);
     // A working Claude sends many snapshots: one chat_page per row a second, and a skipped look comes back by itself,
     // one skipped while the last is still out too (that look may have read the page before this snapshot's line).
     const wait = watching.current.has(row.id) ? LOOK_MS : (looked.current.get(row.id) ?? 0) + LOOK_MS - Date.now();
@@ -255,19 +283,21 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     return (page?.events ?? []).filter(({ data }) => data?.kind === 'message' && data.role === 'user' && typeof data.text === 'string' && data.text.includes(text.trim())).length;
   };
   /** Words that go back to a session: first in its draft, any draft kept. A box showing that session is the draft's truth.
-   *  A session that runs on under a new id (a model switch, a resume) has its draft there. */
+   *  A session that runs on under a new id (a model switch, a resume, a fresh start) has its draft there. */
   const rowsToDraft = (old: string, text: string) => {
-    const id = latest.current.find((s) => s.state === 'running' && s.resumed_from?.includes(old))?.id ?? old;
-    const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-draft-for="${CSS.escape(id)}"]`);
-    const kept = box ? boxText(box) : getDraft(id);
+    const at = movedTo(old);
+    const id = latest.current.find((s) => s.state === 'running' && s.resumed_from?.includes(at))?.id ?? at;
+    // A pinned composer can show it beside the shared one: each keeps its own text, and the draft is the one typed in last.
+    const boxes = [...document.querySelectorAll<HTMLTextAreaElement>(`textarea[data-draft-for="${CSS.escape(id)}"]`)];
+    const saved = getDraft(id);
+    const kept = !boxes.length || boxes.some((b) => boxText(b) === saved) ? saved : boxText(boxes[0]);
     // shortcut: the saved draft is capped at 100,000 characters (composer-drafts.ts), so words and a draft that together
     // pass it lose the draft's end. Upgrade to a second draft slot if a real report shows it.
-    const merged = kept ? `${text}\n${kept}` : text;
-    if (box) {
-      box.value = merged;
+    for (const box of boxes) {
+      box.value = putAbove(text, boxText(box));
       grow(box);
     }
-    setDraft(id, merged);
+    setDraft(id, putAbove(text, kept));
     setDrafts((d) => ({ ...d, [id]: true }));
   };
   // v9-B-N2-S3-1: the message a Stop interrupted before any output comes back to an empty composer; a draft is never replaced.
@@ -363,6 +393,11 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // One message waits at a time; a second stays in the box and the composer says why.
     if (!released && !ho && !retry && !sentTo.current.has(target.id) && blocked(target) && heldIds().includes(target.id)) return refuseSecond(target.id);
     if (ho?.fork || retry) sendingFork.current.add(target.id);
+    // Read once, at the press: an upload takes a while, and what comes into the box meanwhile is not part of this message.
+    const typed = boxText(el);
+    // Context chips go after the words; a bash command, a queued row or a released message carries none.
+    const refs = !row && !released && !retry && !typed.startsWith('!') ? refsOf(target.id) : [];
+    const byHand = typedBox(el);
     let saved: { paths: string[]; done: () => void } = { paths: [], done: () => {} };
     if (chips.length)
       try {
@@ -371,13 +406,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         if (ho?.fork || retry) sendingFork.current.delete(target.id);
         return;
       }
-    const typed = boxText(el);
-    // Context chips go after the words; a bash command, a queued row or a released message carries none.
-    const refs = !row && !released && !retry && !typed.startsWith('!') ? refsOf(target.id) : [];
-    const clearRefs = () => void (refs.length && takeRefs(target.id));
+    const clearRefs = () => refs.forEach((r) => dropRef(target.id, refKey(r)));
     // The Assistant's folders: the typed words when every change to the box was typing (typed.ts); a held message
     // keeps that offer for its release, never its image path lines.
-    const offerText = released ? (heldOffers.current.get(target.id) ?? '') : !ho && !row && !retry && target.kind !== 'shell' && typedBox(el) ? typed : '';
+    const offerText = released ? (heldOffers.current.get(target.id) ?? '') : !ho && !row && !retry && target.kind !== 'shell' && byHand ? typed : '';
     heldOffers.current.delete(target.id);
     const lead = refs.length ? withRefs(typed, refs) : target.kind === 'shell' ? typed : typed.replace(/\s+$/, '');
     const text = [lead, ...saved.paths].filter(Boolean).join('\n');
@@ -386,10 +418,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // as its answer. Later messages keep ticket 123's path (the composer sends with `seen`).
     // The text waits in the window (held.ts) until the session has nothing pending.
     if (!released && !ho && !retry && text && !sentTo.current.has(target.id) && blocked(target)) {
-      el.value = '';
-      el.style.height = '';
-      el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
-      noDraft(target.id);
+      clearSent(el, target, typed);
       clearRefs();
       saved.done();
       heldOffers.current.set(target.id, offerText);
@@ -398,10 +427,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // v2-3b: this Enter carries the handoff: the core starts (or reuses) the other agent's session in this folder and
     // sends the handoff and the typed text there as one message; the tab follows it.
     if (ho && !ho.fork) {
-      el.value = '';
-      el.style.height = '';
-      el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
-      noDraft(target.id);
+      clearSent(el, target, typed);
       clearRefs();
       setHandoff(null); // a second Enter meanwhile finds no handoff (the core also starts one target only)
       try {
@@ -409,8 +435,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         saved.done();
         follow(ho.from, reply.session.id);
       } catch (e) {
-        el.value = typed;
-        grow(el);
+        giveBack(el, target, typed);
         putRefs(target.id, refs);
         setHandoff({ ...ho, error: t('err.note.handoffSent', { error: plainError(t, e) }), details: rawError(e) });
       }
@@ -422,10 +447,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     if (!released && !ho && !retry && target.kind !== 'shell' && (st === 'working' || (st === 'idle' && waiting && !waiting.paused))) {
       if (!text.trim()) return;
       if (!enqueue(target, text)) return setPaneNote(t('composer.queue.notSaved')); // the box and chips keep it
-      el.value = '';
-      el.style.height = '';
-      el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
-      noDraft(target.id);
+      clearSent(el, target, typed);
       clearRefs();
       saved.done();
       return;
@@ -434,10 +456,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // Paste markers inside the text would end the bracketed paste early and run the rest as keys.
     let clean = text.replace(/\x1b\[20[01]~/g, '');
     // Cleared before the await: a cold tab's mode comes over the socket, and a second Enter or new typing must not meet the old text.
-    el.value = '';
-    el.style.height = '';
-    el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
-    if (!released) noDraft(target.id);
+    if (released) el.value = '';
+    else clearSent(el, target, typed);
     clearRefs();
     // A command that opens a panel in the agent's own terminal (its model picker, settings, rewind…): the side slot shows
     // that terminal, where its choices are made.
@@ -491,10 +511,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (!acknowledged && !ho && !retry && (released || !sentTo.current.has(target.id)) && error instanceof CoreRefusal && GATE.test(rawError(error))) return (saved.done(), holdText(target.id, text));
       if (ho?.fork && !acknowledged) setHandoff(ho);
       // An ACK consumes the handoff and draft even when Enter is refused; retry only unsent input.
-      const restored = unsure || (acknowledged && (ho?.fork || retry)) ? el.value : typed;
+      const spent = unsure || (acknowledged && (ho?.fork || retry));
       // v25-sendkeys: the box this send started from takes the text back; the state also fills it, for the case where
       // that box goes mid-send (the empty block's seat) and the composer is mounted again.
-      giveBack(el, target, restored);
+      if (!spent) giveBack(el, target, typed);
       if (!acknowledged) putRefs(target.id, refs);
       // Ticket 286 (card C-20261106-03): the agent ended; the core wrote nothing and the text is back in the box.
       if (error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended')) setPaneNote(t('composer.agentEnded'));
@@ -516,6 +536,9 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     }
     // Ticket 1087: the images go with the words, as Enter's send does (v1b-05): saved first, each path on its own line.
     if (chips.some((c) => c.saving)) return;
+    const typed = boxText(el); // read once, at the press, as `send` does
+    // Context chips go after the words, as Enter's send does; a bash command carries none.
+    const refs = typed.startsWith('!') ? [] : refsOf(target.id);
     let saved: { paths: string[]; done: () => void } = { paths: [], done: () => {} };
     if (chips.length)
       try {
@@ -523,15 +546,9 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       } catch {
         return; // the chips stay and say why
       }
-    const typed = boxText(el);
-    // Context chips go after the words, as Enter's send does; a bash command carries none.
-    const refs = typed.startsWith('!') ? [] : refsOf(target.id);
     const text = [withRefs(typed, refs), ...saved.paths].filter(Boolean).join('\n');
-    el.value = '';
-    el.style.height = '';
-    el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
-    noDraft(target.id);
-    if (refs.length) takeRefs(target.id);
+    clearSent(el, target, typed);
+    for (const r of refs) dropRef(target.id, refKey(r));
     try {
       const reply = (await core.request({ op: 'steer_now', id: target.id, text, seen: target.pending.map((d) => d.id) })) as { send?: { id?: string; status?: string } };
       if (target.kind === 'acp' && reply?.send?.id && reply.send.status === 'queued') trackPendingSteer(target.id, reply.send.id, text);
@@ -540,9 +557,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     } catch (e) {
       // A kind with no turn to break refuses before writing: the text goes back in the box (the chips stayed), where Enter queues it.
       if (hasRefusalCode(e, 'no_interrupt')) {
-        el.value = typed;
-        setDrafts((d) => ({ ...d, [target.id]: true }));
-        grow(el);
+        giveBack(el, target, typed);
         putRefs(target.id, refs);
         return setPaneNote(t('composer.steerNoInterrupt'));
       }

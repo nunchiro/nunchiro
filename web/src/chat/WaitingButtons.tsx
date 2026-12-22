@@ -9,27 +9,28 @@ export function WaitingButtons({ t, name = (word) => word, esc, disabled, onEdit
   const [edit, del] = [t('composer.queue.edit'), t('composer.queue.remove')];
   return (
     <span className="wacts">
-      <button type="button" className="wact" data-act="edit" data-tip={esc ? t('chat.held.editTip') : edit} aria-label={name(edit)} disabled={disabled} onClick={(e) => onEdit(e.currentTarget)}>
+      <button type="button" className="wbtn" data-act="edit" data-tip={esc ? t('chat.held.editTip') : edit} aria-label={name(edit)} disabled={disabled} onClick={(e) => onEdit(e.currentTarget)}>
         <Icon name="pencil" size={14} />
       </button>
-      <button type="button" className="wact" data-act="delete" data-tip={del} aria-label={name(del)} disabled={disabled} onClick={(e) => onDelete(e.currentTarget)}>
+      <button type="button" className="wbtn" data-act="delete" data-tip={del} aria-label={name(del)} disabled={disabled} onClick={(e) => onDelete(e.currentTarget)}>
         <Icon name="x-circle" size={14} />
       </button>
     </span>
   );
 }
 
-/** Called before a Delete: the result moves the keyboard to the next Delete, or the box, once the pressed row is gone (a row
+/** Called before a Delete: the result moves the keyboard to the next Delete that works, or the box, once the pressed row is gone (a row
  *  that leaves moves the ones above it, and a tooltip already shown there would stay behind). */
 export function keepPlace(button: HTMLButtonElement): () => void {
   if (document.activeElement !== button) return () => {};
   const composer = button.closest('.composer');
-  const all = [...(composer?.querySelectorAll<HTMLElement>('[data-act="delete"]') ?? [])];
-  const next = all[all.indexOf(button) + 1] ?? all[all.indexOf(button) - 1];
+  const all = [...(composer?.querySelectorAll<HTMLButtonElement>('[data-act="delete"]') ?? [])];
+  const at = all.indexOf(button);
+  const near = [...all.slice(at + 1), ...all.slice(0, at).reverse()];
   const place = (frames = 120) => {
     if (button.isConnected && frames) return void requestAnimationFrame(() => place(frames - 1));
     if (document.activeElement !== button && document.activeElement !== document.body) return; // he went elsewhere meanwhile
-    (next?.isConnected ? next : composer?.querySelector<HTMLElement>('.cbox textarea:not(.hoff-edit)'))?.focus();
+    (near.find((b) => b.isConnected && !b.disabled) ?? composer?.querySelector<HTMLElement>('.cbox textarea:not(.hoff-edit)'))?.focus();
   };
   return place;
 }

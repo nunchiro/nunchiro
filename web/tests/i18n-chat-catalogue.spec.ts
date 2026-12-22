@@ -12,8 +12,8 @@ const BEFORE: Record<string, string> = {
   'chat.held.second': 'One message is already waiting; yours stays in the box.',
   'chat.held.editTip': 'Edit: put the words back in the box (Esc)',
   'chat.held.deleted': 'Message deleted',
-  'chat.held.unknown': 'No answer came, so Nunchiro does not know if this message was taken back. If it no longer waits here, you can put its words in the box.',
-  'chat.held.unknownPut': 'Put its words in the box',
+  'chat.held.unknown': 'No answer came, so Nunchiro does not know if this message was taken back.',
+  'chat.held.unknownCopy': 'Copy its words',
   'chat.held.input': "Waiting for the agent's input box:",
   // Look 1117 v14 N14-S3-1: a message the core holds behind a permission or question card.
   'chat.held.card': 'Held until you answer:',
@@ -285,6 +285,7 @@ const BEFORE: Record<string, string> = {
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:',
   // Ticket 1121 (English only until ticket 1035).
   'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Edit puts it back in the box:',
+  'chat.held.stoppedAway': 'The agent did not take it and it will not be pasted again:',
   // Ticket 1191: a message held for a stuck agent, in areas/chat.ts.
   'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Edit puts it back in the box:',
   'composer.steerNowTitleClaude': "Send now. The message goes in at the agent's next step; the turn goes on.",

@@ -75,9 +75,15 @@ export function setDraft(id: string, text: string) {
   timer = setTimeout(flushDrafts, WAIT_MS);
 }
 
+/** Where each replaced session went, for words still on their way to its draft (an Undo, a slow answer). */
+const moved = new Map<string, string>();
+export const movedTo = (id: string): string => (moved.has(id) ? movedTo(moved.get(id)!) : id);
+
 /** Moves an unsent draft from a replaced session to its replacement; keeps any non-empty draft already on `newId`. */
 export function moveDraft(oldId: string, newId: string) {
   if (oldId === newId) return;
+  moved.delete(newId); // a session that is back is its own place again
+  moved.set(oldId, newId);
   const draft = getDraft(oldId);
   if (!draft) return;
   if (!getDraft(newId)) setDraft(newId, draft);

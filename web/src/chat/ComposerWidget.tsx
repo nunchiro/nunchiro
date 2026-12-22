@@ -17,7 +17,8 @@ import { ComposerMenu } from './ComposerMenu';
 import { ContextChips } from './ContextChips';
 import { ComposerStash } from './ComposerStash';
 import { applyRestoreToBox, clearDockReveal, clearReviewStashFor, getReviewStash, getSavedSelection, saveSelection, takePendingRestore, useDockRevealedFor } from './reviewStash';
-import { getDraft, setDraft } from '../composer-drafts';
+import { getDraft, movedTo, setDraft } from '../composer-drafts';
+import { copyText } from '../terminal/clipboard';
 import { ContextRing, useSessionContext } from './ContextRing';
 import { openInspector } from '../inspector/open';
 import { PlusMenu } from '../chrome/PlusMenu';
@@ -29,12 +30,12 @@ import { openAgents } from '../settings/agents/open';
 import { composerDrop, useImages } from '../images/attach';
 import { ImageChips } from '../images/Chips';
 import { useSideChats } from './useSideChats';
-import { boxText, useComposerSend } from './useComposerSend';
+import { boxText, putAbove, useComposerSend } from './useComposerSend';
 import { putRefs, takeRefs, useRefs } from './contextRefs';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
-import { busyRow, queueOf, takeRow, useQueue } from './queued';
+import { busyRow, queueOf, takeRow, taking, useQueue } from './queued';
 import { keepPlace, WaitingButtons } from './WaitingButtons';
 import { push as pushUndo } from '../undo/store';
 import type { RefObject } from 'react';
@@ -135,9 +136,6 @@ const dockHeight = (el: HTMLDivElement | null) => {
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
 const boxOf = (from: Element) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
 
-/** Core rows this window is taking back, or took: a second press asks nothing, also before the next snapshot. */
-const taking = new Set<string>();
-
 export function ComposerWidget(props: Props) {
   const target = props.pin ? props.pinned(props.pin) : props.current;
   const olderRemote = useOlderRemoteChat(target?.id);
@@ -223,8 +221,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (!target) return;
     const before = box.value;
     // A bash-mode box's "!" is not in its text: it goes back in, so the words below keep it once the mode is read again.
-    const kept = boxText(box);
-    box.value = kept ? `${text}\n${kept}` : text;
+    box.value = putAbove(text, boxText(box));
     noteWrite(target.id, { before, after: box.value }); // ⌘Z: words given back by a canceled send
     grow(box);
     setDrafts((d) => ({ ...d, [target.id]: true }));
@@ -246,20 +243,24 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (!target || !canTake || taking.has(row.id)) return;
     const id = target.id;
     // A message sent into Claude's turn is in the window's list too: that copy goes as well, or it comes back as a plain
-    // row. Looked up now: the snapshot that says "canceled" can be quicker than the reply and unmark it.
+    // row. The list keeps it as it is until the answer (`taking`).
     const copy = queueOf(id)?.rows.find((r) => r.sent?.send === row.id);
     taking.add(row.id);
     void core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
         clearPendingSteer(id, row.id);
         forgetPrompt(row.id); // the start screen's prompt: its words are the owner's again
-        if (copy) takeRow(id, copy.id);
+        if (copy) takeRow(movedTo(id), copy.id);
         then(id);
       },
       (e) => {
         taking.delete(row.id);
-        // No answer proves nothing: the words come back only when the owner asks for them.
-        setPaneNote(e instanceof CoreRefusal ? errorNote(notePlain(t, e), e) : { text: t('chat.held.unknown'), details: rawError(e), action: { label: t('chat.held.unknownPut'), tip: t('chat.held.unknownPut'), run: () => rowsToDraft(id, row.content) } });
+        if (e instanceof CoreRefusal) return setPaneNote(errorNote(notePlain(t, e), e));
+        // No answer proves nothing, so nothing goes back in the box. The list's own copy comes back by itself once the core
+        // says canceled; words with no copy can be copied.
+        const copyWords = () => void copyText(row.content).then((ok) => setPaneNote(ok ? t('about.copied') : lost));
+        const lost: Note = { text: t('chat.held.unknown'), details: rawError(e), session: id, ...(copy ? {} : { action: { label: t('chat.held.unknownCopy'), tip: t('chat.held.unknownCopy'), run: copyWords } }) };
+        setPaneNote(lost);
       },
     );
   };
@@ -288,7 +289,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const sendWaits = target?.send_waits ?? {};
   const stoppingTurn = Object.values(sendWaits).some((w) => w === 'stopping' || w === 'stop_slow');
   const heldWhy = (id?: string) => {
-    if (target && stuckAgent(target)) return t('chat.held.stuck'); // ticket 1191: held in the core, never pasted
+    // A row with no Edit here (a brief, a session on another Mac) does not name it.
+    if (target && stuckAgent(target)) return t(canTake && id ? 'chat.held.stuck' : 'knock.why.stuck'); // ticket 1191: held in the core, never pasted
     const wait = id ? sendWaits[id] : undefined;
     if (wait === 'stopping') return t('chat.held.stopping');
     if (wait === 'stop_slow') return t('chat.held.stopSlow');
@@ -296,7 +298,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (wait === 'switch') return t('chat.held.switch');
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
-    if (id && stopped.includes(id)) return t('chat.held.stopped');
+    if (id && stopped.includes(id)) return t(canTake ? 'chat.held.stopped' : 'chat.held.stoppedAway');
     if (id && heldLog.find((r) => r.id === id)?.settle?.startsWith('enter_dropped')) return t('chat.held.retry');
     // A new Codex seat whose start is not over (the core's `start_held`): no turn runs, the core waits out Codex's own start questions.
     if ((target as (Session & { start_held?: boolean }) | null)?.start_held) return t('chat.held.starting');

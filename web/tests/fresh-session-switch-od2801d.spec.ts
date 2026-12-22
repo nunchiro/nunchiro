@@ -167,6 +167,28 @@ test('fresh session: Enter with a pick waiting switches the agent and sends noth
   expect([...ops('send'), ...ops('agent_prompt')]).toHaveLength(0);
 });
 
+test('fresh session: Undo of a deleted waiting message puts the words in the session that replaced it', async ({ app, core }) => {
+  fakeAgents(core);
+  await openWindow(app);
+  const s = await start(app, core, 'claude');
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+  await app.evaluate((id) => {
+    const key = 'nunchiro.composer.queue.v1';
+    localStorage.setItem(key, JSON.stringify({ [id]: { rows: [{ id: 'r1', text: 'deleted words' }], paused: true } }));
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+  }, s.id);
+  await app.locator('.composer .qrow').getByRole('button', { name: '1 Delete' }).click();
+  const undo = app.locator('.undoline').getByRole('button');
+  await expect(undo).toBeVisible();
+  await openTab(app, 'Codex');
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+  await expect(app.locator('#composer')).not.toHaveAttribute('data-draft-for', s.id);
+  await undo.click();
+  await expect(app.locator('#composer')).toHaveValue('deleted words');
+  expect((running(core)[0] as Row & { resumed_from?: string[] }).resumed_from ?? []).toEqual([]); // only the window knows where it went
+});
+
 /** Holds the reply to the window's next `start` after `arm` until `release`, so a test can act while the new agent starts. */
 async function holdStart(app: Page) {
   let armed = false;

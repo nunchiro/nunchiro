@@ -203,13 +203,18 @@ function Defaults({ t }: { t: T }) {
   const [showPane, setShowPane] = useFeatureSetting(SHOW_ON_AGENT_NAV);
   const agentDiffers = showPane !== true || viewport !== '1280x800';
   const browsingDiffers = engine !== 'google' || zoom !== 100 || appearance !== 'app' || ua !== 'default';
-  // A refused reset leaves the window's own switch as it is, too.
+  const paneEdits = useRef(0);
+  const turnPane = (v: boolean) => (paneEdits.current++, setShowPane(v));
+  // A refused reset leaves the window's own switch as it is, too. So does a slow one when the person used the switch
+  // meanwhile, and the Undo of a reset that did not change it.
   const resetAgent = async (): Promise<Undo | null> => {
+    const at = paneEdits.current;
     const back = viewport === '1280x800' ? undefined : await changeViewport(null);
     if (back === null) return null;
-    setShowPane(true);
+    const pane = !showPane && at === paneEdits.current;
+    if (pane) setShowPane(true);
     // The window's own part first: it goes back also when the core refuses the page size.
-    return async () => (setShowPane(showPane), back?.());
+    return async () => (pane && setShowPane(false), back?.());
   };
   const resetBrowsing = () => changeTogether([[engineEdit, null], [zoomEdit, null], [appearanceEdit, null], [uaEdit, null]]);
   return (
@@ -220,7 +225,7 @@ function Defaults({ t }: { t: T }) {
         title={t('bprefs.agentAccess')}
         action={<SecReset t={t} section={t('bprefs.agentAccess')} show={agentDiffers} run={resetAgent} />}
       >
-        <Row label={t('bprefs.showPane')} desc={t('bprefs.showPaneDesc')} setting="browserShowPane" reset={<Reset t={t} label={t('bprefs.showPane')} show={showPane !== true} run={() => setShowPane(true)} />} control={<Switch checked={showPane} onChange={setShowPane} label={t('bprefs.showPane')} setting="browserShowPane" />} />
+        <Row label={t('bprefs.showPane')} desc={t('bprefs.showPaneDesc')} setting="browserShowPane" reset={<Reset t={t} label={t('bprefs.showPane')} show={showPane !== true} run={() => turnPane(true)} />} control={<Switch checked={showPane} onChange={turnPane} label={t('bprefs.showPane')} setting="browserShowPane" />} />
         <Row label={t('bprefs.viewport')} desc={t('bprefs.viewportDesc')} setting="browserViewport" extra={<ErrorLine t={t} error={viewportError} retry={viewportRetry} className="err" />} reset={<Reset t={t} label={t('bprefs.viewport')} show={viewport !== '1280x800'} run={() => void setViewport(null)} />} control={<Select value={viewport} label={t('bprefs.viewport')} setting="browserViewport" onChange={(v) => void setViewport(v)}>{VIEWPORTS.map((v) => <option key={v} value={v}>{v.replace('x', ' × ')}</option>)}</Select>} />
       </Sec>
       <Sec

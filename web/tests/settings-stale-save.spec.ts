@@ -627,3 +627,36 @@ test('stale_save_own_reseal: the bot profiles wait until the core has renewed th
   await expect(bots.getByRole('button', { name: 'Try again' })).toBeVisible();
   await expect(alice).toBeEnabled();
 });
+
+test('stale_save_late_reset: a slow reset and its Undo leave a newer choice of the window switch', async ({ app, core }) => {
+  elsewhere(core, { 'browser.viewport': '1440x900' });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const pane = body.locator('[data-setting="browserShowPane"][role="switch"]');
+  const size = body.getByLabel('Agent page size', { exact: true });
+  const reset = toDefaults(body, 'Agent access');
+  await expect(size).toHaveValue('1440x900');
+  await expect(pane).toBeChecked();
+  const slowly = async (meanwhile: () => Promise<void>) => {
+    l.toWindow = (_f, asked) => !asked?.patch;
+    await reset.click();
+    await expect.poll(() => l.kept.length).toBe(1);
+    await meanwhile();
+    l.toWindow = () => true;
+    l.release();
+    await expect(undoLine(app).getByRole('button')).toBeVisible();
+  };
+  await slowly(() => pane.click());
+  await expect(pane).not.toBeChecked();
+  await undoLine(app).getByRole('button').click();
+  await expect.poll(() => features(core)['browser.viewport']).toBe('1440x900');
+  await expect(size).toHaveValue('1440x900');
+  await expect(pane, 'the reset did not change it').not.toBeChecked();
+  // Off at the reset, then on and off again: the last choice is off.
+  await slowly(async () => {
+    await pane.click();
+    await expect(pane).toBeChecked();
+    await pane.click();
+  });
+  await expect(pane).not.toBeChecked();
+});

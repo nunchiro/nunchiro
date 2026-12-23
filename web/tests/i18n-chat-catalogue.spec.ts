@@ -14,6 +14,7 @@ const BEFORE: Record<string, string> = {
   'chat.held.deleted': 'Message deleted',
   'chat.held.unknown': 'No answer came, so Nunchiro does not know if this message was taken back.',
   'chat.held.unknownCopy': 'Copy its words',
+  'chat.held.notBack': 'The message is not back in the list: the browser storage refused it.',
   'chat.held.input': "Waiting for the agent's input box:",
   // Look 1117 v14 N14-S3-1: a message the core holds behind a permission or question card.
   'chat.held.card': 'Held until you answer:',
@@ -60,6 +61,7 @@ const BEFORE: Record<string, string> = {
   'composer.queue.note': "When the turn ends, the messages are sent one at a time, from the top.",
   'composer.queue.stopped': "Stopped",
   'composer.queue.stoppedNote': "Nothing is sent automatically. Press the message you want to send.",
+  'composer.queue.kept': "Not sent",
   'composer.queue.edit': "Edit",
   'composer.queue.remove': "Delete",
   'composer.queue.send': "Send",

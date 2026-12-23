@@ -6,18 +6,20 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 
-type Snap = { id: string; machine?: string; resumed_from?: string[]; pending: unknown[]; send_log?: unknown[]; send_queue?: unknown[]; send_waits?: Record<string, string>; attention: Record<string, unknown> };
+type Snap = { id: string; machine?: string; resumed_from?: string[]; completion_seq?: number; pending: unknown[]; send_log?: unknown[]; send_queue?: unknown[]; send_waits?: Record<string, string>; attention: Record<string, unknown> };
 type Req = { op: string; [k: string]: unknown };
 type Frame = { event?: string; sessions?: Snap[]; id?: number; request?: Req };
-/** `cancel`: the core's answer to cancel_send. 'hold' keeps it for `release`; 'lose' drops the connection instead. */
+/** `cancel`: the core's answer to cancel_send. 'hold' keeps it for `release`; 'lose' drops the connection instead.
+ *  `gone`: sessions the snapshot leaves out. `takes`: the agent takes every send (or refuses it with these words), and none reaches the fake. */
 async function wire(app: Page) {
   const again = new Map<object, () => void>();
-  const w = { edit: null as ((s: Snap) => void) | null, sent: [] as Req[], cancel: 'ok' as 'ok' | 'hold' | 'lose' | { err: string }, release: [] as (() => void)[], again: () => again.forEach((f) => f()), ops: (op: string) => w.sent.filter((r) => r.op === op) };
+  const w = { edit: null as ((s: Snap) => void) | null, sent: [] as Req[], cancel: 'ok' as 'ok' | 'hold' | 'lose' | { err: string }, release: [] as (() => void)[], gone: new Set<string>(), takes: false as boolean | string, again: () => again.forEach((f) => f()), ops: (op: string) => w.sent.filter((r) => r.op === op) };
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = (typeof m === 'string' ? JSON.parse(m) : null) as Frame | null;
       if (msg?.request) w.sent.push(msg.request);
+      if (w.takes && ['send_text', 'send_keys', 'steer_now'].includes(msg?.request?.op ?? '')) return ws.send(JSON.stringify({ id: msg!.id, response: typeof w.takes === 'string' ? { Err: w.takes } : { Ok: { type: 'ack' } } }));
       if (msg?.request?.op !== 'cancel_send') return server.send(m);
       const ok = () => ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'ack' } } }));
       if (w.cancel === 'ok') return ok();
@@ -30,6 +32,7 @@ async function wire(app: Page) {
       if ((JSON.parse(m) as Frame).event !== 'snapshot') return ws.send(m);
       const replay = () => {
         const copy = JSON.parse(m) as Frame;
+        copy.sessions = copy.sessions?.filter((s) => !w.gone.has(s.id));
         if (w.edit) for (const s of copy.sessions ?? []) w.edit(s);
         ws.send(JSON.stringify(copy));
       };
@@ -44,6 +47,13 @@ const box = (app: Page) => app.locator('.composer textarea');
 const held = (app: Page) => app.locator('.composer .queued.held');
 const button = (app: Page, name: string, n = 0) => held(app).nth(n).getByRole('button', { name, exact: true });
 const undoLine = (app: Page) => app.locator('.undoline');
+const undo = (app: Page) => undoLine(app).getByRole('button').click();
+const qrows = (app: Page) => app.locator('.composer .qrow');
+const texts = (app: Page) => app.locator('.composer .qt');
+const qhead = (app: Page) => app.locator('.composer .qhead');
+const act = (app: Page, n: number, name: string) => qrows(app).nth(n).getByRole('button', { name: `${n + 1} ${name}`, exact: true });
+/** Lines that say "Not sent", by their words. */
+const notSent = (app: Page) => qrows(app).filter({ has: app.locator('.qkept') }).locator('.qt');
 const tab = (app: Page, id: string) => app.locator(`.tab[data-tab="${id}"]`);
 /** Session `id` with these rows waiting in the core. */
 const holds = (w: Awaited<ReturnType<typeof wire>>, id: string, rows: ReturnType<typeof row>[], more: (s: Snap) => void = () => {}) => {
@@ -113,7 +123,7 @@ test('edit_waits_for_the_answer: the words come only after the core took the row
   nothingSent(w);
 });
 
-test('delete_then_undo: the words go nowhere until Undo, which puts them above the draft and sends nothing', async ({ app, core }) => {
+test('delete_then_undo: the words go nowhere until Undo, which brings the message back as a line that is not sent', async ({ app, core }) => {
   const w = await wire(app);
   const { id } = await start(app, core);
   holds(w, id, [row('m1', 'waiting words')]);
@@ -127,14 +137,17 @@ test('delete_then_undo: the words go nowhere until Undo, which puts them above t
   w.release[0]();
   await expect(undoLine(app)).toContainText('Message deleted');
   await expect(box(app)).toHaveValue('my draft');
-  await undoLine(app).getByRole('button').click();
-  await expect(box(app)).toHaveValue('waiting words\nmy draft');
+  await undo(app);
+  await expect(notSent(app)).toHaveText(['waiting words']);
+  expect(await qrows(app).getByRole('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['1 Edit', '1 Delete', '1 Send']);
+  await expect(qhead(app)).toHaveText('Not sentNothing is sent automatically. Press the message you want to send.');
+  await expect(box(app)).toHaveValue('my draft');
   await expect(held(app)).toHaveCount(0);
   expect(w.ops('cancel_send')).toHaveLength(1);
   nothingSent(w);
 });
 
-test('undo_goes_home: Undo pressed over another session puts the words in the draft of their own', async ({ app, core }) => {
+test('undo_goes_home: Undo pressed over another session brings the line back in its own', async ({ app, core }) => {
   const w = await wire(app);
   const { id, project } = await start(app, core);
   const other = core.agent(project, 'beta', 'x');
@@ -145,26 +158,32 @@ test('undo_goes_home: Undo pressed over another session puts the words in the dr
   holds(w, id, []);
   await tab(app, other.id).click();
   await box(app).fill('beta draft');
-  await undoLine(app).getByRole('button').click();
+  await undo(app);
   await expect(box(app)).toHaveValue('beta draft');
+  await expect(qrows(app)).toHaveCount(0);
   await tab(app, id).click();
-  await expect(box(app)).toHaveValue('alpha words\nalpha draft');
+  await expect(notSent(app)).toHaveText(['alpha words']);
+  await expect(box(app)).toHaveValue('alpha draft');
   nothingSent(w);
 });
 
-test('undo_follows_the_session: after the session went on under a new id, Undo puts the words in the draft there', async ({ app, core }) => {
+test('undo_follows_the_session: after the session went on under a new id, Undo brings the line back there', async ({ app, core }) => {
   const w = await wire(app);
   const { id, project } = await start(app, core);
   const next = core.agent(project, 'beta', 'x');
+  await expect(tab(app, next.id)).toBeVisible();
   holds(w, id, [row('m1', 'alpha words')]);
   await button(app, 'Delete').click();
   await expect(undoLine(app)).toBeVisible();
+  w.gone.add(id);
   w.edit = (s) => void (s.id === next.id && (s.resumed_from = [id]));
   w.again();
+  await expect(tab(app, id)).toHaveCount(0);
   await tab(app, next.id).click();
   await box(app).fill('beta draft');
-  await undoLine(app).getByRole('button').click();
-  await expect(box(app)).toHaveValue('alpha words\nbeta draft');
+  await undo(app);
+  await expect(notSent(app)).toHaveText(['alpha words']);
+  await expect(box(app)).toHaveValue('beta draft');
   nothingSent(w);
 });
 
@@ -303,9 +322,190 @@ test('own_list_has_the_same_icons: Edit and Delete with Undo on a message the wi
   await expect(app.locator('.composer .qt')).toHaveText(['two']);
   await expect(rows.first().getByRole('button', { name: '1 Delete' })).toBeFocused(); // the keyboard keeps its place
   await box(app).fill('my draft');
-  await undoLine(app).getByRole('button').click();
-  await expect(box(app)).toHaveValue('one\nmy draft');
-  await expect(app.locator('.composer .qt')).toHaveText(['two']);
+  await undo(app);
+  await expect(texts(app)).toHaveText(['one', 'two']); // its old place
+  await expect(notSent(app)).toHaveText(['one']);
+  await expect(box(app)).toHaveValue('my draft');
+  nothingSent(w);
+});
+
+/** A turn as the snapshot tells it: `end` finishes it, `begin` starts the next. */
+const turns = (w: Awaited<ReturnType<typeof wire>>, id: string) => {
+  const now = { working: true, seq: 1 };
+  w.edit = (s) => {
+    if (s.id !== id) return;
+    s.completion_seq = now.seq;
+    s.attention = { ...s.attention, working: now.working };
+  };
+  const say = (working: boolean, seq: number) => (Object.assign(now, { working, seq }), w.again());
+  return { begin: () => say(true, now.seq), end: () => say(false, now.seq + 1) };
+};
+const sentTexts = (w: Awaited<ReturnType<typeof wire>>) => w.ops('send_text').map((r) => String(r.text).replace(/\x1b\[20[01]~/g, ''));
+
+test('the_others_go_on: with one of three brought back, the two others go out in their order and the line stays', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  w.takes = true;
+  const turn = turns(w, id);
+  turn.begin();
+  await seedList(app, id, [{ id: 'a', text: 'one' }, { id: 'b', text: 'two' }, { id: 'c', text: 'three' }]);
+  await act(app, 1, 'Delete').click();
+  await expect(texts(app)).toHaveText(['one', 'three']);
+  await undo(app);
+  await expect(texts(app)).toHaveText(['one', 'two', 'three']);
+  await expect(notSent(app)).toHaveText(['two']);
+  await expect(qhead(app)).toContainText('2 queued');
+  turn.end();
+  await expect.poll(() => sentTexts(w)).toEqual(['one']);
+  turn.begin();
+  turn.end();
+  await expect.poll(() => sentTexts(w)).toEqual(['one', 'three']);
+  turn.begin();
+  turn.end();
+  await app.waitForTimeout(700);
+  expect(sentTexts(w)).toEqual(['one', 'three']);
+  await expect(notSent(app)).toHaveText(['two']);
+  await expect(qhead(app)).not.toContainText('queued');
+});
+
+test('never_by_itself: a line that came back is not sent by a finished turn, a reload, a second window or a model switch', async ({ app, core, context }) => {
+  const w = await wire(app);
+  const { id, project } = await start(app, core);
+  const next = core.agent(project, 'beta', 'x');
+  await expect(tab(app, next.id)).toBeVisible();
+  w.takes = true;
+  const turn = turns(w, id);
+  turn.begin();
+  await seedList(app, id, [{ id: 'a', text: 'only one' }]);
+  await act(app, 0, 'Delete').click();
+  await undo(app);
+  await expect(notSent(app)).toHaveText(['only one']);
+  turn.end();
+  await app.waitForTimeout(700);
+  await box(app).press('Control+Enter'); // an empty box sends the row that waits; this one does not wait
+  await app.reload();
+  await tab(app, id).click();
+  await expect(notSent(app)).toHaveText(['only one']);
+  const other = await context.newPage();
+  try {
+    const w2 = await wire(other);
+    w2.takes = true;
+    await other.addInitScript((boot) => {
+      window.__NUNCHIRO__ = boot;
+      localStorage.setItem('nunchiro.firstrun.started', '1');
+      localStorage.setItem('nunchiro.layout.strip-left-chat.v1', '1');
+    }, core.boot());
+    await openWindow(other);
+    await tab(other, id).click();
+    await expect(notSent(other)).toHaveText(['only one']);
+    await other.waitForTimeout(700);
+    nothingSent(w2);
+  } finally {
+    await other.close();
+  }
+  w.gone.add(id);
+  w.edit = (s) => void (s.id === next.id && (s.resumed_from = [id]));
+  w.again();
+  await tab(app, next.id).click();
+  await expect(notSent(app)).toHaveText(['only one']);
+  await app.waitForTimeout(700);
+  nothingSent(w);
+});
+
+test('send_sends_it_once: a double press on Send, at rest and into a running turn', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  w.takes = true;
+  const turn = turns(w, id);
+  turn.end();
+  await seedList(app, id, [{ id: 'a', text: 'press me', kept: true }]);
+  await act(app, 0, 'Send').dblclick();
+  await expect(qrows(app)).toHaveCount(0);
+  await expect.poll(() => sentTexts(w)).toEqual(['press me']);
+  turn.begin();
+  await seedList(app, id, [{ id: 'b', text: 'now please', kept: true }]);
+  await act(app, 0, 'Send now').dblclick();
+  await expect.poll(() => w.ops('steer_now').map((r) => r.text)).toEqual(['now please']);
+  await expect(qrows(app)).toHaveCount(0);
+  turn.end();
+  turn.begin();
+  turn.end();
+  await app.waitForTimeout(700);
+  expect(sentTexts(w)).toEqual(['press me']);
+  expect(w.ops('steer_now')).toHaveLength(1);
+});
+
+test('refused_send_keeps_the_mark: the line is there again, not sent, and the rows behind it still go', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  w.takes = 'model switch in progress';
+  const turn = turns(w, id);
+  turn.begin();
+  await seedList(app, id, [{ id: 'a', text: 'came back', kept: true }]);
+  turn.end();
+  await act(app, 0, 'Send').click();
+  await expect.poll(() => w.ops('send_text').length).toBe(1);
+  await expect(notSent(app)).toHaveText(['came back']);
+  w.takes = true;
+  turn.begin();
+  await box(app).fill('typed later');
+  await box(app).press('Enter');
+  await expect(texts(app)).toHaveText(['came back', 'typed later']);
+  await expect(qhead(app)).toContainText('1 queued');
+  turn.end();
+  await expect.poll(() => sentTexts(w)).toEqual(['came back', 'typed later']);
+  await expect(notSent(app)).toHaveText(['came back']);
+});
+
+test('typing_goes_past_it: at rest a typed message goes out at once, as with no list', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  w.takes = true;
+  turns(w, id).end();
+  await seedList(app, id, [{ id: 'a', text: 'came back', kept: true }]);
+  await expect(notSent(app)).toHaveText(['came back']);
+  await box(app).pressSequentially('look in /tmp/there');
+  await box(app).press('Enter');
+  await expect.poll(() => sentTexts(w)).toEqual(['look in /tmp/there']);
+  expect(w.ops('folder_offer')).toHaveLength(1); // a message that waited in the list makes no folder offer
+  await expect(notSent(app)).toHaveText(['came back']);
+});
+
+test('ended_session_takes_it_along: the line goes to the draft with the rows that waited, in order', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  turns(w, id).begin();
+  await seedList(app, id, [{ id: 'a', text: 'one' }, { id: 'b', text: 'two' }]);
+  await act(app, 0, 'Delete').click();
+  await undo(app);
+  await expect(texts(app)).toHaveText(['one', 'two']);
+  core.cli('session', 'close', id);
+  await expect.poll(() => app.evaluate((i) => JSON.parse(localStorage.getItem('nunchiro.composer.drafts.v1') ?? '{}')[i], id)).toBe('one\ntwo');
+  expect(await readList(app, id)).toBeUndefined();
+  nothingSent(w);
+});
+
+test('undo_that_storage_refuses: the note says so and copies the words; the box is left alone', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  holds(w, id, [row('m1', 'waiting words')]);
+  await box(app).fill('my draft');
+  await button(app, 'Delete').click();
+  await expect(undoLine(app)).toBeVisible();
+  await app.evaluate((k) => {
+    const copied: string[] = ((window as unknown as { __copied: string[] }).__copied = []);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (s: string) => void copied.push(s) } });
+    const real = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === k) throw new DOMException('full', 'QuotaExceededError');
+      real.call(this, key, value);
+    };
+  }, LIST);
+  await undo(app);
+  await expect(app.locator('.status')).toContainText('not back in the list');
+  await app.locator('.status').getByRole('button', { name: 'Copy its words', exact: true }).click();
+  await expect.poll(() => app.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual(['waiting words']);
+  await expect(box(app)).toHaveValue('my draft');
   nothingSent(w);
 });
 
@@ -358,5 +558,11 @@ test('waiting_message_looks: two rows, the tooltip by keyboard and the Undo line
     await expect(button(app, 'Delete')).toBeFocused();
     await app.waitForTimeout(400);
     await app.screenshot({ path: path.join(dir, `undo-${scheme}.png`) });
+    await undo(app);
+    await expect(notSent(app)).toHaveText(['Also check the logs from last night']);
+    await app.waitForTimeout(400);
+    await app.screenshot({ path: path.join(dir, `not-sent-${scheme}.png`) });
+    await act(app, 0, 'Delete').click(); // the next scheme starts without it
+    await expect(notSent(app)).toHaveCount(0);
   }
 });

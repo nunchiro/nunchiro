@@ -1,2 +1,2 @@
-- A waiting message now has two icon buttons, Edit and Delete, in place of the words "Cancel send". Delete offers Undo for 10 seconds, which puts the words back in the message box and never sends them.
+- A waiting message now has two icon buttons, Edit and Delete, in place of the words "Cancel send". Delete offers Undo for 10 seconds, which brings the message back as a line marked "Not sent": only you send it, and the messages behind it go on.
 - A waiting message no longer says that it waits for a turn when no turn is running.

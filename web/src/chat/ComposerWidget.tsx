@@ -35,7 +35,7 @@ import { putRefs, takeRefs, useRefs } from './contextRefs';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
-import { busyRow, queueOf, takeRow, useQueue } from './queued';
+import { busyRow, keepRow, queueOf, takeRow, useQueue } from './queued';
 import { keepPlace, WaitingButtons } from './WaitingButtons';
 import { push as pushUndo } from '../undo/store';
 import type { RefObject } from 'react';
@@ -236,8 +236,13 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const text = target && takeHeld(target.id);
     if (text) toBox(box, text);
   };
-  /** A deleted message's Undo: its words go to the draft of their own session, never to the agent. */
-  const deleted = (id: string, text: string) => pushUndo({ label: t('chat.held.deleted'), undo: () => rowsToDraft(id, text) });
+  /** A note whose button copies `words`: to the clipboard only, never into a box. */
+  const offerCopy = (note: Exclude<Note, string>, words: string) => {
+    const full: Note = { ...note, action: { label: t('chat.held.unknownCopy'), tip: t('chat.held.unknownCopy'), run: () => void copyText(words).then((ok) => setPaneNote(ok ? t('about.copied') : full)) } };
+    setPaneNote(full);
+  };
+  /** A deleted message's Undo: it is a line of its session's list again, after `before`, and only a press sends it. */
+  const deleted = (id: string, text: string, before?: string[]) => pushUndo({ label: t('chat.held.deleted'), undo: () => void (keepRow(id, text, before) || offerCopy({ text: t('chat.held.notBack'), details: '', session: id }, text)) });
   // Held while a card waits (held.ts cardHeldRows); it goes in once the card is answered. Edit and Delete take it back.
   const { own: cardHeld, brief: briefHeld } = cardHeldRows((target as (Session & { send_log?: Parameters<typeof cardHeldRows>[0] }) | null)?.send_log);
   // Only this Mac's core takes a row back: `cancel_send` is not routed to another Mac.
@@ -262,9 +267,9 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         if (e instanceof CoreRefusal) return setPaneNote(errorNote(notePlain(t, e), e));
         // No answer proves nothing, so nothing goes back in the box. The list's own copy comes back by itself once the core
         // says canceled; words with no copy can be copied.
-        const copyWords = () => void copyText(row.content).then((ok) => setPaneNote(ok ? t('about.copied') : lost));
-        const lost: Note = { text: t('chat.held.unknown'), details: rawError(e), session: id, ...(copy ? {} : { action: { label: t('chat.held.unknownCopy'), tip: t('chat.held.unknownCopy'), run: copyWords } }) };
-        setPaneNote(lost);
+        const lost = { text: t('chat.held.unknown'), details: rawError(e), session: id };
+        if (copy) setPaneNote(lost);
+        else offerCopy(lost, row.content);
       },
     );
   };
@@ -425,20 +430,24 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const deleteRow = (rowId: string, button: HTMLButtonElement) => {
     if (!target) return;
     const place = keepPlace(button);
+    const ids = queueOf(target.id)?.rows.map((r) => r.id) ?? [];
     const row = takeRow(target.id, rowId);
     if (!row) return; // sent, or another window took it
-    deleted(target.id, row.text);
+    deleted(target.id, row.text, ids.slice(0, ids.indexOf(rowId)));
     place();
   };
+  const waiting = queued?.rows.filter((r) => !r.kept).length ?? 0;
   return (
     <div className="composer" data-hint-region="composer" data-pinned={pin ? '' : undefined}>
       {target && queued && (
         <div className="qlist" role="group" aria-label={t('composer.queue.label')}>
           <p className="qhead">
-            {queued.paused ? (
+            {!waiting ? (
+              <><b>{t('composer.queue.kept')}</b>{t('composer.queue.stoppedNote')}</>
+            ) : queued.paused ? (
               <><b>{t('composer.queue.stopped')}</b>{t('composer.queue.stoppedNote')}</>
             ) : (
-              <><b><span aria-hidden="true">⏳ </span>{t('composer.queue.head', { n: queued.rows.length })}</b>{t('composer.queue.note')}</>
+              <><b><span aria-hidden="true">⏳ </span>{t('composer.queue.head', { n: waiting })}</b>{t('composer.queue.note')}</>
             )}
           </p>
           {queued.rows.map((r, i) => {
@@ -455,7 +464,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
                 {Array.from({ length: pics }, (_, k) => (
                   <span className="qimg" key={k}>{t('composer.imageN', { n: k + 1 })}</span>
                 ))}
-                {r.sent && <span className="qn qsent" role="status">{t('composer.queue.sentWaiting')}</span>}
+                {r.sent ? <span className="qn qsent" role="status">{t('composer.queue.sentWaiting')}</span> : r.kept && <span className="qn qkept" role="status">{t('composer.queue.kept')}</span>}
                 <WaitingButtons t={t} name={name} disabled={off} onEdit={(b) => editRow(r.id, b)} onDelete={(b) => deleteRow(r.id, b)} />
                 <button className="qa" type="button" disabled={off || (stopShows && stoppingTurn) || (!stopShows && asks(target))} title={rowTip} aria-label={name(rowAct)} onClick={() => void pressRow(target, r.id)}>{rowAct}</button>
               </div>

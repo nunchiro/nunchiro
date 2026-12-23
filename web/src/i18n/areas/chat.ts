@@ -20,6 +20,8 @@ declare module '../index' {
     // The core gave no answer to an Edit or Delete.
     'chat.held.unknown': true;
     'chat.held.unknownCopy': true;
+    // Undo of a Delete that the browser storage refused.
+    'chat.held.notBack': true;
     // No turn runs and the core gives no reason.
     'chat.held.input': true;
     'chat.held.second': true;
@@ -116,6 +118,7 @@ export const en = {
   'chat.held.deleted': 'Message deleted',
   'chat.held.unknown': 'No answer came, so Nunchiro does not know if this message was taken back.',
   'chat.held.unknownCopy': 'Copy its words',
+  'chat.held.notBack': 'The message is not back in the list: the browser storage refused it.',
   'chat.v25.working': 'Working', 'chat.v25.workingFor': 'Working for {time}',
   'chat.v25.waitingForYou': 'Waiting for you', 'chat.noTranscript': 'no transcript: {reason}',
   'chat.plan.region': 'Plan',
@@ -143,6 +146,7 @@ export const ko = {
   'chat.held.deleted': '메시지를 삭제했습니다',
   'chat.held.unknown': '응답이 오지 않아 이 메시지를 거둬들였는지 알 수 없습니다.',
   'chat.held.unknownCopy': '내용 복사',
+  'chat.held.notBack': '메시지를 목록에 되돌리지 못했습니다: 브라우저 저장소가 거부했습니다.',
   'chat.v25.working': '작업 중', 'chat.v25.workingFor': '{time}째 작업 중',
   'chat.v25.waitingForYou': '내 답 대기', 'chat.noTranscript': '대화 기록 없음: {reason}',
   'chat.plan.region': '계획',
@@ -203,6 +207,7 @@ export const ja = {
   'chat.held.deleted': 'メッセージを削除しました',
   'chat.held.unknown': '応答がなかったため、このメッセージを取り消せたか分かりません。',
   'chat.held.unknownCopy': '内容をコピー',
+  'chat.held.notBack': 'メッセージを一覧に戻せませんでした：ブラウザのストレージが拒否しました。',
   'chat.v25.working': '作業中', 'chat.v25.workingFor': '作業中 {time}',
   'chat.v25.waitingForYou': 'あなたの対応待ち', 'chat.noTranscript': 'トランスクリプトなし：{reason}',
   'chat.plan.region': 'プラン',
@@ -263,6 +268,7 @@ export const zhHans = {
   'chat.held.deleted': '消息已删除',
   'chat.held.unknown': '没有收到回应，因此不知道这条消息是否已撤回。',
   'chat.held.unknownCopy': '复制内容',
+  'chat.held.notBack': '消息没有回到列表：浏览器存储拒绝写入。',
   'chat.v25.working': '工作中', 'chat.v25.workingFor': '已工作 {time}',
   'chat.v25.waitingForYou': '等你处理', 'chat.noTranscript': '无对话记录：{reason}',
   'chat.plan.region': '计划',
@@ -323,6 +329,7 @@ export const zhHant = {
   'chat.held.deleted': '訊息已刪除',
   'chat.held.unknown': '沒有收到回應，因此不知道這則訊息是否已收回。',
   'chat.held.unknownCopy': '複製內容',
+  'chat.held.notBack': '訊息沒有回到清單：瀏覽器儲存空間拒絕寫入。',
   'chat.v25.working': '工作中', 'chat.v25.workingFor': '已工作 {time}',
   'chat.v25.waitingForYou': '等你處理', 'chat.noTranscript': '無對話記錄：{reason}',
   'chat.plan.region': '計畫',
@@ -383,6 +390,7 @@ export const es = {
   'chat.held.deleted': 'Mensaje eliminado',
   'chat.held.unknown': 'No llegó respuesta, así que no se sabe si este mensaje se retiró.',
   'chat.held.unknownCopy': 'Copiar su texto',
+  'chat.held.notBack': 'El mensaje no volvió a la lista: el almacenamiento del navegador lo rechazó.',
   'chat.v25.working': 'Trabajando', 'chat.v25.workingFor': 'Trabajando desde hace {time}',
   'chat.v25.waitingForYou': 'Esperándote', 'chat.noTranscript': 'sin transcripción: {reason}',
   'chat.plan.region': 'Plan',
@@ -443,6 +451,7 @@ export const fr = {
   'chat.held.deleted': 'Message supprimé',
   'chat.held.unknown': 'Aucune réponse n’est arrivée : on ne sait pas si ce message a été repris.',
   'chat.held.unknownCopy': 'Copier son texte',
+  'chat.held.notBack': 'Le message n’est pas revenu dans la liste : le stockage du navigateur a refusé.',
   'chat.v25.working': 'En cours', 'chat.v25.workingFor': 'En cours depuis {time}',
   'chat.v25.waitingForYou': "En attente de votre réponse", 'chat.noTranscript': 'pas de transcription : {reason}',
   'chat.plan.region': 'Plan',
@@ -503,6 +512,7 @@ export const pt = {
   'chat.held.deleted': 'Mensagem excluída',
   'chat.held.unknown': 'Nenhuma resposta chegou, então não se sabe se esta mensagem foi retirada.',
   'chat.held.unknownCopy': 'Copiar o texto',
+  'chat.held.notBack': 'A mensagem não voltou à lista: o armazenamento do navegador recusou.',
   'chat.v25.working': 'Trabalhando', 'chat.v25.workingFor': 'Trabalhando há {time}',
   'chat.v25.waitingForYou': 'Aguardando você', 'chat.noTranscript': 'sem transcrição: {reason}',
   'chat.plan.region': 'Plano',

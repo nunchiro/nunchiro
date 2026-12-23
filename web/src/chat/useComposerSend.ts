@@ -16,7 +16,7 @@ import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
 import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
-import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, type Row } from './queued';
+import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
@@ -419,7 +419,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // Ticket 371 item 15: a plain send while the turn runs waits in the list, and behind any row still waiting its turn.
     const st = status(target);
     const waiting = queueOf(target.id);
-    if (!released && !ho && !retry && target.kind !== 'shell' && (st === 'working' || (st === 'idle' && waiting && !waiting.paused))) {
+    if (!released && !ho && !retry && target.kind !== 'shell' && (st === 'working' || (st === 'idle' && waiting?.rows.some((r) => !r.kept) && !waiting.paused))) {
       if (!text.trim()) return;
       if (!enqueue(target, text)) return setPaneNote(t('composer.queue.notSaved')); // the box and chips keep it
       el.value = '';
@@ -511,7 +511,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const chips = images.of(target.id);
     // Chips count as words, except in bash mode, where they never go.
     if (!el.value.trim() && !chips.length && (!refsOf(target.id).length || boxText(el).startsWith('!'))) {
-      const top = queueOf(target.id)?.rows.find((r) => !r.sent); // ticket 1056: a sent row is the agent's already
+      const top = queueOf(target.id)?.rows.find(waits);
       return top ? pressRow(target, top.id) : undefined;
     }
     // Ticket 1087: the images go with the words, as Enter's send does (v1b-05): saved first, each path on its own line.

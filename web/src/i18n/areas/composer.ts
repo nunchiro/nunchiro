@@ -34,6 +34,8 @@ declare module '../index' {
     "composer.queue.note": true;
     "composer.queue.stopped": true;
     "composer.queue.stoppedNote": true;
+    // A deleted message that Undo brought back: the line, and the head of a list with only such lines.
+    "composer.queue.kept": true;
     "composer.queue.edit": true;
     "composer.queue.remove": true;
     "composer.queue.send": true;
@@ -167,6 +169,7 @@ export const en = {
   "composer.queue.note": "When the turn ends, the messages are sent one at a time, from the top.",
   "composer.queue.stopped": "Stopped",
   "composer.queue.stoppedNote": "Nothing is sent automatically. Press the message you want to send.",
+  "composer.queue.kept": "Not sent",
   "composer.queue.edit": "Edit",
   "composer.queue.remove": "Delete",
   "composer.queue.send": "Send",
@@ -294,6 +297,7 @@ export const ko = {
   "composer.queue.note": "턴이 끝나면 위에서부터 하나씩 보냅니다",
   "composer.queue.stopped": "중지됨",
   "composer.queue.stoppedNote": "자동으로 보내지 않습니다. 보낼 메시지를 직접 누르세요.",
+  "composer.queue.kept": "보내지 않음",
   "composer.queue.edit": "편집",
   "composer.queue.remove": "삭제",
   "composer.queue.send": "보내기",
@@ -424,6 +428,7 @@ export const ja = {
   "composer.queue.note": "ターンが終わると上から 1 件ずつ送信します。",
   "composer.queue.stopped": "停止中",
   "composer.queue.stoppedNote": "自動では送信しません。送るメッセージを押してください。",
+  "composer.queue.kept": "未送信",
   "composer.queue.edit": "編集",
   "composer.queue.remove": "削除",
   "composer.queue.send": "送信",
@@ -554,6 +559,7 @@ export const zhHans = {
   "composer.queue.note": "本轮结束后从上到下逐条发送。",
   "composer.queue.stopped": "已停止",
   "composer.queue.stoppedNote": "不会自动发送。请点击要发送的消息。",
+  "composer.queue.kept": "未发送",
   "composer.queue.edit": "编辑",
   "composer.queue.remove": "删除",
   "composer.queue.send": "发送",
@@ -684,6 +690,7 @@ export const zhHant = {
   "composer.queue.note": "本輪結束後，訊息會由上而下逐則傳送。",
   "composer.queue.stopped": "已停止",
   "composer.queue.stoppedNote": "不會自動傳送。請點按要傳送的訊息。",
+  "composer.queue.kept": "未傳送",
   "composer.queue.edit": "編輯",
   "composer.queue.remove": "刪除",
   "composer.queue.send": "傳送",
@@ -814,6 +821,7 @@ export const es = {
   "composer.queue.note": "Se envían de uno en uno desde arriba al terminar el turno.",
   "composer.queue.stopped": "Detenido",
   "composer.queue.stoppedNote": "Nada se envía solo. Pulsa el mensaje que quieras enviar.",
+  "composer.queue.kept": "No enviado",
   "composer.queue.edit": "Editar",
   "composer.queue.remove": "Eliminar",
   "composer.queue.send": "Enviar",
@@ -944,6 +952,7 @@ export const fr = {
   "composer.queue.note": "À la fin du tour, les messages sont envoyés un par un, en partant du haut.",
   "composer.queue.stopped": "Arrêté",
   "composer.queue.stoppedNote": "Rien n’est envoyé automatiquement. Appuyez sur le message à envoyer.",
+  "composer.queue.kept": "Non envoyé",
   "composer.queue.edit": "Modifier",
   "composer.queue.remove": "Supprimer",
   "composer.queue.send": "Envoyer",
@@ -1074,6 +1083,7 @@ export const pt = {
   "composer.queue.note": "Quando o turno termina, as mensagens são enviadas uma a uma, de cima para baixo.",
   "composer.queue.stopped": "Parado",
   "composer.queue.stoppedNote": "Nada é enviado sozinho. Clique na mensagem que quer enviar.",
+  "composer.queue.kept": "Não enviada",
   "composer.queue.edit": "Editar",
   "composer.queue.remove": "Excluir",
   "composer.queue.send": "Enviar",

@@ -16,7 +16,8 @@ const BUSY_MS = 30_000;
 /** Ticket 1056: a row sent into Claude's running turn stays, marked, until the transcript shows it (`send` is the core's row). */
 /** `base`: how many user messages with this text the transcript held before the send (an older "yes" is not this one). */
 export type Sent = { send: string; seq: number; at: number; base?: number };
-export type Row = { id: string; text: string; sent?: Sent };
+/** `kept`: a deleted message that Undo brought back. Only a press sends it; the list goes on past it. */
+export type Row = { id: string; text: string; sent?: Sent; kept?: true };
 /** A row just went in, so the next waits for that turn to finish: `seq` is the session's completion count at the send.
  *  A Claude local command ends in the core too (its answer counts as a completion), so no timer frees the list.
  *  `soft` (the time of the send) marks a release the core may count no completion for: it is also freed by rest. */
@@ -69,8 +70,9 @@ function read(): Store {
 function change(id: string, fn: (q: Queue) => Queue): boolean {
   const all = { ...read() };
   const next = fn(all[id] ?? { rows: [] });
-  if (next.rows.length) all[id] = next;
-  else delete all[id]; // with its last row a list also loses its pause
+  if (next.rows.some((r) => !r.kept)) all[id] = next;
+  else if (next.rows.length) all[id] = { rows: next.rows, ...(next.busy ? { busy: next.busy } : {}) };
+  else delete all[id]; // with its last row that waits a list also loses its pause and gate
   try {
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch {
@@ -86,6 +88,8 @@ const gateFor = (s: Session, text: string): Gate => ({ seq: seqOf(s), ...(s.kind
 const seqOf = (s: Session) => (s as Session & { completion_seq?: number }).completion_seq ?? 0;
 export const busyRow = (q: Queue | undefined, rowId: string) => q?.busy?.row === rowId && Date.now() - q.busy.at < BUSY_MS;
 
+/** A row that goes in by itself in its turn: not the agent's already, and not one that Undo brought back. */
+export const waits = (r: Row) => !r.sent && !r.kept;
 export const queueOf = (id: string): Queue | undefined => read()[id];
 export const queueIds = () => Object.keys(read());
 export const useQueue = (id: string | undefined) => useSyncExternalStore(subscribe, () => (id ? read()[id] : undefined));
@@ -144,10 +148,23 @@ export function takeAll(id: string): string {
   return change(id, () => ({ rows: [] })) ? text : '';
 }
 
+/** Where a replaced session's list went, for an Undo pressed after the move. This window only, as the Undo is. */
+const moved = new Map<string, string>();
+const listNow = (id: string): string => (moved.has(id) ? listNow(moved.get(id)!) : id);
+/** Undo of a Delete: the message is a row again, marked `kept`, after the rows of `before` that are still here (none: on top).
+ *  False when storage refused. */
+export const keepRow = (id: string, text: string, before: string[] = []) =>
+  change(listNow(id), (q) => {
+    const at = q.rows.findLastIndex((r) => before.includes(r.id)) + 1;
+    return { ...q, rows: [...q.rows.slice(0, at), { id: crypto.randomUUID(), text, kept: true }, ...q.rows.slice(at)] };
+  });
+
 /** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs.
  *  Strips stale turn gate and busy lock that belonged to `oldId`, keeping `sent` markers so restarts never double-send. */
 export function moveQueue(oldId: string, newId: string): void {
   if (oldId === newId) return;
+  moved.delete(newId); // never a circle
+  moved.set(oldId, newId);
   const source = read()[oldId];
   if (!source?.rows.length) return;
   const all = { ...read() };
@@ -165,8 +182,9 @@ export function moveQueue(oldId: string, newId: string): void {
   emit();
 }
 
-/** A release the core refused goes back on top, paused: a refusal that repeats must not be retried on every snapshot. */
-export const putBack = (id: string, row: Row) => change(id, (q) => ({ rows: [row, ...q.rows], paused: true }));
+/** A release the core refused goes back on top, paused: a refusal that repeats must not be retried on every snapshot. A
+ *  `kept` row is never retried, so it holds no other row. */
+export const putBack = (id: string, row: Row) => change(id, (q) => ({ rows: [row, ...q.rows], paused: !row.kept || q.paused }));
 
 export const setPaused = (id: string, paused: boolean) => {
   if (read()[id]) change(id, (q) => ({ ...q, paused }));
@@ -187,10 +205,14 @@ export const finishSteer = (id: string, rowId: string, s: Session) =>
 /** Ticket 1056: Claude took the send-now into its running turn: the row stays, marked as sent, until the transcript shows it. */
 export const markSent = (id: string, rowId: string, sent: Sent) =>
   void change(id, ({ busy: _, ...q }) => ({ ...q, rows: q.rows.map((r) => (r.id === rowId ? { ...r, sent } : r)) }));
-/** The send did not reach the agent (canceled, stopped, never shown): the row is an ordinary row again, once, and the list waits.
- *  A row that left meanwhile (its Edit or Delete) changes nothing. */
-export const unsend = (id: string, rowId: string) =>
-  void (read()[id]?.rows.some((r) => r.id === rowId) && change(id, (q) => ({ ...q, paused: true, rows: q.rows.map((r) => (r.id === rowId ? { id: r.id, text: r.text } : r)) })));
+/** The send did not reach the agent (canceled, stopped, never shown): the row is what it was before, once, and the list waits
+ *  (not for a `kept` row, which never goes in by itself). A row that left meanwhile (its Edit or Delete) changes nothing. */
+export const unsend = (id: string, rowId: string) => {
+  const row = read()[id]?.rows.find((r) => r.id === rowId);
+  if (!row) return;
+  const { sent: _, ...plain } = row;
+  change(id, (q) => ({ ...q, paused: !row.kept || q.paused, rows: q.rows.map((r) => (r.id === rowId ? plain : r)) }));
+};
 /** A row may be typed now: never while starting, into a question (where text would be taken as the answer),
  *  while compacting, or ahead of rows the core's own send_queue still holds. */
 const rested = (s: Session) => !s.attention.working && !s.attention.compacting;
@@ -221,7 +243,7 @@ export function nextRow(s: Session): { row?: Row; retryIn?: number } {
   }
   if (q.paused || !ready(s)) return {};
   if (q.busy && busyRow(q, q.busy.row)) return { retryIn: q.busy.at + BUSY_MS - Date.now() };
-  const top = q.rows.find((r) => !r.sent); // a sent row is the agent's already
+  const top = q.rows.find(waits);
   return top ? { row: takeRow(s.id, top.id, s) } : {};
 }
 

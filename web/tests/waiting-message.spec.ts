@@ -536,6 +536,39 @@ test('refused_send_keeps_the_mark: the line is there again, not sent, and the ro
   await expect(notSent(app)).toHaveText(['came back']);
 });
 
+test('canceled_send_keeps_the_mark: a line sent into the turn and taken back is not sent again, and the others wait for no press', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  w.edit = canceled(id);
+  w.again();
+  await seedList(app, id, [{ ...steered(), kept: true }, { id: 'r2', text: 'next one' }]);
+  await expect(notSent(app)).toHaveText(['steered words'], { timeout: 10_000 });
+  await expect(texts(app)).toHaveText(['steered words', 'next one']);
+  await expect(qhead(app)).toContainText('1 queued');
+  nothingSent(w);
+});
+
+test('a_stop_ends_with_its_rows: a line that came back does not hold what is typed after the stopped rows left', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  w.takes = true;
+  const turn = turns(w, id);
+  turn.begin();
+  await seedList(app, id, [{ id: 'a', text: 'one' }, { id: 'b', text: 'two' }], true);
+  await act(app, 0, 'Delete').click();
+  await undo(app);
+  await expect(qhead(app)).toContainText('Stopped');
+  await act(app, 1, 'Delete').click();
+  await expect(texts(app)).toHaveText(['one']);
+  await expect(qhead(app)).toContainText('Not sent');
+  await box(app).fill('typed later');
+  await box(app).press('Enter');
+  await expect(qhead(app)).toContainText('1 queued');
+  turn.end();
+  await expect.poll(() => sentTexts(w)).toEqual(['typed later']);
+  await expect(notSent(app)).toHaveText(['one']);
+});
+
 test('typing_goes_past_it: at rest a typed message goes out at once, as with no list', async ({ app, core }) => {
   const w = await wire(app);
   const { id } = await start(app, core);

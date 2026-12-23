@@ -183,7 +183,8 @@ for (const how of ['another agent', 'Restart'])
     await expect(undo).toBeVisible();
     await undo.hover(); // the offer stays while the pointer is on it
     if (how === 'Restart') {
-      core.cli('session', 'close', s.id);
+      // The agent ends by itself, before its first turn: a session closed by a command would lose its tab.
+      process.kill((core.cli('snapshot', '--json').sessions as { id: string; pid: number }[]).find((x) => x.id === s.id)!.pid, 'SIGKILL');
       await app.locator('.composer .whyline').getByRole('button').click();
     } else {
       await openTab(app, 'Codex');

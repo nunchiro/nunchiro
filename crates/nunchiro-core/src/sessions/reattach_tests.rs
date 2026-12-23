@@ -1136,6 +1136,20 @@ fn false_mark(core: &mut Sessions, id: &str) {
 fn failed(core: &Sessions, id: &str) -> bool {
     core.queue.attention(id).failed
 }
+/// As a start leaves a session whose holder was busy: the agent runs, the next try to attach is a minute away.
+pub(super) fn unattach(core: &mut Sessions, id: &str) {
+    let entry = core.entries.get_mut(id).unwrap();
+    let pty = entry.pty.take().unwrap();
+    entry.stale = Some(Stale {
+        record: pty.holder().clone(),
+        pid: pty.pid(),
+        started: pty.agent_started(),
+        run_start: 0,
+        retry: Instant::now() + Duration::from_secs(60),
+        busy: 0,
+    });
+    pty.leave();
+}
 
 /// A replaced core marks none of the sessions it hands over: not failed, their turn goes on, a side chat stays open,
 /// and a seat with no turn yet gets no start strike on its task.
@@ -1233,17 +1247,7 @@ fn a_stored_false_mark_goes_once_the_program_is_seen_to_run() {
         SessionState::Running
     );
     false_mark(&mut core, &id);
-    let entry = core.entries.get_mut(&id).unwrap();
-    let pty = entry.pty.take().unwrap();
-    entry.stale = Some(Stale {
-        record: pty.holder().clone(),
-        pid: pty.pid(),
-        started: pty.agent_started(),
-        run_start: 0,
-        retry: Instant::now() + Duration::from_secs(60),
-        busy: 0,
-    });
-    pty.leave();
+    unattach(&mut core, &id);
     core.tick().unwrap();
     assert!(failed(&core, &id), "not attached: not certain");
     wait("attached", || {
@@ -1286,35 +1290,5 @@ fn a_stored_real_mark_stays_after_a_start() {
     }
     core.handle(Request::Stop).unwrap();
     drop(core);
-    let _ = fs::remove_dir_all(home);
-}
-
-/// Not certain (the agent runs, but its holder cannot be attached): the mark stays until a turn ends well.
-#[test]
-fn an_uncertain_mark_goes_with_the_next_turn_that_ends_well() {
-    let (home, mut agent, _fake, id) = recorded("unsure-mark", 1);
-    let mut core = Sessions::open(&home).unwrap();
-    core.leave().unwrap();
-    false_mark(&mut core, &id);
-    drop(core);
-    let mut core = Sessions::open(&home).unwrap();
-    assert_eq!(core.entries[&id].meta.state, SessionState::Running);
-    assert!(failed(&core, &id));
-    let mut say = |event: &str, turn: &str| {
-        let payload = serde_json::json!({ "turn_id": turn });
-        let now = queue::now_ms();
-        core.queue
-            .observe(&id, event, &payload, "hook", now)
-            .unwrap();
-        core.queue.attention(&id).failed
-    };
-    assert!(say("Stop", "t0"), "no turn began since the mark");
-    assert!(say("UserPromptSubmit", "t1"));
-    assert!(say("Interrupted", "t1"), "stopped, not ended well");
-    assert!(say("UserPromptSubmit", "t2"));
-    assert!(!say("Stop", "t2"));
-    drop(core);
-    let _ = agent.kill();
-    let _ = agent.wait();
     let _ = fs::remove_dir_all(home);
 }

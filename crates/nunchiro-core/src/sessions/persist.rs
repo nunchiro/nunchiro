@@ -773,7 +773,7 @@ fn restored(home: &Path, entry: &mut Entry, queue: &mut Queue) -> Result<(), Str
 /// A core from before `refresh` stopped at `leave` marked every session it handed over as failed. Only a session whose
 /// row was saved running comes back here, and a real failure is saved with its own state, so a mark on one is false
 /// when its program runs too: asked now, not ended in its shell (its marker), and with no card that says why it ended.
-/// In doubt the mark stays until a turn ends well (`queue::failed`).
+/// In doubt the mark stays until the session is resumed (`Queue::prepare_resume`).
 fn clear_false_failed(home: &Path, entry: &mut Entry, queue: &mut Queue) -> Result<(), String> {
     let id = &entry.meta.id;
     let no_marker = || {

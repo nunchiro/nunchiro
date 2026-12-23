@@ -37,7 +37,6 @@ pub(crate) mod activity;
 pub(crate) mod child_counts;
 mod child_waits;
 mod commands;
-mod failed;
 mod hooks;
 pub mod journal;
 pub(crate) mod library;
@@ -1067,6 +1066,15 @@ impl Queue {
             Ok(())
         })
     }
+    /// The caller proved that the session runs (`sessions/persist.rs`: `clear_false_failed`).
+    pub(crate) fn clear_failed(&mut self, id: &str) -> Result<(), String> {
+        self.change(|q| {
+            if let Some(s) = q.disk.sessions.get_mut(id) {
+                s.attention.failed = false;
+            }
+            Ok(())
+        })
+    }
     pub fn tick(
         &mut self,
         now: u64,
@@ -1287,7 +1295,7 @@ impl Queue {
                         .collect();
                 }
                 s.attention.background = background;
-                failed::stopped(s, background);
+                s.stop_pending = background > 0;
                 if background > 0 {
                     s.stop_at = now;
                     self.upsert(

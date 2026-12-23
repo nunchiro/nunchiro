@@ -368,3 +368,29 @@ fn a_save_of_a_readable_auto_list_leaves_paid_use_alone() {
     save(&mut core, json!({"accounts.auto": []}), &[]).unwrap();
     assert_eq!(paid_now(&home, &core), (paid(true), paid(true), true));
 }
+
+#[test]
+fn paid_use_is_not_turned_on_while_the_account_registry_is_incomplete() {
+    let stored = json!({"accounts.auto": [], "team.overflow": paid(false)});
+    let (home, mut core) = opened("paid-aside", stored);
+    // Another version of the file, then one that cannot be read.
+    for registry in ["version = 9\n", "version = "] {
+        fs::write(home.join("accounts.toml"), registry).unwrap();
+        let before = file(&home);
+        let refused = save(&mut core, json!({"team.overflow": paid(true)}), &[]).unwrap_err();
+        assert_eq!(refused, "account_list_incomplete", "{registry:?}");
+        assert_eq!(file(&home), before, "byte for byte the same");
+    }
+    assert!(!paid_now(&home, &core).2);
+}
+
+#[test]
+fn paid_use_can_always_be_turned_off_or_removed() {
+    for off in [paid(false), json!(null)] {
+        let stored = json!({"accounts.auto": [], "team.overflow": paid(true)});
+        let (home, mut core) = opened("paid-aside-off", stored);
+        fs::write(home.join("accounts.toml"), "version = ").unwrap();
+        save(&mut core, json!({"team.overflow": off}), &[]).unwrap();
+        assert_eq!(paid_now(&home, &core), (off.clone(), off, false));
+    }
+}

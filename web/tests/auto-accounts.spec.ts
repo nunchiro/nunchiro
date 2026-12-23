@@ -264,6 +264,14 @@ test('auto_use_unreadable_refused: a refused repair changes nothing, and the lis
   await expect(check('OpenRouter $')).not.toBeChecked();
 });
 
+test('auto_use_incomplete_paid: OpenRouter cannot be changed while the account list is incomplete', async ({ app, core }) => {
+  elsewhere(core, { 'accounts.auto': [], 'team.overflow': { enabled: false, ...CAPS } });
+  fs.writeFileSync(registry(core), 'version = 9\n');
+  const { list, check } = await open(app, { router: {} });
+  await expect(list).toContainText('Nothing is saved until it is repaired.');
+  await expect(check('OpenRouter $')).toBeDisabled();
+});
+
 test('auto_use_incomplete: a registry of another version disables the plans until it is repaired', async ({ app, core }) => {
   elsewhere(core, { 'accounts.default.codex': SECOND });
   fs.writeFileSync(registry(core), 'version = 9\n');

@@ -214,7 +214,7 @@ export function AutoAccounts({ core, t }: { core: CoreClient; t: T }) {
           row="openrouter"
           name="OpenRouter $"
           on={paidOn}
-          disabled={!paidRead || !autoRead || !limited || (stored === 'unreadable' && !whole)}
+          disabled={!paidRead || !autoRead || !limited || !whole}
           onChange={pickPaid}
           say={limited ? t('autoUse.paid') : t('autoUse.limitFirst')}
           link={paidRead && !limited && <WhyFix label={t('autoUse.openLimit')} run={() => openAgents('openrouter')} />}

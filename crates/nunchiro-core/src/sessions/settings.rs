@@ -249,11 +249,14 @@ impl Sessions {
             if k == crate::team::MEMORY_KEY && !v.is_null() {
                 crate::team::check_memory_settings(v)?;
             }
-            // ORCH-2 K7: the depth fence. This save is the owner's alone: `check_agent` refuses it to a session (also its
-            // CLI), the browser roles and the remote list never forward this key.
-            if k == crate::accounts::billing::AUTO_KEY {
+            // Both only while every account is known. Paid use can always be turned off.
+            if k == crate::accounts::billing::AUTO_KEY
+                || (k == crate::staffing::OVERFLOW_KEY && v["enabled"] == true)
+            {
                 crate::accounts::auto::check_save(&self.home)?;
             }
+            // ORCH-2 K7: the depth fence. This save is the owner's alone: `check_agent` refuses it to a session (also its
+            // CLI), the browser roles and the remote list never forward this key.
             if k == crate::caps::DEPTH_KEY {
                 crate::caps::check_depth(v)?;
             }

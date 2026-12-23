@@ -602,9 +602,11 @@ impl Sessions {
 }
 
 #[cfg(test)]
+type Look = Box<dyn FnMut(&Path)>;
+#[cfg(test)]
 thread_local! {
     /// A test's look at the home right after each save of its thread, before anything later is written.
-    pub(super) static AFTER_SAVE: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+    pub(super) static AFTER_SAVE: std::cell::RefCell<Option<Look>> =
         const { std::cell::RefCell::new(None) };
 }
 

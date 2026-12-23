@@ -17,9 +17,11 @@ const CHANGED = 'This setting was changed in another window.';
 const LOADING = 'This setting is still loading. Try again.';
 
 type Frame = { id: number; request?: { op: string; patch?: Record<string, any> }; response?: any };
+const links = new WeakMap<Page, Awaited<ReturnType<typeof link>>>();
 /** The window's link to the core: the settings saves it sent, and a hand on each frame. `toCore` and `toWindow` return false
  *  to keep a frame back (`release` sends the kept ones on), or an answer to give instead of the core. */
 async function link(page: Page) {
+  const asked = new Map<number, Frame['request']>();
   const l = {
     saves: [] as Record<string, any>[],
     toCore: (_f: Frame): boolean | object => true,
@@ -27,9 +29,14 @@ async function link(page: Page) {
     toWindow: (_f: Frame, _asked?: Frame['request']): boolean => true,
     kept: [] as (() => void)[],
     release: () => l.kept.splice(0).forEach((send) => send()),
+    /** Every settings request has its answer: an edit made before that is refused, as the page still reads. */
+    idle: async () => {
+      await page.waitForTimeout(100); // a request of the last click is on its way to this route
+      await expect.poll(() => asked.size).toBe(0);
+    },
     ws: null as WebSocketRoute | null,
   };
-  const asked = new Map<number, Frame['request']>();
+  links.set(page, l);
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     l.ws = ws;
@@ -44,12 +51,13 @@ async function link(page: Page) {
       const go = l.toCore(f);
       if (go === true) server.send(m);
       else if (go === false) l.kept.push(() => server.send(m));
-      else ws.send(JSON.stringify({ id: f.id, response: go }));
+      else (asked.delete(f.id), ws.send(JSON.stringify({ id: f.id, response: go })));
     });
     server.onMessage((m) => {
       const f = typeof m === 'string' ? (JSON.parse(m) as Frame) : null;
       if (!f || !asked.has(f.id)) return ws.send(m);
       const pass = l.toWindow(f, asked.get(f.id));
+      asked.delete(f.id);
       const out = JSON.stringify(f);
       if (pass) ws.send(out);
       else l.kept.push(() => ws.send(out));
@@ -64,9 +72,11 @@ async function another(app: Page, core: Core) {
   return page;
 }
 const open = async (page: Page, id: string) => {
+  const l = links.get(page) ?? (await link(page));
   await openWindow(page);
   await openSettings(page);
   await goPage(page, id);
+  await l.idle();
   return page.locator('.spage > .sbody');
 };
 const openRouter = async (page: Page) => {
@@ -368,6 +378,7 @@ test('stale_save_codex_rule: the rule of the Codex resets shows its refusal', as
   const body = await open(app, 'usage');
   await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
   await app.locator('#s-usage details.u5-quiet-prefs summary').click();
+  await links.get(app)!.idle();
   const ask = body.locator('input[name="cxr-agent"]');
   await expect(ask.nth(1)).toBeChecked();
   elsewhere(core, { 'usage.codex_reset_agent': 'off' });
@@ -381,6 +392,7 @@ const codexRow = async (page: Page) => {
   const body = await open(page, 'usage');
   await page.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
   await page.locator('#s-usage details.u5-quiet-prefs summary').click();
+  await links.get(page)!.idle();
   return body.locator('[data-row="usage.codex_reset_agent"]');
 };
 const toDefaults = (body: Locator, section: string) => body.getByRole('region', { name: section }).getByRole('button', { name: /^Reset .* to defaults$/ });
@@ -477,8 +489,10 @@ test('stale_save_section_reset_whole: several settings are reset and put back to
   await app.keyboard.press('Meta+z');
   await expect(undoLine(app)).toContainText(`Could not undo: ${CHANGED}`);
   expect(stored()).toEqual([undefined, 90, undefined]);
+  await l.idle();
   await reset.click();
   await expect.poll(stored).toEqual([undefined, undefined, undefined]);
+  await expect(undoLine(app)).not.toContainText('Could not undo');
   await expect(undoLine(app).getByRole('button')).toBeVisible();
   await app.keyboard.press('Meta+z');
   await expect.poll(stored).toEqual([undefined, 90, undefined]);
@@ -507,6 +521,7 @@ test('stale_save_extensions_reset: the skill list and the switches are reset and
   await expect(orch).not.toBeChecked();
   await toDefaults(body, 'Nunchiro defaults').click();
   await expect(orch).toBeChecked();
+  await expect(undoLine(app)).not.toContainText('Could not undo');
   await expect(undoLine(app).getByRole('button')).toBeVisible();
   await app.keyboard.press('Meta+z');
   await expect(orch).not.toBeChecked();
@@ -606,6 +621,7 @@ test('stale_save_own_reseal: the bot profiles wait until the core has renewed th
   await mode.getByRole('radio', { name: 'Sealed' }).click();
   await expect(mode.getByRole('radio', { name: 'Shared' })).toBeChecked();
   await expect(alice).toBeEnabled();
+  await l.idle();
   // The core has stored the change, and its reply is on the way.
   l.toCore = () => true;
   l.toWindow = () => false;

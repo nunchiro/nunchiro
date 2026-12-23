@@ -176,6 +176,8 @@ fn old_lessons_are_taken_over_once_and_the_ledger_is_not_changed() {
     let first = &file(&home)["entries"][0];
     assert_eq!(first["outside"], "not_known");
     assert!(first["family"].is_null(), "{first}");
+    let marks = file(&home)["taken"].as_array().unwrap().len();
+    assert_eq!(marks, 4, "each has its mark in the write that added it");
 
     // Kept on the card with other words, so no note tells it: the mark does.
     kept(&home, &the_task(&home, &open), "same words");

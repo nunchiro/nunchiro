@@ -290,6 +290,35 @@ fn a_merged_or_closed_task_keeps_its_entries_and_a_dropped_one_takes_them() {
 }
 
 #[test]
+fn a_drop_whose_ledger_write_fails_after_the_rename_takes_the_entries_too() {
+    let home = home("drop-late");
+    let ledger = Ledger::open(&home);
+    let kept = task(&home, "kept");
+    add(&home, entry(&kept, "kept", 2)).unwrap();
+    // One leaves the ledger, so that no later start can tell that it was dropped; the other stays there as dropped.
+    let auto = ledger.make(Path::new(PLACE), None, "auto", &[], true, 1);
+    for id in [auto.unwrap().0.id, task(&home, "row")] {
+        add(&home, entry(&id, "dropped", 2)).unwrap();
+        mode(&home, REFUSED);
+        let refused = ledger.close(&id, "dropped", 3);
+        mode(&home, FINE);
+        assert!(refused.is_err());
+        assert_eq!(
+            waiting(&home),
+            ["kept", "dropped"],
+            "the task is still open"
+        );
+        mode(&home, AFTER_RENAME);
+        let late = ledger.close(&id, "dropped", 3);
+        mode(&home, FINE);
+        assert!(late.is_err(), "the error is still told");
+        let open = |t: &Task| t.id == id && t.closed.is_none();
+        assert!(!ledger.list().unwrap().iter().any(open));
+        assert_eq!(waiting(&home), ["kept"]);
+    }
+}
+
+#[test]
 fn a_task_merged_and_cut_from_the_ledger_in_one_change_keeps_its_entries() {
     let home = home("cut");
     let ledger = Ledger::open(&home);
@@ -595,6 +624,28 @@ fn the_backup_is_made_before_the_first_waiting_lesson_and_never_replaced() {
     assert_eq!(std::fs::read(&backup).unwrap(), before);
     // It is what an older app wrote, byte for byte: no list of waiting lessons in it.
     assert!(!String::from_utf8(before).unwrap().contains("waiting"));
+}
+
+#[test]
+fn a_backup_whose_sync_failed_is_synced_before_the_first_waiting_lesson() {
+    let home = home("backup-sync");
+    let id = task(&home, "a");
+    let own = Notes::open(&home).keep("mine", Scope::Me, "the user", None, 1);
+    own.unwrap();
+    let before = bytes(&home);
+    // The first try leaves the backup under its name, but not surely on the disk; the second may not trust the name.
+    for _ in 0..2 {
+        mode(&home, AFTER_RENAME);
+        let refused = add(&home, entry(&id, "A", 2));
+        mode(&home, FINE);
+        assert!(refused.is_err());
+        assert_eq!(
+            std::fs::read(home.join("notes.json.before-waiting")).unwrap(),
+            before
+        );
+        assert_eq!(bytes(&home), before);
+    }
+    add(&home, entry(&id, "A", 2)).unwrap();
 }
 
 #[test]

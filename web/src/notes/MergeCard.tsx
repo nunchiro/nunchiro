@@ -33,6 +33,9 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
   const shown = useRef<Lesson[]>([]);
   if (!busy) shown.current = ask?.learned ?? [];
   const learned = shown.current.map((l, at) => ({ ...l, at, key: l.id ?? `${at}`, kind: kinds[l.id ?? at] ?? 'project' }));
+  // The key of the buttons that answer for this list: another list makes new buttons, so a press that began on the old
+  // one does nothing.
+  const list = learned.map((l) => l.key).join(' ');
   const [err, setErr] = useState('');
   useEffect(() => {
     if (!ask) return;
@@ -143,11 +146,11 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
         />
       )}
       <div className="dc-btns mc-btns">
-        <button type="button" className="b y" data-act="merge" disabled={busy} onClick={() => void send({ type: 'allow_once' }, keeping)}>
+        <button key={`merge ${list}`} type="button" className="b y" data-act="merge" disabled={busy} onClick={() => void send({ type: 'allow_once' }, keeping)}>
           {yes}
         </button>
         {learned.length > 0 && keeping.length > 0 && (
-          <button type="button" className="b" data-act="merge-only" disabled={busy} onClick={() => void send({ type: 'allow_once' }, [])}>
+          <button key={`only ${list}`} type="button" className="b" data-act="merge-only" disabled={busy} onClick={() => void send({ type: 'allow_once' }, [])}>
             {t('notes.merge.only')}
           </button>
         )}

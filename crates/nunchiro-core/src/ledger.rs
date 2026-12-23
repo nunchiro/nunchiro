@@ -365,7 +365,7 @@ impl Ledger {
             .lock()
             .map_err(|_| "ledger unavailable".to_string())?;
         let mut stored = self.read()?;
-        let mut dropped = vec![];
+        let (mut dropped, mut written) = (vec![], Ok(()));
         let before: std::collections::HashMap<String, Task> = stored
             .tasks
             .iter()
@@ -427,14 +427,14 @@ impl Ledger {
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             }
             self.ensure_pre_m2_backup()?;
-            let written = store::write_capped(&self.file, &bytes, FILE_MAX);
+            written = store::write_capped(&self.file, &bytes, FILE_MAX);
             let now = standings(&stored);
             let moved = |of: &&String| stood.get(*of) != now.get(*of);
             self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
-            written?;
         }
-        let out = project(&stored, meta);
+        let out = written.and_then(|()| project(&stored, meta));
         drop(one); // the notes lock is never taken under this one
+        // Also after an error: it can come after the rename, and this reads what the file really holds.
         lessons::drop_tasks(self.file.parent().unwrap_or(Path::new("")), &dropped);
         out
     }

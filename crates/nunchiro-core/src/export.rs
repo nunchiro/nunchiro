@@ -21,8 +21,8 @@ const FILES: [&str; 8] = [
     "sessions.json",
     "tree.toml",
     "layout.toml",
+    "notes.json", // before the ledger, so its `next` is above every task that a waiting lesson names, also in a running home
     "ledger.json",
-    "notes.json",
     "schedules.json",
     "project-notes.json",
     "import.json",
@@ -117,6 +117,8 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         let Some(text) = read_text(&home.join(&rel), &rel, &mut left)? else {
             continue;
         };
+        #[cfg(test)]
+        tests::after_read(&rel);
         let (text, n) = clean(&rel, text).map_err(|e| format!("{rel}: {e}"))?;
         total += text.len();
         if total > TOTAL_MAX {

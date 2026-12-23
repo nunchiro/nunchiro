@@ -17,6 +17,15 @@ fn dir(name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+type Hook = Box<dyn FnMut(&str)>;
+thread_local! {
+    /// What another thread of a running core does right after the export read a file.
+    static AFTER_READ: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
+pub(super) fn after_read(rel: &str) {
+    AFTER_READ.with_borrow_mut(|hook| hook.iter_mut().for_each(|f| f(rel)));
+}
+
 const PLANTED: &str = "sk-ant-api03-PLANTEDsecretPLANTEDsecretPLANTEDsecret0123456789";
 
 /// A home with the user's data and secrets beside it: a running session on an account, schedules, the tree, a bot's
@@ -434,6 +443,44 @@ fn waiting_lessons_go_out_and_come_in_with_their_ids() {
     let none = crate::notes::Scope::Me;
     let kept = crate::ledger::lessons::accept(&to, "l2", None, none, 2).unwrap();
     assert_eq!(kept.len(), 2);
+    for home in [from, to] {
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn a_lesson_that_arrives_during_an_export_never_comes_to_another_task() {
+    let (from, to) = (dir("live-from"), dir("live-to"));
+    fs::remove_dir_all(&to).unwrap();
+    let make = |home: &Path, title: &str| {
+        let ledger = crate::ledger::Ledger::open(home);
+        let made = ledger.make(Path::new("/p"), None, title, &[], false, 1);
+        made.unwrap().0.id
+    };
+    let lesson = |id: &str, task: &str| json!({"id": id, "project": "/p", "task": task, "text": task, "name": "Builder", "role": "builder", "at": 1});
+    let first = make(&from, "first");
+    let mut stored =
+        json!({"version": 1, "next": 2, "notes": [], "waiting": [lesson("l1", &first)]});
+    fs::write(from.join("notes.json"), stored.to_string()).unwrap();
+    // A task and its lesson arrive once, after the first of the two files was read.
+    let (home, mut done) = (from.clone(), false);
+    AFTER_READ.set(Some(Box::new(move |rel| {
+        if !done && ["ledger.json", "notes.json"].contains(&rel) {
+            done = true;
+            let late = make(&home, "late");
+            let all = stored["waiting"].as_array_mut().unwrap();
+            all.push(lesson("l2", &late));
+            fs::write(home.join("notes.json"), stored.to_string()).unwrap();
+        }
+    })));
+    let file = from.join("out.json");
+    export(&from, &file).unwrap();
+    AFTER_READ.set(None);
+    import(&to, &file).unwrap();
+    let other = make(&to, "another");
+    let waits = crate::notes::Notes::open(&to).waiting().unwrap();
+    assert!(waits.iter().any(|e| e.task == first));
+    assert!(waits.iter().all(|e| e.task != other), "{other}: {waits:?}");
     for home in [from, to] {
         fs::remove_dir_all(home).unwrap();
     }

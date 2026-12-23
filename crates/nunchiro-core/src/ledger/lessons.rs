@@ -225,7 +225,9 @@ pub(super) fn dropped(before: &HashMap<String, Task>, after: &[Task]) -> Vec<Str
 }
 
 /// A dropped task's lessons go with it, after the ledger's write. The drop stands when this fails; the next change of
-/// the notes does it again.
+/// the notes does it again while the task stands in the ledger as dropped. Known limit: when the notes cannot be
+/// written, or the core stops, between the drop of a task that leaves the ledger and the write of notes.json, its
+/// lesson stays waiting. A missing task tells nothing: one that was merged and cut keeps its lessons.
 pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
     if tasks.is_empty() {
         return;

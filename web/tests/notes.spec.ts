@@ -189,6 +189,50 @@ test('notes_merge_lesson_gone: the card is made of what waits now; a refused yes
   ]);
 });
 
+test('notes_merge_press: a press that began on one list of lessons does not answer for another', async ({ app, core }) => {
+  const item = MERGE(core.project('demo-shop'));
+  const [first, second] = item.owner.learned;
+  let items = [item];
+  const lists = [[first, second], [second, { ...first, id: 'l5', text: 'Name the unit in the test.' }]];
+  const { sent, push } = await mock(app, (r) => (r.op === 'answer' ? 'Ack' : r.op === 'note' ? { type: 'notes', notes: [] } : new Error('no task t1')), () => items);
+  const c = await openCard(app);
+  let now = 0;
+  const change = async () => {
+    now = 1 - now;
+    items = [{ ...item, owner: { ...item.owner, learned: lists[now] } }];
+    push();
+    await expect(c.locator('.mc-lesson').nth(1)).toContainText(lists[now][1].text);
+  };
+  const asked = () => sent.filter((r) => r.op !== 'task');
+  // A request would go out at once, with the click.
+  const none = async (how: string) => {
+    await app.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 100))));
+    expect.soft(asked(), how).toEqual([]);
+    sent.length = 0;
+  };
+  for (const act of ['merge', 'merge-only']) {
+    const button = c.locator(`[data-act="${act}"]`);
+    await button.focus();
+    await app.keyboard.down('Space');
+    await change();
+    const focus = await app.evaluate(() => document.activeElement?.tagName);
+    await app.keyboard.up('Space');
+    await none(`${act}, Space`);
+    expect.soft(focus, 'no other control took the focus').toBe('BODY');
+    await button.hover();
+    await app.mouse.down();
+    await change();
+    await app.mouse.up();
+    await none(`${act}, mouse`);
+  }
+  await change();
+  await c.locator('[data-act="merge"]').click();
+  await expect.poll(asked).toEqual([
+    ...['l2', 'l5'].map((id, i) => ({ op: 'note', operation: 'keep', id, scope: { kind: 'project', project: item.owner.place, area: i ? null : 'shop' } })),
+    { op: 'answer', item: 'own-merge-1', answer: { type: 'allow_once' }, confirmed: true },
+  ]);
+});
+
 test('notes_merge_on_task: a lesson of an older core has no id, so its yes names the card and the place on it', async ({ app, core }) => {
   const item = MERGE(core.project('demo-shop'));
   const [waits, old] = item.owner.learned;

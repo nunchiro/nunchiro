@@ -183,7 +183,9 @@ impl Notes {
     fn back_up(&self) -> Result<(), String> {
         let backup = self.home.join("notes.json.before-waiting");
         if backup.symlink_metadata().is_ok() {
-            return Ok(());
+            // Its name can be there while the sync of the folder failed, so it is not surely on the disk.
+            let synced = std::fs::File::open(&self.home).and_then(|dir| dir.sync_all());
+            return synced.map_err(|e| e.to_string());
         }
         let bytes = store::open_regular(&self.file).and_then(|f| store::read_capped(f, FILE_MAX));
         match bytes {

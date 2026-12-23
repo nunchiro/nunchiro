@@ -737,6 +737,63 @@ test('stale_save_text_same_name: a late failure of one profile name does not sto
   expect(features(core)['browser.profiles'].default).toBe('p-0');
 });
 
+/** Two texts in one field, the second sent before the first has its answer. `second` says what becomes of it. */
+const twoTexts = async (app: Page, l: Awaited<ReturnType<typeof link>>, field: Locator, [a, b]: [string, string]) => {
+  l.toCore = (f) => !f.request?.patch;
+  await field.fill(a);
+  await field.press('Enter');
+  await expect.poll(() => l.kept.length).toBe(1);
+  await field.fill(b);
+  await field.press('Enter');
+  await app.waitForTimeout(100);
+  expect(l.saves, 'the second waits for the first').toHaveLength(1);
+};
+
+test('stale_save_text_two_fails: the first of two texts is saved and the second fails: Enter sends the second again', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const home = body.getByLabel('Home page', { exact: true });
+  const row = body.locator('[data-row="browserHome"]');
+  await twoTexts(app, l, home, ['a.example', 'b.example']);
+  l.toCore = (f) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  l.release();
+  await expect(row.getByRole('alert')).toBeVisible();
+  await l.idle();
+  expect(features(core)['browser.home_page']).toBe('https://a.example/');
+  await expect(home).toHaveValue('b.example');
+  l.toCore = () => true;
+  await home.press('Enter');
+  await expect.poll(() => features(core)['browser.home_page']).toBe('https://b.example/');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_two_names: two names for one profile are both saved, and the field closes', async ({ app, core }) => {
+  elsewhere(core, { 'browser.profiles': { default: 'default', list: [{ id: 'p-0', name: 'Work' }] } });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  await body.getByRole('button', { name: 'Rename: Work' }).click();
+  const field = body.locator('[data-row="browserProfile-p-0"]').getByRole('textbox', { name: /^New name for / });
+  await twoTexts(app, l, field, ['First', 'Second']);
+  l.toCore = () => true;
+  l.release();
+  await expect.poll(() => features(core)['browser.profiles'].list[0].name).toBe('Second');
+  await expect(body.getByRole('button', { name: 'Rename: Second' })).toBeVisible();
+  await expect(field).toHaveCount(0);
+});
+
+test('stale_save_text_two_changed: the second of two texts is refused for a newer value, and that value shows', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const home = body.getByLabel('Home page', { exact: true });
+  await twoTexts(app, l, home, ['a.example', 'b.example']);
+  // The first is saved; before the second arrives, another window saves.
+  l.toCore = (f) => (f.request?.patch && elsewhere(core, { 'browser.home_page': 'https://newer.example/' }), true);
+  l.release();
+  await expect(body.locator('[data-row="browserHome"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(home).toHaveValue('https://newer.example/');
+  expect(features(core)['browser.home_page']).toBe('https://newer.example/');
+});
+
 test('stale_save_refused_field: a field that saves when it is left sends a refused text only after more typing', async ({ app, core }) => {
   elsewhere(core, { 'browser.profiles': { default: 'default', list: [{ id: 'p-work', name: 'Work' }] } });
   const l = await link(app);

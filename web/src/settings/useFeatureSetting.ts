@@ -143,7 +143,7 @@ export const saveOn = (changes: [edit: Edit, v: unknown][], seen: Edit[] = []): 
   send([...changes.map(([edit, v]) => ({ edit, v })), ...seen.map((edit) => ({ edit, v: undefined }))]).then(() => true, () => false);
 
 /** A text typed in a field and not saved. `over`: the value that it hides on the page (undefined: it hides none). */
-type Typed = { id: string; text: string; over?: string; refused: string; held: boolean; sent?: { text: string; over?: string } };
+type Typed = { id: string; text: string; over?: string; refused: string; held: boolean; sent?: { id: number; text: string; over?: string } };
 
 /** The one rule for a field that keeps its text until it is saved. While the text stands, so does the reason that it was
  *  not saved (`refused`, which a later read or another save of the setting would clear from the hook's own error). A
@@ -152,6 +152,7 @@ type Typed = { id: string; text: string; over?: string; refused: string; held: b
  *  setting apart (a name in a list), so what happens to one text never touches another. */
 export function useTypedText(edit: Edit) {
   const [typed, setTyped] = useState<Typed | null>(null);
+  const sends = useRef(0); // each request has its own id: the text of a later one may stand by the time it is answered
   const type = (text: string, over?: string, id = '') => setTyped((t) => (t?.id === id ? { ...t, text, held: false } : { id, text, over, refused: '', held: false }));
   /** Sends `v`, the setting with the typed text in it. `to`: how the page shows the text once it is saved; `shown`: what
    *  it would show without the text now. */
@@ -167,11 +168,11 @@ export function useTypedText(edit: Edit) {
       return setTyped(null);
     }
     // Until its answer the page's value is this text. A failure brings back the value that the first unanswered one replaced.
-    const sent = { text: t.text, over: t.sent ? t.sent.over : t.over };
+    const sent = { id: ++sends.current, text: t.text, over: t.sent ? t.sent.over : t.over };
     setTyped({ ...t, sent, over: shown === undefined ? undefined : to });
     void send([{ edit, v }]).then(
-      () => setTyped((now) => (now?.id !== t.id || !now.sent ? now : now.sent !== sent ? { ...now, sent: { ...now.sent, over: to } } : now.text === sent.text ? null : { ...now, sent: undefined, refused: '' })),
-      (e) => setTyped((now) => (now?.sent !== sent ? now : rawError(e) === CHANGED ? null : { ...now, sent: undefined, over: sent.over, refused: rawError(e), held: now.text === sent.text })),
+      () => setTyped((now) => (now?.id !== t.id || !now.sent ? now : now.sent.id !== sent.id ? { ...now, sent: { ...now.sent, over: to } } : now.text === sent.text ? null : { ...now, sent: undefined, refused: '' })),
+      (e) => setTyped((now) => (now?.sent?.id !== sent.id ? now : rawError(e) === CHANGED ? null : { ...now, sent: undefined, over: now.sent.over, refused: rawError(e), held: now.text === sent.text })),
     );
   };
   return { typed, type, save, drop: () => setTyped(null), refused: typed?.refused ?? '' };

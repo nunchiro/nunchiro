@@ -58,7 +58,7 @@ test('levels_seat: the asked level is on the tree row, the Team view row and the
   // Chat header of the seat: bars and model; a pinned bot's chip opens no menu.
   await row(pin.session.id).click();
   await expect(app.locator('.shead .lvl-chip')).toHaveText('Haiku');
-  await expect(app.locator('.shead .lvl-chip')).toHaveAttribute('title', 'Fixed in Settings > Team.');
+  await expect(app.locator('.shead .lvl-chip')).toHaveAttribute('title', 'Fixed in Settings > Staffing.');
   await expect(app.locator('.shead button.lvl-chip')).toHaveCount(0);
   await row(own.session.id).click();
   await expect(app.locator('.shead .lvl-chip')).toHaveCount(0);

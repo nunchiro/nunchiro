@@ -843,7 +843,7 @@ fn brief_text(
         let work = if t.project.is_some() {
             format!(
                 "- You coordinate the project's work. One writer per task.\n\
-                 - The user's rules here (Settings > Team > How this place works): {rules}"
+                 - The user's rules here (Settings > Staffing > How this place works): {rules}"
             )
         } else {
             "- You run the Home assistants; you read other projects and change nothing there. Read `nunchiro skill get team --file home.md` before the first request."
@@ -1027,7 +1027,7 @@ pub(crate) fn rule_level(
             pin,
             asked.filter(|a| *a != pin).map(|a| {
                 format!(
-                    "{who} is pinned to {} in Settings > Team, so {} was not used",
+                    "{who} is pinned to {} in Settings > Staffing, so {} was not used",
                     pin.word(),
                     a.word()
                 )
@@ -1036,7 +1036,7 @@ pub(crate) fn rule_level(
         (None, Some(max)) if want > max => (
             max,
             Some(format!(
-                "{who}'s Auto level goes up to {} (Settings > Team), so {} was not used",
+                "{who}'s Auto level goes up to {} (Settings > Staffing), so {} was not used",
                 max.word(),
                 want.word()
             )),

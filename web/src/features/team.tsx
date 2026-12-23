@@ -1,4 +1,4 @@
-// Settings > Team: project rules (how each project's lead works) and the way to levels / worker models.
+// Settings > Staffing (page id `team`): project rules (how each project's lead works) and the way to levels / worker models.
 // Bots themselves live in the Bots view (bots/BotsView.tsx); the shared level/model form controls
 // exported below (`Draft`, `draftOf`, `saveOp`, `UpTo`, `LevelRule`, `LevelTable`, `MatePicks`)
 // are reused by the Bots view, New bot dialog, and Leader dialog.
@@ -407,7 +407,7 @@ export function MatePicks<D extends Pick<Draft, 'kind' | 'agent' | 'model' | 'ef
 
 const word = (key: 'team.title' | 'team.desc') => {
   const lang = document.documentElement.lang as keyof typeof TABLES;
-  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Team';
+  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Staffing';
 };
 registerSettingsPage({
   id: PAGE,

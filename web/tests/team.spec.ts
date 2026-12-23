@@ -19,7 +19,7 @@ const landed = (core: Core, id: string, text: string) => reads(core, id).include
 async function openTeam(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await expect(app.locator('.settings .phd h1')).toHaveText('Team');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Staffing');
   return app.locator('.spage > .sbody');
 }
 

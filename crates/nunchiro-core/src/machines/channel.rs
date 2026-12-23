@@ -175,14 +175,17 @@ pub(super) fn address(c: &super::Config) -> String {
     format!("{:?} {:?} {:?}", c.host, c.user, c.port)
 }
 /// `channel_master` for a Lead's request. An edited address is read at the next connection, so until then the open
-/// channel may still reach the Mac of the old one.
+/// channel may still reach the Mac of the old one: it is not used, and its state says nothing about the new one.
 pub(crate) fn lead_master(
     s: &Sessions,
     alias: &str,
     request: &Request,
 ) -> Result<Option<usize>, String> {
-    let current = (s.remote.channels.get(alias)).is_some_and(|c| c.link == link_key(s, alias));
-    Ok(super::channel_master(s, alias, request)?.filter(|_| current))
+    let channel = s.remote.channels.get(alias);
+    if channel.is_some_and(|c| c.link != link_key(s, alias)) {
+        return Ok(None);
+    }
+    super::channel_master(s, alias, request)
 }
 impl Channel {
     pub(super) fn new(slot: usize) -> Self {

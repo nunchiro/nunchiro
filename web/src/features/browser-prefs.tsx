@@ -7,7 +7,7 @@
 // (choices and wording only; the rows are this app's own row kit, final.html builders).
 import { PLAIN } from '../plainText';
 import { Icon } from '../icons/Icon';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { TABLES, type Key, type T } from '../i18n';
 import { ErrorLine } from '../errors';
 import { imeKey } from '../keys';
@@ -62,13 +62,14 @@ const GROW = { flex: 1 } as const;
 function Home({ t }: { t: T }) {
   const [home, setHome, error, retry] = useCoreFeature<string>('browser.home_page', '');
   const [draft, setDraft] = useState<string | null>(null);
-  // The field saves again when it loses focus: typed text kept here would then overwrite the newer page.
   useEffect(() => void (error === CHANGED && setDraft(null)), [error]);
+  // A refused text stays in the field. Leaving the field must not send it again: a newer page may be stored by then.
+  const refused = useRef<string | null>(null);
   const text = draft ?? home;
   const bad = text.trim() !== '' && !homeUrl(text);
   const save = () => {
     if (draft === null || bad) return;
-    void setHome(draft.trim() ? homeUrl(draft) : null).then((ok) => ok && setDraft(null)); // a refused write keeps the typed text
+    void setHome(draft.trim() ? homeUrl(draft) : null).then((ok) => (ok ? setDraft(null) : (refused.current = draft)));
   };
   return (
     <Row
@@ -87,8 +88,8 @@ function Home({ t }: { t: T }) {
           placeholder="https://"
           value={text}
           spellCheck={false}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={save}
+          onChange={(e) => ((refused.current = null), setDraft(e.target.value))}
+          onBlur={() => draft !== refused.current && save()}
           onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())}
         />
       }

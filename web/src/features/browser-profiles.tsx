@@ -6,7 +6,7 @@
 // Copyright (c) 2026 T3 Tools Inc.) and Orca (BrowserSessionCookiesSection.tsx:82, MIT License, Copyright (c) 2026 Lovecast
 // Inc.): the list pattern and wording only; the rows are this app's row kit (final.html builders).
 import { PLAIN } from '../plainText';
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { imeKey } from '../keys';
@@ -72,6 +72,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const app = inApp();
   // The name field saves again when it loses focus: kept open, it would then rename over the newer list.
   useEffect(() => void (readError === CHANGED && setRenaming(null)), [readError]);
+  const refused = useRef<string | null>(null); // the refused name: leaving the field does not send it again
   const rows = rowsOf(stored);
   const current = rows.some((p) => p.id === stored.default) ? stored.default! : BUILT_IN;
   const isSealed = agentDefault === 'sealed';
@@ -118,7 +119,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const rename = (p: Profile, text: string) => {
     const name = text.trim().slice(0, NAME_MAX);
     if (!name || name === p.name) return setRenaming(null);
-    void write(rows.map((x) => (x.id === p.id ? { ...x, name } : x))).then((ok) => ok && setRenaming(null));
+    void write(rows.map((x) => (x.id === p.id ? { ...x, name } : x))).then((ok) => (ok ? setRenaming(null) : (refused.current = text)));
   };
   const saveHosts = async (p: Profile, hosts: string[]) => {
     setError('');
@@ -245,7 +246,8 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
                       aria-label={t('bprofiles.renameLabel', { name: nameOf(p) })}
                       defaultValue={p.name}
                       maxLength={NAME_MAX}
-                      onBlur={(e) => rename(p, e.target.value)}
+                      onChange={() => (refused.current = null)}
+                      onBlur={(e) => e.target.value !== refused.current && rename(p, e.target.value)}
                       onKeyDown={(e) => {
                         if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
                         if (e.key === 'Enter') rename(p, e.currentTarget.value);
@@ -253,7 +255,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
                       }}
                     />
                   ) : (
-                    <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => setRenaming(p.id)}>
+                    <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => ((refused.current = null), setRenaming(p.id))}>
                       {t('bprofiles.rename')}
                     </button>
                   )}

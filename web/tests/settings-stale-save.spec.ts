@@ -508,3 +508,78 @@ test('stale_save_extensions_reset: the skill list and the switches are reset and
   await expect(skill).not.toBeChecked();
   await expect.poll(() => features(core)['extensions.enabled']).toEqual([]);
 });
+
+test('stale_save_late_field: text refused before the first read is not sent when the field is left', async ({ app, core }) => {
+  const l = await link(app);
+  await openWindow(app);
+  await openSettings(app);
+  l.toCore = () => false;
+  await goPage(app, 'inapp-browser');
+  const row = app.locator('[data-row="browserHome"]');
+  const home = row.getByLabel('Home page', { exact: true });
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  elsewhere(core, { 'browser.home_page': 'https://newer.example/' });
+  l.toCore = () => true;
+  l.release();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await home.blur();
+  await home.focus();
+  await home.blur();
+  await app.waitForTimeout(300);
+  expect(l.saves).toEqual([]);
+  expect(features(core)['browser.home_page']).toBe('https://newer.example/');
+  // Enter sends it: the person asks again.
+  await home.press('Enter');
+  await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/');
+});
+
+test('stale_save_refused_field: a field that saves when it is left sends a refused text only after more typing', async ({ app, core }) => {
+  elsewhere(core, { 'browser.profiles': { default: 'default', list: [{ id: 'p-work', name: 'Work' }] } });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const refuse = (f: Frame) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  const leave = async (field: Locator) => {
+    await field.focus();
+    await field.blur();
+    await app.waitForTimeout(300);
+  };
+  const home = body.getByLabel('Home page', { exact: true });
+  await expect(home).toHaveValue('');
+  l.toCore = refuse;
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(body.locator('[data-row="browserHome"]').getByRole('alert')).toBeVisible();
+  l.toCore = () => true;
+  await leave(home);
+  expect(l.saves).toHaveLength(1);
+  await home.fill('mine.example/start');
+  await home.blur();
+  await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/start');
+
+  await body.getByRole('button', { name: 'Rename: Work' }).click();
+  const name = body.getByLabel('New name for Work');
+  l.toCore = refuse;
+  await name.fill('Job');
+  await name.press('Enter');
+  await expect(body.getByRole('region', { name: 'Browser profiles' }).getByRole('alert')).toBeVisible();
+  l.toCore = () => true;
+  await leave(name);
+  expect(l.saves).toHaveLength(3);
+  await name.fill('Jobs');
+  await name.blur();
+  await expect.poll(() => features(core)['browser.profiles'].list[0].name).toBe('Jobs');
+
+  await goPage(app, 'git');
+  const root = body.locator('[data-setting="worktreeRoot"]');
+  l.toCore = refuse;
+  await root.fill('/tmp/trees');
+  await root.press('Enter');
+  await expect(body.locator('.git-root').getByRole('alert')).toBeVisible();
+  l.toCore = () => true;
+  await leave(root);
+  expect(l.saves).toHaveLength(5);
+  await root.press('Enter');
+  await expect.poll(() => l.saves.length).toBe(6);
+});

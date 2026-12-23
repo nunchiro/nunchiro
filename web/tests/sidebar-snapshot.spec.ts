@@ -195,6 +195,7 @@ test('live_working_activity_renders_inline_and_in_row_tip_without_row_shift', as
   await expect(wact).toBeVisible();
   await expect(wact).toHaveAttribute('aria-hidden', 'true');
   await expect(wact).toContainText(activity);
+  expect(await wact.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true); // room enough, so nothing is cut
 
   // Clearing activity removes both the inline chat span and the row tip line.
   set({

@@ -121,13 +121,13 @@ test('a_dropped_message_waits_and_says_so: for every drop reason the owner sees 
     await expect(held.locator('.queued-text')).toHaveText('give me the morning report');
     if (reason === 'enter_dropped_composer') await shot(app, 'dropped-waits');
   }
-  // Ticket 1121: past the re-paste bound the core will not paste it again; the card says so and offers Cancel send.
+  // Ticket 1121: past the re-paste bound the core will not paste it again; the card says so and offers Edit.
   show('enter_dropped_composer', false, true);
-  await expect(held.locator('b')).toHaveText('The agent did not take it and it will not be pasted again. Cancel send puts it back in the box:');
-  await expect(held.getByRole('button', { name: 'Cancel send' })).toBeVisible();
+  await expect(held.locator('b')).toHaveText('The agent did not take it and it will not be pasted again. Edit puts it back in the box:');
+  await expect(held.getByRole('button', { name: 'Edit' })).toBeVisible();
   await shot(app, 'dropped-stopped');
   // A dialog came up between the paste and its Enter: it waits for the answer, and says so.
   show('enter_dropped_blocked', true);
   await expect(held.locator('b')).toHaveText('Held until you answer:');
-  await expect(held.getByRole('button', { name: 'Cancel send' })).toBeVisible();
+  await expect(held.getByRole('button', { name: 'Edit' })).toBeVisible();
 });

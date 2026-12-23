@@ -132,7 +132,7 @@ test('queue_flow_codex: two rows, edit gives the text back, remove drops it, sen
   await expect(box(app)).toHaveValue('first');
   await expect(texts(app)).toHaveText(['second']);
   await box(app).fill('');
-  await action(app, 0, 'Discard').click();
+  await action(app, 0, 'Delete').click();
   await expect(rows(app)).toHaveCount(0);
   await queue(app, 'third');
   await action(app, 0, 'Send now').click();
@@ -158,7 +158,7 @@ test('copy_is_the_mock: the Korean strings are the mock\'s words', () => {
   expect(ko['composer.queue.note']).toBe('턴이 끝나면 위에서부터 하나씩 보냅니다');
   expect(ko['composer.queue.stopped']).toBe('중지됨');
   expect(ko['composer.queue.stoppedNote']).toBe('자동으로 보내지 않습니다. 보낼 메시지를 직접 누르세요.');
-  expect([ko['composer.queue.edit'], ko['composer.queue.remove'], ko['composer.queue.send'], ko['composer.steerNow']]).toEqual(['편집', '버리기', '보내기', '지금 보내기']);
+  expect([ko['composer.queue.edit'], ko['composer.queue.remove'], ko['composer.queue.send'], ko['composer.steerNow']]).toEqual(['편집', '삭제', '보내기', '지금 보내기']);
   expect(ko['composer.queue.sendTitle']).toBe('이 메시지를 지금 보냅니다');
 });
 
@@ -366,7 +366,7 @@ test('stop_with_no_rows_holds_the_next: a message sent while the stopped turn st
   await expect(action(app, 0, 'Send')).toBeEnabled();
   await app.waitForTimeout(700);
   expect(w.ops('send_text')).toEqual([]);
-  await action(app, 0, 'Discard').click();
+  await action(app, 0, 'Delete').click();
   await expect(rows(app)).toHaveCount(0);
   await working(app, core, s.id);
   await queue(app, 'normal again');

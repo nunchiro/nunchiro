@@ -172,11 +172,11 @@ test('landing_composer_queues_behind_the_trust_question: a reload keeps the word
   await expect(app.locator('.composer[data-landing] textarea')).toHaveValue('still here after a reload', { timeout: 15_000 });
 });
 
-test('landing_composer_queues_behind_the_trust_question: Cancel gives the words to that session, once', async ({ app, core }) => {
+test('landing_composer_queues_behind_the_trust_question: Edit gives the words to that session, once', async ({ app, core }) => {
   await landing(app, core, true);
   await box(app).fill('take it back');
   await box(app).press('Enter');
-  await app.locator('.composer .queued.held').getByRole('button').click();
+  await app.locator('.composer .queued.held').getByRole('button', { name: 'Edit' }).click();
   await expect(box(app)).toHaveValue('take it back');
   await box(app).blur(); // the card waits while the owner types
   const no = app.locator('.composer .deccard.docked [data-act="deny"]');

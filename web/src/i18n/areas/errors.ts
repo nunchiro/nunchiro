@@ -18,6 +18,7 @@ declare module '../index' {
     'err.failed.tip': true;
     'err.liveSessions': true;
     'err.agentBlocked': true;
+    'err.sendMaybeTaken': true;
     'err.accountInUse': true;
     'err.accountInUse.todo': true;
     'err.extensionExists': true;
@@ -123,6 +124,7 @@ export const en = {
   'err.failed.tip': 'Click this note to copy the details.',
   'err.liveSessions': 'Close the live sessions in that worktree first.',
   'err.agentBlocked': 'The agent is asking a question first. Answer it in the terminal, then send again.',
+  'err.sendMaybeTaken': 'The agent may already have this message. Wait a moment, then try again.',
   'err.accountInUse': 'The account {name} is in use.',
   'err.accountInUse.todo': 'Close its sessions, then try again.',
   'err.extensionExists': 'An extension named {name} already exists.',
@@ -228,6 +230,7 @@ export const ko = {
   'err.failed.tip': '이 알림을 누르면 자세한 내용이 복사됩니다.',
   'err.liveSessions': "먼저 그 워크트리의 실행 중인 세션을 닫으세요.",
   'err.agentBlocked': '에이전트가 먼저 질문하고 있습니다. 터미널에서 답한 뒤 다시 보내세요.',
+  'err.sendMaybeTaken': '에이전트가 이미 이 메시지를 받았을 수 있습니다. 잠시 기다린 뒤 다시 시도하세요.',
   'err.accountInUse': '{name} 계정이 사용 중입니다.',
   'err.accountInUse.todo': '이 계정의 세션을 닫은 뒤 다시 시도하세요.',
   'err.extensionExists': '{name}(이)라는 확장이 이미 있습니다.',
@@ -332,6 +335,7 @@ export const ja = {
   'err.failed.tip': 'この通知をクリックすると詳細をコピーできます。',
   'err.liveSessions': '先にそのワークツリーで実行中のセッションを閉じてください。',
   'err.agentBlocked': 'エージェントが先に質問しています。ターミナルで答えてから、もう一度送信してください。',
+  'err.sendMaybeTaken': 'エージェントがこのメッセージをすでに受け取っている可能性があります。少し待ってから、もう一度お試しください。',
   'err.accountInUse': 'アカウント {name} は使用中です。',
   'err.accountInUse.todo': 'このアカウントのセッションを閉じてから、もう一度お試しください。',
   'err.extensionExists': '{name} という拡張機能はすでにあります。',
@@ -436,6 +440,7 @@ export const zhHans = {
   'err.failed.tip': '点击此提示可复制详情。',
   'err.liveSessions': '请先关闭该工作树中正在运行的会话。',
   'err.agentBlocked': '代理要先问你一个问题。请在终端中回答后再发送。',
+  'err.sendMaybeTaken': '代理可能已收到这条消息。请稍候片刻，然后重试。',
   'err.accountInUse': '账户 {name} 正在使用中。',
   'err.accountInUse.todo': '请关闭该账户的会话后重试。',
   'err.extensionExists': '名为 {name} 的扩展已存在。',
@@ -540,6 +545,7 @@ export const zhHant = {
   'err.failed.tip': '點按此提示可複製詳情。',
   'err.liveSessions': '請先關閉該工作樹中正在執行的工作階段。',
   'err.agentBlocked': '代理有問題要先問你。請在終端中回答後再傳送。',
+  'err.sendMaybeTaken': '代理可能已收到這則訊息。請稍候片刻，然後再試一次。',
   'err.accountInUse': '帳戶 {name} 正在使用中。',
   'err.accountInUse.todo': '請關閉該帳戶的工作階段後再試。',
   'err.extensionExists': '名為 {name} 的擴充功能已存在。',
@@ -644,6 +650,7 @@ export const es = {
   'err.failed.tip': 'Haz clic en este aviso para copiar los detalles.',
   'err.liveSessions': 'Primero cierra las sesiones activas de ese árbol de trabajo.',
   'err.agentBlocked': 'El agente está haciendo una pregunta primero. Respóndela en el terminal y vuelve a enviar.',
+  'err.sendMaybeTaken': 'Puede que el agente ya tenga este mensaje. Espera un momento y vuelve a intentarlo.',
   'err.accountInUse': 'La cuenta {name} está en uso.',
   'err.accountInUse.todo': 'Cierra sus sesiones e inténtalo de nuevo.',
   'err.extensionExists': 'Ya existe una extensión llamada {name}.',
@@ -748,6 +755,7 @@ export const fr = {
   'err.failed.tip': 'Cliquez sur cette note pour copier les détails.',
   'err.liveSessions': "Fermez d’abord les sessions actives de cet arbre de travail.",
   'err.agentBlocked': "L’agent pose d’abord une question. Répondez-y dans le terminal, puis renvoyez.",
+  'err.sendMaybeTaken': 'L’agent a peut-être déjà ce message. Patientez un instant, puis réessayez.',
   'err.accountInUse': "Le compte {name} est en cours d’utilisation.",
   'err.accountInUse.todo': 'Fermez ses sessions, puis réessayez.',
   'err.extensionExists': 'Une extension nommée {name} existe déjà.',
@@ -852,6 +860,7 @@ export const pt = {
   'err.failed.tip': 'Clique neste aviso para copiar os detalhes.',
   'err.liveSessions': 'Primeiro feche as sessões ativas dessa árvore de trabalho.',
   'err.agentBlocked': 'O agente está fazendo uma pergunta primeiro. Responda no terminal e envie de novo.',
+  'err.sendMaybeTaken': 'O agente talvez já tenha esta mensagem. Espere um instante e tente de novo.',
   'err.accountInUse': 'A conta {name} está em uso.',
   'err.accountInUse.todo': 'Feche as sessões dela e tente de novo.',
   'err.extensionExists': 'Já existe uma extensão chamada {name}.',

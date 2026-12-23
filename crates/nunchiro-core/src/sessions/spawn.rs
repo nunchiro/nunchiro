@@ -514,7 +514,7 @@ impl Sessions {
         }
         // Ticket 286 (needs 207, herdr's pane): an agent that quits leaves a shell in its folder on the same PTY leader
         // and group. A side chat ends with its parent and a missing binary must fail the start, so neither is wrapped.
-        wrap_agent_marker(&mut cmd, &self.home, id, start, program, paid);
+        wrap_agent_marker(&mut cmd, &self.home, id, start, program, runtime);
         apply_seat_sandboxes(
             readonly_sandbox,
             daily_sandbox,
@@ -1468,15 +1468,24 @@ pub(super) fn wrap_agent_marker(
     id: &str,
     start: &StartSession,
     program: &str,
-    paid: bool,
+    runtime: &super::launch_plan::Runtime,
 ) {
+    // `cmd` has the login shell's and the account's variables by now: a value from there stays, also in the shell the
+    // agent leaves. Ours is for the agent alone: that shell is the user's.
+    let name = crate::user_env::SUGGESTIONS;
+    let ours = start.kind == AgentKind::Claude && runtime.managed && cmd.get_env(name).is_none();
+    if ours {
+        cmd.env(name, "false");
+    }
     if start.kind != AgentKind::Shell
         && !start.args.iter().any(|arg| arg == SIDE_CHAT_ARG)
         && resolved(program).is_some()
     {
         let marker = ended_marker(home, id);
-        let wrapper = if start.kind == AgentKind::Codex && paid {
+        let wrapper = if start.kind == AgentKind::Codex && runtime.paid.is_some() {
             AGENT_WRAPPER.replace("c=$?;", "c=$?; unset OPENROUTER_API_KEY;")
+        } else if ours {
+            AGENT_WRAPPER.replace("c=$?;", &format!("c=$?; unset {name};"))
         } else {
             AGENT_WRAPPER.to_owned()
         };

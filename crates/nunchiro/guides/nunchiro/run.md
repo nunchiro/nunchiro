@@ -38,6 +38,7 @@ For work that takes more than about a minute, send the prompt without `--wait` a
   `dialogs.md` first.
 - A prompt sent to a worker that is not yet ready for input (busy, blocked, or starting) waits in its send queue (not yet
   delivered); the command prints a queued notice and the exact `nunchiro agent cancel <id> <send-id>` command to drop it.
+- Send follow-ups to a worker on the same Mac with `nunchiro agent send --to <name> "<text>"` (`workers.md`, Follow-ups).
 - A prompt starting with `/` is refused unless it is `/clear` or `/compact`; say it in plain words.
 - `agent get <name> --json` gives `status`, `completion_seq` (+1 per finished turn) and `id`; close a finished
   worker with `nunchiro session close <id>` unless the user may go on with it.

@@ -100,6 +100,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/close live worktree sessions first/, 'err.liveSessions'],
   // sessions.rs: a composer Enter while a start question is on the screen (a queued row's send shows it).
   [/^agent_blocked: a question is on the screen/, 'err.agentBlocked'],
+  // sessions/send.rs cancel_send: the owner's own Enter in the terminal may have sent this row; no turn proves it yet.
+  [/^send may already be with the agent;/, 'err.sendMaybeTaken'],
   // team.rs set_next_level (ticket 992): a level picked in a window that has not yet heard of the teammate's custom model.
   [/^a teammate with a custom model has no levels$/, 'level.customOn'],
   // Ticket 534: fixed core refusals that say what to do. account_signin.rs: `account {label:?} is in use; close its sessions

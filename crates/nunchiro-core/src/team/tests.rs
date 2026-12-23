@@ -2985,3 +2985,116 @@ fn owner_tab_resumes_a_paused_place_without_tasks() {
     ledger.admit_place_start(&s.proj, true, 2).unwrap();
     s.end();
 }
+
+/// A place whose Lead and Helper run the recording Claude, for what a seat starts with.
+struct ClaudeSeats {
+    home: PathBuf,
+    proj: PathBuf,
+    reg: std::sync::Mutex<crate::sessions::Sessions>,
+}
+impl ClaudeSeats {
+    fn new() -> Self {
+        let (home, proj) = (home(), self::home());
+        crate::sessions::launch_plan::tests::recording_claude(&home);
+        let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+        ClaudeSeats { home, proj, reg }
+    }
+    fn mate(&self, name: &str, lead: bool, project: Option<PathBuf>) -> String {
+        let new = Teammate {
+            lead,
+            ..mate(name, project)
+        };
+        let all = Team::open(&self.home).save(None, new).unwrap();
+        all.iter().find(|m| m.name == name).unwrap().id.clone()
+    }
+    fn open(&self, mate: &str, opener: Opener) -> crate::api::Session {
+        open_seat(&self.reg, mate, None, None, opener)
+            .unwrap()
+            .session
+    }
+    /// "New conversation": the old seat ends, then a fresh one opens and keeps its parent.
+    fn fresh(&self, mate: &str, old: &crate::api::Session) -> crate::api::Session {
+        self.reg.lock().unwrap().end_seat(&old.id).unwrap();
+        self.open(mate, Opener::Fresh(old.parent.clone(), None))
+    }
+    /// The owner continues `old` from History.
+    fn resumed(&self, old: &crate::api::Session) -> crate::api::Session {
+        self.reg.lock().unwrap().end_seat(&old.id).unwrap();
+        let start = crate::api::StartSession {
+            resume: old.agent_session_id.clone(),
+            ..crate::api::StartSession::empty(AgentKind::Claude, old.project.clone())
+        };
+        let launch = self.reg.lock().unwrap().launch_as(None, start, false);
+        let mut launch = launch.unwrap().owner_start().prepare().unwrap();
+        let session = self.reg.lock().unwrap().start(&launch).unwrap();
+        launch.committed = true;
+        session
+    }
+    fn shown(&self, session: &crate::api::Session) -> String {
+        crate::sessions::launch_plan::tests::suggestions(&self.home, &session.id)
+    }
+}
+impl Drop for ClaudeSeats {
+    fn drop(&mut self) {
+        if let Ok(mut core) = self.reg.lock() {
+            let _ = core.stop();
+        }
+        let _ = fs::remove_dir_all(&self.home);
+        let _ = fs::remove_dir_all(&self.proj);
+    }
+}
+
+#[test]
+fn a_lead_the_owner_opens_starts_without_suggestions() {
+    let s = ClaudeSeats::new();
+    let lead = s.mate("Lead", true, Some(s.proj.clone()));
+    let first = s.open(&lead, Opener::Window);
+    assert_eq!(s.shown(&first), "false");
+    let fresh = s.fresh(&lead, &first);
+    assert_eq!(s.shown(&fresh), "false", "a new conversation");
+    assert_eq!(s.shown(&s.resumed(&fresh)), "false", "a resume");
+}
+
+#[test]
+fn an_ordinary_teammate_the_owner_opens_keeps_suggestions() {
+    let s = ClaudeSeats::new();
+    let helper = s.mate("Helper", false, Some(s.proj.clone()));
+    let first = s.open(&helper, Opener::Window);
+    assert_eq!(s.shown(&first), "unset");
+    let fresh = s.fresh(&helper, &first);
+    assert_eq!(s.shown(&fresh), "unset", "a new conversation");
+    // A resumed seat gets the core's own staffing receipt, which marks no delegated worker.
+    let resumed = s.resumed(&fresh);
+    assert_eq!(s.shown(&resumed), "unset", "a resume");
+    let receipt = resumed.start_receipt.clone().unwrap_or_default();
+    assert!(receipt.starts_with("staff-core-"), "{receipt:?}");
+    assert_eq!(s.shown(&s.resumed(&resumed)), "unset", "the next resume");
+}
+
+#[test]
+fn a_teammate_a_lead_opened_starts_without_suggestions() {
+    let s = ClaudeSeats::new();
+    let lead = s.mate("Lead", true, Some(s.proj.clone()));
+    let helper = s.mate("Helper", false, Some(s.proj.clone()));
+    let caller = crate::grants::Caller {
+        id: s.open(&lead, Opener::Window).id,
+        project: s.proj.clone(),
+    };
+    let first = s.open(&helper, Opener::Lead(&caller));
+    assert_eq!(s.shown(&first), "false");
+    // It still reports to that Lead, so the owner's "New conversation" changes nothing.
+    let fresh = s.fresh(&helper, &first);
+    assert_eq!(fresh.parent, Some(caller.id.clone()));
+    assert_eq!(s.shown(&fresh), "false", "a new conversation");
+    assert_eq!(s.shown(&s.resumed(&fresh)), "false", "a resume");
+}
+
+/// The Home seat starts from a cleared environment, so the variable is set there whatever the login shell says.
+#[test]
+fn a_locked_home_lead_gets_it() {
+    let s = ClaudeSeats::new();
+    let lead = s.mate("Chief", true, None);
+    let seat = s.open(&lead, Opener::Window);
+    assert!(seat.home_lock);
+    assert_eq!(s.shown(&seat), "false");
+}

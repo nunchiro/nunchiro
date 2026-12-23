@@ -1051,22 +1051,20 @@ fn note(from: &str, thread: &str, body: String) -> Option<Box<Draft>> {
 /// The room size cap (agents only; the person still gets through) and the per-seat unread cap.
 fn admit(log: &[Message], bytes: u64, cursors: &BTreeMap<String, usize>, draft: &Draft) -> Verdict {
     if draft.created_by == By::Agent && (log.len() >= LOG_MAX_MESSAGES || bytes >= LOG_MAX_BYTES) {
-        let told = log
-            .iter()
-            .any(|m| m.kind == Kind::Cap && m.thread == ROOM_FULL_THREAD);
+        let limit = format!("{LOG_MAX_MESSAGES} messages or {} MB", LOG_MAX_BYTES >> 20);
+        // With its limit: a notice from a version with a lower one says nothing about this one.
+        let full = format!(
+            "the room log is full ({limit}); agents can send nothing more until it is moved aside"
+        );
+        let told = (log.iter())
+            .any(|m| m.kind == Kind::Cap && m.thread == ROOM_FULL_THREAD && m.body == full);
         return Err((
             format!(
-                "room_full: this project's room log is at its limit ({LOG_MAX_MESSAGES} messages or {} MB); the person was told",
-                LOG_MAX_BYTES >> 20
+                "room_full: this project's room log is at its limit ({limit}); the person was told"
             ),
-            (!told).then(|| {
-                note(
-                    &draft.from,
-                    ROOM_FULL_THREAD,
-                    "the room log is full; agents can send nothing more until it is moved aside".into(),
-                )
-            })
-            .flatten(),
+            (!told)
+                .then(|| note(&draft.from, ROOM_FULL_THREAD, full))
+                .flatten(),
         ));
     }
     if unread(log, cursors, &draft.to).count() >= UNREAD_CAP {

@@ -306,3 +306,18 @@ fn an_ask_to_the_person_with_a_doubled_id_never_times_out() {
         assert_eq!(to, ["lead"]);
     }
 }
+#[test]
+fn a_notice_from_an_older_limit_hides_no_new_one() {
+    let room = room("old-notice", LOG_MAX_MESSAGES, "\n");
+    let path = room.log.dir().join("log.jsonl");
+    let old = json!({"body": "the room log is full; agents can send nothing more until it is moved aside"});
+    let old = stored("m1", "cap", "a", PERSON, "room-full", old);
+    let text = fs::read_to_string(&path).unwrap();
+    let rest = text.split_once('\n').unwrap().1;
+    fs::write(&path, old + rest).unwrap();
+    for from in ["w1", "w2"] {
+        room.log.add(draft(from, "one", By::Agent)).unwrap_err();
+    }
+    let told = room.log.find(|m| m.kind == Kind::Cap).unwrap();
+    assert_eq!(told.len(), 2, "the old one and one for this limit");
+}

@@ -34,6 +34,8 @@ const MERGE = (place: string) => ({
 async function mock(app: Page, reply: (r: Req) => unknown, owner: () => unknown[] = () => []) {
   const sent: Req[] = [];
   const patch = (raw: string) => JSON.stringify({ ...JSON.parse(raw), owner_decisions: owner() });
+  // What the core does by itself when `owner` changed: it sends its snapshot again.
+  let push = () => {};
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
@@ -46,9 +48,13 @@ async function mock(app: Page, reply: (r: Req) => unknown, owner: () => unknown[
       }
       server.send(m);
     });
-    server.onMessage((m) => ws.send(typeof m === 'string' && m.includes('"event":"snapshot"') ? patch(m) : m));
+    server.onMessage((m) => {
+      if (typeof m !== 'string' || !m.includes('"event":"snapshot"')) return ws.send(m);
+      push = () => ws.send(patch(m));
+      push();
+    });
   });
-  return { sent };
+  return { sent, push: () => push() };
 }
 
 const card = (app: Page) => sidebar(app, 'right').locator('.mcard');
@@ -139,8 +145,8 @@ test('notes_merge_keep_fails: a refused keep shows the error and sends no yes', 
 
 test('notes_merge_keep_says_what_is_true: three lines for a refused change, whatever reason stands at the end', async () => {
   const { explainError } = await import('../src/errors');
-  const { makeT } = await import('../src/i18n');
-  const t = makeT('en', 'en');
+  const { en } = await import('../src/i18n/areas/notes');
+  const t = (key: string, args?: Record<string, string | number>) => ((en as Record<string, string>)[key] ?? key).replace('{reason}', `${args?.reason}`);
   expect(explainError(t, 'this lesson no longer waits')).toMatchObject({ what: 'This lesson no longer waits.' });
   for (const why of ['No space left on device (os error 28)', 'Permission denied (os error 13)', 'a role note names its role', 'notes unavailable']) {
     expect(explainError(t, `not kept, the lesson still waits: ${why}`)).toMatchObject({ what: `Not kept, the lesson still waits: ${why}.` });
@@ -152,7 +158,7 @@ test('notes_merge_lesson_gone: the card is made of what waits now; a refused yes
   const item = MERGE(core.project('demo-shop'));
   const [first, second] = item.owner.learned;
   let items = [item];
-  const { sent } = await mock(
+  const { sent, push } = await mock(
     app,
     (r) => {
       if (r.op === 'note' && r.id === 'l2') return { type: 'notes', notes: [] };
@@ -170,6 +176,7 @@ test('notes_merge_lesson_gone: the card is made of what waits now; a refused yes
   expect(sent.filter((r) => r.op === 'answer')).toEqual([]);
   // The next look has the second and a new one: the choice made for the second stays with it.
   items = [{ ...item, owner: { ...item.owner, learned: [second, { ...first, id: 'l5', text: 'Name the unit in the test.' }] } }];
+  push();
   await expect(c).toContainText('Name the unit in the test.');
   await expect(lessons.nth(0).getByRole('combobox').locator('option:checked')).toHaveText('About me');
   await expect(lessons.nth(1).getByRole('combobox').locator('option:checked')).toHaveText('This project');

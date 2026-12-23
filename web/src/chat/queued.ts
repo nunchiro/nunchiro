@@ -32,12 +32,33 @@ function parse(raw: string | null): Store {
     for (const [id, q] of Object.entries(all)) {
       const rows = Array.isArray(q?.rows) ? q.rows.filter((r) => typeof r?.id === 'string' && typeof r?.text === 'string' && r.text && (r.sent === undefined || typeof r.sent?.send === 'string')) : [];
       if (rows.length) out[id] = { ...q, rows };
+      learn(rows);
     }
   } catch {
     /* not JSON: start empty */
   }
   return out;
 }
+
+/** Every row this window has seen, in list order. A row that left keeps its place here, so it can come back to it. In memory
+ *  only: a row that left before the window opened is not known. */
+const order: string[] = [];
+const at = (r: Row) => order.indexOf(r.id);
+function learn(rows: Row[]) {
+  rows.forEach((r, i) => {
+    if (at(r) < 0) order.splice(rows.slice(i + 1).map(at).find((n) => n >= 0) ?? order.length, 0, r.id);
+    else if (i && at(r) < at(rows[i - 1])) {
+      order.splice(at(r), 1); // two lists became one (`moveQueue`): the list shown is right
+      order.splice(at(rows[i - 1]) + 1, 0, r.id);
+    }
+  });
+}
+/** `rows` with `row` where it stood; one this window never saw goes on top. A row that is there already stays the only one. */
+const placed = (rows: Row[], row: Row) => {
+  if (rows.some((r) => r.id === row.id)) return rows;
+  const i = rows.findLastIndex((r) => at(r) < at(row)) + 1;
+  return [...rows.slice(0, i), row, ...rows.slice(i)];
+};
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -159,13 +180,9 @@ export function takeAll(id: string): string {
 /** Where a replaced session's list went, for an Undo pressed after the move. This window only, as the Undo is. */
 const moved = new Map<string, string>();
 const listNow = (id: string): string => (moved.has(id) ? listNow(moved.get(id)!) : id);
-/** Undo of a Delete: the message is a row again, marked `kept`, after the rows of `before` that are still here (none: on top).
- *  False when storage refused. */
-export const keepRow = (id: string, text: string, before: string[] = []) =>
-  change(listNow(id), (q) => {
-    const at = q.rows.findLastIndex((r) => before.includes(r.id)) + 1;
-    return { ...q, rows: [...q.rows.slice(0, at), { id: crypto.randomUUID(), text, kept: true }, ...q.rows.slice(at)] };
-  });
+/** Undo of a Delete: the same line again, in its place, marked `kept`. `from`: its row id, or the core's row (on top). False when storage refused. */
+export const keepRow = (id: string, text: string, from: string) =>
+  change(listNow(id), (q) => ({ ...q, rows: placed(q.rows, { id: from, text, kept: true }) }));
 
 /** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs.
  *  Strips stale turn gate and busy lock that belonged to `oldId`, keeping `sent` markers so restarts never double-send. */

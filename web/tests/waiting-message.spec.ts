@@ -3,7 +3,7 @@
 // and for the core's answer to `cancel_send` (said, refused, late or lost).
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 
 type Snap = { id: string; machine?: string; resumed_from?: string[]; completion_seq?: number; pending: unknown[]; send_log?: unknown[]; send_queue?: unknown[]; send_waits?: Record<string, string>; attention: Record<string, unknown> };
@@ -75,6 +75,20 @@ async function start(app: Page, core: Core) {
   await tab(app, s.id).click();
   await expect(box(app)).toBeEnabled();
   return { id: s.id, project: p };
+}
+/** A second window on session `id`, with the same storage; `set` prepares its socket before it opens. */
+async function second(context: BrowserContext, core: Core, id: string, set: (w: Awaited<ReturnType<typeof wire>>) => void) {
+  const other = await context.newPage();
+  const w = await wire(other);
+  set(w);
+  await other.addInitScript((boot) => {
+    window.__NUNCHIRO__ = boot;
+    localStorage.setItem('nunchiro.firstrun.started', '1');
+    localStorage.setItem('nunchiro.layout.strip-left-chat.v1', '1');
+  }, core.boot());
+  await openWindow(other);
+  await tab(other, id).click();
+  return { other, w };
 }
 /** No request that hands words to an agent. */
 const nothingSent = (w: Awaited<ReturnType<typeof wire>>) => expect(w.sent.filter((r) => ['send_text', 'agent_prompt', 'steer_now', 'agent_send'].includes(r.op))).toEqual([]);
@@ -451,6 +465,33 @@ test('the_others_go_on: with one of three brought back, the two others go out in
   await expect(qhead(app)).not.toContainText('queued');
 });
 
+// The window deletes the line at `mine`, then the second window the first line left; the second undoes, then the window.
+for (const [mine, left] of [[1, ['A', 'C']], [0, ['B', 'C']]] as const)
+  test(`two_windows_undo_${mine ? 'the_line_before' : 'the_line_after'}: two lines deleted in two windows come back in the old order`, async ({ app, core, context }) => {
+    const w = await wire(app);
+    const { id } = await start(app, core);
+    turns(w, id).begin();
+    await seedList(app, id, [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }, { id: 'c', text: 'C' }]);
+    const { other } = await second(context, core, id, (w2) => turns(w2, id).begin());
+    try {
+      await expect(texts(other)).toHaveText(['A', 'B', 'C']);
+      await act(app, mine, 'Delete').click();
+      await expect(texts(other)).toHaveText([...left]);
+      await act(other, 0, 'Delete').click();
+      await expect(texts(app)).toHaveText(['C']);
+      const [one, two] = mine ? [other, app] : [app, other];
+      await undo(one);
+      await expect(texts(two)).toHaveText(['A', 'C']);
+      await undo(two);
+      await expect(texts(app)).toHaveText(['A', 'B', 'C']);
+      await expect(texts(other)).toHaveText(['A', 'B', 'C']);
+      await expect(notSent(app)).toHaveText(['A', 'B']);
+      nothingSent(w);
+    } finally {
+      await other.close();
+    }
+  });
+
 test('never_by_itself: a line that came back is not sent by a finished turn, a reload, a second window or a model switch', async ({ app, core, context }) => {
   const w = await wire(app);
   const { id, project } = await start(app, core);
@@ -469,17 +510,8 @@ test('never_by_itself: a line that came back is not sent by a finished turn, a r
   await app.reload();
   await tab(app, id).click();
   await expect(notSent(app)).toHaveText(['only one']);
-  const other = await context.newPage();
+  const { other, w: w2 } = await second(context, core, id, (w2) => (w2.takes = true));
   try {
-    const w2 = await wire(other);
-    w2.takes = true;
-    await other.addInitScript((boot) => {
-      window.__NUNCHIRO__ = boot;
-      localStorage.setItem('nunchiro.firstrun.started', '1');
-      localStorage.setItem('nunchiro.layout.strip-left-chat.v1', '1');
-    }, core.boot());
-    await openWindow(other);
-    await tab(other, id).click();
     await expect(notSent(other)).toHaveText(['only one']);
     await other.waitForTimeout(700);
     nothingSent(w2);
@@ -495,18 +527,30 @@ test('never_by_itself: a line that came back is not sent by a finished turn, a r
   nothingSent(w);
 });
 
-test('send_sends_it_once: a double press on Send, at rest and into a running turn', async ({ app, core }) => {
+test('send_sends_it_once: a deleted line that came back goes at a double press on Send, at rest and into a running turn, and never before it', async ({ app, core }) => {
   const w = await wire(app);
   const { id } = await start(app, core);
   w.takes = true;
   const turn = turns(w, id);
+  const comesBack = async (text: string) => {
+    turn.begin();
+    await seedList(app, id, [{ id: text, text }]);
+    await act(app, 0, 'Delete').click();
+    await expect(qrows(app)).toHaveCount(0);
+    await undo(app);
+    await expect(notSent(app)).toHaveText([text]);
+  };
+  await comesBack('press me');
   turn.end();
-  await seedList(app, id, [{ id: 'a', text: 'press me', kept: true }]);
+  await expect(act(app, 0, 'Send')).toBeEnabled();
+  await app.waitForTimeout(700);
+  nothingSent(w); // the turn ended, and it waits for the press
   await act(app, 0, 'Send').dblclick();
   await expect(qrows(app)).toHaveCount(0);
   await expect.poll(() => sentTexts(w)).toEqual(['press me']);
-  turn.begin();
-  await seedList(app, id, [{ id: 'b', text: 'now please', kept: true }]);
+  await comesBack('now please');
+  await app.waitForTimeout(700);
+  expect(w.ops('steer_now')).toEqual([]);
   await act(app, 0, 'Send now').dblclick();
   await expect.poll(() => w.ops('steer_now').map((r) => r.text)).toEqual(['now please']);
   await expect(qrows(app)).toHaveCount(0);

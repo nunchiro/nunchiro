@@ -35,7 +35,7 @@ import { putRefs, takeRefs, useRefs } from './contextRefs';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
-import { busyRow, copyOf, keepRow, queueOf, takeRow, taking, useQueue } from './queued';
+import { busyRow, copyOf, keepRow, takeRow, taking, useQueue } from './queued';
 import { keepPlace, WaitingButtons } from './WaitingButtons';
 import { push as pushUndo } from '../undo/store';
 import type { RefObject } from 'react';
@@ -238,8 +238,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const full: Note = { ...note, action: { label: t('chat.held.unknownCopy'), tip: t('chat.held.unknownCopy'), run: () => void copyText(words).then((ok) => setPaneNote(ok ? t('about.copied') : full)) } };
     setPaneNote(full);
   };
-  /** A deleted message's Undo: it is a line of its session's list again, after `before`, and only a press sends it. */
-  const deleted = (id: string, text: string, before?: string[]) => pushUndo({ label: t('chat.held.deleted'), undo: () => void (keepRow(id, text, before) || offerCopy({ text: t('chat.held.notBack'), details: '', session: id }, text)) });
+  /** A deleted message's Undo: it is the same line of its session's list again (`from`: `keepRow`), and only a press sends it. */
+  const deleted = (id: string, text: string, from: string = crypto.randomUUID()) => pushUndo({ label: t('chat.held.deleted'), undo: () => void (keepRow(id, text, from) || offerCopy({ text: t('chat.held.notBack'), details: '', session: id }, text)) });
   // Held while a card waits (held.ts cardHeldRows); it goes in once the card is answered. Edit and Delete take it back.
   const { own: cardHeld, brief: briefHeld } = cardHeldRows((target as (Session & { send_log?: Parameters<typeof cardHeldRows>[0] }) | null)?.send_log);
   // Only this Mac's core takes a row back: `cancel_send` is not routed to another Mac.
@@ -277,7 +277,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     takeBack(row, (id) => (box.isConnected && (box.dataset.draftFor ?? id) === id ? toBox(box, row.content) : rowsToDraft(id, row.content)));
   const deleteCardHeld = (button: HTMLButtonElement, row: (typeof cardHeld)[number]) => {
     const place = keepPlace(button);
-    takeBack(row, (id) => (deleted(id, row.content), place()));
+    takeBack(row, (id) => (deleted(id, row.content, row.id), place()));
   };
   const stopShows = !!target && connected && agentState(target) === 'running' && status(target) === 'working'; // CHAT-STOP
   // Ticket 517: on Steer, Enter and the send-now chord trade places while the agent works; idle keys stay as they were.
@@ -428,10 +428,9 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const deleteRow = (rowId: string, button: HTMLButtonElement) => {
     if (!target) return;
     const place = keepPlace(button);
-    const ids = queueOf(target.id)?.rows.map((r) => r.id) ?? [];
     const row = takeRow(target.id, rowId);
     if (!row) return; // sent, or another window took it
-    deleted(target.id, row.text, ids.slice(0, ids.indexOf(rowId)));
+    deleted(target.id, row.text, rowId);
     place();
   };
   const waiting = queued?.rows.filter((r) => !r.kept).length ?? 0;

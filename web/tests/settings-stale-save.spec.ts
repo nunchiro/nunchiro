@@ -543,16 +543,66 @@ test('stale_save_late_field: text refused before the first read is not sent when
   elsewhere(core, { 'browser.home_page': 'https://newer.example/' });
   l.toCore = () => true;
   l.release();
-  await expect(row.getByRole('alert')).toHaveCount(0);
+  await l.idle();
+  // The read worked, and the text is still not saved: its message stays with it.
+  await expect(row.getByRole('alert')).toContainText(LOADING);
   await home.blur();
   await home.focus();
   await home.blur();
   await app.waitForTimeout(300);
   expect(l.saves).toEqual([]);
+  // Enter asks again, but the page never showed the newer value: it is shown now, not replaced.
+  await home.press('Enter');
+  await expect(home).toHaveValue('https://newer.example/');
+  await expect(row.getByRole('alert')).toContainText(CHANGED);
   expect(features(core)['browser.home_page']).toBe('https://newer.example/');
-  // Enter sends it: the person asks again.
+  await home.fill('mine.example');
   await home.press('Enter');
   await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_loaded: a text refused before the first read is saved by Enter when nothing newer is stored', async ({ app, core }) => {
+  const l = await link(app);
+  await openWindow(app);
+  await openSettings(app);
+  l.toCore = () => false;
+  await goPage(app, 'inapp-browser');
+  const row = app.locator('[data-row="browserHome"]');
+  const home = row.getByLabel('Home page', { exact: true });
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  l.toCore = () => true;
+  l.release();
+  await l.idle();
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  // The message is there for this text only as long as it is not saved.
+  await home.fill('mine.example/a');
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  await home.press('Enter');
+  await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/a');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_second_enter: a refused text is not saved by a second Enter over a value that came later', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const refuse = (f: Frame) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+
+  const home = body.getByLabel('Home page', { exact: true });
+  const row = body.locator('[data-row="browserHome"]');
+  elsewhere(core, { 'browser.home_page': 'https://newer.example/' });
+  l.toCore = refuse;
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toBeVisible();
+  await l.idle();
+  l.toCore = () => true;
+  await home.press('Enter');
+  await expect(home).toHaveValue('https://newer.example/');
+  await expect(row.getByRole('alert')).toContainText(CHANGED);
+  expect(features(core)['browser.home_page']).toBe('https://newer.example/');
 });
 
 test('stale_save_refused_field: a field that saves when it is left sends a refused text only after more typing', async ({ app, core }) => {

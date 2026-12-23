@@ -183,6 +183,36 @@ fn machine_status_reports_version_mismatch() {
     assert_eq!(v["machines"][0]["status"], "version_mismatch");
 }
 
+/// The scenario's fake ssh behind switches in this Mac's home: `down` (no connection), `fail-list` and `hold-list` (a
+/// request for the list fails, or waits), `lose-start` (a start is applied and its reply lost), and `host-<name>`: the
+/// home of the core that a saved host name reaches.
+fn switched_shim() -> String {
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/scenario/fake-ssh");
+    r#"d=$(dirname "$0")
+if [ -e "$d/down" ]; then echo 'connection refused' >&2; exit 255; fi
+while :; do
+    case "$2" in
+    HostName=*) NUNCHIRO_FAKE_REMOTE_HOME=$(cat "$d/host-${2#HostName=}"); shift 2 ;;
+    User=* | Port=*) shift 2 ;;
+    *) break ;;
+    esac
+done
+case "$*" in *--stream*) exec 'FAKE' "$@" ;; esac
+r=$(mktemp "$d/sent.XXXXXX")
+cat > "$r"
+if grep -q '"op":"list"' "$r"; then
+    echo list >> "$d/asked"
+    if [ -e "$d/fail-list" ]; then echo 'connection refused' >&2; exit 255; fi
+    while [ -e "$d/hold-list" ]; do sleep 0.02; done
+fi
+if [ -e "$d/lose-start" ] && grep -q '"op":"start"' "$r"; then
+    'FAKE' "$@" < "$r" > /dev/null
+    echo 'connection lost' >&2
+    exit 255
+fi
+exec 'FAKE' "$@" < "$r""#
+        .replace("'FAKE'", &format!("'{}'", fake.display()))
+}
 struct Pair {
     local: Harness,
     remote: Harness,
@@ -204,18 +234,25 @@ impl Pair {
             .unwrap();
         let settings =
             json!({"machines":{"other":{"projects":{local_project.to_str().unwrap():project}}}});
-        let shim = format!(
-            "exec '{}' \"$@\"",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../scripts/scenario/fake-ssh")
-                .display()
-        );
-        let local = Harness::configured(&shim, Some(settings), Some(&remote.home));
+        let local = Harness::configured(&switched_shim(), Some(settings), Some(&remote.home));
         Self {
             local,
             remote,
             project,
         }
+    }
+    /// A switch of `switched_shim`, on while its file is there.
+    fn switch(&self, name: &str, on: bool) {
+        let file = self.local.home.join(name);
+        if on {
+            fs::write(file, "").unwrap();
+        } else {
+            fs::remove_file(file).unwrap();
+        }
+    }
+    /// How often this Mac asked the other one which workers a Lead owns.
+    fn asked(&self) -> usize {
+        fs::read_to_string(self.local.home.join("asked")).map_or(0, |s| s.lines().count())
     }
     fn coordinator(&self) -> String {
         self.coordinator_of(json!({"kind":"shell","project":env!("CARGO_MANIFEST_DIR"),"args":["/bin/sh","-c","printf 'TOKEN:%s\\n' \"$NUNCHIRO_TOKEN\"; exec cat"]}))
@@ -365,36 +402,56 @@ fn two_remote_starts_at_once_keep_distinct_child_grants() {
         );
     }
 }
-// V2-1b: a local core restart drops the remote child authority (V1A-06: it lapses with the core's epoch), while the
-// local coordinator session survives the restart in its holder and its token stays valid locally (spec V2-1 acc. 2).
+const OUTSIDE: &str = "outside remote session grants";
+/// The Lead has its worker: a get, a read, a prompt that arrives once, and a close.
+fn uses_its_worker(p: &Pair, lead: &str, id: &str) {
+    let get = p.call(Some(lead), json!({"op":"agent_get","id":id}));
+    assert!(get.is_ok(), "agent get: {get:?}");
+    let read = json!({"op":"agent_read","id":id,"source":"screen","lines":20});
+    p.call(Some(lead), read.clone()).unwrap();
+    let text = format!("still-{}", &id[..8]);
+    p.call(Some(lead), json!({"op":"agent_prompt","id":id,"text":text}))
+        .unwrap();
+    home::wait_for("the prompt on the screen", Duration::from_secs(10), || {
+        p.call(Some(lead), read.clone())
+            .is_ok_and(|r| r.to_string().contains(&text))
+    });
+    p.call(Some(lead), json!({"op":"close","id":id})).unwrap();
+    let rows = p.remote.call(None, json!({"op":"list"})).unwrap();
+    let row = (rows["sessions"].as_array().unwrap().iter()).find(|s| s["id"] == id);
+    assert_eq!(row.unwrap()["state"], "closed", "{rows}");
+}
+// The Lead's own core is replaced: the Lead lives on in its holder and keeps its worker; nobody else gets it.
 #[test]
-fn local_restart_drops_remote_child_authority_while_the_coordinator_survives() {
+fn a_lead_keeps_its_worker_when_its_own_core_restarts() {
     let p = Pair::new();
-    let token = p.coordinator();
-    let child = p.start(Some(&token));
-    assert!(p.local.cli(&["serve", "restart"]).status.success());
+    let lead = p.coordinator();
+    let other = p.coordinator();
+    let id = p.start(Some(&lead))["id"].as_str().unwrap().to_string();
+    let theirs = p.start(Some(&other))["id"].as_str().unwrap().to_string();
+    let owners = p.start(None)["id"].as_str().unwrap().to_string();
+    restart(&p.local);
     let next = p.coordinator();
-    assert!(
-        p.call(Some(&next), json!({"op":"read","id":child["id"]}))
-            .unwrap_err()
-            .contains("outside remote session grants")
-    );
-    assert!(
-        p.call(Some(&token), json!({"op":"read","id":child["id"]}))
-            .unwrap_err()
-            .contains("outside remote session grants")
-    );
-    // The old token itself is still a live local session caller.
-    assert!(
-        p.local.call(Some(&token), json!({"op":"list"})).unwrap()["sessions"]
-            .as_array()
-            .is_some_and(|s| !s.is_empty())
-    );
-    assert!(
-        p.remote
-            .call(None, json!({"op":"read","id":child["id"]}))
-            .is_ok()
-    );
+    let get = |token: &str, id: &str| p.call(Some(token), json!({"op":"agent_get","id":id}));
+    for (token, id) in [
+        (&other, &id),
+        (&next, &id),
+        (&lead, &theirs),
+        (&lead, &owners),
+    ] {
+        assert_eq!(get(token, id), Err(OUTSIDE.into()));
+    }
+    assert_eq!(get(&lead, "guessed"), Err(OUTSIDE.into()));
+    let rows = p.call(Some(&next), json!({"op":"snapshot"})).unwrap();
+    assert_eq!(rows["sessions"], json!([]), "{rows}");
+    let rows = p.call(Some(&lead), json!({"op":"snapshot"})).unwrap();
+    assert_eq!(rows["sessions"].as_array().unwrap().len(), 1, "{rows}");
+    // By id alone: the stored route finds the machine, the answer of that machine gives the right.
+    let by_id = json!({"op":"agent_get","id":id});
+    let got = p.local.call(Some(&lead), by_id.clone());
+    assert!(got.is_ok(), "{got:?}");
+    assert_eq!(p.local.call(Some(&other), by_id), Err(OUTSIDE.into()));
+    uses_its_worker(&p, &lead, &id);
 }
 /// A Lead's worker on the other Mac, started in a new worktree of a repository there.
 fn worktree_worker(p: &Pair, token: &str) -> Value {
@@ -432,6 +489,20 @@ fn worktree_worker(p: &Pair, token: &str) -> Value {
         .clone();
     assert_ne!(worker["cwd"], worker["project"], "{worker}");
     worker
+}
+/// The core exits, its stored live records lose the names of its Leads, and the next core starts.
+fn restart_without_names(h: &Harness) {
+    h.call(None, json!({"op":"exit"})).unwrap();
+    home::wait_for("the core to exit", Duration::from_secs(30), || {
+        !h.home.join("core.sock").exists()
+    });
+    let file = h.home.join("sessions.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for live in stored["live"].as_object_mut().unwrap().values_mut() {
+        live.as_object_mut().unwrap().remove("remote_name");
+    }
+    fs::write(&file, stored.to_string()).unwrap();
+    assert!(h.cli(&["snapshot", "--json"]).status.success()); // it starts a core where none runs
 }
 fn restart(h: &Harness) {
     let out = h.cli(&["serve", "restart"]);
@@ -480,23 +551,250 @@ fn a_lead_keeps_its_worktree_worker_when_the_other_macs_core_restarts() {
     let row = (rows["sessions"].as_array().unwrap().iter()).find(|s| s["id"] == id);
     assert_eq!(row.unwrap()["state"], "closed", "{rows}");
 }
-// Both cores replaced. This guards the side of the Lead's core only: it forgot its remote workers and refuses before it
-// asks the other Mac. That the other Mac refuses a caller of a new epoch is in the core's remote policy tests.
+// Both cores replaced, in both orders, and the link down at the first request after it.
 #[test]
-fn both_cores_restarted_leave_the_worker_outside_the_leads_reach() {
+fn a_lead_keeps_its_worker_when_both_cores_restart() {
+    for local_first in [false, true] {
+        let p = Pair::new();
+        let lead = p.coordinator();
+        let worker = worktree_worker(&p, &lead);
+        let id = worker["id"].as_str().unwrap();
+        if local_first {
+            restart(&p.local);
+            restart(&p.remote);
+        } else {
+            restart(&p.remote);
+            restart(&p.local);
+        }
+        p.switch("down", true);
+        let error = p
+            .call(Some(&lead), json!({"op":"agent_get","id":id}))
+            .unwrap_err();
+        assert!(error.starts_with("machine other: SSH "), "{error}");
+        let rows = p.local.call(Some(&lead), json!({"op":"snapshot"})).unwrap();
+        assert!(!rows.to_string().contains(id), "{rows}");
+        p.switch("down", false);
+        uses_its_worker(&p, &lead, id);
+    }
+}
+fn with_receipt(project: &PathBuf, receipt: &str) -> Value {
+    json!({"op":"start","receipt":receipt,"session":{"kind":"shell","project":project,"label":"w","args":["/bin/cat"]}})
+}
+fn started_with(h: &Harness, receipt: &str) -> Vec<String> {
+    h.call(None, json!({"op":"list"})).unwrap()["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["start_receipt"] == receipt)
+        .map(|s| s["id"].as_str().unwrap().to_string())
+        .collect()
+}
+// The same run repeats its start after its core restarted: the first worker comes back. The reply alone gives no right.
+#[test]
+fn a_repeated_start_by_the_same_run_returns_its_worker() {
     let p = Pair::new();
     let lead = p.coordinator();
-    let worker = worktree_worker(&p, &lead);
-    restart(&p.remote);
+    let start = |receipt| p.call(Some(&lead), with_receipt(&p.project, receipt));
+    let id = start("r-1").unwrap()["session"]["id"].clone();
+    let closed = start("r-2").unwrap()["session"]["id"].clone();
+    p.remote
+        .call(None, json!({"op":"close","id":closed}))
+        .unwrap();
     restart(&p.local);
-    let error = p
-        .call(Some(&lead), json!({"op":"agent_get","id":worker["id"]}))
-        .unwrap_err();
-    assert_eq!(error, "outside remote session grants");
-    let rows = p.call(Some(&lead), json!({"op":"snapshot"})).unwrap();
-    assert_eq!(rows["sessions"], json!([]), "{rows}");
+    assert_eq!(start("r-1").unwrap()["session"]["id"], id);
+    assert_eq!(started_with(&p.remote, "r-1"), [id.as_str().unwrap()]);
+    // A closed worker comes back as a row, never as a right.
+    assert_eq!(start("r-2").unwrap()["session"]["id"], closed);
+    assert_eq!(
+        p.call(Some(&lead), json!({"op":"agent_get","id":closed})),
+        Err(OUTSIDE.into())
+    );
+    uses_its_worker(&p, &lead, id.as_str().unwrap());
 }
-// DF-01: retrying the same start_receipt after a local core restart (fresh remote_epoch) must fail closed on the
+/// The rows the Lead's own core shows it, without `--machine`.
+fn lead_rows(p: &Pair, lead: &str) -> String {
+    let rows = p.local.call(Some(lead), json!({"op":"snapshot"})).unwrap();
+    rows["sessions"].to_string()
+}
+// The Lead's list without `--machine` never waits for ssh: the core asks in the background once the rows are pushed.
+#[test]
+fn a_restarted_core_lists_a_leads_remote_question() {
+    let p = Pair::new();
+    let lead = p.coordinator();
+    let other = p.coordinator();
+    let worker = p.call(Some(&lead), json!({"op":"start","session":{"kind":"claude","project":p.project,"args":["--fixture-permission"]}})).unwrap()["session"].clone();
+    let item = remote_item(&p, &worker);
+    restart(&p.local);
+    assert!(!lead_rows(&p, &lead).contains(&item));
+    p.local.call(None, json!({"op":"snapshot"})).unwrap(); // the owner's window opens the link
+    home::wait_for("the question in the list", Duration::from_secs(15), || {
+        lead_rows(&p, &lead).contains(&item)
+    });
+    assert!(!lead_rows(&p, &other).contains(worker["id"].as_str().unwrap()));
+    // By the item alone, without `--machine`.
+    let deny = json!({"op":"answer","item":item,"answer":{"type":"deny"},"confirmed":true});
+    assert!(p.local.call(Some(&other), deny.clone()).is_err());
+    let answered = p.local.call(Some(&lead), deny);
+    assert!(answered.is_ok(), "{answered:?}");
+}
+// The answer to a card is the Lead's first command after the restart: it asks first, and without an answer to that it
+// is not sent.
+#[test]
+fn an_answer_to_a_card_asks_first_after_a_restart() {
+    let p = Pair::new();
+    let lead = p.coordinator();
+    let worker = p.call(Some(&lead), json!({"op":"start","session":{"kind":"claude","project":p.project,"args":["--fixture-permission"]}})).unwrap()["session"].clone();
+    let item = remote_item(&p, &worker);
+    p.switch("fail-list", true);
+    restart(&p.local);
+    assert_eq!(remote_item(&p, &worker), item); // the owner's window opens the link
+    let deny = json!({"op":"answer","item":item,"answer":{"type":"deny"},"confirmed":true});
+    let error = p.call(Some(&lead), deny.clone()).unwrap_err();
+    assert!(error.starts_with("machine other: SSH "), "{error}");
+    let pending = || {
+        let rows = p.remote.call(None, json!({"op":"list"})).unwrap();
+        rows["sessions"].to_string().contains(&item)
+    };
+    assert!(pending(), "the answer was sent");
+    p.switch("fail-list", false);
+    let answered = p.call(Some(&lead), deny);
+    assert!(answered.is_ok(), "{answered:?}");
+    assert!(!pending());
+}
+// A failed background question is repeated with a pause, without a new push, and one at a time.
+#[test]
+fn a_failed_background_question_is_repeated_without_a_new_push() {
+    let p = Pair::new();
+    let lead = p.coordinator();
+    let id = p.start(Some(&lead))["id"].as_str().unwrap().to_string();
+    restart(&p.local);
+    p.switch("fail-list", true);
+    p.local.call(None, json!({"op":"snapshot"})).unwrap();
+    home::wait_for("a second try", Duration::from_secs(20), || p.asked() >= 2);
+    assert!(!lead_rows(&p, &lead).contains(&id));
+    assert!(p.asked() <= 3, "{} questions, no pause", p.asked());
+    p.switch("fail-list", false);
+    home::wait_for("the row", Duration::from_secs(20), || {
+        lead_rows(&p, &lead).contains(&id)
+    });
+    let asked = p.asked();
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(p.asked(), asked, "asked again after the right was there");
+}
+// A resumed Lead is another run with another name: the workers of the run before stay out of its reach.
+#[test]
+fn a_resumed_lead_gets_no_worker_of_the_run_before() {
+    let p = Pair::new();
+    let lead = p.claude_coordinator();
+    let first = p.start(Some(&lead));
+    let id = first["id"].as_str().unwrap();
+    let rows = p.local.call(None, json!({"op":"list"})).unwrap();
+    let row = &rows["sessions"][0];
+    let conversation = row["agent_session_id"].as_str().unwrap();
+    p.local
+        .call(None, json!({"op":"close","id":row["id"]}))
+        .unwrap();
+    let resumed = p.coordinator_of(json!({"kind":"claude","project":env!("CARGO_MANIFEST_DIR"),"args":["--fixture-print-token"],"resume":conversation}));
+    let get = json!({"op":"agent_get","id":id});
+    for restarted in [false, true] {
+        if restarted {
+            restart(&p.local);
+        }
+        assert_eq!(p.call(Some(&resumed), get.clone()), Err(OUTSIDE.into()));
+        assert_eq!(
+            p.call(Some(&lead), get.clone()),
+            Err("unauthorized".into()),
+            "the closed run's token"
+        );
+        let own = p.start(Some(&resumed));
+        assert_ne!(own["parent"], first["parent"]);
+        uses_its_worker(&p, &resumed, own["id"].as_str().unwrap());
+    }
+}
+// The alias reaches another Mac now: a repeated start is refused, also after a restart, and starts nothing there.
+#[test]
+fn a_repeated_start_after_the_alias_got_another_host_is_refused() {
+    let p = Pair::new();
+    let third = Harness::new("exit 255");
+    for (host, home) in [("second", &p.remote.home), ("third", &third.home)] {
+        let file = p.local.home.join(format!("host-{host}"));
+        fs::write(file, home.to_str().unwrap()).unwrap();
+    }
+    let host = |host: &str| {
+        let edit = json!({"op":"add_machine","alias":"other","host":host,"replace":true});
+        p.local.call(None, edit).unwrap();
+    };
+    host("second");
+    let lead = p.coordinator();
+    let start = |receipt| p.call(Some(&lead), with_receipt(&p.project, receipt));
+    p.switch("lose-start", true);
+    assert!(start("r-1").is_err());
+    p.switch("lose-start", false);
+    assert_eq!(started_with(&p.remote, "r-1").len(), 1);
+    host("third");
+    for restarted in [false, true] {
+        if restarted {
+            restart(&p.local);
+        }
+        let error = start("r-1").unwrap_err();
+        assert!(error.starts_with("start_receipt_stale: "), "{error}");
+        assert!(error.contains("it may be another Mac"), "{error}");
+    }
+    assert!(started_with(&third, "r-1").is_empty());
+    // The Lead reaches nothing on the new Mac, and a new receipt is no repeated start.
+    let id = &started_with(&p.remote, "r-1")[0];
+    let get = json!({"op":"agent_get","id":id});
+    assert_eq!(p.call(Some(&lead), get), Err(OUTSIDE.into()));
+    assert!(start("r-2").is_ok());
+    assert_eq!(started_with(&third, "r-2").len(), 1);
+}
+// The question before a command is bounded, and a command whose question got no answer is not sent.
+#[test]
+fn a_command_waits_a_bounded_time_for_the_question_and_acts_once() {
+    let p = Pair::new();
+    let lead = p.coordinator();
+    let id = p.start(Some(&lead))["id"].as_str().unwrap().to_string();
+    restart(&p.local);
+    let prompt = |text: &str| {
+        let request = json!({"op":"agent_prompt","id":id,"text":text});
+        p.local.call(Some(&lead), request)
+    };
+    p.switch("hold-list", true);
+    let began = Instant::now();
+    let error = prompt("never-sent").unwrap_err();
+    assert!(error.starts_with("machine other: SSH "), "{error}");
+    assert!(began.elapsed() < Duration::from_secs(9));
+    // The held question ends at the same limit as the prompt: past it, the next prompt asks anew and joins no old one.
+    thread::sleep(Duration::from_secs(1));
+    // Commands at the same moment wait for one question, and each acts once.
+    let asked = p.asked();
+    thread::scope(|s| {
+        let sent: Vec<_> = (["one-", "two-"].iter())
+            .map(|text| s.spawn(|| prompt(text)))
+            .collect();
+        home::wait_for("the question", Duration::from_secs(10), || {
+            p.asked() > asked
+        });
+        p.switch("hold-list", false);
+        for sent in sent {
+            sent.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(p.asked(), asked + 1);
+    let screen = || {
+        let read = json!({"op":"agent_read","id":id,"source":"screen","lines":40});
+        p.local.call(Some(&lead), read).unwrap()["text"].to_string()
+    };
+    // Each text is there twice: the terminal's echo and what `cat` prints.
+    let times = |text: &str| screen().matches(text).count();
+    home::wait_for("both prompts", Duration::from_secs(10), || {
+        times("one-") >= 2 && times("two-") >= 2
+    });
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!((times("one-"), times("two-")), (2, 2), "{}", screen());
+    assert_eq!(times("never-sent"), 0);
+}
+// DF-01: retrying the same start_receipt after a local core restart (under a new name) must fail closed on the
 // destination without spawning a duplicate worker and without restoring remote child authority.
 #[test]
 fn retried_start_receipt_after_local_restart_fails_closed_without_duplicate_or_regrant() {
@@ -518,8 +816,9 @@ fn retried_start_receipt_after_local_restart_fails_closed_without_duplicate_or_r
     let deduped = p.call(Some(&token), req.clone()).unwrap()["session"].clone();
     assert_eq!(deduped["id"].as_str().unwrap(), first_id);
 
-    // Restart ONLY the local core; the coordinator survives in its holder with the same token.
-    assert!(p.local.cli(&["serve", "restart"]).status.success());
+    // Restart ONLY the local core; the coordinator survives in its holder with the same token. The stored name is
+    // removed in between, as an older version does at its next save.
+    restart_without_names(&p.local);
 
     // Retrying the exact same start_receipt under the new epoch must fail closed.
     let err = p

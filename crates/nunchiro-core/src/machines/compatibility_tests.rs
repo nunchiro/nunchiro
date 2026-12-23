@@ -2,7 +2,7 @@ use super::*;
 
 std::thread_local! {
     /// Run once by the next `send` on this thread, right after it wrote its request file.
-    pub(super) static AFTER_REQUEST: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    pub(crate) static AFTER_REQUEST: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
 }
 
 fn swap_for_fifo(path: &Path) {

@@ -225,6 +225,21 @@ pub(crate) fn check_session_remote_caller(
     }
     Ok(caller.id)
 }
+/// A session's request for another machine, off the lock. A right that a restart took is asked for first.
+pub(super) fn from_session(
+    registry: &Registry,
+    home: &Path,
+    token: &str,
+    machine: String,
+    caller_id: &str,
+    mut request: Request,
+    stopping: &AtomicBool,
+) -> Response {
+    crate::sessions::remote_lead::ask_first(registry, token, &machine, &request)?;
+    check_request(home, Asker::Agent, caller_id, &mut request, true)?;
+    let reply = crate::grants::dispatch_remote(registry, token, machine.clone(), request, stopping);
+    with_named_placed(reply, machine)
+}
 
 /// Off-lock owner chat/context/PR-badge reads on `core.sock` (used by local CLI and verified SSH relays).
 /// `SessionContext { refresh: true }` is intentionally NOT handled here and remains local window-only.

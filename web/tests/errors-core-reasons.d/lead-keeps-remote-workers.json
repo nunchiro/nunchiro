@@ -1,0 +1,7 @@
+{
+  "machine {} has another address since the request was checked; nothing was sent": "agent: machines.rs passes the checked address on only for a session's own request (caller.is_some()); the window's requests carry none",
+  "nothing was sent to {}: {}": "agent: sessions::remote_lead::send_as names a session's run for its own request to another machine; the window's requests have no caller",
+  "machine {}: not asked: {}": "agent: sessions::remote_lead::begin asks for a session's right to its remote workers; only that session's request waits for the question",
+  "machine {}: the question broke off": "agent: the end of the question of sessions::remote_lead; only the session whose request waits for it gets the text",
+  "machine {} changed while it was asked": "agent: the end of the question of sessions::remote_lead; only the session whose request waits for it gets the text"
+}

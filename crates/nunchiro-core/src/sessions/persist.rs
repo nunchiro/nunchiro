@@ -56,6 +56,7 @@ impl Sessions {
             ) {
                 entry.token_hash = Some(live.token_sha256.clone());
                 entry.launch = live.launch_args.clone(); // W35
+                entry.remote = remote_lead::Lead::restored(live.remote_name.clone());
                 entry.token = Some(store::new_id()? + &store::new_id()?);
                 // MF-2: a reattached agent keeps its place in the one-writer-per-checkout check (K4). Read here,
                 // before the registry is shared, so `git` never runs under its lock.
@@ -256,7 +257,6 @@ impl Sessions {
             // v1a-06
             remote: crate::machines::State::default(),
             worker_slots: Default::default(),
-            remote_epoch: store::new_id()?,
             start_modes: None,
             home: home.into(),
             token_origins: TokenOrigins {
@@ -394,8 +394,8 @@ impl Sessions {
         }
         let known = crate::machines::known(&self.home).unwrap_or_default();
         let aliases = self.remote_aliases(known);
-        // Persist owner sticky routing (`session_id -> machine`) across restarts without restoring
-        // `remote.children` delegated grants (DF-01: local core restart drops remote child authority).
+        // Persist owner sticky routing (`session_id -> machine`) across restarts. A route finds a worker and gives no
+        // Lead a right to it (`remote_lead`).
         self.remote.routes = crate::machines::routes::RouteStore::load(&self.home, &aliases);
     }
     fn init_agent_browser_default(&mut self, existing_install: bool) {
@@ -480,6 +480,7 @@ impl Sessions {
                     // ORCH-2 O2-05: the launch facts the holder reported, kept for a Destroyed proof after restart.
                     proc_id: pid.and_then(|pid| crate::proc_id::ProcId::leader(pid, agent_started)),
                     hook_hold_ms: Some(self.queue.hold_cap(id)),
+                    remote_name: e.remote.name.clone(),
                 };
                 Some((id.clone(), live))
             })
@@ -497,6 +498,7 @@ impl Sessions {
                     agent_pid: None,
                     proc_id: None,
                     hook_hold_ms: Some(queue::HOLD_MS),
+                    remote_name: None,
                 },
             );
         }
@@ -738,6 +740,7 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
         acp: None,                 // V2-4a: ACP agents end with the core
         agent_ended: false,
         card_due: None,
+        remote: Default::default(),
         linked: None, // set when it runs again (`linked_parent`)
     }
 }

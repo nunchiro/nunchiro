@@ -180,6 +180,7 @@ fn remote_mutating_start_unknown_ok_reply_maps_to_start_outcome_unknown() {
         None,
         None,
         "studio",
+        None,
         &sample_start_request(),
         None,
         Ok(unknown_reply),
@@ -239,6 +240,7 @@ fn remote_start_with_typed_permission_mode_refuses_older_protocol_peer() {
     let mut sessions = Sessions::open(&home).unwrap();
 
     let mk_channel = |remote_protocol: Option<u32>, state: ChannelState| Channel {
+        link: String::new(),
         state,
         since_ms: 1,
         error: None,

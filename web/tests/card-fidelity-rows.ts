@@ -82,9 +82,6 @@ export const ROWS: Record<string, Row> = {
   // The action's name is one of the core's own and the target is the one the user said yes to on its Outbox card.
   effect_unknown: { none: "the core's own words and the target of an Outbox card the user approved" },
 
-  // An agent writes a lesson, but the window leaves this kind out until it has a screen (chrome/useCoreLink.ts).
-  lessons: { none: 'no screen yet, so no yes: the window leaves the kind out' },
-
   codex_reset: { later: 'an agent writes the reason' },
   merge: { later: 'an agent writes the title and the lessons' },
   stall: { later: "the title and the error are a task's and a run's words" },

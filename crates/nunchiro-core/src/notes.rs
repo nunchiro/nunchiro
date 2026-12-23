@@ -157,7 +157,11 @@ impl Notes {
         let before = self.read().map_err(|e| format!("{UNKNOWN}{e}"))?;
         let mut after = before.clone();
         lessons::leave_dropped(&self.home, &mut after);
-        let out = f(&mut after)?;
+        let left = after.clone();
+        let out = f(&mut after).inspect_err(|_| {
+            // What the look at the dropped tasks changed stays, or a new number would never be shown to anybody.
+            let _ = self.write(&before, &left);
+        })?;
         self.write(&before, &after)?;
         Ok((out, after.notes))
     }
@@ -410,7 +414,7 @@ impl Stored {
 }
 
 /// Newest first, each flagged when its cited file is gone.
-pub(crate) fn listed(mut notes: Vec<Note>) -> Vec<Listed> {
+fn listed(mut notes: Vec<Note>) -> Vec<Listed> {
     notes.sort_by_key(|n| std::cmp::Reverse(n.at));
     let flagged = notes.into_iter().map(|note| {
         let missing = match (&note.scope, &note.cites) {

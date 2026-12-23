@@ -1240,7 +1240,8 @@ list is full (200 lessons or 1 MB), when the user answered these words this week
 task closes all the same.
 
 Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user
-to keep or not. Only the Nunchiro window can answer, undo or close them: no command and no session can.
+to keep or not. Only the Nunchiro window may answer, undo or close them: no command and no session can. The window has no
+screen for it yet.
 
 Before the first waiting lesson, the file as it was is copied once to `notes.json.before-waiting`. An older app reads
 the file too, but when it changes a note, it drops the lessons that wait.

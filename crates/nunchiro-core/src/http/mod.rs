@@ -1550,7 +1550,10 @@ fn serve(
                 output_counts.builds.fetch_add(1, Ordering::SeqCst);
             }
             let mut snapshot = if fresh {
-                answer::own_snapshot(registry, home, &crate::queue::view::Device::of(role))
+                registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?
+                    .snapshot(&crate::queue::view::Device::of(role))
             } else {
                 Err(String::new()) // unchanged: nothing to send
             };

@@ -70,8 +70,6 @@ const IN_CHAT = ['item_ask'];
 // Kinds whose no is a word of its own ("It did not" frees the target of an action with an unknown result): no row offers
 // it as a Not now; the note opens the card, which has both words.
 const CARD_ONLY = ['effect_unknown'];
-// Kinds the window leaves out until they have a screen (src/chrome/useCoreLink.ts `cards`): nothing here answers one.
-const NO_SCREEN_YET = ['lessons'];
 const reply = (id: string): AskView => ({ v: 1, id, shape: 'reply', tier: 'tap', title: id, bound: 'b', actions: [{ type: 'choose', index: 0, label: 'A' }, { type: 'words' }], who: { session: 's' }, kind: 'metrics only' });
 
 test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {
@@ -97,12 +95,8 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   expect(rowPlan([item('a_kind_added_later')], undefined, t).allow).toBeUndefined();
   expect(rowPlan([item('a_kind_added_later')], undefined, t).deny).toBeUndefined();
   expect(cardPlan(item('a_kind_added_later'), { state: 'running' } as never, t).accept).toBeUndefined();
-  for (const type of NO_SCREEN_YET) {
-    expect(kinds, type).toContain(type);
-    expect(plan(item(type), undefined, t).acts, type).toEqual([]);
-  }
   for (const type of kinds) {
-    if (type in YES_OFF_CARD || IN_CHAT.includes(type) || NO_SCREEN_YET.includes(type)) continue;
+    if (type in YES_OFF_CARD || IN_CHAT.includes(type)) continue;
     const p = plan(item(type), undefined, t);
     // What is left is the kind's own no. No kind bounces the user with "Answer it on its card in Decisions".
     expect(p.acts.map((a) => a.answer.type), type).toEqual(CARD_ONLY.includes(type) ? [] : ['deny']);

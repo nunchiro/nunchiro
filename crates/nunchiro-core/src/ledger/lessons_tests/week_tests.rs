@@ -4,12 +4,18 @@ use super::*;
 use crate::ledger::lessons::full;
 use crate::notes::Stored;
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const ANSWERED: &str = "this lesson was already answered";
 const CHANGED: &str = "this lesson was changed since";
 const THIS_WEEK: &str = "the user answered this lesson this week";
+
+/// The core's pass, for projects whose folders are all there.
+fn weekly(home: &Path, now: u64) -> Result<(), String> {
+    crate::ledger::lessons::weekly(home, now, |_| true)
+}
 
 fn stored(home: &Path) -> Stored {
     Notes::open(home).read().unwrap()
@@ -306,6 +312,130 @@ fn a_yes_on_the_merge_card_is_the_answer_of_the_week_too() {
 }
 
 #[test]
+fn a_merge_card_answers_only_a_lesson_that_nobody_answered_since_it_was_chosen() {
+    let (home, _) = week("late-card", &["A", "B"]);
+    yes(&home, "l1").unwrap();
+    undo(&home, "l1", no(&home, "l1")).unwrap();
+    let was = bytes(&home);
+    // The same press arrives again.
+    refused(&home, &format!("{WAITS}{CHANGED}"), yes(&home, "l1"), &was);
+    assert!(texts(&home).is_empty());
+    // The window has the number of now. The next week chooses it again, and a card answers it again.
+    keep_it(&home, "l1");
+    undo(&home, "l1", no(&home, "l1")).unwrap();
+    weekly(&home, 8 * DAY).unwrap();
+    yes(&home, "l1").unwrap();
+    assert_eq!(texts(&home), ["A"]);
+}
+
+#[test]
+fn an_undo_that_was_shown_before_a_drop_or_an_edit_changes_nothing() {
+    let drop_it = |home: &Path, task: &str, _: &str| {
+        Ledger::open(home).close(task, "dropped", 4).unwrap();
+        sweep(home).unwrap();
+    };
+    let edit = |home: &Path, _: &str, note: &str| {
+        let edited = Notes::open(home).edit(note, Some("mine"), None, 5);
+        edited.unwrap();
+    };
+    let reuse = |home: &Path, _: &str, _: &str| {
+        let kept = Notes::open(home).keep("A", Scope::Me, "the user", None, 5);
+        kept.unwrap();
+    };
+    let ways: [(&str, &dyn Fn(&Path, &str, &str)); 3] =
+        [("drop", &drop_it), ("edit", &edit), ("reuse", &reuse)];
+    for (name, way) in ways {
+        let (home, task) = week("late-undo", &["A", "B"]);
+        let note = keep_it(&home, "l1").remove(0).id;
+        let shown = no(&home, "l1");
+        way(&home, &task, &note);
+        let was = bytes(&home);
+        let late = undo(&home, "l1", shown);
+        refused(&home, CHANGED, late, &was);
+        assert_eq!(notes(&home).len(), 1, "{name}");
+        // The same once more changes no item, so the number that the window has now stays good.
+        let now = no(&home, "l1");
+        assert_ne!(now, shown, "{name}");
+        if name == "drop" {
+            sweep(&home).unwrap();
+            assert_eq!(bytes(&home), was, "nothing is written");
+        } else {
+            way(&home, &task, &note);
+        }
+        assert_eq!(no(&home, "l1"), now, "{name}");
+        undo(&home, "l1", now).unwrap();
+        assert_eq!(notes(&home).len(), usize::from(name != "drop"), "{name}");
+    }
+}
+
+#[test]
+fn a_refused_undo_stores_what_it_learned_of_a_dropped_task() {
+    let (home, task) = week("missed-drop", &["A", "B"]);
+    keep_it(&home, "l1");
+    let (shown, was) = (no(&home, "l1"), bytes(&home));
+    Ledger::open(&home).close(&task, "dropped", 4).unwrap();
+    // As if the core had stopped before it wrote the notes.
+    std::fs::write(home.join("notes.json"), was).unwrap();
+    assert_eq!(undo(&home, "l1", shown).unwrap_err(), CHANGED);
+    assert_ne!(no(&home, "l1"), shown);
+    assert!(waiting(&home).is_empty());
+    undo(&home, "l1", no(&home, "l1")).unwrap();
+    assert!(texts(&home).is_empty() && ids(&home).is_empty());
+}
+
+#[test]
+fn a_project_whose_folder_is_not_there_keeps_its_week_and_its_undo() {
+    let home = home("folder");
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let (away, here) = (home.join("away"), home.join("here"));
+    let look = |now, looked: &Mutex<Vec<PathBuf>>| {
+        let look = |p: &Path| {
+            looked.lock().unwrap().push(p.into());
+            // Off the lock of the notes: another change goes on while a disk is slow.
+            Notes::open(&home).change(|_| Ok(())).unwrap();
+            folder_is_there(p)
+        };
+        crate::ledger::lessons::weekly(&home, now, look).unwrap();
+        std::mem::take(&mut *looked.lock().unwrap())
+    };
+    let looked = Mutex::default();
+    for place in [&away, &here] {
+        std::fs::create_dir_all(place).unwrap();
+        let id = task_at(&home, place, "a");
+        for text in ["A", "B"] {
+            add(&home, entry(&id, text, 1)).unwrap();
+        }
+    }
+    assert_eq!(look(1, &looked), [away.clone(), here.clone()]);
+    decline(&home, "l1", no(&home, "l1")).unwrap();
+    assert!(
+        look(7 * DAY, &looked).is_empty(),
+        "only the ones that are due"
+    );
+    std::fs::remove_dir(&away).unwrap();
+    let row = |place: &Path| {
+        let all = stored(&home).weeks;
+        all.into_iter().find(|w| w.project == *place).unwrap()
+    };
+    let old = row(&away);
+    assert_eq!(look(8 * DAY, &looked).len(), 2);
+    assert_eq!((row(&away), row(&here).made), (old, 8 * DAY));
+    let was = bytes(&home);
+    assert_eq!(look(8 * DAY + 1, &looked), [away.clone()]);
+    assert_eq!(bytes(&home), was, "nothing is written");
+    undo(&home, "l1", no(&home, "l1")).unwrap();
+    std::fs::create_dir(&away).unwrap();
+    look(8 * DAY + 2, &looked);
+    let row = row(&away);
+    assert_eq!((row.made, row.items.len()), (8 * DAY + 2, 2));
+    // No answer from the disk is no, not a guess.
+    std::fs::set_permissions(&home, PermissionsExt::from_mode(0o000)).unwrap();
+    let unknown = folder_is_there(&away);
+    std::fs::set_permissions(&home, PermissionsExt::from_mode(0o700)).unwrap();
+    assert!(!unknown);
+}
+
+#[test]
 fn a_dropped_task_takes_its_open_items_and_marks_the_answered_ones() {
     // One leaves the ledger when it is dropped, the other stays there as dropped.
     for auto in [true, false] {
@@ -383,6 +513,22 @@ fn an_undo_works_when_the_list_is_full() {
         big[0].evidence = Some("x".repeat(size));
         assert_eq!(full(&big), want, "{size}");
     }
+}
+
+#[test]
+fn a_proposal_with_which_the_list_would_be_over_its_size_is_refused() {
+    let (home, task) = week("week-size", &["A"]);
+    // Room for any usual proposal, so the list does not say that it is full; the name of a seat has no limit.
+    let mut all = file(&home);
+    all["waiting"][0]["evidence"] = "x".repeat((1 << 20) - (9 << 10)).into();
+    std::fs::write(home.join("notes.json"), all.to_string()).unwrap();
+    assert!(!full(&stored(&home).waiting));
+    let mut long = entry(&task, "long", 1);
+    long.lesson.name = "n".repeat(10 << 10);
+    let was = bytes(&home);
+    let why = "the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed";
+    refused(&home, why, add(&home, long), &was);
+    add(&home, entry(&task, "short", 1)).unwrap();
 }
 
 #[test]
@@ -672,7 +818,7 @@ fn only_the_window_answers_undoes_and_closes() {
 }
 
 #[test]
-fn over_the_socket_only_the_window_has_the_week_and_answers_it() {
+fn over_the_socket_only_the_window_answers() {
     let home = home("socket");
     let place = home.join("p");
     std::fs::create_dir_all(&place).unwrap();
@@ -681,8 +827,7 @@ fn over_the_socket_only_the_window_has_the_week_and_answers_it() {
     weekly(&home, 1).unwrap();
     let registry = std::sync::Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (port, token) = crate::http::spawn(&home, registry.clone(), stopping.clone()).unwrap();
-    let mut window = crate::http::tests::connect(port, &token);
+    let (port, token) = crate::http::spawn(&home, registry, stopping.clone()).unwrap();
     let mut feed = crate::http::tests::connect(port, &token);
     let send = |ws: &mut tungstenite::WebSocket<_>, frame: serde_json::Value| {
         let ws: &mut tungstenite::WebSocket<
@@ -711,167 +856,11 @@ fn over_the_socket_only_the_window_has_the_week_and_answers_it() {
         Some("a waiting lesson is answered in the Nunchiro window only")
     );
     assert_eq!(bytes(&home), was);
-    let snapshot = serde_json::json!({"id": 3, "request": {"op": "snapshot"}});
-    let own = send(&mut window, snapshot).to_string();
-    assert!(
-        own.contains(&format!("\"lessons:{}\"", place.display())),
-        "{own}"
-    );
-    // The same words on core.sock, from a shell.
-    let ask = Request::Session(crate::api::SessionReq::Snapshot);
-    let shell = registry.lock().unwrap().handle(ask).unwrap();
-    let shell = serde_json::to_string(&shell).unwrap();
-    assert!(!shell.contains("lessons:"), "{shell}");
-    let done = send(&mut window, serde_json::json!({"id": 4, "request": nay}));
+    let mut window = crate::http::tests::connect(port, &token);
+    let done = send(&mut window, serde_json::json!({"id": 3, "request": nay}));
     assert!(done.get("Ok").is_some(), "{done}");
     assert!(waiting(&home).is_empty());
     stopping.store(true, Ordering::SeqCst);
-}
-
-fn lessons_of(card: &crate::queue::Decision) -> (&[WeekLesson], usize, bool) {
-    let Some(OwnerAsk::Lessons {
-        lessons,
-        waiting,
-        full,
-        ..
-    }) = &card.owner
-    else {
-        panic!("{card:?}");
-    };
-    (lessons, *waiting, *full)
-}
-
-#[test]
-fn the_window_gets_each_week_as_the_file_says_it_and_no_agent_does() {
-    let home = home("cards");
-    let place = home.join("p");
-    std::fs::create_dir_all(place.join("shop")).unwrap();
-    std::fs::write(place.join("shop/tax.py"), "").unwrap();
-    let id = task_at(&home, &place, "Tax");
-    let mut first = entry(&id, "A", 7);
-    (first.evidence, first.outside) = (Some("seen".into()), Outside::Web);
-    add(&home, first).unwrap();
-    for text in ["B", "C", "D", "E", "F"] {
-        let mut e = entry(&id, text, 7);
-        e.lesson.cites = (text == "C").then(|| "shop/gone.py".into());
-        add(&home, e).unwrap();
-    }
-    // A project whose folder is not there, as after an import on another Mac.
-    let away = task_at(&home, &home.join("away"), "b");
-    add(&home, entry(&away, "far", 7)).unwrap();
-    assert!(week_cards(&home).is_empty());
-    weekly(&home, 40).unwrap();
-    assert_eq!(stored(&home).weeks.len(), 2);
-
-    let sessions = Mutex::new(Sessions::open(&home).unwrap());
-    let look = || {
-        let own = sessions.lock().unwrap().snapshot(&Device::MAC).unwrap();
-        let text = serde_json::to_string(&own).unwrap();
-        assert!(!text.contains("lessons:"), "the shell's snapshot has none");
-        let mut shown = own;
-        show_weeks(&home, &Device::MAC, &mut shown);
-        let Reply::Snapshot {
-            owner_decisions,
-            asks,
-            ..
-        } = shown
-        else {
-            panic!("a snapshot")
-        };
-        (owner_decisions, asks.len())
-    };
-    let mut phone = sessions.lock().unwrap().snapshot(&Device::PAIRED).unwrap();
-    show_weeks(&home, &Device::PAIRED, &mut phone);
-    assert!(!serde_json::to_string(&phone).unwrap().contains("lessons:"));
-    let (cards, asks) = look();
-    assert_eq!((cards.len(), asks), (1, 1));
-    assert_eq!(cards[0].observed_at, 40);
-    assert_eq!(cards[0].text, "choose which lessons of p to keep");
-    let (lessons, waits, is_full) = lessons_of(&cards[0]);
-    assert_eq!((lessons.len(), waits, is_full), (5, 6, false));
-    let a = &lessons[0];
-    assert_eq!(
-        (&a.id[..], a.no, &a.text[..], &a.task),
-        ("l1", no(&home, "l1"), "A", &id)
-    );
-    assert_eq!(
-        (a.title.as_deref(), &a.role[..], a.at),
-        (Some("Tax"), "builder", 7)
-    );
-    assert_eq!(
-        (a.evidence.as_deref(), a.outside),
-        (Some("seen"), Outside::Web)
-    );
-    assert_eq!(
-        (a.cites.as_deref(), a.missing),
-        (Some("shop/tax.py"), false)
-    );
-    assert_eq!(
-        (a.state, a.in_briefs, a.undo_removes_note),
-        (WeekState::Waits, false, false)
-    );
-    assert!(lessons[2].missing);
-
-    // Kept for this project: a brief has it only while its file is there. Kept for the user: always.
-    let kept = |id: &str, scope| accept(&home, id, Some(no(&home, id)), None, scope, 9).unwrap();
-    kept("l1", here("/any"));
-    kept("l3", here("/any"));
-    kept("l4", Scope::Me);
-    decline(&home, "l5", no(&home, "l5")).unwrap();
-    let state = |at: usize| {
-        let (cards, _) = look();
-        let l = &lessons_of(&cards[0]).0[at];
-        (l.state, l.in_briefs, l.undo_removes_note)
-    };
-    assert_eq!(state(0), (WeekState::Kept, true, true));
-    assert_eq!(state(2), (WeekState::Kept, false, true), "its file is gone");
-    assert_eq!(state(3), (WeekState::Kept, true, true));
-    assert_eq!(state(4), (WeekState::NotKept, false, false));
-    let seat = Notes::open(&home).for_seat(Some(&place), Some("builder"));
-    let seat: BTreeSet<_> = seat.iter().map(|n| &n.text[..]).collect();
-    assert_eq!(seat, BTreeSet::from(["A", "D"]), "as the briefs do it");
-    let note = |text: &str| {
-        notes(&home)
-            .into_iter()
-            .find(|n| n.text == text)
-            .unwrap()
-            .id
-    };
-    Notes::open(&home)
-        .edit(&note("D"), Some("D!"), None, 9)
-        .unwrap();
-    assert_eq!(
-        state(3),
-        (WeekState::Kept, true, false),
-        "the user's own now"
-    );
-    Notes::open(&home).remove(&note("A")).unwrap();
-    assert_eq!(
-        state(0),
-        (WeekState::NotKept, false, false),
-        "the note was removed"
-    );
-    // All answered: it is still there for the undo, but nothing waits for the user.
-    decline(&home, "l2", no(&home, "l2")).unwrap();
-    let (cards, asks) = look();
-    assert_eq!((cards.len(), asks), (1, 0));
-    assert_eq!(lessons_of(&cards[0]).1, 1, "the sixth");
-    // The task left the ledger: no title, and the lesson stays.
-    std::fs::remove_file(home.join("ledger.json")).unwrap();
-    assert_eq!(lessons_of(&look().0[0]).0[0].title, None);
-    let of_place: Vec<u32> = stored(&home)
-        .weeks
-        .iter()
-        .find(|w| w.project == place)
-        .unwrap()
-        .items
-        .iter()
-        .map(|i| i.no)
-        .collect();
-    close_week(&home, &of_place).unwrap();
-    assert!(look().0.is_empty());
-    std::fs::write(home.join("notes.json"), "{ not json").unwrap();
-    assert!(look().0.is_empty());
 }
 
 #[test]
@@ -886,7 +875,6 @@ fn an_older_app_that_drops_the_lists_loses_no_note() {
         }
         std::fs::write(home.join("notes.json"), old.to_string()).unwrap();
         weekly(&home, 2).unwrap();
-        week_cards(&home);
         assert_eq!(texts(&home), ["A"]);
         let waits = !lists.contains(&"waiting");
         assert_eq!(
@@ -907,7 +895,8 @@ fn an_older_app_that_drops_the_lists_loses_no_note() {
 #[test]
 fn the_core_makes_the_week_in_its_own_pass() {
     let home = home("pass");
-    let id = task(&home, "a");
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let id = task_at(&home, &home, "a");
     add(&home, entry(&id, "A", 1)).unwrap();
     let registry = std::sync::Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -929,16 +918,22 @@ struct Weeks {
     /// Held by each change of the user's notes and by each reading that is checked: the notes the user made, edited or
     /// used, with their words, and the ones the user removed.
     own: Mutex<(BTreeMap<String, String>, BTreeSet<String>)>,
+    /// Each answer and undo that counted, in the order of the file: held from before the press until it is noted.
+    log: Mutex<Vec<(String, Did)>>,
 }
 
-/// What one thread was told: each answer and each undo of a lesson, and the note of each yes.
+#[derive(Debug, Clone, PartialEq)]
+enum Did {
+    /// With this note.
+    Kept(String),
+    No,
+    Undone,
+}
+
+/// What one thread was told.
 #[derive(Default)]
 struct Pressed {
     told: Told,
-    answers: Vec<String>,
-    declined: BTreeSet<String>,
-    undone: Vec<String>,
-    notes: Vec<(String, String)>,
     closed: usize,
     late: usize,
 }
@@ -1021,15 +1016,12 @@ impl Weeks {
             return;
         }
         let i = items[r.below(items.len())];
-        let id = || i.id.clone();
+        let mut log = self.log.lock().unwrap();
         let said = match (i.answer.is_some(), r.below(6)) {
             // A second press on an answer, with the number of now.
             (true, 0) => decline(home, &i.id, i.no).map(|_| panic!("answered twice")),
-            (true, _) => undo(home, &i.id, i.no).map(|_| p.undone.push(id())),
-            (_, 0 | 1) => decline(home, &i.id, i.no).map(|_| {
-                p.declined.insert(id());
-                p.answers.push(id());
-            }),
+            (true, _) => undo(home, &i.id, i.no).map(|_| Did::Undone),
+            (_, 0 | 1) => decline(home, &i.id, i.no).map(|_| Did::No),
             _ => {
                 let words = seen
                     .waiting
@@ -1040,16 +1032,18 @@ impl Weeks {
                     let made = all
                         .iter()
                         .find(|n| n.scope == Scope::Me && Some(&n.text) == words);
-                    p.notes.push((id(), made.unwrap().id.clone()));
-                    p.answers.push(id());
+                    Did::Kept(made.unwrap().id.clone())
                 })
             }
         };
-        if let Err(e) = said {
-            let known =
-                [ANSWERED, CHANGED, GONE].contains(&&e[..]) || e == format!("{WAITS}{CHANGED}");
-            assert!(known, "{e}");
-            p.late += 1;
+        match said {
+            Ok(did) => log.push((i.id.clone(), did)),
+            Err(e) => {
+                let known =
+                    [ANSWERED, CHANGED, GONE].contains(&&e[..]) || e == format!("{WAITS}{CHANGED}");
+                assert!(known, "{e}");
+                p.late += 1;
+            }
         }
     }
 
@@ -1091,7 +1085,8 @@ impl Weeks {
                     let now = self
                         .now
                         .fetch_add(r.below(6) as u64 * DAY, Ordering::SeqCst);
-                    weekly(&self.w.home, now).unwrap();
+                    let there = r.below(5) != 0;
+                    crate::ledger::lessons::weekly(&self.w.home, now, |_| there).unwrap();
                 }
                 32..=71 => self.press(&mut r, &mut seen, &mut p),
                 72..=77 => {
@@ -1099,12 +1094,12 @@ impl Weeks {
                     let task = r.of(&self.w.tasks);
                     if let Some(l) = for_card(&self.w.home, &task).pop() {
                         let id = l.id.unwrap();
+                        let mut log = self.log.lock().unwrap();
                         if let Ok(all) = accept(&self.w.home, &id, None, None, Scope::Me, 1) {
                             let made = all
                                 .iter()
                                 .find(|n| n.scope == Scope::Me && n.text == l.text);
-                            p.notes.push((id.clone(), made.unwrap().id.clone()));
-                            p.answers.push(id);
+                            log.push((id, Did::Kept(made.unwrap().id.clone())));
                         }
                     }
                 }
@@ -1132,6 +1127,7 @@ fn random_orders_with_two_threads_keep_each_lesson_in_one_place() {
         w: World::new("random-week"),
         now: AtomicU64::new(DAY),
         own: Mutex::default(),
+        log: Mutex::default(),
     };
     let start = std::sync::Barrier::new(2);
     let run = |seed: u64| {
@@ -1142,35 +1138,37 @@ fn random_orders_with_two_threads_keep_each_lesson_in_one_place() {
         let threads = [1, 2].map(|n| s.spawn(move || run(seed.wrapping_mul(2 * n + 1))));
         threads.map(|t| t.join().unwrap())
     });
+    let log = all.log.lock().unwrap();
     let count = |of: fn(&Pressed) -> usize| told.iter().map(of).sum::<usize>();
+    let undone = log.iter().filter(|(_, did)| *did == Did::Undone).count();
     println!(
-        "{} answers, {} undone, {} weeks closed, {} late presses, {} tasks dropped",
-        count(|p| p.answers.len()),
-        count(|p| p.undone.len()),
+        "{} answers, {undone} undone, {} weeks closed, {} late presses, {} tasks dropped",
+        log.len() - undone,
         count(|p| p.closed),
         count(|p| p.late),
         count(|p| p.told.dropped.len()),
     );
-    // Each answer was undone, or it stands: then the lesson waits no more. Nothing else takes a lesson, but its drop.
     let s = stored(&all.w.home);
     let own = all.own.lock().unwrap();
     for (id, task, _) in all.w.proposed.lock().unwrap().iter() {
-        let times = |of: fn(&Pressed) -> &Vec<String>| {
-            told.iter().flat_map(of).filter(|i| *i == id).count()
-        };
-        let stands = times(|p| &p.answers) - times(|p| &p.undone);
-        assert!(stands <= 1, "{id} was answered twice");
+        let did: Vec<&Did> = log
+            .iter()
+            .filter(|(l, _)| l == id)
+            .map(|(_, d)| d)
+            .collect();
+        // An answer, its undo, an answer: never two of a kind in a row.
+        let in_turn = did.iter().enumerate();
+        let mut in_turn = in_turn.map(|(n, d)| (n % 2 == 1) == (**d == Did::Undone));
+        assert!(in_turn.all(|right| right), "{id}: {did:?}");
+        // The last one stands: the lesson waits only when it has no answer. Nothing else takes it, but its drop.
+        let last = did.last().filter(|d| ***d != Did::Undone);
         let dropped = told.iter().any(|p| p.told.dropped.contains(task));
         let waits = s.waiting.iter().any(|e| e.id == *id);
-        assert_eq!(waits, stands == 0 && !dropped, "{id} of {task}");
-        // One that was only ever kept, and is: its last note is there, unless the user removed it.
-        if stands == 1 && !told.iter().any(|p| p.declined.contains(id)) {
-            let made = told.iter().flat_map(|p| &p.notes).filter(|(l, _)| l == id);
-            let there = |n: &String| s.notes.iter().any(|x| x.id == *n) || own.1.contains(n);
-            assert!(
-                made.map(|(_, n)| n).any(there),
-                "{id} was kept and has no note"
-            );
+        assert_eq!(waits, last.is_none() && !dropped, "{id} of {task}: {did:?}");
+        // And the note of just this last yes is there, unless the user removed it.
+        if let Some(Did::Kept(note)) = last {
+            let there = s.notes.iter().any(|n| n.id == *note) || own.1.contains(note);
+            assert!(there, "{id} was kept and has no note: {did:?}");
         }
     }
 }

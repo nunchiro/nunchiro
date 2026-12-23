@@ -52,8 +52,6 @@ declare module '../index' {
     'notes.merge.nothingSaved': true;
     'notes.err.gone': true;
     'notes.err.answered': true;
-    'notes.err.changed': true;
-    'notes.err.open': true;
     'notes.err.twoWeeks': true;
     'notes.err.waits': true;
     'notes.err.unknown': true;
@@ -115,8 +113,6 @@ export const en = {
   "notes.merge.nothingSaved": "Nothing is saved from a branch you drop",
   "notes.err.gone": "This lesson no longer waits.",
   "notes.err.answered": "This lesson was already answered.",
-  "notes.err.changed": "This changed since it was shown. Look at it again.",
-  "notes.err.open": "A lesson still waits for its answer.",
   "notes.err.twoWeeks": "Both folders have lessons of a week, and the older ones have answers that can still be undone. Close them first.",
   "notes.err.waits": "Not kept, the lesson still waits: {reason}.",
   "notes.err.unknown": "It is not known whether this was saved. Look at the notes.",

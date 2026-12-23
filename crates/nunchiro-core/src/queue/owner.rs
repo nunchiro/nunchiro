@@ -389,18 +389,6 @@ pub enum OwnerAsk {
         target: String,
         at: u64,
     },
-    /// The lessons that the core chose for this week in `place` (`ledger::lessons`), each answered by its own id with
-    /// `Request::Note`. Worked out at each look of this Mac's window; never stored in the queue, so its list of kinds
-    /// (`OWNER_KINDS`) does not name it.
-    Lessons {
-        place: PathBuf,
-        lessons: Vec<crate::ledger::lessons::WeekLesson>,
-        /// How many wait in this project, those of the week too.
-        waiting: usize,
-        /// The list of all projects takes no proposal now.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        full: bool,
-    },
     /// A kind this build does not know: a newer core's, read by an older CLI or window. Never stored (the store sets
     /// such an item aside on load, `OWNER_KINDS`), never answered with a yes: it reads as "answer this on a supported
     /// Mac", so a reader keeps the rest of the snapshot instead of failing on it.
@@ -503,7 +491,6 @@ impl OwnerAsk {
             | OwnerAsk::HandsFill { .. }
             | OwnerAsk::MachinePolicy { .. }
             | OwnerAsk::EffectUnknown { .. }
-            | OwnerAsk::Lessons { .. }
             | OwnerAsk::Unknown => false,
         }
     }
@@ -604,10 +591,6 @@ fn owner_text(ask: &OwnerAsk) -> String {
         OwnerAsk::ConfigChange {
             model_adopt: None, ..
         } => "Change staffing style?".into(),
-        OwnerAsk::Lessons { place, .. } => format!(
-            "choose which lessons of {} to keep",
-            place.file_name().unwrap_or_default().to_string_lossy()
-        ),
         _ => owner_text_more(ask),
     }
 }
@@ -976,34 +959,6 @@ pub(crate) fn card_fits(ask: &OwnerAsk) -> bool {
     owner_text(ask).len() <= super::OWNER_TEXT
 }
 
-impl Decision {
-    pub(crate) fn owner(id: String, session: &str, ask: OwnerAsk, at: u64) -> Self {
-        Decision {
-            id,
-            session_id: session.into(),
-            scope: "owner".into(),
-            kind: Kind::Owner,
-            text: owner_text(&ask),
-            choices: vec![],
-            sources: BTreeSet::from(["owner".into()]),
-            observed_at: at,
-            actionable: true,
-            reconciled: false,
-            hook_event_id: None,
-            screen_text: None,
-            owner: Some(ask),
-            risky: true,
-            deny_note: false,
-            allow_always: None,
-            allow_scope: None,
-            tool: None,
-            outward: None,
-            after_reading: None,
-            terminal_only: false,
-        }
-    }
-}
-
 impl Queue {
     /// The core home this queue is stored in.
     pub(crate) fn home(&self) -> &Path {
@@ -1062,7 +1017,30 @@ impl Queue {
             .filter(|i| same(i))
             .map(|i| i.id.clone())
             .collect();
-        let item = Decision::owner(store::new_id()?, session, ask.clone(), now_ms());
+        let text = owner_text(&ask);
+        let item = Decision {
+            id: store::new_id()?,
+            session_id: session.into(),
+            scope: "owner".into(),
+            kind: Kind::Owner,
+            text,
+            choices: vec![],
+            sources: BTreeSet::from(["owner".into()]),
+            observed_at: now_ms(),
+            actionable: true,
+            reconciled: false,
+            hook_event_id: None,
+            screen_text: None,
+            owner: Some(ask.clone()),
+            risky: true,
+            deny_note: false,
+            allow_always: None,
+            allow_scope: None,
+            tool: None,
+            outward: None,
+            after_reading: None,
+            terminal_only: false,
+        };
         let id = item.id.clone();
         self.change(|q| {
             q.disk.owner.retain(|i| !same(i));

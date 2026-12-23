@@ -11,7 +11,6 @@
 use super::redact::sanitize_line;
 use super::{Ledger, Lesson, Task, TaskAsk, View, Who, ops};
 use crate::notes::{self, Note, Notes, Scope, Stored};
-use crate::queue::{Decision, OwnerAsk};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -30,10 +29,8 @@ const CARD_MAX: usize = 2;
 
 /// Whether the seat had read outside content when it proposed. What the core cannot tell is `NotKnown`, never `None`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[cfg_attr(test, schemars(rename = "LessonOutside"))]
 #[serde(rename_all = "snake_case")]
-pub enum Outside {
+pub(crate) enum Outside {
     None,
     Tool,
     Web,
@@ -77,7 +74,7 @@ pub(crate) struct Week {
 pub(crate) struct Item {
     /// Of the lesson.
     pub id: String,
-    /// New each time the item is chosen, answered or undone. Every press names it, so a late or a second one does nothing.
+    /// New after every change of the item. Every press names it, so a late or a second one does nothing.
     pub no: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
@@ -107,10 +104,13 @@ fn number(id: &str) -> u32 {
     id.get(1..).and_then(|n| n.parse().ok()).unwrap_or(u32::MAX)
 }
 
+fn bytes(waiting: &[Entry]) -> usize {
+    serde_json::to_vec(waiting).map_or(usize::MAX, |b| b.len())
+}
+
 /// Whether the next proposal is refused for want of room.
 pub(super) fn full(waiting: &[Entry]) -> bool {
-    let bytes = serde_json::to_vec(waiting).map_or(usize::MAX, |b| b.len());
-    waiting.len() >= WAITING_MAX || bytes.saturating_add(ENTRY_ROOM) > BYTES_MAX
+    waiting.len() >= WAITING_MAX || bytes(waiting).saturating_add(ENTRY_ROOM) > BYTES_MAX
 }
 
 impl Stored {
@@ -121,19 +121,29 @@ impl Stored {
 
     /// The note `id` was used again or edited: it is the user's own now, and no undo takes it away.
     pub(crate) fn used(&mut self, id: &str) {
-        let answers = self.weeks.iter_mut().flat_map(|w| &mut w.items);
-        let kept = answers.filter_map(|i| i.answer.as_mut()?.kept.as_mut());
-        kept.filter(|k| k.note == id).for_each(|k| k.own = false);
+        for item in self.weeks.iter_mut().flat_map(|w| &mut w.items) {
+            let kept = item.answer.as_mut().and_then(|a| a.kept.as_mut());
+            if let Some(kept) = kept.filter(|k| k.own && k.note == id) {
+                kept.own = false;
+                item.no = self.next;
+                self.next += 1;
+            }
+        }
     }
 
-    /// Takes the lesson `id` from the list to answer it. `no`: what the window showed (a merge card shows none).
+    /// Takes the lesson `id` from the list to answer it. `no`: what the window showed. A merge card shows none: its yes
+    /// counts only while the item is as the week chose it, so while nobody answered it since.
     fn take(&mut self, id: &str, no: Option<u32>) -> Result<Entry, String> {
         let item = self.item(id).map(|i| (i.no, i.answer.is_some()));
         if item.is_some_and(|(_, answered)| answered) {
             return Err(ANSWERED.into());
         }
         let at = self.waiting.iter().position(|e| e.id == id).ok_or(GONE)?;
-        if no.is_some() && no != item.map(|(no, _)| no) {
+        let shown = match item {
+            Some(_) => no.or(self.waiting[at].shown),
+            None => no,
+        };
+        if shown != item.map(|(no, _)| no) {
             return Err(CHANGED.into());
         }
         Ok(self.waiting.remove(at))
@@ -160,7 +170,11 @@ impl Stored {
         for week in &mut self.weeks {
             week.items.retain_mut(|i| match &mut i.answer {
                 Some(a) => {
-                    a.dropped |= gone(&a.entry.task);
+                    if !a.dropped && gone(&a.entry.task) {
+                        a.dropped = true;
+                        i.no = self.next;
+                        self.next += 1;
+                    }
                     true
                 }
                 None => waiting.iter().any(|e| e.id == i.id),
@@ -168,8 +182,9 @@ impl Stored {
         }
     }
 
-    /// A new week for each project where one is due and a lesson waits. Whether anything changed.
-    fn new_weeks(&mut self, now: u64) -> bool {
+    /// A new week for each project where one is due, a lesson waits and the folder is `there`: answers of a project that
+    /// is away can still be undone when it comes back. Whether anything changed.
+    fn new_weeks(&mut self, now: u64, mut there: impl FnMut(&Path) -> bool) -> bool {
         let projects: BTreeSet<PathBuf> = self.waiting.iter().map(|e| e.project.clone()).collect();
         let mut changed = false;
         for project in projects {
@@ -181,6 +196,9 @@ impl Stored {
                 }
                 Some(w) if now - w.made < WEEK_MS => continue,
                 _ => {}
+            }
+            if !there(&project) {
+                continue;
             }
             let here = self.waiting.iter_mut().filter(|e| e.project == project);
             let mut next: Vec<&mut Entry> = here.collect();
@@ -285,13 +303,15 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
         if answers.any(|i| i.answer.as_ref().is_some_and(|a| same(&a.entry))) {
             return Err("the user answered this lesson this week".into());
         }
-        if full(&s.waiting) {
-            return Err("the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed".into());
-        }
+        let is_full = full(&s.waiting);
         let id = format!("l{}", s.next);
         entry.id = id.clone();
         s.next += 1;
         s.waiting.push(entry);
+        // The second look: not every field has a limit of its own.
+        if is_full || bytes(&s.waiting) > BYTES_MAX {
+            return Err("the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed".into());
+        }
         Ok(id)
     });
     added.map(|(id, _)| id)
@@ -467,15 +487,26 @@ pub(crate) fn close_week(home: &Path, nos: &[u32]) -> Result<Vec<Note>, String> 
     done.map(|(_, all)| all)
 }
 
+/// Whether the project's folder answers now. A disk that hangs costs one bounded wait, and unknown is no.
+pub(crate) fn folder_is_there(project: &Path) -> bool {
+    use crate::tree::{FOLDER_CHECK_BOUND, FolderState, folder_state_within};
+    folder_state_within(project, FOLDER_CHECK_BOUND) == FolderState::Ok
+}
+
 /// The core's regular pass, off the registry lock. The choice is tried on a copy first, so that the lock and the ledger
-/// are used only when a week is due. A write that fails is tried again by the next pass.
-pub(crate) fn weekly(home: &Path, now: u64) -> Result<(), String> {
+/// are used only when a week is due, and `look` asks the disk about a folder that is due before any lock. A write that
+/// fails is tried again by the next pass.
+pub(crate) fn weekly(home: &Path, now: u64, look: impl Fn(&Path) -> bool) -> Result<(), String> {
     let notes = Notes::open(home);
-    if !notes.read()?.new_weeks(now) {
+    let mut there = BTreeSet::new();
+    if !notes
+        .read()?
+        .new_weeks(now, |p| look(p) && there.insert(p.to_path_buf()))
+    {
         return Ok(());
     }
     let made = notes.change(|s| {
-        s.new_weeks(now);
+        s.new_weeks(now, |p| there.contains(p));
         Ok(())
     });
     made.map(drop)
@@ -513,146 +544,6 @@ pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
     });
     if let Err(e) = left {
         eprintln!("lessons of dropped tasks not removed: {e}");
-    }
-}
-
-/// One lesson of a week, as the window shows it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct WeekLesson {
-    pub id: String,
-    /// Every press on it names this number.
-    pub no: u32,
-    pub state: WeekState,
-    pub text: String,
-    pub task: String,
-    /// None: the ledger has the task no more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    pub role: String,
-    pub at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<String>,
-    pub outside: Outside,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cites: Option<String>,
-    /// The cited file is not in the project.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub missing: bool,
-    /// An undo takes the note away too.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub undo_removes_note: bool,
-    /// Kept, and a brief can have the note now.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub in_briefs: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum WeekState {
-    Waits,
-    Kept,
-    /// Also when the note of a yes was removed since.
-    NotKept,
-}
-
-/// Whether the project's folder answers. A disk that hangs costs one bounded wait, not the window's loop.
-fn folder_is_there(project: &Path) -> bool {
-    (0..5).any(|again| {
-        // Another window looks at the same folder at this moment: that reads as offline too, and is over at once.
-        std::thread::sleep(std::time::Duration::from_millis(again));
-        use crate::tree::{FOLDER_CHECK_BOUND, FolderState, folder_state_within};
-        let state = folder_state_within(project, FOLDER_CHECK_BOUND);
-        !matches!(state, FolderState::Missing | FolderState::Offline)
-    })
-}
-
-/// The week of each project that still shows something, from one reading of the file. It looks at the disk for the cited
-/// files, so it is never called under the registry lock. A project whose folder is not there has none.
-// ponytail: reads notes.json at each look of a window; keep it by mtime if that shows.
-pub(crate) fn week_cards(home: &Path) -> Vec<Decision> {
-    let Ok(s) = Notes::open(home).read() else {
-        return vec![];
-    };
-    let there = |w: &&Week| !w.items.is_empty() && folder_is_there(&w.project);
-    let weeks: Vec<&Week> = s.weeks.iter().filter(there).collect();
-    if weeks.is_empty() {
-        return vec![];
-    }
-    let tasks = Ledger::open(home).list().unwrap_or_default();
-    let notes = notes::listed(s.notes.clone());
-    let full = full(&s.waiting);
-    let lesson = |i: &Item| {
-        let kept = i.answer.as_ref().and_then(|a| a.kept.as_ref());
-        let note = kept.and_then(|k| notes.iter().find(|l| l.note.id == k.note));
-        let e = match &i.answer {
-            Some(a) => &a.entry,
-            None => s.waiting.iter().find(|e| e.id == i.id)?,
-        };
-        let gone = |file| e.project.join(file).symlink_metadata().is_err();
-        Some(WeekLesson {
-            id: i.id.clone(),
-            no: i.no,
-            state: match (&i.answer, note) {
-                (None, _) => WeekState::Waits,
-                (_, Some(_)) => WeekState::Kept,
-                _ => WeekState::NotKept,
-            },
-            text: e.lesson.text.clone(),
-            task: e.task.clone(),
-            title: tasks
-                .iter()
-                .find(|t| t.id == e.task)
-                .map(|t| t.title.clone()),
-            role: e.lesson.role.clone(),
-            at: e.lesson.at,
-            evidence: e.evidence.clone(),
-            outside: e.outside,
-            cites: e.lesson.cites.clone(),
-            missing: e.lesson.cites.as_ref().is_some_and(gone),
-            undo_removes_note: note.is_some() && kept.is_some_and(|k| k.own),
-            in_briefs: note.is_some_and(|l| !l.missing),
-        })
-    };
-    let card = |w: &Week| {
-        let ask = OwnerAsk::Lessons {
-            lessons: w.items.iter().filter_map(lesson).collect(),
-            waiting: s.waiting.iter().filter(|e| e.project == w.project).count(),
-            full,
-            place: w.project.clone(),
-        };
-        let id = format!("lessons:{}", w.project.display());
-        Decision::owner(id, "core", ask, w.made)
-    };
-    weeks.into_iter().map(card).collect()
-}
-
-/// Puts the weeks into the snapshot of this Mac's own window; a paired device gets none. One counts as waiting only while
-/// a lesson in it has no answer.
-pub(crate) fn show_weeks(
-    home: &Path,
-    device: &crate::queue::view::Device,
-    snapshot: &mut crate::api::Reply,
-) {
-    if !device.mac {
-        return;
-    }
-    let crate::api::Reply::Snapshot {
-        owner_decisions,
-        asks,
-        ..
-    } = snapshot
-    else {
-        return;
-    };
-    for card in week_cards(home) {
-        let waits = |l: &WeekLesson| l.state == WeekState::Waits;
-        if matches!(&card.owner, Some(OwnerAsk::Lessons { lessons, .. }) if lessons.iter().any(waits))
-        {
-            asks.push(crate::queue::view::view(&card, device));
-        }
-        owner_decisions.push(card);
     }
 }
 

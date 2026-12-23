@@ -59,19 +59,12 @@ const MEMORY: &[&str] = &[
     "USER.md",
 ];
 /// Lines in a gate file that name memory but decide nothing: the op name a session's token may call (its handler checks
-/// it), night tidy's Discard, which drops a proposal and keeps every bot's index as it is, and the name of the owner item
-/// of the week's lessons, which gets no button and the tier that no phone answers.
+/// it), and night tidy's Discard, which drops a proposal and keeps every bot's index as it is.
 const NOT_GATES: &[(&str, &str)] = &[
     ("sessions/agent_calls.rs", "\"bot_memory\","),
     (
         "sessions/answer.rs",
         "if let Ok(m) = team.bot_memory(bot) {",
-    ),
-    ("queue/view.rs", "(\"lessons\", PhoneTier::T3b),"),
-    ("queue/view.rs", "| OwnerAsk::Lessons { .. }"),
-    (
-        "queue/view.rs",
-        "OwnerAsk::Lessons { .. } => (Shape::Confirm, vec![], vec![], None),",
     ),
 ];
 

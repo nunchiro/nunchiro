@@ -142,11 +142,9 @@ impl Sessions {
             file["orchestration"] = serde_json::to_value(*o).map_err(|e| e.to_string())?;
         }
         // Ticket 250: `null` removes the key; the file's other feature keys stay as they are.
-        if let Some(patch) = rewritten_features {
-            let mut stored = match file.get("features") {
-                Some(serde_json::Value::Object(m)) => m.clone(),
-                _ => serde_json::Map::new(),
-            };
+        if let Some(mut patch) = rewritten_features {
+            let mut stored = file["features"].as_object().cloned().unwrap_or_default();
+            crate::staffing::facts::keep_paid_off(&stored, &next.features, &mut patch);
             // V2.5-77: refuse a patch that grows the map past the cap; an over-cap file may still shrink or rewrite.
             let after = patch.iter().fold(stored.len(), |n, (k, v)| {
                 match (v.is_null(), stored.contains_key(k)) {
@@ -250,6 +248,12 @@ impl Sessions {
             }
             if k == crate::team::MEMORY_KEY && !v.is_null() {
                 crate::team::check_memory_settings(v)?;
+            }
+            // Both only while every account is known. Paid use can always be turned off.
+            if k == crate::accounts::billing::AUTO_KEY
+                || (k == crate::staffing::OVERFLOW_KEY && v["enabled"] == true)
+            {
+                crate::accounts::auto::check_save(&self.home)?;
             }
             // ORCH-2 K7: the depth fence. This save is the owner's alone: `check_agent` refuses it to a session (also its
             // CLI), the browser roles and the remote list never forward this key.

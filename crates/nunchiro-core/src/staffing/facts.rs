@@ -88,7 +88,10 @@ pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
         PACE_LEARN_KEY if !value.is_boolean() => {
             Err(format!("{PACE_LEARN_KEY}: expected true or false"))
         }
-        OVERFLOW_KEY if !Overflow::deserialize(value).is_ok_and(|o| o.valid()) => {
+        // Serde would also read a plain list, which the rules that look for `enabled` by its name do not see.
+        OVERFLOW_KEY
+            if !value.is_object() || !Overflow::deserialize(value).is_ok_and(|o| o.valid()) =>
+        {
             Err("invalid team.overflow settings".into())
         }
         billing::AUTO_KEY | billing::METERED_KEY => billing::check_pools(key, value),
@@ -112,13 +115,40 @@ pub fn pace_learn(features: &BTreeMap<String, Value>) -> bool {
         .unwrap_or(true)
 }
 
-/// The stored overflow cap, when it is on: a value this build cannot read, or either cap 0, is off.
+/// The stored overflow cap, when it is on: a value this build cannot read, or either cap 0, is off. So is paid use
+/// while the owner's list of accounts (`accounts.auto`) cannot be read: the choice, the reservation and the last check
+/// all ask here.
 pub fn overflow(features: &BTreeMap<String, Value>) -> Option<Overflow> {
+    overflow_limits(features)
+        .filter(|o| o.enabled && billing::auto_list(features) != billing::AutoList::Unreadable)
+}
+
+/// A list that cannot be read keeps paid use off. The save that repairs it turns that off for good, unless it has the
+/// owner's own choice of it. `file` and `held` (the running core's) differ after an edit by hand.
+pub(crate) fn keep_paid_off(
+    file: &serde_json::Map<String, Value>,
+    held: &BTreeMap<String, Value>,
+    patch: &mut BTreeMap<String, Value>,
+) {
+    let now = |key: &str| [file.get(key), held.get(key)].into_iter();
+    if patch.contains_key(billing::AUTO_KEY)
+        && !patch.contains_key(OVERFLOW_KEY)
+        && now(billing::AUTO_KEY).any(billing::unreadable)
+        && let Some(paid) = now(OVERFLOW_KEY).flatten().find(|v| v.is_object())
+    {
+        let mut paid = paid.clone();
+        paid["enabled"] = false.into();
+        patch.insert(OVERFLOW_KEY.into(), paid);
+    }
+}
+
+/// The stored caps, both set, whether paid use is on or off.
+pub(crate) fn overflow_limits(features: &BTreeMap<String, Value>) -> Option<Overflow> {
     let value = features.get(OVERFLOW_KEY)?;
     check_feature(OVERFLOW_KEY, value).ok()?;
     Overflow::deserialize(value)
         .ok()
-        .filter(|o| o.enabled && o.per_run_micro_usd > 0 && o.per_day_micro_usd > 0)
+        .filter(|o| o.per_run_micro_usd > 0 && o.per_day_micro_usd > 0)
 }
 
 /// The attributes of the role a seat is for. Rules key on these, never on the role's name.
@@ -350,18 +380,20 @@ impl OverflowFacts {
         {
             return Some("metered");
         }
-        let Some(available) = self
-            .available_micro_usd
-            .filter(|_| pool.signed_in == SignedIn::Yes)
-        else {
+        let Some(left) = self.left().filter(|_| pool.signed_in == SignedIn::Yes) else {
             return Some("provider_unverified");
         };
-        let remaining = self
+        (left == 0).then_some("overflow_spent")
+    }
+
+    /// What can still be reserved today: 0 when it is not enough for one run. None: the credits are not known.
+    pub(crate) fn left(&self) -> Option<u64> {
+        let left = self
             .per_day_micro_usd
             .saturating_sub(self.spent_micro_usd)
-            .min(available)
+            .min(self.available_micro_usd?)
             .saturating_sub(self.reserved_micro_usd);
-        (remaining < self.per_run_micro_usd).then_some("overflow_spent")
+        Some(left * u64::from(left >= self.per_run_micro_usd))
     }
 }
 

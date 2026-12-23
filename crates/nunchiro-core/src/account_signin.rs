@@ -257,6 +257,8 @@ fn start(
                         fell_back: false,
                         checking: false,
                         plan: None,
+                        billing: None,
+                        folder_unreadable: false,
                     }),
                 },
                 folder: folder.clone(),
@@ -375,6 +377,8 @@ fn run(home: &Path, key: &str, agent: Agent, folder: &Path, id: &str, label: &st
         fell_back: false,
         checking: false,
         plan: None,
+        billing: None,
+        folder_unreadable: false,
     };
     let mut saved = true;
     let account = match (created, signed) {

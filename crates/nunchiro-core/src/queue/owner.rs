@@ -598,7 +598,7 @@ fn owner_text(ask: &OwnerAsk) -> String {
 pub const UNKNOWN_ASK: &str =
     "Answer this on a supported Mac: this version does not know this kind of ask.";
 /// Why a merge card is asked though "Into main: ask me" is off, and how to set a judge.
-const MERGE_NO_JUDGE: &str = " (\"Into main: ask me\" is off, but no test command is set for this place, so the merge still asks you; set one with `nunchiro task judge \"<command>\" --project DIR` or in Settings > Team > How this place works)";
+const MERGE_NO_JUDGE: &str = " (\"Into main: ask me\" is off, but no test command is set for this place, so the merge still asks you; set one with `nunchiro task judge \"<command>\" --project DIR` or in Settings > Staffing > How this place works)";
 /// Why a merge card is asked though "Into main: ask me" is off: the project's remote on a host is gone.
 const MERGE_HOST_GONE: &str = " (\"Into main: ask me\" is off, but this project's remote on a host is gone, so the merge asks you: its way into main was a pull request)";
 

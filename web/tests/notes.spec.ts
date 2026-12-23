@@ -107,7 +107,7 @@ test('notes_merge_no_judge: a card asked because the place has no test command s
   const item = MERGE(core.project('demo-shop'));
   await mock(app, (r) => (r.op === 'task' ? { type: 'tasks', tasks: [] } : { type: 'notes', notes: [] }), () => [{ ...item, owner: { ...item.owner, reason: 'no_judge' } }]);
   const c = await openCard(app);
-  await expect(c).toContainText('no test command is set for this place, so this merge still asks you. Set one in Settings > Team > How this place works (Judge).');
+  await expect(c).toContainText('no test command is set for this place, so this merge still asks you. Set one in Settings > Staffing > How this place works (Judge).');
   await expect(c).not.toContainText('remote on a host is gone');
 });
 

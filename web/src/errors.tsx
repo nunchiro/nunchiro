@@ -372,6 +372,9 @@ const SAYS_ALL: Key[] = [
   'settings.scope.errUncertain',
   'settings.scope.errLocalOnly',
   'settings.err.changed',
+  'autoUse.incomplete',
+  'autoUse.offRefusal',
+  'autoUse.max',
   'settings.err.loading',
 ];
 

@@ -603,3 +603,46 @@ fn openrouter_meter_serializes_launches_and_refuses_corrupt_ledger() {
     assert_eq!(reserve().unwrap_err(), "overflow_spent");
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
 }
+
+#[test]
+fn what_is_left_today_is_the_limit_less_what_is_used_and_never_more_than_the_credits() {
+    use serde_json::json;
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path();
+    let store = |enabled: bool, day: u64| {
+        let limits = json!({"enabled": enabled, "mode": "per_day", "per_run_micro_usd": 6, "per_day_micro_usd": day, "harness": "codex"});
+        let settings = json!({"features": {"team.overflow": limits}});
+        std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    };
+    test_balance(home, 100, false);
+    assert_eq!(meter::left(home), None, "no limit");
+    store(true, 0);
+    assert_eq!(meter::left(home), None, "no day limit");
+    store(true, 20);
+    assert_eq!(meter::left(home), Some(20));
+    store(false, 20);
+    assert_eq!(meter::left(home), Some(20), "also while it is off");
+    let day = now_ms() / 86_400_000;
+    let hold = json!({"day": day, "amount": 6, "credits_before_micro_usd": 100, "usage_before_micro_usd": 900, "ended": false});
+    let ledger = json!({"day": day, "spent": 5, "holds": {"held": hold}});
+    let path = home.join("openrouter-spend.json");
+    std::fs::write(&path, ledger.to_string()).unwrap();
+    assert_eq!(meter::left(home), Some(9), "5 spent and 6 reserved");
+    test_balance(home, 4, false);
+    assert_eq!(meter::left(home), Some(0), "4 credits, and 6 are reserved");
+    test_balance(home, 17, false);
+    assert_eq!(meter::left(home), Some(9), "the limit is less");
+    test_balance(home, 13, false);
+    assert_eq!(meter::left(home), Some(7), "the credits are less");
+    test_balance(home, 11, false);
+    assert_eq!(
+        meter::left(home),
+        Some(0),
+        "5 are not enough for a run of 6"
+    );
+    std::fs::write(&path, "broken").unwrap();
+    assert_eq!(meter::left(home), Some(0), "nobody knows what was spent");
+    std::fs::remove_file(&path).unwrap();
+    test_balance(home, 100, true);
+    assert_eq!(meter::left(home), None, "an old balance");
+}

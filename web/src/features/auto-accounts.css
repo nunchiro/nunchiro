@@ -1,0 +1,98 @@
+/* "Auto may use" (features/AutoAccounts.tsx): the approved page's list in the settings card: no rules between the rows. */
+.settings[role='region'] .auto-use > .scard {
+  padding: var(--sp-6) 0;
+}
+.auto-row {
+  display: grid;
+  grid-template-columns: var(--check) 150px minmax(0, 1fr);
+  gap: var(--sp-12);
+  align-items: center;
+  padding: var(--sp-6) var(--row-px);
+  font-size: var(--fs-13);
+  line-height: 20px;
+  color: var(--text);
+}
+.auto-row[data-can]:hover {
+  background: var(--tint-1);
+}
+.auto-row:has(> input:focus-visible) > input {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.auto-name {
+  overflow-wrap: anywhere;
+}
+.auto-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-12);
+  min-width: 0;
+}
+.auto-say {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.auto-say .swhy-fix {
+  margin-left: var(--sp-8);
+}
+.auto-right {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.auto-right[data-low] {
+  color: var(--warn-text);
+}
+.auto-mu {
+  color: var(--muted);
+}
+/* A row that is off is quiet, and still readable: muted words, not half strength. */
+.auto-row[data-off] > .auto-name,
+.auto-row[data-off] .auto-right {
+  color: var(--muted);
+}
+.auto-row[data-off] .auto-bar {
+  opacity: 0.5;
+}
+.auto-bar {
+  display: block;
+  height: 4px;
+  border-radius: var(--r-2);
+  background: var(--tint-3);
+  overflow: hidden;
+}
+.auto-bar::after {
+  content: '';
+  display: block;
+  width: var(--left);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--muted);
+}
+.auto-bar[data-low]::after {
+  background: var(--light-warn);
+}
+.auto-notes,
+.settings[role='region'] .auto-use .auto-err {
+  padding: var(--sp-6) var(--row-px);
+  font-size: var(--fs-12);
+  line-height: 18px;
+}
+.auto-notes {
+  color: var(--warn-text);
+}
+.auto-notes > p {
+  margin: 0;
+}
+/* Narrow: what the row says goes under its name. */
+@container settings (max-width: 720px) {
+  .auto-row {
+    grid-template-columns: var(--check) minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .auto-info {
+    grid-column: 2;
+  }
+}

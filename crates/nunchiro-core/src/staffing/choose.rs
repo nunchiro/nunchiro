@@ -943,7 +943,7 @@ fn refuse(ask: &Ask, rejected: Vec<Rejected>, retry_at_ms: Option<u64>) -> Route
             format!("{role} needs more access than this place and its starter allow."),
         )
     } else if ask.place.different_maker && only(&["same_maker"]) {
-        ("same_maker","Sign in to a second provider and trust this folder, or turn off cross-family review in Team settings.".into())
+        ("same_maker","Sign in to a second provider and trust this folder, or turn off cross-family review in Staffing settings.".into())
     } else if only(&PROVIDER) {
         (
             "no_provider",

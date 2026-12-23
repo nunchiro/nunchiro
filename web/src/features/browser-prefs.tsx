@@ -12,7 +12,7 @@ import { TABLES, type Key, type T } from '../i18n';
 import { ErrorLine } from '../errors';
 import { imeKey } from '../keys';
 import { registerSettingsPage, registerSettingsSection } from './registry';
-import { CHANGED, changeTogether, useCoreFeature, useFeatureSetting, type Undo } from '../settings/useFeatureSetting';
+import { changeTogether, useCoreFeature, useFeatureSetting, useTypedText, type Undo } from '../settings/useFeatureSetting';
 import { Reset, Row, Sec, SecReset, Seg, Select, Stepper, Switch, Why, WhyFix } from '../settings/shell/Row';
 import { PANE_URLS } from './macos-perms';
 import { SHOW_ON_AGENT_NAV } from '../pane/auto';
@@ -60,24 +60,22 @@ const LIST = { listStyle: 'none', padding: 0, margin: 0 } as const;
 const GROW = { flex: 1 } as const;
 
 function Home({ t }: { t: T }) {
-  const [home, setHome, error, retry] = useCoreFeature<string>('browser.home_page', '');
-  const [draft, setDraft] = useState<string | null>(null);
-  useEffect(() => void (error === CHANGED && setDraft(null)), [error]);
-  // A refused text stays in the field. Leaving the field must not send it again: a newer page may be stored by then.
-  const refused = useRef<string | null>(null);
-  const text = draft ?? home;
+  const [home, setHome, error, retry, , , , edit] = useCoreFeature<string>('browser.home_page', '');
+  const { typed, type, save: send, drop, refused } = useTypedText(edit);
+  const text = typed?.text ?? home;
   const bad = text.trim() !== '' && !homeUrl(text);
-  const save = () => {
-    if (draft === null || bad) return;
-    void setHome(draft.trim() ? homeUrl(draft) : null).then((ok) => (ok ? setDraft(null) : (refused.current = draft)));
+  const save = (leaving = false) => {
+    if (bad) return;
+    const url = homeUrl(text);
+    send(url, url ?? '', home, leaving);
   };
   return (
     <Row
       label={t('bprefs.home')}
       desc={bad ? <span role="alert">{t('bprefs.homeBad')}</span> : t('bprefs.homeDesc')}
       setting="browserHome"
-      extra={<ErrorLine t={t} error={error} retry={retry} className="err" />}
-      reset={<Reset t={t} label={t('bprefs.home')} show={home !== ''} run={() => void setHome(null).then(() => setDraft(null))} />}
+      extra={<ErrorLine t={t} error={error || refused} retry={retry} className="err" />}
+      reset={<Reset t={t} label={t('bprefs.home')} show={home !== ''} run={() => void setHome(null).then((ok) => ok && drop())} />}
       control={
         <input {...PLAIN}
           type="url"
@@ -88,8 +86,8 @@ function Home({ t }: { t: T }) {
           placeholder="https://"
           value={text}
           spellCheck={false}
-          onChange={(e) => ((refused.current = null), setDraft(e.target.value))}
-          onBlur={() => draft !== refused.current && save()}
+          onChange={(e) => type(e.target.value, home)}
+          onBlur={() => save(true)}
           onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())}
         />
       }

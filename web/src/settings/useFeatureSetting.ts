@@ -7,7 +7,7 @@
 // - Core value: `useCoreFeature(key, fallback)` returns `[value, set, error]` inside a Settings page or section; it reads
 //   and writes the core's `settings.json` `features` over the owner-only `quit_settings` op. `set(null)` removes the key;
 //   `set` resolves to whether the core took the write: not before the first read, and not over a newer value. A reset of
-//   several keys goes through `changeTogether`: one patch, one Undo.
+//   several keys goes through `changeTogether`: one patch, one Undo. A field with typed text goes through `useTypedText`.
 //   The core refuses a key outside `^[a-z0-9]+(\.[a-z0-9_]+)+$` or a value over 4096 bytes serialised (the error comes
 //   back in `error`, nothing is written); core readers call `Settings::feature::<T>(key)`.
 // Typed definitions after T3 Code's settings model (a schema per key, a lenient decode that falls back per key):
@@ -96,7 +96,7 @@ export const CHANGED = 'setting_changed';
 const sameType = (v: unknown, fallback: unknown) => v !== undefined && v !== null && Array.isArray(v) === Array.isArray(fallback) && typeof v === typeof fallback;
 
 /** One hook's side of a save. */
-type Lane = { key: string; core: CoreClient; base: { current: Promise<Tag> | null }; loading: () => void; clear: () => void; follow: (v: unknown, reply: Promise<unknown>) => Promise<Tag> };
+type Lane = { key: string; core: CoreClient; base: { current: Promise<Tag> | null }; loading: () => void; changed: () => void; clear: (only?: string) => void; follow: (v: unknown, reply: Promise<unknown>) => Promise<Tag> };
 /** What the hook hands out for `changeTogether`: its side, the value on the page and the stored one for an Undo. */
 export type Edit = Lane & { value: unknown; fallback: unknown; old: unknown };
 /** `v` undefined: the setting is only compared, not written. */
@@ -135,6 +135,47 @@ export async function changeTogether(changes: [edit: Edit, v: unknown][], oneRul
   if (all.every(({ v }) => v === undefined)) return null;
   if (parts.every(({ edit }) => edit.base.current)) changes.forEach(([edit]) => edit.clear()); // an earlier refusal of one that is left out
   return undoable(parts);
+}
+
+/** One save of all `changes`, also of a value that equals the fallback: stored, an empty list is another choice than no
+ *  list. `seen`: settings that the changes were built on; when one of them changed since, the core refuses the save. */
+export const saveOn = (changes: [edit: Edit, v: unknown][], seen: Edit[] = []): Promise<boolean> =>
+  send([...changes.map(([edit, v]) => ({ edit, v })), ...seen.map((edit) => ({ edit, v: undefined }))]).then(() => true, () => false);
+
+/** A text typed in a field and not saved. `over`: the value that it hides on the page (undefined: it hides none). */
+type Typed = { id: string; text: string; over?: string; refused: string; held: boolean; sent?: { id: number; text: string; over?: string } };
+
+/** The one rule for a field that keeps its text until it is saved. While the text stands, so does the reason that it was
+ *  not saved (`refused`, which a later read or another save of the setting would clear from the hook's own error). A
+ *  refused text goes again on Enter or after more typing, never when the field is only left. And no text is saved over a
+ *  value that it hid: the page shows that value instead, with the "changed" line. `id` tells the fields that share one
+ *  setting apart (a name in a list), so what happens to one text never touches another. */
+export function useTypedText(edit: Edit) {
+  const [typed, setTyped] = useState<Typed | null>(null);
+  const sends = useRef(0); // each request has its own id: the text of a later one may stand by the time it is answered
+  const type = (text: string, over?: string, id = '') => setTyped((t) => (t?.id === id ? { ...t, text, held: false } : { id, text, over, refused: '', held: false }));
+  /** Sends `v`, the setting with the typed text in it. `to`: how the page shows the text once it is saved; `shown`: what
+   *  it would show without the text now. */
+  const save = (v: unknown, to: string, shown?: string, leaving = false) => {
+    const t = typed;
+    if (!t || (leaving && t.held) || t.sent?.text === t.text) return;
+    if (to === shown) {
+      if (t.refused && edit.base.current) edit.clear(t.refused);
+      return setTyped(null);
+    }
+    if (shown !== t.over) {
+      edit.changed();
+      return setTyped(null);
+    }
+    // Until its answer the page's value is this text. A failure brings back the value that the first unanswered one replaced.
+    const sent = { id: ++sends.current, text: t.text, over: t.sent ? t.sent.over : t.over };
+    setTyped({ ...t, sent, over: shown === undefined ? undefined : to });
+    void send([{ edit, v }]).then(
+      () => setTyped((now) => (now?.id !== t.id || !now.sent ? now : now.sent.id !== sent.id ? { ...now, sent: { ...now.sent, over: to } } : now.text === sent.text ? null : { ...now, sent: undefined, refused: '' })),
+      (e) => setTyped((now) => (now?.sent?.id !== sent.id ? now : rawError(e) === CHANGED ? null : { ...now, sent: undefined, over: now.sent.over, refused: rawError(e), held: now.text === sent.text })),
+    );
+  };
+  return { typed, type, save, drop: () => setTyped(null), refused: typed?.refused ?? '' };
 }
 
 /** The fourth value re-reads after a failed read (undefined once a read worked).
@@ -231,7 +272,7 @@ export function useCoreFeature<T>(
     },
     [take, load],
   );
-  const lane = useMemo<Lane>(() => ({ key, core, base, loading: () => setError((e) => e || LOADING), clear: () => setError(''), follow }), [key, core, follow]);
+  const lane = useMemo<Lane>(() => ({ key, core, base, loading: () => setError((e) => e || LOADING), changed: () => setError(CHANGED), clear: (only) => setError((e) => (only === undefined || e === only ? '' : e)), follow }), [key, core, follow]);
   // `extra`: other patch fields sent with it (ticket 456: `extensions_confirmed`).
   const set = useCallback((v: T | null, extra?: Record<string, unknown>) => send([{ edit: lane, v }], extra).then(() => true, () => false), [lane]);
   const value = pending ? pending.value : stored.value;

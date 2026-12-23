@@ -344,6 +344,9 @@ pub(crate) fn check_pools(key: &str, value: &Value) -> Result<(), String> {
     if value.is_null() {
         return Ok(());
     }
+    if key == AUTO_KEY && value.as_array().is_some_and(|l| l.len() > POOLS_MAX) {
+        return Err(format!("Auto can use at most {POOLS_MAX} accounts."));
+    }
     let listed = value
         .as_array()
         .filter(|list| list.len() <= POOLS_MAX)
@@ -374,6 +377,28 @@ pub fn listed(features: &BTreeMap<String, Value>, key: &str) -> Option<Vec<PoolI
     )
 }
 
+/// What the owner stored as `accounts.auto`. A value that cannot be read is no "not set": it starts nothing, neither a
+/// plan nor paid use (`facts::overflow`), until the owner chooses again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoList {
+    Unset,
+    Pools(Vec<PoolId>),
+    Unreadable,
+}
+
+pub fn auto_list(features: &BTreeMap<String, Value>) -> AutoList {
+    match listed(features, AUTO_KEY) {
+        Some(pools) => AutoList::Pools(pools),
+        None if unreadable(features.get(AUTO_KEY)) => AutoList::Unreadable,
+        None => AutoList::Unset,
+    }
+}
+
+/// A stored `accounts.auto` that is there and is no list of accounts.
+pub(crate) fn unreadable(auto: Option<&Value>) -> bool {
+    auto.is_some_and(|v| check_pools(AUTO_KEY, v).is_err())
+}
+
 /// The pool new sessions of `agent` use: the owner's picked account (`accounts.default.<agent>`), else "Your own".
 pub fn default_pool(features: &BTreeMap<String, Value>, agent: Agent) -> PoolId {
     let key = format!("accounts.default.{}", agent_name(agent));
@@ -387,18 +412,20 @@ pub fn default_pool(features: &BTreeMap<String, Value>, agent: Agent) -> PoolId 
 
 /// The pools `Auto` may use. A stored `accounts.auto` list is taken as it is. Absent: the default pool of each
 /// harness, and only where `plan_and_signed_in` says that pool is signed in on a verified plan. So with nothing set,
-/// `Auto` runs where the owner's own sessions already run, and never on a pool that bills per use.
+/// `Auto` runs where the owner's own sessions already run, and never on a pool that bills per use. Unreadable: none.
 pub fn auto_pools(
     features: &BTreeMap<String, Value>,
     plan_and_signed_in: &dyn Fn(&PoolId) -> bool,
 ) -> Vec<PoolId> {
-    listed(features, AUTO_KEY).unwrap_or_else(|| {
-        [Agent::Claude, Agent::Codex]
+    match auto_list(features) {
+        AutoList::Pools(pools) => pools,
+        AutoList::Unreadable => vec![],
+        AutoList::Unset => [Agent::Claude, Agent::Codex]
             .into_iter()
             .map(|agent| default_pool(features, agent))
             .filter(|pool| plan_and_signed_in(pool))
-            .collect()
-    })
+            .collect(),
+    }
 }
 
 /// The billing of `agent`'s account `id` on this Mac, from the last status probe, the owner's metered list, the

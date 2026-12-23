@@ -111,7 +111,7 @@ test('settings_team_slimmed_to_rules_and_levels: project rules and levels stay, 
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'team');
-  await expect(app.locator('.settings .phd h1')).toHaveText('Team');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Staffing');
 
   // Project rules and the Levels line remain; the worker model rows are in Bots, under Models and limits.
   const body = app.locator('.spage > .sbody');

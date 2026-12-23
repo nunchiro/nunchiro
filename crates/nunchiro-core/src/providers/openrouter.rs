@@ -818,6 +818,7 @@ pub fn status(home: &Path, refresh: bool) -> Result<OpenrouterStatus, String> {
         fresh,
         checked_at_ms,
         credits_error,
+        overflow_left_micro_usd: meter::left(home),
         harness: cfg.harness,
         overflow_cap: cfg.overflow_cap,
         hermes_installed,

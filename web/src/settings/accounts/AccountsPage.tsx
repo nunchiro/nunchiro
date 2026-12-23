@@ -26,7 +26,7 @@ import type { WithLog } from '../../picker/Picker';
 import { useMarkProviderReady } from '../onboarding/progress';
 import { DEFAULT_AGENT } from '../onboarding/state';
 import { useScope } from '../shell/scope';
-import { PINNED_ACP } from './providers';
+import { KEY_TILES, PINNED_ACP } from './providers';
 import { blockers, quoted, runningOn, shownSigned, usageAsk, type AgentPermissions } from './sections';
 import { renameAccount } from './rename';
 import { AGENTS_OFF, legacyChoice, NEW_DEFAULTS, type AgentCli } from '../agents/newDefaults';
@@ -180,7 +180,8 @@ export function AccountsPage({
     read.current = true;
     if (!name) return;
     const row = acp.find((x) => x.name === name);
-    if (row?.state == null && row?.acp && row.name !== PINNED_ACP) {
+    // A service such as OpenRouter has its card in the catalogue, too; it is no ACP agent.
+    if (row?.state == null && row && (row.acp || KEY_TILES.includes(name)) && row.name !== PINNED_ACP) {
       setSelected(ADD_ID);
       setNarrowDetail(true);
       setForm({ row, id: row.name });

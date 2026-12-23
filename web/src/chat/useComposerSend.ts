@@ -211,6 +211,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         // Two windows read the same rows: taking one is a read and a write, so it runs under a lock both windows share,
         // or both could take the row and send it twice (seen in the nightly, 2026-11-16).
         const release = () => {
+          if (leaving.has(id)) return LOOK_MS; // `send` would drop it: it moves along, or goes once the session stays
           const { row, retryIn } = nextRow(target);
           if (row) deliver(target, row);
           return retryIn;
@@ -303,6 +304,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   };
   /** A row's own button, and Ctrl+Enter with an empty box: "Send now" breaks the running turn; "Send" is a normal send. */
   const pressRow = async (target: Session, rowId: string) => {
+    if (leaving.has(target.id)) return; // before the row leaves the list: `send` sends nothing then, and the row moves along
     if (status(target) !== 'working') {
       if (asks(target) || sendingFork.current.has(target.id)) return; // the text would be taken as the answer
       const row = takeRow(target.id, rowId, target);

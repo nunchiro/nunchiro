@@ -219,6 +219,47 @@ async function holdStart(app: Page) {
   return { arm: () => void (armed = true), held: () => !!reply, release: () => reply!() };
 }
 
+test('fresh session: Send on a line that came back, while the other agent starts, keeps the line, and it moves along', async ({ app, core }) => {
+  fakeAgents(core);
+  const ops = watch(app);
+  const gate = await holdStart(app);
+  await openWindow(app);
+  const s = await start(app, core, 'claude');
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+  const list = (rows: object[], paused?: boolean) =>
+    app.evaluate(([id, q]) => {
+      const key = 'nunchiro.composer.queue.v1';
+      localStorage.setItem(key, JSON.stringify({ [id]: JSON.parse(q) }));
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    }, [s.id, JSON.stringify({ rows, paused })] as const);
+  await list([{ id: 'r1', text: 'came back' }], true);
+  const line = app.locator('.composer .qrow');
+  await line.getByRole('button', { name: '1 Delete' }).click();
+  await app.locator('.undoline').getByRole('button').click();
+  await expect(line.locator('.qkept')).toHaveText('Not sent');
+  gate.arm();
+  await openTab(app, 'Codex');
+  await rows(app).nth(1).click();
+  await app.keyboard.press('Escape');
+  await expect.poll(gate.held).toBe(true);
+  await line.getByRole('button', { name: '1 Send' }).click();
+  await app.waitForTimeout(300);
+  await expect(line.locator('.qt')).toHaveText(['came back']);
+  // A row that goes by itself is not lost then either.
+  const kept = { id: 'r1', text: 'came back', kept: true };
+  await list([kept, { id: 'r2', text: 'goes by itself' }]);
+  await app.waitForTimeout(300);
+  await expect(line.locator('.qt')).toHaveText(['came back', 'goes by itself']);
+  await list([kept]);
+  gate.release();
+
+  await expect.poll(() => running(core).map((x) => x.kind)).toEqual(['codex']);
+  await expect(app.locator('#composer')).not.toHaveAttribute('data-draft-for', s.id);
+  await expect(line.locator('.qt')).toHaveText(['came back']);
+  await expect(line.locator('.qkept')).toHaveText('Not sent');
+  expect([...ops('send_text'), ...ops('agent_prompt'), ...ops('steer_now')]).toHaveLength(0);
+});
+
 test('fresh session: Enter while the other agent starts sends nothing, and the words move with the draft', async ({ app, core }) => {
   fakeAgents(core);
   const ops = watch(app);

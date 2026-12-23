@@ -1499,6 +1499,7 @@ fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp
         agent_ended: false,
         card_due: None,
         launch: None,
+        remote: Default::default(),
         linked,
     }
 }
@@ -1983,6 +1984,7 @@ fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
         agent_ended: false,
         card_due: None,
         launch: None,
+        remote: Default::default(),
         linked: None,
     }
 }

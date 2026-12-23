@@ -1791,6 +1791,7 @@ fn resume_continues_remote_and_local_only_class_by_agent_session_id() {
     s.remote.channels.insert(
         "studio".into(),
         crate::machines::Channel {
+            link: String::new(),
             state: crate::machines::ChannelState::Down,
             error: Some("connection refused".into()),
             since_ms: 1,
@@ -1960,6 +1961,7 @@ fn remote_session_cannot_chain_onto_second_peer() {
     s.remote.channels.insert(
         "peer-b".into(),
         crate::machines::Channel {
+            link: String::new(),
             state: crate::machines::ChannelState::Up,
             error: None,
             since_ms: 1,
@@ -2875,6 +2877,7 @@ fn protocol_two_peer_accepted_for_ordinary_placed_start_and_refused_for_typed_pe
             since_ms: 1,
             local_protocol: PROTOCOL,
             remote_protocol: Some(prev_proto),
+            link: String::new(),
             remote_version: None,
             latency_ms: None,
             slot: 1,

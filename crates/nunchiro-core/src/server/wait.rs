@@ -21,6 +21,13 @@ const START_REPLY_WAIT: Duration = Duration::from_secs(120);
 /// A remote `serve restart` (`RemoteService { restart: true }`): the relay waits out the old core (`start_after_exit`,
 /// 40 s) and the next one's startup (5 s), so its caller waits longer than both.
 const RESTART_REPLY_WAIT: Duration = Duration::from_secs(60);
+/// `reply_wait`, with room for the question a Lead's core may ask the other Mac before it sends a command there. The
+/// caller cannot tell where a session id lives.
+pub(super) fn caller_wait(request: &Request) -> Duration {
+    let asks = crate::grants::names_worker(request);
+    let ask = asks.then_some(crate::sessions::remote_lead::ASK_WAIT);
+    reply_wait(request) + ask.unwrap_or_default()
+}
 pub(crate) fn reply_wait(request: &Request) -> Duration {
     if let Some((inner, extra)) = crate::machines::admission::start_envelope_inner(request) {
         return reply_wait(inner) + extra;

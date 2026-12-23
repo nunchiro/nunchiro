@@ -66,6 +66,7 @@ pub(crate) mod placement;
 mod program;
 mod read;
 mod refresh;
+pub(crate) mod remote_lead;
 mod routines;
 pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for every agent-written text of an owner card
 mod screen;
@@ -206,6 +207,7 @@ struct Entry {
     agent_ended: bool,
     // Ticket 488: the agent ended (its exit code) and its why-it-ended card waits for its last output, until this time.
     card_due: Option<(std::time::Instant, Option<i32>)>,
+    remote: remote_lead::Lead, // its name and rights on other Macs
     linked: Option<PathBuf>, // the repository a linked-worktree project reads switches from, set at start or reattach
 }
 /// V2-1b: a running session without an attached PTY: its holder and agent, as recorded.
@@ -269,10 +271,8 @@ const STALE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 /// this core: a holder from before the fix whose app was updated answers busy for as long as it lives.
 const BUSY_TRIES: u32 = 4;
 pub struct Sessions {
-    // v1a-06: remote authority expires with this local core.
-    pub(crate) remote: crate::machines::State,
+    pub(crate) remote: crate::machines::State, // v1a-06: its rights end with this core (`remote_lead` asks again)
     pub(crate) worker_slots: crate::machines::admission::SlotTable,
-    remote_epoch: String,
     start_modes: Option<Modes>, // W35: `start_with_modes`, for one `spawn`
     home: PathBuf,
     token_origins: TokenOrigins,

@@ -1,0 +1,1 @@
+- When Nunchiro restarts on this Mac, a lead keeps the workers it started on another Mac: it can still read, prompt and close them, and it sees their open questions again. Workers started before this update are lost to it one last time.

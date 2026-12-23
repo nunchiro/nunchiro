@@ -2,7 +2,7 @@
 //! `FleetSnapshot` + `ProjectPlaces` assembly from `Sessions` + `Config.projects` + `MetaFileV2`,
 //! `Request::PlaceExplain` dry-run handler, and start placement + bounded retry orchestration.
 //! Free functions only (zero `impl Sessions`, zero `Mutex<Sessions>` text) so R4/R8 ratchets stay flat.
-use super::Sessions;
+use super::{Sessions, Settings};
 use crate::{
     api::{AgentKind, Reply, Request, Response, Session, StartSession},
     caps::WebReach,
@@ -55,6 +55,10 @@ fn find_session_by_id_or_agent<'a>(sessions: &'a Sessions, id: &str) -> Option<&
 
 /// Authoritative seat classification for an existing session record.
 pub(crate) fn classify_session(sessions: &Sessions, home: &Path, meta: &Session) -> SeatClass {
+    seat_class(&sessions.settings, home, meta)
+}
+/// `classify_session` off the registry lock: it resolves the session's folder.
+pub(super) fn seat_class(settings: &Settings, home: &Path, meta: &Session) -> SeatClass {
     let bot_reach = if let Some(bot_id) = meta.teammate.as_deref() {
         match crate::team::reach::load(home, bot_id) {
             Ok(r) => r,
@@ -98,7 +102,7 @@ pub(crate) fn classify_session(sessions: &Sessions, home: &Path, meta: &Session)
         return SeatClass::Lead;
     }
     let has_bot_profile = meta.teammate.as_deref().is_some_and(|bot_id| {
-        crate::browser::active_bot_profile_ref(&sessions.settings.features, bot_id).is_some()
+        crate::browser::active_bot_profile_ref(&settings.features, bot_id).is_some()
     });
     let named_private_profile = reach.is_some_and(
         |r| matches!(r.web, WebReach::Named(k) if k != crate::caps::shared_store_key()),

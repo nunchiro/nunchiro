@@ -361,7 +361,6 @@ pub(crate) fn unwrap_explicit_local(
     Ok((*request, true))
 }
 
-#[cfg(test)]
 pub(crate) fn start_receipt_of(request: &Request) -> Option<&str> {
     match request {
         Request::Session(SessionReq::Start { receipt, .. }) => receipt.as_deref(),
@@ -649,7 +648,7 @@ fn receipt_claim(key: &ReceiptKey) -> ClaimOutcome {
         };
     }
     // DF-01: fail closed if the same lead already has an in-flight start for this receipt under
-    // an earlier origin `remote_epoch` (e.g. a slow worktree prepare that has not committed yet).
+    // another name, `store::RemoteName` (e.g. a slow worktree prepare that has not committed yet).
     if let Some(caller_id) = key.0.as_deref()
         && let Some(lead) = crate::machines::caller_lead_id(caller_id)
         && receipts.iter().any(|((other_caller, other_receipt), id)| {

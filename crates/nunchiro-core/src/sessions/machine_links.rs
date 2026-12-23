@@ -259,6 +259,7 @@ fn tear_down_channel(s: &mut Sessions, home: &Path, alias: &str) {
     s.remote.answered.remove(alias);
     s.remote.health.remove(alias);
     s.remote.transports.remove(alias);
+    super::remote_lead::machine_changed(s, alias);
     if s.remote.routes.invalidate_machine(alias)
         && let Err(e) = s.remote.routes.save(home)
     {
@@ -712,7 +713,6 @@ fn apply_unlink_locked<'a>(
             let pin = share::known_hosts(home, &key);
             let _ = fs::remove_file(&pin);
             tear_down_channel(&mut s, home, &key);
-            s.remote.children.retain(|(m, _), _| m != &key);
             let cleared = crate::ledger::Ledger::open(home).clear_default_machine(&key)?;
             meta::remove_machine(home, &key, cleared, now_ms())?;
             return Ok(Reply::Ack);

@@ -237,6 +237,41 @@ fn reply_wait_for_close_exceeds_stop_budget() {
     assert_eq!(tidy_ssh, close_ssh);
 }
 
+/// A Lead's core may ask the other Mac before the command itself: the caller waits for both, by id alone too.
+#[test]
+fn a_caller_waits_for_the_question_and_the_command_after_it() {
+    let ask = crate::sessions::remote_lead::ASK_WAIT;
+    let close = Request::Session(crate::api::SessionReq::Close { id: "s1".into() });
+    let read: Request = serde_json::from_value(
+        serde_json::json!({"op":"agent_read","id":"s1","source":"screen","lines":1}),
+    )
+    .unwrap();
+    for inner in [close, read] {
+        let named = Request::Machine(crate::api::MachineReq::Remote {
+            machine: "other".into(),
+            user: None,
+            request: Box::new(inner.clone()),
+        });
+        let ssh = crate::machines::ssh_limit(&inner);
+        for request in [inner, named] {
+            assert_eq!(
+                wait::caller_wait(&request),
+                wait::reply_wait(&request) + ask
+            );
+            assert!(wait::caller_wait(&request) > ask + ssh, "{request:?}");
+        }
+    }
+    // The bound of the command's own ssh did not grow, and a request that names no worker waits no longer.
+    assert_eq!(
+        crate::machines::ssh_limit(&Request::Session(crate::api::SessionReq::Close {
+            id: "s1".into()
+        })),
+        Duration::from_secs(25)
+    );
+    let list = Request::Session(crate::api::SessionReq::List);
+    assert_eq!(wait::caller_wait(&list), wait::reply_wait(&list));
+}
+
 /// A silent core socket turns read timeouts into readable words instead of leaking raw OS errors,
 /// while stop requests keep their dedicated wording.
 #[test]

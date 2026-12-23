@@ -131,9 +131,9 @@ export function useCoreFeature<T>(
     },
     [key],
   );
-  /** `refused`: the read after a failed save, whose error stays on the page. */
+  /** `stays`: which error on the page a read that works leaves there. */
   const load = useCallback(
-    (refused: boolean) => {
+    (stays: (error: string) => boolean) => {
       const at = ++turn.current;
       base.current = null;
       core.request({ op: 'quit_settings' }).then(
@@ -141,27 +141,28 @@ export function useCoreFeature<T>(
           take(r, at);
           if (at !== turn.current) return;
           setRead(true);
-          if (!refused) setError('');
+          setError((e) => (stays(e) ? e : ''));
         },
         (e) => {
           if (at !== turn.current) return;
           setRead(false);
-          if (!refused) setError(rawError(e));
+          setError((now) => (now && stays(now) ? now : rawError(e)));
         },
       );
     },
     [core, take],
   );
-  useEffect(() => load(false), [load]);
-  // After the saves that still run: a read sent before them would show an older value than their replies, or take the
-  // error of a refused one off the page. A refused save reads by itself.
+  const first = useCallback(() => load(() => false), [load]); // also Try again
+  useEffect(first, [first]);
+  // After the saves that still run: a read sent before them would show an older value than their replies. A refusal
+  // stays on the page: this read has another reason, and the person must still learn that the edit was not saved.
   const reread = useCallback(async () => {
     const at = turn.current;
     for (let last: typeof base.current = null; base.current !== last; ) {
       last = base.current;
       await last?.catch(() => {});
     }
-    if (at === turn.current) load(false);
+    if (at === turn.current) load((e) => e === CHANGED);
   }, [load]);
   // Only once the value is drawn: an edit made before that was built on the older one.
   useLayoutEffect(() => {
@@ -185,7 +186,7 @@ export function useCoreFeature<T>(
           return take(r, at);
         } catch (e) {
           setError(rawError(e));
-          if (at === turn.current) load(true);
+          if (at === turn.current) load(() => true);
           throw e;
         }
       });
@@ -202,7 +203,7 @@ export function useCoreFeature<T>(
   const change = (v: T | null): Promise<Undo | null> => save(v).then((tag) => () => save(old, undefined, { tag }).then(() => {}), () => null);
   // The fifth: the core's value is in (until then the first is the fallback; a summary line leaves it out). The last
   // reads the setting again after something else than this hook wrote it.
-  return [pending ? pending.value : stored.value, set, error, read || !error ? undefined : () => void reread(), read, change, () => void reread()];
+  return [pending ? pending.value : stored.value, set, error, read || !error ? undefined : first, read, change, () => void reread()];
 }
 
 // A core flag that readers mounted at once share (the status bar and a Settings page: "Show Codex resets", needs 225;

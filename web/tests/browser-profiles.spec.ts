@@ -194,6 +194,33 @@ test('rename_and_default_made_while_a_remove_runs_stay', async ({ app, core }) =
   await expect(section.getByRole('alert')).toHaveCount(0);
 });
 
+// The other order: the app takes its time to delete the data, and the refusal of an edit is on the page when it ends.
+test('a_refusal_stays_when_a_remove_ends_after_it', async ({ app, core }) => {
+  await fakeApp(app);
+  await app.addInitScript(() => {
+    const w = window as unknown as { __release: () => void; __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } };
+    const real = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c, a) => (c === 'browser_profile_remove' ? new Promise((r) => (w.__release = () => r(null))) : real(c, a));
+  });
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await openPage(app);
+  await addWork(app, core.home);
+  const section = app.getByRole('region', { name: 'Browser profiles' });
+  await section.getByRole('button', { name: 'Remove: Work' }).click();
+  await app.getByRole('alertdialog').getByRole('button', { name: 'Remove profile' }).click();
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'browser.profiles': { default: 'default', list: [] } } } });
+  await section.getByRole('button', { name: 'Make default: Work' }).click();
+  const refused = section.getByRole('alert').filter({ hasText: 'This setting was changed in another window.' });
+  await expect(refused).toBeVisible();
+  await expect(section.locator('.srow')).toHaveCount(1);
+  await app.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(section.getByRole('status')).toHaveText('“Work” is removed.');
+  await app.waitForTimeout(300);
+  await expect(refused).toBeVisible();
+  expect(features(core.home)['browser.profiles']).toEqual({ default: 'default', list: [] });
+});
+
 // The app has just written the list, so the page reads it again: a save of its own would conflict with the app's.
 test('a_removed_profile_leaves_no_conflict', async ({ app, core }) => {
   await fakeApp(app);

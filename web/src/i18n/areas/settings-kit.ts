@@ -81,7 +81,7 @@ export const ja = {
   'settings.err.folderDots': 'フルパスに ".." は使えません。',
   'settings.err.folderOut': 'そのフォルダーはリポジトリの外にあります。リポジトリ内か隣（例：../.worktrees）のフォルダー、またはフルパスを入力してください。',
   'settings.err.folderLong': 'フォルダーのパスは 1024 文字までです。',
-  'settings.err.changed': 'この設定は別のウインドウで変更されました。',
+  'settings.err.changed': 'この設定は別のウィンドウで変更されました。',
   'settings.err.loading': 'この設定はまだ読み込み中です。もう一度お試しください。',
 };
 

@@ -135,7 +135,7 @@ impl Core {
     }
     fn list(&self) -> Vec<Value> {
         match call(&self.home, Request::AccountList) {
-            Ok(Reply::Accounts { accounts }) => serde_json::to_value(accounts)
+            Ok(Reply::Accounts { accounts, .. }) => serde_json::to_value(accounts)
                 .unwrap()
                 .as_array()
                 .unwrap()

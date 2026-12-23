@@ -397,6 +397,23 @@ fn level_rule(s: &Sessions, req: &Request) -> (Level, Option<String>) {
         req.level.or(role.level),
     )
 }
+/// Everything is off, asked before any wait for a quota. A local agent that the role names uses no account of the list,
+/// and an owner's move does not ask it.
+fn auto_on(s: &Sessions, req: &Request, world: &Supply, moved: bool) -> Result<(), RouteRefusal> {
+    if req.role.kind == AgentKind::Acp
+        || moved
+        || world.overflow.is_some()
+        || !accounts::auto::nothing_on(&s.home, &s.settings.features)
+    {
+        return Ok(());
+    }
+    Err(RouteRefusal {
+        code: "auto_off",
+        message: accounts::auto::NOTHING_ON.into(),
+        retry_at_ms: None,
+        rejected: vec![],
+    })
+}
 fn decide(
     s: &Sessions,
     req: &Request,
@@ -406,6 +423,7 @@ fn decide(
     now: u64,
     owner_move: bool,
 ) -> Result<RouteDecision, RouteRefusal> {
+    auto_on(s, req, world, owner_move)?;
     let role = RoleFacts::of(req.role);
     let (level, _) = level_rule(s, req);
     let task = task_facts(s, req.task);

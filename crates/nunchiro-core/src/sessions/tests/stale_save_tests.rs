@@ -222,3 +222,71 @@ fn a_remote_patch_expects_only_the_keys_it_may_write() {
             .contains("\"editor.app\" is local-only")
     );
 }
+
+/// Sends `features` with the tags of `keys` as they are now.
+fn save(core: &mut Sessions, features: Value, keys: &[&str]) -> Result<Value, String> {
+    let expected: serde_json::Map<_, _> =
+        keys.iter().map(|k| (k.to_string(), tag(core, k))).collect();
+    ask(core, json!({"features": features, "expected": expected}))
+}
+
+#[test]
+fn the_auto_list_is_not_saved_while_the_account_registry_is_incomplete() {
+    let list = json!({"accounts.auto": ["claude:own"]});
+    // Another version of the file: the core sets it aside and starts with an empty list.
+    let (home, mut core) = opened("auto-aside", json!({"accounts.default.codex": "abc"}));
+    let registry = home.join("accounts.toml");
+    fs::write(&registry, "version = 9\n").unwrap();
+    let before = file(&home);
+    for value in [list.clone(), json!({"accounts.auto": null})] {
+        let refused = save(&mut core, value, &["accounts.auto"]).unwrap_err();
+        assert_eq!(refused, "account_list_incomplete");
+    }
+    assert!(!registry.exists(), "it was set aside");
+    assert_eq!(file(&home), before, "byte for byte the same");
+    save(&mut core, json!({"team.style": "save"}), &[]).unwrap();
+    // A good registry beside the old set-aside file.
+    let good = "version = 1\n[[accounts]]\nagent = \"codex\"\nid = \"abc\"\nlabel = \"two\"\n";
+    fs::write(&registry, good).unwrap();
+    save(&mut core, list.clone(), &["accounts.auto"]).unwrap();
+    // A file that cannot be read.
+    fs::write(&registry, "version = ").unwrap();
+    let refused = save(&mut core, json!({"accounts.auto": []}), &[]).unwrap_err();
+    assert_eq!(refused, "account_list_incomplete");
+    assert_eq!(
+        core.settings.features["accounts.auto"],
+        list["accounts.auto"]
+    );
+}
+
+#[test]
+fn the_first_auto_list_is_refused_when_a_default_account_changed() {
+    let (_home, mut core) = opened("auto-default", json!({"accounts.default.codex": "abc"}));
+    let keys = [
+        "accounts.auto",
+        "accounts.default.claude",
+        "accounts.default.codex",
+    ];
+    let expected: serde_json::Map<_, _> = keys
+        .iter()
+        .map(|k| (k.to_string(), tag(&mut core, k)))
+        .collect();
+    save(&mut core, json!({"accounts.default.codex": "xyz"}), &[]).unwrap();
+    let first = json!({"features": {"accounts.auto": ["codex:abc"]}, "expected": expected});
+    assert_eq!(ask(&mut core, first).unwrap_err(), "setting_changed");
+}
+
+#[test]
+fn a_list_of_more_accounts_than_the_limit_is_refused_in_plain_words() {
+    let (home, mut core) = opened("auto-many", json!({"accounts.auto": ["claude:own"]}));
+    let before = file(&home);
+    let many: Vec<_> = (0..65).map(|i| format!("codex:a{i}")).collect();
+    let refused = save(
+        &mut core,
+        json!({"accounts.auto": many}),
+        &["accounts.auto"],
+    )
+    .unwrap_err();
+    assert_eq!(refused, "Auto can use at most 64 accounts.");
+    assert_eq!(file(&home), before);
+}

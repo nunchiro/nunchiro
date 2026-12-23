@@ -253,6 +253,9 @@ impl Sessions {
             }
             // ORCH-2 K7: the depth fence. This save is the owner's alone: `check_agent` refuses it to a session (also its
             // CLI), the browser roles and the remote list never forward this key.
+            if k == crate::accounts::billing::AUTO_KEY {
+                crate::accounts::auto::check_save(&self.home)?;
+            }
             if k == crate::caps::DEPTH_KEY {
                 crate::caps::check_depth(v)?;
             }

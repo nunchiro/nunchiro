@@ -7,6 +7,7 @@ use crate::{
     store,
 };
 /// V2-2b: the variables that point an agent at a config folder; an account's folder is never a core's own.
+pub(crate) mod auto; // the list "Auto may use" beside the registered accounts
 pub mod billing; // whether a pool spends the owner's plan or bills per use
 pub const CONFIG_ENV: [&str; 3] = [
     "CLAUDE_CONFIG_DIR",
@@ -192,6 +193,12 @@ pub struct Account {
     /// the page shows Checking and asks again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checking: bool,
+    /// How the account pays here, as the router reads it (`billing::of`); in a list only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<nunchiro_vocab::Billing>,
+    /// A registered account whose folder cannot be read now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_unreadable: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -398,7 +405,10 @@ pub(crate) fn handle(
 pub(crate) fn probe_reply(home: &Path, request: Request) -> Response {
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     match request {
-        Request::AccountList => list(&home).map(|accounts| Reply::Accounts { accounts }),
+        Request::AccountList => list(&home).map(|accounts| Reply::Accounts {
+            accounts,
+            incomplete: auto::whole_registry(&home).is_none(),
+        }),
         Request::AccountCheck { agent, force } => Ok(Reply::AccountChecked {
             account: check_own(&home, agent, force),
         }),
@@ -434,6 +444,8 @@ pub fn list(home: &Path) -> Result<Vec<Account>, String> {
                     fell_back: false,
                     checking: false,
                     plan: None,
+                    billing: None,
+                    folder_unreadable: false,
                 }),
         );
     }
@@ -480,6 +492,7 @@ pub fn list(home: &Path) -> Result<Vec<Account>, String> {
             own.fell_back = true;
         }
     }
+    auto::describe(home, &mut rows);
     Ok(rows)
 }
 
@@ -876,6 +889,8 @@ fn own_row(home: &Path, agent: Agent, signed_in: SignedIn, plan: Option<String>)
         fell_back: false,
         checking: false,
         plan,
+        billing: None,
+        folder_unreadable: false,
     }
 }
 
@@ -909,6 +924,8 @@ fn add(home: &Path, agent: Agent, label: &str) -> Result<Account, String> {
         fell_back: false,
         checking: false,
         plan: None,
+        billing: None,
+        folder_unreadable: false,
     })
 }
 
@@ -1027,6 +1044,8 @@ pub(crate) fn enroll(
         fell_back: false,
         checking: false,
         plan: None,
+        billing: None,
+        folder_unreadable: false,
     })
 }
 /// Deletes a `fresh` folder that never signed in, by directory fds without following links; a registered account's

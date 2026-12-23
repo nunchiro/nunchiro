@@ -112,13 +112,21 @@ pub fn pace_learn(features: &BTreeMap<String, Value>) -> bool {
         .unwrap_or(true)
 }
 
-/// The stored overflow cap, when it is on: a value this build cannot read, or either cap 0, is off.
+/// The stored overflow cap, when it is on: a value this build cannot read, or either cap 0, is off. So is paid use
+/// while the owner's list of accounts (`accounts.auto`) cannot be read: the choice, the reservation and the last check
+/// all ask here.
 pub fn overflow(features: &BTreeMap<String, Value>) -> Option<Overflow> {
+    overflow_limits(features)
+        .filter(|o| o.enabled && billing::auto_list(features) != billing::AutoList::Unreadable)
+}
+
+/// The stored caps, both set, whether paid use is on or off.
+pub(crate) fn overflow_limits(features: &BTreeMap<String, Value>) -> Option<Overflow> {
     let value = features.get(OVERFLOW_KEY)?;
     check_feature(OVERFLOW_KEY, value).ok()?;
     Overflow::deserialize(value)
         .ok()
-        .filter(|o| o.enabled && o.per_run_micro_usd > 0 && o.per_day_micro_usd > 0)
+        .filter(|o| o.per_run_micro_usd > 0 && o.per_day_micro_usd > 0)
 }
 
 /// The attributes of the role a seat is for. Rules key on these, never on the role's name.

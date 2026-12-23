@@ -183,7 +183,13 @@ fn old_lessons_are_taken_over_once_and_the_ledger_is_not_changed() {
 
     // Kept on the card with other words, so no note tells it: the mark does.
     let words = yes(&open, "the owner's own words");
-    keep(&home, &the_task(&home, &open), "same words", words).unwrap();
+    keep(
+        &home,
+        &the_task(&home, &open),
+        &shown(&home, "same words"),
+        words,
+    )
+    .unwrap();
     Sessions::open(&home).unwrap();
     take_over(&home).unwrap();
     assert_eq!(waiting(&home), ["second", "same words"]);
@@ -202,7 +208,7 @@ fn a_way_back_to_an_older_core_brings_only_what_is_new() {
     older_core_learns(&home, &a, "kept");
     older_core_learns(&home, &b, "dropped");
     take_over(&home).unwrap();
-    kept(&home, &the_task(&home, &a), "kept").unwrap();
+    owner_keeps(&home, &a, "kept");
     add(&home, entry(&b, "new core", 6)).unwrap();
 
     // The older core runs again: it adds one, keeps one on its card, and drops a task, all without this file.
@@ -250,6 +256,25 @@ fn yes(id: &str, words: &str) -> Keeping {
     }
 }
 
+/// The waiting lesson `text` as a card shows it, and its id.
+fn found(home: &Path, text: &str) -> Entry {
+    let mut all: Vec<Entry> = serde_json::from_value(file(home)["entries"].clone()).unwrap();
+    let at = all.iter().position(|e| e.lesson.text == text).unwrap();
+    all.swap_remove(at)
+}
+
+fn shown(home: &Path, text: &str) -> Lesson {
+    found(home, text).lesson
+}
+
+fn entry_id(home: &Path, text: &str) -> String {
+    found(home, text).id
+}
+
+fn owner_keeps(home: &Path, id: &str, text: &str) {
+    keep(home, &the_task(home, id), &shown(home, text), yes(id, text)).unwrap();
+}
+
 fn notes(home: &Path) -> Vec<String> {
     let all = Notes::open(home).all().unwrap();
     all.into_iter().map(|n| n.text).collect()
@@ -264,7 +289,7 @@ fn a_keep_with_other_words_is_finished_after_a_crash_on_either_side_of_the_note(
             add(&home, entry(&id, text, 2)).unwrap();
         }
         let words = yes(&id, "the owner's own words");
-        set_keeping(&home, &id, "kept", Some(words.clone())).unwrap();
+        set_keeping(&home, &entry_id(&home, "kept"), Some(words.clone())).unwrap();
         if note_written {
             words.note(&home).unwrap();
         }
@@ -287,11 +312,23 @@ fn a_lesson_with_the_words_of_another_ones_note_still_waits() {
     for text in ["A", "B"] {
         add(&home, entry(&id, text, 2)).unwrap();
     }
-    keep(&home, &the_task(&home, &id), "A", yes(&id, "B")).unwrap();
+    keep(
+        &home,
+        &the_task(&home, &id),
+        &shown(&home, "A"),
+        yes(&id, "B"),
+    )
+    .unwrap();
     Sessions::open(&home).unwrap();
     assert_eq!(waiting(&home), ["B"], "the owner never answered B");
     // Nor does a later proposal go without an answer because its words are a note already.
-    keep(&home, &the_task(&home, &id), "B", yes(&id, "C")).unwrap();
+    keep(
+        &home,
+        &the_task(&home, &id),
+        &shown(&home, "B"),
+        yes(&id, "C"),
+    )
+    .unwrap();
     add(&home, entry(&id, "C", 3)).unwrap();
     assert_eq!(waiting(&home), ["C"]);
     assert_eq!(notes(&home), ["B", "C"]);
@@ -307,12 +344,16 @@ fn a_refused_note_leaves_its_lesson_waiting() {
         scope: Scope::Role { role: " ".into() },
         ..yes(&id, "x")
     };
-    let refused = keep(&home, &the_task(&home, &id), "a lesson", nobody.clone());
-    assert_eq!(refused.unwrap_err(), "a role note names its role");
+    let lesson = shown(&home, "a lesson");
+    let refused = keep(&home, &the_task(&home, &id), &lesson, nobody.clone());
+    assert_eq!(
+        refused.unwrap_err(),
+        "the note was not kept and the lesson still waits: a role note names its role"
+    );
     assert_eq!(file(&home), before);
     // The same when the core stopped first, and when notes.json cannot be read at the next start.
     for (keeping, notes_json) in [(nobody, None), (yes(&id, "x"), Some("{ not json"))] {
-        set_keeping(&home, &id, "a lesson", Some(keeping)).unwrap();
+        set_keeping(&home, &entry_id(&home, "a lesson"), Some(keeping)).unwrap();
         assert!(for_card(&home, &id).is_empty());
         if let Some(bytes) = notes_json {
             std::fs::write(home.join("notes.json"), bytes).unwrap();
@@ -336,20 +377,140 @@ fn a_keep_that_is_not_finished_follows_its_project() {
         scope: here(PLACE),
         ..yes(&id, "x")
     };
-    set_keeping(&home, &id, "a lesson", Some(keeping)).unwrap();
+    set_keeping(&home, &entry_id(&home, "a lesson"), Some(keeping)).unwrap();
     locate(&home, Path::new(PLACE), Path::new("/moved")).unwrap();
     take_over(&home).unwrap();
     assert_eq!(Notes::open(&home).all().unwrap()[0].scope, here("/moved"));
 }
 
 #[test]
-fn a_keep_stands_when_the_list_cannot_be_written() {
-    let home = home("unwritable");
+fn a_lesson_proposed_again_during_the_keep_still_waits() {
+    let home = home("again");
+    let id = task(&home, "a");
+    add(&home, entry(&id, "A", 2)).unwrap();
+    let card = shown(&home, "A");
+    answer(&home, &the_task(&home, &id), &card, yes(&id, "B"), |k| {
+        // Another seat's `task learn` finishes the keep and proposes the same words with new evidence.
+        let mut again = entry(&id, "A", 3);
+        again.evidence = Some("seen once more".into());
+        add(&home, again).unwrap();
+        k.note(&home)
+    })
+    .unwrap();
+    assert_eq!(waiting(&home), ["A"]);
+    assert_eq!(file(&home)["entries"][0]["evidence"], "seen once more");
+    assert_eq!(notes(&home), ["B"]);
+}
+
+#[test]
+fn a_second_press_on_an_old_card_does_not_answer_a_later_proposal() {
+    let home = home("press");
+    let id = task(&home, "a");
+    add(&home, entry(&id, "A", 2)).unwrap();
+    let card = shown(&home, "A");
+    keep(&home, &the_task(&home, &id), &card, yes(&id, "B")).unwrap();
+    add(&home, entry(&id, "A", 3)).unwrap();
+    keep(&home, &the_task(&home, &id), &card, yes(&id, "B")).unwrap();
+    assert_eq!(waiting(&home), ["A"]);
+    assert_eq!(notes(&home), ["B"]);
+}
+
+/// Every write in `home` is refused, or allowed again; its files can still be read.
+fn writes(home: &Path, on: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::Permissions::from_mode(if on { 0o700 } else { 0o500 });
+    std::fs::set_permissions(home, mode).unwrap();
+}
+
+#[test]
+fn a_write_refused_after_the_note_says_that_the_note_was_kept() {
+    let home = home("after-note");
+    let id = task(&home, "a");
+    add(&home, entry(&id, "A", 2)).unwrap();
+    let card = shown(&home, "A");
+    let said = answer(&home, &the_task(&home, &id), &card, yes(&id, "B"), |k| {
+        k.note(&home)?;
+        writes(&home, false);
+        Ok(())
+    });
+    writes(&home, true);
+    let said = said.unwrap_err();
+    assert!(
+        said.starts_with("the note was kept and the lesson no longer waits, but"),
+        "{said}"
+    );
+    assert_eq!(notes(&home), ["B"]);
+    assert!(for_card(&home, &id).is_empty());
+    // The user presses again: it ends well, and there is no second note.
+    keep(&home, &the_task(&home, &id), &card, yes(&id, "B")).unwrap();
+    assert_eq!(notes(&home), ["B"]);
+    assert!(waiting(&home).is_empty());
+}
+
+#[test]
+fn a_note_and_a_way_back_both_refused_say_that_it_is_tried_again() {
+    let home = home("both");
+    let id = task(&home, "a");
+    add(&home, entry(&id, "A", 2)).unwrap();
+    let card = shown(&home, "A");
+    let said = answer(&home, &the_task(&home, &id), &card, yes(&id, "B"), |k| {
+        writes(&home, false);
+        k.note(&home)
+    });
+    writes(&home, true);
+    let said = said.unwrap_err();
+    assert!(
+        said.starts_with("the note was not kept yet and is tried again later; until then"),
+        "{said}"
+    );
+    assert!(notes(&home).is_empty() && for_card(&home, &id).is_empty());
+    Sessions::open(&home).unwrap();
+    assert_eq!(notes(&home), ["B"]);
+    assert!(waiting(&home).is_empty());
+}
+
+#[test]
+fn a_keep_with_no_write_at_all_says_that_the_lesson_waits() {
+    let home = home("no-write");
+    let id = task(&home, "a");
+    add(&home, entry(&id, "A", 2)).unwrap();
+    let card = shown(&home, "A");
+    writes(&home, false);
+    let said = keep(&home, &the_task(&home, &id), &card, yes(&id, "B"));
+    writes(&home, true);
+    let said = said.unwrap_err();
+    assert!(
+        said.starts_with("the note was not kept and the lesson still waits: "),
+        "{said}"
+    );
+    assert!(notes(&home).is_empty());
+    assert_eq!(for_card(&home, &id).len(), 1);
+}
+
+#[test]
+fn a_keep_stands_and_says_so_when_the_list_cannot_be_read() {
+    let home = home("unreadable");
     let id = task(&home, "a");
     std::fs::write(home.join(FILE), "{ not json").unwrap();
-    keep(&home, &the_task(&home, &id), "a lesson", yes(&id, "x")).unwrap();
-    assert_eq!(notes(&home), ["x"]);
+    let kept = keep(&home, &the_task(&home, &id), &said("A", 2), yes(&id, "B"));
+    let kept = kept.unwrap_err();
+    assert!(
+        kept.starts_with("the note was kept, but the lesson still waits: "),
+        "{kept}"
+    );
+    assert_eq!(notes(&home), ["B"]);
     assert_eq!(std::fs::read(home.join(FILE)).unwrap(), b"{ not json");
+}
+
+#[test]
+fn a_refused_note_of_a_lesson_that_left_the_list_does_not_say_that_it_waits() {
+    let home = home("left");
+    let id = task(&home, "a");
+    let kept = keep(&home, &the_task(&home, &id), &said("A", 2), yes(&id, " "));
+    assert_eq!(
+        kept.unwrap_err(),
+        "the note was not kept, and the lesson is no longer in the list: a note needs its lesson in a line or two"
+    );
 }
 
 #[test]
@@ -367,7 +528,7 @@ fn a_full_list_refuses_and_removes_nothing() {
     let all = waiting(&by_count);
     assert_eq!((all.len(), all[0].as_str()), (200, "lesson 0"));
     assert_eq!(all[199], "old one");
-    kept(&by_count, &the_task(&by_count, &id), "lesson 0").unwrap();
+    owner_keeps(&by_count, &id, "lesson 0");
     take_over(&by_count).unwrap();
     assert_eq!(
         waiting(&by_count)[199],
@@ -402,7 +563,8 @@ fn a_damaged_or_newer_file_is_left_alone_and_only_learn_says_so() {
         assert!(list(&home, None).unwrap_err().contains(FILE));
         let sessions = std::sync::Mutex::new(Sessions::open(&home).unwrap());
         assert!(for_card(&home, &a).is_empty());
-        assert!(kept(&home, &the_task(&home, &a), "old").is_err());
+        let kept = keep(&home, &the_task(&home, &a), &said("old", 5), yes(&a, "x"));
+        assert!(kept.unwrap_err().contains("left as it is"));
         let shown = views(&sessions, &home, ledger.list().unwrap()).unwrap();
         assert!(shown.iter().all(|v| v.task.learned.is_empty()));
         ledger.close(&a, "merged", 3).unwrap();
@@ -483,7 +645,7 @@ fn fields_of_a_later_build_stay_when_this_one_writes_the_file() {
 
     // Every kind of write: a new entry, a keep, a drop, a take-over and a moved project.
     add(&home, entry(&a, "new", 3)).unwrap();
-    kept(&home, &the_task(&home, &a), "new").unwrap();
+    owner_keeps(&home, &a, "new");
     Ledger::open(&home).close(&b, "dropped", 4).unwrap();
     older_core_learns(&home, &a, "old");
     take_over(&home).unwrap();

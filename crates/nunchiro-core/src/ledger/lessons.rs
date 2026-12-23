@@ -359,25 +359,54 @@ pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
 }
 
 /// Writes the user's yes on the entry, or takes it away again.
-pub(super) fn set_keeping(
-    home: &Path,
-    task: &str,
-    text: &str,
-    keeping: Option<Keeping>,
-) -> Result<(), String> {
+pub(super) fn set_keeping(home: &Path, id: &str, keeping: Option<Keeping>) -> Result<(), String> {
     change(home, |s| {
-        let mut entries = s.entries.iter_mut();
-        if let Some(e) = entries.find(|e| e.task == task && e.lesson.text == text) {
+        if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
             e.keeping = keeping;
         }
         Ok(())
     })
 }
 
-/// The user's yes to `text`, as the merge card of `task` showed it: written on the entry, then the note, then the entry
-/// goes. A list that cannot be written stops neither the note nor the merge: the lesson then only waits once more.
-pub(crate) fn keep(home: &Path, task: &Task, text: &str, keeping: Keeping) -> Result<(), String> {
-    let left = |e: String| eprintln!("task {}: a kept lesson still waits: {e}", task.id);
+/// The entry that a card's lesson came from: the same proposal, its time and seat too, not only the same words.
+fn id_of(home: &Path, task: &str, lesson: &Lesson) -> Result<Option<String>, String> {
+    let entries = read(home)?.entries;
+    let one = entries
+        .into_iter()
+        .find(|e| e.task == task && e.lesson == *lesson);
+    Ok(one.map(|e| e.id))
+}
+
+/// The note is written: the entry it answers goes.
+fn finish(home: &Path, task: &Task, text: &str, id: Option<String>) -> Result<(), String> {
+    change(home, |s| {
+        s.entries.retain(|e| Some(&e.id) != id.as_ref());
+        if task.learned.iter().any(|l| l.text == text) {
+            s.taken.insert(mark(&task.id, text));
+        }
+        Ok(())
+    })
+}
+
+/// The user's yes to `lesson`, as the merge card of `task` showed it: written on the entry, then the note, then the
+/// entry goes. A refused write does not stop the ones after it; the error says what is true then.
+pub(crate) fn keep(
+    home: &Path,
+    task: &Task,
+    lesson: &Lesson,
+    keeping: Keeping,
+) -> Result<(), String> {
+    answer(home, task, lesson, keeping, |k| k.note(home))
+}
+
+/// `keep` with its middle step open, so a test can come between.
+pub(super) fn answer(
+    home: &Path,
+    task: &Task,
+    lesson: &Lesson,
+    keeping: Keeping,
+    note: impl FnOnce(&Keeping) -> Result<(), String>,
+) -> Result<(), String> {
     // Cleaned as the note will be: this file holds no secret either.
     let keeping = Keeping {
         text: notes::line(&keeping.text),
@@ -385,25 +414,36 @@ pub(crate) fn keep(home: &Path, task: &Task, text: &str, keeping: Keeping) -> Re
         cites: keeping.cites.as_deref().and_then(notes::inside),
         ..keeping
     };
-    set_keeping(home, &task.id, text, Some(keeping.clone())).unwrap_or_else(left);
-    let noted = keeping.note(home);
-    match noted {
-        Ok(()) => kept(home, task, text).unwrap_or_else(left),
-        Err(_) => set_keeping(home, &task.id, text, None).unwrap_or_else(left),
+    let set = |id: &Option<String>, k| id.as_ref().map_or(Ok(()), |id| set_keeping(home, id, k));
+    let id = id_of(home, &task.id, lesson);
+    let marked = id
+        .as_ref()
+        .is_ok_and(|id| set(id, Some(keeping.clone())).is_ok());
+    if let Err(why) = note(&keeping) {
+        return match id {
+            Ok(None) => Err(format!(
+                "the note was not kept, and the lesson is no longer in the list: {why}"
+            )),
+            Ok(id) if marked && set(&id, None).is_err() => Err(format!(
+                "the note was not kept yet and is tried again later; until then the lesson does not wait: {why}"
+            )),
+            _ => Err(format!(
+                "the note was not kept and the lesson still waits: {why}"
+            )),
+        };
     }
-    noted
-}
-
-/// The note of `text` is written: its entry goes.
-pub(super) fn kept(home: &Path, task: &Task, text: &str) -> Result<(), String> {
-    change(home, |s| {
-        s.entries
-            .retain(|e| e.task != task.id || e.lesson.text != text);
-        if task.learned.iter().any(|l| l.text == text) {
-            s.taken.insert(mark(&task.id, text));
-        }
-        Ok(())
-    })
+    let done = id
+        .or_else(|_| id_of(home, &task.id, lesson))
+        .and_then(|id| finish(home, task, &lesson.text, id));
+    match done {
+        Err(e) if marked => Err(format!(
+            "the note was kept and the lesson no longer waits, but its list was not written: {e}"
+        )),
+        Err(e) => Err(format!(
+            "the note was kept, but the lesson still waits: {e}"
+        )),
+        Ok(()) => Ok(()),
+    }
 }
 
 fn of_task(entries: &[Entry], task: &str) -> Vec<Lesson> {

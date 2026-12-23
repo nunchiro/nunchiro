@@ -59,6 +59,13 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the pull request was created, but gh printed no link/, 'gitActions.err.noLink'],
   [/^Write with AI runs in Claude sessions only$/, 'gitActions.ai.claudeOnly'],
   [/^(?<agent>\S+) could not write it: (?<reason>[\s\S]+?)\.?$/, 'gitActions.ai.failed'],
+  // ledger/lessons.rs: a keep on the merge card with a refused write. Early, as the OS's reason at the end ("No space left on
+  // device") would else read "this could not be saved" of a note that was.
+  [/^the note was kept and the lesson no longer waits, but its list was not written: /, 'err.h.keptDone'],
+  [/^the note was kept, but the lesson still waits: /, 'err.h.keptWaits'],
+  [/^the note was not kept and the lesson still waits: /, 'err.h.notKept'],
+  [/^the note was not kept yet and is tried again later; until then the lesson does not wait: /, 'err.h.notKeptLater'],
+  [/^the note was not kept, and the lesson is no longer in the list: /, 'err.h.notKeptLeft'],
   // Lead structure: the playbook card's Apply when the file changed after the card was shown (a new card shows it).
   [/^playbook\.toml changed after this card was shown/, 'lead.rules.cardChanged'],
   // Receipts & 24h Undo in Digest (queue/receipt.rs).

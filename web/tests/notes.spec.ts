@@ -137,6 +137,43 @@ test('notes_merge_keep_fails: a refused keep shows the error and sends no yes', 
   expect(sent.filter((r) => r.op === 'answer')).toEqual([]);
 });
 
+test('notes_merge_keep_says_what_is_true: the reason at the end of a refused keep does not change the line', async () => {
+  const { explainError } = await import('../src/errors');
+  const key = (k: string) => k;
+  for (const [said, line] of [
+    ['the note was kept and the lesson no longer waits, but its list was not written: ', 'err.h.keptDone'],
+    ['the note was kept, but the lesson still waits: ', 'err.h.keptWaits'],
+    ['the note was not kept and the lesson still waits: ', 'err.h.notKept'],
+    ['the note was not kept yet and is tried again later; until then the lesson does not wait: ', 'err.h.notKeptLater'],
+    ['the note was not kept, and the lesson is no longer in the list: ', 'err.h.notKeptLeft'],
+  ])
+    for (const why of ['No space left on device (os error 28)', 'Permission denied (os error 13)', 'notes unavailable'])
+      expect(explainError(key as never, said + why)).toMatchObject({ what: line, details: said + why });
+});
+
+test('notes_merge_keep_half_done: the card says what is true, and "Merge only" goes on', async ({ app, core }) => {
+  const place = core.project('demo-shop');
+  let items = [MERGE(place)];
+  const { sent } = await mock(
+    app,
+    (r) => {
+      if (r.op === 'note') return new Error('the note was kept, but the lesson still waits: No space left on device (os error 28)');
+      if (r.op === 'answer') return (items = []), 'Ack';
+      return new Error('no task t1');
+    },
+    () => items,
+  );
+  const c = await openCard(app);
+  await c.getByRole('button', { name: 'Merge and keep 2 notes' }).click();
+  await expect(c.getByRole('alert')).toContainText('The note was kept, but the lesson still waits');
+  expect(sent.filter((r) => r.op === 'answer')).toEqual([]);
+  // The same press tries the same lesson again; the other button leaves the notes out.
+  await c.getByRole('button', { name: 'Merge and keep 2 notes' }).click();
+  await expect.poll(() => sent.filter((r) => r.op === 'note').map((r) => r.lesson)).toEqual([0, 0]);
+  await c.getByRole('button', { name: 'Merge only' }).click();
+  await expect.poll(() => sent.filter((r) => r.op === 'answer')).toEqual([{ op: 'answer', item: 'own-merge-1', answer: { type: 'allow_once' }, confirmed: true }]);
+});
+
 test('notes_list: rows with scope and the missing-file warning; edit, remove and add send their operations', async ({ app, core }) => {
   const place = core.project('demo-shop');
   let notes = [

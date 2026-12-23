@@ -694,3 +694,15 @@ fn a_lessons_outside_mark_is_none_only_for_a_conversation_seen_from_its_start() 
     assert!(wrong.is_empty(), "{wrong:#?}");
     end_family(core, launches);
 }
+
+#[test]
+fn a_transcript_with_no_creation_time_does_not_tell_that_it_is_new() {
+    use waiting::transcript::older_than_run;
+    let at = |ms| Ok(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms));
+    let none = || Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    assert_eq!(older_than_run(at(12), at(20), 10), Some(false));
+    assert_eq!(older_than_run(at(5), at(20), 10), Some(true));
+    assert_eq!(older_than_run(none(), at(5), 10), Some(true));
+    // Written to since, so its last change says nothing. Not "older" either: a `/clear` is adopted as before.
+    assert_eq!(older_than_run(none(), at(20), 10), None);
+}

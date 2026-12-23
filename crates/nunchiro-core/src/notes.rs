@@ -395,7 +395,7 @@ pub(crate) fn serve(
                         cites: l.cites.clone(),
                         at: now,
                     };
-                    crate::ledger::lessons::keep(&home, &t, &l.text, keeping)?;
+                    crate::ledger::lessons::keep(&home, &t, l, keeping)?;
                 }
                 None => {
                     notes.keep(

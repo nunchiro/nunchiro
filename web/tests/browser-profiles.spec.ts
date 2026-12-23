@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, REPO, test } from './fixtures';
 import { icon } from './d5b';
+import { ownerOk } from './acp-fakes';
 import { goPage } from './settings-nav';
 
 type Row = { id: string; name: string; live: number };
@@ -147,12 +148,15 @@ test('profile_with_live_space_cannot_be_removed', async ({ app, core }) => {
   await expect(remove).toBeEnabled();
   await remove.click();
   expect(await calls(app, 'browser_profile_remove')).toEqual([]);
+  // The app stores the list before it answers, and the page then reads it.
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'browser.profiles': { default: 'default', list: [] } } } });
   await app.getByRole('alertdialog').getByRole('button', { name: 'Remove profile' }).click();
   await expect.poll(() => calls(app, 'browser_profile_remove')).toEqual([{ profile: id }]);
   await expect(section.locator('.srow')).toHaveCount(1);
 });
 
-// Q9 zh-hant-J20-1: the Remove answers later than its click; a rename and Make default made meanwhile stay.
+// Q9 zh-hant-J20-1: the Remove answers later than its click. The app writes the list first, so an edit on the list from
+// before is refused and shows the app's list; made again it is saved, and the end of the Remove takes nothing back.
 test('rename_and_default_made_while_a_remove_runs_stay', async ({ app, core }) => {
   await fakeApp(app);
   await app.addInitScript(() => {
@@ -173,16 +177,50 @@ test('rename_and_default_made_while_a_remove_runs_stay', async ({ app, core }) =
   await section.getByRole('button', { name: 'Remove: Work' }).click();
   await app.getByRole('alertdialog').getByRole('button', { name: 'Remove profile' }).click();
   await expect.poll(() => calls(app, 'browser_profile_remove')).toEqual([{ profile: work }]);
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'browser.profiles': { default: 'default', list: [{ id: home, name: 'Home' }] } } } });
+  await section.getByRole('button', { name: 'Make default: Home' }).click();
+  await expect(section.getByRole('alert')).toContainText('This setting was changed in another window.');
+  await expect(section.locator('.srow')).toHaveCount(2);
   await section.getByRole('button', { name: 'Make default: Home' }).click();
   await expect.poll(() => features(core.home)['browser.profiles']?.default).toBe(home);
   await section.getByRole('button', { name: 'Rename: Home' }).click();
   await section.getByLabel('New name for Home').fill('House');
   await section.getByLabel('New name for Home').press('Enter');
-  await expect.poll(() => features(core.home)['browser.profiles']?.list?.[1]?.name).toBe('House');
+  await expect.poll(() => features(core.home)['browser.profiles']?.list?.[0]?.name).toBe('House');
   await app.evaluate(() => (window as unknown as { __release: () => void }).__release());
   await expect(section.getByRole('status')).toHaveText('“Work” is removed.');
   await expect.poll(() => features(core.home)['browser.profiles']).toEqual({ default: home, list: [{ id: home, name: 'House' }] });
   await expect(section.locator('.srow')).toHaveCount(2);
+  await expect(section.getByRole('alert')).toHaveCount(0);
+});
+
+// The app has just written the list, so the page reads it again: a save of its own would conflict with the app's.
+test('a_removed_profile_leaves_no_conflict', async ({ app, core }) => {
+  await fakeApp(app);
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await openPage(app);
+  const id = await addWork(app, core.home);
+  // As browser/mod.rs profile_remove: the app stores the list, then answers.
+  await app.exposeFunction('__appRemoves', () => void ownerOk(core, { op: 'quit_settings', patch: { features: { 'browser.profiles': { default: 'default', list: [] }, 'browser.space_profiles': [] } } }));
+  await app.evaluate(() => {
+    const w = window as unknown as { __appRemoves: () => Promise<void>; __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } };
+    const real = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (c, a) => (c === 'browser_profile_remove' && (await w.__appRemoves()), real(c, a));
+  });
+  const section = app.getByRole('region', { name: 'Browser profiles' });
+  await section.getByRole('button', { name: 'Remove: Work' }).click();
+  await app.getByRole('alertdialog').getByRole('button', { name: 'Remove profile' }).click();
+  await expect(section.getByRole('status')).toHaveText('“Work” is removed.');
+  await expect(section.locator('.srow')).toHaveCount(1);
+  await expect(section.getByRole('alert')).toHaveCount(0);
+  expect(await calls(app, 'browser_profile_remove')).toEqual([{ profile: id }]);
+  // The next save is built on the app's list.
+  await section.getByRole('button', { name: 'Add profile' }).click();
+  await section.getByLabel('Profile name').fill('Home');
+  await section.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect.poll(() => features(core.home)['browser.profiles']?.list?.map((p: Row) => p.name)).toEqual(['Home']);
+  await expect(section.getByRole('alert')).toHaveCount(0);
 });
 
 test('new_space_offers_profile_picker_only_with_two_profiles', async ({ app, core }) => {

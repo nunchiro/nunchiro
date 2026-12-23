@@ -19,9 +19,9 @@ import { Reset, Row, Sec, SecReset, Switch, tilde, Why } from '../settings/shell
 import { useScope } from '../settings/shell/scope';
 import { PageSummary } from '../settings/shell/PageActions';
 import { Icon } from '../icons/Icon';
-import { ErrorLine, rawError } from '../errors';
+import { ErrorLine, rawError, tipError } from '../errors';
 import { escaped, hasControl, joinWords, splitWords } from '../settings/agents/words';
-import { useCoreFeature } from '../settings/useFeatureSetting';
+import { useCoreFeature, type Undo } from '../settings/useFeatureSetting';
 import { HookLines, ItemFiles, NewSkill, type HookLine } from './extension-files';
 import { AlertSheet } from '../tree/Dialogs';
 import { flushSync } from 'react-dom';
@@ -111,12 +111,12 @@ const holds = (t: T, i: ExtItem) =>
 /** Nunchiro 기본: Settings > 스킬·훅 draws it `full` (with the examples fold and 내 재정의 사본); onboarding step 6 draws the
  *  three switches only (NunchiroSwitches). `skills` is the caller's `extensions.enabled` pair, so the page's custom rows
  *  never write back a stale copy of it. Each switch shows at once and rolls back with the error line when the core refuses. */
-function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookView, hookPanel, more }: { core: CoreClient; t: T; full?: boolean; tab?: ExtTab; skills: [string[], (v: string[]) => unknown, string?]; shipped?: ExtItem; view?: ReactNode; panel?: ReactNode; hookView?: ReactNode; hookPanel?: ReactNode; more?: { on: number; all: number; mcp: number } }) {
+function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookView, hookPanel, more }: { core: CoreClient; t: T; full?: boolean; tab?: ExtTab; skills: ReturnType<typeof useCoreFeature<string[]>>; shipped?: ExtItem; view?: ReactNode; panel?: ReactNode; hookView?: ReactNode; hookPanel?: ReactNode; more?: { on: number; all: number; mcp: number } }) {
   const { isRemote, machineReadOnly } = useScope();
   const [values, setValues] = useState<Base | null>(null);
   const [error, setError] = useState('');
   const [orchOpen, setOrchOpen] = useState(false);
-  const [enabled, setEnabled, skillsError] = skills;
+  const [enabled, setEnabled, skillsError, skillsRetry, , changeEnabled] = skills;
   const load = () => {
     core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: Base }).settings), setError('')), (e) => setError(message(e)));
   };
@@ -128,9 +128,11 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     setValues((v) => v && ({ ...v, ...p } as Base));
     try {
       setValues(await patch(p));
+      return true;
     } catch (e) {
       setValues(stored);
       setError(message(e));
+      return false;
     }
   };
   const openOverride = async () => {
@@ -158,9 +160,16 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const skillsHere = !tab || tab === 'skills';
   const away = (here: boolean) => (here ? '' : 'ext-off');
   const anyOff = !!values && ((hooksHere && values.disable_hook_injection) || (skillsHere && (!skillOn || !values.orchestration.enabled)));
-  const allOn = () => {
-    if (skillsHere) setSkill(true);
-    void apply({ ...(hooksHere ? { disable_hook_injection: false } : {}), ...(skillsHere ? { orchestration: { enabled: true } } : {}) });
+  const allOn = async (): Promise<Undo | null> => {
+    const was = values;
+    // The skill is part of a list that another window may have changed: refused, nothing else is reset.
+    const skillBack = skillsHere && !skillOn ? await changeEnabled([...new Set([...enabled, 'nunchiro'])]) : undefined;
+    if (!was || skillBack === null) return null;
+    if (!(await apply({ ...(hooksHere ? { disable_hook_injection: false } : {}), ...(skillsHere ? { orchestration: { enabled: true } } : {}) }))) return skillBack ?? null;
+    return async () => {
+      await skillBack?.();
+      setValues(await patch({ ...(hooksHere ? { disable_hook_injection: was.disable_hook_injection } : {}), ...(skillsHere ? { orchestration: { enabled: was.orchestration.enabled } } : {}) }));
+    };
   };
   return (
     <Sec
@@ -176,17 +185,13 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
             section={t('settings.extensions.base')}
             show={anyOff}
             run={allOn}
-            undo={((was, wasSkill) => () => {
-              if (skillsHere) setSkill(wasSkill);
-              void apply({ ...(hooksHere ? { disable_hook_injection: was.disable_hook_injection } : {}), ...(skillsHere ? { orchestration: { enabled: was.orchestration.enabled } } : {}) });
-            })(values, skillOn)}
           />
         ) : undefined
       }
     >
       {/* Ticket 1043: the page's summary counts every switch it shows: these three and the custom rows (`more`). */}
       {full && <PageSummary parts={values && more ? [[t('summary.itemsOn'), t('summary.of', { n: Number(!values.disable_hook_injection) + Number(skillOn) + Number(values.orchestration.enabled) + more.on, all: 3 + more.all })], [t('summary.mcp'), more.mcp]] : []} />}
-      <ErrorLine t={t} error={error || skillsError || ''} retry={values === null ? load : undefined} />
+      <ErrorLine t={t} error={error || (full ? '' : skillsError)} retry={values === null ? load : error ? undefined : skillsRetry} />
       {values === null ? (
         !error && (
           <p className="lede srow" role="status">
@@ -314,8 +319,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
 
 /** Onboarding step 6: the card's three switches, on the same stored values as the page. */
 export function NunchiroSwitches({ core, t }: { core: CoreClient; t: T }) {
-  const [enabled, setEnabled, error] = useCoreFeature<string[]>(ENABLED, DEFAULT_ON);
-  return <NunchiroBase core={core} t={t} skills={[enabled, setEnabled, error]} />;
+  return <NunchiroBase core={core} t={t} skills={useCoreFeature<string[]>(ENABLED, DEFAULT_ON)} />;
 }
 
 /** Ticket 456: what a custom item would run, listed as `nunchiro extensions on` lists it (the core's `hook_lines`), and a
@@ -355,7 +359,8 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
   const [list, setList] = useState<ExtList | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [enabled, setEnabled, featureError, , enabledRead] = useCoreFeature<string[]>(ENABLED, DEFAULT_ON);
+  const skills = useCoreFeature<string[]>(ENABLED, DEFAULT_ON);
+  const [enabled, setEnabled, featureError, featureRetry, enabledRead] = skills;
   const [name, setName] = useState('');
   const [named, setNamed] = useState(false); // a name typed by hand is kept when the command changes
   const commandField = useRef<HTMLInputElement>(null); // ticket 550: the empty MCP line's button puts the cursor here
@@ -455,7 +460,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
         </div>
       )}
       {files(i, i.name)}
-      {asking?.id === i.id && <TurnOnSheet t={t} item={i} error={featureError} onCancel={() => setAsking(null)} onConfirm={() => confirmOn(i.id)} />}
+      {asking?.id === i.id && <TurnOnSheet t={t} item={i} error={featureError && tipError(t, featureError)} onCancel={() => setAsking(null)} onConfirm={() => confirmOn(i.id)} />}
     </Fragment>
   );
   const shipped = (list?.items ?? []).find((i) => i.source === 'default');
@@ -634,7 +639,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
 
   return (
     <div className="ssec-group ext-page">
-      <ErrorLine t={t} error={error || featureError} />
+      <ErrorLine t={t} error={error || featureError} retry={error ? undefined : featureRetry} />
       <ExtTabs t={t} tab={tab} onPick={pick} />
       <p className="ext-legend">{t('extTabs.legend')}</p>
       {/* Every tab stays drawn, so a typed name or an open sheet keeps its state, and a Settings search can show a match
@@ -645,7 +650,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
           t={t}
           full
           tab={tab}
-          skills={[enabled, setEnabled]}
+          skills={skills}
           more={list && enabledRead ? { on: custom.filter((i) => enabled.includes(i.id)).length, all: custom.length, mcp: list.mcp.length + list.own.length } : undefined}
           shipped={shipped}
           view={shipped && viewButton(shipped, t('settings.extensions.skillName'))}

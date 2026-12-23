@@ -216,6 +216,7 @@ export function BotProfileBindings({
   isSealed,
   agentDefaultRead,
   saveError,
+  retry,
   onChangeBinding,
 }: {
   core: CoreClient;
@@ -225,6 +226,7 @@ export function BotProfileBindings({
   isSealed: boolean;
   agentDefaultRead: boolean;
   saveError: string;
+  retry?: () => void;
   onChangeBinding: (botId: string, profileId: string | null) => Promise<boolean>;
 }) {
   const [bots, setBots] = useState<Teammate[]>([]);
@@ -332,7 +334,7 @@ export function BotProfileBindings({
         </>
       )}
       {teamError && <ErrorLine t={t} error={teamError} className="sds" />}
-      {saveError && <ErrorLine t={t} error={saveError} className="sds" />}
+      {saveError && <ErrorLine t={t} error={saveError} retry={retry} className="sds" />}
     </Sec>
   );
 }

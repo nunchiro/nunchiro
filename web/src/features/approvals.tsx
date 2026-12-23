@@ -8,11 +8,11 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom';
 import { TABLES } from '../i18n';
 import type { CoreClient } from '../api';
-import { ErrorLine, rawError } from '../errors';
+import { ErrorLine, rawError, tipError } from '../errors';
 import { leadOf, type Team } from '../lead/lead';
 import { openSchedules } from '../schedule/schedules';
 import { readPermissions } from '../settings/agents/newDefaults';
-import { Reset, Row, Sec, Seg, Switch } from '../settings/shell/Row';
+import { Reset, Row, Sec, Seg, Switch, WhyFix } from '../settings/shell/Row';
 import { PageActions, PageSummary } from '../settings/shell/PageActions';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsPage, type PageContext } from './registry';
@@ -48,14 +48,14 @@ function useAllowFull(core: CoreClient) {
     void load();
     return () => void (live.current = false);
   }, [load]);
-  const [, store, writeError] = useCoreFeature<boolean>('permissions.allow_full_access', true);
+  const [, store, writeError, reread] = useCoreFeature<boolean>('permissions.allow_full_access', true);
   const set = (v: boolean) => void store(v).then(load);
-  return { on, set, error: writeError || readError, retry: on === null ? () => void load() : undefined };
+  return { on, set, error: writeError || readError, retry: on === null || reread ? () => (void load(), reread?.()) : undefined };
 }
 
 function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, 'core' | 't' | 'closeSettings' | 'sessions'>) {
-  const [mode, setMode, error, , modeRead] = useCoreFeature<string>('home.chief_mode', 'ask');
-  const [legacyConnectorsOff, setLegacyConnectorsOff, legacyConnectorsErr] = useCoreFeature<boolean>('home.connectors_off', false);
+  const [mode, setMode, error, modeRetry, modeRead] = useCoreFeature<string>('home.chief_mode', 'ask');
+  const [legacyConnectorsOff, setLegacyConnectorsOff, legacyConnectorsErr, legacyConnectorsRetry] = useCoreFeature<boolean>('home.connectors_off', false);
   const full = useAllowFull(core);
   const allowFull = full.on !== false;
   const [team, setTeam] = useState<Team | null>(null);
@@ -150,7 +150,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
                   {t('assistants.fullShellWarn')}
                 </span>
               )}
-              {error && <span role="alert"> {error}</span>}
+              {error && <span role="alert"> {tipError(t, error)} {modeRetry && <WhyFix label={t('settings.kit.retry')} run={modeRetry} />}</span>}
             </>
           }
           control={
@@ -183,7 +183,7 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
             desc={
               <>
                 {t('assistants.legacyConnectors.desc')}
-                {legacyConnectorsErr && <span role="alert"> {legacyConnectorsErr}</span>}
+                {legacyConnectorsErr && <span role="alert"> {tipError(t, legacyConnectorsErr)} {legacyConnectorsRetry && <WhyFix label={t('settings.kit.retry')} run={legacyConnectorsRetry} />}</span>}
               </>
             }
             control={

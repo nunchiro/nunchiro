@@ -6,7 +6,7 @@
 // Copyright (c) 2026 T3 Tools Inc.) and Orca (BrowserSessionCookiesSection.tsx:82, MIT License, Copyright (c) 2026 Lovecast
 // Inc.): the list pattern and wording only; the rows are this app's row kit (final.html builders).
 import { PLAIN } from '../plainText';
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { imeKey } from '../keys';
@@ -16,7 +16,7 @@ import { ErrorLine, rawError } from '../errors';
 import { invoke } from '../pane/browser/control/bridge';
 import { inApp } from '../pane/browser/view/bridge';
 import { Reset, Row, Sec, Seg, Why } from '../settings/shell/Row';
-import { useCoreFeature } from '../settings/useFeatureSetting';
+import { CHANGED, useCoreFeature } from '../settings/useFeatureSetting';
 import { PAGE, SECTIONS } from './browser-prefs';
 import {
   BUILT_IN,
@@ -59,9 +59,9 @@ const serializeList = (list: Profile[]): Profile[] =>
 const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 };
 
 function Profiles({ core, t }: { core: CoreClient; t: T }) {
-  const [stored, setStored, readError] = useCoreFeature<Stored>('browser.profiles', {});
-  const [agentDefault, setAgentDefault, agentDefaultError, , agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
-  const [rawBotProfiles, setRawBotProfiles, botProfilesError] = useCoreFeature<BotBindingsMap>('browser.bot_profiles', {});
+  const [stored, setStored, readError, readRetry, , , reread] = useCoreFeature<Stored>('browser.profiles', {});
+  const [agentDefault, setAgentDefault, agentDefaultError, agentDefaultRetry, agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
+  const [rawBotProfiles, setRawBotProfiles, botProfilesError, botProfilesRetry, , , rereadBots] = useCoreFeature<BotBindingsMap>('browser.bot_profiles', {});
   const [live, setLive] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -70,9 +70,8 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const app = inApp();
-  // A Remove answers later than its click: it builds on the value then, so a rename or Make default made meanwhile stays.
-  const latest = useRef(stored);
-  latest.current = stored;
+  // The name field saves again when it loses focus: kept open, it would then rename over the newer list.
+  useEffect(() => void (readError === CHANGED && setRenaming(null)), [readError]);
   const rows = rowsOf(stored);
   const current = rows.some((p) => p.id === stored.default) ? stored.default! : BUILT_IN;
   const isSealed = agentDefault === 'sealed';
@@ -98,6 +97,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
     setError('');
     setDone('');
     void setAgentDefault(mode).then((ok) => {
+      if (ok) rereadBots(); // the core gives every binding a new epoch when the default goes back to sealed
       if (!ok || !app) return;
       if (mode === 'sealed') {
         void invoke('browser_close_legacy_agent_views', {}).then(syncBindings, (x) => setError(rawError(x)));
@@ -146,15 +146,13 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
       () => {
         setAsked(null);
         setDone(t(kind === 'clear' ? 'bprofiles.cleared' : 'bprofiles.removed', { name: nameOf(profile) }));
-        // The app already wrote this list on a removal; the same value again keeps this page's copy in step.
-        if (kind === 'remove') {
-          const now = latest.current;
-          const left = rowsOf(now).filter((p) => p.id !== profile.id);
-          void setStored({ default: left.some((p) => p.id === now.default) ? now.default : BUILT_IN, list: serializeList(left) });
-        }
+        if (kind === 'remove') reread(); // the app wrote the list
         refresh();
       },
-      (x) => setError(rawError(x)),
+      (x) => {
+        setError(rawError(x));
+        if (kind === 'remove') reread(); // refused on a changed list: show that list
+      },
     );
   };
 
@@ -185,7 +183,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
             {t('bprofiles.agentDefaultWarning')}
           </p>
         )}
-        {agentDefaultError && <ErrorLine t={t} error={agentDefaultError} className="sds" />}
+        {agentDefaultError && <ErrorLine t={t} error={agentDefaultError} retry={agentDefaultRetry} className="sds" />}
       </Sec>
       <Sec
         id="h-bprofiles"
@@ -301,7 +299,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
             }
           />
         )}
-        {(readError || (error && !asked)) && <ErrorLine t={t} error={readError || error} className="sds" />}
+        {(readError || (error && !asked)) && <ErrorLine t={t} error={readError || error} retry={readRetry} className="sds" />}
         {done && (
           <p className="sds" role="status">
             {done}
@@ -329,6 +327,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
         isSealed={isSealed}
         agentDefaultRead={agentDefaultRead}
         saveError={botProfilesError}
+        retry={botProfilesRetry}
         onChangeBinding={changeBotBinding}
       />
     </>

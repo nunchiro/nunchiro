@@ -163,11 +163,12 @@ export function CodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
 
 function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
   const [on, setOn, onError] = useResetsOn(core);
-  const [mode, setMode] = useCoreFeature<Mode>('usage.codex_reset_agent', 'ask');
-  const [weekly, setWeekly] = useCoreFeature('usage.codex_reset_weekly_only', true);
-  const [max, setMax] = useCoreFeature('usage.codex_reset_week_max', 2);
-  const [keep, setKeep] = useCoreFeature('usage.codex_reset_keep_last', true);
-  const [expiring, setExpiring] = useCoreFeature('usage.codex_reset_expiring', true);
+  const [mode, setMode, modeError, modeRetry] = useCoreFeature<Mode>('usage.codex_reset_agent', 'ask');
+  const [weekly, setWeekly, weeklyError, weeklyRetry] = useCoreFeature('usage.codex_reset_weekly_only', true);
+  const [max, setMax, maxError, maxRetry] = useCoreFeature('usage.codex_reset_week_max', 2);
+  const [keep, setKeep, keepError, keepRetry] = useCoreFeature('usage.codex_reset_keep_last', true);
+  const [expiring, setExpiring, expiringError, expiringRetry] = useCoreFeature('usage.codex_reset_expiring', true);
+  const unread = [modeRetry, weeklyRetry, maxRetry, keepRetry, expiringRetry].filter((retry) => retry !== undefined);
   return (
     <div id="s-codex-resets" className="cxr">
       <Sec id="h-limits" title={t('usage.reset.limitsTitle')}>
@@ -191,6 +192,7 @@ function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
           reset={<Reset t={t} label={t('usage.reset.agent')} show={mode !== 'ask' || !weekly || max !== 2 || !keep || !expiring} run={() => void Promise.all([setMode(null), setWeekly(null), setMax(null), setKeep(null), setExpiring(null)])} />}
           extra={
             <>
+              <ErrorLine t={t} error={modeError || weeklyError || maxError || keepError || expiringError} retry={unread.length ? () => unread.forEach((retry) => retry()) : undefined} className="err" />
               <RadioCards<Mode>
                 name="cxr-agent"
                 value={mode}

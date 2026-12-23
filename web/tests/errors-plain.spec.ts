@@ -417,7 +417,7 @@ for (const lang of LANGS) {
     const section = app.locator('[data-setting="stripAgentCredits"]').locator('xpath=ancestor::section[1]');
     await expect(section.locator('[role="alert"]')).toBeVisible(); // also on the base, for its shot
     if (lang === 'en') await shot480(app, section, 'tooltip-credits');
-    await expect(line).toHaveText(t('settings.err.denied'));
+    await expect(line).toHaveText(`${t('settings.err.denied')} ${t('settings.kit.retry')}`); // no save before a read works
     await noRawVisible(app);
   });
 }

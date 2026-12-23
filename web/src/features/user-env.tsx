@@ -9,7 +9,7 @@ import { plainError } from '../errors';
 import type { T } from '../i18n';
 import { imeKey } from '../keys';
 import { PLAIN } from '../plainText';
-import { Reset, Row, Sec, Switch, Why } from '../settings/shell/Row';
+import { Reset, Row, Sec, Switch, Why, WhyFix } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsSection } from './registry';
@@ -22,12 +22,12 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
   const { isRemote, localCore } = useScope();
   const targetCore = isRemote && localCore ? localCore : core;
   const localTag = isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined;
-  const [inherit, setInherit, error] = useCoreFeature('env.inherit_shell', true, targetCore);
-  const [list, setList, listError] = useCoreFeature<string[]>('env.names', [], targetCore);
+  const [inherit, setInherit, error, retry] = useCoreFeature('env.inherit_shell', true, targetCore);
+  const [list, setList, listError, listRetry] = useCoreFeature<string[]>('env.names', [], targetCore);
   const [draft, setDraft] = useState<string | null>(null);
   // Ticket 1008: agent sessions start without secret-looking names unless kept here.
-  const [strip, setStrip, stripError] = useCoreFeature('env.strip_secrets', true, targetCore);
-  const [keep, setKeep, keepError] = useCoreFeature<string[]>('env.keep_secrets', [], targetCore);
+  const [strip, setStrip, stripError, stripRetry] = useCoreFeature('env.strip_secrets', true, targetCore);
+  const [keep, setKeep, keepError, keepRetry] = useCoreFeature<string[]>('env.keep_secrets', [], targetCore);
   const [keepDraft, setKeepDraft] = useState<string | null>(null);
   const [failed, setFailed] = useState('');
   const [secrets, setSecrets] = useState<string[]>([]);
@@ -52,7 +52,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
       <Row
         label={t('field.envInheritShell')}
         chip={localTag}
-        desc={error ? <span role="alert" title={error}>{plainError(t, error)}</span> : t('userEnv.inheritDesc')}
+        desc={error ? <span role="alert" title={error}>{plainError(t, error)} {retry && <WhyFix label={t('settings.kit.retry')} run={retry} />}</span> : t('userEnv.inheritDesc')}
         reset={!isRemote && <Reset t={t} label={t('field.envInheritShell')} show={!inherit} run={() => void setInherit(null)} />}
         control={<Switch label={t('field.envInheritShell')} setting="envInheritShell" checked={inherit} disabled={isRemote} onChange={(v) => void setInherit(v ? null : false)} />}
       />
@@ -61,7 +61,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
           top
           label={t('field.envNames')}
           chip={localTag}
-          desc={listError ? <span role="alert" title={listError}>{plainError(t, listError)}</span> : t('userEnv.namesDesc')}
+          desc={listError ? <span role="alert" title={listError}>{plainError(t, listError)} {listRetry && <WhyFix label={t('settings.kit.retry')} run={listRetry} />}</span> : t('userEnv.namesDesc')}
           reset={!isRemote && <Reset t={t} label={t('field.envNames')} show={list.length > 0} run={() => void setList(null)} />}
           extra={
             <input
@@ -88,7 +88,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
         chip={localTag}
         desc={
           stripError ? (
-            <span role="alert" title={stripError}>{plainError(t, stripError)}</span>
+            <span role="alert" title={stripError}>{plainError(t, stripError)} {stripRetry && <WhyFix label={t('settings.kit.retry')} run={stripRetry} />}</span>
           ) : (
             <>
               {t('userEnv.stripDesc')}
@@ -110,7 +110,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
           top
           label={t('field.envKeepSecrets')}
           chip={localTag}
-          desc={keepError ? <span role="alert" title={keepError}>{plainError(t, keepError)}</span> : t('userEnv.keepDesc')}
+          desc={keepError ? <span role="alert" title={keepError}>{plainError(t, keepError)} {keepRetry && <WhyFix label={t('settings.kit.retry')} run={keepRetry} />}</span> : t('userEnv.keepDesc')}
           why={!strip && <Why id="why-env-keep" reason={t('userEnv.keepOff')} />}
           reset={!isRemote && <Reset t={t} label={t('field.envKeepSecrets')} show={keep.length > 0} run={() => void setKeep(null)} />}
           extra={

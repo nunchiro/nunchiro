@@ -128,7 +128,7 @@ export function OpenRouterCard({
   const [auth, setAuth] = useState<{ attemptId: string; url: string; phase: OpenrouterAuthPhase } | null>(null);
   const [capMode, setCapMode] = useState<'off' | 'per_run' | 'per_day'>('off');
   const [draftHarness, setDraftHarness] = useState<OpenrouterHarness>();
-  const [limits, saveLimits, limitError, , limitsReady] = useCoreFeature<{
+  const [limits, saveLimits, limitError, limitRetry, limitsReady] = useCoreFeature<{
     enabled: boolean; mode?: 'off' | 'per_run' | 'per_day'; per_run_micro_usd: number; per_day_micro_usd: number; harness?: OpenrouterHarness;
   }>('team.overflow', { enabled: false, per_run_micro_usd: 0, per_day_micro_usd: 0 }, core);
   const [run, setRun] = useState('');
@@ -454,7 +454,7 @@ export function OpenRouterCard({
           </button>
         </Ln>
       </>}
-      <ErrorLine t={t} error={limitError} />
+      <ErrorLine t={t} error={limitError} retry={limitRetry} />
       <p className="prv-note">{t('providers.openrouter.capNote')}</p>
 
       {error && (

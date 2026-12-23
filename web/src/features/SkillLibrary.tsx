@@ -145,8 +145,8 @@ function paceNote(t: T, paceLearn: boolean, pace?: PaceStatus): string {
 }
 
 export function StylePresets({ core, t, project }: Context) {
-  const [style, set, error, , ready] = useCoreFeature<Style>('team.style', 'balanced', core);
-  const [paceLearn, setPaceLearn, paceError, , paceReady] = useCoreFeature<boolean>('team.pace_learn', true, core);
+  const [style, set, error, styleRetry, ready] = useCoreFeature<Style>('team.style', 'balanced', core);
+  const [paceLearn, setPaceLearn, paceError, paceRetry, paceReady] = useCoreFeature<boolean>('team.pace_learn', true, core);
   const [revision, refresh] = useState(0);
   const [forgetting, setForgetting] = useState(false);
   const [forgetError, setForgetError] = useState('');
@@ -216,7 +216,7 @@ export function StylePresets({ core, t, project }: Context) {
           {t('library.paceForget')}
         </button>
       </div>
-      <ErrorLine t={t} error={error || paceError || forgetError} />
+      <ErrorLine t={t} error={error || paceError || forgetError} retry={error ? styleRetry : paceError ? paceRetry : undefined} />
       <ModelIntelBanner core={core} t={t} />
     </section>
   );

@@ -12,7 +12,7 @@ import { RadioCards, Reset, Row, Sec, Switch } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
 import { changeTogether, useCoreFeature, useSharedFlag } from '../settings/useFeatureSetting';
 import './codex-resets.css';
-import { ErrorLine, rawError } from '../errors';
+import { ErrorLine, ErrorLines, rawError } from '../errors';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 export type ResetRead = { available: number; next_expires_at: number | null; session?: UsageLimit; weekly?: UsageLimit };
@@ -168,7 +168,6 @@ function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
   const [max, setMax, maxError, maxRetry, , , , maxEdit] = useCoreFeature('usage.codex_reset_week_max', 2);
   const [keep, setKeep, keepError, keepRetry, , , , keepEdit] = useCoreFeature('usage.codex_reset_keep_last', true);
   const [expiring, setExpiring, expiringError, expiringRetry, , , , expiringEdit] = useCoreFeature('usage.codex_reset_expiring', true);
-  const unread = [modeRetry, weeklyRetry, maxRetry, keepRetry, expiringRetry].filter((retry) => retry !== undefined);
   return (
     <div id="s-codex-resets" className="cxr">
       <Sec id="h-limits" title={t('usage.reset.limitsTitle')}>
@@ -193,7 +192,7 @@ function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
           reset={<Reset t={t} label={t('usage.reset.agent')} show={mode !== 'ask' || !weekly || max !== 2 || !keep || !expiring} run={() => void changeTogether([[modeEdit, null], [weeklyEdit, null], [maxEdit, null], [keepEdit, null], [expiringEdit, null]], true)} />}
           extra={
             <>
-              <ErrorLine t={t} error={modeError || weeklyError || maxError || keepError || expiringError} retry={unread.length ? () => unread.forEach((retry) => retry()) : undefined} className="err" />
+              <ErrorLines t={t} all={[[modeError, modeRetry], [weeklyError, weeklyRetry], [maxError, maxRetry], [keepError, keepRetry], [expiringError, expiringRetry]]} className="err" />
               <RadioCards<Mode>
                 name="cxr-agent"
                 value={mode}

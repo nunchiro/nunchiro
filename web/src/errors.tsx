@@ -508,6 +508,14 @@ export function ErrorLine({ t, error, retry, anyway, className = 'conflict', for
   );
 }
 
+/** The failures of several settings that share one place: none hides another or its Try again. The same text shows once. */
+export function ErrorLines({ t, all, className }: { t: T; all: [error: string, retry?: () => void][]; className?: string }) {
+  return [...new Set(all.map(([error]) => error))].map((error) => {
+    const again = all.flatMap(([e, retry]) => (e === error && retry ? [retry] : []));
+    return <ErrorLine key={error} t={t} error={error} retry={again.length ? () => again.forEach((retry) => retry()) : undefined} className={className} />;
+  });
+}
+
 /** The raw text, closed under a Details line; nothing when there is none. */
 export function ErrorDetails({ t, details }: { t: T; details?: string }) {
   if (!details) return null;

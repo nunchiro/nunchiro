@@ -12,7 +12,7 @@ import type { T } from '../i18n';
 import { imeKey } from '../keys';
 import { Icon } from '../icons/Icon';
 import { StopAsk } from '../NewSession';
-import { ErrorLine, rawError } from '../errors';
+import { ErrorLine, ErrorLines, rawError } from '../errors';
 import { invoke } from '../pane/browser/control/bridge';
 import { inApp } from '../pane/browser/view/bridge';
 import { Reset, Row, Sec, Seg, Why } from '../settings/shell/Row';
@@ -305,7 +305,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
             }
           />
         )}
-        {(readError || (error && !asked)) && <ErrorLine t={t} error={readError || error} retry={readRetry} className="sds" />}
+        <ErrorLines t={t} all={[[readError, readRetry], [asked ? '' : error]]} className="sds" />
         {done && (
           <p className="sds" role="status">
             {done}

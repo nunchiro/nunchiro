@@ -19,7 +19,7 @@ import { Reset, Row, Sec, SecReset, Switch, tilde, Why } from '../settings/shell
 import { useScope } from '../settings/shell/scope';
 import { PageSummary } from '../settings/shell/PageActions';
 import { Icon } from '../icons/Icon';
-import { ErrorLine, rawError, tipError } from '../errors';
+import { ErrorLines, rawError, tipError } from '../errors';
 import { escaped, hasControl, joinWords, splitWords } from '../settings/agents/words';
 import { useCoreFeature, type Undo } from '../settings/useFeatureSetting';
 import { HookLines, ItemFiles, NewSkill, type HookLine } from './extension-files';
@@ -192,7 +192,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     >
       {/* Ticket 1043: the page's summary counts every switch it shows: these three and the custom rows (`more`). */}
       {full && <PageSummary parts={values && more ? [[t('summary.itemsOn'), t('summary.of', { n: Number(!values.disable_hook_injection) + Number(skillOn) + Number(values.orchestration.enabled) + more.on, all: 3 + more.all })], [t('summary.mcp'), more.mcp]] : []} />}
-      <ErrorLine t={t} error={error || (full ? '' : skillsError)} retry={values === null ? load : error ? undefined : skillsRetry} />
+      <ErrorLines t={t} all={[[error, values === null ? load : undefined], [full ? '' : skillsError, skillsRetry]]} />
       {values === null ? (
         !error && (
           <p className="lede srow" role="status">
@@ -640,7 +640,7 @@ function ExtensionsPage({ core, t, closeSettings, current, focus, projects, reve
 
   return (
     <div className="ssec-group ext-page">
-      <ErrorLine t={t} error={error || featureError} retry={error ? undefined : featureRetry} />
+      <ErrorLines t={t} all={[[error], [featureError, featureRetry]]} />
       <ExtTabs t={t} tab={tab} onPick={pick} />
       <p className="ext-legend">{t('extTabs.legend')}</p>
       {/* Every tab stays drawn, so a typed name or an open sheet keeps its state, and a Settings search can show a match

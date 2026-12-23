@@ -176,20 +176,23 @@ function ApprovalsPage({ core, t, closeSettings, sessions }: Pick<PageContext, '
             </button>
           }
         />
-        {legacyConnectorsOff && (
+        {/* A refusal stays when the value that was read again is off and hides the button. */}
+        {(legacyConnectorsOff || legacyConnectorsErr) && (
           <Row
             setting="legacyHomeConnectors"
             label={t('assistants.legacyConnectors.label')}
             desc={
               <>
-                {t('assistants.legacyConnectors.desc')}
+                {legacyConnectorsOff && t('assistants.legacyConnectors.desc')}
                 {legacyConnectorsErr && <span role="alert"> {tipError(t, legacyConnectorsErr)} {legacyConnectorsRetry && <WhyFix label={t('settings.kit.retry')} run={legacyConnectorsRetry} />}</span>}
               </>
             }
             control={
-              <button type="button" className="btn" data-legacy-connectors-clear onClick={() => void setLegacyConnectorsOff(false)}>
-                {t('assistants.legacyConnectors.clear')}
-              </button>
+              legacyConnectorsOff ? (
+                <button type="button" className="btn" data-legacy-connectors-clear onClick={() => void setLegacyConnectorsOff(false)}>
+                  {t('assistants.legacyConnectors.clear')}
+                </button>
+              ) : undefined
             }
           />
         )}

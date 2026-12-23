@@ -56,7 +56,8 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
         reset={!isRemote && <Reset t={t} label={t('field.envInheritShell')} show={!inherit} run={() => void setInherit(null)} />}
         control={<Switch label={t('field.envInheritShell')} setting="envInheritShell" checked={inherit} disabled={isRemote} onChange={(v) => void setInherit(v ? null : false)} />}
       />
-      {!inherit && (
+      {/* With an error the row stays, so a refusal is not lost when the row has no other reason to show. */}
+      {(!inherit || listError) && (
         <Row
           top
           label={t('field.envNames')}
@@ -105,7 +106,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
         control={<Switch label={t('field.envStripSecrets')} setting="envStripSecrets" checked={strip} disabled={isRemote} onChange={(v) => void setStrip(v ? null : false)} />}
       />
       {/* Ticket 1024 (ledger v27-a-S3-3): off, names kept earlier stay in view, greyed, so Reset can still clear them. */}
-      {(strip || keep.length > 0) && (
+      {(strip || keep.length > 0 || keepError) && (
         <Row
           top
           label={t('field.envKeepSecrets')}

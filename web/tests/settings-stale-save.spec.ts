@@ -23,6 +23,7 @@ async function link(page: Page) {
   const l = {
     saves: [] as Record<string, any>[],
     toCore: (_f: Frame): boolean | object => true,
+    other: (_f: Frame): true | object => true, // the requests that are not of the settings
     toWindow: (_f: Frame, _asked?: Frame['request']): boolean => true,
     kept: [] as (() => void)[],
     release: () => l.kept.splice(0).forEach((send) => send()),
@@ -34,7 +35,10 @@ async function link(page: Page) {
     l.ws = ws;
     ws.onMessage((m) => {
       const f = typeof m === 'string' ? (JSON.parse(m) as Frame) : null;
-      if (f?.request?.op !== 'quit_settings') return server.send(m);
+      if (f?.request?.op !== 'quit_settings') {
+        const go = f ? l.other(f) : true;
+        return go === true ? server.send(m) : ws.send(JSON.stringify({ id: f!.id, response: go }));
+      }
       asked.set(f.id, f.request);
       if (f.request.patch) l.saves.push(f.request.patch);
       const go = l.toCore(f);
@@ -659,4 +663,83 @@ test('stale_save_late_reset: a slow reset and its Undo leave a newer choice of t
     await pane.click();
   });
   await expect(pane).not.toBeChecked();
+});
+
+test('stale_save_row_goes: a refusal stays when the value that was read again hides its row', async ({ app, core }) => {
+  elsewhere(core, { 'home.connectors_off': true, 'env.strip_secrets': false, 'env.keep_secrets': ['ONE_KEY'] });
+  let body = await open(app, 'approvals');
+  const row = body.locator('[data-row="legacyHomeConnectors"]');
+  const clear = row.getByRole('button', { name: 'Clear legacy switch' });
+  await expect(clear).toBeVisible();
+  elsewhere(core, { 'home.connectors_off': false });
+  await clear.click();
+  await expect(clear).toHaveCount(0);
+  await expect(row.getByRole('alert')).toContainText(CHANGED);
+
+  await goPage(app, 'providers');
+  body = app.locator('.spage > .sbody');
+  const env = body.locator('.env-cache-bottom');
+  const refused = env.getByRole('alert').filter({ hasText: CHANGED });
+  await expect(env.locator('[data-setting="envKeepSecrets"]')).toHaveValue('ONE_KEY');
+  elsewhere(core, { 'env.keep_secrets': null });
+  await env.locator('.srow').filter({ has: app.locator('[data-setting="envKeepSecrets"]') }).getByRole('button', { name: /^Reset / }).click();
+  await expect(refused).toBeVisible();
+  await expect(env.locator('[data-setting="envKeepSecrets"]')).toHaveValue('');
+  await app.waitForTimeout(300);
+  await expect(refused).toBeVisible();
+});
+
+test('stale_save_two_errors: each of two errors in one place is shown, with its Try again', async ({ app, core }) => {
+  const l = await link(app);
+  // Extensions: the list of files fails, and the setting could not be read.
+  l.other = (f) => (f.request?.op === 'extensions_list' ? { Err: 'list unreadable' } : true);
+  await openWindow(app);
+  await openSettings(app);
+  l.toCore = () => ({ Err: 'settings unreadable' });
+  await goPage(app, 'extensions');
+  const page = app.locator('.ext-page');
+  await expect(page.locator(':scope > [role="alert"]')).toHaveCount(2);
+  l.toCore = () => true;
+  await page.locator(':scope > [role="alert"]').getByRole('button', { name: 'Try again' }).click();
+  await page.locator('.ext-base').getByRole('button', { name: 'Try again' }).click();
+  const skill = page.locator('[data-row="ext:nunchiro"]').getByRole('switch');
+  await expect(skill).toBeChecked();
+  await skill.click();
+  await expect.poll(() => features(core)['extensions.enabled']).toEqual([]);
+
+  // Team: the pace setting could not be read again after its refusal, then the style is refused.
+  await goPage(app, 'team');
+  const style = app.getByRole('region', { name: 'Staffing style' });
+  const pace = style.getByRole('button', { name: 'Use my pattern' });
+  await expect(pace).toHaveAttribute('aria-pressed', 'true');
+  await expect(pace).toBeEnabled();
+  elsewhere(core, { 'team.pace_learn': false, 'team.style': 'save' });
+  l.toCore = (f) => (f.request?.patch ? true : { Err: 'settings unreadable' });
+  await pace.click();
+  await expect(style.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(pace).toBeDisabled();
+  l.toCore = () => true;
+  await style.getByRole('button', { name: 'One plan' }).click();
+  await expect(style.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-pressed', 'true');
+  await style.getByRole('button', { name: 'Try again' }).click();
+  await expect(pace).toBeEnabled();
+  await expect(pace).toHaveAttribute('aria-pressed', 'false');
+  await expect(style.getByRole('alert')).toContainText(CHANGED);
+
+  // Providers: a name that cannot be added stands beside the refusal of the one before.
+  await goPage(app, 'providers');
+  await app.locator('#s-accounts [role="option"][data-agent="claude"]').click();
+  const models = app.locator('[data-detail-section="models"][data-agent="claude"]');
+  const add = async (id: string) => {
+    await models.getByLabel('Model ID', { exact: true }).fill(id);
+    await models.getByRole('button', { name: 'Add', exact: true }).click();
+  };
+  await add('first-model');
+  await expect(models).toContainText('first-model');
+  elsewhere(core, { 'agents.custom_models': { claude: [{ id: 'their-model' }] } });
+  await add('second-model');
+  await expect(models.getByRole('alert')).toHaveText(CHANGED);
+  await add('bad model');
+  await expect(models.getByRole('alert')).toHaveCount(2);
+  await expect(models.getByRole('alert').filter({ hasText: CHANGED })).toBeVisible();
 });

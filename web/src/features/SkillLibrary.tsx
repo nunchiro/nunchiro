@@ -2,7 +2,7 @@ import { library, type Style } from '../wire/library';
 import { ModelIntelBanner } from './ModelIntelBanner';
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
-import { ErrorLine, rawError } from '../errors';
+import { ErrorLine, ErrorLines, rawError } from '../errors';
 import { PLAIN } from '../plainText';
 import type { T } from '../i18n';
 import { useCoreFeature } from '../settings/useFeatureSetting';
@@ -216,7 +216,7 @@ export function StylePresets({ core, t, project }: Context) {
           {t('library.paceForget')}
         </button>
       </div>
-      <ErrorLine t={t} error={error || paceError || forgetError} retry={error ? styleRetry : paceError ? paceRetry : undefined} />
+      <ErrorLines t={t} all={[[error, styleRetry], [paceError, paceRetry], [forgetError]]} />
       <ModelIntelBanner core={core} t={t} />
     </section>
   );

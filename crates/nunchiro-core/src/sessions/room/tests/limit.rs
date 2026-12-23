@@ -297,3 +297,29 @@ fn inbox_normal() {
 fn inbox_questions() {
     inbox("limit-iq", Content::Questions);
 }
+/// One thread fills the whole log: only its newest part is read.
+#[test]
+fn thread_normal() {
+    let (mut f, lead, worker, _) = Fix::room("limit-th");
+    let log = Log::open(&f.core.home, &f.home.join("p"));
+    write_log(log.dir(), Content::Normal, &seats(&lead, &worker), None);
+    let path = log.dir().join("log.jsonl");
+    let text = fs::read_to_string(&path).unwrap();
+    let one = |line: &str| {
+        let mut m: Message = serde_json::from_str(line).unwrap();
+        m.thread = "one".into();
+        serde_json::to_string(&m).unwrap() + "\n"
+    };
+    fs::write(&path, text.lines().map(one).collect::<String>()).unwrap();
+    timed("first read of the window", || window(&mut f, None, None));
+    for _ in 0..3 {
+        let request = Request::RoomThread {
+            thread: "one".into(),
+            project: None,
+        };
+        let read = timed("thread read", || f.call(&worker, request).unwrap());
+        let last = read.last().unwrap();
+        assert_eq!(last.id, format!("m{}", LOG_MAX_MESSAGES - SPARE));
+        println!("ROOM thread: {} messages", read.len());
+    }
+}

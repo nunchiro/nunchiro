@@ -156,7 +156,7 @@ export function AutoAccounts({ core, t }: { core: CoreClient; t: T }) {
     void choose([[auto, [...rows, ...kept]]], seen);
   };
   const pickPaid = (on: boolean) => {
-    auto.clear(CHANGED);
+    [auto, claude, codex].forEach((e) => e.clear(CHANGED));
     void choose([[paid, { ...limits, enabled: on }], ...(on && stored === 'unreadable' ? [[auto, []] as [typeof auto, unknown]] : [])]);
   };
 

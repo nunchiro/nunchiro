@@ -146,6 +146,17 @@ test('auto_use_default_changed: the first change is refused when another window 
   await expect(list.getByRole('alert')).toHaveCount(0);
 });
 
+test('auto_use_default_changed_paid: a change of OpenRouter takes the message of the refused plan away', async ({ app, core }) => {
+  elsewhere(core, { 'team.overflow': { enabled: false, ...CAPS } });
+  const { list, check } = await open(app, { router: {} });
+  elsewhere(core, { 'accounts.default.codex': SECOND });
+  await check('Claude').click();
+  await expect(list.getByRole('alert')).toContainText('This setting was changed in another window.');
+  await check('OpenRouter $').click();
+  await expect(check('OpenRouter $')).toBeChecked();
+  await expect(list.getByRole('alert')).toHaveCount(0);
+});
+
 test('auto_use_two_windows: the older of two windows is refused and shows the new list', async ({ app, core }) => {
   const { list, check } = await open(app);
   elsewhere(core, { 'accounts.auto': ['claude:own'] });

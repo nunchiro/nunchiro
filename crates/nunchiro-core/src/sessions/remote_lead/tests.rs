@@ -219,11 +219,14 @@ fn a_failed_background_question_pauses_and_stops() {
         ask_due(&registry);
         ask_due(&registry); // the same moment
         wait("the end of the question", || {
-            registry.lock().unwrap().remote.asking == 0
+            !newest(&mut registry.lock().unwrap(), &lead, "other")
+                .unwrap()
+                .running
         });
         let mut s = registry.lock().unwrap();
+        assert_eq!(s.remote.asking, 0);
         let q = newest(&mut s, &lead, "other").unwrap();
-        assert!(q.open && !q.running);
+        assert!(q.open);
         (q.number, q.tries)
     };
     assert_eq!(asked(&|_| {}), (1, 1));
@@ -322,6 +325,12 @@ fn an_answer_after_a_host_change_is_dropped() {
     // The link alone, as when the number were the same.
     let mut ask = core.ask();
     ask.link = "old".into();
+    assert!(!settle(&mut core.s, &ask, answer(&[&worker])));
+    assert!(core.s.remote.children.is_empty() && core.question().open);
+    // The folder map it was made from.
+    let ask = core.ask();
+    let machine = core.s.settings.machines.get_mut("other").unwrap();
+    machine.projects.clear();
     assert!(!settle(&mut core.s, &ask, answer(&[&worker])));
     assert!(core.s.remote.children.is_empty() && core.question().open);
 }
@@ -485,16 +494,16 @@ fn an_old_channel_gives_no_error_for_the_new_mac() {
 fn a_question_that_panics_is_no_open_question() {
     let mut core = restarted("panic");
     let ask = core.ask();
-    core.s.remote.asking = 1;
-    let (home, lead) = (core.home.clone(), core.lead.id.clone());
+    let (home, lead, end) = (core.home.clone(), core.lead.id.clone(), ask.end.clone());
     let registry = core.shared();
     let asked = registry.clone();
-    let list = Request::Session(SessionReq::List);
     let _ = thread::spawn(move || {
         AFTER_REQUEST.set(Some(|_| panic!("while it was sent")));
-        carry(&home, &asked, &ask, list, None);
+        carry(&home, &asked, &ask);
     })
     .join();
+    let error = end.get().cloned().unwrap().unwrap_err();
+    assert!(error.contains("broke off"), "{error}");
     let mut s = registry.lock().unwrap();
     assert_eq!(s.remote.asking, 0);
     let q = newest(&mut s, &lead, "other").unwrap();

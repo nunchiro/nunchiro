@@ -63,7 +63,7 @@ impl MachineAccess {
 fn access_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<MachineAccess, D::Error> {
     Ok(MachineAccess::deserialize(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     #[serde(default)]

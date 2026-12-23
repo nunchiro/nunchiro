@@ -10,8 +10,8 @@ fn check_remote_start_project(
     access: crate::machines::MachineAccess,
     allow_full: bool,
 ) -> Result<PathBuf, String> {
-    let mapped = sessions
-        .mapped_remote_project(alias, &caller.project)
+    let mapped = (sessions.settings)
+        .remote_project(alias, &caller.project)
         .ok_or_else(|| {
             RefusalCode::ProjectNotAllowed.format("remote project is not mapped for this caller")
         })?;
@@ -801,8 +801,10 @@ impl Sessions {
             _ => Ok(request.clone()),
         }
     }
-    fn mapped_remote_project(&self, alias: &str, local_project: &Path) -> Option<PathBuf> {
-        let cfg = self.settings.machines.get(alias)?;
+}
+impl Settings {
+    pub(super) fn remote_project(&self, alias: &str, local_project: &Path) -> Option<PathBuf> {
+        let cfg = self.machines.get(alias)?;
         if let Some(p) = cfg.projects.get(local_project) {
             return Some(p.clone());
         }
@@ -812,6 +814,8 @@ impl Sessions {
             .find(|(k, _)| crate::machines::policy::canonical_local_path(k) == canon)
             .map(|(_, v)| v.clone())
     }
+}
+impl Sessions {
     // v1a-06
     pub(crate) fn remote_authorize(
         &mut self,
@@ -850,7 +854,7 @@ impl Sessions {
             request,
             Request::Session(SessionReq::List | SessionReq::Snapshot)
         ) {
-            self.mapped_remote_project(alias, &caller.project)
+            (self.settings.remote_project(alias, &caller.project))
                 .ok_or("remote project is not mapped for this caller")?
         } else {
             let id = if let Request::Approval(ApprovalReq::Answer { item, answer, .. }) = request {

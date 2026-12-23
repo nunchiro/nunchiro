@@ -284,3 +284,15 @@ fn a_page_of_the_window_stays_below_what_another_mac_can_read() {
     let (some, reset, _) = room.log.page(Some((590, id)), 500).unwrap();
     assert_eq!((some.len(), reset), (10, false));
 }
+#[test]
+fn a_damaged_line_hides_no_open_ask() {
+    let ask = stored("m7", "ask", "worker", "lead", "t", json!({}));
+    for id in ["bad", "m3"] {
+        let after = stored(id, "message", "lead", "worker", "t", json!({}));
+        let all = parsed(&(ask.clone() + &after));
+        let open = open_asks(&all, |_| true);
+        assert_eq!(open.len(), 1, "a line {id} is no answer");
+    }
+    let after = stored("m8", "message", "lead", "worker", "t", json!({}));
+    assert!(open_asks(&parsed(&(ask + &after)), |_| true).is_empty());
+}

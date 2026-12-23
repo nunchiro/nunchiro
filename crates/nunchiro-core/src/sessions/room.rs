@@ -890,13 +890,22 @@ pub(crate) fn open_asks(all: &[Message], which: impl Fn(&Message) -> bool) -> Ve
         .filter(|m| open.contains_key(m.id.as_str()) && m.kind == Kind::Ask && open_ask(all, m))
         .collect()
 }
-/// `m` comes from the seat that `ask` went to (for the person: any message the person wrote).
+/// The core numbers messages m1, m2, ...; the id of a hand-edited line may not parse.
+fn number(m: &Message) -> Option<u64> {
+    m.id.strip_prefix('m')?.parse().ok()
+}
+/// `m` is a later message in the thread of `ask`, from the seat that it went to (for the person: any message the person
+/// wrote). A line whose id does not parse is no answer.
 fn answers(m: &Message, ask: &Message) -> bool {
-    if ask.to == PERSON {
+    let from_asked = if ask.to == PERSON {
         m.created_by == By::Person
     } else {
         m.from == ask.to
-    }
+    };
+    from_asked
+        && m.thread == ask.thread
+        && matches!(m.kind, Kind::Message | Kind::Reply)
+        && number(ask).is_some_and(|asked| number(m).is_some_and(|n| n > asked))
 }
 
 /// An ask is open until a reply, a timeout or a `lost` event names it, or a later message in its thread comes from the seat it
@@ -904,19 +913,13 @@ fn answers(m: &Message, ask: &Message) -> bool {
 fn open_ask(thread: &[Message], ask: &Message) -> bool {
     #[cfg(test)]
     OPEN_ASK_CALLS.with(|c| c.set(c.get() + 1));
-    // The core numbers messages m1, m2, ...; a hand-edited line whose id does not parse is no answer, and an ask that does not parse is not judged.
-    let num = |m: &Message| m.id.strip_prefix('m')?.parse::<u64>().ok();
-    let Some(asked) = num(ask) else {
-        return false;
-    };
-    !thread.iter().any(|m| {
-        (matches!(m.kind, Kind::Reply | Kind::Timeout | Kind::Lost)
-            && m.reply_to.as_deref() == Some(&ask.id))
-            || (m.thread == ask.thread
-                && num(m).is_some_and(|n| n > asked)
-                && matches!(m.kind, Kind::Message | Kind::Reply)
-                && answers(m, ask))
-    })
+    // An ask whose id does not parse is not judged.
+    number(ask).is_some()
+        && !thread.iter().any(|m| {
+            (matches!(m.kind, Kind::Reply | Kind::Timeout | Kind::Lost)
+                && m.reply_to.as_deref() == Some(&ask.id))
+                || answers(m, ask)
+        })
 }
 
 fn sent(ask: &str) -> Value {

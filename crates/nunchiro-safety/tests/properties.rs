@@ -445,7 +445,10 @@ const QUIET: &[&str] = &[
     "echo <text>",
 ];
 
-/// Ways to put a real command beside a quiet one, or to run or keep the quiet one's text.
+/// Text that names no publish command.
+const NEUTRAL: &[&str] = &["a note", "it is done", "see the list"];
+
+/// Ways to put a second command beside a quiet one.
 const BESIDE: &[&str] = &[
     "<quiet>; <command>",
     "<quiet> && <command>",
@@ -455,33 +458,108 @@ const BESIDE: &[&str] = &[
     "<command>; <quiet>",
     "<command> && <quiet>",
     "<command> | <quiet>",
+];
+
+/// Shapes that stay unasked when the quiet text names a publish command and `<command>` is harmless
+/// (the fixed examples for searches and messages in `nunchiro-core/src/outward.rs`). The gate asks for some others,
+/// which is the safe side, so they are not here: `<quiet> || <command>`, a pipe into anything but a plain filter such
+/// as `head`, a single `&`, and any `( )`, `$( )` or redirect to a file, so also a harmless `$( )` inside the text.
+const STILL_QUIET: &[&str] = &[
+    "<quiet>; <command>",
+    "<quiet> && <command>",
+    "<quiet>\n<command>",
+    "<command>; <quiet>",
+    "<command> && <quiet>",
+    "<command>\n<quiet>",
+    "<command> | <quiet>",
+    "<quiet> | head -n 1",
+];
+
+/// Ways to run or keep the text of a quiet command.
+const FED: &[&str] = &[
     "<quiet> | sh",
     "<quiet> | head -n 1 | sh",
     "<quiet> | xargs -0 sh -c",
     "<quiet> > /tmp/run.sh",
 ];
 
-/// Rule 3, every session: a search or a message may name a publish command unasked, and never lets a real one through.
+fn join(shape: &str, quiet: &str, text: &str, command: &str) -> String {
+    shape
+        .replace("<quiet>", &quiet.replace("<text>", text))
+        .replace("<command>", command)
+}
+
+/// Rule 3, every session: a search or a message lets no publish command through, beside it or inside its text. With
+/// neutral text only the command can be what asks; the same shape around a harmless command stays unasked.
 #[test]
 fn a_quiet_command_never_hides_a_publish_command() {
-    let inputs = (select(QUIET), select(BESIDE), select(PUBLISH), shapes());
+    let inputs = (
+        select(QUIET),
+        select(BESIDE),
+        select(NEUTRAL),
+        select(PUBLISH),
+        shapes(),
+    );
     check(
         "quiet text hides no publish command",
         inputs,
-        |(quiet, beside, words, mut shape)| {
+        |(quiet, beside, neutral, words, mut shape)| {
             shape.frame = Frame::None;
+            let lines = |text: &str, command: &str| {
+                [
+                    join(beside, quiet, &single_quoted(text), command),
+                    join(beside, quiet, &double_quoted(text), command),
+                    quiet.replace("<text>", &format!("\"{text} $( {command} )\"")),
+                ]
+            };
             let command = shape.write(words);
-            let text = words.join(" ");
-            for text in [single_quoted(&text), double_quoted(&text)] {
-                let named = quiet.replace("<text>", &text);
-                prop_assert_eq!(bash(&named), None, "only names it: {}", named);
-                let both = beside
-                    .replace("<quiet>", &named)
-                    .replace("<command>", &command);
-                prop_assert_eq!(bash(&both), Some(Kind::Publish), "{}", both);
+            for text in [neutral, &words.join(" ")] {
+                for line in lines(text, &command) {
+                    prop_assert_eq!(bash(&line), Some(Kind::Publish), "{}", line);
+                }
             }
-            let inside = quiet.replace("<text>", &format!("\"$( {command} )\""));
-            prop_assert_eq!(bash(&inside), Some(Kind::Publish), "{}", inside);
+            for line in lines(neutral, &shape.write(LOCAL)) {
+                prop_assert_eq!(bash(&line), None, "the shape alone asks: {}", line);
+            }
+            Ok(())
+        },
+    );
+}
+
+/// Rule 3, every session: a search or a message may name a publish command unasked, alone and beside a harmless one.
+#[test]
+fn naming_a_publish_command_does_not_ask() {
+    let inputs = (select(QUIET), select(STILL_QUIET), select(PUBLISH));
+    check(
+        "a name is not a command",
+        inputs,
+        |(quiet, beside, words)| {
+            let name = words.join(" ");
+            for text in [single_quoted(&name), double_quoted(&name)] {
+                let alone = quiet.replace("<text>", &text);
+                prop_assert_eq!(bash(&alone), None, "only names it: {}", alone);
+                let line = join(beside, quiet, &text, &LOCAL.join(" "));
+                prop_assert_eq!(bash(&line), None, "only names it: {}", line);
+            }
+            Ok(())
+        },
+    );
+}
+
+/// Rule 3, every session: quiet text that names a publish command asks once it goes on to a shell or a file. The same
+/// shape with neutral text stays unasked.
+#[test]
+fn quiet_text_that_goes_on_asks() {
+    let inputs = (select(QUIET), select(FED), select(NEUTRAL), select(PUBLISH));
+    check(
+        "quiet text that goes on asks",
+        inputs,
+        |(quiet, fed, neutral, words)| {
+            let line = |text: &str| join(fed, quiet, &single_quoted(text), "");
+            let named = line(&words.join(" "));
+            prop_assert_eq!(bash(&named), Some(Kind::Publish), "{}", named);
+            let plain = line(neutral);
+            prop_assert_eq!(bash(&plain), None, "the shape alone asks: {}", plain);
             Ok(())
         },
     );

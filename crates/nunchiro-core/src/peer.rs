@@ -734,79 +734,11 @@ mod tests {
         stale.version = me.version.wrapping_add(1);
         assert!(!is_relay(&stale, home));
     }
-
-    /// (pid, uid, ppid) of every process, from `ps` (an outside view for the tests below).
-    fn table() -> Vec<(i32, u32, i32)> {
-        let out = std::process::Command::new("/bin/ps")
-            .args(["-A", "-o", "pid=,uid=,ppid="])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|l| {
-                let mut w = l.split_whitespace().map(|w| w.parse().ok());
-                Some((w.next()??, w.next()?? as u32, w.next()??))
-            })
-            .collect()
-    }
-    // V2-1b r6 (security delta MUST): a root-owned process (`logind`, `sshd-session [priv]`) is read with its uid and
-    // parent, so the walks can pass it.
-    #[test]
-    fn read_of_a_root_process_gives_its_uid_and_parent() {
-        let roots: Vec<_> = table()
-            .into_iter()
-            .filter(|(pid, uid, _)| *uid == 0 && *pid > 1)
-            .collect();
-        if roots.is_empty() {
-            eprintln!("skipped: no root process other than launchd on this host");
-            return;
-        }
-        // A root process listed by `ps` may end before it is read (short-lived helpers under load): that one is
-        // skipped, but at least one listed root process must read with its uid and parent.
-        let read_one = roots
-            .iter()
-            .find_map(|&(pid, _, ppid)| read(pid).ok().map(|p| (p, ppid)));
-        let (p, ppid) = read_one.expect("a root process is readable");
-        assert_eq!((p.uid, p.ppid), (0, ppid));
-    }
-    // V2-1b r6: from a real process of this user whose ancestors include a root process (a shell under ssh's
-    // `sshd-session [priv]`, a terminal's under `login`), both walks finish instead of failing.
-    #[test]
-    fn the_walks_pass_a_real_root_ancestor() {
-        let me = unsafe { libc::geteuid() };
-        let rows = table();
-        let parent = |pid: i32| rows.iter().find(|r| r.0 == pid).map(|r| (r.1, r.2));
-        let under_root = rows.iter().find(|(pid, uid, _)| {
-            let mut q = parent(*pid).map(|p| p.1);
-            *uid == me
-                && std::iter::from_fn(|| {
-                    let at = q.filter(|q| *q > 1)?;
-                    let (uid, up) = parent(at)?;
-                    q = Some(up);
-                    Some(uid)
-                })
-                .any(|uid| uid == 0)
-        });
-        let Some(&(pid, _, _)) = under_root else {
-            eprintln!(
-                "skipped: no process of this user runs under a root process other than launchd on this host"
-            );
-            return;
-        };
-        let unique: Unique = pidinfo(pid, PROC_PIDUNIQIDENTIFIERINFO).unwrap();
-        let peer = Peer {
-            uid: me,
-            pid,
-            version: unique.version,
-        };
-        assert!(
-            containing(&peer, &[]).is_ok(),
-            "{:?}",
-            containing(&peer, &[])
-        );
-        assert!(under_holder(&peer).is_ok(), "{:?}", under_holder(&peer));
-    }
 }
+
+#[cfg(test)]
+#[path = "peer_walk_tests.rs"]
+mod walk_tests;
 
 #[cfg(test)]
 mod app_layout_tests {

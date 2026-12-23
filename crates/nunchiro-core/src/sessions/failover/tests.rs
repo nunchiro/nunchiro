@@ -120,16 +120,21 @@ fn owner_move_retries_a_dead_replacement_without_auto_or_cooldown() {
     assert!(!saved.staffing.iter().any(|r| r.receipt == old));
 }
 
+/// A running Codex session that has no seat on a task.
+fn standalone_run(tag: &str) -> (Mutex<Sessions>, Ledger, String) {
+    super::super::tests::fake_agents();
+    let (home, ledger, task) = fixture(tag);
+    verified(&home, &task.place, crate::accounts::Agent::Codex);
+    let mut s = Sessions::open(&home).unwrap();
+    let id = super::super::tests::cat_as(&mut s, &task.place, AgentKind::Codex);
+    s.entries.get_mut(&id).unwrap().args = Some(vec![]);
+    (Mutex::new(s), ledger, id)
+}
+
 fn move_to_paid_account(standalone: bool) {
     use crate::accounts::{Agent, SignedIn, billing};
     let (core, ledger, id) = if standalone {
-        super::super::tests::fake_agents();
-        let (home, ledger, task) = fixture("standalone");
-        verified(&home, &task.place, Agent::Codex);
-        let mut s = Sessions::open(&home).unwrap();
-        let id = super::super::tests::cat_as(&mut s, &task.place, AgentKind::Codex);
-        s.entries.get_mut(&id).unwrap().args = Some(vec![]);
-        (Mutex::new(s), ledger, id)
+        standalone_run("standalone")
     } else {
         running("paid")
     };
@@ -185,6 +190,65 @@ impl Drop for Home {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A worker the owner started from another Mac has no Lead there. Its ended row stays a session of another Mac after an
+/// account move: it cannot be named coordinator, and what replaces it later is still counted as a worker.
+#[test]
+fn a_replaced_run_the_owner_started_from_another_mac_stays_remote() {
+    let _home;
+    let (core, _, id) = standalone_run("owner-remote");
+    _home = Home(core.lock().unwrap().home.clone());
+    let project = {
+        let mut s = core.lock().unwrap();
+        let meta = &mut s.entries.get_mut(&id).unwrap().meta;
+        meta.remote_worker = true;
+        meta.project.clone()
+    };
+    let started = |moved: Response| match moved.unwrap() {
+        Reply::Started { session, .. } => session.id,
+        other => panic!("not started: {other:?}"),
+    };
+    let new = started(serve(&core, None, &id, Some("plan".into()), None));
+    let named = crate::ledger::dispatch(
+        &core,
+        None,
+        Request::Task {
+            operation: "coordinator".into(),
+            id: None,
+            text: id.clone(),
+            accept: vec![],
+            project: Some(project),
+            path: None,
+            session: None,
+            cites: None,
+            all: false,
+            level: None,
+            who: None,
+            due: None,
+            effort: None,
+            package: None,
+            why: None,
+            account: None,
+            after: vec![],
+            item: None,
+        },
+    );
+    let remote = core.lock().unwrap().is_remote_session(&id);
+    // One writer at a time: the first replacement goes before the ended row is replaced again.
+    let close = crate::api::SessionReq::Close { id: new };
+    core.lock().unwrap().handle(close.into()).unwrap();
+    let later = started(serve(&core, None, &id, Some("plan".into()), None));
+    let mut s = core.into_inner().unwrap();
+    let counted = crate::machines::admission::is_worker_entry(&s.entries[&later].meta, true);
+    let _ = s.handle(Request::Stop);
+    // Together, so a failure shows each of the three.
+    let refused = "a remote session cannot coordinate a project".to_string();
+    assert_eq!(
+        (remote, named.err(), counted),
+        (true, Some(refused), true),
+        "(remote, refused as coordinator, the later replacement counts as a worker)"
+    );
 }
 
 /// A Codex failover starts a new conversation, so the replaced run's row stays. A restart of this Mac's core does not

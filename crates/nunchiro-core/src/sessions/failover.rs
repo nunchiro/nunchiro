@@ -1001,8 +1001,11 @@ fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &
     }
     // Codex starts a new conversation, so the replaced run's row stays: without the mark it no longer proves the right
     // of a Lead on another Mac to a restarted core (`wake::forwarded_link`). Its parent stays, a repeated start finds
-    // the row by it.
-    if let Some(old) = sessions.entries.get_mut(&plan.old_id) {
+    // the row by it. A run with no such Lead keeps the mark: it alone says that the row came from another Mac.
+    if let Some(old) = sessions.entries.get_mut(&plan.old_id)
+        && (old.meta.parent.as_deref())
+            .is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
+    {
         old.meta.remote_worker = false;
     }
     session.teammate = plan.teammate.clone();

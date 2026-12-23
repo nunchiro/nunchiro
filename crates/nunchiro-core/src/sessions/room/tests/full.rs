@@ -212,3 +212,58 @@ fn a_long_read_keeps_the_newest_read_times() {
     assert_eq!(got.len(), 2_000);
     assert!(!got.contains_key("old"), "the oldest goes first");
 }
+
+/// One log line as the core stores it.
+fn stored(id: &str, kind: &str, from: &str, to: &str, thread: &str, more: Value) -> String {
+    let mut line = json!({"id": id, "kind": kind, "from": from, "to": to, "thread": thread,
+        "body": "b", "created_by": "agent", "ts": 1});
+    let more = more.as_object().unwrap().clone();
+    line.as_object_mut().unwrap().extend(more);
+    line.to_string() + "\n"
+}
+fn parsed(lines: &str) -> Vec<Message> {
+    let lines = lines.lines();
+    lines.map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+#[test]
+fn a_long_thread_gives_its_newest_part_and_says_how_many_are_left_out() {
+    let (mut f, _, worker, _) = Fix::room("long-thread");
+    let log = Log::open(&f.home, &f.home.join("p"));
+    fs::create_dir_all(log.dir()).unwrap();
+    // Escapes count: each of these bodies is 16 KB in the reply.
+    let body = json!({"body": "\n".repeat(8192)});
+    let line = |n: usize, thread: &str, more: &Value| {
+        stored(&format!("m{n}"), "message", "a", "b", thread, more.clone())
+    };
+    let mut lines: String = (1..=200).map(|n| line(n, "long", &body)).collect();
+    lines += &line(201, "short", &body);
+    lines += &line(202, "one", &body);
+    lines += &line(203, "one", &json!({"body": "x".repeat(3 << 20)}));
+    fs::write(log.dir().join("log.jsonl"), lines).unwrap();
+    let mut read = |thread: &str| {
+        let caller = f.caller(&worker);
+        let request = Request::RoomThread {
+            thread: thread.into(),
+            project: None,
+        };
+        let reply = f.core.handle_agent(&caller, request).unwrap();
+        let bytes = serde_json::to_vec(&reply).unwrap().len();
+        let Reply::Room { messages, more, .. } = reply else {
+            panic!("not a room reply");
+        };
+        let ids: Vec<_> = messages.into_iter().map(|l| l.message.id).collect();
+        (ids, more, bytes)
+    };
+    let (ids, more, bytes) = read("long");
+    assert!(bytes < (2 << 20) + 1024, "{bytes} bytes in the reply");
+    let left = 200 - ids.len();
+    let newest: Vec<_> = (left + 1..=200).map(|n| format!("m{n}")).collect();
+    assert_eq!(ids, newest, "the newest, in order");
+    let said = format!("{left} older messages are left out: only the newest are shown");
+    assert_eq!(more, Some(said));
+    assert_eq!(read("short").1, None, "all of it is shown");
+    let (ids, more, _) = read("one");
+    assert_eq!(ids, ["m203"], "a message over the size comes alone");
+    let said = "1 older message is left out: only the newest are shown";
+    assert_eq!(more.as_deref(), Some(said));
+}

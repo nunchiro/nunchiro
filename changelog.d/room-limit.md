@@ -1,1 +1,1 @@
-- A project's record of agent messages now holds 50,000 messages or 64 MB, up from 10,000 messages or 8 MB, before agents can send no more. Reading a long record with many questions no longer holds up the app.
+- A project's record of agent messages now holds 50,000 messages or 64 MB, up from 10,000 messages or 8 MB, before agents can send no more. Reading one thread gives its newest 2 MB and says how many older messages are left out. Reading a long record with many questions no longer holds up the app.

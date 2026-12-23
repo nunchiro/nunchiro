@@ -53,9 +53,29 @@ pub(crate) fn more(waiting: usize) -> String {
     };
     format!("{waiting} more {wait}: run the same command again")
 }
-/// One inbox read, under the registry's lock: about 10 ms. Far below what a client reads of a reply
+/// The line under a thread whose older messages do not fit.
+pub(crate) fn older(left: usize) -> String {
+    let left_out = if left == 1 {
+        "message is"
+    } else {
+        "messages are"
+    };
+    format!("{left} older {left_out} left out: only the newest are shown")
+}
+/// One read of an inbox or a thread, under the registry's lock: about 10 ms. Far below what a client reads of a reply
 /// (`server/client.rs`), as a longer one is lost.
 const CHECK_BYTES: usize = 2 << 20;
+/// How many of `messages` fit in one part of `max` bytes, at least one. As JSON: escapes make a body up to six times
+/// longer.
+fn fitting<'a>(messages: impl Iterator<Item = &'a Message>, max: usize) -> usize {
+    let mut bytes = 0;
+    let fits = |m: &&Message| {
+        let first = bytes == 0;
+        bytes += serde_json::to_vec(m).map_or(0, |line| line.len());
+        first || bytes <= max
+    };
+    messages.take_while(fits).count()
+}
 /// One part of a log's first read.
 const READ_BYTES: u64 = 1 << 20;
 const THREAD_MAX: usize = 40;
@@ -806,25 +826,27 @@ impl Log {
     pub fn check(&self, seat: &str) -> Result<(Vec<Message>, usize), String> {
         let mut cursors = self.stored();
         let (found, waiting, next) = self.with(|log, _| {
-            let (mut found, mut bytes, mut waiting, mut next) = (vec![], 0, 0, log.len());
-            for (at, m) in unread(log, &cursors.seats, seat) {
-                if waiting == 0 {
-                    // As JSON: escapes make a body up to six times longer.
-                    bytes += serde_json::to_vec(m).map_or(0, |line| line.len());
-                    if found.is_empty() || bytes <= CHECK_BYTES {
-                        found.push(m.clone());
-                        continue;
-                    }
-                    next = at;
-                }
-                waiting += 1;
-            }
-            (found, waiting, next)
+            let all: Vec<_> = unread(log, &cursors.seats, seat).collect();
+            let (part, rest) = all.split_at(fitting(all.iter().map(|(_, m)| *m), CHECK_BYTES));
+            let found: Vec<_> = part.iter().map(|(_, m)| (*m).clone()).collect();
+            (
+                found,
+                rest.len(),
+                rest.first().map_or(log.len(), |(at, _)| *at),
+            )
         })?;
         cursors.seats.insert(seat.into(), next);
         let ids: Vec<String> = found.iter().map(|m| m.id.clone()).collect();
         self.save_got(cursors, &ids)?;
         Ok((found, waiting))
+    }
+    /// The newest messages of a thread that fit in one part, and how many older ones are left out. The cursor stays.
+    pub fn newest(&self, thread: &str) -> Result<(Vec<Message>, usize), String> {
+        self.with(|log, _| {
+            let all: Vec<_> = log.iter().filter(|m| m.thread == thread).collect();
+            let older = all.len() - fitting(all.iter().rev().copied(), CHECK_BYTES);
+            (all[older..].iter().map(|m| (*m).clone()).collect(), older)
+        })
     }
     /// Writes a small state file of the room folder whole: a private temp file, then a rename.
     fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {

@@ -286,7 +286,7 @@ impl Sessions {
                 vec![self.room_reply(&log, &project, seat, by, message, body)?]
             }
             Request::RoomCheck { .. } => return self.room_check(caller, &log, &seat),
-            Request::RoomThread { thread, .. } => log.find(|m| m.thread == thread)?,
+            Request::RoomThread { thread, .. } => return self.room_thread(caller, &log, &thread),
             Request::RoomAnswer { ask, give_up, .. } => {
                 self.room_answer(&log, &project, seat, ask, give_up)?
             }
@@ -299,6 +299,22 @@ impl Sessions {
             parent_session: None,
             messages: messages.into_iter().map(Line::from).collect(),
             more: None,
+        })
+    }
+    fn room_thread(
+        &self,
+        caller: Option<&crate::grants::Caller>,
+        log: &Log,
+        thread: &str,
+    ) -> Response {
+        let (messages, left) = log.newest(thread)?;
+        if let Some(c) = caller {
+            self.hear(&c.id, &messages);
+        }
+        Ok(Reply::Room {
+            parent_session: None,
+            messages: messages.into_iter().map(Line::from).collect(),
+            more: (left > 0).then(|| crate::room::older(left)),
         })
     }
     fn room_check(

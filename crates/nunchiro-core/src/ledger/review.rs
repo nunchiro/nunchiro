@@ -614,17 +614,17 @@ fn record_review_seat(
 }
 
 /// Text without its secrets, each address in it as a link has it. A word may hold several: `redact_url` reads one, so
-/// the word is split where the scheme of each begins. A word of several addresses with an "@" and one more ":" may hide
-/// a password that itself holds "://", so it keeps only what follows its last "@", also when that loses normal text.
+/// the word is split where the scheme of each begins. A word of several addresses with an "@" and one more ":" may hold
+/// a password that nobody can find the ends of, so nothing of it stays, also when that loses normal text.
 fn masked(raw: &str) -> String {
     let scheme = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
-    // Before `redact_secrets`, which may take the "@" of such a word away.
+    // Before `redact_secrets`, which may take the "@" of such a word away. A cut would leave a rest of the password.
     let sure: String = raw
         .split_inclusive(char::is_whitespace)
         .map(|word| {
             let addresses = word.matches("://").count();
             if addresses > 1 && word.contains('@') && word.matches(':').count() > addresses {
-                crate::process::without_userinfo(word)
+                [redact::REDACTED, &word[word.trim_end().len()..]].concat()
             } else {
                 word.into()
             }

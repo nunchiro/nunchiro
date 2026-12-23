@@ -817,7 +817,7 @@ fn a_password_in_an_address_never_reaches_the_reviewer() {
     assert!(!brief.contains("sample"), "{brief}");
     for kept in [
         "@example.invalid/a)",
-        "two.invalid",
+        "), «redacted» ",
         "mail ann@example.invalid.",
     ] {
         assert_eq!(brief.matches(kept).count(), 6, "{kept}: {brief}");
@@ -835,30 +835,25 @@ fn each_address_of_a_word_is_masked_alone() {
     ] {
         assert_eq!(masked(text), text);
     }
-    for (text, want) in [
-        (
-            "ssh://bob:p@PW@h.example/r.git",
-            "ssh://bob:«redacted»@h.example/r.git",
-        ),
-        // Nobody can say where a password ends in a word of several addresses: only what follows the last "@" stays.
-        (
-            "https://u:SECRET:https://suffix@127.0.0.1:9/x",
-            "127.0.0.1:9/x",
-        ),
-        ("https://u:SECRET+http://x@host.example/a", "host.example/a"),
-        (
-            "a=https://bob:PW@h.example/a,https://amy:PW@k.example/b",
-            "k.example/b",
-        ),
-        (
-            "[https://bob:PW@h.example](https://k.example/react@18)",
-            "18)",
-        ),
-        (
-            "[https://k.example/@team](https://bob:PW@h.example/a)",
-            "h.example/a)",
-        ),
-    ] {
+    for (text, want) in [(
+        "ssh://bob:p@PW@h.example/r.git",
+        "ssh://bob:«redacted»@h.example/r.git",
+    )] {
         assert_eq!(masked(text), want);
+    }
+    // Nobody can say where a password ends in a word of several addresses, so nothing of the word stays.
+    for word in [
+        "https://u:SECRET:https://suffix@127.0.0.1:9/x",
+        "https://u:SECRET+http://x@host.example/a",
+        "https://a.invalid:443/?next=https://b.invalid/?password=demo@tail42",
+        "a=https://bob:PW@h.example/a,https://amy:PW@k.example/b",
+        "[https://bob:PW@h.example](https://k.example/react@18)",
+        "[https://k.example/@team](https://bob:PW@h.example/a)",
+    ] {
+        assert_eq!(
+            masked(&format!("see {word}\nand on")),
+            "see «redacted»\nand on"
+        );
+        assert_eq!(masked(word), "«redacted»");
     }
 }

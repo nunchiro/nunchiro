@@ -542,10 +542,9 @@ fn macos_machine_form(hw_model: Option<&str>, pmset_batt: Option<&str>) -> &'sta
 
 #[cfg(target_os = "macos")]
 fn run_pmset(args: &[&str]) -> Option<String> {
-    let out = crate::process::command("/usr/bin/pmset")
-        .args(args)
-        .output()
-        .ok()?;
+    let mut cmd = crate::process::command("/usr/bin/pmset");
+    cmd.args(args);
+    let out = crate::process::output(cmd, Duration::from_secs(2)).ok()?;
     if !out.status.success() {
         return None;
     }

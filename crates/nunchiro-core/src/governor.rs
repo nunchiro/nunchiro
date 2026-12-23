@@ -4,9 +4,10 @@
 //! PostToolUse hook (`nunchiro hook mac --done`) frees the slot. Reading, editing and chat never wait.
 //!
 //! Heavy is a fixed list (cargo, xcodebuild, pnpm, npm or yarn build and test, tsc, playwright) plus the exact commands
-//! this Mac saw run long in the last two weeks (`OBSERVED`). The slots follow the core's CPU count, and one under memory pressure. The user alone
-//! lets a waiting job run now, or keeps a place to one heavy job at a time (`Place.one_heavy`); an agent never jumps
-//! the line. A seat that waits here is not stalled (`Sessions::seat_facts`).
+//! this Mac saw run long in the last two weeks (`OBSERVED`). The slots are this machine's "Heavy jobs at once"
+//! (`machines/heavy.rs`): by default from its CPU count, and one under memory pressure. The user alone lets a waiting
+//! job run now, or keeps a place to one heavy job at a time (`Place.one_heavy`); an agent never jumps the line. A seat
+//! that waits here is not stalled (`Sessions::seat_facts`).
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -149,13 +150,8 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
     false
 }
 
-/// The slots for heavy work now: one for every five cores (at least one), and one only under memory pressure.
-pub fn slots() -> usize {
-    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    slots_for(cores, crate::probe::memory_pressure().level)
-}
-
-/// Pure slot calculation: `Unknown` allows (same as normal); `Warn` and `Critical` reduce to 1.
+/// The automatic slots: one for every five cores (at least one). `Unknown` memory allows (same as normal); `Warn` and
+/// `Critical` reduce to 1. The owner's number and rules come on top (`machines/heavy.rs`).
 pub(crate) fn slots_for(cores: usize, level: crate::probe::MemoryLevel) -> usize {
     if level.is_above_normal() {
         1

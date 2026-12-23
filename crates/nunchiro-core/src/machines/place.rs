@@ -750,7 +750,7 @@ fn evaluate_candidate(
     let active_conds = facts
         .health
         .as_ref()
-        .map(|h| policy::active_conditions(h, machine_policy.disk_low_gb))
+        .map(|h| policy::active_conditions(&h.health, machine_policy.disk_low_gb))
         .unwrap_or_default();
     let auto_heavy = facts.health.as_ref().map_or(1, |h| (h.hw.cores / 5).max(1));
     let eff = policy::effective_policy(&machine_policy, &active_conds, auto_heavy);

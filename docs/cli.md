@@ -624,8 +624,9 @@ Claude call with such a field is refused, not asked, as a Codex one is; the agen
 Heavy work waits its turn on this Mac. With Nunchiro's hooks on, every Claude session's `Bash` call passes
 `nunchiro hook mac` first: a build or test suite (`cargo build`, `test`, `check`, `clippy` and the like, `xcodebuild`,
 `swift build` or `test`, `tsc`, `playwright`, a package manager's `build` or `test`, not their `--version` or
-`--help`, and the exact command this Mac saw run for 90 seconds or more in the last 14 days) waits in one line, first in first out, for a free slot: one for every five cores, one under
-memory pressure. Reading, editing, chat and other commands never wait. The seat shows "Waiting for the Mac" and its
+`--help`, and the exact command this Mac saw run for 90 seconds or more in the last 14 days) waits in one line, first in first out, for a free slot: this machine's "Heavy jobs at once"
+(`machines set this --heavy`; by itself one for every five cores), lowered by a `machines when` rule whose condition is
+active, and one under memory pressure. Reading, editing, chat and other commands never wait. The seat shows "Waiting for the Mac" and its
 place in line, and a seat that waits there is not stalled. Only the owner lets it go at once (Run now on its Team
 card, `mac_run_now`); the place's `heavy one` keeps it to one heavy job at a time. The hook never refuses a call: a
 core that is down, or an hour of waiting, lets it run. `nunchiro hook mac --done` (PostToolUse) frees the slot; a
@@ -1333,7 +1334,7 @@ and `progress.md`) are the only files of the project a clean check (the automati
   agent, or its own sign-in once checked) and already trusted in the folder the Reviewer starts in. Otherwise staffing refuses the review.
   Sign in to a second provider and trust the folder, or explicitly turn off cross-family review for this project. A writer never reviews its own task.
 - `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
-  free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
+  free slot (`machines set this --heavy`, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 1..1000|none` (150) is stored now and used from the next update (the coordinator turnover).

@@ -2106,6 +2106,123 @@ fn a_new_seat_is_held_under_memory_pressure() {
     }
 }
 
+/// A core with one working seat, whose memory reading the test changes, asked for this Mac's line for heavy work.
+struct HeavyLine {
+    h: Harness,
+    seat: String,
+    mac: PathBuf,
+}
+impl HeavyLine {
+    fn new() -> Self {
+        let mac = home::short("mem");
+        std::fs::write(mac.join("level"), "1").unwrap();
+        let h = under_pressure(mac.join("level").to_str().unwrap());
+        let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
+            panic!("no seat");
+        };
+        let line = Self {
+            h,
+            seat: session.id,
+            mac,
+        };
+        line.hook("UserPromptSubmit", "");
+        line
+    }
+    fn memory(&self, level: &str) {
+        std::fs::write(self.mac.join("level"), level).unwrap();
+    }
+    fn hook(&self, event: &str, call: &str) -> Reply {
+        self.h.request(Request::Session(SessionReq::Hook {
+            id: self.seat.clone(),
+            event: event.into(),
+            payload: serde_json::json!({
+                "tool_use_id": call, "agent_id": call, "tool_input": {"command": "cargo test"},
+            }),
+        }))
+    }
+    fn goes(&self, call: &str) -> bool {
+        match self.hook("MacWait", call) {
+            Reply::HookDecision { decision: Some(d) } => d["mac"] == "go",
+            other => panic!("{other:?}"),
+        }
+    }
+    fn done(&self, call: &str) {
+        self.hook("MacDone", call);
+    }
+    fn policy(&self, mut action: serde_json::Value) {
+        action["target"] = serde_json::json!({"kind": "this_mac"});
+        let request = serde_json::json!({"op": "machine_policy", "action": action});
+        self.h.request(serde_json::from_value(request).unwrap());
+    }
+    /// The number and its source in the health snapshot.
+    fn shown(&self) -> (u32, String) {
+        match self.h.request(Request::Machine(MachineReq::Health)) {
+            Reply::Health { health } => (health.heavy.slots, health.heavy.source),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+impl Drop for HeavyLine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.mac);
+    }
+}
+
+/// The owner's "Heavy jobs at once" is the line's number, below and above the automatic one, and the snapshot says the
+/// same. A change counts for the next call that asks, running work goes on, and memory pressure leaves one slot.
+#[test]
+fn the_owners_heavy_jobs_number_limits_this_mac() {
+    let line = HeavyLine::new();
+    line.policy(serde_json::json!({"op": "set", "heavy_jobs": 1}));
+    assert!(line.goes("c1"));
+    assert!(!line.goes("c2"), "a second heavy call ran beside the first");
+    assert_eq!(line.shown(), (1, "owner".into()));
+    line.done("c1");
+    assert!(line.goes("c2"), "the slot is free");
+
+    // More than the automatic number of a Mac with fewer than 60 cores.
+    line.policy(serde_json::json!({"op": "set", "heavy_jobs": 12}));
+    let more: Vec<String> = (3..=13).map(|n| format!("c{n}")).collect();
+    for call in &more {
+        assert!(line.goes(call), "{call} of 12 beside c2");
+    }
+    assert!(!line.goes("next"));
+    assert_eq!(line.shown(), (12, "owner".into()));
+
+    line.memory("4");
+    assert_eq!(line.shown(), (1, "memory".into()));
+    for call in &more {
+        assert!(line.goes(call), "running work goes on");
+        line.done(call);
+    }
+    assert!(!line.goes("next"), "one slot, and c2 has it");
+    line.memory("1");
+    assert!(line.goes("next"));
+}
+
+/// An "Adjust when" rule of this Mac narrows the line while its condition is active, and only then.
+#[test]
+fn an_active_rule_narrows_the_heavy_line_of_this_mac() {
+    let line = HeavyLine::new();
+    line.policy(serde_json::json!({"op": "set", "heavy_jobs": 2}));
+    line.policy(serde_json::json!({"op": "when", "action": {
+        "op": "add", "rule": {"if": "memory_tight", "set": {"heavy_jobs": 1}},
+    }}));
+    assert!(line.goes("c1"));
+    assert!(line.goes("c2"), "the rule's condition is not active");
+    line.done("c2");
+
+    line.policy(serde_json::json!({"op": "when", "action": {
+        "op": "add", "rule": {"if": "disk_low", "set": {"heavy_jobs": 1}},
+    }}));
+    // No disk has this much free: the condition is active now.
+    line.policy(serde_json::json!({"op": "set", "disk_low_gb": u32::MAX}));
+    assert!(!line.goes("c3"), "the rule leaves one slot, and c1 has it");
+    assert_eq!(line.shown(), (1, "condition".into()));
+    line.done("c1");
+    assert!(line.goes("c3"));
+}
+
 /// The owner starts a held seat anyway; a session's own token cannot, even with the owner's word for it.
 #[test]
 fn only_the_owner_starts_a_held_seat_anyway() {

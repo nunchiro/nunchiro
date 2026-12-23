@@ -182,6 +182,25 @@ fn only_the_last_line_that_asks_a_question_is_unread() {
     assert_eq!(room.log.unread("lead").unwrap(), 2);
 }
 #[test]
+fn one_check_takes_2_mb_at_most_and_the_next_goes_on_after_it() {
+    const LINES: usize = 25_000;
+    let room = room("parts", LINES, "\n");
+    let (mut read, mut waiting) = (vec![], 1);
+    while waiting > 0 {
+        let (part, left) = room.log.check("b").unwrap();
+        let bytes: usize = part
+            .iter()
+            .map(|m| serde_json::to_vec(m).unwrap().len())
+            .sum();
+        assert!(bytes <= 2 << 20, "{bytes} bytes in one part");
+        read.extend(part.into_iter().map(|m| m.id));
+        assert_eq!(left, LINES - read.len());
+        waiting = left;
+    }
+    let want: Vec<_> = (1..=LINES).map(|n| format!("m{n}")).collect();
+    assert!(read == want, "each once, in order");
+}
+#[test]
 fn a_long_read_keeps_the_newest_read_times() {
     let room = room("read-times", 2_500, "\n");
     room.log.reached(&["old".into()]).unwrap();

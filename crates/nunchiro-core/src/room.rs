@@ -53,9 +53,9 @@ pub(crate) fn more(waiting: usize) -> String {
     };
     format!("{waiting} more {wait}: run the same command again")
 }
-/// One inbox read: half of what a client reads of a reply (`server/client.rs`), as a longer one is lost. The rest is
-/// for the fields a read adds.
-const CHECK_BYTES: usize = 4 << 20;
+/// One inbox read, under the registry's lock: about 10 ms. Far below what a client reads of a reply
+/// (`server/client.rs`), as a longer one is lost.
+const CHECK_BYTES: usize = 2 << 20;
 /// One part of a log's first read.
 const READ_BYTES: u64 = 1 << 20;
 const THREAD_MAX: usize = 40;

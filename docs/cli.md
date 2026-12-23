@@ -734,7 +734,7 @@ Answers a message addressed to the calling seat; the reply goes to its sender, i
 
 ### `nunchiro agent check`
 Prints the unread messages addressed to the calling seat, oldest first, and moves its read cursor past them. One check
-prints about 4 MB at most. When more is unread, the last line says so, and the cursor stays before the rest:
+prints about 2 MB at most. When more is unread, the last line says so, and the cursor stays before the rest:
 `{"more":"<n> more messages wait: run the same command again"}`. Each message has a `sender`, before its body:
 
 | `sender` | The message |

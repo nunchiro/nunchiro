@@ -264,10 +264,15 @@ impl Sessions {
     /// A seat read room messages (`agent check`, a thread, an answer): one from a marked seat marks it, and so does one
     /// from a seat the core cannot see.
     pub(super) fn hear(&self, seat: &str, messages: &[crate::room::Message]) {
-        let source = messages
+        // Each sender once: a look reads its mark from the disk, and a full inbox has thousands of messages.
+        let senders: std::collections::BTreeSet<&str> = messages
             .iter()
             .filter(|m| m.from != seat && m.created_by == crate::room::By::Agent)
-            .filter_map(|m| self.passed_outside(&m.from))
+            .map(|m| m.from.as_str())
+            .collect();
+        let source = senders
+            .into_iter()
+            .filter_map(|from| self.passed_outside(from))
             .max();
         if let Some(source) = source
             && let Err(e) = crate::team::mark_outside(&self.home, seat, source)

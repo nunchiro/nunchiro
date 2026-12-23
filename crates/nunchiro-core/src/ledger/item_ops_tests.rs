@@ -229,7 +229,8 @@ fn review_brief_prefers_user_override_fences_author_claim_and_redacts_secrets() 
     );
     assert!(brief.contains(REDACTED));
     // Nested fence markers neutralized so author cannot break out of <<< >>>.
-    assert_eq!(brief.matches("\n>>>\n").count(), 1);
+    // One closes the task, one the claim.
+    assert_eq!(brief.matches("\n>>>\n").count(), 2);
 
     // Level floor enforces >= writer's level.
     assert_eq!(

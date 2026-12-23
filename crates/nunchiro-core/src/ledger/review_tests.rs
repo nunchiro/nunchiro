@@ -829,7 +829,7 @@ fn each_address_of_a_word_is_masked_alone() {
     for text in [
         "[https://a.invalid](https://unpkg.com/react@18)",
         "https://one.invalid/a,https://two.invalid/@team",
-        "see <https://a.invalid:8080/x?y=1&z=2#top>|https://b.invalid/?q=@c, mail ann@example.invalid",
+        "see <https://a.invalid/x?y=1&z=2#top>|https://b.invalid/?q=@c, http://c.invalid:8080/@d, mail ann@example.invalid",
         "git@host.invalid:team/repo.git and a://b://c://",
         "://x ://",
     ] {
@@ -837,20 +837,26 @@ fn each_address_of_a_word_is_masked_alone() {
     }
     for (text, want) in [
         (
+            "ssh://bob:p@PW@h.example/r.git",
+            "ssh://bob:«redacted»@h.example/r.git",
+        ),
+        // Nobody can say where a password ends in a word of several addresses: only what follows the last "@" stays.
+        (
+            "https://u:SECRET:https://suffix@127.0.0.1:9/x",
+            "127.0.0.1:9/x",
+        ),
+        ("https://u:SECRET+http://x@host.example/a", "host.example/a"),
+        (
             "a=https://bob:PW@h.example/a,https://amy:PW@k.example/b",
-            "a=https://bob:«redacted»@h.example/a,https://amy:«redacted»@k.example/b",
+            "k.example/b",
         ),
         (
             "[https://bob:PW@h.example](https://k.example/react@18)",
-            "[https://bob:«redacted»@h.example](https://k.example/react@18)",
+            "18)",
         ),
         (
             "[https://k.example/@team](https://bob:PW@h.example/a)",
-            "[https://k.example/@team](https://bob:«redacted»@h.example/a)",
-        ),
-        (
-            "ssh://bob:p@PW@h.example/r.git",
-            "ssh://bob:«redacted»@h.example/r.git",
+            "h.example/a)",
         ),
     ] {
         assert_eq!(masked(text), want);

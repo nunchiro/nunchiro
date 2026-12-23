@@ -119,8 +119,9 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const [enabled, setEnabled, skillsError, skillsRetry, skillsRead, changeEnabled] = skills;
   // A save whose answer never came may be stored or not. When the read after it fails as well, nobody knows: then no
   // switch is shown, only the error with Try again. `why`: the refusal that this read follows; it stays on the page.
-  const load = (why = '') => {
-    core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: Base }).settings), setError(why)), (e) => (setValues(null), setError(why || message(e))));
+  // `saved`: it follows a save that worked, so when it fails the page stays as it is.
+  const load = (why = '', saved = false) => {
+    core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: Base }).settings), setError(why)), (e) => void (saved || (setValues(null), setError(why || message(e)))));
   };
   const known = values !== null && skillsRead;
   useEffect(() => load(), [core]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -175,7 +176,8 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     const back = await changeEnabled([...new Set([...enabled, 'nunchiro'])], to(true), to(false));
     if (!back) return (load(), null);
     show(to(true)); // one save: what holds for the list holds for the switches
-    return () => back().then(() => show(to(false)), (e) => (load(), Promise.reject(e)));
+    load('', true); // another window may have changed a switch that this save left out
+    return () => back().then(() => (show(to(false)), load('', true)), (e) => (load(), Promise.reject(e)));
   };
   return (
     <Sec

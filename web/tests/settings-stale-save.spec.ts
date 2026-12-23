@@ -533,6 +533,27 @@ test('stale_save_extensions_reset: the skill list and the switches are reset and
   await expect.poll(() => features(core)['extensions.enabled']).toEqual([]);
 });
 
+test('stale_save_extensions_reset_other: after a reset, and after its Undo, the switches are the stored ones', async ({ app, core }) => {
+  const orchestration = (enabled: boolean) => ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled } } });
+  ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled: true }, features: { 'extensions.enabled': [] } } });
+  const l = await link(app);
+  const body = await open(app, 'extensions');
+  const orch = body.getByRole('switch', { name: 'Orchestration skill for new sessions' });
+  const skill = body.locator('[data-row="ext:nunchiro"]').getByRole('switch');
+  await expect(orch).toBeChecked();
+  await expect(skill).not.toBeChecked();
+  orchestration(false); // another window; the reset sends only the skill, as this page shows the switch as on
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect(skill).toBeChecked();
+  await expect(orch).not.toBeChecked();
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await l.idle();
+  orchestration(true);
+  await app.keyboard.press('Meta+z');
+  await expect(skill).not.toBeChecked();
+  await expect(orch).toBeChecked();
+});
+
 test('stale_save_extensions_reset_lost: after a reset on a lost connection the switches are the stored ones, and Undo puts all back', async ({ app, core }) => {
   const off = () => ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled: false }, features: { 'extensions.enabled': [] } } });
   const stored = () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8'));

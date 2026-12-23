@@ -205,3 +205,272 @@ fn settings_that_are_not_an_object_are_never_advertised_as_a_plan() {
     billing::clear(Agent::Claude, OWN);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A home that holds this file makes each new id wait before it is written; the file gets one byte per new id.
+const PAUSE_FILE: &str = "pause-before-write";
+const CHILD_HOME: &str = "NUNCHIRO_TEST_MACHINE_ID_HOME";
+
+pub(super) fn pause_before_write(home: &Path) {
+    use std::io::Write;
+    let marker = std::fs::OpenOptions::new()
+        .append(true)
+        .open(home.join(PAUSE_FILE));
+    if let Ok(mut marker) = marker {
+        marker.write_all(b"x").unwrap();
+        println!("\npaused");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+fn paused_home(tag: &str) -> store::scratch_fixture::ScratchDir {
+    let home = store::scratch_fixture::ScratchDir::new(tag);
+    std::fs::write(home.join(PAUSE_FILE), "").unwrap();
+    home
+}
+
+fn ids_made(home: &Path) -> usize {
+    std::fs::read(home.join(PAUSE_FILE)).unwrap().len()
+}
+
+fn on_disk(home: &Path) -> String {
+    std::fs::read_to_string(home.join(MACHINE_ID_FILE)).unwrap()
+}
+
+/// What eight callers at the same moment get.
+fn ids_at_once(home: &Path) -> Vec<String> {
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|s| {
+        let callers: Vec<_> = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    start.wait();
+                    machine_id(home)
+                })
+            })
+            .collect();
+        callers.into_iter().map(|c| c.join().unwrap()).collect()
+    })
+}
+
+/// Another process that asks for the id of `home` once `go` is called.
+struct Caller {
+    child: std::process::Child,
+    out: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl Caller {
+    fn new(home: &Path) -> Self {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "machines::health::tests::machine_id_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_HOME, home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut caller = Self { child, out };
+        caller.line("ready");
+        caller
+    }
+    fn go(&mut self) {
+        drop(self.child.stdin.take());
+    }
+    /// The rest of the next line that starts with `prefix`.
+    fn line(&mut self, prefix: &str) -> String {
+        use std::io::BufRead;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = self.out.read_line(&mut line).unwrap();
+            assert!(read > 0, "the child ended before it said {prefix:?}");
+            if let Some(rest) = line.strip_prefix(prefix) {
+                return rest.trim().to_string();
+            }
+        }
+    }
+}
+
+impl Drop for Caller {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn machine_id_child() {
+    let Some(home) = std::env::var_os(CHILD_HOME) else {
+        return; // only the child a `Caller` starts runs it
+    };
+    println!("\nready");
+    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+    println!("\nid={}", machine_id(Path::new(&home)));
+}
+
+#[test]
+fn callers_at_once_in_one_process_get_the_id_on_disk() {
+    let home = paused_home("machine-id-threads");
+    let ids = ids_at_once(&home);
+    assert_eq!(ids, vec![on_disk(&home); 8]);
+    assert!(valid_peer_id(&ids[0]));
+    assert_eq!(ids_made(&home), 1);
+}
+
+#[test]
+fn callers_at_once_in_two_processes_get_the_id_on_disk() {
+    let home = paused_home("machine-id-processes");
+    let mut callers = [Caller::new(&home), Caller::new(&home)];
+    callers.iter_mut().for_each(Caller::go);
+    let ids = callers.each_mut().map(|c| c.line("id="));
+    assert_eq!(ids, [on_disk(&home), on_disk(&home)]);
+    assert!(valid_peer_id(&ids[0]));
+    assert_eq!(ids_made(&home), 1);
+}
+
+#[test]
+fn a_valid_machine_id_file_is_only_read() {
+    use std::os::unix::fs::MetadataExt;
+    let home = paused_home("machine-id-valid");
+    let path = home.join(MACHINE_ID_FILE);
+    std::fs::write(&path, "kept-id\n").unwrap();
+    let state = || {
+        let m = std::fs::metadata(&path).unwrap();
+        (m.ino(), m.mtime(), m.mtime_nsec(), on_disk(&home))
+    };
+    let before = state();
+    assert_eq!(ids_at_once(&home), vec!["kept-id"; 8]);
+    assert_eq!(state(), before);
+    assert_eq!(ids_made(&home), 0);
+    // No lock either: nothing but the two files of this test is in the home.
+    assert_eq!(std::fs::read_dir(&home).unwrap().count(), 2);
+}
+
+#[test]
+fn an_invalid_machine_id_file_is_replaced_once() {
+    for bad in [&b""[..], b" \n", b"../x", b"\xff\xfe", b"unknown"] {
+        let home = paused_home("machine-id-invalid");
+        std::fs::write(home.join(MACHINE_ID_FILE), bad).unwrap();
+        let ids = ids_at_once(&home);
+        assert_eq!(ids, vec![on_disk(&home); 8], "{bad:?}");
+        assert!(valid_peer_id(&ids[0]), "{bad:?}: {ids:?}");
+        assert_eq!(ids_made(&home), 1, "{bad:?}");
+    }
+}
+
+#[test]
+fn an_unreadable_machine_id_file_is_never_replaced() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let home = paused_home("machine-id-unreadable");
+    let path = home.join(MACHINE_ID_FILE);
+    std::fs::write(&path, "kept-id").unwrap();
+    let mode = |m| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    assert_eq!(machine_id(&home), "unknown");
+    mode(0o600);
+    assert_eq!(machine_id(&home), "kept-id", "the error passed");
+
+    let aside = home.join("aside");
+    std::fs::rename(&path, &aside).unwrap();
+    symlink(&aside, &path).unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert!(path.symlink_metadata().unwrap().is_symlink());
+
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert!(path.is_dir());
+    assert_eq!(ids_made(&home), 0);
+}
+
+#[test]
+fn a_machine_id_that_cannot_be_saved_is_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = store::scratch_fixture::ScratchDir::new("machine-id-unsaved");
+    let mode = |m| std::fs::set_permissions(&home, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let no_lock = machine_id(&home);
+    mode(0o700);
+    // With the lock file there, the write itself is what fails.
+    std::fs::write(home.join(MACHINE_ID_LOCK_FILE), "").unwrap();
+    mode(0o500);
+    let no_write = machine_id(&home);
+    mode(0o700);
+    assert_eq!([no_lock.as_str(), no_write.as_str()], ["unknown"; 2]);
+    assert_eq!(machine_id(&home.join("missing")), "unknown");
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    assert_eq!(machine_id(&home), on_disk(&home), "the error passed");
+}
+
+#[test]
+fn a_caller_killed_before_the_write_leaves_no_id_and_no_lock() {
+    let home = paused_home("machine-id-killed");
+    let mut caller = Caller::new(&home);
+    caller.go();
+    caller.line("paused");
+    drop(caller); // SIGKILL
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    let id = machine_id(&home);
+    assert!(valid_peer_id(&id));
+    assert_eq!(id, on_disk(&home));
+}
+
+#[test]
+fn a_lock_file_that_is_a_hard_link_is_refused_before_the_lock() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = paused_home("machine-id-lock-hard-link");
+    let other = home.join("core.lock");
+    std::fs::write(&other, "held").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::fs::hard_link(&other, home.join(MACHINE_ID_LOCK_FILE)).unwrap();
+    let holder = std::fs::File::open(&other).unwrap();
+    // SAFETY: `holder` is an open file of this test.
+    let locked = unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(locked, 0);
+
+    let (tell, told) = std::sync::mpsc::channel();
+    let id = std::thread::scope(|s| {
+        s.spawn(|| tell.send(machine_id(&home)).unwrap());
+        let id = told.recv_timeout(std::time::Duration::from_secs(5));
+        drop(holder); // a caller that waits for the lock can end now, so a failure does not hang the test
+        id
+    });
+    assert_eq!(id.as_deref(), Ok("unknown"), "the caller did not come back");
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    assert_eq!(ids_made(&home), 0);
+    assert_eq!(std::fs::read(&other).unwrap(), b"held");
+    let mode = std::fs::metadata(&other).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[test]
+fn a_lock_file_that_is_a_symbolic_link_is_not_followed() {
+    let home = paused_home("machine-id-lock-link");
+    let lock = home.join(MACHINE_ID_LOCK_FILE);
+    let target = home.join("target");
+    std::os::unix::fs::symlink(&target, &lock).unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert!(!target.exists(), "the link was followed");
+    std::fs::write(&target, "kept").unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert_eq!(std::fs::read(&target).unwrap(), b"kept");
+    assert!(lock.symlink_metadata().unwrap().is_symlink());
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    assert_eq!(ids_made(&home), 0);
+}
+
+#[test]
+fn a_folder_at_the_lock_file_is_refused() {
+    let home = paused_home("machine-id-lock-folder");
+    let lock = home.join(MACHINE_ID_LOCK_FILE);
+    std::fs::create_dir(&lock).unwrap();
+    assert_eq!(machine_id(&home), "unknown");
+    assert!(lock.is_dir());
+    assert!(!home.join(MACHINE_ID_FILE).exists());
+    assert_eq!(ids_made(&home), 0);
+}

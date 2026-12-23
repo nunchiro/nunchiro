@@ -14,6 +14,7 @@ use std::{
 
 #[cfg(test)]
 pub(crate) mod faults;
+pub mod speaker;
 
 pub const BODY_MAX: usize = 8 * 1024;
 /// Agent messages in one thread without a person message; the next one is refused and the person is asked.

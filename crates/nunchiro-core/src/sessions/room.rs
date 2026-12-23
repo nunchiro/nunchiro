@@ -5,6 +5,7 @@ use super::*;
 use crate::room::{
     ASK_SENT, ASK_TAIL, ASK_TTL_MS, By, Draft, Kind, Log, Message, NOTICE_ONE, NOTICE_TAIL, PERSON,
     QuestionNote, notice,
+    speaker::{Line, Sender},
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -284,20 +285,7 @@ impl Sessions {
             Request::RoomReply { message, body, .. } => {
                 vec![self.room_reply(&log, &project, seat, by, message, body)?]
             }
-            Request::RoomCheck { .. } => {
-                let read = log.check(&seat)?;
-                lead_first::read(self, log.dir(), &read);
-                // The seat has read its inbox: a notice still queued for it would tell it about messages it has
-                // (seen with a real lead: "2 new messages" after its own check cost one more turn).
-                if let Some(entry) = self.entries.get_mut(&seat) {
-                    entry
-                        .meta
-                        .send_queue
-                        .retain(|s| !(s.status == "queued" && is_notice(&s.content)));
-                }
-                self.room.due.remove(&seat);
-                read
-            }
+            Request::RoomCheck { .. } => return self.room_check(caller, &log, &seat),
             Request::RoomThread { thread, .. } => log.find(|m| m.thread == thread)?,
             Request::RoomAnswer { ask, give_up, .. } => {
                 self.room_answer(&log, &project, seat, ask, give_up)?
@@ -307,7 +295,49 @@ impl Sessions {
         if let Some(c) = caller {
             self.hear(&c.id, &messages);
         }
-        Ok(Reply::Room { messages })
+        Ok(Reply::Room {
+            parent_session: None,
+            messages: messages.into_iter().map(Line::from).collect(),
+        })
+    }
+    fn room_check(
+        &mut self,
+        caller: Option<&crate::grants::Caller>,
+        log: &Log,
+        seat: &str,
+    ) -> Response {
+        let read = log.check(seat)?;
+        lead_first::read(self, log.dir(), &read);
+        // The seat has read its inbox: a notice still queued for it would tell it about messages it has
+        // (seen with a real lead: "2 new messages" after its own check cost one more turn).
+        if let Some(entry) = self.entries.get_mut(seat) {
+            entry
+                .meta
+                .send_queue
+                .retain(|s| !(s.status == "queued" && is_notice(&s.content)));
+        }
+        self.room.due.remove(seat);
+        if let Some(c) = caller {
+            self.hear(&c.id, &read);
+        }
+        let parent = (self.entries.get(seat))
+            .and_then(|e| self.entries.get(e.meta.parent.as_ref()?))
+            .map(|p| &p.meta);
+        let id = parent.map(|p| p.id.as_str());
+        Ok(Reply::Room {
+            parent_session: parent.map(|p| {
+                // An agent may choose this name.
+                let label = super::wake::one_line(&p.label).replace(['(', ')'], "");
+                format!("Your parent session is {} ({label}).", p.id)
+            }),
+            messages: read
+                .into_iter()
+                .map(|message| Line {
+                    sender: Some(Sender::of(&message, id)),
+                    message,
+                })
+                .collect(),
+        })
     }
     fn room_answer(
         &mut self,

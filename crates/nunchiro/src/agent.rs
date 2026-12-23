@@ -564,18 +564,26 @@ fn room_args(home: &Path, args: &[&str], ask: bool, positional: usize) -> Result
     Ok(room)
 }
 /// One JSON object per message: the body stays quoted data. C0 and C1 control characters other than newline and tab
-/// are dropped: JSON escapes C0 but prints C1 (such as U+009B, a terminal control introducer) raw.
+/// are dropped: JSON escapes C0 but prints C1 (such as U+009B, a terminal control introducer) raw. The parent line is an
+/// object of its own; an empty inbox prints nothing.
 fn room_print(reply: Reply) -> Result<(), String> {
-    let Reply::Room { messages } = reply else {
+    let Reply::Room {
+        parent_session,
+        messages,
+    } = reply
+    else {
         return Err("invalid room reply".into());
     };
-    for mut message in messages {
-        message
+    if let Some(parent) = parent_session.filter(|_| !messages.is_empty()) {
+        println!("{}", serde_json::json!({"parent_session": parent}));
+    }
+    for mut line in messages {
+        line.message
             .body
             .retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
         println!(
             "{}",
-            serde_json::to_string(&message).map_err(|e| e.to_string())?
+            serde_json::to_string(&line).map_err(|e| e.to_string())?
         );
     }
     Ok(())
@@ -595,10 +603,11 @@ fn room_send(home: &Path, args: &[&str], ask: bool) -> Result<(), String> {
     if !room.wait {
         return room_print(reply);
     }
-    let Reply::Room { messages } = reply else {
+    let Reply::Room { messages, .. } = reply else {
         return Err("invalid room reply".into());
     };
-    let ask = messages.first().ok_or("ask not recorded")?.id.clone();
+    let ask = messages.first().ok_or("ask not recorded")?;
+    let ask = ask.message.id.clone();
     let until = Instant::now() + Duration::from_secs(room.timeout);
     loop {
         let give_up = Instant::now() >= until;
@@ -618,14 +627,15 @@ fn room_send(home: &Path, args: &[&str], ask: bool) -> Result<(), String> {
             );
             std::process::exit(2);
         };
-        let Reply::Room { messages } = (match answer {
+        let reply = match answer {
             Err(e) if give_up => timeout(&format!(" (timeout event not logged: {e})")),
             answer => answer?,
-        }) else {
+        };
+        let Reply::Room { messages, .. } = &reply else {
             return Err("invalid room reply".into());
         };
         if !messages.is_empty() {
-            return room_print(Reply::Room { messages });
+            return room_print(reply);
         }
         if give_up {
             timeout("");
@@ -669,10 +679,10 @@ nunchiro agent send-keys <agent> <key>...
 nunchiro agent cancel <agent> <send-id>
 <agent> and <seat> accept a full session id, label, or unique >= 6-char hex id prefix.
 The room (one quoted body after the options; `--` ends the options):
-nunchiro agent send [--to <seat>] [--thread <name>] <body>
+nunchiro agent send [--to <seat>] [--thread <name>] <body>   (follow-ups to a worker on this Mac; it reads them with `agent check`)
 nunchiro agent ask [--to <seat>] [--thread <name>] [--wait [--timeout <s>]] <body>
 nunchiro agent reply <message-id> <body>   (answers an ask; the id is the one `agent check` prints)
-nunchiro agent check
+nunchiro agent check   (your unread messages; each one says who sent it)
 nunchiro agent thread read <thread>";
 fn verb(home: &Path, args: &[String]) -> Result<(), String> {
     // Only the options ask for help: a word after `--` belongs to the agent's own command line.

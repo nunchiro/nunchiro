@@ -1,6 +1,7 @@
 use super::*;
 use crate::room::Message;
 mod lead_first;
+mod speaker;
 
 /// Agent sessions that are shell scripts: `cat` prints every byte typed into it, so the screen shows what reached
 /// the terminal. Only the kind decides delivery.
@@ -75,7 +76,7 @@ impl Fix {
     fn call(&mut self, id: &str, request: Request) -> Result<Vec<Message>, String> {
         let caller = self.caller(id);
         match self.core.handle_agent(&caller, request)? {
-            Reply::Room { messages } => Ok(messages),
+            Reply::Room { messages, .. } => Ok(messages.into_iter().map(|l| l.message).collect()),
             other => panic!("{other:?}"),
         }
     }
@@ -360,7 +361,7 @@ fn sender_is_stamped_by_core() {
     assert_eq!(got[0].from, worker);
     assert_eq!(got[0].created_by, By::Agent);
     // The person is whoever calls with no session: the owner path.
-    let Reply::Room { messages } = f
+    let Reply::Room { messages, .. } = f
         .core
         .handle(Request::RoomSend {
             to: Some(worker.clone()),
@@ -374,7 +375,10 @@ fn sender_is_stamped_by_core() {
         panic!()
     };
     assert_eq!(
-        (messages[0].from.as_str(), messages[0].created_by),
+        (
+            messages[0].message.from.as_str(),
+            messages[0].message.created_by
+        ),
         (PERSON, By::Person)
     );
 }

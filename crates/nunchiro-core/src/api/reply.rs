@@ -327,7 +327,9 @@ pub enum Reply {
     },
     // Ticket 571
     Room {
-        messages: Vec<crate::room::Message>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_session: Option<String>,
+        messages: Vec<crate::room::speaker::Line>,
     },
     /// Ticket 571c: the owner's room read. `log` names the log (the time of its first message, 0 when empty).
     RoomRead {

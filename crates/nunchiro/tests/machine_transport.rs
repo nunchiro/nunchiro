@@ -211,7 +211,7 @@ if [ -e "$d/lose-start" ] && grep -q '"op":"start"' "$r"; then
     exit 255
 fi
 exec 'FAKE' "$@" < "$r""#
-        .replace("FAKE", fake.to_str().unwrap())
+        .replace("'FAKE'", &format!("'{}'", fake.display()))
 }
 struct Pair {
     local: Harness,
@@ -683,8 +683,8 @@ fn a_repeated_start_after_the_alias_got_another_host_is_refused() {
             restart(&p.local);
         }
         let error = start("r-1").unwrap_err();
-        assert!(error.contains("start_receipt_other_host"), "{error}");
-        assert!(error.contains("other"), "{error}");
+        assert!(error.starts_with("start_receipt_stale: "), "{error}");
+        assert!(error.contains("it may be another Mac"), "{error}");
     }
     assert!(started_with(&third, "r-1").is_empty());
     // The Lead reaches nothing on the new Mac, and a new receipt is no repeated start.
@@ -710,6 +710,8 @@ fn a_command_waits_a_bounded_time_for_the_question_and_acts_once() {
     let error = prompt("never-sent").unwrap_err();
     assert!(error.starts_with("machine other: SSH "), "{error}");
     assert!(began.elapsed() < Duration::from_secs(9));
+    // The held question ends at the same limit as the prompt: past it, the next prompt asks anew and joins no old one.
+    thread::sleep(Duration::from_secs(1));
     // Commands at the same moment wait for one question, and each acts once.
     let asked = p.asked();
     thread::scope(|s| {

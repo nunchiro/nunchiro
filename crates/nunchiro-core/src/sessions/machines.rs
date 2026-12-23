@@ -399,6 +399,9 @@ impl Sessions {
             },
         );
         let reply = self.save_machines(&path, file, machines)?;
+        if replace {
+            super::remote_lead::machine_changed(self, &alias_key);
+        }
         if host_changed {
             self.remote.transports.remove(&alias_key);
             if self.remote.routes.invalidate_machine(&alias_key)
@@ -576,9 +579,7 @@ impl Sessions {
         self.remote.answered.remove(key);
         self.remote.health.remove(key);
         self.remote.transports.remove(key);
-        self.remote
-            .children
-            .retain(|(machine, _), _| machine != key);
+        super::remote_lead::machine_changed(self, key);
         if self.remote.routes.invalidate_machine(key)
             && let Err(e) = self.remote.routes.save(&self.home)
         {
@@ -679,9 +680,7 @@ impl Sessions {
         self.remote.answered.remove(alias);
         self.remote.health.remove(alias);
         self.remote.transports.remove(alias);
-        self.remote
-            .children
-            .retain(|(machine, _), _| machine != alias);
+        super::remote_lead::machine_changed(self, alias);
         if self.remote.routes.invalidate_machine(alias)
             && let Err(e) = self.remote.routes.save(&self.home)
         {
@@ -893,9 +892,11 @@ impl Sessions {
                 .clone()
         };
         let after_reading = self.read_outside(&caller.id);
+        let receipt = crate::machines::admission::start_receipt_of(request);
+        let id = super::remote_lead::send_as(self, &caller.id, alias, receipt)?;
         let forwarded = Request::Machine(MachineReq::Forwarded {
             caller: crate::machines::Caller {
-                id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
+                id,
                 project,
                 // v1a-06; below Full access its children's permission questions go to the owner. The card-answering
                 // meaning, still sent under its old name: an older peer core reads only that. The local caller's exact
@@ -920,13 +921,17 @@ impl Sessions {
             forwarded
         })
     }
-    // v1a-06
+    /// v1a-06: `session` is the caller's worker. The reply to a start with a `receipt` does not say that by itself.
     pub(crate) fn remote_child(
         &mut self,
         alias: &str,
         caller: &crate::grants::Caller,
         session: &Session,
+        receipt: bool,
     ) {
+        if receipt {
+            return super::remote_lead::ask_again(self, &caller.id, alias);
+        }
         self.remote.children.insert(
             (alias.into(), session.id.clone()),
             crate::machines::Child {

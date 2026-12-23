@@ -465,6 +465,9 @@ fn connection(
                         check_mismatch,
                     )?;
                     drop(sessions);
+                    crate::sessions::remote_lead::ask_first(
+                        registry, &env.token, &machine, &request,
+                    )?;
                     check_request(home, Asker::Agent, &caller_id, &mut request, true)?;
                     return remote::with_named_placed(
                         crate::grants::dispatch_remote(

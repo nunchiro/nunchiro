@@ -104,6 +104,15 @@ pub(crate) fn request_target(request: &Request) -> Option<&str> {
     }
 }
 
+/// Whether the request reaches one session, by its id or by its card, on this Mac or another.
+pub(crate) fn names_worker(request: &Request) -> bool {
+    match request {
+        Request::Machine(MachineReq::Remote { request, .. }) => names_worker(request),
+        Request::Approval(ApprovalReq::Answer { .. }) => true,
+        _ => request_target(request).is_some(),
+    }
+}
+
 /// v1a-06: a session caller's `--machine` request; every other session-caller request runs the owner path in
 /// `server::connection` with its caller checks.
 pub(crate) fn dispatch_remote(

@@ -770,6 +770,7 @@ impl Sessions {
                 acp: None,                 // V2-4a
                 agent_ended: false,
                 card_due: None,
+                remote: Default::default(),
                 linked: super::settings::linked_worktree::linked_parent(&self.home, &meta.project),
             },
         );

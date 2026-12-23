@@ -695,6 +695,7 @@ fn read_only_link_refuses_every_non_read_request() {
         s.remote.channels.insert(
             "vps".into(),
             Channel {
+                link: String::new(),
                 state: ChannelState::Up,
                 since_ms: 1,
                 error: None,

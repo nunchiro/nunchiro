@@ -23,11 +23,11 @@ pub mod share; // ticket 1050
 pub mod tailscale;
 mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
-pub(crate) use channel::learn_peer;
 pub use channel::{
     Channel, ChannelState, PROTOCOL, accepts, control_path, core_in_ssh_login,
     login_session_matters, parse_relay_envelope, private_dir, relay_accepts, ssh_login,
 };
+pub(crate) use channel::{clean, learn_peer, link_key};
 pub use policy::LinkAccess;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -189,6 +189,8 @@ pub(crate) struct State {
     pub routes: routes::RouteStore,
     pub health: BTreeMap<String, health::Snapshot>,
     pub transports: BTreeMap<String, String>,
+    /// Questions on the way (`sessions::remote_lead`); each is bounded, and the stopping core waits for them.
+    pub asking: usize,
     pub placed_by: place::RemotePlacedBy,
 }
 #[derive(Serialize, Deserialize)]
@@ -301,7 +303,7 @@ impl SendError {
 }
 
 // V2-12m-a: with `master`, the request rides that alias' ControlMaster instead of opening its own connection.
-fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
+pub(crate) fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
     send_raw(home, alias, request, master).map_err(SendError::into_string)
 }
 
@@ -503,6 +505,17 @@ fn channel_master(
         _ => Ok(None),
     }
 }
+/// `channel_master` for a Lead's request. An edited address is read at the next connection, so until then the open
+/// channel may still reach the Mac of the old one.
+pub(crate) fn lead_master(
+    sessions: &Sessions,
+    alias: &str,
+    request: &Request,
+) -> Result<Option<usize>, String> {
+    let current =
+        (sessions.remote.channels.get(alias)).is_some_and(|c| c.link == link_key(sessions, alias));
+    Ok(channel_master(sessions, alias, request)?.filter(|_| current))
+}
 pub(crate) fn dispatch(
     registry: &Mutex<Sessions>,
     home: &Path,
@@ -693,7 +706,9 @@ fn prepare_dispatch_locked(
     if chat_relay::requires_start_permission_mode(request) {
         check_remote_start_permission_mode(sessions, alias)?;
     }
-    let master = if listed && user.is_none() {
+    let master = if caller.is_some() {
+        lead_master(sessions, alias, request)?.filter(|_| listed)
+    } else if listed && user.is_none() {
         channel_master(sessions, alias, request)?
     } else {
         None
@@ -913,7 +928,8 @@ fn finish_dispatch(
             sessions.session_of(&caller.id)?;
         }
         if let Reply::Started { session, .. } = &reply {
-            sessions.remote_child(alias, caller, session);
+            let receipt = admission::start_receipt_of(request).is_some();
+            sessions.remote_child(alias, caller, session, receipt);
         }
     }
     drop(sessions);

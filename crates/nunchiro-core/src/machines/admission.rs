@@ -363,7 +363,6 @@ pub(crate) fn unwrap_explicit_local(
     Ok((*request, true))
 }
 
-#[cfg(test)]
 pub(crate) fn start_receipt_of(request: &Request) -> Option<&str> {
     match request {
         Request::Session(SessionReq::Start { receipt, .. }) => receipt.as_deref(),

@@ -44,7 +44,9 @@ pub fn serve_recording(home: &Path) -> Result<(), String> {
 }
 
 /// Each tick, off the registry lock: what starts work of its own.
-fn off_lock_watches(sessions: &Arc<Mutex<Sessions>>) {
+fn off_lock_watches(sessions: &Registry) {
+    // A restarted core asks the other Macs which workers its Leads own, each question on a thread of its own.
+    crate::sessions::remote_lead::ask_due(sessions);
     // Ticket 1002 lane 2: an Outbox card past its undo time wakes the Home lead to send it, off the lock.
     crate::team::wake_goals(sessions);
     // A coordinator past its turn budget hands over, on a thread of its own.
@@ -421,13 +423,14 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
         thread::sleep(Duration::from_millis(10));
     }
     // v1a-06: each refresh has a bounded transport; let it retire its owned SSH group.
-    while !sessions
-        .lock()
-        .map_err(|_| "session registry unavailable")?
-        .remote
-        .refreshing
-        .is_empty()
-    {
+    loop {
+        let s = sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        if s.remote.refreshing.is_empty() && s.remote.asking == 0 {
+            break;
+        }
+        drop(s);
         thread::sleep(Duration::from_millis(10));
     }
     // Outside filesystem I/O cannot keep the core alive; late results are discarded above.

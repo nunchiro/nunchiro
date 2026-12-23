@@ -660,3 +660,16 @@ fn the_owners_start_on_another_mac_keeps_suggestions() {
     let sent = json!({"op":"admit","start":{"op":"machine_start","access":"auto","start":start}});
     assert_eq!(core.env_by(None, sent).get(SUGGESTIONS), None);
 }
+
+// The same start, sent by an agent on another Mac: that agent delegates it.
+#[test]
+fn an_agents_start_from_another_mac_starts_without_suggestions() {
+    let core = Core::on("uenv-sugg-fwd");
+    let project = core.home.join("proj");
+    let start = json!({"op":"start","session":{"kind":"claude","project":project,"args":[],
+        "model":null,"effort":null,"resume":null}});
+    let sent = json!({"op":"forwarded","request":start,
+        "caller":{"id":"remote-lead","project":project,"permission_answers":false}});
+    let worker = core.env_by(None, sent);
+    assert_eq!(worker.get(SUGGESTIONS).map(String::as_str), Some("false"));
+}

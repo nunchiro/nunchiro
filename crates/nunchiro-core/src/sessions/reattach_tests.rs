@@ -1292,3 +1292,39 @@ fn a_stored_real_mark_stays_after_a_start() {
     drop(core);
     let _ = fs::remove_dir_all(home);
 }
+
+/// A queue file with no room for one more byte: the mark cannot be cleared on disk, and the core starts all the same.
+#[test]
+fn a_full_queue_file_keeps_the_mark_and_stops_no_start() {
+    let home = scratch("full-queue");
+    let mut core = Sessions::open(&home).unwrap();
+    let id = shell(&mut core, &home, &["/bin/cat"]).id;
+    core.leave().unwrap();
+    false_mark(&mut core, &id);
+    drop(core);
+    // One start settles the file, so the next one has nothing else to write.
+    let mut core = Sessions::open(&home).unwrap();
+    core.leave().unwrap();
+    false_mark(&mut core, &id);
+    drop(core);
+    let path = home.join("queue.json");
+    let mut stored: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let room = 8 * 1024 * 1024 - stored.to_string().len();
+    let key = &mut stored["sessions"][&id]["transcript_key"];
+    *key = format!("{}{}", key.as_str().unwrap(), "x".repeat(room)).into();
+    fs::write(&path, stored.to_string()).unwrap();
+    let mut core = Sessions::open(&home).expect("the core starts");
+    assert!(core.entries[&id].pty.is_some(), "attached");
+    assert!(failed(&core, &id), "as the file says");
+    assert_eq!(fs::metadata(&path).unwrap().len(), 8 * 1024 * 1024);
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .pty
+        .as_mut()
+        .unwrap()
+        .stop()
+        .unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}

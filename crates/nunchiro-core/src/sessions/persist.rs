@@ -768,13 +768,15 @@ fn register_entries(
 /// A session `open` took back: its old items wait for fresh proof, and a false failed mark goes.
 fn restored(home: &Path, entry: &mut Entry, queue: &mut Queue) -> Result<(), String> {
     queue.checking(&entry.meta.id)?;
-    clear_false_failed(home, entry, queue)
+    clear_false_failed(home, entry, queue);
+    Ok(())
 }
 /// A core from before `refresh` stopped at `leave` marked every session it handed over as failed. Only a session whose
 /// row was saved running comes back here, and a real failure is saved with its own state, so a mark on one is false
 /// when its program runs too: asked now, not ended in its shell (its marker), and with no card that says why it ended.
-/// In doubt the mark stays until the session is resumed (`Queue::prepare_resume`).
-fn clear_false_failed(home: &Path, entry: &mut Entry, queue: &mut Queue) -> Result<(), String> {
+/// In doubt the mark stays until the session is resumed (`Queue::prepare_resume`), also when the queue cannot be saved:
+/// that stops no start.
+fn clear_false_failed(home: &Path, entry: &mut Entry, queue: &mut Queue) {
     let id = &entry.meta.id;
     let no_marker = || {
         fs::symlink_metadata(ended_marker(home, id))
@@ -785,10 +787,12 @@ fn clear_false_failed(home: &Path, entry: &mut Entry, queue: &mut Queue) -> Resu
         && no_marker()
         && (entry.pty.as_mut()).is_some_and(|p| p.alive() == Ok(true) && p.agent_running());
     if !runs {
-        return Ok(());
+        return;
     }
-    eprintln!("session {id}: runs on; the failed mark of the last core is cleared");
-    queue.clear_failed(id)
+    match queue.clear_failed(id) {
+        Ok(()) => eprintln!("session {id}: runs on; the failed mark of the last core is cleared"),
+        Err(e) => eprintln!("session {id}: failed mark not cleared: {e}"),
+    }
 }
 /// `refresh`'s next try on a session kept unattached.
 pub(super) fn attach_again(home: &Path, entry: &mut Entry, queue: &mut Queue) -> bool {
@@ -802,9 +806,7 @@ pub(super) fn attach_again(home: &Path, entry: &mut Entry, queue: &mut Queue) ->
     // those are retried here).
     let wait = std::time::Duration::from_millis(200);
     let kept = reattach(entry, &record, pid, started, run_start, wait, false);
-    if let Err(e) = clear_false_failed(home, entry, queue) {
-        eprintln!("session {}: failed mark not cleared: {e}", entry.meta.id);
-    }
+    clear_false_failed(home, entry, queue);
     kept
 }
 /// V2-1b: takes a session whose holder outlived the last core back; `true` when it runs (attached, or kept unattached

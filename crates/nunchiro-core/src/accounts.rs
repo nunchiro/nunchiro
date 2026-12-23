@@ -405,9 +405,9 @@ pub(crate) fn handle(
 pub(crate) fn probe_reply(home: &Path, request: Request) -> Response {
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     match request {
-        Request::AccountList => list(&home).map(|accounts| Reply::Accounts {
+        Request::AccountList => list(&home).map(|(accounts, whole)| Reply::Accounts {
             accounts,
-            incomplete: auto::whole_registry(&home).is_none(),
+            incomplete: !whole,
             auto_unreadable: billing::unreadable(features(&home).get(billing::AUTO_KEY)),
         }),
         Request::AccountCheck { agent, force } => Ok(Reply::AccountChecked {
@@ -418,12 +418,12 @@ pub(crate) fn probe_reply(home: &Path, request: Request) -> Response {
 }
 
 /// Each agent's "Your own" row (its last owner-started check, else unknown; never probed here), then its accounts in
-/// registry order, each probed (at most two 5 s runs each, under the core-wide probe cap).
-pub fn list(home: &Path) -> Result<Vec<Account>, String> {
+/// registry order, each probed (at most two 5 s runs each, under the core-wide probe cap). And whether these are all.
+fn list(home: &Path) -> Result<(Vec<Account>, bool), String> {
     // Under the writer lock: a load may set a file of another version aside, which two loads must not race.
-    let entries = {
+    let (entries, whole) = {
         let _write = WRITE.lock().map_err(|_| "account registry unavailable")?;
-        load(home)?
+        load_whole(home)?
     };
     let mut rows = vec![];
     for agent in [Agent::Claude, Agent::Codex] {
@@ -494,7 +494,7 @@ pub fn list(home: &Path) -> Result<Vec<Account>, String> {
         }
     }
     auto::describe(home, &mut rows);
-    Ok(rows)
+    Ok((rows, whole))
 }
 
 /// `settings.json` `features` as stored; anything unreadable reads as none.
@@ -1187,7 +1187,14 @@ pub(crate) fn registered(home: &Path) -> Result<Vec<(Agent, String)>, String> {
 }
 
 fn load(home: &Path) -> Result<Vec<Entry>, String> {
+    load_whole(home).map(|(entries, _)| entries)
+}
+
+/// The registry, and whether it names every account: not when it was set aside (a file of another version) and none
+/// stands in its place. A set-aside file beside a good registry is an old one.
+fn load_whole(home: &Path) -> Result<(Vec<Entry>, bool), String> {
     let path = home.join(NAME);
+    let aside = store::kept_aside(home, NAME); // before the open: a file put back in between is then read
     // Never through a link; non-blocking so a FIFO planted at the name cannot hold the open.
     let file = fs::OpenOptions::new()
         .read(true)
@@ -1195,7 +1202,7 @@ fn load(home: &Path) -> Result<Vec<Entry>, String> {
         .open(&path);
     let mut file = match file {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((vec![], !aside)),
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
             return Err(format!("{NAME} must not be a symlink"));
         }
@@ -1220,7 +1227,7 @@ fn load(home: &Path) -> Result<Vec<Entry>, String> {
     {
         let version = u64::try_from(version).map_err(|_| format!("invalid {NAME}: version"))?;
         store::set_aside(&path, &judged, version)?;
-        return Ok(vec![]);
+        return Ok((vec![], false));
     }
     let registry: Registry = toml::Value::Table(table)
         .try_into()
@@ -1236,7 +1243,7 @@ fn load(home: &Path) -> Result<Vec<Entry>, String> {
     {
         return Err(format!("invalid {NAME}: account entry"));
     }
-    Ok(registry.accounts)
+    Ok((registry.accounts, true))
 }
 
 fn save(home: &Path, accounts: Vec<Entry>) -> Result<(), String> {

@@ -1,6 +1,7 @@
 //! The registry's state and the row facts behind the list "Auto may use".
-use super::super::SignedIn;
+use super::super::{NAME, SignedIn};
 use super::*;
+use crate::store;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 

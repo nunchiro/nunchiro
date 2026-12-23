@@ -1,6 +1,6 @@
 //! The list "Auto may use" (`accounts.auto`) beside the accounts that are registered on this Mac.
-use super::{Account, Agent, NAME, OWN, agent_name, billing, config_home, real_folder, registered};
-use crate::{api::AgentKind, store};
+use super::{Account, Agent, OWN, agent_name, billing, config_home, real_folder};
+use crate::api::AgentKind;
 use nunchiro_vocab::PoolId;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
@@ -13,12 +13,11 @@ pub(crate) const INCOMPLETE: &str = "account_list_incomplete";
 pub(crate) const NOTHING_ON: &str =
     "No account is on for Auto. Turn one on in Settings > Staffing.";
 
-/// The registered accounts, or None when they are not all known: the registry cannot be read, or it was set aside (a
-/// file of another version) and none stands in its place. A set-aside file beside a good registry is an old one.
+/// The registered accounts, or None when they are not all known: the registry cannot be read, or `load_whole` says so.
 pub(crate) fn whole_registry(home: &Path) -> Option<Vec<(Agent, String)>> {
-    let known = registered(home).ok()?;
-    let there = home.join(NAME).symlink_metadata().is_ok();
-    (there || !store::kept_aside(home, NAME)).then_some(known)
+    let _write = super::WRITE.lock().ok()?;
+    let (entries, whole) = super::load_whole(home).ok()?;
+    whole.then(|| entries.into_iter().map(|e| (e.agent, e.id)).collect())
 }
 
 /// The settings save check: the owner's list changes only while every account is known.

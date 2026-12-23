@@ -657,6 +657,36 @@ fn a_failed_background_question_is_repeated_without_a_new_push() {
     thread::sleep(Duration::from_secs(2));
     assert_eq!(p.asked(), asked, "asked again after the right was there");
 }
+// A resumed Lead is another run with another name: the workers of the run before stay out of its reach.
+#[test]
+fn a_resumed_lead_gets_no_worker_of_the_run_before() {
+    let p = Pair::new();
+    let lead = p.claude_coordinator();
+    let first = p.start(Some(&lead));
+    let id = first["id"].as_str().unwrap();
+    let rows = p.local.call(None, json!({"op":"list"})).unwrap();
+    let row = &rows["sessions"][0];
+    let conversation = row["agent_session_id"].as_str().unwrap();
+    p.local
+        .call(None, json!({"op":"close","id":row["id"]}))
+        .unwrap();
+    let resumed = p.coordinator_of(json!({"kind":"claude","project":env!("CARGO_MANIFEST_DIR"),"args":["--fixture-print-token"],"resume":conversation}));
+    let get = json!({"op":"agent_get","id":id});
+    for restarted in [false, true] {
+        if restarted {
+            restart(&p.local);
+        }
+        assert_eq!(p.call(Some(&resumed), get.clone()), Err(OUTSIDE.into()));
+        assert_eq!(
+            p.call(Some(&lead), get.clone()),
+            Err("unauthorized".into()),
+            "the closed run's token"
+        );
+        let own = p.start(Some(&resumed));
+        assert_ne!(own["parent"], first["parent"]);
+        uses_its_worker(&p, &resumed, own["id"].as_str().unwrap());
+    }
+}
 // The alias reaches another Mac now: a repeated start is refused, also after a restart, and starts nothing there.
 #[test]
 fn a_repeated_start_after_the_alias_got_another_host_is_refused() {

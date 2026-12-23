@@ -330,3 +330,6 @@ fn settle(s: &mut Sessions, ask: &Ask, sent: Response) -> bool {
     }
     given
 }
+
+#[cfg(test)]
+mod tests;

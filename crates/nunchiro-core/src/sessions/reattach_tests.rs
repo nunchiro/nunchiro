@@ -14,7 +14,7 @@ fn scratch(name: &str) -> PathBuf {
     fs::create_dir_all(&home).unwrap();
     fs::canonicalize(home).unwrap()
 }
-fn wait(what: &str, mut ok: impl FnMut() -> bool) {
+pub(super) fn wait(what: &str, mut ok: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(10);
     while !ok() {
         assert!(Instant::now() < until, "timed out: {what}");
@@ -369,7 +369,7 @@ fn reattach_keeps_a_start_that_is_over() {
 
 /// A holder of another protocol: it answers only the frozen hello (with `version`) and `stop`, which it records and
 /// answers by ending `agent`.
-struct Fake {
+pub(super) struct Fake {
     stops: std::sync::mpsc::Receiver<Vec<u8>>,
 }
 fn fake_holder(socket: &Path, version: u16, agent: u32) -> Fake {
@@ -407,7 +407,7 @@ fn fake_holder(socket: &Path, version: u16, agent: u32) -> Fake {
 }
 /// A data folder whose sessions.json names a running shell session held by a holder of protocol `version` at
 /// `holders/old.sock` (this test process stands in for the holder process).
-fn recorded(name: &str, version: u16) -> (PathBuf, std::process::Child, Fake, String) {
+pub(super) fn recorded(name: &str, version: u16) -> (PathBuf, std::process::Child, Fake, String) {
     let home = scratch(name);
     let mut agent = std::process::Command::new("/bin/sleep");
     agent.arg("300").process_group(0);

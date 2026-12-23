@@ -24,7 +24,8 @@ fn script(path: &Path, body: &str) {
 
 /// The only variables the fake agent records: the markers and what the tests check (round 2: never a whole environment,
 /// so no runner credential is written to the test folder or printed by a failing assertion).
-const RECORDED: &str = "FROM_SHELL LISTED LANG SSH_AUTH_SOCK CORE_ONLY PATH NUNCHIRO_HOME TERM NUNCHIRO_LOGIN_PATH_PROBE NUNCHIRO_SESSION W36_TEST_API_SECRET SHELL_API_TOKEN W36_RAW_SECRET NUNCHIRO_TOKEN W75_CACHE_URL";
+const RECORDED: &str = "FROM_SHELL LISTED LANG SSH_AUTH_SOCK CORE_ONLY PATH NUNCHIRO_HOME TERM NUNCHIRO_LOGIN_PATH_PROBE NUNCHIRO_SESSION W36_TEST_API_SECRET SHELL_API_TOKEN W36_RAW_SECRET NUNCHIRO_TOKEN W75_CACHE_URL CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 
 /// The fake login shell: the user's setup (an rc file's exports, a folder added to PATH), then the probe's argv.
 const SHELL_ENV: &str = "export FROM_SHELL=shell-marker LISTED=listed-value LANG=xx_XX.UTF-8 \
@@ -145,10 +146,14 @@ impl Core {
     }
     /// The environment of a `kind` session started by the session whose token is `caller` (None: the owner).
     fn env_as(&self, caller: Option<&str>, kind: &str, args: Value) -> BTreeMap<String, String> {
-        let file = self.home.join("claude.env");
-        let _ = fs::remove_file(&file);
         let request = json!({"op":"start","session":{"kind":kind,"project":self.home.join("proj"),
             "args":args,"model":null,"effort":null,"resume":null}});
+        self.env_by(caller, request)
+    }
+    /// The environment of the session that `request` starts.
+    fn env_by(&self, caller: Option<&str>, request: Value) -> BTreeMap<String, String> {
+        let file = self.home.join("claude.env");
+        let _ = fs::remove_file(&file);
         let started = match caller {
             None => self.ok(request),
             Some(token) => {
@@ -603,4 +608,55 @@ fn core_children_get_no_secret() {
         }
     }
     assert_eq!(holders, 1, "the session's holder and its environment");
+}
+
+// Claude's prompt suggestions are off for a worker and stay as they are for the owner's own session.
+#[test]
+fn a_worker_starts_without_suggestions() {
+    let core = Core::on("uenv-sugg");
+    let owner = core.claude_env();
+    let worker = core.env_as(Some(&owner["NUNCHIRO_TOKEN"]), "claude", json!([]));
+    assert_eq!(worker.get(SUGGESTIONS).map(String::as_str), Some("false"));
+}
+
+#[test]
+fn the_owners_session_keeps_suggestions() {
+    let core = Core::on("uenv-sugg-own");
+    assert_eq!(core.claude_env().get(SUGGESTIONS), None);
+}
+
+#[test]
+fn a_value_from_the_login_shell_wins() {
+    let core = Core::new(
+        "uenv-sugg-shell",
+        &format!(
+            "{SHELL_ENV}\nexport {SUGGESTIONS}=true PATH={{bin}}:\"$PATH\"\nexec /bin/sh -c \"$2\""
+        ),
+    );
+    let owner = core.claude_env();
+    assert_eq!(owner[SUGGESTIONS], "true");
+    let worker = core.env_as(Some(&owner["NUNCHIRO_TOKEN"]), "claude", json!([]));
+    assert_eq!(worker[SUGGESTIONS], "true");
+}
+
+// The owner's button for a task role sends the staffing receipt; no session is the caller.
+#[test]
+fn a_role_the_owner_staffs_starts_without_suggestions() {
+    let core = Core::on("uenv-sugg-staff");
+    let staffed = core.env_by(
+        None,
+        json!({"op":"start","receipt":"staff-builder","session":{"kind":"claude",
+            "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    assert_eq!(staffed.get(SUGGESTIONS).map(String::as_str), Some("false"));
+}
+
+// A start the owner sent from another Mac arrives wrapped as a remote worker's; it is still the owner's session.
+#[test]
+fn the_owners_start_on_another_mac_keeps_suggestions() {
+    let core = Core::on("uenv-sugg-mac");
+    let start = json!({"op":"start","receipt":"0123456789abcdef01234567","session":{"kind":"claude",
+        "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}});
+    let sent = json!({"op":"admit","start":{"op":"machine_start","access":"auto","start":start}});
+    assert_eq!(core.env_by(None, sent).get(SUGGESTIONS), None);
 }

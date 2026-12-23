@@ -309,6 +309,33 @@ pub(crate) fn verified(home: &Path, project: &Path, agent: Agent) {
     billing::record(agent, id, SignedIn::Yes, billing::SignIn::Subscription);
 }
 
+/// Approves a fake Claude for `home` that records, per session, how it was started: see `suggestions`.
+pub(crate) fn recording_claude(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let claude = home.join("recording-claude");
+    let script = "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit 0; fi\nf=\"$0.$NUNCHIRO_SESSION\"\nprintf '%s' \"${CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION-unset}\" > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"\nexec cat >/dev/null\n";
+    std::fs::write(&claude, script).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = claude.to_str().unwrap().to_string();
+    let check =
+        crate::approval::command_check(home, AgentKind::Claude, path, vec![], vec![]).unwrap();
+    crate::approval::command_grant(home, AgentKind::Claude, check.hash.as_deref().unwrap())
+        .unwrap();
+}
+
+/// The suggestion variable session `id`'s `recording_claude` started with, or "unset".
+pub(crate) fn suggestions(home: &Path, id: &str) -> String {
+    let file = home.join(format!("recording-claude.{id}"));
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            return text;
+        }
+        assert!(Instant::now() < end, "{id} never ran the fake Claude");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 fn reviewer(home: &Path) -> crate::roles::Role {
     let mut role = crate::roles::Roles::open(home).preview("Reviewer").unwrap();
     role.kind = AgentKind::Codex;

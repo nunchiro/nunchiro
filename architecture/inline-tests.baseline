@@ -78,7 +78,7 @@
 420 crates/nunchiro-core/src/outbox.rs
 864 crates/nunchiro-core/src/outbox/effect.rs
 624 crates/nunchiro-core/src/outward.rs
-278 crates/nunchiro-core/src/peer.rs
+206 crates/nunchiro-core/src/peer.rs
 135 crates/nunchiro-core/src/playbook.rs
 112 crates/nunchiro-core/src/plugins/skills.rs
 59 crates/nunchiro-core/src/policy/fence.rs

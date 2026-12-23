@@ -618,20 +618,24 @@ fn record_review_seat(
 /// a password that nobody can find the ends of, so nothing of it stays, also when that loses normal text.
 fn masked(raw: &str) -> String {
     let scheme = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
-    // Before `redact_secrets`, which may take the "@" of such a word away. A cut would leave a rest of the password.
-    let sure: String = raw
-        .split_inclusive(char::is_whitespace)
-        .map(|word| {
-            let addresses = word.matches("://").count();
-            if addresses > 1 && word.contains('@') && word.matches(':').count() > addresses {
-                [redact::REDACTED, &word[word.trim_end().len()..]].concat()
-            } else {
-                word.into()
-            }
-        })
-        .collect();
+    let doubtful = |word: &&str| {
+        let addresses = word.matches("://").count();
+        addresses > 1 && word.contains('@') && word.matches(':').count() > addresses
+    };
+    // `redact_secrets` first, on the whole text: it needs the words around a secret. Then only less is shown.
+    let mut text = redact::redact_secrets(raw);
+    let mut words: Vec<&str> = raw.split_whitespace().filter(doubtful).collect();
+    words.sort_by_key(|w| (std::cmp::Reverse(w.len()), *w));
+    words.dedup();
+    for word in words {
+        if text.matches(word).count() != raw.matches(word).count() {
+            // A part of it is hidden already, and the rest cannot be found any more.
+            return redact::REDACTED.into();
+        }
+        text = text.replace(word, redact::REDACTED);
+    }
     let mut out = String::new();
-    for word in redact::redact_secrets(&sure).split_inclusive(char::is_whitespace) {
+    for word in text.split_inclusive(char::is_whitespace) {
         let mut from = 0;
         for (at, _) in word.match_indices("://") {
             let start = word[..at].trim_end_matches(scheme).len();

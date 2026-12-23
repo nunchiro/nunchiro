@@ -850,10 +850,19 @@ fn each_address_of_a_word_is_masked_alone() {
         "[https://bob:PW@h.example](https://k.example/react@18)",
         "[https://k.example/@team](https://bob:PW@h.example/a)",
     ] {
-        assert_eq!(
-            masked(&format!("see {word}\nand on")),
-            "see «redacted»\nand on"
+        // The whole text goes when the first filter hid a part of the word: its rest cannot be found then.
+        let text = masked(&format!("see {word}\nand on"));
+        assert!(
+            ["see «redacted»\nand on", "«redacted»"].contains(&text.as_str()),
+            "{text}"
         );
         assert_eq!(masked(word), "«redacted»");
     }
+    // A key at the end of such a word still hides the value after the blank.
+    let split = "https://a.invalid:443,https://u:p@b.invalid,token= demo42 and on";
+    assert!(!masked(split).contains("demo42"), "{}", masked(split));
+    // The same word twice, once with a part hidden.
+    let word = "https://u:PW:https://b@c.invalid/";
+    let twice = masked(&format!("{word} password={word}"));
+    assert!(!twice.contains("PW"), "{twice}");
 }

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { append, chat, ChatCore, expect, openChat, rec, test } from './fixtures/chat/harness';
-import { REPO } from './fixtures';
+import { readyOrStop, REPO } from './fixtures';
 import { icon, sidebar } from './d5b';
 
 const BIN = path.join(REPO, 'target/debug/nunchiro');
@@ -97,7 +97,7 @@ class PermCore extends ChatCore {
 const t = test.extend<{ pc: PermCore }>({
   pc: async ({ page }, use, info) => {
     const core = new PermCore(`qperm-${info.workerIndex}-${info.testId.slice(0, 8)}`);
-    await core.ready();
+    await readyOrStop(core, info);
     await page.addInitScript((boot) => {
       window.__NUNCHIRO__ = boot;
       const w = window as unknown as { __sent: { op: string }[] };

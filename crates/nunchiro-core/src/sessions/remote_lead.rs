@@ -249,6 +249,8 @@ struct Ask {
     name: String,
     number: u64,
     link: String,
+    /// The workers it had there before the question left. The answer may be older than the start of any other one.
+    had: Vec<String>,
 }
 /// Asks the machine on a thread of its own and returns the question's number.
 fn begin(s: &mut Sessions, registry: &Registry, lead: &Caller, alias: &str) -> Result<u64, String> {
@@ -273,6 +275,10 @@ fn next(s: &mut Sessions, lead: &Caller, alias: &str) -> Result<Ask, String> {
         name: send_as(s, &lead.id, alias, None)?,
         number: newest(s, &lead.id, alias).map_or(0, |q| q.number) + 1,
         link: machines::link_key(s, alias),
+        had: (s.remote.children.iter())
+            .filter(|((machine, _), child)| machine == alias && child.parent == lead.id)
+            .map(|((_, id), _)| id.clone())
+            .collect(),
     })
 }
 /// The question's own thread: its ssh, off the lock, and then its answer.
@@ -292,7 +298,7 @@ fn newest<'a>(s: &'a mut Sessions, lead: &str, alias: &str) -> Option<&'a mut Qu
     Some(entry.remote.question(alias))
 }
 /// Takes the answer in, if it still is the answer to the newest question of the same living run about the same link.
-/// Whether it gave a right.
+/// Whether it gave or took a right.
 fn settle(s: &mut Sessions, ask: &Ask, sent: Response) -> bool {
     let (lead, alias) = (&ask.lead, ask.alias.as_str());
     let same_run = s.entries.get(&lead.id).is_some_and(|e| {
@@ -312,7 +318,7 @@ fn settle(s: &mut Sessions, ask: &Ask, sent: Response) -> bool {
         Ok(_) => Err(format!("machine {alias}: unexpected answer")),
         Err(e) => Err(e),
     };
-    let rows = match rows {
+    let mut rows = match rows {
         Ok(rows) => rows,
         Err(e) => {
             question.fail(e);
@@ -320,21 +326,23 @@ fn settle(s: &mut Sessions, ask: &Ask, sent: Response) -> bool {
         }
     };
     (question.running, question.open) = (false, false);
-    let mut given = false;
+    rows.retain(|r| r.state != SessionState::Closed && r.parent.as_ref() == Some(&ask.name));
+    let before = s.remote.children.len();
+    s.remote.children.retain(|(machine, id), _| {
+        machine != alias || !ask.had.contains(id) || rows.iter().any(|r| &r.id == id)
+    });
+    let mut changed = s.remote.children.len() != before;
     for row in rows {
-        if row.state != SessionState::Closed
-            && row.parent.as_ref() == Some(&ask.name)
-            && !s.is_local(&row.id)
-            && machines::holder(s, &row.id).is_none_or(|holder| holder == alias)
+        if !s.is_local(&row.id) && machines::holder(s, &row.id).is_none_or(|holder| holder == alias)
         {
             s.remote_child(alias, lead, &row, false);
-            given = true;
+            changed = true;
         }
     }
-    if given {
+    if changed {
         s.changed();
     }
-    given
+    changed
 }
 
 #[cfg(test)]

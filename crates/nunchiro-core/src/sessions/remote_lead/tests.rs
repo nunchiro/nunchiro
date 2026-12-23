@@ -59,17 +59,10 @@ impl Restarted {
     }
     /// What `begin` sends, without the ssh.
     fn ask(&mut self) -> Ask {
-        let name = self.name();
-        let link = machines::link_key(&self.s, "other");
+        let ask = next(&mut self.s, &self.lead, "other").unwrap();
         let q = self.question();
-        (q.number, q.running) = (q.number + 1, true);
-        Ask {
-            number: q.number,
-            lead: self.lead.clone(),
-            alias: "other".into(),
-            name,
-            link,
-        }
+        (q.number, q.running) = (ask.number, true);
+        ask
     }
     fn worker(&self) -> Session {
         row(&self.name())

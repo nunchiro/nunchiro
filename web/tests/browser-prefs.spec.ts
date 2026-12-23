@@ -193,7 +193,8 @@ test('media_rows_default_off_and_store_each_change', async ({ app, core }) => {
 // Ticket 993: a core value that is a list or an object is written whole, built from the value the page holds. That
 // value arrived only with the core's reply, so of two changes made before the first reply the second wrote the list
 // without the first (here: Camera off, then Microphone off, and Camera came back on). useCoreFeature now holds the
-// last set value until its reply. The core's replies to the two writes are held back here until both were sent.
+// last set value until its reply, and sends the second write only after it (that reply has the tag the second is built
+// on). The core's reply to the first write is held back here until both changes were made.
 test('media_two_quick_changes_both_stored: a change made before the core answered the one before keeps it', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   let holding = false;
@@ -229,8 +230,9 @@ test('media_two_quick_changes_both_stored: a change made before the core answere
   await expect(camera).toHaveText('Camera'); // eighth look (C): on has a check mark, so the fill is not the only cue
   await expect(mic).toHaveText('✓ Microphone');
   await mic.click();
-  await expect.poll(() => waiting.size).toBe(2);
-  await expect.poll(() => held.length).toBe(2);
+  await expect(mic).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => held.length).toBe(1);
+  expect(waiting.size, 'the second write waits for the reply to the first').toBe(1);
   holding = false;
   release();
   await expect.poll(() => features(core.home)['browser.site_permissions']).toEqual(expect.arrayContaining([row('camera', 'deny'), row('microphone', 'deny')]));

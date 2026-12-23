@@ -84,6 +84,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/absolute worktree folder may not contain/, 'settings.err.folderDots'],
   [/leaves the repository/, 'settings.err.folderOut'],
   [/worktree folder must be a path/, 'settings.err.folderLong'],
+  [/^setting_loading$/, 'settings.err.loading'], // settings/useFeatureSetting.ts, not the core
   // Ticket 993, schedule/mod.rs `resume_ms`: a switched-off schedule whose date passed is switched on. Before the row below,
   // whose words it also holds.
   [/: change its time or remove it$/, 'schedule.pastOff'],
@@ -367,6 +368,8 @@ const SAYS_ALL: Key[] = [
   'settings.scope.errReadOnly',
   'settings.scope.errUncertain',
   'settings.scope.errLocalOnly',
+  'settings.err.changed',
+  'settings.err.loading',
 ];
 
 /** A refusal in the window's own plain words (the layout editor's): shown as written, never the generic line (ticket 599). */

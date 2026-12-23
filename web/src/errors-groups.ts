@@ -283,6 +283,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.g.diffNoBase': ['no changes to show'],
   'library.skill_changed': ['skill_changed'],
   'library.config_changed': ['config_changed'],
+  'settings.err.changed': ['setting_changed'],
   'library.config_reason_invalid': ['config_reason_invalid'],
   'library.model_id_invalid': ['model_id_invalid'],
   'library.model_harness_invalid': ['model_harness_invalid'],

@@ -1,0 +1,329 @@
+// A window that read a setting before another window changed it must not save its old copy over the newer value: the core
+// compares the tag each save sends (sessions/tests/stale_save_tests.rs), and the page shows the newer value and says so.
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Page, WebSocketRoute } from '@playwright/test';
+import { ownerOk } from './acp-fakes';
+import { expect, openWindow, stripOnTop, test, type Core } from './fixtures';
+import { openLevels, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
+
+type Features = Record<string, any>;
+const features = (core: Core): Features => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {};
+/** Another window, or the command line: a save of its own. */
+const elsewhere = (core: Core, patch: Features) => ownerOk(core, { op: 'quit_settings', patch: { features: patch } });
+const CHANGED = 'This setting was changed in another window.';
+const LOADING = 'This setting is still loading. Try again.';
+
+type Frame = { id: number; request?: { op: string; patch?: Record<string, any> }; response?: any };
+/** The window's link to the core: the settings saves it sent, and a hand on each frame. `toCore` and `toWindow` return false
+ *  to keep a frame back (`release` sends the kept ones on), or an answer to give instead of the core. */
+async function link(page: Page) {
+  const l = {
+    saves: [] as Record<string, any>[],
+    toCore: (_f: Frame): boolean | object => true,
+    toWindow: (_f: Frame, _asked?: Frame['request']): boolean => true,
+    kept: [] as (() => void)[],
+    release: () => l.kept.splice(0).forEach((send) => send()),
+    ws: null as WebSocketRoute | null,
+  };
+  const asked = new Map<number, Frame['request']>();
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    l.ws = ws;
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? (JSON.parse(m) as Frame) : null;
+      if (f?.request?.op !== 'quit_settings') return server.send(m);
+      asked.set(f.id, f.request);
+      if (f.request.patch) l.saves.push(f.request.patch);
+      const go = l.toCore(f);
+      if (go === true) server.send(m);
+      else if (go === false) l.kept.push(() => server.send(m));
+      else ws.send(JSON.stringify({ id: f.id, response: go }));
+    });
+    server.onMessage((m) => {
+      const f = typeof m === 'string' ? (JSON.parse(m) as Frame) : null;
+      if (!f || !asked.has(f.id)) return ws.send(m);
+      const pass = l.toWindow(f, asked.get(f.id));
+      const out = JSON.stringify(f);
+      if (pass) ws.send(out);
+      else l.kept.push(() => ws.send(out));
+    });
+  });
+  return l;
+}
+/** A second window of the same core. */
+async function another(app: Page, core: Core) {
+  const page = await app.context().newPage();
+  await page.addInitScript((boot) => void (window.__NUNCHIRO__ = boot), core.boot());
+  return page;
+}
+const open = async (page: Page, id: string) => {
+  await openWindow(page);
+  await openSettings(page);
+  await goPage(page, id);
+  return page.locator('.spage > .sbody');
+};
+const openRouter = async (page: Page) => {
+  await open(page, 'providers');
+  await expect(page.locator('#s-accounts .psplit-loading')).toHaveCount(0);
+  await page.locator('#s-accounts [role="option"][data-agent="__add__"]').click();
+  await page.locator('#s-accounts [data-tile="openrouter"]').getByRole('button').click();
+  return page.locator('#s-accounts').getByRole('group', { name: 'OpenRouter' });
+};
+
+const undoLine = (page: Page) => page.locator('footer.status .undoline');
+
+test.beforeEach(({ core }) => {
+  stripOnTop(core);
+  core.shell(core.project('demo'), 'alpha');
+});
+
+test('stale_save_paid_use_stays_off: off in one window stays off when an older window changes the harness', async ({ app, core }) => {
+  elsewhere(core, { 'team.overflow': { enabled: true, mode: 'per_day', per_run_micro_usd: 100_000, per_day_micro_usd: 1_000_000, harness: 'claude' } });
+  const other = await another(app, core);
+  const a = await openRouter(app);
+  const b = await openRouter(other);
+  await expect(b.getByRole('radio', { name: '$ per day' })).toHaveAttribute('aria-checked', 'true');
+  await a.getByRole('radio', { name: 'Off', exact: true }).click();
+  await expect.poll(() => features(core)['team.overflow'].enabled).toBe(false);
+  await b.getByRole('radio', { name: 'Codex' }).click();
+  await expect.soft(b.getByRole('alert')).toContainText(CHANGED);
+  expect.soft(features(core)['team.overflow'].enabled, 'paid use').toBe(false);
+  await expect(b.getByRole('radio', { name: 'Off', exact: true })).toHaveAttribute('aria-checked', 'true');
+  expect(features(core)['team.overflow']).toMatchObject({ enabled: false, harness: 'claude' });
+});
+
+test('stale_save_list: an older window does not take back a site that another window added, and the next edit works', async ({ app, core }) => {
+  const other = await another(app, core);
+  const a = await open(app, 'inapp-browser');
+  const b = await open(other, 'inapp-browser');
+  await expect(b.locator('[data-row="browserSites"]')).toContainText('No sites yet');
+  const add = async (body: typeof a, host: string) => {
+    await body.getByLabel('Site', { exact: true }).fill(host);
+    await body.getByRole('button', { name: 'Add', exact: true }).click();
+  };
+  const hosts = () => [...new Set((features(core)['browser.site_permissions'] ?? []).map((s: { host: string }) => s.host))];
+  await add(a, 'one.example');
+  await expect.poll(hosts).toEqual(['one.example']);
+  await add(b, 'two.example');
+  await expect(b.locator('[data-row="browserSites"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(b.getByRole('list', { name: 'Site permissions' })).toContainText('one.example');
+  expect(hosts()).toEqual(['one.example']);
+  await add(b, 'two.example');
+  await expect.poll(hosts).toEqual(['one.example', 'two.example']);
+  await expect(b.locator('[data-row="browserSites"]').getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_field: a refused home page shows the newer one, and leaving the field sends nothing again', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const home = body.getByLabel('Home page', { exact: true });
+  await expect(home).toHaveValue('');
+  await home.fill('mine.example');
+  elsewhere(core, { 'browser.home_page': 'https://newer.example/' });
+  await home.press('Enter');
+  await expect(body.locator('[data-row="browserHome"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(home).toHaveValue('https://newer.example/');
+  await home.blur();
+  await app.waitForTimeout(300);
+  expect(l.saves).toHaveLength(1);
+  expect(features(core)['browser.home_page']).toBe('https://newer.example/');
+});
+
+test('stale_save_quick_edits: the second waits for the first and is saved, also when the core stores another form', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const zoom = body.getByLabel('Default zoom', { exact: true });
+  await expect(zoom).toHaveValue('100');
+  l.toWindow = (f, asked) => {
+    if (!asked?.patch) return true;
+    f.response.Ok.settings.features['browser.zoom'] += 1; // the stored form differs from the one sent
+    return false;
+  };
+  const plus = body.getByRole('button', { name: /Default zoom/ }).last();
+  await plus.click();
+  await plus.click();
+  await expect(zoom).toHaveValue('120');
+  await expect.poll(() => l.kept.length).toBe(1);
+  expect(l.saves, 'the second waits').toHaveLength(1);
+  l.toWindow = () => true;
+  l.release();
+  await expect.poll(() => features(core)['browser.zoom']).toBe(120);
+  expect(l.saves[1].expected['browser.zoom']).toMatch(/^[0-9a-f]{64}$/);
+  await expect(zoom).toHaveValue('120');
+  await expect(body.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_cancels_behind: a refused save takes the waiting one with it', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const zoom = body.getByLabel('Default zoom', { exact: true });
+  await expect(zoom).toHaveValue('100');
+  elsewhere(core, { 'browser.zoom': 200 });
+  l.toCore = (f) => !f.request?.patch;
+  const plus = body.getByRole('button', { name: /Default zoom/ }).last();
+  await plus.click();
+  await plus.click();
+  await expect.poll(() => l.kept.length).toBe(1);
+  l.toCore = () => true;
+  l.release();
+  await expect(body.locator('[data-row="browserZoom"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(zoom).toHaveValue('200');
+  expect(l.saves).toHaveLength(1);
+  expect(features(core)['browser.zoom']).toBe(200);
+});
+
+test('stale_save_before_first_read: an edit made before the value is in sends nothing', async ({ app, core }) => {
+  elsewhere(core, { 'team.workers': { level_max: 'standard' } });
+  const l = await link(app);
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'team');
+  l.toCore = () => false; // every read of the fold waits
+  const fold = await openLevels(app);
+  const level = fold.getByRole('combobox', { name: 'Workers open on' });
+  await level.selectOption('deep');
+  await expect(fold.getByRole('alert').filter({ hasText: LOADING })).toBeVisible();
+  expect(l.saves).toEqual([]);
+  l.toCore = () => true;
+  l.release();
+  await expect(fold.getByRole('alert')).toHaveCount(0);
+  await level.selectOption('deep');
+  await expect.poll(() => features(core)['team.workers']).toEqual({ level: 'deep', level_max: 'standard' });
+});
+
+test('stale_save_failed_reread: when the read after a refusal fails, the error stays with Try again', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const engine = body.getByLabel('Search engine', { exact: true });
+  await expect(engine).toHaveValue('google');
+  elsewhere(core, { 'browser.search_engine': 'kagi' });
+  l.toCore = (f) => (f.request?.patch ? true : { Err: 'settings unreadable' });
+  await engine.selectOption('bing');
+  const row = body.locator('[data-row="browserEngine"]');
+  await expect(row.getByRole('alert')).toContainText(CHANGED);
+  const again = row.getByRole('button', { name: 'Try again' });
+  await expect(again).toBeVisible();
+  await engine.selectOption('duckduckgo');
+  await expect(row.getByRole('alert')).toContainText(CHANGED);
+  expect(l.saves, 'nothing is sent before a read worked').toHaveLength(1);
+  l.toCore = () => true;
+  await again.click();
+  await expect(engine).toHaveValue('kagi');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await engine.selectOption('bing');
+  await expect.poll(() => features(core)['browser.search_engine']).toBe('bing');
+});
+
+test('stale_save_link_closes: the waiting edits end, and Try again reads after the link is back', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const zoom = body.getByLabel('Default zoom', { exact: true });
+  await expect(zoom).toHaveValue('100');
+  l.toCore = (f) => !f.request?.patch;
+  const plus = body.getByRole('button', { name: /Default zoom/ }).last();
+  await plus.click();
+  await plus.click();
+  await expect.poll(() => l.kept.length).toBe(1);
+  l.kept.length = 0; // lost with the link
+  l.toCore = () => true;
+  await l.ws!.close();
+  const row = body.locator('[data-row="browserZoom"]');
+  await expect(row.getByRole('alert')).toContainText('Lost the connection');
+  await expect(zoom).toHaveValue('100');
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await row.getByRole('button', { name: 'Try again' }).click();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await plus.click();
+  await expect.poll(() => features(core)['browser.zoom']).toBe(110);
+  expect(l.saves).toHaveLength(2);
+});
+
+test('stale_save_reset: a refused reset offers no Undo, and Undo after a newer change is refused', async ({ app, core }) => {
+  elsewhere(core, { 'browser.viewport': '1440x900' });
+  const body = await open(app, 'inapp-browser');
+  const size = body.getByLabel('Agent page size', { exact: true });
+  const reset = body.getByRole('region', { name: 'Agent access' }).getByRole('button', { name: /^Reset .* to defaults$/ });
+  const undo = undoLine(app);
+  await expect(size).toHaveValue('1440x900');
+  elsewhere(core, { 'browser.viewport': '1920x1080' });
+  await reset.click();
+  await expect(body.locator('[data-row="browserViewport"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(size).toHaveValue('1920x1080');
+  await expect(undo).toHaveCount(0);
+  // Saved: Undo puts it back.
+  await reset.click();
+  await expect.poll(() => features(core)['browser.viewport']).toBeUndefined();
+  await expect(undo.getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect.poll(() => features(core)['browser.viewport']).toBe('1920x1080');
+  // Saved, then changed by another window: Undo leaves the newer value and says why.
+  await reset.click();
+  await expect.poll(() => features(core)['browser.viewport']).toBeUndefined();
+  elsewhere(core, { 'browser.viewport': '1024x768' });
+  await expect(undo.getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect(undo).toContainText(`Could not undo: ${CHANGED}`);
+  await expect(size).toHaveValue('1024x768');
+  expect(features(core)['browser.viewport']).toBe('1024x768');
+});
+
+test('stale_save_levels_undo: Undo of a reset level table does not take back a newer table', async ({ app, core }) => {
+  elsewhere(core, { 'team.levels': { claude: { light: { model: 'sonnet' } } } });
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'team');
+  const table = (await openLevels(app)).getByRole('region', { name: 'Levels', exact: true });
+  await table.getByRole('button', { name: 'Edit Levels', exact: true }).click();
+  const light = table.getByRole('combobox', { name: 'Light, Claude Model' });
+  await expect(light).toHaveValue('sonnet');
+  await table.getByRole('button', { name: 'Reset Levels to defaults' }).click();
+  await expect.poll(() => features(core)['team.levels']).toBeUndefined();
+  elsewhere(core, { 'team.levels': { claude: { light: { model: 'opus' } } } });
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect(table.getByRole('alert')).toContainText(CHANGED);
+  await expect(light).toHaveValue('opus');
+  expect(features(core)['team.levels']).toEqual({ claude: { light: { model: 'opus' } } });
+});
+
+test('stale_save_odd_value: a number that JavaScript cannot hold can be replaced', async ({ app, core }) => {
+  core.run(['serve', 'stop']);
+  const file = path.join(core.home, 'settings.json');
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stored.features = { ...stored.features, 'git.auto_pull': 'NUMBER' };
+  fs.writeFileSync(file, JSON.stringify(stored).replace('"NUMBER"', '9007199254740993'));
+  await core.restart();
+  const page = await another(app, core);
+  const body = await open(page, 'git');
+  const pull = body.locator('[data-setting="autoPull"]');
+  await expect(pull).not.toBeChecked();
+  await pull.click();
+  await expect.poll(() => features(core)['git.auto_pull']).toBe(true);
+  await expect(body.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_older_core: a core with no tags gets no comparison and still saves', async ({ app, core }) => {
+  const l = await link(app);
+  l.toWindow = (f) => (delete f.response.Ok?.settings?.feature_tags, true);
+  const body = await open(app, 'inapp-browser');
+  const engine = body.getByLabel('Search engine', { exact: true });
+  await expect(engine).toHaveValue('google');
+  await engine.selectOption('bing');
+  await expect.poll(() => features(core)['browser.search_engine']).toBe('bing');
+  expect(l.saves.every((patch) => !('expected' in patch))).toBe(true);
+});
+
+test('stale_save_codex_rule: the rule of the Codex resets shows its refusal', async ({ app, core }) => {
+  const body = await open(app, 'usage');
+  await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
+  await app.locator('#s-usage details.u5-quiet-prefs summary').click();
+  const ask = body.locator('input[name="cxr-agent"]');
+  await expect(ask.nth(1)).toBeChecked();
+  elsewhere(core, { 'usage.codex_reset_agent': 'off' });
+  await ask.nth(2).click();
+  await expect(body.locator('[data-row="usage.codex_reset_agent"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(ask.nth(0)).toBeChecked();
+  expect(features(core)['usage.codex_reset_agent']).toBe('off');
+});

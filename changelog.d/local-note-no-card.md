@@ -1,0 +1,1 @@
+- A command that only writes a note into a local file no longer asks for a yes to "Publish" because of the words in the note, also when the write runs inside `sh -c` or after `set -C`.

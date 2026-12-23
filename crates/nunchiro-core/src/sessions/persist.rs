@@ -240,7 +240,7 @@ impl Sessions {
         }
         // V2-1b: a reattached session's items stay waiting, marked as restored until fresh evidence proves them;
         // r3 (S2): so do items the journal replay above raised again (a hook that fired while no core ran).
-        for entry in entries.values_mut().filter(|e| kept.contains(&e.meta.id)) {
+        for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
             restored(home, entry, &mut queue)?;
         }
         for entry in entries.values().filter(|e| !kept.contains(&e.meta.id)) {
@@ -766,17 +766,19 @@ fn register_entries(
     Ok(())
 }
 /// A session `open` took back: its old items wait for fresh proof, and a false failed mark goes.
-fn restored(home: &Path, entry: &mut Entry, queue: &mut Queue) -> Result<(), String> {
+fn restored(home: &Path, entry: &Entry, queue: &mut Queue) -> Result<(), String> {
     queue.checking(&entry.meta.id)?;
     clear_false_failed(home, entry, queue);
     Ok(())
 }
 /// A core from before `refresh` stopped at `leave` marked every session it handed over as failed. Only a session whose
 /// row was saved running comes back here, and a real failure is saved with its own state, so a mark on one is false
-/// when its program runs too: asked now, not ended in its shell (its marker), and with no card that says why it ended.
+/// when its program runs too: its holder just answered the attach (`pty`), the recorded process lives, it did not end
+/// in its shell (its marker), and no card says why it ended. The holder is asked nothing more: a silent one would hold
+/// the registry lock for seconds, and its silence proves nothing.
 /// In doubt the mark stays until the session is resumed (`Queue::prepare_resume`), also when the queue cannot be saved:
 /// that stops no start.
-fn clear_false_failed(home: &Path, entry: &mut Entry, queue: &mut Queue) {
+fn clear_false_failed(home: &Path, entry: &Entry, queue: &mut Queue) {
     let id = &entry.meta.id;
     let no_marker = || {
         fs::symlink_metadata(ended_marker(home, id))
@@ -785,7 +787,9 @@ fn clear_false_failed(home: &Path, entry: &mut Entry, queue: &mut Queue) {
     let runs = queue.attention(id).failed
         && entry.meta.problem.is_none()
         && no_marker()
-        && (entry.pty.as_mut()).is_some_and(|p| p.alive() == Ok(true) && p.agent_running());
+        && (entry.pty.as_ref()).is_some_and(|p| {
+            (p.agent_started()).is_some_and(|started| crate::peer::is_same(p.pid(), started))
+        });
     if !runs {
         return;
     }

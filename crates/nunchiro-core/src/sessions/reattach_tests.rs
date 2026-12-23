@@ -1328,3 +1328,65 @@ fn a_full_queue_file_keeps_the_mark_and_stops_no_start() {
     drop(core);
     let _ = fs::remove_dir_all(home);
 }
+
+/// A holder at `socket` that answers the attach for `agent` and nothing after it; it tells each request it gets.
+fn silent_holder(socket: &Path, agent: u32) -> std::sync::mpsc::Receiver<u8> {
+    use crate::holder::frame;
+    let _ = fs::remove_file(socket);
+    let listener = UnixListener::bind(socket).unwrap();
+    let (tx, asked) = std::sync::mpsc::channel();
+    let mut ring = agent.to_be_bytes().to_vec();
+    ring.extend(crate::peer::started(agent).unwrap().to_be_bytes());
+    ring.extend([0; 10]); // no paste mode, not ended, an empty ring
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.write_all(&frame::hello());
+            if stream.read_exact(&mut [0; 12]).is_err() {
+                continue;
+            }
+            while let Ok((op, _)) = frame::read_frame(&mut stream) {
+                let _ = tx.send(op);
+                if op == frame::ATTACH {
+                    let _ = frame::write_frame(&mut stream, frame::OK, &ring);
+                }
+            }
+        }
+    });
+    asked
+}
+
+/// The answer to the attach is the proof: a holder that says nothing after it is asked nothing more, at the start and
+/// at a later attach, so no mark costs a wait under the registry lock.
+#[test]
+fn a_holder_that_goes_silent_costs_no_wait_for_its_mark() {
+    use crate::holder::frame;
+    let (home, mut agent, _unused, id) = recorded("silent-mark", frame::PROTOCOL);
+    let asked = silent_holder(&home.join("holders/old.sock"), agent.id());
+    let requests = || asked.try_iter().collect::<Vec<u8>>();
+    let mut core = Sessions::open(&home).unwrap();
+    core.leave().unwrap();
+    false_mark(&mut core, &id);
+    drop(core);
+    requests();
+    let mut core = Sessions::open(&home).unwrap();
+    assert!(!failed(&core, &id), "at the start");
+    assert_eq!(requests(), [frame::ATTACH]);
+    false_mark(&mut core, &id);
+    unattach(&mut core, &id);
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .stale
+        .as_mut()
+        .unwrap()
+        .retry = Instant::now();
+    core.refresh().unwrap();
+    assert!(core.entries[&id].pty.is_some(), "attached");
+    assert!(!failed(&core, &id), "once attached");
+    assert_eq!(requests(), [frame::ATTACH]);
+    drop(core);
+    let _ = agent.kill();
+    let _ = agent.wait();
+    let _ = fs::remove_dir_all(home);
+}

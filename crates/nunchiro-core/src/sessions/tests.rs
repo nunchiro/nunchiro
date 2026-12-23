@@ -11818,6 +11818,11 @@ fn parent_kept_on_resume() {
     assert_eq!(resumed.parent, Some(coordinator.id.clone()));
     // Look 1117 v10 N10-S2-3: the room still names the worker by its old id; the new run carries it.
     assert_eq!(resumed.resumed_from, vec![worker.id.clone()]);
+    assert!(
+        !core.grants.parents.contains_key(&resumed.id),
+        "the copied parent is given no right"
+    );
+    assert_eq!(resumed.owned_from, vec![worker.id.clone()]);
     assert_eq!(
         core.room_project(&resumed.id),
         core.room_project(&coordinator.id),

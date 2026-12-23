@@ -525,6 +525,8 @@ impl Sessions {
             .chain(&pending)
             .collect();
         store::save_rows(&self.home, &rows, &live, &self.token_origins.conversations)?;
+        #[cfg(test)]
+        AFTER_SAVE.with_borrow_mut(|look| look.iter_mut().for_each(|look| look(&self.home)));
         self.persist_new_install_agent_default();
         // Ticket 1073: the conversations of the rows (and of the one in its close window) are Nunchiro's; logged, not
         // fatal: a lost write only lets History call that conversation "started in a terminal" after its close.
@@ -600,6 +602,15 @@ impl Sessions {
             }
         }
     }
+}
+
+#[cfg(test)]
+type Look = Box<dyn FnMut(&Path)>;
+#[cfg(test)]
+thread_local! {
+    /// A test's look at the home right after each save of its thread, before anything later is written.
+    pub(super) static AFTER_SAVE: std::cell::RefCell<Option<Look>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn note_replayed_outside(

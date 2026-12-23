@@ -116,6 +116,17 @@ pub(crate) fn line(label: &str, id: &str, reached: Reached, signal: Option<&str>
     line
 }
 
+/// Whether the stored row proves that its parent, a session forwarded from another Mac, was given this worker: started
+/// from there and not closed. A resume by the owner or the core copies the parent without giving the right;
+/// `owned_from` is empty only when the parent itself started the run. The folder is not asked: the right never
+/// depended on it (`Grants::owns_as`), and a volume that does not answer would hold the start of the core.
+fn forwarded_link(meta: &Session) -> bool {
+    meta.remote_worker
+        && meta.state != SessionState::Closed
+        && meta.owned_from.is_empty()
+        && (meta.parent.as_deref()).is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
+}
+
 impl Sessions {
     /// Ticket 990: the parent links of the stored records, read when the core opens (the grants map is memory only, so
     /// a lead stopped hearing the workers it had started before a restart). The state each worker is in now counts as
@@ -126,15 +137,26 @@ impl Sessions {
             .entries
             .values()
             .filter_map(|e| Some((e.meta.id.clone(), e.meta.parent.clone()?)))
-            .filter(|(_, parent)| self.entries.contains_key(parent))
+            .filter(|(child, parent)| {
+                self.entries.contains_key(parent) || forwarded_link(&self.entries[child].meta)
+            })
             .collect();
         for (child, parent) in links {
-            let snapshot = self.snapshot_session(&self.entries[&child].meta);
-            if let Some(reached) = reached(&snapshot) {
-                self.wakes
-                    .entry(child.clone())
-                    .or_default()
-                    .insert((reached, snapshot.completion_seq));
+            let meta = &self.entries[&child].meta;
+            // A snapshot may read the worker's folder; a forwarded parent's worker is seeded without one, from its state
+            // and its turn count. What a running one waits for is not looked up: its parent is not told from here.
+            let told = if !self.entries.contains_key(&parent) {
+                let a = self.queue.attention(&child);
+                let idle =
+                    meta.state == SessionState::Running && !a.working && a.completion_seq > 0;
+                (reached_ended(meta.state).or(idle.then_some(Reached::Done)))
+                    .map(|r| (r, a.completion_seq))
+            } else {
+                let snapshot = self.snapshot_session(meta);
+                reached(&snapshot).map(|r| (r, snapshot.completion_seq))
+            };
+            if let Some(told) = told {
+                self.wakes.entry(child.clone()).or_default().insert(told);
             }
             self.grants.parents.insert(child, parent);
         }

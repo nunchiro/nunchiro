@@ -209,12 +209,16 @@ test('another_window_won: a refused cancel puts nothing in the box, offers no Un
 });
 
 const LIST = 'nunchiro.composer.queue.v1';
-/** The window's own list of session `id`. */
-const seedList = (app: Page, id: string, rows: object[], paused?: boolean) =>
-  app.evaluate(([key, i, q]) => {
+/** The window shows that a turn runs. Before that a waiting row, or a typed message, goes out at once, as at rest. */
+const busy = (app: Page) => expect(app.locator('.shead')).toContainText('working');
+/** The window's own list of session `id`. A row that waits for a turn is put in only once the window shows that turn. */
+const seedList = async (app: Page, id: string, rows: { sent?: object; kept?: boolean; [k: string]: unknown }[], paused?: boolean) => {
+  if (!paused && rows.some((r) => !r.sent && !r.kept)) await busy(app);
+  await app.evaluate(([key, i, q]) => {
     localStorage.setItem(key, JSON.stringify({ [i]: JSON.parse(q) }));
     window.dispatchEvent(new StorageEvent('storage', { key }));
   }, [LIST, id, JSON.stringify({ rows, paused })] as const);
+};
 const readList = (app: Page, id: string) => app.evaluate(([key, i]) => JSON.parse(localStorage.getItem(key) ?? '{}')[i] as { rows: { id: string; text: string; sent?: object; kept?: boolean }[]; paused?: boolean } | undefined, [LIST, id] as const);
 const steered = () => ({ id: 'r1', text: 'steered words', sent: { send: 'm1', seq: 0, at: Date.now(), base: 0 } });
 const working = (s: Snap) => void (s.attention = { ...s.attention, working: true });
@@ -527,6 +531,7 @@ test('refused_send_keeps_the_mark: the line is there again, not sent, and the ro
   await expect(notSent(app)).toHaveText(['came back']);
   w.takes = true;
   turn.begin();
+  await busy(app);
   await box(app).fill('typed later');
   await box(app).press('Enter');
   await expect(texts(app)).toHaveText(['came back', 'typed later']);

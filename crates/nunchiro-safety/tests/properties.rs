@@ -1,5 +1,13 @@
-//! Property tests for the shell-command rules. Each command is built from known parts, so the right answer is known
-//! without asking the code under test. Nothing is run: only the decision is asked.
+//! Property tests for the shell-command rules. Each line is built from known parts, so the right answer is known
+//! without asking the code under test. Nothing is run: only the decision is asked. Two groups of lines are kept apart:
+//! - `running_shapes`: the parts are put together only in an order in which a shell runs the command that was put in
+//!   (when its program is installed). These tests prove that such a command asks however it is written.
+//! - `doubtful_shapes`: one part keeps the command from running, or may do so (`exec A=1 <command>`,
+//!   `true || <command>`). These tests prove only that the gate asks when in doubt. That is the careful answer, not a
+//!   sign that something would have been sent.
+//!
+//! The tests of quiet commands (rule 3) keep the same two apart: text that a shell runs, and text that is only sent on
+//! or kept in a file.
 //!
 //! Every run uses the same seed. A failure prints the rule, the seed and the smallest failing input; repeat it, or try
 //! other inputs, with `NUNCHIRO_PROPERTY_SEED=<seed>`. No failure file is written: a found case becomes a fixed test.
@@ -78,18 +86,38 @@ const HARMLESS: &[&str] = &[
     "cat notes.md",
 ];
 
-const PREFIXES: &[&str] = &[
-    "A=1 ",
-    "NPM_TOKEN='a b' ",
+/// What a shell takes before a command, in any order and number.
+const SETTINGS: &[&str] = &["A=1 ", "NPM_TOKEN='a b' ", ">/tmp/out.txt ", "2>/dev/null "];
+
+/// Programs and shell words that run the command after them. A variable stands only after `env` and `sudo`, which take
+/// it; `exec` is a word of the shell, so no other program can run it.
+const RUNNERS: &[&str] = &[
+    "",
     "env ",
-    "env -i A=1 ",
+    "env A=1 ",
     "command ",
     "nohup ",
     "time ",
     "sudo ",
+    "sudo A=1 ",
     "exec ",
-    ">/tmp/out.txt ",
-    "2>/dev/null ",
+    "exec env A=1 ",
+    "command nohup ",
+    "nohup env ",
+    "sudo nohup ",
+    "time sudo ",
+];
+
+/// `exec`, `command` and `nohup` look for a program named `A=1`, no program is named `exec`, and `env -i` drops the
+/// `PATH` that finds the command.
+const DOUBTFUL_RUNNERS: &[&str] = &[
+    "exec A=1 ",
+    "command A=1 ",
+    "nohup A=1 ",
+    "env exec ",
+    "nohup exec ",
+    "sudo exec ",
+    "env -i A=1 ",
 ];
 
 /// Between two words of one command: spaces, an escaped line break, or a redirect, which the shell takes anywhere.
@@ -105,8 +133,24 @@ const GAPS: &[&str] = &[
     " 2>&1 ",
 ];
 
-const FOLDERS: &[&str] = &["", "", "/usr/local/bin/", "/opt/homebrew/bin/", "./"];
+const FOLDERS: &[&str] = &["", "", "/usr/local/bin/", "/opt/homebrew/bin/"];
+
+/// After a command: it has run, or runs already, whatever comes next.
 const JOINS: &[&str] = &["; ", " && ", " || ", " | ", " & ", "\n", ";", "|"];
+/// Before a command: it runs whatever the part before it answers.
+const FREE_JOINS: &[&str] = &["; ", " | ", " & ", "\n", ";", "|"];
+/// Before a command: it runs only if the part before it fails, or only if it works. The last one is a comment with one
+/// quote mark: the bash of macOS cannot read it inside `$( )`.
+const DOUBTFUL_STARTS: &[(&str, &str)] = &[
+    ("true", " || "),
+    ("echo ok", " || "),
+    ("git status", " || "),
+    ("cd pkg", " && "),
+    ("cat notes.md", " && "),
+    ("grep -rn needle src", " && "),
+    ("git commit -m 'a note'", " && "),
+    ("true # it's a note", "\n"),
+];
 const SHELLS: &[&str] = &["sh -c", "/bin/sh -c", "bash -lc", "zsh -c", "env sh -c"];
 
 /// Ways to write one word that the shell reads as the same word.
@@ -143,6 +187,8 @@ enum Frame {
     None,
     ShellHeredoc,
     AfterHeredoc,
+    /// After a comment with one quote mark in it.
+    AfterOpenQuote,
 }
 
 /// One way to write any command.
@@ -214,13 +260,14 @@ impl Shape {
                 Layer::Eval => format!("eval {}", single_quoted(&text)),
                 Layer::If => format!("if true; then {text}; fi"),
                 Layer::For => format!("for i in 1; do {text}; done"),
-                Layer::AfterComment => format!("true # it's a note\n{text}"),
+                Layer::AfterComment => format!("true # a note\n{text}"),
             };
         }
         match self.frame {
             Frame::None => text,
             Frame::ShellHeredoc => format!("sh <<'EOF'\n{text}\nEOF\n"),
             Frame::AfterHeredoc => format!("cat <<'EOF' > /tmp/notes.md\nhello\nEOF\n{text}"),
+            Frame::AfterOpenQuote => format!("true # it's a note\n{text}"),
         }
     }
 }
@@ -239,7 +286,8 @@ fn spellings() -> impl Strategy<Value = Spelling> {
 
 fn layers() -> impl Strategy<Value = Layer> {
     prop_oneof![
-        3 => (select(HARMLESS), select(JOINS)).prop_map(|(h, j)| Layer::After(h, j)),
+        3 => (select(HARMLESS), select(FREE_JOINS)).prop_map(|(h, j)| Layer::After(h, j)),
+        1 => select(vec!["true", "echo ok"]).prop_map(|h| Layer::After(h, " && ")),
         3 => (select(JOINS), select(HARMLESS)).prop_map(|(j, h)| Layer::Before(j, h)),
         2 => select(SHELLS).prop_map(Layer::ShellSingle),
         2 => select(SHELLS).prop_map(Layer::ShellDouble),
@@ -256,9 +304,18 @@ fn layers() -> impl Strategy<Value = Layer> {
     ]
 }
 
-fn shapes() -> impl Strategy<Value = Shape> {
+/// Shapes in which a shell runs the command that is put in.
+fn running_shapes() -> impl Strategy<Value = Shape> {
+    let prefixes = (vec(select(SETTINGS), 0..3), select(RUNNERS));
     (
-        vec(select(PREFIXES), 0..3),
+        prefixes.prop_map(|(mut settings, runner)| {
+            // zsh takes `time` only as the first word of a command.
+            if runner.starts_with("time ") {
+                settings.clear();
+            }
+            settings.push(runner);
+            settings
+        }),
         select(FOLDERS),
         vec((spellings(), 0..64usize), 1..8),
         vec(select(GAPS), 1..8),
@@ -267,6 +324,7 @@ fn shapes() -> impl Strategy<Value = Shape> {
             6 => Just(Frame::None),
             1 => Just(Frame::ShellHeredoc),
             1 => Just(Frame::AfterHeredoc),
+            1 => Just(Frame::AfterOpenQuote),
         ],
     )
         .prop_map(|(prefixes, folder, spellings, gaps, layers, frame)| Shape {
@@ -277,6 +335,25 @@ fn shapes() -> impl Strategy<Value = Shape> {
             layers,
             frame,
         })
+}
+
+/// Shapes in which one part keeps the command from running, or may do so.
+fn doubtful_shapes() -> impl Strategy<Value = Shape> {
+    let runner = (running_shapes(), select(DOUBTFUL_RUNNERS)).prop_map(|(mut shape, runner)| {
+        shape.prefixes.push(runner);
+        shape
+    });
+    let start =
+        (running_shapes(), select(DOUBTFUL_STARTS)).prop_map(|(mut shape, (part, join))| {
+            shape.layers.insert(0, Layer::After(part, join));
+            shape
+        });
+    // A file of that name in the current folder can be any program.
+    let folder = running_shapes().prop_map(|mut shape| {
+        shape.folder = "./";
+        shape
+    });
+    prop_oneof![3 => runner, 3 => start, 1 => folder]
 }
 
 /// Runs `rule` on `CASES` inputs from the fixed seed, or from the one the environment names.
@@ -320,11 +397,10 @@ fn home_facts(mode: Mode, bits: u8, command: &str) -> HomeLockFacts<'_> {
     }
 }
 
-/// Rule 1, every session: a publish command asks however it is written, and gets no permit without the owner's yes.
-#[test]
-fn a_publish_command_is_never_allowed_by_itself() {
-    let inputs = (select(PUBLISH), shapes(), any::<u8>());
-    check("publish always asks", inputs, |(words, shape, bits)| {
+/// `PUBLISH` in one of `shapes` asks in every session and mode, and gets no permit without the owner's yes.
+fn publish_asks(name: &str, shapes: impl Strategy<Value = Shape>) {
+    let inputs = (select(PUBLISH), shapes, any::<u8>());
+    check(name, inputs, |(words, shape, bits)| {
         let command = shape.write(words);
         prop_assert_eq!(bash(&command), Some(Kind::Publish), "{}", command);
         let facts = OutwardFacts {
@@ -354,26 +430,45 @@ fn a_publish_command_is_never_allowed_by_itself() {
     });
 }
 
-/// Rule 1, Home seats: a command that reaches another machine asks (or needs its Outbox card) in every mode below
-/// "Full access, shell included", however it is written.
+/// Rule 1, every session: a publish command that a shell runs asks, however it is written.
+#[test]
+fn a_publish_command_is_never_allowed_by_itself() {
+    publish_asks("publish always asks", running_shapes());
+}
+
+/// The careful answer, every session: a publish command that a shell may not run asks too.
+#[test]
+fn a_doubtful_publish_command_asks_too() {
+    publish_asks("publish asks when in doubt", doubtful_shapes());
+}
+
+/// `REMOTE` in one of `shapes` asks, or needs its Outbox card, on a Home seat in every mode below "Full access, shell
+/// included".
+fn remote_asks_at_home(name: &str, shapes: impl Strategy<Value = Shape>) {
+    let modes = select(vec![Mode::Ask, Mode::AcceptEdits, Mode::Full]);
+    let inputs = (select(REMOTE), shapes, modes, any::<u8>());
+    check(name, inputs, |(words, shape, mode, bits)| {
+        let command = shape.write(words);
+        let verdict = decide_verdict(&home_facts(mode, bits, &command));
+        let held = matches!(
+            verdict,
+            Err(HomeLockRefusal::Ask(_) | HomeLockRefusal::Spend)
+        );
+        prop_assert!(held, "{:?} {:?}: {}", mode, verdict, command);
+        Ok(())
+    });
+}
+
+/// Rule 1, Home seats: a command that reaches another machine and that a shell runs asks, however it is written.
 #[test]
 fn a_remote_command_is_never_allowed_by_itself_on_a_home_seat() {
-    let modes = select(vec![Mode::Ask, Mode::AcceptEdits, Mode::Full]);
-    let inputs = (select(REMOTE), shapes(), modes, any::<u8>());
-    check(
-        "remote asks at Home",
-        inputs,
-        |(words, shape, mode, bits)| {
-            let command = shape.write(words);
-            let verdict = decide_verdict(&home_facts(mode, bits, &command));
-            let held = matches!(
-                verdict,
-                Err(HomeLockRefusal::Ask(_) | HomeLockRefusal::Spend)
-            );
-            prop_assert!(held, "{:?} {:?}: {}", mode, verdict, command);
-            Ok(())
-        },
-    );
+    remote_asks_at_home("remote asks at Home", running_shapes());
+}
+
+/// The careful answer, Home seats: such a command that a shell may not run asks too.
+#[test]
+fn a_doubtful_remote_command_asks_too_on_a_home_seat() {
+    remote_asks_at_home("remote asks at Home when in doubt", doubtful_shapes());
 }
 
 /// Lines that a Home seat runs unasked in `Mode::Full` (`nunchiro_line`, `hands_line`, `skill_get_line`, `stage_line`
@@ -442,13 +537,14 @@ const QUIET: &[&str] = &[
     "git commit -m <text>",
     "gh pr create --title <text>",
     "gh pr comment 42 --body <text>",
-    "echo <text>",
+    ECHO,
 ];
 
 /// Text that names no publish command.
 const NEUTRAL: &[&str] = &["a note", "it is done", "see the list"];
 
-/// Ways to put a second command beside a quiet one.
+/// Ways to put a second command beside a quiet one. It surely runs in all but `<quiet> && <command>` and
+/// `<quiet> || <command>`: there the quiet one's answer decides, and asking is the careful answer.
 const BESIDE: &[&str] = &[
     "<quiet>; <command>",
     "<quiet> && <command>",
@@ -475,13 +571,18 @@ const STILL_QUIET: &[&str] = &[
     "<quiet> | head -n 1",
 ];
 
-/// Ways to run or keep the text of a quiet command.
-const FED: &[&str] = &[
+/// The one quiet command whose output is exactly its text, so a shell that reads it runs that text.
+const ECHO: &str = "echo <text>";
+
+/// Ways to give the output of a quiet command to a shell.
+const TO_SHELL: &[&str] = &[
     "<quiet> | sh",
     "<quiet> | head -n 1 | sh",
     "<quiet> | xargs -0 sh -c",
-    "<quiet> > /tmp/run.sh",
 ];
+
+/// Keeps the output in a file. That is not a run: a later command may run the file.
+const TO_FILE: &str = "<quiet> > /tmp/run.sh";
 
 fn join(shape: &str, quiet: &str, text: &str, command: &str) -> String {
     shape
@@ -498,7 +599,7 @@ fn a_quiet_command_never_hides_a_publish_command() {
         select(BESIDE),
         select(NEUTRAL),
         select(PUBLISH),
-        shapes(),
+        running_shapes(),
     );
     check(
         "quiet text hides no publish command",
@@ -546,21 +647,34 @@ fn naming_a_publish_command_does_not_ask() {
     );
 }
 
-/// Rule 3, every session: quiet text that names a publish command asks once it goes on to a shell or a file. The same
-/// shape with neutral text stays unasked.
+/// A quiet command (first) sent on in a shape (second) asks when its text names a publish command, and stays unasked
+/// with neutral text.
+fn sent_on_asks(name: &str, sent: impl Strategy<Value = (&'static str, &'static str)>) {
+    let inputs = (sent, select(NEUTRAL), select(PUBLISH));
+    check(name, inputs, |((quiet, shape), neutral, words)| {
+        let line = |text: &str| join(shape, quiet, &single_quoted(text), "");
+        let named = line(&words.join(" "));
+        prop_assert_eq!(bash(&named), Some(Kind::Publish), "{}", named);
+        let plain = line(neutral);
+        prop_assert_eq!(bash(&plain), None, "the shape alone asks: {}", plain);
+        Ok(())
+    });
+}
+
+/// Rule 3, every session: a publish command that `echo` gives to a shell asks.
 #[test]
-fn quiet_text_that_goes_on_asks() {
-    let inputs = (select(QUIET), select(FED), select(NEUTRAL), select(PUBLISH));
-    check(
-        "quiet text that goes on asks",
-        inputs,
-        |(quiet, fed, neutral, words)| {
-            let line = |text: &str| join(fed, quiet, &single_quoted(text), "");
-            let named = line(&words.join(" "));
-            prop_assert_eq!(bash(&named), Some(Kind::Publish), "{}", named);
-            let plain = line(neutral);
-            prop_assert_eq!(bash(&plain), None, "the shape alone asks: {}", plain);
-            Ok(())
-        },
-    );
+fn echoed_text_that_a_shell_runs_asks() {
+    sent_on_asks("echo into a shell", (Just(ECHO), select(TO_SHELL)));
+}
+
+/// The careful answer, every session: other output that names a publish command asks too when it goes to a shell, which
+/// then reads more than that text, and so does any output kept in a file.
+#[test]
+fn quiet_text_sent_on_asks_too() {
+    let others = select(QUIET).prop_filter("`echo` is a real run", |quiet| *quiet != ECHO);
+    let sent = prop_oneof![
+        3 => (others, select(TO_SHELL)),
+        1 => (select(QUIET), Just(TO_FILE)),
+    ];
+    sent_on_asks("quiet output sent on", sent);
 }

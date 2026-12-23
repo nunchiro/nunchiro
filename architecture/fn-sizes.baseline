@@ -1,13 +1,13 @@
 # scripts/fn-sizes.py: Rust functions over 100 code lines keyed by <path>::<Type>::<name> (or <path>::<name> for free functions).
 # Numbers may only fall; split long functions and tighten entries when they shrink.
-1109 crates/nunchiro-core/src/ledger/ops.rs::serve
+1078 crates/nunchiro-core/src/ledger/ops.rs::serve
 767 crates/nunchiro-core/src/http/mod.rs::serve
 770 crates/nunchiro-core/src/server.rs::connection
 799 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 378 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 544 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 333 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
-354 crates/nunchiro/src/main.rs::run
+326 crates/nunchiro/src/main.rs::run
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 255 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
@@ -36,7 +36,7 @@
 158 crates/nunchiro/src/task.rs::run
 156 crates/nunchiro-core/src/plugins.rs::handle
 155 app/src-tauri/src/browser/agent.rs::handle
-142 crates/nunchiro-core/src/ledger/view.rs::views
+141 crates/nunchiro-core/src/ledger/view.rs::views
 136 crates/nunchiro-core/src/widgets/act.rs::handle
 140 crates/nunchiro-core/src/queue/screen.rs::own_request
 139 crates/nunchiro-core/src/holder/mod.rs::serve

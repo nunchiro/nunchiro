@@ -59,6 +59,11 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the pull request was created, but gh printed no link/, 'gitActions.err.noLink'],
   [/^Write with AI runs in Claude sessions only$/, 'gitActions.ai.claudeOnly'],
   [/^(?<agent>\S+) could not write it: (?<reason>[\s\S]+?)\.?$/, 'gitActions.ai.failed'],
+  // ledger/lessons.rs and notes.rs: the user's yes to a lesson, and every change of a note. Early, as the OS's reason at the
+  // end ("No space left on device") has a line of its own.
+  [/^this lesson no longer waits$/, 'notes.err.gone'],
+  [/^not kept, the lesson still waits: (?<reason>[\s\S]+?)\.?$/, 'notes.err.waits'],
+  [/^it is not known whether this was saved; look at the notes: /, 'notes.err.unknown'],
   // Lead structure: the playbook card's Apply when the file changed after the card was shown (a new card shows it).
   [/^playbook\.toml changed after this card was shown/, 'lead.rules.cardChanged'],
   // Receipts & 24h Undo in Digest (queue/receipt.rs).

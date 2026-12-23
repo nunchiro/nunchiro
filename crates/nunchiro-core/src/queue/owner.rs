@@ -56,7 +56,8 @@ pub enum OwnerAsk {
         reason: String,
     },
     /// A lead asks the owner to merge the exact commits in `revision`. The owner can keep up to two
-    /// proposed lessons (`learned`) as notes before approving. Older cards may omit `reason`.
+    /// proposed lessons (`learned`) as notes before approving. Stored with those that stand on the task; the snapshot
+    /// adds the newest two that wait, each with its `id`. Older cards may omit `reason`.
     /// On an ordinary card, `reviewed` means a reviewer passed the revision, `proved` means the core
     /// verified it with the judge, and `manual` means it was neither reviewed nor verified.
     /// A fallback card asks because the destination has no judge (`no_judge` after review or

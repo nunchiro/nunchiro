@@ -27,7 +27,8 @@ nunchiro task profile interactive|unattended|classic --project DIR (the user's a
 nunchiro task policy list [--project DIR] (the user's alone: each place's profile and the policy rows in force)\n\
 nunchiro task prove <id> (runs the place judge in the sandbox at the current revision and stores a core proof receipt)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
-nunchiro task learn \"<a lesson in one line>\" [--cites <file>] [--task <id>]\n\
+nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\"] [--cites <file>] [--task <id>]\n\
+nunchiro task lessons [--project DIR] (the lessons that wait for the user: who proposed each, on which task)\n\
 nunchiro task way auto|always|manual --project DIR (owner only; also accepts team, strict and solo)\n\
 nunchiro task ask-merge <id> (checks the review policy for the current commits)\n\
 nunchiro task done <id> [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
@@ -163,10 +164,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     };
     let (mut id, mut text, mut accept, mut project, mut path, mut session) =
         (None, String::new(), vec![], None, None, None);
-    let mut cites = None;
+    let (mut cites, mut evidence) = (None, None);
     let (mut prompt, mut level, mut effort) = (None, None, None);
-    let (mut who, mut due) = (None, None); // ticket 1003
-    let mut account = None; // ticket 1120
+    let (mut who, mut due, mut account) = (None, None, None); // tickets 1003, 1120
     let (mut after, mut none) = (vec![], false);
     let (mut parent, mut reference, mut request_id, mut receipt) = (None, None, None, None);
     // Ticket 1095: `task package`.
@@ -189,6 +189,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--none" => none = true,
             "--task" => id = Some(value()?),
             "--cites" => cites = Some(value()?),
+            "--evidence" => evidence = Some(value()?),
             "--prompt" => prompt = Some(value()?),
             "--who" => who = Some(value()?),
             "--due" => due = Some(value()?),
@@ -241,7 +242,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
                 return Err(USAGE.into());
             }
         }
-        "list" | "digest" | "loops" => {}
+        "list" | "lessons" | "digest" | "loops" => {}
         "package" => {
             id = plain.next().or(id);
             let part = plain.next().unwrap_or_default();
@@ -302,7 +303,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             due,
             effort,
             package,
-            why: None,
+            why: evidence,
             account,
             after,
             item,

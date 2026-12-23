@@ -73,7 +73,7 @@
 178 crates/nunchiro-core/src/machines/meta.rs
 378 crates/nunchiro-core/src/machines/settings.rs
 299 crates/nunchiro-core/src/machines/share.rs
-158 crates/nunchiro-core/src/notes.rs
+148 crates/nunchiro-core/src/notes.rs
 78 crates/nunchiro-core/src/opener.rs
 420 crates/nunchiro-core/src/outbox.rs
 864 crates/nunchiro-core/src/outbox/effect.rs

@@ -534,31 +534,44 @@ fn names_codex_conversation(session: &Session, path: &Path) -> bool {
 
 /// Whether `candidate_id` already has a Claude transcript on disk that is a symlink or predates `session.started_at`.
 pub(crate) fn claude_transcript_predates_session(session: &Session, candidate_id: &str) -> bool {
-    let Ok(dir) = claude_project_dir(session) else {
-        return false;
-    };
+    claude_transcript_age(session, candidate_id) == Some(true)
+}
+
+/// The same, and `None` when nothing tells it: no transcript, or no creation time.
+pub(crate) fn claude_transcript_age(session: &Session, candidate_id: &str) -> Option<bool> {
+    let dir = claude_project_dir(session).ok()?;
     let path = dir.join(format!("{candidate_id}.jsonl"));
     match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(true),
         Ok(meta) => {
             if meta.file_type().is_symlink() {
-                return true;
+                return Some(true);
             }
             let Some(started_at) = session.started_at else {
-                return true;
+                return Some(true);
             };
-            let predates = |t: std::io::Result<std::time::SystemTime>| match t {
-                Ok(st) => st
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .and_then(|d| u64::try_from(d.as_millis()).ok())
-                    .is_none_or(|ms| ms < started_at),
-                Err(_) => false,
-            };
-            meta.modified().is_err() || predates(meta.created()) || predates(meta.modified())
+            older_than_run(meta.created(), meta.modified(), started_at)
         }
     }
+}
+
+/// A file system can give no creation time. A file that was written to since the run began does not tell its age then.
+pub(crate) fn older_than_run(
+    created: std::io::Result<std::time::SystemTime>,
+    modified: std::io::Result<std::time::SystemTime>,
+    started_at: u64,
+) -> Option<bool> {
+    let predates = |st: &std::time::SystemTime| {
+        st.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .is_none_or(|ms| ms < started_at)
+    };
+    if modified.as_ref().map_or(true, predates) {
+        return Some(true);
+    }
+    created.ok().map(|created| predates(&created))
 }
 
 /// Hooks may name only this conversation's transcript inside its agent data root.

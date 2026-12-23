@@ -1,6 +1,7 @@
 //! A bot's seat and its memory: `nunchiro memory` from the seat, and what its tool calls and its room tell about
 //! outside content. The marks fail closed: a seat whose tool calls the core cannot see writes only proposals.
 use super::*;
+use crate::ledger::lessons::Outside;
 use crate::team::{Added, Source};
 
 /// The owner's socket asks: memory is a bot seat's verb; the user changes it on the bot's Memory tab.
@@ -67,6 +68,45 @@ pub(crate) fn hands_may_read(sessions: &Sessions, session: &str) -> bool {
             seen && marked.is_none_or(|s| s < Source::Web)
         })
     })
+}
+
+/// Whether the core saw a Claude seat's conversation from its first line. A resume, an import and a handoff bring lines
+/// that it may not have seen; where the row does not tell, the age of the transcript does.
+fn seen_from_its_start(meta: &Session) -> bool {
+    meta.resumed_from.is_empty()
+        && meta.conversation.is_none()
+        && meta.agent_session_id.is_some()
+        && meta.agent_session_ids().all(|conversation| {
+            waiting::transcript::claude_transcript_age(meta, conversation) == Some(false)
+        })
+}
+
+/// What the marks say of `session` for a waiting lesson; no mark is "none" only when the core saw the whole
+/// conversation. `read_outside` counts a seat the core cannot see as one that read a tool's results; here that is not
+/// known, and so is a peer's bare "a tool", which can mean the same. A peer's "none" and an ACP row do not tell whether
+/// they continue an older conversation.
+pub(crate) fn outside_mark(sessions: &Sessions, session: &str) -> Outside {
+    let (marked, seen) = match sessions.entries.get(session) {
+        Some(e) => (
+            seat_marked_outside(&sessions.home, &e.meta),
+            seat_seen(&sessions.settings, &e.meta) && seen_from_its_start(&e.meta),
+        ),
+        None => {
+            let caller = sessions.remote.callers.get(session);
+            let carried = caller
+                .and_then(|c| c.after_reading)
+                .filter(|s| *s != Source::Tool);
+            let marked = crate::team::outside(&sessions.home, &[session.to_string()]);
+            (marked.max(carried), false)
+        }
+    };
+    match marked {
+        Some(Source::Tool) => Outside::Tool,
+        Some(Source::Web) => Outside::Web,
+        Some(Source::Mail) => Outside::Mail,
+        None if seen => Outside::None,
+        _ => Outside::NotKnown,
+    }
 }
 
 /// Whether a session is a Home seat (locked or inside the Home folder); unknown sessions fail closed as Home.

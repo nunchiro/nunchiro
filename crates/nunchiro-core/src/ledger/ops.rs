@@ -145,7 +145,7 @@ fn apply_loop_add(
             crate::loops::words(&open)
         )));
     }
-    validate_loop_text(ask)?;
+    shown_as_stored([Some(&ask.text), ask.who.as_ref(), ask.cites.as_ref()])?;
     let kept = loops.add(row, now)?;
     let eff = crate::queue::receipt::Effect::LoopAdd {
         loop_id: kept.id.clone(),
@@ -162,8 +162,9 @@ fn apply_loop_add(
     ))
 }
 
-fn validate_loop_text(ask: &Ask) -> Result<(), String> {
-    for said in [Some(&ask.text), ask.who.as_ref(), ask.cites.as_ref()] {
+/// Refuses words with hidden characters: a card would not show them, and its yes would keep them.
+pub(super) fn shown_as_stored(words: [Option<&String>; 3]) -> Result<(), String> {
+    for said in words {
         crate::sessions::schedules::shown_as_stored(said.map_or("", String::as_str))?;
     }
     Ok(())
@@ -310,14 +311,7 @@ pub(crate) fn dispatch(
             }
             r
         }
-        Request::Note {
-            operation,
-            id,
-            text,
-            scope,
-            task,
-            lesson,
-        } => crate::notes::serve(registry, caller, operation, id, text, scope, task, lesson),
+        note @ Request::Note { .. } => crate::notes::serve(registry, caller, note),
         Request::Role {
             operation,
             role,
@@ -586,6 +580,10 @@ pub(crate) fn serve(
                 tasks: vec![],
                 place: None,
             });
+        }
+        "lessons" => {
+            let text = lessons::list(&home, other.as_deref().or(who.place.as_deref()))?;
+            return Ok(crate::api::Reply::Text { text });
         }
         "list" if other.is_some() => {
             let tasks = ledger
@@ -1370,11 +1368,7 @@ pub(crate) fn serve(
             vec![updated]
         }
         "learn" => {
-            // The merge card shows the lesson and its yes keeps it: no hidden characters.
-            for said in [Some(&ask.text), ask.cites.as_ref()] {
-                crate::sessions::schedules::shown_as_stored(said.map_or("", String::as_str))?;
-            }
-            // A lesson is proposed by who learned it: a seat of the task (the task named or its own), or its lead.
+            // The task named, or the seat's own.
             let task = match (&ask.id, &who.session) {
                 (None, Some(session)) => ledger
                     .of_seat(session)
@@ -1382,40 +1376,7 @@ pub(crate) fn serve(
                     .ok_or("this session is no seat of a task of its place; name the task")?,
                 _ => named(&ask.id)?,
             };
-            let seat = who
-                .session
-                .as_ref()
-                .and_then(|s| task.seats.iter().find(|x| x.session == *s));
-            let (name, role) = match seat {
-                // A seat started by `task staff` is already named by its role ("Builder · tax").
-                Some(seat)
-                    if seat
-                        .name
-                        .to_lowercase()
-                        .starts_with(&format!("{} ·", seat.role)) =>
-                {
-                    (seat.name.clone(), seat.role.clone())
-                }
-                Some(seat) => (
-                    format!("{} · {}", cap(&seat.role), seat.name),
-                    seat.role.clone(),
-                ),
-                None if who.decides && who.session.is_some() => {
-                    (format!("Lead · {}", who.name), "lead".to_string())
-                }
-                None if who.decides => ("the user".to_string(), "lead".to_string()),
-                None => return Err("only a seat of the task or its lead proposes a lesson".into()),
-            };
-            vec![ledger.learn(
-                &task.id,
-                Lesson {
-                    text: ask.text.clone(),
-                    name,
-                    role,
-                    cites: ask.cites.clone(),
-                    at: now,
-                },
-            )?]
+            vec![lessons::propose(ctx, &who, task, &ask, now)?]
         }
         "merge" => {
             decides("ask to merge")?;
@@ -1652,7 +1613,7 @@ fn close_task_op(
     })
 }
 
-fn cap(word: &str) -> String {
+pub(super) fn cap(word: &str) -> String {
     let mut c = word.chars();
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())

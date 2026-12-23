@@ -981,6 +981,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 text: None,
                 scope: None,
                 task: None,
+                card: None,
                 lesson: None,
             },
         ),

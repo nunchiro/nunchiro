@@ -819,7 +819,7 @@ impl Sessions {
                 title: task.title.clone(),
                 place: task.place.clone(),
                 revision: revision.into(),
-                learned: task.learned.clone(),
+                learned: crate::ledger::lessons::for_card(&self.home, &task.id),
                 reason: reason.map(Into::into),
             },
         )?;

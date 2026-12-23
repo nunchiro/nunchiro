@@ -1,6 +1,7 @@
 //! A bot's seat and its memory: `nunchiro memory` from the seat, and what its tool calls and its room tell about
 //! outside content. The marks fail closed: a seat whose tool calls the core cannot see writes only proposals.
 use super::*;
+use crate::ledger::lessons::Outside;
 use crate::team::{Added, Source};
 
 /// The owner's socket asks: memory is a bot seat's verb; the user changes it on the bot's Memory tab.
@@ -55,6 +56,37 @@ pub(crate) fn hands_may_read(sessions: &Sessions, session: &str) -> bool {
             seen && marked.is_none_or(|s| s < Source::Web)
         })
     })
+}
+
+/// What the marks say of `session` for a waiting lesson. `read_outside` counts a seat the core cannot see as one that
+/// read a tool's results; here that is not known, and so is a peer's bare "a tool", which can mean the same.
+pub(crate) fn outside_mark(sessions: &Sessions, session: &str) -> Outside {
+    let (marked, seen) = match sessions.entries.get(session) {
+        Some(e) => (
+            seat_marked_outside(&sessions.home, &e.meta),
+            e.meta.kind == AgentKind::Acp || seat_seen(&sessions.settings, &e.meta),
+        ),
+        None => {
+            let marked = crate::team::outside(&sessions.home, &[session.to_string()]);
+            match sessions
+                .remote
+                .callers
+                .get(session)
+                .map(|c| c.after_reading)
+            {
+                Some(None) => (marked, true),
+                Some(Some(Source::Tool)) | None => (marked, false),
+                Some(carried) => (marked.max(carried), true),
+            }
+        }
+    };
+    match marked {
+        Some(Source::Tool) => Outside::Tool,
+        Some(Source::Web) => Outside::Web,
+        Some(Source::Mail) => Outside::Mail,
+        None if seen => Outside::None,
+        _ => Outside::NotKnown,
+    }
 }
 
 /// Whether a session is a Home seat (locked or inside the Home folder); unknown sessions fail closed as Home.

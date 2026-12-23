@@ -18,6 +18,9 @@ fn dir(name: &str) -> PathBuf {
 }
 
 const PLANTED: &str = "sk-ant-api03-PLANTEDsecretPLANTEDsecretPLANTEDsecret0123456789";
+const LESSONS: &str = r#"{"version":1,"next":2,"entries":[{"id":"l1","project":"/p","task":"t1","text":"Tests first.",
+    "name":"Builder","role":"builder","at":1,"outside":"not_known"}],
+    "taken":["t1:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"]}"#;
 
 /// A home with the user's data and secrets beside it: a running session on an account, schedules, the tree, a bot's
 /// soul and memory, decisions and the token stores.
@@ -47,6 +50,7 @@ fn filled_home(project: &Path) -> PathBuf {
         format!(r#"{{"notes":[{{"text":"use API_KEY={PLANTED} carefully"}}]}}"#),
     )
     .unwrap();
+    fs::write(home.join("lessons-waiting.json"), LESSONS).unwrap();
     fs::create_dir_all(home.join("team/bot1/memory")).unwrap();
     fs::write(
         home.join("team/bots.json"),
@@ -172,6 +176,12 @@ fn export_then_import_into_a_fresh_home_round_trips_and_leaves_secrets_out() {
     assert_eq!(
         fs::read_to_string(to.join("team/bot1/SOUL.md")).unwrap(),
         "Careful and short.\n"
+    );
+    let lessons = fs::read_to_string(to.join("lessons-waiting.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&lessons).unwrap(),
+        serde_json::from_str::<Value>(LESSONS).unwrap(),
+        "the marks of lessons already dealt with come along unmasked"
     );
     let memory = fs::read_to_string(to.join("team/bot1/MEMORY.md")).unwrap();
     assert!(memory.contains("tests first") && !memory.contains("PLANTED"));

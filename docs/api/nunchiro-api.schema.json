@@ -8003,7 +8003,7 @@
           ]
         },
         "learned": {
-          "description": "Slice h: lessons its seats proposed, at most `LEARNED_KEPT`. They are no notes: the user's yes on the merge\ncard copies one to `notes.json`; a dropped task's lessons go with it.",
+          "description": "In `ledger.json`: what an older core's `task learn` left here, read by `lessons::take_over` and never changed.\nIn a reply: the task's lessons that wait for the user (`lessons-waiting.json`), oldest first.",
           "items": {
             "$ref": "#/$defs/Lesson"
           },
@@ -23333,7 +23333,7 @@
           "x-stability": "window"
         },
         {
-          "description": "Ticket 990 slice g: the job ledger (`ledger.rs`). `operation`: `new` (`text` is the outcome, `accept` its\nconditions), `list`, `show`, `attach` (a worktree at `path` to task `id`), `assign` (`session` sits on a task\nthat uses no worktree), `pass` / `changes` (a review of what the worktrees hold now, `text` its note), `learn`\n(a seat's lesson, `text`, for the merge card), `staff` (`text` is a role's name: what to\nstart for that seat), `way` / `grant` (the owner's choice for the place, `text`), `merge` (the lead asks the user to merge an approved task: a\ncard), `done`, `drop`, `package-<part>` and `brief` (ticket 1095). The owner and a place's lead make and close tasks; only a seat that does not write, or the owner,\nreviews. `project` is read for the owner only; a session's place is its lead's.",
+          "description": "Ticket 990 slice g: the job ledger (`ledger.rs`). `operation`: `new` (`text` is the outcome, `accept` its\nconditions), `list`, `show`, `attach` (a worktree at `path` to task `id`), `assign` (`session` sits on a task\nthat uses no worktree), `pass` / `changes` (a review of what the worktrees hold now, `text` its note), `learn`\n(a seat's lesson, `text`, which waits for the user), `lessons` (every waiting one of the place, as text), `staff` (`text` is a role's name: what to\nstart for that seat), `way` / `grant` (the owner's choice for the place, `text`), `merge` (the lead asks the user to merge an approved task: a\ncard), `done`, `drop`, `package-<part>` and `brief` (ticket 1095). The owner and a place's lead make and close tasks; only a seat that does not write, or the owner,\nreviews. `project` is read for the owner only; a session's place is its lead's.",
           "properties": {
             "accept": {
               "default": [],
@@ -23461,7 +23461,7 @@
               ]
             },
             "why": {
-              "description": "`direction-start` from the window: the judge the user picked on the Direction card.",
+              "description": "`direction-start` from the window: the judge the user picked on the Direction card. `learn`: what backs the\nlesson (`--evidence`).",
               "type": [
                 "string",
                 "null"

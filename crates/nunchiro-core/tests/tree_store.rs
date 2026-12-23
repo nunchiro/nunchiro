@@ -991,6 +991,12 @@ fn locate_moves_everything_and_a_restart_keeps_it() {
     assert_eq!(state(&core, &old), "missing");
     assert_eq!(state(&core, &other), "ok");
 
+    let waiting = core.home.join("lessons-waiting.json");
+    let lesson = |project: &str| {
+        json!({"version":1,"next":2,"entries":[{"id":"l1","project":project,"task":"t1","text":"x",
+            "name":"Builder","role":"builder","at":1,"outside":"not_known"}]})
+    };
+    fs::write(&waiting, lesson(&old).to_string()).unwrap();
     let r = locate(&core, &old, &moved);
     let new = fs::canonicalize(&moved)
         .unwrap()
@@ -1031,6 +1037,8 @@ fn locate_moves_everything_and_a_restart_keeps_it() {
         assert!(sessions_of(&core, &old).is_empty(), "{round}");
         assert_eq!(state(&core, &new), "ok", "{round}");
         assert_eq!(state(&core, &old), Value::Null, "{round}");
+        let now: Value = serde_json::from_slice(&bytes(&waiting)).unwrap();
+        assert_eq!(now, lesson(&new), "{round}");
         for file in ["tree.toml", "sessions.json", "settings.json"] {
             let text = String::from_utf8_lossy(&bytes(&core.home.join(file))).into_owned();
             assert!(

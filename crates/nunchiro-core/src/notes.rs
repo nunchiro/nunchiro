@@ -1,8 +1,8 @@
 //! Ticket 990 slice h: notes (concept approved by the owner on 2026-11-16 night). A note is a lesson of one or two lines
 //! that the user accepted on a card. It has a scope (about the user, a role's craft, or one project and maybe an area
 //! of it), a source and a date, and the user edits or removes it line by line. Nothing an agent writes becomes a note
-//! by itself: a seat proposes a lesson on its task (`ledger::Lesson`), and only the user's yes on the merge card
-//! copies it here. A dropped task's lessons go with it.
+//! by itself: a seat proposes a lesson on its task (`task learn`), and only the user's yes on the merge card
+//! copies it here. Until then it waits in `lessons-waiting.json` (`ledger::lessons`).
 //!
 //! One file, `<home>/notes.json`. The repo's own rule files are not written (not yet: the user exports by hand).
 use crate::store;
@@ -148,6 +148,11 @@ impl Notes {
         // Never a file its own reader refuses.
         store::write_capped(&self.file, &bytes, FILE_MAX)?;
         Ok(out)
+    }
+
+    /// Every note as it is stored.
+    pub(crate) fn all(&self) -> Result<Vec<Note>, String> {
+        Ok(self.read()?.notes)
     }
 
     /// Every note, newest first, each flagged when its cited file is gone.
@@ -389,6 +394,8 @@ pub(crate) fn serve(
                         l.cites.as_deref(),
                         now,
                     )?;
+                    // By the card's words, also when the user rewrote them for the note.
+                    crate::ledger::lessons::kept(&home, &t, &l.text);
                 }
                 None => {
                     notes.keep(

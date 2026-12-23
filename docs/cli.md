@@ -234,7 +234,7 @@ line/error-category counts (zero free-form log lines, session titles, prompts, f
 
 ### `nunchiro export <file>`
 Writes your own data to one new JSON file (0600; an existing file is never written over): the sessions and their names,
-the tree of projects and the layout, schedules, the rules in force (`ledger.json`), accepted notes, the bots' souls and
+the tree of projects and the layout, schedules, the rules in force (`ledger.json`), accepted notes, the lessons that wait, the bots' souls and
 memory (`team/`) and the decisions record (`project-notes/`). It reads files only and works with the core running or
 stopped. Tokens, account sign-ins and their folders, signing keys, webhook secrets, approvals, open cards and settings
 stay home; `left_out` in the file names each one with why, and every other file of the home as runtime state. Words
@@ -1230,8 +1230,17 @@ revision. The owner can also review directly. The review holds for that revision
 lines, up to 4,000 characters: `task list` shows its first line, `task show <id>` and `--json` the whole note.
 
 ### `nunchiro task learn "<a lesson in one line>"`
-`nunchiro task learn "<a lesson in one line>" [--cites <file>] [--task <id>]`. A seat of the task or its lead
-proposes a lesson for the merge card (the newest two are kept). It becomes a note only if the user keeps it there.
+`nunchiro task learn "<a lesson in one line>" [--evidence "<what shows it>"] [--cites <file>] [--task <id>]`. A seat
+of the task or its lead proposes a lesson. It waits in `lessons-waiting.json` with the seat, its model family and whether
+the seat had read outside content. The merge card shows the newest two of its task. A lesson becomes a note only if the
+user keeps it there, and then it leaves the list. It also leaves when its task is dropped; a merged or closed task keeps
+its lessons waiting. The text and the evidence hold at most 300 characters each. The list holds at most 200 lessons and
+1 MB: when it is full, a new lesson is refused and none is removed.
+
+### `nunchiro task lessons`
+`nunchiro task lessons [--project DIR]` lists the lessons that wait in this place, oldest first; the user without
+`--project` reads those of every project. "not known" means that the core cannot tell. If the file is damaged or from a
+newer version, the command says so and the file is left as it is.
 
 ### `nunchiro task way auto|always|manual`
 `nunchiro task way auto|always|manual --project DIR` sets the project's review policy. Only the owner can change it.

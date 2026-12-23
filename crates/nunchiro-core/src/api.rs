@@ -1022,7 +1022,7 @@ pub enum Request {
     /// Ticket 990 slice g: the job ledger (`ledger.rs`). `operation`: `new` (`text` is the outcome, `accept` its
     /// conditions), `list`, `show`, `attach` (a worktree at `path` to task `id`), `assign` (`session` sits on a task
     /// that uses no worktree), `pass` / `changes` (a review of what the worktrees hold now, `text` its note), `learn`
-    /// (a seat's lesson, `text`, for the merge card), `staff` (`text` is a role's name: what to
+    /// (a seat's lesson, `text`, which waits for the user), `lessons` (every waiting one of the place, as text), `staff` (`text` is a role's name: what to
     /// start for that seat), `way` / `grant` (the owner's choice for the place, `text`), `merge` (the lead asks the user to merge an approved task: a
     /// card), `done`, `drop`, `package-<part>` and `brief` (ticket 1095). The owner and a place's lead make and close tasks; only a seat that does not write, or the owner,
     /// reviews. `project` is read for the owner only; a session's place is its lead's.
@@ -1063,7 +1063,8 @@ pub enum Request {
         /// quote and when, its images, a link's kind and whether a mockup is approved. `brief` (`seat_up`) needs none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         package: Option<crate::ledger::package::Fill>,
-        /// `direction-start` from the window: the judge the user picked on the Direction card.
+        /// `direction-start` from the window: the judge the user picked on the Direction card. `learn`: what backs the
+        /// lesson (`--evidence`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
         /// Ticket 1120, `staff`: the account label the seat starts on (`--account`); absent: the place's account,

@@ -22,6 +22,7 @@ mod defaults;
 pub mod goal;
 mod item;
 pub mod item_ops;
+pub(crate) mod lessons; // the lessons that wait for the user, in a file of their own
 pub mod links;
 pub mod observe;
 mod ops;
@@ -89,8 +90,6 @@ const NOTE_MAX: usize = 4000;
 /// What the user told a task's seats directly: the newest are kept.
 const TOLD_KEPT: usize = 50;
 pub(crate) const SEATS_KEPT: usize = 40;
-/// The merge card shows at most two lessons: a third pushes the oldest out.
-pub const LEARNED_KEPT: usize = 2;
 /// Maximum pending durable owed wakes kept in `ledger.json` (oldest dropped on overflow).
 pub const OWED_MAX: usize = 256;
 /// The same words to the same seat inside this window are one correction (the prompt paths can each report a send).
@@ -374,6 +373,7 @@ impl Ledger {
         let stood = standings(&stored);
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
+            let dropped = lessons::dropped(&before, &stored.tasks);
             finalize_tasks(&before, &mut stored.tasks);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
@@ -431,6 +431,7 @@ impl Ledger {
             let moved = |of: &&String| stood.get(*of) != now.get(*of);
             self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
             written?;
+            lessons::drop_tasks(self.file.parent().unwrap_or(Path::new("")), &dropped);
         }
         project(&stored, meta)
     }
@@ -1419,37 +1420,6 @@ impl Ledger {
         })
     }
 
-    /// A seat's lesson from this task, for the merge card.
-    pub fn learn(&self, id: &str, lesson: Lesson) -> Result<Task, String> {
-        let text = redact::sanitize_line(&lesson.text, crate::notes::TEXT_MAX);
-        if text.is_empty() {
-            return Err("a lesson is a line or two".into());
-        }
-        self.change_then(
-            |s| {
-                let t = s
-                    .tasks
-                    .iter_mut()
-                    .find(|t| t.id == id && t.closed.is_none())
-                    .ok_or_else(|| format!("no open task {id}"))?;
-                if t.learned.iter().any(|l| l.text == text) {
-                    return Ok(((), false));
-                }
-                t.updated = lesson.at;
-                t.learned.push(Lesson {
-                    text,
-                    cites: lesson.cites.as_deref().and_then(crate::notes::inside),
-                    ..lesson
-                });
-                if t.learned.len() > LEARNED_KEPT {
-                    t.learned.remove(0);
-                }
-                Ok(((), true))
-            },
-            |s, ()| task_by_id(s, id),
-        )
-    }
-
     /// Ticket 1095: keeps `text` as the brief of seat `session` of open task `id`. What the seat is sent: the package's
     /// block (in full), then `text`; `text` alone when the package holds no quote, background, line or link.
     pub fn brief(&self, id: &str, session: &str, text: &str, now: u64) -> Result<String, String> {
@@ -1824,6 +1794,8 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
 mod item_ops_tests;
 #[cfg(test)]
 mod item_reply_tests;
+#[cfg(test)]
+mod lessons_tests;
 #[cfg(test)]
 mod m2_tests;
 #[cfg(test)]

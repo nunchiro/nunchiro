@@ -241,10 +241,14 @@ impl Sessions {
         // V2-1b: a reattached session's items stay waiting, marked as restored until fresh evidence proves them;
         // r3 (S2): so do items the journal replay above raised again (a hook that fired while no core ran).
         for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
-            restored(home, entry, &mut queue)?;
+            queue.checking(&entry.meta.id)?;
         }
         for entry in entries.values().filter(|e| !kept.contains(&e.meta.id)) {
             queue.close(&entry.meta.id, entry.meta.state == SessionState::Failed)?;
+        }
+        // Last: in a nearly full file this must not take the room of a write above, which would stop the start.
+        for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
+            clear_false_failed(home, entry, &mut queue);
         }
         let tree = crate::tree::Tree::load(home);
         if let Err(error) = &tree {
@@ -763,12 +767,6 @@ fn register_entries(
             .unwrap_or(queue::LEGACY_HOLD_MS);
         queue.set_hold_cap(&entry.meta.id, cap);
     }
-    Ok(())
-}
-/// A session `open` took back: its old items wait for fresh proof, and a false failed mark goes.
-fn restored(home: &Path, entry: &Entry, queue: &mut Queue) -> Result<(), String> {
-    queue.checking(&entry.meta.id)?;
-    clear_false_failed(home, entry, queue);
     Ok(())
 }
 /// A core from before `refresh` stopped at `leave` marked every session it handed over as failed. Only a session whose

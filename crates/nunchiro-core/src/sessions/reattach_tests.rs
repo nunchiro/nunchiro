@@ -1329,6 +1329,54 @@ fn a_full_queue_file_keeps_the_mark_and_stops_no_start() {
     let _ = fs::remove_dir_all(home);
 }
 
+/// One byte of room, a session that runs on and one that is gone: the row of the gone one must be written, so it gets the
+/// byte and the mark waits. The other order stopped the start, and the running session with it.
+#[test]
+fn a_nearly_full_queue_file_leaves_its_room_to_the_writes_a_start_needs() {
+    let home = scratch("nearly-full-queue");
+    let mut core = Sessions::open(&home).unwrap();
+    let runs = shell(&mut core, &home, &["/bin/cat"]).id;
+    let gone = shell(&mut core, &home, &["/bin/cat"]);
+    let pty = core.entries[&gone.id].pty.as_ref().unwrap();
+    let (socket, pid) = (pty.holder().socket.clone(), pty.pid());
+    let started = pty.agent_started().unwrap();
+    core.leave().unwrap();
+    drop(core);
+    // One start settles the file, so the next one writes only what this test is about.
+    let mut core = Sessions::open(&home).unwrap();
+    core.leave().unwrap();
+    for id in [&runs, &gone.id] {
+        false_mark(&mut core, id);
+    }
+    drop(core);
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    wait("the other one is gone", || {
+        !crate::peer::is_same(pid, started)
+    });
+    fs::remove_file(socket).unwrap();
+    let path = home.join("queue.json");
+    let mut stored: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let room = 8 * 1024 * 1024 - 1 - stored.to_string().len();
+    let key = &mut stored["sessions"][&runs]["transcript_key"];
+    *key = format!("{}{}", key.as_str().unwrap(), "x".repeat(room)).into();
+    fs::write(&path, stored.to_string()).unwrap();
+    let mut core = Sessions::open(&home).expect("the core starts");
+    assert!(core.entries[&runs].pty.is_some(), "it runs on");
+    assert!(core.entries[&gone.id].pty.is_none());
+    assert!(!failed(&core, &gone.id), "the needed write is done");
+    assert!(failed(&core, &runs), "the mark waits");
+    core.entries
+        .get_mut(&runs)
+        .unwrap()
+        .pty
+        .as_mut()
+        .unwrap()
+        .stop()
+        .unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
 /// A holder at `socket` that answers the attach for `agent` and nothing after it; it tells each request it gets.
 fn silent_holder(socket: &Path, agent: u32) -> std::sync::mpsc::Receiver<u8> {
     use crate::holder::frame;

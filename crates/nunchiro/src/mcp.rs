@@ -316,7 +316,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "room_thread_read",
-            description: "Every message of one room thread (nunchiro agent thread read).",
+            description: "The messages of one room thread, the newest 2 MB (nunchiro agent thread read).",
             schema: || {
                 schema(
                     &["thread"],

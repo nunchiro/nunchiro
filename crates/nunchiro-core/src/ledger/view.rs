@@ -265,6 +265,7 @@ pub(crate) fn views(
             _ => String::new(),
         })
         .collect();
+    // Each room's open asks.
     let mut rooms: std::collections::BTreeMap<PathBuf, Vec<crate::room::Message>> =
         Default::default();
     for t in tasks
@@ -272,10 +273,13 @@ pub(crate) fn views(
         .filter(|t| t.closed.is_none() && !t.seats.is_empty())
     {
         if !rooms.contains_key(&t.place) {
-            let all = crate::room::Log::open(home, &t.place)
-                .find(|_| true)
+            let open = crate::room::Log::open(home, &t.place)
+                .scan(|all| {
+                    let open = crate::sessions::open_asks(all, |_| true);
+                    open.into_iter().cloned().collect()
+                })
                 .unwrap_or_default();
-            rooms.insert(t.place.clone(), all);
+            rooms.insert(t.place.clone(), open);
         }
     }
     // Under the lock: only what each seat does now, and names.
@@ -295,13 +299,9 @@ pub(crate) fn views(
         .map(|((task, revision), reported)| {
             let asks = rooms
                 .get(&task.place)
-                .map(|all| {
-                    all.iter()
-                        .filter(|m| {
-                            m.kind == crate::room::Kind::Ask
-                                && task.seats.iter().any(|s| s.session == m.from)
-                                && crate::sessions::open_ask(all, m)
-                        })
+                .map(|open| {
+                    open.iter()
+                        .filter(|m| task.seats.iter().any(|s| s.session == m.from))
                         .map(|m| {
                             let words = m.body.split_whitespace().collect::<Vec<_>>().join(" ");
                             let cut: String = words.chars().take(200).collect();

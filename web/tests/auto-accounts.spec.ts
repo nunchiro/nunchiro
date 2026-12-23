@@ -204,6 +204,13 @@ test('auto_use_limit_reached: with nothing left today the list says that Auto st
   await expect(list.getByRole('status'), 'off: its limit does not matter').toHaveCount(0);
 });
 
+test('auto_use_under_a_cent: an amount that a start can still use never reads as nothing', async ({ app, core }) => {
+  elsewhere(core, { 'team.overflow': { enabled: true, ...CAPS, per_run_micro_usd: 1_000 } });
+  const { row, list } = await open(app, { router: { overflow_left_micro_usd: 5_000 } });
+  await expect(row('openrouter')).toContainText('<$0.01 left today');
+  await expect(list.getByRole('status')).toHaveCount(0);
+});
+
 test('auto_use_no_limit: without a limit OpenRouter cannot be checked, and the link opens its page', async ({ app }) => {
   const { row, check } = await open(app, { router: {} });
   await expect(check('OpenRouter $')).toBeDisabled();

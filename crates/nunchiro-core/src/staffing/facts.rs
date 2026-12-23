@@ -88,7 +88,10 @@ pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
         PACE_LEARN_KEY if !value.is_boolean() => {
             Err(format!("{PACE_LEARN_KEY}: expected true or false"))
         }
-        OVERFLOW_KEY if !Overflow::deserialize(value).is_ok_and(|o| o.valid()) => {
+        // Serde would also read a plain list, which the rules that look for `enabled` by its name do not see.
+        OVERFLOW_KEY
+            if !value.is_object() || !Overflow::deserialize(value).is_ok_and(|o| o.valid()) =>
+        {
             Err("invalid team.overflow settings".into())
         }
         billing::AUTO_KEY | billing::METERED_KEY => billing::check_pools(key, value),

@@ -369,6 +369,24 @@ fn a_save_of_a_readable_auto_list_leaves_paid_use_alone() {
     assert_eq!(paid_now(&home, &core), (paid(true), paid(true), true));
 }
 
+/// Serde reads a plain list as the fields in their order; the rules above look for `enabled` by its name.
+#[test]
+fn paid_use_stored_as_a_plain_list_is_off_and_never_saved() {
+    let odd = json!([
+        true, "per_day", 1_000_000, 5_000_000, "codex", null, null, null
+    ]);
+    let stored = json!({"accounts.auto": "broken", "team.overflow": odd});
+    let (home, mut core) = opened("paid-plain-list", stored);
+    save(&mut core, json!({"accounts.auto": ["claude:own"]}), &[]).unwrap();
+    assert!(
+        !paid_now(&home, &core).2,
+        "a repair of the list starts no paid use"
+    );
+    let before = file(&home);
+    assert!(save(&mut core, json!({"team.overflow": odd}), &[]).is_err());
+    assert_eq!(file(&home), before, "byte for byte the same");
+}
+
 #[test]
 fn paid_use_is_not_turned_on_while_the_account_registry_is_incomplete() {
     let stored = json!({"accounts.auto": [], "team.overflow": paid(false)});

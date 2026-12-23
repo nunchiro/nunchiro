@@ -45,6 +45,7 @@ const DAY = 86_400;
 const resetWord = (at: number, now: number) =>
   new Date(at * 1000).toLocaleString(document.documentElement.lang || undefined, at - now < DAY ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short' });
 const usd = (micro: number) => {
+  if (micro > 0 && micro < 10_000) return '<$0.01'; // a start may still use it
   const dollars = Math.floor(micro / 10_000) / 100;
   return `$${Number.isInteger(dollars) ? dollars : dollars.toFixed(2)}`;
 };

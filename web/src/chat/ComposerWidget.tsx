@@ -18,6 +18,7 @@ import { ContextChips } from './ContextChips';
 import { ComposerStash } from './ComposerStash';
 import { applyRestoreToBox, clearDockReveal, clearReviewStashFor, getReviewStash, getSavedSelection, saveSelection, takePendingRestore, useDockRevealedFor } from './reviewStash';
 import { getDraft, setDraft } from '../composer-drafts';
+import { copyText } from '../terminal/clipboard';
 import { ContextRing, useSessionContext } from './ContextRing';
 import { openInspector } from '../inspector/open';
 import { PlusMenu } from '../chrome/PlusMenu';
@@ -258,8 +259,12 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
       },
       (e) => {
         taking.delete(row.id);
-        // No answer proves nothing: the words come back only when the owner asks for them.
-        setPaneNote(e instanceof CoreRefusal ? errorNote(notePlain(t, e), e) : { text: t('chat.held.unknown'), details: rawError(e), action: { label: t('chat.held.unknownPut'), tip: t('chat.held.unknownPut'), run: () => rowsToDraft(id, row.content) } });
+        if (e instanceof CoreRefusal) return setPaneNote(errorNote(notePlain(t, e), e));
+        // No answer proves nothing, so nothing goes back in the box. The list's own copy comes back by itself once the core
+        // says canceled; words with no copy can be copied.
+        const copyWords = () => void copyText(row.content).then((ok) => setPaneNote(ok ? t('about.copied') : lost));
+        const lost: Note = { text: t('chat.held.unknown'), details: rawError(e), session: id, ...(copy ? {} : { action: { label: t('chat.held.unknownCopy'), tip: t('chat.held.unknownCopy'), run: copyWords } }) };
+        setPaneNote(lost);
       },
     );
   };
@@ -288,7 +293,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const sendWaits = target?.send_waits ?? {};
   const stoppingTurn = Object.values(sendWaits).some((w) => w === 'stopping' || w === 'stop_slow');
   const heldWhy = (id?: string) => {
-    if (target && stuckAgent(target)) return t('chat.held.stuck'); // ticket 1191: held in the core, never pasted
+    // A row with no Edit here (a brief, a session on another Mac) does not name it.
+    if (target && stuckAgent(target)) return t(canTake && id ? 'chat.held.stuck' : 'knock.why.stuck'); // ticket 1191: held in the core, never pasted
     const wait = id ? sendWaits[id] : undefined;
     if (wait === 'stopping') return t('chat.held.stopping');
     if (wait === 'stop_slow') return t('chat.held.stopSlow');
@@ -296,7 +302,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (wait === 'switch') return t('chat.held.switch');
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
-    if (id && stopped.includes(id)) return t('chat.held.stopped');
+    if (id && stopped.includes(id)) return t(canTake ? 'chat.held.stopped' : 'chat.held.stoppedAway');
     if (id && heldLog.find((r) => r.id === id)?.settle?.startsWith('enter_dropped')) return t('chat.held.retry');
     // A new Codex seat whose start is not over (the core's `start_held`): no turn runs, the core waits out Codex's own start questions.
     if ((target as (Session & { start_held?: boolean }) | null)?.start_held) return t('chat.held.starting');

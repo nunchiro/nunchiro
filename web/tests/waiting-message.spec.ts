@@ -187,19 +187,77 @@ test('another_window_won: a refused cancel puts nothing in the box, offers no Un
   expect(w.ops('cancel_send')).toHaveLength(3); // a refused press can be made again
 });
 
-test('lost_answer: nothing comes back by itself; the line says so and its button gives the words back', async ({ app, core }) => {
+const LIST = 'nunchiro.composer.queue.v1';
+/** The window's own list of session `id`. */
+const seedList = (app: Page, id: string, rows: object[], paused?: boolean) =>
+  app.evaluate(([key, i, q]) => {
+    localStorage.setItem(key, JSON.stringify({ [i]: JSON.parse(q) }));
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+  }, [LIST, id, JSON.stringify({ rows, paused })] as const);
+const readList = (app: Page, id: string) => app.evaluate(([key, i]) => JSON.parse(localStorage.getItem(key) ?? '{}')[i] as { rows: { id: string; text: string; sent?: object; kept?: boolean }[]; paused?: boolean } | undefined, [LIST, id] as const);
+const steered = () => ({ id: 'r1', text: 'steered words', sent: { send: 'm1', seq: 0, at: Date.now(), base: 0 } });
+const working = (s: Snap) => void (s.attention = { ...s.attention, working: true });
+/** The core took `m1` back; a turn still runs, so the list waits by itself. */
+const canceled = (id: string) => (s: Snap) => void (s.id === id && ((s.send_queue = []), (s.send_log = [{ ...row('m1', 'steered words'), status: 'canceled' }]), working(s)));
+
+test('lost_answer: nothing comes back by itself; the line offers to copy the words, changes no draft, and goes away', async ({ app, core }) => {
   const w = await wire(app);
   const { id } = await start(app, core);
+  await app.evaluate(() => {
+    const copied: string[] = ((window as unknown as { __copied: string[] }).__copied = []);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (s: string) => void copied.push(s) } });
+  });
   await box(app).fill('my draft');
   holds(w, id, [row('m1', 'waiting words')]);
   w.cancel = 'lose';
+  const note = app.locator('.status');
   await button(app, 'Edit').click();
-  await expect(app.locator('.status')).toContainText('No answer came');
-  await expect(undoLine(app)).toHaveCount(0);
+  await expect(note).toContainText('No answer came');
+  await expect(note.getByRole('button', { name: /in the box/ })).toHaveCount(0);
+  await note.getByRole('button', { name: 'Copy its words', exact: true }).click();
+  await expect.poll(() => app.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual(['waiting words']);
   await expect(box(app)).toHaveValue('my draft');
-  await app.locator('.status').getByRole('button', { name: 'Put its words in the box', exact: true }).click();
-  await expect(box(app)).toHaveValue('waiting words\nmy draft');
+  await expect(undoLine(app)).toHaveCount(0);
+  expect(await readList(app, id)).toBeUndefined();
+  await expect(button(app, 'Edit')).toBeEnabled();
+  await button(app, 'Edit').click();
+  await expect(note).toContainText('No answer came');
+  await expect(note).not.toContainText('No answer came', { timeout: 14_000 }); // a note about a session fades
   nothingSent(w);
+});
+
+test("lost_answer_with_a_copy: the window's own copy comes back once, paused, and the line offers no second one", async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  holds(w, id, [row('m1', 'steered words')], working);
+  await seedList(app, id, [steered(), { id: 'r2', text: 'next one' }]);
+  await expect(held(app)).toHaveCount(1);
+  w.cancel = 'lose';
+  await button(app, 'Delete').click();
+  w.edit = canceled(id); // the core did it; only its answer was lost
+  await expect(app.locator('.status')).toContainText('No answer came');
+  await expect(app.locator('.status').getByRole('button', { name: /words/ })).toHaveCount(0);
+  await expect.poll(async () => (await readList(app, id))?.paused, { timeout: 10_000 }).toBe(true);
+  await expect(app.locator('.composer .qt')).toHaveText(['steered words', 'next one']);
+  await expect(app.locator('.composer .qsent')).toHaveCount(0);
+  await expect(box(app)).toHaveValue('');
+  nothingSent(w);
+});
+
+test('delete_skips_a_disabled_neighbour: the keyboard goes to the next Delete that works, else to the box', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  holds(w, id, [], working);
+  await seedList(app, id, [{ id: 'a', text: 'one' }, steered(), { id: 'b', text: 'three' }], true);
+  const rows = app.locator('.composer .qrow');
+  await expect(rows).toHaveCount(3);
+  await rows.nth(0).getByRole('button', { name: '1 Delete' }).focus();
+  await app.keyboard.press('Enter');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).getByRole('button', { name: '2 Delete' })).toBeFocused();
+  await app.keyboard.press('Enter');
+  await expect(rows).toHaveCount(1);
+  await expect(box(app)).toBeFocused();
 });
 
 for (const name of ['Edit', 'Delete'])
@@ -261,6 +319,9 @@ test('other_mac_has_no_buttons: a row of a session on another Mac offers neither
   await app.waitForTimeout(300);
   expect(w.ops('cancel_send')).toEqual([]);
   await expect(held(app)).toHaveCount(1);
+  holds(w, id, [row('m1', 'far away')], (s) => void Object.assign(s, { machine: 'studio', stopped_sends: ['m1'] }));
+  await expect(held(app).locator('b')).toContainText('will not be pasted again');
+  await expect(held(app).locator('b')).not.toContainText('Edit');
 });
 
 test('idle_reason: with no turn running and no reason given, the row waits for the input box, not for a turn', async ({ app, core }) => {

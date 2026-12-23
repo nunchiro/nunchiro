@@ -461,7 +461,7 @@ a[href],
   display: flex;
   gap: var(--sp-2);
 }
-.wact {
+.wbtn {
   display: grid;
   place-items: center;
   width: var(--hit);
@@ -473,11 +473,11 @@ a[href],
   border-radius: var(--r-4);
   cursor: pointer;
 }
-.wact:hover:not(:disabled) {
+.wbtn:hover:not(:disabled) {
   color: var(--text);
   background: var(--control-quiet-hover);
 }
-.wact:disabled {
+.wbtn:disabled {
   opacity: 0.5;
   cursor: default;
 }

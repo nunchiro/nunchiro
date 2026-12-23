@@ -199,6 +199,7 @@ fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
         team: None,
         send: None,
         changed_by: None,
+        question: None,
     };
     core.pass_outside(
         &lead.id,

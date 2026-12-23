@@ -239,7 +239,7 @@ impl Sessions {
     }
     /// Ticket 286 item 1 (card C-20261106-03): the composer writes to the agent only; once the agent ended its text and
     /// Enter would run in the shell it left. Refused before any write; the terminal's own keys (`composer: false`) pass.
-    pub(super) fn composer_live(&mut self, id: &str) -> Result<(), String> {
+    fn composer_live(&mut self, id: &str) -> Result<(), String> {
         if self.close_hold.handoff_stopping.contains(id) {
             return Err("agent is not running".into());
         }
@@ -1528,6 +1528,9 @@ pub(super) fn mark_send(
         let owner_sent = !agent && row.submit && status == "delivered";
         let ended = deliver::Ended::of(&row);
         retire_send(meta, &mut sessions.send_meta.widget_hashes, row, status);
+        if status == "delivered" {
+            super::room::line_delivered(sessions, send);
+        }
         if review_delivery {
             crate::ledger::round::delivered(&crate::ledger::Ledger::open(&sessions.home), id, send);
         }

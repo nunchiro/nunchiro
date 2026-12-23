@@ -1,5 +1,6 @@
 use super::*;
 use crate::room::Message;
+mod lead_first;
 
 /// Agent sessions that are shell scripts: `cat` prints every byte typed into it, so the screen shows what reached
 /// the terminal. Only the kind decides delivery.
@@ -637,6 +638,7 @@ fn msg(
         team: None,
         send: None,
         changed_by: None,
+        question: None,
     }
 }
 // A room at its 10000-message cap, nearly every ask answered (by a reply, a plain message from the asked seat, a

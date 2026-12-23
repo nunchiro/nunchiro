@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default)]
 pub struct SeatNow {
     pub live: bool,
-    /// `working`, `waiting`, `question`, `permission`, `exited`, `failed`, `lost` (events.rs).
+    /// `working`, `waiting`, `asks_lead`, `question`, `permission`, `exited`, `failed`, `lost`
     pub state: &'static str,
 }
 

@@ -9,6 +9,13 @@ impl Drop for ClearOnDrop {
 }
 /// The asker of the playbook card: the user's own rules file, no session.
 pub(crate) const PLAYBOOK_ASKER: &str = "user";
+/// `named`: the session that the ledger names for `place`.
+pub(super) fn lead_key(home: &Path, place: &Path, named: Option<String>) -> Option<String> {
+    named.or_else(|| {
+        let team = crate::team::Team::open(home);
+        team.lead_of(team.place(place).as_deref()).map(|t| t.id)
+    })
+}
 impl Sessions {
     /// Ticket 990: the live session that is this teammate's seat, by the id the core stored on it when it opened the
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
@@ -162,12 +169,8 @@ impl Sessions {
     /// The lead key of a place: the session the user made its coordinator, else its lead bot's id. Tasks, room lines
     /// and the core's nudges go to this key's seat (`seat_of`).
     pub(crate) fn coordinator_key(&self, place: &Path) -> Option<String> {
-        crate::ledger::Ledger::open(&self.home)
-            .coordinator(place)
-            .or_else(|| {
-                let team = crate::team::Team::open(&self.home);
-                team.lead_of(team.place(place).as_deref()).map(|t| t.id)
-            })
+        let named = crate::ledger::Ledger::open(&self.home).coordinator(place);
+        lead_key(&self.home, place, named)
     }
     /// A session's close of a place's coordinator is refused: the coordinator is the user's choice, and its close would
     /// clear it. The user's own close still does.
@@ -787,15 +790,19 @@ impl Sessions {
         } else {
             vec![]
         };
-        crate::ledger::SeatNow {
-            live,
-            state: crate::events::state(
-                e.meta.state,
-                e.agent_ended,
-                live && self.queue.attention(id).working,
-                asks.iter().map(|i| &i.kind),
-            ),
-        }
+        let state = crate::events::state(
+            e.meta.state,
+            e.agent_ended,
+            live && self.queue.attention(id).working,
+            asks.iter().map(|i| &i.kind),
+        );
+        let rests = state == "waiting";
+        let state = match state {
+            _ if live && super::room::waits_for_owner(self, id) => "question",
+            _ if rests && super::room::waits(self, id) => "asks_lead",
+            _ => state,
+        };
+        crate::ledger::SeatNow { live, state }
     }
     /// Ask the owner to approve this revision with its review evidence and any fallback reason.
     pub(crate) fn ask_merge(
@@ -869,7 +876,7 @@ impl Sessions {
     /// Retires the open Decision card for `task`'s item ask (when answered or closed).
     pub(crate) fn retire_item_ask(&mut self, task: &str) -> Result<(), String> {
         self.queue.answer_owner(
-            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, .. }) if t == task),
+            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task && !ask_id.starts_with(crate::room::LEAD_FIRST)),
         )
     }
     /// A closed task has no merge card: a task the user dropped kept its card, and a yes there would have kept
@@ -887,14 +894,12 @@ impl Sessions {
         }
         // Ticket 1004: nor a stall card or receipt. M2: nor an open item ask card.
         self.queue.clear_stall_receipt(task);
+        self.retire_item_ask(task)?;
         self.queue.answer_owner(|i| {
             matches!(
                 &i.owner,
-                Some(
-                    queue::OwnerAsk::Merge { task: t, .. }
-                        | queue::OwnerAsk::Stall { task: t, .. }
-                        | queue::OwnerAsk::ItemAsk { task: t, .. }
-                ) if t == task
+                Some(queue::OwnerAsk::Merge { task: t, .. } | queue::OwnerAsk::Stall { task: t, .. })
+                    if t == task
             )
         })
     }

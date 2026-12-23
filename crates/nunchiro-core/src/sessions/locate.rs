@@ -131,6 +131,7 @@ impl Sessions {
         let rows = self.rows_located(old, new);
         match self.stores_located(old, new, &next) {
             Ok(settings) => {
+                room::located(self, old, new);
                 self.tree = Ok(next.clone());
                 crate::tree::notify(&home, &next);
                 self.settings = settings.unwrap_or_else(|| self.settings.clone());
@@ -144,6 +145,7 @@ impl Sessions {
             }
             Err(e) => {
                 before.back();
+                crate::ledger::Ledger::raise_all();
                 self.schedules = crate::schedule::Schedules::load(&home);
                 for (id, project, cwd) in rows {
                     let closing = self.close_hold.closing.as_mut().map(|c| &mut c.entry);
@@ -205,6 +207,7 @@ impl Sessions {
         // Last, as a rename has no way back here: nothing after it can fail.
         // shortcut: a room already at the new folder (of a project removed from it) stays, and this project's room is
         // left where it was; merge the two logs if someone meets it.
+        crate::room::Log::open(&home, from).mend()?;
         let rooms = [from, to].map(|p| crate::room::Log::open(&home, p).dir().to_path_buf());
         if rooms[0].is_dir() && !rooms[1].exists() {
             fs::rename(&rooms[0], &rooms[1]).map_err(|e| format!("room: {e}"))?;

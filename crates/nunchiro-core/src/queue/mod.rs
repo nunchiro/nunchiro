@@ -57,7 +57,7 @@ pub use hooks::{
 pub use nunchiro_wire::approval::Answer;
 use once::once_per_place;
 use owner::OWNER_KINDS;
-pub(crate) use owner::{Asked, AskedHow};
+pub(crate) use owner::{Asked, AskedHow, card_fits};
 pub use owner::{ModelAdoptAsk, OwnerAsk, UNKNOWN_ASK};
 use screen::{
     another_request, asked_on_screen, other_prompt, own_frame, own_request, redrawn, unprovable,
@@ -89,6 +89,7 @@ pub const DEFAULT_STALE_MS: u64 = 20 * 60 * 1000;
 const ACTIVITY_CHECKPOINT_MS: u64 = 10_000;
 const MAX_STORE: u64 = 8 * 1024 * 1024;
 pub(crate) const OWNER_ITEMS: usize = 64; // v1a-23
+const OWNER_TEXT: usize = 4096;
 /// v1a-71: how long after a resize of its session a screen item waits for the agent's redraw (one redraw only).
 pub const RESIZE_GRACE_MS: u64 = 1500;
 
@@ -740,7 +741,7 @@ impl Queue {
                     || !store::valid_id(&i.id)
                     || !store::valid_id(&i.session_id)
                     || !ids.insert(&i.id)
-                    || i.text.len() > 4096
+                    || i.text.len() > OWNER_TEXT
                     || !i.choices.is_empty()
             })
         {

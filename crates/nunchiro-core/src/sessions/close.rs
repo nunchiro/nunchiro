@@ -332,6 +332,7 @@ impl Sessions {
             + crate::account_signin::running()
             + crate::projects::clone::running()
             + crate::sandbox::running(&self.home)
+            + room::with_lead(self)
     }
     /// V2-1b (`exit`): lets go of every session without ending it. The store keeps each live session's holder and
     /// token hash for the next core, which reattaches; queued sends and widget runs end with this core.

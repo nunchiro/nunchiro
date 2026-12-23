@@ -721,7 +721,11 @@ impl Sessions {
         }
         // Look 1117 v12 B N11-S2-3: a turn blocked in `agent ask --wait` reads as waiting for its answer at once (tab,
         // tree row, status bar); shown only, so the turn's own clock, alerts and held messages still see it working.
-        meta.attention.asking = meta.attention.working && self.asks_waiting(&meta.id);
+        meta.attention.asking = if meta.attention.working {
+            self.asks_waiting(&meta.id)
+        } else {
+            super::room::waits(self, &meta.id)
+        };
         // v19-Q9-cx: shown only, like `asking`.
         meta.attention.input_blocked = meta.state == SessionState::Running
             && self

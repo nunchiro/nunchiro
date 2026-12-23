@@ -57,7 +57,9 @@ pub use item::{
     ProtectedSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX, STALL_QUIET, STALL_SAME, Seat, Signal,
     SignalOutcome, Stall, Stalled, Task, Told, View, WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
-pub(crate) use item_ops::{DeriveFacts, answer_item_ask, derive_item_status, enrich_views};
+pub(crate) use item_ops::{
+    DeriveFacts, LEAD_WAIT, answer_item_ask, derive_item_status, enrich_views, item_answer,
+};
 pub use item_ops::{
     ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
 };
@@ -82,7 +84,7 @@ const CLOSED_KEPT: usize = 200;
 const TITLE_MAX: usize = 200;
 const ACCEPT_MAX: usize = 8;
 const LINE_MAX: usize = 300;
-/// Ticket 1054: a reviewer's note says what to change; it keeps its lines.
+/// A reviewer's note says what to change; it keeps its lines.
 const NOTE_MAX: usize = 4000;
 /// What the user told a task's seats directly: the newest are kept.
 const TOLD_KEPT: usize = 50;
@@ -96,6 +98,17 @@ const TOLD_TWICE_MS: u64 = 5_000;
 
 /// A change reads, edits and writes the whole file: one at a time, in this process (one core per home).
 static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct Numbers {
+    count: u64,
+    all: u64,
+    of: std::collections::BTreeMap<(PathBuf, String), u64>,
+}
+static NUMBERS: std::sync::Mutex<Numbers> = std::sync::Mutex::new(Numbers {
+    count: 0,
+    all: 0,
+    of: std::collections::BTreeMap::new(),
+});
 
 pub struct Ledger {
     file: PathBuf,
@@ -187,7 +200,6 @@ impl Ledger {
         }
     }
 
-    /// Reads and parses `ledger.json` once into an in-memory `LedgerSnapshot`.
     pub fn load_snapshot(&self) -> LedgerSnapshot {
         match self.read() {
             Ok(stored) => LedgerSnapshot {
@@ -359,6 +371,7 @@ impl Ledger {
             .iter()
             .map(|t| (t.id.clone(), t.clone()))
             .collect();
+        let stood = standings(&stored);
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
             finalize_tasks(&before, &mut stored.tasks);
@@ -413,7 +426,11 @@ impl Ledger {
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             }
             self.ensure_pre_m2_backup()?;
-            store::write_capped(&self.file, &bytes, FILE_MAX)?;
+            let written = store::write_capped(&self.file, &bytes, FILE_MAX);
+            let now = standings(&stored);
+            let moved = |of: &&String| stood.get(*of) != now.get(*of);
+            self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
+            written?;
         }
         project(&stored, meta)
     }
@@ -814,10 +831,42 @@ impl Ledger {
 
     /// The open task this session is a seat of.
     pub fn of_seat(&self, session: &str) -> Option<Task> {
-        let tasks = self.list().ok()?;
-        tasks
-            .into_iter()
-            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
+        self.standing(session).ok()?
+    }
+    pub(crate) fn standing(&self, session: &str) -> Result<Option<Task>, String> {
+        let on = |t: &Task| t.closed.is_none() && t.seats.iter().any(|s| s.session == session);
+        Ok(self.read()?.tasks.into_iter().find(on))
+    }
+
+    pub(crate) fn hold_still<T>(&self, f: impl FnOnce() -> T) -> Result<T, String> {
+        let _one = CHANGE
+            .lock()
+            .map_err(|_| "ledger unavailable".to_string())?;
+        Ok(f())
+    }
+
+    /// Rises after a change of a session's task or a place's Lead: read it before them.
+    pub(crate) fn number(&self, of: &str) -> u64 {
+        let numbers = NUMBERS.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = numbers.of.get(&(self.file.clone(), of.into()));
+        numbers.all.max(mine.copied().unwrap_or(0))
+    }
+    /// No `number` is higher before the next change.
+    pub(crate) fn newest_number() -> u64 {
+        NUMBERS.lock().unwrap_or_else(|e| e.into_inner()).count
+    }
+    pub(crate) fn raise(&self, moved: impl IntoIterator<Item = String>) {
+        let mut numbers = NUMBERS.lock().unwrap_or_else(|e| e.into_inner());
+        for of in moved {
+            numbers.count += 1;
+            let next = numbers.count;
+            numbers.of.insert((self.file.clone(), of), next);
+        }
+    }
+    pub(crate) fn raise_all() {
+        let mut numbers = NUMBERS.lock().unwrap_or_else(|e| e.into_inner());
+        numbers.count += 1;
+        numbers.all = numbers.count;
     }
 
     /// A lead's worktree joined its team: it goes to the open task of the same name, or to a task made for it.
@@ -1732,6 +1781,23 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
     }
 }
 
+fn standings(
+    stored: &Stored,
+) -> std::collections::BTreeMap<String, (String, Option<CustodyHolder>)> {
+    let leads = stored.places.iter().filter_map(|(place, rule)| {
+        let lead = rule.coordinator.clone()?;
+        Some((place.to_string_lossy().into_owned(), (lead, None)))
+    });
+    let mut all: std::collections::BTreeMap<_, _> = leads.collect();
+    for task in stored.tasks.iter().filter(|t| t.closed.is_none()) {
+        for seat in &task.seats {
+            let on = || (task.id.clone(), Some(task.custody.holder));
+            all.entry(seat.session.clone()).or_insert_with(on);
+        }
+    }
+    all
+}
+
 fn cap_owed(owed: &mut Vec<OwedWake>) {
     if owed.len() > OWED_MAX {
         let excess = owed.len() - OWED_MAX;
@@ -1766,5 +1832,7 @@ mod o2_08_r2_tests;
 mod o2_08_tests;
 #[cfg(test)]
 mod observe_tests;
+#[cfg(test)]
+mod standing_tests;
 #[cfg(test)]
 mod tests;

@@ -56,6 +56,9 @@ impl Sessions {
         if let Some(reply) = self.night_tidy_answer(id, &answer)? {
             return Ok(reply);
         }
+        if let Some(reply) = super::room::answer_card(self, id, &answer)? {
+            return Ok(reply);
+        }
         if let Some(reply) = crate::ledger::answer_item_ask(self, id, &answer)? {
             return Ok(reply);
         }

@@ -9770,6 +9770,16 @@
         "kind": {
           "$ref": "#/$defs/RoomKind"
         },
+        "question": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionNote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reply_to": {
           "type": [
             "string",
@@ -13492,6 +13502,101 @@
         "key"
       ],
       "type": "object"
+    },
+    "QuestionAsked": {
+      "properties": {
+        "delivery": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "place": {
+          "type": "string"
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "place",
+        "text",
+        "options",
+        "delivery"
+      ],
+      "type": "object"
+    },
+    "QuestionNote": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/QuestionAsked",
+          "properties": {
+            "what": {
+              "const": "asked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "what"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "what": {
+              "const": "moved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "what"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "what": {
+              "const": "withdrawn",
+              "type": "string"
+            }
+          },
+          "required": [
+            "what"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "what": {
+              "const": "answered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "what",
+            "answer"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "QueueDecision": {
       "properties": {

@@ -382,6 +382,7 @@ impl Sessions {
         Ok(sessions)
     }
     fn post_open_cleanup(&mut self, existing_install: bool) {
+        room::start(self);
         super::seats::reconcile_briefs(self);
         if let Err(e) = crate::ledger::Ledger::open(&self.home).retire_budget_caps(queue::now_ms())
         {
@@ -453,6 +454,8 @@ impl Sessions {
         self.changed();
         #[cfg(test)]
         self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        crate::room::faults::save()?;
         // V2-1b: after `exit` the file keeps what the next core reattaches.
         if self.left {
             return Ok(());

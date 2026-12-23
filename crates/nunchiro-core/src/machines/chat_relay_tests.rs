@@ -180,6 +180,7 @@ fn remote_mutating_start_unknown_ok_reply_maps_to_start_outcome_unknown() {
         None,
         None,
         "studio",
+        None,
         &sample_start_request(),
         None,
         Ok(unknown_reply),

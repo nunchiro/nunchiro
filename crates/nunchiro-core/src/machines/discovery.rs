@@ -23,7 +23,11 @@ pub(crate) fn validate(host: &str, user: Option<&str>, port: Option<u32>) -> Res
     }
     Ok(())
 }
-pub(crate) fn options(home: &Path, alias: &str) -> Result<Vec<OsString>, String> {
+pub(crate) fn options(
+    home: &Path,
+    alias: &str,
+    link: Option<&str>,
+) -> Result<Vec<OsString>, String> {
     #[derive(Default, Deserialize)]
     struct Settings {
         #[serde(default)]
@@ -35,6 +39,16 @@ pub(crate) fn options(home: &Path, alias: &str) -> Result<Vec<OsString>, String>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
         Err(e) => return Err(e.to_string()),
     };
+    // Compared with what ssh gets, not with the core's own copy: no edit fits in between.
+    let saved = super::channel::address(&config.machines.get(alias).cloned().unwrap_or_default());
+    if link.is_some_and(|l| {
+        l.split_once(' ')
+            .is_none_or(|(_, checked)| checked != saved)
+    }) {
+        return Err(format!(
+            "machine {alias} has another address since the request was checked; nothing was sent"
+        ));
+    }
     let mut options = Vec::new();
     // Ticket 1050: a host key trusted from a share link; the user's ~/.ssh files are read too and never written.
     let known = super::share::known_hosts(home, alias);

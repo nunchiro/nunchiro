@@ -921,15 +921,16 @@ impl Sessions {
             forwarded
         })
     }
-    /// v1a-06: `session` is the caller's worker. The reply to a start with a `receipt` does not say that by itself.
+    /// v1a-06: `session` is the caller's worker. `unsure`: the reply to a start with a receipt, or to one sent before the
+    /// address was edited, does not say that by itself.
     pub(crate) fn remote_child(
         &mut self,
         alias: &str,
         caller: &crate::grants::Caller,
         session: &Session,
-        receipt: bool,
+        unsure: bool,
     ) {
-        if receipt {
+        if unsure {
             return super::remote_lead::ask_again(self, &caller.id, alias);
         }
         self.remote.children.insert(

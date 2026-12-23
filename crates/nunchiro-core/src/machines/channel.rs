@@ -169,8 +169,10 @@ pub struct Channel {
 /// The address an alias has now: its link generation and what is saved for it.
 pub(crate) fn link_key(s: &Sessions, alias: &str) -> String {
     let generation = s.remote.routes.generations.get(alias).unwrap_or(&0);
-    let c = s.machine_config(alias);
-    format!("{generation} {:?} {:?} {:?}", c.host, c.user, c.port)
+    format!("{generation} {}", address(&s.machine_config(alias)))
+}
+pub(super) fn address(c: &super::Config) -> String {
+    format!("{:?} {:?} {:?}", c.host, c.user, c.port)
 }
 /// `channel_master` for a Lead's request. An edited address is read at the next connection, so until then the open
 /// channel may still reach the Mac of the old one.
@@ -301,15 +303,17 @@ pub(crate) fn remote_argv(
     alias: &str,
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
-    remote_argv_with_user(home, alias, None, master)
+    remote_argv_with_user(home, alias, None, None, master)
 }
 
 /// Variant of `remote_argv` that accepts an optional ad-hoc SSH `user` override (used by read-only
 /// pre-link probes for unlisted Tailscale peers; never weakens `StrictHostKeyChecking=yes` or `BatchMode=yes`).
+/// With `link`, the `link_key` a request was checked under, another saved address is refused.
 pub(crate) fn remote_argv_with_user(
     home: &Path,
     alias: &str,
     user: Option<&str>,
+    link: Option<&str>,
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
     super::valid_alias(alias)?;
@@ -319,7 +323,7 @@ pub(crate) fn remote_argv_with_user(
         super::discovery::validate(alias, Some(u), None)?;
         args.extend(["-o".into(), format!("User={u}").into()]);
     }
-    args.extend(super::discovery::options(home, alias)?);
+    args.extend(super::discovery::options(home, alias, link)?);
     args.extend(ssh_args(master));
     args.extend(["--".into(), alias.into(), remote_command(stream).into()]);
     Ok(args)

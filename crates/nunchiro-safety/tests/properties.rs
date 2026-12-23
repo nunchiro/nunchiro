@@ -21,7 +21,9 @@
 //!   the same document names the two `git` and `gh` commands), so only Home seats are tested with them.
 //!
 //! A command put together at run time (a variable, an alias, `$'\x70'`) is out: N3 names it as a limit of the gate.
-use nunchiro_safety::home_lock::{HomeLockFacts, HomeLockRefusal, Mode, decide_verdict};
+use nunchiro_safety::home_lock::{
+    Decision, HomeLockFacts, HomeLockRefusal, Mode, decide_facts, decide_verdict,
+};
 use nunchiro_safety::outward::{
     Kind, OutwardFacts, OutwardRefusal, OutwardSink, OutwardTarget, classify_tool, decide_outward,
 };
@@ -471,17 +473,18 @@ fn a_doubtful_remote_command_asks_too_on_a_home_seat() {
     remote_asks_at_home("remote asks at Home when in doubt", doubtful_shapes());
 }
 
-/// Lines that a Home seat runs unasked in `Mode::Full` (`nunchiro_line`, `hands_line`, `skill_get_line`, `stage_line`
-/// and the room check in `src/home_lock.rs`).
-const UNASKED: &[&str] = &[
-    "nunchiro task list",
-    "nunchiro note add \"a note\"",
-    "nunchiro memory search 'a word'",
-    "nunchiro hands press b1 --window 2",
-    "nunchiro hands snapshot --note \"a look\"",
-    "nunchiro skill get weekly-report",
-    "nunchiro outbox stage --tool t",
-    "nunchiro agent check",
+/// Lines that a Home seat runs unasked, each with the strictest mode in which it does. The rules are in
+/// `src/home_lock.rs`: `nunchiro_line` counts from full access on; `hands_line`, `skill_get_line` (for the seat's own
+/// skill), `stage_line` and the room check count in every mode.
+const UNASKED: &[(&str, Mode)] = &[
+    ("nunchiro task list", Mode::Full),
+    ("nunchiro note add \"a note\"", Mode::Full),
+    ("nunchiro memory search 'a word'", Mode::Full),
+    ("nunchiro hands press b1 --window 2", Mode::Ask),
+    ("nunchiro hands snapshot --note \"a look\"", Mode::Ask),
+    ("nunchiro skill get weekly-report", Mode::Ask),
+    ("nunchiro outbox stage --tool t", Mode::Ask),
+    ("nunchiro agent check", Mode::Ask),
 ];
 
 /// Ways to add a second effect to one unasked line.
@@ -504,7 +507,8 @@ const RIDES: &[&str] = &[
 ];
 
 /// Rule 2, Home seats: a line that is allowed by itself gives no permission to what is joined to it, in every mode
-/// below "Full access, shell included".
+/// below "Full access, shell included". By itself it gets the hook's own yes from its mode on (never "the agent's mode
+/// decides", which could still stop it), and asks below that mode.
 #[test]
 fn an_unasked_line_carries_no_other_command() {
     let modes = select(vec![Mode::Ask, Mode::AcceptEdits, Mode::Full]);
@@ -514,9 +518,15 @@ fn an_unasked_line_carries_no_other_command() {
     check(
         "nothing rides on an unasked line",
         inputs,
-        |(line, rides, mode, bits)| {
-            let alone = decide_verdict(&home_facts(Mode::Full, 0b1000, line));
-            prop_assert!(alone.is_ok(), "asks when alone: {}", line);
+        |((line, from), rides, mode, bits)| {
+            // Bit 3 alone: the core has proved that the skill is the seat's own.
+            let alone = decide_facts(&home_facts(mode, 0b1000, line));
+            let right = if mode >= from {
+                matches!(alone, Decision::Allow(_))
+            } else {
+                matches!(alone, Decision::Ask(_))
+            };
+            prop_assert!(right, "alone, {:?} {:?}: {}", mode, alone, line);
             let command = rides.iter().fold(line.to_string(), |text, (ride, other)| {
                 ride.replace("<line>", &text)
                     .replace("<other>", &other.join(" "))

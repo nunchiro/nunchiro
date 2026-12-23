@@ -596,3 +596,52 @@ fn vault_guard_side_and_failover() {
     .unwrap();
     assert!(replacement.runtime.vaulted && replacement.read_only && replacement.no_mcp);
 }
+
+/// A tool call that names a conversation the core does not follow is refused, and its outside read is marked all the
+/// same: the mark is about what the session read, not about which file tells it.
+#[test]
+fn a_refused_tool_report_still_marks_its_outside_read() {
+    let mut f = unobserved("taint-refused", PROMPT.as_bytes());
+    let meta = &mut f.core.entries.get_mut(&f.id).unwrap().meta;
+    meta.kind = AgentKind::Claude;
+    meta.agent_session_id = Some("00000000-0000-4000-8000-00000000000a".into());
+    let report = f
+        .core
+        .handle(Request::Session(crate::api::SessionReq::Hook {
+            id: f.id.clone(),
+            event: "PostToolUse".into(),
+            payload: serde_json::json!({"tool_name": "WebFetch",
+            "tool_input": {"url": "https://example.com"},
+            "transcript_path": "/tmp/00000000-0000-4000-8000-00000000000b.jsonl"}),
+        }));
+    assert!(report.is_err(), "another conversation's file");
+    assert_eq!(
+        crate::team::outside(&f.core.home, &[f.id.clone()]),
+        Some(Source::Web)
+    );
+}
+
+/// The same when the core cannot save at that moment: the steps before the report's own fail, and the mark stands.
+#[test]
+fn a_failed_save_before_a_tool_report_does_not_lose_its_outside_read() {
+    let mut f = unobserved("taint-unsaved", PROMPT.as_bytes());
+    f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Claude;
+    let file = f.core.home.join("sessions.json");
+    let _ = fs::remove_file(&file);
+    fs::create_dir_all(file.join("in-the-way")).unwrap();
+    f.core
+        .unsaved
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let report = f
+        .core
+        .handle(Request::Session(crate::api::SessionReq::Hook {
+            id: f.id.clone(),
+            event: "PostToolUse".into(),
+            payload: serde_json::json!({"tool_name": "WebFetch",
+            "tool_input": {"url": "https://example.com"}}),
+        }));
+    assert!(report.is_err(), "the save failed");
+    let marked = crate::team::outside(&f.core.home, &[f.id.clone()]);
+    fs::remove_dir_all(&file).unwrap();
+    assert_eq!(marked, Some(Source::Web));
+}

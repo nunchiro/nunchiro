@@ -1,3 +1,3 @@
 - A lesson that an agent proposes with `nunchiro task learn` now waits until you keep it or drop its task. Before, a third lesson pushed out the oldest, and a merge without a card lost them.
-- `nunchiro task learn` takes `--evidence`, and `nunchiro task lessons` lists the lessons that wait.
-- When a lesson cannot be kept in full from a merge card, the card says whether the note was kept and whether the lesson still waits. "Merge only" goes on without it.
+- `nunchiro task learn` takes `--evidence` and says why a proposal is refused, and `nunchiro task lessons` lists the lessons that wait.
+- An open merge card shows the lessons that wait at that moment. When one cannot be kept, the card says whether it still waits. "Merge only" goes on without it.

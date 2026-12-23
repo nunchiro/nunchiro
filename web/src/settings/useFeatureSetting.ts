@@ -6,12 +6,13 @@
 //   (the store's "never partially trusted" rule). `set` stores only a value `clean` accepts. A key is defined once.
 // - Core value: `useCoreFeature(key, fallback)` returns `[value, set, error]` inside a Settings page or section; it reads
 //   and writes the core's `settings.json` `features` over the owner-only `quit_settings` op. `set(null)` removes the key;
-//   `set` resolves to whether the core took the write: not before the first read, and not over a newer value.
+//   `set` resolves to whether the core took the write: not before the first read, and not over a newer value. A reset of
+//   several keys goes through `changeTogether`: one patch, one Undo.
 //   The core refuses a key outside `^[a-z0-9]+(\.[a-z0-9_]+)+$` or a value over 4096 bytes serialised (the error comes
 //   back in `error`, nothing is written); core readers call `Settings::feature::<T>(key)`.
 // Typed definitions after T3 Code's settings model (a schema per key, a lenient decode that falls back per key):
 // t3code/packages/shared/src/serverSettings.ts, MIT License, Copyright (c) 2026 T3 Tools Inc. (idea only; no code taken).
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CoreClient } from '../api';
 import { rawError } from '../errors';
 
@@ -94,6 +95,48 @@ export const CHANGED = 'setting_changed';
 /** A stored value of another JSON type than the fallback reads as the fallback (the core's `feature::<T>` is `None` too). */
 const sameType = (v: unknown, fallback: unknown) => v !== undefined && v !== null && Array.isArray(v) === Array.isArray(fallback) && typeof v === typeof fallback;
 
+/** One hook's side of a save. */
+type Lane = { key: string; core: CoreClient; base: { current: Promise<Tag> | null }; loading: () => void; clear: () => void; follow: (v: unknown, reply: Promise<unknown>) => Promise<Tag> };
+/** What the hook hands out for `changeTogether`: its side, the value on the page and the stored one for an Undo. */
+export type Edit = Lane & { value: unknown; fallback: unknown; old: unknown };
+/** `v` undefined: the setting is only compared, not written. */
+type Part<L extends Lane = Lane> = { edit: L; v: unknown; on?: { tag: Tag } };
+
+/** One patch for all parts: the core compares every tag first, so it takes all of them or none. It waits for the saves
+ *  that each part already has on the way. */
+function send(parts: Part[], extra?: Record<string, unknown>): Promise<Tag[]> {
+  const unread = parts.filter(({ edit }) => !edit.base.current);
+  if (unread.length) {
+    unread.forEach(({ edit }) => edit.loading());
+    return Promise.reject(new Error(LOADING));
+  }
+  const reply = Promise.all(parts.map(({ edit }) => edit.base.current)).then((last) => {
+    const tags = parts.map(({ edit, on }, i) => [edit.key, on ? on.tag : last[i]] as const).filter(([, tag]) => tag !== undefined);
+    const features = Object.fromEntries(parts.filter(({ v }) => v !== undefined).map(({ edit, v }) => [edit.key, v]));
+    return parts[0].edit.core.request({ op: 'quit_settings', patch: { ...extra, features, ...(tags.length ? { expected: Object.fromEntries(tags) } : {}) } });
+  });
+  return Promise.all(parts.map(({ edit, v }) => edit.follow(v, reply)));
+}
+
+/** Saves, and resolves to the Undo, or to null when nothing was saved. The Undo is built on this save's own reply, so the
+ *  core refuses it when one of the settings changed since. `back`: what the Undo sends for `extra`. */
+const undoable = (parts: Part<Edit>[], extra?: Record<string, unknown>, back?: Record<string, unknown>): Promise<Undo | null> =>
+  send(parts, extra).then(
+    (tags) => () => send(parts.map(({ edit, v }, i) => ({ edit, v: v === undefined ? v : edit.old, on: { tag: tags[i] } })), back).then(() => {}),
+    () => null,
+  );
+
+/** Changes several settings in one save with one Undo, so a refusal never leaves a mix that nobody chose. A setting that
+ *  has the value already is not sent: the Undo then leaves it alone, too. `oneRule`: the settings have a meaning only
+ *  together, so a change of one that is not sent refuses the save as well. */
+export async function changeTogether(changes: [edit: Edit, v: unknown][], oneRule = false): Promise<Undo | null> {
+  const all = changes.map(([edit, v]) => ({ edit, v: edit.base.current && JSON.stringify(v ?? edit.fallback) === JSON.stringify(edit.value) ? undefined : v }));
+  const parts = all.filter(({ v }) => oneRule || v !== undefined);
+  if (all.every(({ v }) => v === undefined)) return null;
+  if (parts.every(({ edit }) => edit.base.current)) changes.forEach(([edit]) => edit.clear()); // an earlier refusal of one that is left out
+  return undoable(parts);
+}
+
 /** The fourth value re-reads after a failed read (undefined once a read worked).
  *  Ticket 993: the value is the one last set while the core has not answered it yet, so a caller that builds its next
  *  value from this one (an object or a list: `{ ...stored, [k]: v }`) keeps an edit made a moment before; the stored
@@ -106,7 +149,7 @@ export function useCoreFeature<T>(
   key: string,
   fallback: T,
   overrideCore?: CoreClient | null,
-): [T, (v: T | null, extra?: Record<string, unknown>) => Promise<boolean>, string, (() => void) | undefined, boolean, (v: T | null) => Promise<Undo | null>, () => void] {
+): [T, (v: T | null, extra?: Record<string, unknown>) => Promise<boolean>, string, (() => void) | undefined, boolean, (v: T | null, extra?: Record<string, unknown>, back?: Record<string, unknown>) => Promise<Undo | null>, () => void, Edit] {
   const ctxCore = useContext(CoreFeatureClient);
   const core = overrideCore ?? ctxCore;
   if (!core) throw new Error('useCoreFeature runs inside a Settings page or section');
@@ -168,42 +211,36 @@ export function useCoreFeature<T>(
   useLayoutEffect(() => {
     if (stored.turn && stored.turn === turn.current) base.current ??= Promise.resolve(stored.tag);
   }, [stored]);
-  const save = useCallback(
-    (v: T | null, extra?: Record<string, unknown>, on?: { tag: Tag }): Promise<Tag> => {
-      const before = base.current;
-      if (!before) {
-        setError((e) => e || LOADING);
-        return Promise.reject(new Error(LOADING));
-      }
+  const follow = useCallback(
+    (v: unknown, reply: Promise<unknown>): Promise<Tag> => {
       const at = turn.current;
-      const mine = { value: v === null ? fb.current : v };
-      setPending(mine);
+      const mine = { value: (v ?? fb.current) as T };
+      if (v !== undefined) setPending(mine);
       setError('');
-      const saved = before.then(async (last) => {
-        const tag = on ? on.tag : last;
+      const saved = (async () => {
         try {
-          const r = await core.request({ op: 'quit_settings', patch: { ...extra, features: { [key]: v }, ...(tag === undefined ? {} : { expected: { [key]: tag } }) } });
-          return take(r, at);
+          return take(await reply, at);
         } catch (e) {
           setError(rawError(e));
           if (at === turn.current) load(() => true);
           throw e;
         }
-      });
+      })();
       base.current = saved;
       return saved.finally(() => setPending((p) => (p === mine ? null : p))); // a later set is still waiting: it stays
     },
-    [core, key, take, load],
+    [take, load],
   );
+  const lane = useMemo<Lane>(() => ({ key, core, base, loading: () => setError((e) => e || LOADING), clear: () => setError(''), follow }), [key, core, follow]);
   // `extra`: other patch fields sent with it (ticket 456: `extensions_confirmed`).
-  const set = useCallback((v: T | null, extra?: Record<string, unknown>) => save(v, extra).then(() => true, () => false), [save]);
-  const old = pending ? pending.value : ((stored.raw ?? null) as T | null);
-  /** As `set`, and resolves to its Undo, or null when it was not saved. The Undo is built on this save's own reply, so
-   *  the core refuses it when the setting changed since. */
-  const change = (v: T | null): Promise<Undo | null> => save(v).then((tag) => () => save(old, undefined, { tag }).then(() => {}), () => null);
-  // The fifth: the core's value is in (until then the first is the fallback; a summary line leaves it out). The last
-  // reads the setting again after something else than this hook wrote it.
-  return [pending ? pending.value : stored.value, set, error, read || !error ? undefined : first, read, change, () => void reread()];
+  const set = useCallback((v: T | null, extra?: Record<string, unknown>) => send([{ edit: lane, v }], extra).then(() => true, () => false), [lane]);
+  const value = pending ? pending.value : stored.value;
+  const edit: Edit = { ...lane, value, fallback: fb.current, old: pending ? pending.value : (stored.raw ?? null) };
+  /** As `set`, and resolves to its Undo, or null when it was not saved. */
+  const change = (v: T | null, extra?: Record<string, unknown>, back?: Record<string, unknown>) => undoable([{ edit, v }], extra, back);
+  // The fifth: the core's value is in (until then the first is the fallback; a summary line leaves it out). The seventh
+  // reads the setting again after something else than this hook wrote it. The last is for `changeTogether`.
+  return [value, set, error, read || !error ? undefined : first, read, change, () => void reread(), edit];
 }
 
 // A core flag that readers mounted at once share (the status bar and a Settings page: "Show Codex resets", needs 225;

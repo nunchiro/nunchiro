@@ -2,7 +2,7 @@
 // compares the tag each save sends (sessions/tests/stale_save_tests.rs), and the page shows the newer value and says so.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Page, WebSocketRoute } from '@playwright/test';
+import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 import { ownerOk } from './acp-fakes';
 import { expect, openWindow, stripOnTop, test, type Core } from './fixtures';
 import { openLevels, openSettings } from './settings-modal';
@@ -370,4 +370,141 @@ test('stale_save_codex_rule: the rule of the Codex resets shows its refusal', as
   await expect(body.locator('[data-row="usage.codex_reset_agent"]').getByRole('alert')).toContainText(CHANGED);
   await expect(ask.nth(0)).toBeChecked();
   expect(features(core)['usage.codex_reset_agent']).toBe('off');
+});
+
+const codexRow = async (page: Page) => {
+  const body = await open(page, 'usage');
+  await page.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
+  await page.locator('#s-usage details.u5-quiet-prefs summary').click();
+  return body.locator('[data-row="usage.codex_reset_agent"]');
+};
+const toDefaults = (body: Locator, section: string) => body.getByRole('region', { name: section }).getByRole('button', { name: /^Reset .* to defaults$/ });
+
+test('stale_save_codex_reset: a reset that another window overtook saves none of its five settings', async ({ app, core }) => {
+  elsewhere(core, { 'usage.codex_reset_agent': 'off', 'usage.codex_reset_weekly_only': false, 'usage.codex_reset_week_max': 5, 'usage.codex_reset_keep_last': false, 'usage.codex_reset_expiring': false });
+  const l = await link(app);
+  const row = await codexRow(app);
+  const ask = row.locator('input[name="cxr-agent"]');
+  await expect(ask.nth(0)).toBeChecked();
+  elsewhere(core, { 'usage.codex_reset_agent': 'allow' });
+  const theirs = features(core);
+  const reset = row.getByRole('button', { name: /^Reset / }).first();
+  await reset.click();
+  await expect(row.getByRole('alert')).toHaveText(CHANGED);
+  await expect(ask.nth(2)).toBeChecked();
+  await app.waitForTimeout(300);
+  expect(features(core), 'the policy is that of the other window').toEqual(theirs);
+  expect(l.saves).toHaveLength(1);
+  // The same reset on the policy that is now on the page: one save again.
+  await reset.click();
+  await expect.poll(() => Object.keys(features(core)).filter((k) => k.startsWith('usage.codex_reset_'))).toEqual([]);
+  await expect(ask.nth(1)).toBeChecked();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  expect(l.saves).toHaveLength(2);
+});
+
+test('stale_save_codex_reset_rule: a mode that another window set counts, also when this window shows its default', async ({ app, core }) => {
+  elsewhere(core, { 'usage.codex_reset_expiring': false });
+  const l = await link(app);
+  const row = await codexRow(app);
+  const reset = row.getByRole('button', { name: /^Reset / }).first();
+  await expect(reset).toBeVisible();
+  elsewhere(core, { 'usage.codex_reset_agent': 'allow' });
+  const theirs = features(core);
+  await reset.click();
+  await expect(row.getByRole('alert')).toHaveText(CHANGED);
+  await expect(row.locator('input[name="cxr-agent"]').nth(2)).toBeChecked();
+  await app.waitForTimeout(300);
+  expect(features(core), 'the exception stays off under Allow').toEqual(theirs);
+  expect(l.saves.map((patch) => patch.features)).toEqual([{ 'usage.codex_reset_expiring': null }]);
+});
+
+test('stale_save_section_reset: a reset of one changed setting sends that one, and its Undo touches no other', async ({ app, core }) => {
+  elsewhere(core, { 'browser.search_engine': 'bing' });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const engine = body.getByLabel('Search engine', { exact: true });
+  const reset = toDefaults(body, 'Browser defaults');
+  await expect(engine).toHaveValue('bing');
+  elsewhere(core, { 'browser.search_engine': 'kagi' });
+  await reset.click();
+  await expect(body.locator('[data-row="browserEngine"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(engine).toHaveValue('kagi');
+  await app.waitForTimeout(300);
+  await expect(undoLine(app), 'nothing was saved').toHaveCount(0);
+  expect(l.saves.map((patch) => patch.features)).toEqual([{ 'browser.search_engine': null }]);
+  await reset.click();
+  await expect.poll(() => features(core)['browser.search_engine']).toBeUndefined();
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  elsewhere(core, { 'browser.zoom': 150 });
+  await app.keyboard.press('Meta+z');
+  await expect.poll(() => features(core)['browser.search_engine']).toBe('kagi');
+  await expect(engine).toHaveValue('kagi');
+  await app.waitForTimeout(300);
+  await expect(undoLine(app).filter({ hasText: 'Could not undo' })).toHaveCount(0);
+  await expect(body.getByRole('alert')).toHaveCount(0);
+  expect(features(core)['browser.zoom']).toBe(150);
+});
+
+test('stale_save_section_reset_whole: several settings are reset and put back together, or not at all', async ({ app, core }) => {
+  const mine = { 'browser.search_engine': 'bing', 'browser.zoom': 120, 'browser.user_agent': 'safari' };
+  elsewhere(core, mine);
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const zoom = body.getByLabel('Default zoom', { exact: true });
+  const reset = toDefaults(body, 'Browser defaults');
+  await expect(zoom).toHaveValue('120');
+  elsewhere(core, { 'browser.zoom': 200 });
+  const theirs = features(core);
+  await reset.click();
+  await expect(body.locator('[data-row="browserZoom"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(zoom).toHaveValue('200');
+  await app.waitForTimeout(300);
+  expect(features(core)).toEqual(theirs);
+  await expect(undoLine(app)).toHaveCount(0);
+  const stored = () => Object.keys(mine).map((k) => features(core)[k]);
+  await reset.click();
+  await expect.poll(stored).toEqual([undefined, undefined, undefined]);
+  await expect(body.getByRole('alert')).toHaveCount(0);
+  // Undo of all three is one save, too: a newer value of one keeps all of them.
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  elsewhere(core, { 'browser.zoom': 90 });
+  await app.keyboard.press('Meta+z');
+  await expect(undoLine(app)).toContainText(`Could not undo: ${CHANGED}`);
+  expect(stored()).toEqual([undefined, 90, undefined]);
+  await reset.click();
+  await expect.poll(stored).toEqual([undefined, undefined, undefined]);
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect.poll(stored).toEqual([undefined, 90, undefined]);
+  expect(l.saves).toHaveLength(5);
+});
+
+test('stale_save_extensions_reset: the skill list and the switches are reset and put back in one save', async ({ app, core }) => {
+  ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled: false }, features: { 'extensions.enabled': [] } } });
+  const l = await link(app);
+  const body = await open(app, 'extensions');
+  const orch = body.getByRole('switch', { name: 'Orchestration skill for new sessions' });
+  const skill = body.locator('[data-row="ext:nunchiro"]').getByRole('switch');
+  await expect(orch).not.toBeChecked();
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect(orch).toBeChecked();
+  await expect(skill).toBeChecked();
+  expect(l.saves).toHaveLength(1);
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  elsewhere(core, { 'extensions.enabled': [] });
+  await app.keyboard.press('Meta+z');
+  await expect(undoLine(app)).toContainText(`Could not undo: ${CHANGED}`);
+  await expect(skill).not.toBeChecked();
+  await expect(orch, 'the switch stays with the list').toBeChecked();
+  // Undo of a save that still stands puts both back.
+  await orch.click();
+  await expect(orch).not.toBeChecked();
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect(orch).toBeChecked();
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect(orch).not.toBeChecked();
+  await expect(skill).not.toBeChecked();
+  await expect.poll(() => features(core)['extensions.enabled']).toEqual([]);
 });

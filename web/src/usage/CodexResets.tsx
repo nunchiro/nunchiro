@@ -10,7 +10,7 @@ import { accountName, type CoreClient, type UsageLimit } from '../api';
 import type { Key } from '../i18n';
 import { RadioCards, Reset, Row, Sec, Switch } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
-import { useCoreFeature, useSharedFlag } from '../settings/useFeatureSetting';
+import { changeTogether, useCoreFeature, useSharedFlag } from '../settings/useFeatureSetting';
 import './codex-resets.css';
 import { ErrorLine, rawError } from '../errors';
 
@@ -163,11 +163,11 @@ export function CodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
 
 function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
   const [on, setOn, onError] = useResetsOn(core);
-  const [mode, setMode, modeError, modeRetry] = useCoreFeature<Mode>('usage.codex_reset_agent', 'ask');
-  const [weekly, setWeekly, weeklyError, weeklyRetry] = useCoreFeature('usage.codex_reset_weekly_only', true);
-  const [max, setMax, maxError, maxRetry] = useCoreFeature('usage.codex_reset_week_max', 2);
-  const [keep, setKeep, keepError, keepRetry] = useCoreFeature('usage.codex_reset_keep_last', true);
-  const [expiring, setExpiring, expiringError, expiringRetry] = useCoreFeature('usage.codex_reset_expiring', true);
+  const [mode, setMode, modeError, modeRetry, , , , modeEdit] = useCoreFeature<Mode>('usage.codex_reset_agent', 'ask');
+  const [weekly, setWeekly, weeklyError, weeklyRetry, , , , weeklyEdit] = useCoreFeature('usage.codex_reset_weekly_only', true);
+  const [max, setMax, maxError, maxRetry, , , , maxEdit] = useCoreFeature('usage.codex_reset_week_max', 2);
+  const [keep, setKeep, keepError, keepRetry, , , , keepEdit] = useCoreFeature('usage.codex_reset_keep_last', true);
+  const [expiring, setExpiring, expiringError, expiringRetry, , , , expiringEdit] = useCoreFeature('usage.codex_reset_expiring', true);
   const unread = [modeRetry, weeklyRetry, maxRetry, keepRetry, expiringRetry].filter((retry) => retry !== undefined);
   return (
     <div id="s-codex-resets" className="cxr">
@@ -188,8 +188,9 @@ function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
           desc={t('usage.reset.agentDesc')}
           top
           setting="usage.codex_reset_agent"
-          // The mode and its four conditions go back together: the conditions are part of what "allow" means.
-          reset={<Reset t={t} label={t('usage.reset.agent')} show={mode !== 'ask' || !weekly || max !== 2 || !keep || !expiring} run={() => void Promise.all([setMode(null), setWeekly(null), setMax(null), setKeep(null), setExpiring(null)])} />}
+          // The mode and its four conditions go back in one save: the conditions are part of what "allow" means, so a
+          // newer value of one refuses them all, also when this window shows its default.
+          reset={<Reset t={t} label={t('usage.reset.agent')} show={mode !== 'ask' || !weekly || max !== 2 || !keep || !expiring} run={() => void changeTogether([[modeEdit, null], [weeklyEdit, null], [maxEdit, null], [keepEdit, null], [expiringEdit, null]], true)} />}
           extra={
             <>
               <ErrorLine t={t} error={modeError || weeklyError || maxError || keepError || expiringError} retry={unread.length ? () => unread.forEach((retry) => retry()) : undefined} className="err" />

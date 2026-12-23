@@ -12,7 +12,7 @@ import { TABLES, type Key, type T } from '../i18n';
 import { ErrorLine } from '../errors';
 import { imeKey } from '../keys';
 import { registerSettingsPage, registerSettingsSection } from './registry';
-import { CHANGED, useCoreFeature, useFeatureSetting, type Undo } from '../settings/useFeatureSetting';
+import { CHANGED, changeTogether, useCoreFeature, useFeatureSetting, type Undo } from '../settings/useFeatureSetting';
 import { Reset, Row, Sec, SecReset, Seg, Select, Stepper, Switch, Why, WhyFix } from '../settings/shell/Row';
 import { PANE_URLS } from './macos-perms';
 import { SHOW_ON_AGENT_NAV } from '../pane/auto';
@@ -194,11 +194,11 @@ function Sites({ t }: { t: T }) {
 }
 
 function Defaults({ t }: { t: T }) {
-  const [engine, setEngine, engineError, engineRetry, engineRead, changeEngine] = useCoreFeature('browser.search_engine', 'google');
-  const [zoom, setZoom, zoomError, zoomRetry, zoomRead, changeZoom] = useCoreFeature('browser.zoom', 100);
+  const [engine, setEngine, engineError, engineRetry, engineRead, , , engineEdit] = useCoreFeature('browser.search_engine', 'google');
+  const [zoom, setZoom, zoomError, zoomRetry, zoomRead, , , zoomEdit] = useCoreFeature('browser.zoom', 100);
   const [viewport, setViewport, viewportError, viewportRetry, viewportRead, changeViewport] = useCoreFeature('browser.viewport', '1280x800');
-  const [appearance, setAppearance, appearanceError, appearanceRetry, , changeAppearance] = useCoreFeature('browser.appearance', 'app');
-  const [ua, setUa, uaError, uaRetry, , changeUa] = useCoreFeature('browser.user_agent', 'default');
+  const [appearance, setAppearance, appearanceError, appearanceRetry, , , , appearanceEdit] = useCoreFeature('browser.appearance', 'app');
+  const [ua, setUa, uaError, uaRetry, , , , uaEdit] = useCoreFeature('browser.user_agent', 'default');
   const [showPane, setShowPane] = useFeatureSetting(SHOW_ON_AGENT_NAV);
   const agentDiffers = showPane !== true || viewport !== '1280x800';
   const browsingDiffers = engine !== 'google' || zoom !== 100 || appearance !== 'app' || ua !== 'default';
@@ -210,10 +210,7 @@ function Defaults({ t }: { t: T }) {
     // The window's own part first: it goes back also when the core refuses the page size.
     return async () => (setShowPane(showPane), back?.());
   };
-  const resetBrowsing = async (): Promise<Undo | null> => {
-    const saved = (await Promise.all([changeEngine(null), changeZoom(null), changeAppearance(null), changeUa(null)])).filter((back) => back !== null);
-    return saved.length ? async () => void (await Promise.all(saved.map((back) => back()))) : null;
-  };
+  const resetBrowsing = () => changeTogether([[engineEdit, null], [zoomEdit, null], [appearanceEdit, null], [uaEdit, null]]);
   return (
     <>
       <PageSummary parts={[[t('summary.search'), engineRead && (ENGINES.find(([v]) => v === engine)?.[1] ?? engine)], [t('summary.zoom'), zoomRead && `${zoom} %`], [t('summary.viewport'), viewportRead && viewport.replace('x', ' × ')]]} />

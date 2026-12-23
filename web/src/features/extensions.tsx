@@ -161,16 +161,16 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const away = (here: boolean) => (here ? '' : 'ext-off');
   const anyOff = !!values && ((hooksHere && values.disable_hook_injection) || (skillsHere && (!skillOn || !values.orchestration.enabled)));
   const allOn = async (): Promise<Undo | null> => {
-    const was = values;
-    // The skill is part of a list that another window may have changed: refused, nothing else is reset.
-    const skillBack = skillsHere && !skillOn ? await changeEnabled([...new Set([...enabled, 'nunchiro'])]) : undefined;
-    if (!was || skillBack === null) return null;
-    if (!(await apply({ ...(hooksHere ? { disable_hook_injection: false } : {}), ...(skillsHere ? { orchestration: { enabled: true } } : {}) }))) return skillBack ?? null;
-    return async () => {
-      // The switches first: they go back also when the core refuses the list.
-      setValues(await patch({ ...(hooksHere ? { disable_hook_injection: was.disable_hook_injection } : {}), ...(skillsHere ? { orchestration: { enabled: was.orchestration.enabled } } : {}) }));
-      await skillBack?.();
-    };
+    // Only what is off, so that the Undo changes nothing else.
+    const hooks = hooksHere && !!values?.disable_hook_injection;
+    const orch = skillsHere && !values?.orchestration.enabled;
+    const to = (on: boolean): BasePatch => ({ ...(hooks ? { disable_hook_injection: !on } : {}), ...(orch ? { orchestration: { enabled: on } } : {}) });
+    if (!skillsHere || skillOn) return (await apply(to(true))) ? async () => setValues(await patch(to(false))) : null;
+    // The skill is part of a list that another window may have changed. The switches go in the same save: refused, nothing
+    // is reset.
+    const back = await changeEnabled([...new Set([...enabled, 'nunchiro'])], to(true), to(false));
+    load();
+    return back && (() => back().finally(load));
   };
   return (
     <Sec

@@ -11622,6 +11622,7 @@ mod handoff_one_writer_tests; // stop-first one-writer invariant on live Work It
 mod handoff_pick_tests; // OD28-01i: a hand-off's model and effort, checked and applied at the target's start
 use handoff_pick_tests::handoff_send;
 mod failed_send_tests; // the sender of a failed message is told, and a stopped row clears nothing
+mod hand_enter_tests; // a hand Enter ends the retries of a dropped message
 mod hands_fill_tests; // a saved sign-in goes into a field: the owner's click and the lock first, and no secret in the core
 mod hands_lifecycle_tests;
 mod hands_signin_tests; // the owner signs in by hand: the fence first, then the lock that outlives helper and core

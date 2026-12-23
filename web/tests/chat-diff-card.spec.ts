@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { append, chat, ChatCore, expect, openChat, rec, test } from './fixtures/chat/harness';
-import { openSessionFromPalette, stripOnTop, REPO, stripBeside } from './fixtures';
+import { openSessionFromPalette, readyOrStop, stripOnTop, REPO, stripBeside } from './fixtures';
 import { icon, sidebar } from './d5b';
 
 const BIN = path.join(REPO, 'target/debug/nunchiro');
@@ -84,7 +84,7 @@ class CardCore extends ChatCore {
 const test2 = test.extend<{ cc: CardCore }>({
   cc: async ({ page }, use, info) => {
     const core = new CardCore(`card-${info.workerIndex}-${info.testId.slice(0, 8)}`);
-    await core.ready();
+    await readyOrStop(core, info);
     await page.addInitScript((boot) => {
       window.__NUNCHIRO__ = boot;
       // Every request any socket of this window sends, and every diff.open.

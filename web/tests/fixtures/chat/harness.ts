@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { Core, REPO, expect, test as base } from '../../fixtures';
+import { Core, REPO, expect, readyOrStop, test as base } from '../../fixtures';
 
 const BIN = path.join(REPO, 'target/debug/nunchiro');
 export const TESTED = '2.1.310 (Claude Code)';
@@ -49,7 +49,7 @@ export class ChatCore extends Core {
 export const test = base.extend<{ chatCore: ChatCore }>({
   chatCore: async ({ page }, use, info) => {
     const core = new ChatCore(`chat-${info.workerIndex}-${info.testId}`);
-    await core.ready();
+    await readyOrStop(core, info);
     await page.addInitScript((boot) => {
       window.__NUNCHIRO__ = boot;
     }, core.boot());

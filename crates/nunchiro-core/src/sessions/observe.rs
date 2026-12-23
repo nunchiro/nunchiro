@@ -838,7 +838,17 @@ impl Sessions {
         id: String,
         event: String,
         payload: serde_json::Value,
+        marked: Result<(), String>, // `note_report`'s; a failure stops no step before its place
     ) -> Response {
+        // Ticket 1036: the status line's `rate_limits` (hook.rs `statusline`), kept for the session's account only;
+        // not an event of the session's state, so the queue never sees it.
+        if event == "StatusLine" {
+            return self.status_line(&id, &payload);
+        }
+        // The Mac's line for heavy work (`nunchiro hook mac`, sessions/mac.rs).
+        if event.starts_with("Mac") {
+            return self.mac_hook(&id, &event, &payload);
+        }
         let entry = self.entry(&id)?;
         if !entry.agent_live() {
             return Err("hook session is not running".into());
@@ -913,7 +923,7 @@ impl Sessions {
             )?);
         }
         self.outbox_sent(&id, &event, &payload);
-        self.note_outside(&id, &event, &payload)?;
+        marked?;
         if !self.stopped() {
             self.observe_events();
         }

@@ -35,6 +35,18 @@ pub(super) fn seat_marked_outside(home: &Path, meta: &Session) -> Option<Source>
     crate::team::outside(home, &crate::acp::runs_of(meta))
 }
 
+/// The mark of a tool report, before the core saves, observes or refuses anything: the agent read it all the same.
+pub(super) fn note_report(sessions: &Sessions, request: &Request) -> Result<(), String> {
+    match request {
+        Request::Session(crate::api::SessionReq::Hook { id, event, payload })
+            if sessions.entries.contains_key(id) =>
+        {
+            sessions.note_outside(id, event, payload)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Marks session `to` with what `from` passes on (`Sessions::passed_outside`).
 pub(super) fn pass_on(sessions: &Sessions, from: &str, to: &str) {
     if let Some(source) = sessions.passed_outside(from)

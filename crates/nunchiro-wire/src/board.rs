@@ -152,7 +152,8 @@ pub enum BoardReq {
         group: Option<String>,
         #[serde(default, rename = "ref")]
         reference: Option<String>,
-        #[serde(default)]
+        // `null` clears it, so "not named" is not written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         receipt: Option<Option<Receipt>>,
         #[serde(default)]
         waits_on: Option<Vec<String>>,

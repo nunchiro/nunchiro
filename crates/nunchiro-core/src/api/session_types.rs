@@ -15,7 +15,11 @@ pub enum BoardTaskRequest {
         group: Option<String>,
         #[serde(default, rename = "ref")]
         reference: Option<String>,
-        #[serde(default, deserialize_with = "crate::board::present")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "crate::board::present"
+        )]
         receipt: Option<Option<crate::board::Receipt>>,
         #[serde(default)]
         waits_on: Option<Vec<String>>,

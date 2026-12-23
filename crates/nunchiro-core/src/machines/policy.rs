@@ -1095,17 +1095,33 @@ pub struct PolicyPatch {
         deserialize_with = "meta::de_patch"
     )]
     pub display_name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "meta::de_patch")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::de_patch"
+    )]
     pub role_note: Option<Option<String>>,
-    #[serde(default, deserialize_with = "meta::de_patch")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::de_patch"
+    )]
     pub max_workers: Option<Option<u32>>,
-    #[serde(default, deserialize_with = "meta::de_patch")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::de_patch"
+    )]
     pub heavy_jobs: Option<Option<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Placement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pacing: Option<Pacing>,
-    #[serde(default, deserialize_with = "meta::de_patch")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::de_patch"
+    )]
     pub disk_low_gb: Option<Option<u32>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels_add: Vec<String>,

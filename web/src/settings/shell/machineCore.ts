@@ -15,7 +15,7 @@ export function isMutatingSettingsRequest(req: { op: string; [k: string]: unknow
     const patch = req.patch as Record<string, unknown> | undefined;
     if (!patch || typeof patch !== 'object') return false;
     return Object.entries(patch).some(([k, v]) => {
-      if (v === undefined || v === null) return false;
+      if (v === undefined || v === null || k === 'expected') return false; // `expected` alone only compares
       if (k === 'features' && typeof v === 'object') {
         return Object.keys(v as Record<string, unknown>).length > 0;
       }

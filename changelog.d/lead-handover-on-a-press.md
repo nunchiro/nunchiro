@@ -1,0 +1,3 @@
+- A Lead is no longer replaced by itself. It compacts its own context and goes on; a fresh Lead takes over only when you press Hand over now.
+- "Lead turn budget" and "Hand over at context" are gone from Settings > Team, from the Lead's instructions and from the Direction card. Values that you set before are ignored.
+- In Settings > Team, a rule that did not save says so on its own row.

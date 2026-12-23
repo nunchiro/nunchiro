@@ -2,7 +2,7 @@
 // (docs/design/settings-1103/final.html F.providers, F.prRow, F.repoNew, F.wtRows), in its row order.
 // Folder + Browse after Orca WorkspaceDirectorySetting.tsx, prefix after Orca GitPane.tsx (MIT; idea only, no code taken).
 import { PLAIN } from '../../plainText';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../../api';
 import { around, type T } from '../../i18n';
 import { KeyChip } from '../../KeyChip';
@@ -157,13 +157,14 @@ export function WorktreeRoot({ core, t }: { core: CoreClient; t: T }) {
   const { isRemote, machineReadOnly } = useScope();
   const [dir, setDir] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const refused = useRef<string | null>(null); // the refused folder: leaving the field does not send it again
   const take = (r: unknown) => setDir((r as Reply).settings.worktrees_dir ?? '');
   const load = () => void core.request({ op: 'quit_settings' }).then((r) => (take(r), setError('')), (e: Error) => setError(rawError(e)));
   useEffect(load, [core]);
   const save = (v: string) =>
     v.trim() === dir
       ? setError('')
-      : core.request({ op: 'quit_settings', patch: { worktrees_dir: v.trim() } }).then((r) => (take(r), setError('')), (e: Error) => setError(rawError(e)));
+      : core.request({ op: 'quit_settings', patch: { worktrees_dir: v.trim() } }).then((r) => (take(r), setError('')), (e: Error) => ((refused.current = v), setError(rawError(e))));
   const browse = () => pickFolder().then((p) => p && save(p), (e: Error) => setError(rawError(e)));
   return (
     <Row
@@ -187,8 +188,9 @@ export function WorktreeRoot({ core, t }: { core: CoreClient; t: T }) {
               disabled={machineReadOnly}
               defaultValue={dir}
               key={dir}
-              onBlur={(e) => void save(e.target.value)}
-              onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && e.currentTarget.blur())}
+              onChange={() => (refused.current = null)}
+              onBlur={(e) => e.target.value !== refused.current && void save(e.target.value)}
+              onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && ((refused.current = null), e.currentTarget.blur()))}
             />
             {!isRemote && (
               <button type="button" className="btn flat" onClick={() => void browse()}>

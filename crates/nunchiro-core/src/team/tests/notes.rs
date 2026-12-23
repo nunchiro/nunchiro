@@ -734,16 +734,9 @@ fn the_first_handover_starts_the_notes_and_each_handover_logs_a_line() {
         let _old = plain_coordinator(&reg, &home, &proj);
         assert!(!notes::exists(&proj), "no notes for small work");
         let note = format!("{}\n", open.id);
-        let first = turn_over(
-            &reg,
-            &log,
-            How::Now,
-            "turn budget as coordinator",
-            &note,
-            &proj,
-        )
-        .unwrap()
-        .expect("took over");
+        let first = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj)
+            .unwrap()
+            .expect("took over");
         assert!(matches!(
             crate::team::turnover::shown(&home, &first.session.id),
             Some(Turnover::TookOver {
@@ -887,28 +880,14 @@ fn the_windows_notes_ops_and_design_first_across_a_turnover() {
         let old = plain_coordinator(&reg, &home, &proj);
         let note = format!("{}\n", open.id);
         // The first handover starts the notes; the start line's Undo takes them back and is remembered.
-        let first = turn_over(
-            &reg,
-            &log,
-            How::Now,
-            "turn budget as coordinator",
-            &note,
-            &proj,
-        )
-        .unwrap()
-        .expect("took over");
+        let first = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj)
+            .unwrap()
+            .expect("took over");
         assert!(notes::exists(&proj));
         op("undo").unwrap();
         assert!(!notes::exists(&proj));
         fs::write(&log, "").unwrap();
-        let second = turn_over(
-            &reg,
-            &log,
-            How::Now,
-            "turn budget as coordinator",
-            &note,
-            &proj,
-        );
+        let second = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj);
         let second = second.unwrap().expect("took over again");
         assert!(!notes::exists(&proj), "an Undo is remembered");
         assert!(matches!(

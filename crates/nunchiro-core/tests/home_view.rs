@@ -299,7 +299,10 @@ fn home_view_digest_goal_card_and_read_only_reach() {
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     let kept = fs::read(&log).unwrap_or_default();
     let mut full = kept.clone();
-    full.extend(std::iter::repeat_n(b' ', 8 << 20));
+    full.extend(std::iter::repeat_n(
+        b' ',
+        nunchiro_core::room::LOG_MAX_BYTES as usize,
+    ));
     full.push(b'\n');
     fs::write(&log, &full).unwrap();
     task(

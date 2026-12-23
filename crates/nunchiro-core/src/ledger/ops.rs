@@ -995,15 +995,15 @@ pub(crate) fn serve(
                 .place
                 .as_deref()
                 .ok_or("name the project with --project")?;
-            // "Open as file": the file is written from the rules in force when it is not there yet.
-            if op == "playbook-file" {
-                let now_is = ledger.place(place);
-                if !crate::playbook::path(place).exists() {
-                    crate::playbook::written(place, &now_is);
-                }
-                return Ok(crate::api::Reply::Text {
-                    text: crate::playbook::path(place).display().to_string(),
+            // Two rules that are gone, from an old window: accepted, and what is stored stays as it is.
+            if matches!(op, "turn-budget" | "context-handover") {
+                return Ok(crate::api::Reply::Tasks {
+                    tasks: vec![],
+                    place: Some(ledger.place(place)),
                 });
+            }
+            if op == "playbook-file" {
+                return Ok(playbook_file(&ledger, place));
             }
             let text = ask.text.trim();
             if op == "default-branch" && !text.is_empty() && branch_tip(place, text).is_none() {

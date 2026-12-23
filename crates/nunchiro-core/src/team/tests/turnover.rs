@@ -67,67 +67,6 @@ fn the_check_needs_a_fresh_note_naming_every_open_task() {
     let _ = fs::remove_dir_all(proj);
 }
 
-/// A turn is one finished agent reply; a coordinator is due once its seat's finished turns reach the budget, and never
-/// with no budget.
-#[test]
-fn a_coordinator_is_due_at_its_turn_budget_and_never_without_one() {
-    use crate::sessions::Sessions;
-    let (home, proj) = (home(), self::home());
-    let (id, _log) = fake_lead(&home, &proj, "");
-    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
-    ticking(&reg, || {
-        let seat = open_seat(&reg, &id, None, None, Opener::Window)
-            .unwrap()
-            .session
-            .id;
-        until("the brief's turn ended", || {
-            reg.lock().unwrap().seat_idle(&seat)
-        });
-        let turns = || reg.lock().unwrap().queue.attention(&seat).completion_seq;
-        assert_eq!(turns(), 1, "the brief is the first turn");
-        let mut seen = std::collections::BTreeMap::new();
-        let mut due = |budget: Option<u32>| {
-            turnover::due(
-                &reg.lock().unwrap(),
-                std::slice::from_ref(&proj),
-                |_| budget,
-                &mut seen,
-            )
-        };
-        assert!(due(Some(3)).is_empty());
-        for n in 2..=3 {
-            reg.lock()
-                .unwrap()
-                .prompt_as_user(&seat, format!("say:turn {n}"))
-                .unwrap();
-            until("the turn ended", || {
-                turns() == n && reg.lock().unwrap().seat_idle(&seat)
-            });
-        }
-        assert_eq!(
-            due(Some(3)),
-            vec![turnover::Due::Ask(proj.clone(), seat.clone(), 3)]
-        );
-        assert!(due(Some(4)).is_empty());
-        assert!(due(None).is_empty(), "no budget, no turnover");
-        // First seen past its budget (just named, or a restart): said, not asked.
-        let mut fresh_eyes = std::collections::BTreeMap::new();
-        assert_eq!(
-            turnover::due(
-                &reg.lock().unwrap(),
-                std::slice::from_ref(&proj),
-                |_| Some(3),
-                &mut fresh_eyes
-            ),
-            vec![turnover::Due::Past(seat.clone(), 3, 3)]
-        );
-    });
-    let _ = reg.lock().unwrap().stop();
-    drop(reg);
-    let _ = fs::remove_dir_all(home);
-    let _ = fs::remove_dir_all(proj);
-}
-
 /// `until`, and on a timeout the sessions and what the fake agents received last, so a slow pass under load says
 /// where it stood.
 fn until_logged(
@@ -213,16 +152,9 @@ fn a_passed_check_hands_the_seat_to_a_fresh_session_with_the_note() {
             reg.lock().unwrap().seat_idle(&old)
         });
         let note = format!("Open: {} is with Search index.\n", open.id);
-        let fresh = turn_over(
-            &reg,
-            &log,
-            How::Now,
-            "turn budget as coordinator",
-            &note,
-            &proj,
-        )
-        .unwrap()
-        .expect("the check passed");
+        let fresh = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj)
+            .unwrap()
+            .expect("the check passed");
         assert_ne!(fresh.session.id, old);
         assert_eq!(
             reg.lock().unwrap().seat_of(&id),
@@ -276,15 +208,7 @@ fn a_failed_check_waits_and_finish_the_note_checks_again() {
             turnover::run(&reg, &proj, How::Finish, std::time::Duration::from_secs(1)).is_err()
         );
         let first = format!("{}: Japanese and Korean\n", named.id);
-        let out = turn_over(
-            &reg,
-            &log,
-            How::Now,
-            "turn budget as coordinator",
-            &first,
-            &proj,
-        )
-        .unwrap();
+        let out = turn_over(&reg, &log, How::Now, "starting a new Lead", &first, &proj).unwrap();
         assert!(out.is_none(), "the check failed");
         assert_eq!(
             reg.lock().unwrap().seat_of(&id),
@@ -302,17 +226,6 @@ fn a_failed_check_waits_and_finish_the_note_checks_again() {
         };
         assert_eq!(missing, ["the 100 ms check"]);
         assert!(written.is_some() && note.contains("Japanese and Korean"));
-        // Nothing new starts on its own: the old session is not due again while its card waits.
-        let mut seen = std::collections::BTreeMap::from([(old.clone(), 0)]);
-        assert!(
-            turnover::due(
-                &reg.lock().unwrap(),
-                std::slice::from_ref(&proj),
-                |_| Some(1),
-                &mut seen
-            )
-            .is_empty()
-        );
         // Ask it to finish the note: the missing task goes to the old session by id and title, then the check again.
         let both = format!("{first}{}: the 100 ms check\n", left.id);
         let asked = format!("not named in it: {} (the 100 ms check)", left.id);
@@ -346,7 +259,7 @@ fn start_anyway_takes_over_past_a_failed_check() {
             &reg,
             &log,
             How::Now,
-            "turn budget as coordinator",
+            "starting a new Lead",
             "nothing\n",
             &proj,
         )
@@ -485,311 +398,6 @@ pub(super) fn cleanup(
     let _ = fs::remove_dir_all(proj);
 }
 
-/// The context rule: at or past the place's share of the window, never when off or without a window, and at most
-/// once in four hours per place.
-#[test]
-fn the_context_handover_rule() {
-    use crate::session_context::Fill;
-    let fill = |used, window| Fill {
-        used,
-        window,
-        used_percentage: None,
-    };
-    let hour = 60 * 60 * 1000;
-    let now = 100 * hour;
-    assert_eq!(
-        turnover::context_ready(fill(160_000, 200_000), 80, None, now),
-        Some(80)
-    );
-    assert_eq!(
-        turnover::context_ready(fill(150_000, 200_000), 80, None, now),
-        None,
-        "75%"
-    );
-    assert_eq!(
-        turnover::context_ready(
-            Fill {
-                used: 320_000,
-                window: 1_000_000,
-                used_percentage: Some(80.0),
-            },
-            80,
-            None,
-            now
-        ),
-        Some(80),
-        "used_percentage drives handover even when used / window is 32%"
-    );
-    assert_eq!(
-        turnover::context_ready(
-            Fill {
-                used: 320_000,
-                window: 1_000_000,
-                used_percentage: Some(79.9),
-            },
-            80,
-            None,
-            now
-        ),
-        None,
-        "below threshold"
-    );
-    assert_eq!(
-        turnover::context_ready(fill(190_000, 200_000), 0, None, now),
-        None,
-        "off"
-    );
-    assert_eq!(
-        turnover::context_ready(fill(10, 0), 80, None, now),
-        None,
-        "no window"
-    );
-    assert_eq!(
-        turnover::context_ready(fill(190_000, 200_000), 90, Some(now - 3 * hour), now),
-        None,
-        "3 h since"
-    );
-    assert_eq!(
-        turnover::context_ready(fill(190_000, 200_000), 90, Some(now - 4 * hour), now),
-        Some(95)
-    );
-    assert_eq!(turnover::context_choice("75"), Ok(75));
-    assert_eq!(turnover::context_choice("85"), Ok(85));
-    assert_eq!(turnover::context_choice("50"), Ok(50));
-    assert_eq!(turnover::context_choice("95"), Ok(95));
-    assert!(turnover::context_choice("49").is_err());
-    assert!(turnover::context_choice("96").is_err());
-    assert_eq!(turnover::context_choice("none"), Ok(0));
-    assert_eq!(turnover::context_choice("0"), Ok(0));
-}
-
-/// A context handover that ended before a card of its own appeared clears the place's time (so a later pass tries
-/// again) and its placeholder ask, and says so in the room; one that already shows its own card keeps both.
-#[test]
-fn a_context_handover_that_did_not_happen_can_try_again() {
-    let (home, proj) = (home(), self::home());
-    let seat = "coordinator-seat";
-    let stamp = |at: Option<u64>| turnover::test_context_at(&home, &proj, at);
-    stamp(Some(7));
-    turnover::test_show(
-        &home,
-        seat,
-        Some(turnover::Turnover::Asking { turn: 3, asked: 7 }),
-    );
-    turnover::context_not_done(
-        &home,
-        &proj,
-        seat,
-        "the old session ended",
-        turnover::Reached::Nothing,
-    );
-    assert_eq!(stamp(None), None, "the time is cleared");
-    assert_eq!(turnover::shown(&home, seat), None, "the placeholder went");
-    let room = crate::room::Log::open(&home, &proj).read().unwrap();
-    assert!(
-        room.iter()
-            .any(|m| m.body.contains("did not happen (the old session ended)")),
-        "the room says so"
-    );
-    // A failed check's card is the handover's own: nothing is undone.
-    stamp(Some(9));
-    let failed = turnover::Turnover::Failed {
-        turn: 3,
-        asked: 9,
-        at: 10,
-        written: None,
-        missing: vec![],
-        note: String::new(),
-    };
-    turnover::test_show(&home, seat, Some(failed.clone()));
-    turnover::context_not_done(&home, &proj, seat, "x", turnover::Reached::Nothing);
-    assert_eq!(stamp(None), Some(9));
-    assert_eq!(turnover::shown(&home, seat), Some(failed));
-    turnover::forget(&home);
-    let _ = fs::remove_dir_all(home);
-    let _ = fs::remove_dir_all(proj);
-}
-
-/// The context handover's own thread: stopped before anything happened (no coordinator), the place's time is cleared;
-/// stopped after its ask went out (the old session closed while it wrote its note), the time only backs off, so the
-/// next pass does not ask again, and the room does not say it did not happen.
-#[test]
-fn a_context_handover_that_stopped_after_its_ask_backs_off() {
-    use crate::sessions::Sessions;
-    let (home, proj) = (home(), self::home());
-    let stamp = |at: Option<u64>| turnover::test_context_at(&home, &proj, at);
-    let room = || {
-        crate::room::Log::open(&home, &proj)
-            .read()
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect::<Vec<_>>()
-    };
-    let wait = std::time::Duration::from_secs(30);
-    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
-    stamp(Some(7));
-    turnover::context_turnover(&reg, &home, &proj, "no-seat", wait);
-    assert_eq!(stamp(None), None, "nothing happened: the time is cleared");
-    assert!(room().iter().any(|b| b.contains("did not happen")));
-    drop(reg);
-    let (_lead, log) = fake_lead(&home, &proj, ", \"held\"");
-    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
-    ticking(&reg, || {
-        let old = plain_coordinator(&reg, &home, &proj);
-        stamp(Some(7));
-        let lines = room().len();
-        std::thread::scope(|s| {
-            let run = s.spawn(|| turnover::context_turnover(&reg, &home, &proj, &old, wait));
-            until_logged(&reg, &log, "the old session got the ask", || {
-                fs::read_to_string(&log)
-                    .unwrap_or_default()
-                    .contains("context as coordinator is nearly full")
-            });
-            reg.lock().unwrap().close(&old, true, false).unwrap();
-            run.join().unwrap();
-        });
-        let now = crate::queue::now_ms();
-        let ready = |at: u64| {
-            turnover::context_ready(
-                crate::session_context::Fill {
-                    used: 190_000,
-                    window: 200_000,
-                    used_percentage: None,
-                },
-                90,
-                stamp(None),
-                at,
-            )
-        };
-        assert_eq!(ready(now), None, "not again on the next pass");
-        assert_eq!(ready(now + 11 * 60 * 1000), Some(95), "again in 10 minutes");
-        let said = room()[lines..].join("\n");
-        assert!(
-            said.contains("stopped after the coordinator was asked"),
-            "{said}"
-        );
-        assert!(!said.contains("did not happen"), "{said}");
-        assert_eq!(turnover::shown(&home, &old), None, "the placeholder went");
-    });
-    cleanup(reg, home, proj);
-}
-
-/// A coordinator whose context is past its place's share is chosen between turns only, never with a merge card waiting;
-/// its context handover asks for the note in context words, and the tasks and workers move to the fresh session with
-/// the note, as at the turn budget.
-#[test]
-fn a_full_context_hands_the_coordinator_over_with_its_work() {
-    use crate::sessions::Sessions;
-    let (home, proj) = (home(), self::home());
-    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
-    let open = task(&home, &proj, &lead, "the 100 ms check");
-    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
-    ticking(&reg, || {
-        let old = plain_coordinator(&reg, &home, &proj);
-        let worker = plain_session(&reg, &proj, "Builder · check");
-        attach_settled_worker(&reg, &worker, &old);
-        let places = [proj.clone()];
-        let pick = |fill: (u64, u64)| {
-            turnover::context_due(
-                &reg.lock().unwrap(),
-                &places,
-                |_| 80,
-                |_| {
-                    Some(crate::session_context::Fill {
-                        used: fill.0,
-                        window: fill.1,
-                        used_percentage: None,
-                    })
-                },
-                |_| None,
-                1,
-            )
-        };
-        // Read for nothing while the rule is off, nor while the coordinator is at work (a held turn).
-        let candidates =
-            |at: u32| turnover::context_candidates(&reg.lock().unwrap(), &places, |_| at);
-        assert!(candidates(0).is_empty(), "off");
-        assert_eq!(candidates(80), vec![(proj.clone(), old.clone())]);
-        reg.lock()
-            .unwrap()
-            .prompt_as_user(&old, "keep notes in .scratch/lead/handoff.md".into())
-            .unwrap();
-        until("the held turn runs", || {
-            !reg.lock().unwrap().seat_idle(&old)
-        });
-        assert!(candidates(80).is_empty(), "at work");
-        fs::write(log.with_extension("log.go"), "").unwrap();
-        until("the held turn ended", || {
-            reg.lock().unwrap().seat_idle(&old)
-        });
-        assert_eq!(candidates(80).len(), 1);
-        assert!(pick((100_000, 200_000)).is_empty(), "50% is not due");
-        assert_eq!(
-            pick((170_000, 200_000)),
-            vec![(proj.clone(), old.clone(), 85)]
-        );
-        // A merge card waiting in the place holds it.
-        let card = reg
-            .lock()
-            .unwrap()
-            .queue
-            .ask_owner(
-                &old,
-                crate::queue::OwnerAsk::Merge {
-                    task: open.id.clone(),
-                    title: open.title.clone(),
-                    place: proj.clone(),
-                    revision: "0".repeat(40),
-                    learned: vec![],
-                    reason: None,
-                },
-            )
-            .unwrap();
-        assert!(pick((170_000, 200_000)).is_empty(), "a merge waits");
-        reg.lock()
-            .unwrap()
-            .queue
-            .answer_owner(|i| i.id == card)
-            .unwrap();
-        assert_eq!(pick((170_000, 200_000)).len(), 1);
-        let note = format!("{}: the 100 ms check is next\n", open.id);
-        let fresh = turn_over(
-            &reg,
-            &log,
-            How::Context,
-            "context as coordinator is nearly full",
-            &note,
-            &proj,
-        )
-        .unwrap()
-        .expect("the check passed");
-        let new = fresh.session.id.clone();
-        assert_ne!(new, old);
-        assert_eq!(
-            work_of(&reg, &home, &proj),
-            (new.clone(), Some(new.clone()), Some(new.clone()), None),
-            "the task and the role moved"
-        );
-        assert_eq!(
-            reg.lock()
-                .unwrap()
-                .session_of(&worker)
-                .unwrap()
-                .parent
-                .as_deref(),
-            Some(new.as_str()),
-            "the worker moved"
-        );
-        until_logged(&reg, &log, "the fresh session got the note", || {
-            let logged = fs::read_to_string(&log).unwrap_or_default();
-            logged.contains("takes over as the coordinator")
-                && logged.contains(&format!("{}: the 100 ms check is next", open.id))
-        });
-    });
-    cleanup(reg, home, proj);
-}
-
 /// A seat's model and thinking level asked after its agent's handshake already ended (a fast agent answers before
 /// the start asks, as under load): applied at once, so its next prompt still goes instead of waiting for good.
 #[test]
@@ -840,16 +448,9 @@ fn a_named_coordinator_session_hands_its_role_tasks_and_workers_over() {
         attach_settled_worker(&reg, &worker, &old);
         assert_eq!(work_of(&reg, &home, &proj).0, old);
         let note = format!("{}: the 100 ms check is next\n", open.id);
-        let fresh = turn_over(
-            &reg,
-            &log,
-            How::Now,
-            "turn budget as coordinator",
-            &note,
-            &proj,
-        )
-        .unwrap()
-        .expect("the check passed");
+        let fresh = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj)
+            .unwrap()
+            .expect("the check passed");
         let new = fresh.session.id.clone();
         assert_ne!(new, old);
         assert_eq!(
@@ -878,7 +479,7 @@ fn a_named_coordinator_session_hands_its_role_tasks_and_workers_over() {
             let logged = fs::read_to_string(&log).unwrap_or_default();
             logged.contains("takes over as the coordinator")
                 && logged.contains(&format!("{}: the 100 ms check is next", open.id))
-                && logged.contains("Your turn budget is 150 turns")
+                && !logged.contains("turn budget")
         });
     });
     cleanup(reg, home, proj);
@@ -916,16 +517,9 @@ fn a_named_bot_seat_coordinates_on_through_its_new_seat() {
         });
         name_coordinator(&home, &proj, &old);
         let note = format!("{}\n", open.id);
-        let fresh = turn_over(
-            &reg,
-            &log,
-            How::Now,
-            "turn budget as coordinator",
-            &note,
-            &proj,
-        )
-        .unwrap()
-        .expect("the check passed");
+        let fresh = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj)
+            .unwrap()
+            .expect("the check passed");
         let new = fresh.session.id;
         assert_eq!(
             reg.lock().unwrap().seat_of(&bot),
@@ -960,7 +554,7 @@ fn a_failed_card_comes_back_after_a_restart() {
             &reg,
             &log,
             How::Now,
-            "turn budget as coordinator",
+            "starting a new Lead",
             "nothing\n",
             &proj,
         )
@@ -985,9 +579,9 @@ fn a_failed_card_comes_back_after_a_restart() {
     let _ = fs::remove_dir_all(proj);
 }
 
-/// The coordinator's brief says its turn budget once (the turnover enforces it), and nothing without a budget.
+/// The coordinator's brief names no turn budget and no context share, whatever an older version stored.
 #[test]
-fn the_brief_says_the_turn_budget_and_nothing_without_one() {
+fn the_brief_names_no_limit_of_the_lead() {
     let (home, proj) = (home(), self::home());
     let (id, _log) = fake_lead(&home, &proj, "");
     let brief = || {
@@ -996,21 +590,107 @@ fn the_brief_says_the_turn_budget_and_nothing_without_one() {
             .unwrap()
             .2
     };
-    assert_eq!(
-        brief()
-            .matches("Your turn budget is 150 turns; then a fresh session takes over with a checked handoff.")
-            .count(),
-        1
-    );
+    let clean =
+        |brief: String| !brief.contains("turn budget") && !brief.contains("% of your context");
+    assert!(clean(brief()));
     crate::ledger::Ledger::open(&home)
         .set_rule(&proj, |p| {
-            p.turn_budget = 0;
+            (p.turn_budget, p.context_handover) = (300, 60);
             Ok(())
         })
         .unwrap();
-    assert!(!brief().contains("Your turn budget is"));
+    assert!(clean(brief()));
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
+}
+
+/// No Lead is replaced without a press: a coordinator past an old turn budget, with an old context share stored too,
+/// goes on turn after turn; the loop shows no card, asks for no note and starts nothing, and the values stay stored.
+#[test]
+fn old_stored_limits_never_replace_a_lead() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, log) = fake_lead(&home, &proj, "");
+    let reg = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        let ledger = crate::ledger::Ledger::open(&home);
+        ledger
+            .set_rule(&proj, |p| {
+                p.turn_budget = 1;
+                p.context_handover = 50;
+                Ok(())
+            })
+            .unwrap();
+        for n in 2..=4 {
+            turnover::look_now(&home);
+            turnover::watch(&reg);
+            assert_eq!(turnover::shown(&home, &old), None, "before turn {n}");
+            reg.lock()
+                .unwrap()
+                .prompt_as_user(&old, format!("say:turn {n}"))
+                .unwrap();
+            until("the turn ended", || {
+                let s = reg.lock().unwrap();
+                s.queue.attention(&old).completion_seq == n && s.seat_idle(&old)
+            });
+        }
+        assert!(
+            !fs::read_to_string(&log)
+                .unwrap()
+                .contains(".scratch/lead/handoff.md"),
+            "no note was asked for"
+        );
+        let place = ledger.place(&proj);
+        assert_eq!(place.coordinator.as_deref(), Some(old.as_str()));
+        assert_eq!((place.turn_budget, place.context_handover), (1, 50));
+    });
+    let reg = std::sync::Arc::try_unwrap(reg).ok().unwrap();
+    cleanup(reg, home, proj);
+}
+
+/// A state file of an older version: its past-budget card is dropped, its raised budgets and context times stay in the
+/// file as they are (an older version reads them again), also when Keep answers a failed start.
+#[test]
+fn an_older_state_file_loses_only_its_past_budget_card() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, _log) = fake_lead(&home, &proj, "");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        turnover::forget(&home);
+        let file = home.join("turnover.json");
+        fs::write(
+            &file,
+            serde_json::json!({
+                "shown": {
+                    "gone": { "state": "past", "turn": 3, "budget": 2 },
+                    old.as_str(): { "state": "start_failed", "turn": 3, "asked": 1, "at": 2, "reason": "x", "anyway": false },
+                },
+                "kept": { old.as_str(): 7 },
+                "context_at": { "/some/place": 9 },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(turnover::shown(&home, "gone"), None);
+        assert!(matches!(
+            turnover::shown(&home, &old),
+            Some(Turnover::StartFailed { .. })
+        ));
+        turnover::window(&reg, &old, How::Keep).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "shown": {},
+                "kept": { old.as_str(): 7 },
+                "context_at": { "/some/place": 9 },
+            })
+        );
+    });
+    cleanup(reg, home, proj);
 }
 
 /// The window's ask comes only from the session that coordinates its place.
@@ -1030,11 +710,10 @@ fn the_window_asks_a_turnover_only_of_the_coordinator() {
     cleanup(reg, home, proj);
 }
 
-/// The loop: a coordinator first seen past its budget is told so (Keep raises its budget once); one that reaches it is
-/// asked once. A fresh start that fails is asked nothing again: its card offers Retry and Keep, nothing is left behind,
-/// and Retry takes over once the start works. A closed session's card goes.
+/// A fresh start that fails is asked nothing again: its card offers Retry and Keep, the loop leaves it up, nothing is
+/// left behind, and Retry takes over once the start works. A closed session's card goes.
 #[test]
-fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
+fn a_failed_start_waits_for_the_user() {
     use crate::sessions::Sessions;
     let (home, proj) = (home(), self::home());
     let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
@@ -1043,7 +722,7 @@ fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
     let asks = || {
         fs::read_to_string(&log)
             .unwrap_or_default()
-            .matches("turn budget as coordinator")
+            .matches("starting a new Lead")
             .count()
     };
     let pass = || {
@@ -1052,34 +731,6 @@ fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
     };
     ticking(&reg, || {
         let old = plain_coordinator(&reg, &home, &proj);
-        crate::ledger::Ledger::open(&home)
-            .set_rule(&proj, |p| {
-                p.turn_budget = 1; // the test's own budget, past the choices Settings offers
-                Ok(())
-            })
-            .unwrap();
-        // Named past its budget: said, not asked; Keep raises it once (to 2) and the line goes.
-        pass();
-        assert_eq!(
-            turnover::shown(&home, &old),
-            Some(Turnover::Past { turn: 1, budget: 1 })
-        );
-        assert_eq!(asks(), 0);
-        turnover::window(&reg, &old, How::Keep).unwrap();
-        assert_eq!(turnover::shown(&home, &old), None);
-        pass();
-        assert_eq!(turnover::shown(&home, &old), None, "kept");
-        // Its next turn reaches the raised budget: asked once.
-        reg.lock()
-            .unwrap()
-            .prompt_as_user(&old, "say:more".into())
-            .unwrap();
-        until("the turn ended", || {
-            let s = reg.lock().unwrap();
-            s.queue.attention(&old).completion_seq == 2 && s.seat_idle(&old)
-        });
-        pass();
-        until("asked for its note", || asks() == 1);
         // The agent can no longer start (its entry changed, so it is not approved): the fresh start fails.
         let agents = fs::read_to_string(home.join("agents.toml")).unwrap();
         fs::write(
@@ -1087,23 +738,13 @@ fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
             agents.replace("\"held\"]", "\"held\", \"x\"]"),
         )
         .unwrap();
-        let file = proj.join(turnover::NOTE);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, format!("{}\n", open.id)).unwrap();
-        fs::write(log.with_extension("log.go"), "").unwrap();
-        until("the start failed", || {
-            matches!(
-                turnover::shown(&home, &old),
-                Some(Turnover::StartFailed { .. })
-            )
-        });
-        // The failed start's hand-off ends just after its card shows (the passes slept 2 s each before `look_now`).
-        until("the failed start's hand-off ended", || {
-            !crate::team::handover::HANDING
-                .lock()
-                .unwrap()
-                .contains(old.as_str())
-        });
+        let note = format!("{}\n", open.id);
+        let out = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj).unwrap();
+        assert!(out.is_none());
+        assert!(matches!(
+            turnover::shown(&home, &old),
+            Some(Turnover::StartFailed { .. })
+        ));
         for _ in 0..2 {
             pass();
         }
@@ -1140,17 +781,11 @@ fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
         // A card of a session that closed goes at the next pass.
         let closed = plain_session(&reg, &proj, "Gone");
         name_coordinator(&home, &proj, &closed);
-        crate::ledger::Ledger::open(&home)
-            .set_rule(&proj, |p| {
-                p.turn_budget = 0;
-                Ok(())
-            })
-            .unwrap();
         let card = turn_over(
             &reg,
             &log,
             How::Now,
-            "turn budget as coordinator",
+            "starting a new Lead",
             "nothing\n",
             &proj,
         )
@@ -1219,7 +854,7 @@ fn held_start_child() {
             until("the old session got the ask", || {
                 fs::read_to_string(&log)
                     .unwrap_or_default()
-                    .contains("turn budget as coordinator")
+                    .contains("starting a new Lead")
             });
             let file = proj.join(turnover::NOTE);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1306,43 +941,19 @@ fn a_refusing_start_check_shows_the_failed_start_card_after_one_ask() {
     let asks = || {
         fs::read_to_string(&log)
             .unwrap_or_default()
-            .matches("turn budget as coordinator")
+            .matches("starting a new Lead")
             .count()
     };
     let pass = || {
-        std::thread::sleep(std::time::Duration::from_millis(2100));
+        turnover::look_now(&home);
         turnover::watch(&reg);
     };
     ticking(&reg, || {
         let old = plain_coordinator(&reg, &home, &proj);
-        crate::ledger::Ledger::open(&home)
-            .set_rule(&proj, |p| {
-                p.turn_budget = 2;
-                Ok(())
-            })
-            .unwrap();
-        pass(); // seen below its budget
         refusing_gate(&home);
-        reg.lock()
-            .unwrap()
-            .prompt_as_user(&old, "say:more".into())
-            .unwrap();
-        until("the turn ended", || {
-            let s = reg.lock().unwrap();
-            s.queue.attention(&old).completion_seq == 2 && s.seat_idle(&old)
-        });
-        pass();
-        until("asked for its note", || asks() == 1);
-        let file = proj.join(turnover::NOTE);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, format!("{}\n", open.id)).unwrap();
-        fs::write(log.with_extension("log.go"), "").unwrap();
-        until("the start failed", || {
-            matches!(
-                turnover::shown(&home, &old),
-                Some(Turnover::StartFailed { .. })
-            )
-        });
+        let note = format!("{}\n", open.id);
+        let out = turn_over(&reg, &log, How::Now, "starting a new Lead", &note, &proj).unwrap();
+        assert!(out.is_none());
         let Some(Turnover::StartFailed { reason, .. }) = turnover::shown(&home, &old) else {
             unreachable!()
         };
@@ -1361,107 +972,6 @@ fn a_refusing_start_check_shows_the_failed_start_card_after_one_ask() {
         );
     });
     let reg = std::sync::Arc::try_unwrap(reg).ok().unwrap();
-    cleanup(reg, home, proj);
-}
-
-/// Keep on a session far past its budget raises its limit to its turns plus one budget: one press clears it.
-#[test]
-fn one_keep_clears_a_session_far_past_its_budget() {
-    use crate::sessions::Sessions;
-    let (home, proj) = (home(), self::home());
-    let (_lead, _log) = fake_lead(&home, &proj, "");
-    let reg = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
-    let pass = || {
-        std::thread::sleep(std::time::Duration::from_millis(2100));
-        turnover::watch(&reg);
-    };
-    ticking(&reg, || {
-        let old = plain_coordinator(&reg, &home, &proj);
-        for n in 2..=5 {
-            reg.lock()
-                .unwrap()
-                .prompt_as_user(&old, format!("say:turn {n}"))
-                .unwrap();
-            until("the turn ended", || {
-                let s = reg.lock().unwrap();
-                s.queue.attention(&old).completion_seq == n && s.seat_idle(&old)
-            });
-        }
-        crate::ledger::Ledger::open(&home)
-            .set_rule(&proj, |p| {
-                p.turn_budget = 2;
-                Ok(())
-            })
-            .unwrap();
-        pass();
-        assert_eq!(
-            turnover::shown(&home, &old),
-            Some(Turnover::Past { turn: 5, budget: 2 })
-        );
-        turnover::window(&reg, &old, How::Keep).unwrap();
-        pass();
-        assert_eq!(turnover::shown(&home, &old), None, "one Keep is enough");
-    });
-    let reg = std::sync::Arc::try_unwrap(reg).ok().unwrap();
-    cleanup(reg, home, proj);
-}
-
-#[test]
-fn automatic_bot_turnover_keeps_place_breaker_open() {
-    automatic_turnover(How::Budget, true);
-}
-
-#[test]
-fn automatic_named_turnover_keeps_place_breaker_open_until_owner_start() {
-    automatic_turnover(How::Context, false);
-}
-
-fn automatic_turnover(how: How, bot: bool) {
-    let (home, proj) = (home(), self::home());
-    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
-    let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
-    ticking(&reg, || {
-        let (old, ask) = if bot {
-            let old = open_seat(&reg, &lead, None, None, Opener::Window)
-                .unwrap()
-                .session
-                .id;
-            until("the brief's turn ended", || {
-                reg.lock().unwrap().seat_idle(&old)
-            });
-            (old, "turn budget as coordinator")
-        } else {
-            (
-                plain_coordinator(&reg, &home, &proj),
-                "context as coordinator is nearly full",
-            )
-        };
-        let ledger = crate::ledger::Ledger::open(&home);
-        for _ in 0..crate::ledger::SAFETY_LIMIT {
-            ledger.admit_place_start(&proj, true, 1).unwrap();
-        }
-        assert!(
-            ledger
-                .admit_place_start(&proj, true, 1)
-                .unwrap_err()
-                .contains("start_breaker_open")
-        );
-        let file = home.join("place-starts.json");
-        let paused = fs::read(&file).unwrap();
-        let fresh = turn_over(&reg, &log, how, ask, "No open tasks.\n", &proj)
-            .unwrap()
-            .unwrap();
-        assert_ne!(fresh.session.id, old);
-        assert_eq!(fs::read(&file).unwrap(), paused);
-        if !bot {
-            assert!(
-                open_seat(&reg, &lead, None, None, Opener::Window)
-                    .unwrap()
-                    .started
-            );
-            ledger.admit_place_start(&proj, true, 1).unwrap();
-        }
-    });
     cleanup(reg, home, proj);
 }
 

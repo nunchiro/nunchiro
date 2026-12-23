@@ -481,16 +481,23 @@ pub(crate) fn judge_task(
     crate::judge::run(judge, &trees, home, crate::judge::LIMIT, &log)
 }
 
-/// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The
-/// turn budget joins it with the turnover that acts on it.
+/// The room line a session gets when the user names it the coordinator: its place, the rules and where to start.
 pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String {
-    let budget = crate::team::turnover::budget_line(Some(p.turn_budget).filter(|b| *b > 0))
-        .map(|l| format!(" {l}"))
-        .unwrap_or_default();
     format!(
-        "The user made this session the coordinator of {name}. {}{budget} Run `nunchiro task list` first.",
+        "The user made this session the coordinator of {name}. {} Run `nunchiro task list` first.",
         rule_sentences(p, project)
     )
+}
+
+/// "Open as file": the playbook file's path, the file written from the rules in force when it is not there yet.
+pub(crate) fn playbook_file(ledger: &Ledger, place: &Path) -> crate::api::Reply {
+    let file = crate::playbook::path(place);
+    if !file.exists() {
+        crate::playbook::written(place, &ledger.place(place));
+    }
+    crate::api::Reply::Text {
+        text: file.display().to_string(),
+    }
 }
 
 /// The one refusal of every rule a session asks to change: the invariant.
@@ -603,20 +610,6 @@ pub(crate) fn rule(
             }
             p.unattended = text.into();
         }
-        "turn-budget" => {
-            let trimmed = text.trim();
-            let b = if trimmed == "none" || trimmed == "0" {
-                0
-            } else {
-                trimmed
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|n| (defaults::TURN_BUDGET_MIN..=defaults::TURN_BUDGET_MAX).contains(n))
-                    .ok_or("the coordinator turn budget is 1 to 1000, or none")?
-            };
-            p.turn_budget = b;
-        }
-        "context-handover" => p.context_handover = crate::team::turnover::context_choice(text)?,
         "proof" => {
             if !["claim", "core"].contains(&text) {
                 return Err("proof must be claim or core".into());

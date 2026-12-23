@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import { plainError } from '../errors';
 import type { T } from '../i18n';
-import { Reset, Row, Sec, Seg, Switch } from '../settings/shell/Row';
+import { Reset, Row, Sec, Seg, Switch, WhyFix } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
 import { useCoreFeature, useFeatureSetting } from '../settings/useFeatureSetting';
 import { registerSettingsSection } from './registry';
@@ -73,13 +73,13 @@ function CycleOrderRow({ t }: { t: T }) {
 
 function StripCreditsRow({ t }: { t: T }) {
   const { isRemote, localCore } = useScope();
-  const [on, set, error] = useCoreFeature(STRIP_CREDITS, false, isRemote ? localCore : undefined);
+  const [on, set, error, retry] = useCoreFeature(STRIP_CREDITS, false, isRemote ? localCore : undefined);
   return (
     <Sec label={t('field.stripAgentCredits')}>
       <Row
         label={t('field.stripAgentCredits')}
         chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
-        desc={error ? <span role="alert" title={error}>{plainError(t, error)}</span> : t('smallRows.stripDesc')}
+        desc={error ? <span role="alert" title={error}>{plainError(t, error)} {retry && <WhyFix label={t('settings.kit.retry')} run={retry} />}</span> : t('smallRows.stripDesc')}
         reset={!isRemote && <Reset t={t} label={t('field.stripAgentCredits')} show={on !== false} run={() => void set(null)} />}
         control={<Switch label={t('field.stripAgentCredits')} setting="stripAgentCredits" checked={on} disabled={isRemote} onChange={(v) => void set(v)} />}
       />

@@ -6,7 +6,7 @@ use nunchiro_core::{
     api::*,
     extensions::{ENABLED_KEY, HookLine, Item, enabled},
 };
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 const USAGE: &str = "usage: nunchiro extensions list [--json] | show <id> [<path>] | new <name> --about \"<one line>\" [--hook] | on <id> [--yes] | off <id> | mcp | mcp add <name> [--project <dir> | --home-only] -- <command> [<arg>...] | mcp remove <name>";
 
@@ -226,13 +226,13 @@ pub fn run(
             }
             on.push(id.to_string());
             // Ticket 456: asked above (or --yes after the list), so the core is told it was confirmed.
-            save(home, on, Some(vec![id.to_string()]))?;
+            save(home, &settings, on, Some(vec![id.to_string()]))?;
             println!("{id} is on for new sessions");
         }
         ["off", id] => {
             find(&items, id)?;
             on.retain(|e| e != id);
-            save(home, on, None)?;
+            save(home, &settings, on, None)?;
             println!("{id} is off for new sessions");
         }
         _ => return Err(USAGE.into()),
@@ -353,14 +353,27 @@ fn set_own(home: &Path, id: &str, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn save(home: &Path, on: Vec<String>, confirmed: Option<Vec<String>>) -> Result<(), String> {
+/// Saves the whole list, built on the one in `read`: refused when the list changed since, as it can during the question.
+fn save(
+    home: &Path,
+    read: &LifetimeSettings,
+    on: Vec<String>,
+    confirmed: Option<Vec<String>>,
+) -> Result<(), String> {
+    let seen = |tags: &BTreeMap<_, _>| (ENABLED_KEY.to_string(), tags.get(ENABLED_KEY).cloned());
     let patch = LifetimePatch {
         features: Some([(ENABLED_KEY.to_string(), on.into())].into()),
         extensions_confirmed: confirmed,
+        expected: read.feature_tags.as_ref().map(|tags| [seen(tags)].into()),
         ..Default::default()
     };
-    super::call(home, Request::QuitSettings { patch })?;
-    Ok(())
+    match super::call(home, Request::QuitSettings { patch }) {
+        Err(e) if e == "setting_changed" => Err(
+            "the list of extensions changed meanwhile, so nothing was saved; run the command again"
+                .into(),
+        ),
+        reply => reply.map(|_| ()),
+    }
 }
 
 fn find<'a>(items: &'a [Item], id: &str) -> Result<&'a Item, String> {

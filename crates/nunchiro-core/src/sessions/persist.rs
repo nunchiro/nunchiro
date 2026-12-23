@@ -239,14 +239,7 @@ impl Sessions {
         if replayed {
             queue.flush()?; // ticket 1133: the replayed ids, which `replay` alone does not save
         }
-        // V2-1b: a reattached session's items stay waiting, marked as restored until fresh evidence proves them;
-        // r3 (S2): so do items the journal replay above raised again (a hook that fired while no core ran).
-        for id in &kept {
-            queue.checking(id)?;
-        }
-        for entry in entries.values().filter(|e| !kept.contains(&e.meta.id)) {
-            queue.close(&entry.meta.id, entry.meta.state == SessionState::Failed)?;
-        }
+        settle_kept(home, &entries, &kept, &mut queue)?;
         let tree = crate::tree::Tree::load(home);
         if let Err(error) = &tree {
             eprintln!("{error}");
@@ -752,6 +745,27 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
     }
 }
 
+/// What a start does with each stored row: one that runs on keeps its items, one that ended closes them.
+fn settle_kept(
+    home: &Path,
+    entries: &BTreeMap<String, Entry>,
+    kept: &std::collections::BTreeSet<String>,
+    queue: &mut Queue,
+) -> Result<(), String> {
+    // V2-1b: a reattached session's items stay waiting, marked as restored until fresh evidence proves them;
+    // r3 (S2): so do items the journal replay above raised again (a hook that fired while no core ran).
+    for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
+        queue.checking(&entry.meta.id)?;
+    }
+    for entry in entries.values().filter(|e| !kept.contains(&e.meta.id)) {
+        queue.close(&entry.meta.id, entry.meta.state == SessionState::Failed)?;
+    }
+    // Last: in a nearly full file this must not take the room of a write above, which would stop the start.
+    for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
+        clear_false_failed(home, entry, queue);
+    }
+    Ok(())
+}
 fn register_entries(
     queue: &mut Queue,
     entries: &BTreeMap<String, Entry>,
@@ -767,6 +781,48 @@ fn register_entries(
         queue.set_hold_cap(&entry.meta.id, cap);
     }
     Ok(())
+}
+/// A core from before `refresh` stopped at `leave` marked every session it handed over as failed. Only a session whose
+/// row was saved running comes back here, and a real failure is saved with its own state, so a mark on one is false
+/// when its program runs too: its holder just answered the attach (`pty`), the recorded process lives, it did not end
+/// in its shell (its marker), and no card says why it ended. The holder is asked nothing more: a silent one would hold
+/// the registry lock for seconds, and its silence proves nothing.
+/// In doubt the mark stays until the session is resumed (`Queue::prepare_resume`), also when the queue cannot be saved:
+/// that stops no start.
+fn clear_false_failed(home: &Path, entry: &Entry, queue: &mut Queue) {
+    let id = &entry.meta.id;
+    let no_marker = || {
+        fs::symlink_metadata(ended_marker(home, id))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    let runs = queue.attention(id).failed
+        && entry.meta.problem.is_none()
+        && no_marker()
+        && (entry.pty.as_ref()).is_some_and(|p| {
+            (p.agent_started()).is_some_and(|started| crate::peer::is_same(p.pid(), started))
+        });
+    if !runs {
+        return;
+    }
+    match queue.clear_failed(id) {
+        Ok(()) => eprintln!("session {id}: runs on; the failed mark of the last core is cleared"),
+        Err(e) => eprintln!("session {id}: failed mark not cleared: {e}"),
+    }
+}
+/// `refresh`'s next try on a session kept unattached.
+pub(super) fn attach_again(home: &Path, entry: &mut Entry, queue: &mut Queue) -> bool {
+    let Some(stale) = &entry.stale else {
+        return false;
+    };
+    let (record, pid, started) = (stale.record.clone(), stale.pid, stale.started);
+    let run_start = stale.run_start;
+    // Under the registry lock: a short bound, so a silent holder costs little per retry. Its `linked` was resolved at
+    // `open`, which kept this entry (`reattach` keeps a holder it could not attach while its agent runs, and only
+    // those are retried here).
+    let wait = std::time::Duration::from_millis(200);
+    let kept = reattach(entry, &record, pid, started, run_start, wait, false);
+    clear_false_failed(home, entry, queue);
+    kept
 }
 /// V2-1b: takes a session whose holder outlived the last core back; `true` when it runs (attached, or kept unattached
 /// while its agent runs). A holder of this protocol is attached; one of another protocol keeps its agent with a status

@@ -1,6 +1,9 @@
 use super::*;
 use crate::room::Message;
+mod full;
 mod lead_first;
+#[cfg(feature = "measure")]
+mod limit;
 mod speaker;
 
 /// Agent sessions that are shell scripts: `cat` prints every byte typed into it, so the screen shows what reached
@@ -645,7 +648,7 @@ fn msg(
         question: None,
     }
 }
-// A room at its 10000-message cap, nearly every ask answered (by a reply, a plain message from the asked seat, a
+// A room of about 10,000 messages, nearly every ask answered (by a reply, a plain message from the asked seat, a
 // timeout or `lost`): the scan finds the open ones, the same ones `open_ask` finds, in one pass over the log.
 #[test]
 fn the_timeout_scan_is_one_pass_and_agrees_with_open_ask() {

@@ -169,7 +169,7 @@ struct PreM2Place {
     reviewer_family: bool,
     #[serde(default = "super::defaults::budget_default")]
     turn_budget: u32,
-    #[serde(default = "crate::team::turnover::context_default")]
+    #[serde(default = "super::defaults::context_default")]
     context_handover: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     direction: Option<crate::ledger::goal::Direction>,

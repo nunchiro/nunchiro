@@ -52,7 +52,12 @@ impl Sessions {
             self.queue.connect(queue::now_ms());
         }
     }
+    /// Refused once `leave` handed the terminals over: a pass would read every session it left running as lost, and
+    /// store that for the next core (failed marks, closed side chats, start strikes). The tick stops at `stopped`.
     pub(super) fn refresh(&mut self) -> Result<(), String> {
+        if self.left {
+            return Err("core is stopping".into());
+        }
         self.observe_board();
         self.refresh_unsaved(false)?;
         self.save_unsaved()
@@ -135,24 +140,7 @@ impl Sessions {
                         && std::time::Instant::now() >= stale.retry
                     {
                         stale.retry = std::time::Instant::now() + STALE_RETRY;
-                        let (record, pid, started, run_start) = (
-                            stale.record.clone(),
-                            stale.pid,
-                            stale.started,
-                            stale.run_start,
-                        );
-                        // Under the registry lock: a short bound, so a silent holder costs little per retry. Its
-                        // `linked` was resolved at `open`, which kept this entry (`persist::reattach` keeps a
-                        // holder it could not attach while its agent runs, and only those are retried here).
-                        changed |= reattach(
-                            entry,
-                            &record,
-                            pid,
-                            started,
-                            run_start,
-                            std::time::Duration::from_millis(200),
-                            false,
-                        );
+                        changed |= super::persist::attach_again(&self.home, entry, &mut self.queue);
                     }
                     continue;
                 }

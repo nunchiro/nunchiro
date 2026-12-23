@@ -109,21 +109,6 @@ export function TurnoverCard({ t, session, shown }: { t: T; session: Session; sh
         <ErrorLine t={t} error={error} />
       </div>
     );
-  if (to?.state === 'past')
-    return (
-      <div className="cin to-wrap" data-turnover="past">
-        <div className="to-quiet" role="status">
-          <span className="in">
-            <Svg d={ICON.swap} />
-            <span>{t('turnover.past', { name: session.label, n: to.budget })}</span>
-            <button type="button" className="to-link" disabled={busy} onClick={() => act('keep')}>
-              {t('turnover.keepIt')}
-            </button>
-          </span>
-        </div>
-        <ErrorLine t={t} error={error} />
-      </div>
-    );
   if (to?.state === 'start_failed')
     return (
       <div className="cin to-wrap" data-turnover="start_failed">

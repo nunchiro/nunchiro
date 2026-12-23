@@ -163,7 +163,7 @@ export function LevelRule({ t, table, draft, setDraft }: { t: PageContext['t']; 
  *  A row whose three levels are the same says so. A changed row has the kit's row reset, the card its "Reset to
  *  defaults" (tickets 311, 453), so nothing here is a disabled button. */
 export function LevelTable({ t, core, agents }: { t: PageContext['t']; core: PageContext['core']; agents: AcpRow[] }) {
-  const [table, set, error] = useCoreFeature<Table>(LEVELS_KEY, {});
+  const [table, set, error, retry, , change] = useCoreFeature<Table>(LEVELS_KEY, {});
   const [open, setOpen] = useState(false);
   // The rows, chips and menus of the window follow the table at once (not the empty one this starts with, before the
   // core's answer: the window already has the stored table).
@@ -184,8 +184,8 @@ export function LevelTable({ t, core, agents }: { t: PageContext['t']; core: Pag
   const lines = rows.filter((r) => r.key === 'claude' || changed(r.key));
   return (
     <>
-    <Sec id="h-levels" title={t('level.table')} action={open && <SecReset t={t} section={t('level.table')} show={rows.some((r) => changed(r.key))} run={() => write({})} undo={() => write(table)} />}>
-      <ErrorLine t={t} error={error} />
+    <Sec id="h-levels" title={t('level.table')} action={open && <SecReset t={t} section={t('level.table')} show={rows.some((r) => changed(r.key))} run={() => change(null)} />}>
+      <ErrorLine t={t} error={error} retry={retry} />
       <Row
         setting="levels"
         className="team-lvline"
@@ -275,7 +275,7 @@ export function LevelTable({ t, core, agents }: { t: PageContext['t']; core: Pag
  *  shortcut: Claude's row only; draw the row of each role's agent when roles run another agent by default. */
 const WORKERS_KEY = 'team.workers'; // team.rs WORKERS_KEY
 function WorkerModelRows({ t, table }: { t: PageContext['t']; table: Table }) {
-  const [rule, set, error] = useCoreFeature<{ level?: Level; level_max?: Level }>(WORKERS_KEY, {});
+  const [rule, set, error, retry] = useCoreFeature<{ level?: Level; level_max?: Level }>(WORKERS_KEY, {});
   const put = (k: 'level' | 'level_max', v: string) => {
     const next = { ...rule, [k]: isLevel(v) ? v : undefined };
     void set(next.level || next.level_max ? next : null);
@@ -287,7 +287,7 @@ function WorkerModelRows({ t, table }: { t: PageContext['t']; table: Table }) {
   ));
   return (
     <>
-      <ErrorLine t={t} error={error} />
+      <ErrorLine t={t} error={error} retry={retry} />
       <Row
         setting="workers-level"
         icon={<Info t={t} label={t('level.workers')} text={t('level.workersNote')} />}

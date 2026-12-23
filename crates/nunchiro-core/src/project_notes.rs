@@ -1073,10 +1073,10 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
 
 // ---- the operations ----------------------------------------------------------------------------------------------
 
-/// A project lead's rules in its brief: the place's rules with the turn budget's sentence, then the project notes once
-/// the place has them (their paths and whose each decision is).
+/// A project lead's rules in its brief: the place's rules, then the project notes once the place has them
+/// (their paths and whose each decision is).
 pub(crate) fn lead_rules(home: &Path, p: &Path) -> String {
-    let rules = crate::team::turnover::rules_with_budget(&crate::ledger::Ledger::open(home), p);
+    let rules = crate::ledger::rule_sentences(&crate::ledger::Ledger::open(home).place(p), p);
     match paths_line(home, p, false) {
         Some(notes) => format!("{rules} {notes}"),
         None => rules,

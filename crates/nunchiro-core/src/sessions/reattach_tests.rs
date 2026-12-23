@@ -1125,3 +1125,319 @@ fn reattached_legacy_codex_session_caps_hook_hold_at_thirty_minutes() {
     let _ = agent.wait();
     let _ = fs::remove_dir_all(home);
 }
+
+/// What a core does that hands its sessions to the next one while a request still waited on its lock: the caller of
+/// that request is looked up after the terminals are gone.
+fn wind_down(core: &mut Sessions) {
+    core.leave().unwrap();
+    core.live_leaders().expect("the caller is still looked up");
+}
+/// As the wind-down of a core before this repair left it in queue.json.
+fn false_mark(core: &mut Sessions, id: &str) {
+    core.queue.close(id, true).unwrap();
+}
+fn failed(core: &Sessions, id: &str) -> bool {
+    core.queue.attention(id).failed
+}
+/// As a start leaves a session whose holder was busy: the agent runs, the next try to attach is a minute away.
+pub(super) fn unattach(core: &mut Sessions, id: &str) {
+    let entry = core.entries.get_mut(id).unwrap();
+    let pty = entry.pty.take().unwrap();
+    entry.stale = Some(Stale {
+        record: pty.holder().clone(),
+        pid: pty.pid(),
+        started: pty.agent_started(),
+        run_start: 0,
+        retry: Instant::now() + Duration::from_secs(60),
+        busy: 0,
+    });
+    pty.leave();
+}
+
+/// A replaced core marks none of the sessions it hands over: not failed, their turn goes on, a side chat stays open,
+/// and a seat with no turn yet gets no start strike on its task.
+#[test]
+fn a_request_in_the_wind_down_marks_no_session_failed() {
+    let home = scratch("wind-down");
+    let mut core = Sessions::open(&home).unwrap();
+    let ids: Vec<String> = (0..3)
+        .map(|_| shell(&mut core, &home, &["/bin/cat"]).id)
+        .collect();
+    let (busy, fresh, side) = (&ids[0], &ids[1], &ids[2]);
+    core.queue.acp_turn(busy, true).unwrap();
+    let meta = &mut core.entries.get_mut(side).unwrap().meta;
+    (meta.side_chat, meta.side_parent) = (true, Some(busy.clone()));
+    let ledger = crate::ledger::Ledger::open(&home);
+    let task = ledger.make(&home, None, "Port", &[], false, 1).unwrap().0;
+    ledger
+        .seat_on(&task.id, fresh, "w1", None, 1, &|_| true)
+        .unwrap();
+    wind_down(&mut core);
+    for id in &ids {
+        assert!(!failed(&core, id), "marked failed in the wind-down");
+        assert_eq!(core.entries[id].meta.state, SessionState::Running);
+    }
+    let strikes = ledger.standing(fresh).unwrap().unwrap().watch.breaker;
+    assert_eq!(strikes, 0, "a start strike for a seat that runs on");
+    assert!(core.refresh().is_err(), "a late request is refused");
+    drop(core);
+    let mut core = Sessions::open(&home).unwrap();
+    for id in &ids {
+        let s = snapshot(&mut core, id);
+        assert_eq!(s.listed_state(), SessionState::Running);
+        assert!(!s.attention.failed && s.problem.is_none());
+    }
+    assert!(core.queue.attention(busy).working, "its turn goes on");
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A session that really failed says so after the core is replaced, whether it ended before or while no core ran.
+#[test]
+fn a_session_that_failed_around_a_swap_still_says_so() {
+    let home = scratch("swap-real");
+    let mut core = Sessions::open(&home).unwrap();
+    let before = shell(&mut core, &home, &["/bin/cat"]);
+    let during = shell(&mut core, &home, &["/bin/cat"]);
+    for id in [&before.id, &during.id] {
+        // A shell gets no card for its exit code.
+        core.entries.get_mut(id).unwrap().meta.kind = AgentKind::Claude;
+    }
+    let end = |s: &Session| unsafe { libc::kill(s.pid.unwrap() as i32, libc::SIGKILL) };
+    let ended = |core: &mut Sessions, id: &str| {
+        wait("its end seen", || {
+            core.tick().unwrap();
+            core.entries[id].meta.state != SessionState::Running
+        });
+    };
+    end(&before);
+    ended(&mut core, &before.id);
+    assert!(core.entries[&before.id].meta.problem.is_some());
+    wind_down(&mut core);
+    end(&during);
+    drop(core);
+    let mut core = Sessions::open(&home).unwrap();
+    ended(&mut core, &during.id);
+    for id in [&before.id, &during.id] {
+        assert!(snapshot(&mut core, id).problem.is_some(), "its card");
+    }
+    // A core that serves on still marks a session whose terminal is gone.
+    let lost = shell(&mut core, &home, &["/bin/cat"]);
+    core.entries.get_mut(&lost.id).unwrap().pty = None;
+    core.refresh().unwrap();
+    assert!(failed(&core, &lost.id));
+    assert_eq!(core.entries[&lost.id].meta.state, SessionState::Failed);
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A mark an older core stored in its wind-down goes at the start of the next one, or when a holder that was busy then
+/// is attached.
+#[test]
+fn a_stored_false_mark_goes_once_the_program_is_seen_to_run() {
+    let home = scratch("false-mark");
+    let mut core = Sessions::open(&home).unwrap();
+    let id = shell(&mut core, &home, &["/bin/cat"]).id;
+    core.leave().unwrap();
+    false_mark(&mut core, &id);
+    drop(core);
+    let mut core = Sessions::open(&home).unwrap();
+    assert!(!failed(&core, &id), "at the start");
+    assert_eq!(
+        snapshot(&mut core, &id).listed_state(),
+        SessionState::Running
+    );
+    false_mark(&mut core, &id);
+    unattach(&mut core, &id);
+    core.tick().unwrap();
+    assert!(failed(&core, &id), "not attached: not certain");
+    wait("attached", || {
+        if let Some(stale) = core.entries.get_mut(&id).unwrap().stale.as_mut() {
+            stale.retry = Instant::now();
+        }
+        core.tick().unwrap();
+        core.entries[&id].pty.is_some()
+    });
+    assert!(!failed(&core, &id), "once attached");
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A stored mark with a real failure behind it stays: the agent ended in its shell, or its card says why it ended.
+#[test]
+fn a_stored_real_mark_stays_after_a_start() {
+    let home = scratch("real-mark");
+    let mut core = Sessions::open(&home).unwrap();
+    let ids: Vec<String> = (0..2)
+        .map(|_| shell(&mut core, &home, &["/bin/cat"]).id)
+        .collect();
+    for id in &ids {
+        core.entries.get_mut(id).unwrap().meta.kind = AgentKind::Claude;
+    }
+    core.entries.get_mut(&ids[1]).unwrap().meta.problem =
+        crate::problems::ended(AgentKind::Claude, b"", Some(1), true);
+    assert!(core.entries[&ids[1]].meta.problem.is_some());
+    core.leave().unwrap();
+    for id in &ids {
+        false_mark(&mut core, id);
+    }
+    fs::write(home.join(format!("agent-ended-{}", ids[0])), "1\n").unwrap();
+    drop(core);
+    let mut core = Sessions::open(&home).unwrap();
+    for id in &ids {
+        assert!(core.entries[id].pty.is_some(), "its shell runs");
+        assert!(failed(&core, id));
+    }
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A queue file with no room for one more byte: the mark cannot be cleared on disk, and the core starts all the same.
+#[test]
+fn a_full_queue_file_keeps_the_mark_and_stops_no_start() {
+    let home = scratch("full-queue");
+    let mut core = Sessions::open(&home).unwrap();
+    let id = shell(&mut core, &home, &["/bin/cat"]).id;
+    core.leave().unwrap();
+    false_mark(&mut core, &id);
+    drop(core);
+    // One start settles the file, so the next one has nothing else to write.
+    let mut core = Sessions::open(&home).unwrap();
+    core.leave().unwrap();
+    false_mark(&mut core, &id);
+    drop(core);
+    let path = home.join("queue.json");
+    let mut stored: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let room = 8 * 1024 * 1024 - stored.to_string().len();
+    let key = &mut stored["sessions"][&id]["transcript_key"];
+    *key = format!("{}{}", key.as_str().unwrap(), "x".repeat(room)).into();
+    fs::write(&path, stored.to_string()).unwrap();
+    let mut core = Sessions::open(&home).expect("the core starts");
+    assert!(core.entries[&id].pty.is_some(), "attached");
+    assert!(failed(&core, &id), "as the file says");
+    assert_eq!(fs::metadata(&path).unwrap().len(), 8 * 1024 * 1024);
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .pty
+        .as_mut()
+        .unwrap()
+        .stop()
+        .unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// One byte of room, a session that runs on and one that is gone: the row of the gone one must be written, so it gets the
+/// byte and the mark waits. The other order stopped the start, and the running session with it.
+#[test]
+fn a_nearly_full_queue_file_leaves_its_room_to_the_writes_a_start_needs() {
+    let home = scratch("nearly-full-queue");
+    let mut core = Sessions::open(&home).unwrap();
+    let runs = shell(&mut core, &home, &["/bin/cat"]).id;
+    let gone = shell(&mut core, &home, &["/bin/cat"]);
+    let pty = core.entries[&gone.id].pty.as_ref().unwrap();
+    let (socket, pid) = (pty.holder().socket.clone(), pty.pid());
+    let started = pty.agent_started().unwrap();
+    core.leave().unwrap();
+    drop(core);
+    // One start settles the file, so the next one writes only what this test is about.
+    let mut core = Sessions::open(&home).unwrap();
+    core.leave().unwrap();
+    for id in [&runs, &gone.id] {
+        false_mark(&mut core, id);
+    }
+    drop(core);
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    wait("the other one is gone", || {
+        !crate::peer::is_same(pid, started)
+    });
+    fs::remove_file(socket).unwrap();
+    let path = home.join("queue.json");
+    let mut stored: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let room = 8 * 1024 * 1024 - 1 - stored.to_string().len();
+    let key = &mut stored["sessions"][&runs]["transcript_key"];
+    *key = format!("{}{}", key.as_str().unwrap(), "x".repeat(room)).into();
+    fs::write(&path, stored.to_string()).unwrap();
+    let mut core = Sessions::open(&home).expect("the core starts");
+    assert!(core.entries[&runs].pty.is_some(), "it runs on");
+    assert!(core.entries[&gone.id].pty.is_none());
+    assert!(!failed(&core, &gone.id), "the needed write is done");
+    assert!(failed(&core, &runs), "the mark waits");
+    core.entries
+        .get_mut(&runs)
+        .unwrap()
+        .pty
+        .as_mut()
+        .unwrap()
+        .stop()
+        .unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A holder at `socket` that answers the attach for `agent` and nothing after it; it tells each request it gets.
+fn silent_holder(socket: &Path, agent: u32) -> std::sync::mpsc::Receiver<u8> {
+    use crate::holder::frame;
+    let _ = fs::remove_file(socket);
+    let listener = UnixListener::bind(socket).unwrap();
+    let (tx, asked) = std::sync::mpsc::channel();
+    let mut ring = agent.to_be_bytes().to_vec();
+    ring.extend(crate::peer::started(agent).unwrap().to_be_bytes());
+    ring.extend([0; 10]); // no paste mode, not ended, an empty ring
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.write_all(&frame::hello());
+            if stream.read_exact(&mut [0; 12]).is_err() {
+                continue;
+            }
+            while let Ok((op, _)) = frame::read_frame(&mut stream) {
+                let _ = tx.send(op);
+                if op == frame::ATTACH {
+                    let _ = frame::write_frame(&mut stream, frame::OK, &ring);
+                }
+            }
+        }
+    });
+    asked
+}
+
+/// The answer to the attach is the proof: a holder that says nothing after it is asked nothing more, at the start and
+/// at a later attach, so no mark costs a wait under the registry lock.
+#[test]
+fn a_holder_that_goes_silent_costs_no_wait_for_its_mark() {
+    use crate::holder::frame;
+    let (home, mut agent, _unused, id) = recorded("silent-mark", frame::PROTOCOL);
+    let asked = silent_holder(&home.join("holders/old.sock"), agent.id());
+    let requests = || asked.try_iter().collect::<Vec<u8>>();
+    let mut core = Sessions::open(&home).unwrap();
+    core.leave().unwrap();
+    false_mark(&mut core, &id);
+    drop(core);
+    requests();
+    let mut core = Sessions::open(&home).unwrap();
+    assert!(!failed(&core, &id), "at the start");
+    assert_eq!(requests(), [frame::ATTACH]);
+    false_mark(&mut core, &id);
+    unattach(&mut core, &id);
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .stale
+        .as_mut()
+        .unwrap()
+        .retry = Instant::now();
+    core.refresh().unwrap();
+    assert!(core.entries[&id].pty.is_some(), "attached");
+    assert!(!failed(&core, &id), "once attached");
+    assert_eq!(requests(), [frame::ATTACH]);
+    drop(core);
+    let _ = agent.kill();
+    let _ = agent.wait();
+    let _ = fs::remove_dir_all(home);
+}

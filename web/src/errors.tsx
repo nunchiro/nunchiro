@@ -84,6 +84,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/absolute worktree folder may not contain/, 'settings.err.folderDots'],
   [/leaves the repository/, 'settings.err.folderOut'],
   [/worktree folder must be a path/, 'settings.err.folderLong'],
+  [/^setting_loading$/, 'settings.err.loading'], // settings/useFeatureSetting.ts, not the core
   // Ticket 993, schedule/mod.rs `resume_ms`: a switched-off schedule whose date passed is switched on. Before the row below,
   // whose words it also holds.
   [/: change its time or remove it$/, 'schedule.pastOff'],
@@ -370,6 +371,8 @@ const SAYS_ALL: Key[] = [
   'settings.scope.errReadOnly',
   'settings.scope.errUncertain',
   'settings.scope.errLocalOnly',
+  'settings.err.changed',
+  'settings.err.loading',
 ];
 
 /** A refusal in the window's own plain words (the layout editor's): shown as written, never the generic line (ticket 599). */
@@ -478,7 +481,7 @@ export function notePlain(t: T, e: unknown, foreign = false): string {
 export function tipError(t: T, e: unknown, foreign = false): string {
   const { what, todo, details, known, group } = explainError(t, e, foreign);
   const line = todo ? `${what} ${todo}` : what;
-  return !known ? `${what} (${details})` : group ? `${line} (${details})` : line;
+  return !known ? `${what} (${details})` : group && details ? `${line} (${details})` : line;
 }
 
 /** A failure: the plain line, `retry` (for a read that left the page with nothing to show), and the raw text under a
@@ -505,6 +508,14 @@ export function ErrorLine({ t, error, retry, anyway, className = 'conflict', for
       <ErrorDetails t={t} details={details} />
     </div>
   );
+}
+
+/** The failures of several settings that share one place: none hides another or its Try again. The same text shows once. */
+export function ErrorLines({ t, all, className }: { t: T; all: [error: string, retry?: () => void][]; className?: string }) {
+  return [...new Set(all.map(([error]) => error))].map((error) => {
+    const again = all.flatMap(([e, retry]) => (e === error && retry ? [retry] : []));
+    return <ErrorLine key={error} t={t} error={error} retry={again.length ? () => again.forEach((retry) => retry()) : undefined} className={className} />;
+  });
 }
 
 /** The raw text, closed under a Details line; nothing when there is none. */

@@ -16,6 +16,7 @@ import { startShell } from '../pane/SidePane';
 import { PLAIN } from '../plainText';
 import { PrView } from '../pr/PrView';
 import { pullUrl } from '../chat/PrChip';
+import { WhyFix } from '../settings/shell/Row';
 import { defineSetting, useCoreFeature, useFeatureSetting } from '../settings/useFeatureSetting';
 import { listedName, openSession, type ListedWorktree } from '../tree';
 import type { T } from '../tree/state';
@@ -97,7 +98,7 @@ const SYSTEM = ['Finder', 'Terminal'];
 
 /** Open in <editor> ⌄: the chosen editor is the core's `editor.app` (Settings > General shows the same value). */
 export function Editor({ core, session, t }: { core: CoreClient; session: Session; t: T }) {
-  const [app, setApp, refused] = useCoreFeature('editor.app', '', core);
+  const [app, setApp, refused, retry] = useCoreFeature('editor.app', '', core);
   const [apps, setApps] = useState<string[]>([]);
   const [menu, setMenu] = useState(false);
   const [custom, setCustom] = useState<string | null>(null);
@@ -158,7 +159,7 @@ export function Editor({ core, session, t }: { core: CoreClient; session: Sessio
       )}
       {refused && (
         <p className="insp-note" role="alert" title={refused}>
-          {plainError(t, refused)}
+          {plainError(t, refused)} {retry && <WhyFix label={t('settings.kit.retry')} run={retry} />}
         </p>
       )}
       {note && (

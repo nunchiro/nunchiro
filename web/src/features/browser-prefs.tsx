@@ -7,11 +7,12 @@
 // (choices and wording only; the rows are this app's own row kit, final.html builders).
 import { PLAIN } from '../plainText';
 import { Icon } from '../icons/Icon';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { TABLES, type Key, type T } from '../i18n';
+import { ErrorLine } from '../errors';
 import { imeKey } from '../keys';
 import { registerSettingsPage, registerSettingsSection } from './registry';
-import { useCoreFeature, useFeatureSetting } from '../settings/useFeatureSetting';
+import { CHANGED, changeTogether, useCoreFeature, useFeatureSetting, type Undo } from '../settings/useFeatureSetting';
 import { Reset, Row, Sec, SecReset, Seg, Select, Stepper, Switch, Why, WhyFix } from '../settings/shell/Row';
 import { PANE_URLS } from './macos-perms';
 import { SHOW_ON_AGENT_NAV } from '../pane/auto';
@@ -59,19 +60,23 @@ const LIST = { listStyle: 'none', padding: 0, margin: 0 } as const;
 const GROW = { flex: 1 } as const;
 
 function Home({ t }: { t: T }) {
-  const [home, setHome] = useCoreFeature<string>('browser.home_page', '');
+  const [home, setHome, error, retry] = useCoreFeature<string>('browser.home_page', '');
   const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => void (error === CHANGED && setDraft(null)), [error]);
+  // A refused text stays in the field. Leaving the field must not send it again: a newer page may be stored by then.
+  const refused = useRef<string | null>(null);
   const text = draft ?? home;
   const bad = text.trim() !== '' && !homeUrl(text);
   const save = () => {
     if (draft === null || bad) return;
-    void setHome(draft.trim() ? homeUrl(draft) : null).then((ok) => ok && setDraft(null)); // a refused write keeps the typed text
+    void setHome(draft.trim() ? homeUrl(draft) : null).then((ok) => (ok ? setDraft(null) : (refused.current = draft)));
   };
   return (
     <Row
       label={t('bprefs.home')}
       desc={bad ? <span role="alert">{t('bprefs.homeBad')}</span> : t('bprefs.homeDesc')}
       setting="browserHome"
+      extra={<ErrorLine t={t} error={error} retry={retry} className="err" />}
       reset={<Reset t={t} label={t('bprefs.home')} show={home !== ''} run={() => void setHome(null).then(() => setDraft(null))} />}
       control={
         <input {...PLAIN}
@@ -83,8 +88,8 @@ function Home({ t }: { t: T }) {
           placeholder="https://"
           value={text}
           spellCheck={false}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={save}
+          onChange={(e) => ((refused.current = null), setDraft(e.target.value))}
+          onBlur={() => draft !== refused.current && save()}
           onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && save())}
         />
       }
@@ -112,7 +117,7 @@ function useMediaStatus(): { camera: Media; microphone: Media } | null {
 const openPane = (url: string) => void import('@tauri-apps/plugin-opener').then((o) => o.openUrl(url)).catch(() => {});
 
 function Sites({ t }: { t: T }) {
-  const [stored, setStored] = useCoreFeature<unknown[]>('browser.site_permissions', []);
+  const [stored, setStored, error, retry] = useCoreFeature<unknown[]>('browser.site_permissions', []);
   const sites = sitesOf(stored);
   const [host, setHost] = useState('');
   const [bad, setBad] = useState(false);
@@ -150,6 +155,7 @@ function Sites({ t }: { t: T }) {
       why={why}
       extra={
         <div className="bprefs-sites">
+          <ErrorLine t={t} error={error} retry={retry} className="err" />
           {sites.length === 0 ? (
             <div className="swell">
               <p className="sds">{t('bprefs.noSites')}</p>
@@ -189,35 +195,49 @@ function Sites({ t }: { t: T }) {
 }
 
 function Defaults({ t }: { t: T }) {
-  const [engine, setEngine, , , engineRead] = useCoreFeature('browser.search_engine', 'google');
-  const [zoom, setZoom, , , zoomRead] = useCoreFeature('browser.zoom', 100);
-  const [viewport, setViewport, , , viewportRead] = useCoreFeature('browser.viewport', '1280x800');
-  const [appearance, setAppearance] = useCoreFeature('browser.appearance', 'app');
-  const [ua, setUa] = useCoreFeature('browser.user_agent', 'default');
+  const [engine, setEngine, engineError, engineRetry, engineRead, , , engineEdit] = useCoreFeature('browser.search_engine', 'google');
+  const [zoom, setZoom, zoomError, zoomRetry, zoomRead, , , zoomEdit] = useCoreFeature('browser.zoom', 100);
+  const [viewport, setViewport, viewportError, viewportRetry, viewportRead, changeViewport] = useCoreFeature('browser.viewport', '1280x800');
+  const [appearance, setAppearance, appearanceError, appearanceRetry, , , , appearanceEdit] = useCoreFeature('browser.appearance', 'app');
+  const [ua, setUa, uaError, uaRetry, , , , uaEdit] = useCoreFeature('browser.user_agent', 'default');
   const [showPane, setShowPane] = useFeatureSetting(SHOW_ON_AGENT_NAV);
   const agentDiffers = showPane !== true || viewport !== '1280x800';
   const browsingDiffers = engine !== 'google' || zoom !== 100 || appearance !== 'app' || ua !== 'default';
+  const paneEdits = useRef(0);
+  const turnPane = (v: boolean) => (paneEdits.current++, setShowPane(v));
+  // A refused reset leaves the window's own switch as it is, too. So does a slow one when the person used the switch
+  // meanwhile, and the Undo of a reset that did not change it.
+  const resetAgent = async (): Promise<Undo | null> => {
+    const at = paneEdits.current;
+    const back = viewport === '1280x800' ? undefined : await changeViewport(null);
+    if (back === null) return null;
+    const pane = !showPane && at === paneEdits.current;
+    if (pane) setShowPane(true);
+    // The window's own part first: it goes back also when the core refuses the page size.
+    return async () => (pane && setShowPane(false), back?.());
+  };
+  const resetBrowsing = () => changeTogether([[engineEdit, null], [zoomEdit, null], [appearanceEdit, null], [uaEdit, null]]);
   return (
     <>
       <PageSummary parts={[[t('summary.search'), engineRead && (ENGINES.find(([v]) => v === engine)?.[1] ?? engine)], [t('summary.zoom'), zoomRead && `${zoom} %`], [t('summary.viewport'), viewportRead && viewport.replace('x', ' × ')]]} />
       <Sec
         id="h-bprefs-agent"
         title={t('bprefs.agentAccess')}
-        action={<SecReset t={t} section={t('bprefs.agentAccess')} show={agentDiffers} run={() => (setShowPane(true), void setViewport(null))} undo={() => (setShowPane(showPane), void setViewport(viewport))} />}
+        action={<SecReset t={t} section={t('bprefs.agentAccess')} show={agentDiffers} run={resetAgent} />}
       >
-        <Row label={t('bprefs.showPane')} desc={t('bprefs.showPaneDesc')} setting="browserShowPane" reset={<Reset t={t} label={t('bprefs.showPane')} show={showPane !== true} run={() => setShowPane(true)} />} control={<Switch checked={showPane} onChange={setShowPane} label={t('bprefs.showPane')} setting="browserShowPane" />} />
-        <Row label={t('bprefs.viewport')} desc={t('bprefs.viewportDesc')} setting="browserViewport" reset={<Reset t={t} label={t('bprefs.viewport')} show={viewport !== '1280x800'} run={() => void setViewport(null)} />} control={<Select value={viewport} label={t('bprefs.viewport')} setting="browserViewport" onChange={(v) => void setViewport(v)}>{VIEWPORTS.map((v) => <option key={v} value={v}>{v.replace('x', ' × ')}</option>)}</Select>} />
+        <Row label={t('bprefs.showPane')} desc={t('bprefs.showPaneDesc')} setting="browserShowPane" reset={<Reset t={t} label={t('bprefs.showPane')} show={showPane !== true} run={() => turnPane(true)} />} control={<Switch checked={showPane} onChange={turnPane} label={t('bprefs.showPane')} setting="browserShowPane" />} />
+        <Row label={t('bprefs.viewport')} desc={t('bprefs.viewportDesc')} setting="browserViewport" extra={<ErrorLine t={t} error={viewportError} retry={viewportRetry} className="err" />} reset={<Reset t={t} label={t('bprefs.viewport')} show={viewport !== '1280x800'} run={() => void setViewport(null)} />} control={<Select value={viewport} label={t('bprefs.viewport')} setting="browserViewport" onChange={(v) => void setViewport(v)}>{VIEWPORTS.map((v) => <option key={v} value={v}>{v.replace('x', ' × ')}</option>)}</Select>} />
       </Sec>
       <Sec
         id="h-bprefs-defaults"
         title={t('bprefs.defaults')}
-        action={<SecReset t={t} section={t('bprefs.defaults')} show={browsingDiffers} run={() => (void setEngine(null), void setZoom(null), void setAppearance(null), void setUa(null))} undo={() => (void setEngine(engine), void setZoom(zoom), void setAppearance(appearance), void setUa(ua))} />}
+        action={<SecReset t={t} section={t('bprefs.defaults')} show={browsingDiffers} run={resetBrowsing} />}
       >
-        <Row label={t('bprefs.engine')} desc={t('bprefs.engineDesc')} setting="browserEngine" reset={<Reset t={t} label={t('bprefs.engine')} show={engine !== 'google'} run={() => void setEngine(null)} />} control={<Select value={engine} label={t('bprefs.engine')} setting="browserEngine" onChange={(v) => void setEngine(v)}>{ENGINES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</Select>} />
+        <Row label={t('bprefs.engine')} desc={t('bprefs.engineDesc')} setting="browserEngine" extra={<ErrorLine t={t} error={engineError} retry={engineRetry} className="err" />} reset={<Reset t={t} label={t('bprefs.engine')} show={engine !== 'google'} run={() => void setEngine(null)} />} control={<Select value={engine} label={t('bprefs.engine')} setting="browserEngine" onChange={(v) => void setEngine(v)}>{ENGINES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</Select>} />
         <Home t={t} />
-        <Row label={t('bprefs.zoom')} setting="browserZoom" reset={<Reset t={t} label={t('bprefs.zoom')} show={zoom !== 100} run={() => void setZoom(null)} />} control={<Stepper t={t} label={t('bprefs.zoom')} setting="browserZoom" min={50} max={300} step={10} unit="%" value={zoom} onChange={(v) => void setZoom(v)} />} />
-        <Row label={t('bprefs.appearance')} setting="browserAppearance" reset={<Reset t={t} label={t('bprefs.appearance')} show={appearance !== 'app'} run={() => void setAppearance(null)} />} control={<Seg name="bprefs-appearance" label={t('bprefs.appearance')} setting="browserAppearance" value={appearance} onChange={(v) => void setAppearance(v)} options={[['app', t('bprefs.appApp')], ['light', t('bprefs.appLight')], ['dark', t('bprefs.appDark')]]} />} />
-        <Row label={t('bprefs.ua')} desc={t('bprefs.uaDesc')} setting="browserUserAgent" reset={<Reset t={t} label={t('bprefs.ua')} show={ua !== 'default'} run={() => void setUa(null)} />} control={<Select value={ua} label={t('bprefs.ua')} setting="browserUserAgent" onChange={(v) => void setUa(v)}><option value="default">{t('bprefs.uaDefault')}</option><option value="safari">Safari</option><option value="chrome">Chrome</option></Select>} />
+        <Row label={t('bprefs.zoom')} setting="browserZoom" extra={<ErrorLine t={t} error={zoomError} retry={zoomRetry} className="err" />} reset={<Reset t={t} label={t('bprefs.zoom')} show={zoom !== 100} run={() => void setZoom(null)} />} control={<Stepper t={t} label={t('bprefs.zoom')} setting="browserZoom" min={50} max={300} step={10} unit="%" value={zoom} onChange={(v) => void setZoom(v)} />} />
+        <Row label={t('bprefs.appearance')} setting="browserAppearance" extra={<ErrorLine t={t} error={appearanceError} retry={appearanceRetry} className="err" />} reset={<Reset t={t} label={t('bprefs.appearance')} show={appearance !== 'app'} run={() => void setAppearance(null)} />} control={<Seg name="bprefs-appearance" label={t('bprefs.appearance')} setting="browserAppearance" value={appearance} onChange={(v) => void setAppearance(v)} options={[['app', t('bprefs.appApp')], ['light', t('bprefs.appLight')], ['dark', t('bprefs.appDark')]]} />} />
+        <Row label={t('bprefs.ua')} desc={t('bprefs.uaDesc')} setting="browserUserAgent" extra={<ErrorLine t={t} error={uaError} retry={uaRetry} className="err" />} reset={<Reset t={t} label={t('bprefs.ua')} show={ua !== 'default'} run={() => void setUa(null)} />} control={<Select value={ua} label={t('bprefs.ua')} setting="browserUserAgent" onChange={(v) => void setUa(v)}><option value="default">{t('bprefs.uaDefault')}</option><option value="safari">Safari</option><option value="chrome">Chrome</option></Select>} />
       </Sec>
     </>
   );

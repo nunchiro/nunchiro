@@ -928,8 +928,8 @@ pub(crate) enum Opener<'a> {
     WindowAnyway,
     /// Ticket 1096: the window's "New Lead conversation": a new session, never the old conversation resumed.
     /// Ticket 1130 B-L3 round 2: with the session that started the old seat (a worker's Lead), which the new seat keeps.
-    /// The second field: a turnover's takeover text and trigger (`turnover::run`: the check's outcome and the quoted note).
-    Fresh(Option<String>, Option<(&'a str, turnover::How)>),
+    /// The second field: a turnover's takeover text (`turnover::run`: the check's outcome and the quoted note).
+    Fresh(Option<String>, Option<&'a str>),
     /// Ticket 1130 B-L3: the window's Undo of a new conversation: this ended seat's conversation is continued, in
     /// place of the seat the new conversation opened (the second id), which must still be the teammate's seat.
     Undo(&'a str, &'a str),
@@ -942,10 +942,7 @@ pub(crate) enum Opener<'a> {
 impl Opener<'_> {
     fn admission(&self) -> Admission<'static> {
         match self {
-            Self::Fresh(_, Some((_, how))) => how.admission(),
-            Self::Window | Self::WindowAnyway | Self::Fresh(_, None) | Self::Undo(..) => {
-                Admission::Tab
-            }
+            Self::Window | Self::WindowAnyway | Self::Fresh(..) | Self::Undo(..) => Admission::Tab,
             Self::Schedule(..) | Self::Lead(_) => Admission::Worker,
         }
     }
@@ -1111,7 +1108,7 @@ pub(crate) fn open_seat(
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         // A turnover's checked note goes to any bot that coordinates, a lead or not.
-        Opener::Fresh(_, Some((section, _))) => format!("{prompt}\n\n{section}"),
+        Opener::Fresh(_, Some(section)) => format!("{prompt}\n\n{section}"),
         Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
         _ => prompt,
     };

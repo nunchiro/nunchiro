@@ -27,7 +27,7 @@ pub const PAIR_CAP: usize = 12;
 pub const LEAD_CAP: usize = 80;
 pub const UNREAD_CAP: usize = 50;
 /// Ticket 593 round 2: pins per room log, and the longest message id a pin request may name (`m` and digits; the log
-/// caps itself at 10000 messages). Far above real use; a request past either is refused.
+/// caps itself at `LOG_MAX_MESSAGES`). Far above real use; a request past either is refused.
 pub const PIN_MAX: usize = 200;
 pub const PIN_ID_MAX: usize = 16;
 /// Look 1117 v13 Home S3-1: the names of gone seats a room keeps (`Log::name_seat`).
@@ -53,15 +53,40 @@ pub(crate) fn more(waiting: usize) -> String {
     };
     format!("{waiting} more {wait}: run the same command again")
 }
-/// One inbox read: half of what a client reads of a reply (`server/client.rs`), as a longer one is lost. The rest is
-/// for the fields a read adds.
-const CHECK_BYTES: usize = 4 << 20;
+/// The line under a thread whose older messages do not fit.
+pub(crate) fn older(left: usize) -> String {
+    let left_out = if left == 1 {
+        "message is"
+    } else {
+        "messages are"
+    };
+    format!("{left} older {left_out} left out: only the newest are shown")
+}
+/// One read of an inbox or a thread, under the registry's lock: about 10 ms. Far below what a client reads of a reply
+/// (`server/client.rs`), as a longer one is lost.
+const CHECK_BYTES: usize = 2 << 20;
+/// One page of the window. More than the window shows of a usual room, and below the 8 MiB that is read of a reply from
+/// another Mac.
+const PAGE_BYTES: usize = 6 << 20;
+/// How many of `messages` fit in one part of `max` bytes, at least one. As JSON: escapes make a body up to six times
+/// longer.
+fn fitting<'a>(messages: impl Iterator<Item = &'a Message>, max: usize) -> usize {
+    let mut bytes = 0;
+    let fits = |m: &&Message| {
+        let first = bytes == 0;
+        bytes += serde_json::to_vec(m).map_or(0, |line| line.len());
+        first || bytes <= max
+    };
+    messages.take_while(fits).count()
+}
+/// One part of a log's first read.
+const READ_BYTES: u64 = 1 << 20;
 const THREAD_MAX: usize = 40;
 /// How the core names a question of its own; an ordinary thread may start the same (`Message::asked_first`).
 pub(crate) const LEAD_FIRST: &str = "lf-";
 /// The room log's size cap: past it agents are refused and the person is told once.
-pub const LOG_MAX_MESSAGES: usize = 10_000;
-pub const LOG_MAX_BYTES: u64 = 8 << 20;
+pub const LOG_MAX_MESSAGES: usize = 50_000;
+pub const LOG_MAX_BYTES: u64 = 64 << 20;
 /// A write whose failed line is still in the log: it may count after a stop.
 const UNSURE: &str = "not certain, check again in a moment";
 const ROOM_FULL_THREAD: &str = "room-full";
@@ -94,17 +119,23 @@ impl Cached {
                 ..Self::default()
             };
         }
-        if len > self.offset {
-            let mut chunk = vec![0; (len - self.offset) as usize];
-            file.read_exact_at(&mut chunk, self.offset)
+        // In parts: a full log is never in memory twice, as bytes and as messages.
+        let (mut chunk, mut at) = (vec![], self.offset);
+        while at < len {
+            let kept = chunk.len(); // the start of a line whose end is in the next part
+            chunk.resize(kept + READ_BYTES.min(len - at) as usize, 0);
+            file.read_exact_at(&mut chunk[kept..], at)
                 .map_err(|e| e.to_string())?;
-            if let Some(end) = chunk.iter().rposition(|b| *b == b'\n') {
+            at += (chunk.len() - kept) as u64;
+            if let Some(end) = chunk[kept..].iter().rposition(|b| *b == b'\n') {
+                let end = kept + end;
                 self.messages.extend(
                     chunk[..end]
                         .split(|b| *b == b'\n')
                         .filter_map(|line| serde_json::from_slice(line).ok()),
                 );
                 self.offset += end as u64 + 1;
+                chunk.drain(..=end);
             }
         }
         Ok(len)
@@ -447,7 +478,7 @@ impl Log {
         self.with(|log, _| log.to_vec())
     }
     /// The window's read: the messages after number `since` when `since` and `log` still name this log, else the newest `max`
-    /// (a reset). Cloned inside `with`, so a poll copies only what it returns. `log` is the time of the first message.
+    /// that fit in `PAGE_BYTES` (a reset). Cloned inside `with`, so a poll copies only what it returns. `log` is the time of the first message.
     pub fn page(
         &self,
         since: Option<(usize, u64)>,
@@ -458,8 +489,9 @@ impl Log {
             let known = since.filter(|(n, l)| *l == id && *n <= log.len());
             let mut start = known.map_or(0, |(n, _)| n);
             let mut reset = known.is_none();
-            if log.len() - start > max {
-                (start, reset) = (log.len() - max, true);
+            let fit = fitting(log[start..].iter().rev().take(max), PAGE_BYTES);
+            if log.len() - start > fit {
+                (start, reset) = (log.len() - fit, true);
             }
             (log[start..].to_vec(), reset, id)
         })
@@ -503,13 +535,13 @@ impl Log {
         for id in ids {
             cursors.got.entry(id.clone()).or_insert(now);
         }
-        while cursors.got.len() > GOT_MAX {
-            let oldest = cursors
-                .got
-                .iter()
-                .min_by_key(|(_, at)| **at)
-                .map(|(k, _)| k.clone());
-            cursors.got.remove(&oldest.unwrap_or_default());
+        let over = cursors.got.len().saturating_sub(GOT_MAX);
+        if over > 0 {
+            let mut oldest: Vec<_> = cursors.got.iter().map(|(k, at)| (*at, k.clone())).collect();
+            oldest.sort_unstable();
+            for (_, id) in &oldest[..over] {
+                cursors.got.remove(id);
+            }
         }
         self.replace(
             "cursors.json",
@@ -798,25 +830,27 @@ impl Log {
     pub fn check(&self, seat: &str) -> Result<(Vec<Message>, usize), String> {
         let mut cursors = self.stored();
         let (found, waiting, next) = self.with(|log, _| {
-            let (mut found, mut bytes, mut waiting, mut next) = (vec![], 0, 0, log.len());
-            for (at, m) in unread(log, &cursors.seats, seat) {
-                if waiting == 0 {
-                    // As JSON: escapes make a body up to six times longer.
-                    bytes += serde_json::to_vec(m).map_or(0, |line| line.len());
-                    if found.is_empty() || bytes <= CHECK_BYTES {
-                        found.push(m.clone());
-                        continue;
-                    }
-                    next = at;
-                }
-                waiting += 1;
-            }
-            (found, waiting, next)
+            let all: Vec<_> = unread(log, &cursors.seats, seat).collect();
+            let (part, rest) = all.split_at(fitting(all.iter().map(|(_, m)| *m), CHECK_BYTES));
+            let found: Vec<_> = part.iter().map(|(_, m)| (*m).clone()).collect();
+            (
+                found,
+                rest.len(),
+                rest.first().map_or(log.len(), |(at, _)| *at),
+            )
         })?;
         cursors.seats.insert(seat.into(), next);
         let ids: Vec<String> = found.iter().map(|m| m.id.clone()).collect();
         self.save_got(cursors, &ids)?;
         Ok((found, waiting))
+    }
+    /// The newest messages of a thread that fit in one part, and how many older ones are left out. The cursor stays.
+    pub fn newest(&self, thread: &str) -> Result<(Vec<Message>, usize), String> {
+        self.with(|log, _| {
+            let all: Vec<_> = log.iter().filter(|m| m.thread == thread).collect();
+            let older = all.len() - fitting(all.iter().rev().copied(), CHECK_BYTES);
+            (all[older..].iter().map(|m| (*m).clone()).collect(), older)
+        })
     }
     /// Writes a small state file of the room folder whole: a private temp file, then a rename.
     fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -835,11 +869,6 @@ impl Log {
     }
     /// Ticket 593: the pinned message ids of this log, in pin order. One list per room, so every window shows the same.
     pub fn pins(&self) -> Result<Vec<String>, String> {
-        let (id, known) = self.with(|log, _| {
-            let known: std::collections::BTreeSet<String> =
-                log.iter().map(|m| m.id.clone()).collect();
-            (log.first().map_or(0, |m| m.ts), known)
-        })?;
         let stored: Pins = fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -848,6 +877,14 @@ impl Log {
             // A file far past PIN_MAX ids does not parse within this many bytes and reads as no pins.
             .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f).take(64 * 1024)).ok())
             .unwrap_or_default();
+        if stored.ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let (id, known) = self.with(|log, _| {
+            let known: std::collections::BTreeSet<String> =
+                log.iter().map(|m| m.id.clone()).collect();
+            (log.first().map_or(0, |m| m.ts), known)
+        })?;
         Ok(if stored.log == id && id != 0 {
             // Ticket 770: only the core writes this file, but a hand-edited one must not keep an id `pin` could never
             // remove (past PIN_ID_MAX) or one that points nowhere; the next pin change writes the checked list.
@@ -1014,19 +1051,20 @@ fn note(from: &str, thread: &str, body: String) -> Option<Box<Draft>> {
 /// The room size cap (agents only; the person still gets through) and the per-seat unread cap.
 fn admit(log: &[Message], bytes: u64, cursors: &BTreeMap<String, usize>, draft: &Draft) -> Verdict {
     if draft.created_by == By::Agent && (log.len() >= LOG_MAX_MESSAGES || bytes >= LOG_MAX_BYTES) {
-        let told = log
-            .iter()
-            .any(|m| m.kind == Kind::Cap && m.thread == ROOM_FULL_THREAD);
+        let limit = format!("{LOG_MAX_MESSAGES} messages or {} MB", LOG_MAX_BYTES >> 20);
+        // With its limit: a notice from a version with a lower one says nothing about this one.
+        let full = format!(
+            "the room log is full ({limit}); agents can send nothing more until it is moved aside"
+        );
+        let told = (log.iter())
+            .any(|m| m.kind == Kind::Cap && m.thread == ROOM_FULL_THREAD && m.body == full);
         return Err((
-            "room_full: this project's room log is at its limit (10000 messages or 8 MB); the person was told".into(),
-            (!told).then(|| {
-                note(
-                    &draft.from,
-                    ROOM_FULL_THREAD,
-                    "the room log is full; agents can send nothing more until it is moved aside".into(),
-                )
-            })
-            .flatten(),
+            format!(
+                "room_full: this project's room log is at its limit ({limit}); the person was told"
+            ),
+            (!told)
+                .then(|| note(&draft.from, ROOM_FULL_THREAD, full))
+                .flatten(),
         ));
     }
     if unread(log, cursors, &draft.to).count() >= UNREAD_CAP {
@@ -1107,12 +1145,6 @@ fn round_cap(log: &[Message], draft: &Draft) -> Verdict {
     Ok(())
 }
 
-fn taken_back(log: &[Message], ask: &Message) -> bool {
-    let later = log.iter().rev().take_while(|m| m.id != ask.id);
-    ask.asked_first()
-        && ask.kind == Kind::Ask
-        && (later.into_iter()).any(|m| m.thread == ask.thread && m.question.is_some())
-}
 fn thread(log: &[Message], id: &str) -> Thread {
     let mut found = Thread::default();
     log.iter()
@@ -1126,18 +1158,24 @@ fn put(file: &mut fs::File, line: &[u8], synced: bool) -> std::io::Result<()> {
     file.write_all(line)?;
     if synced { file.sync_all() } else { Ok(()) }
 }
-/// Each with its place in the log.
+/// Each with its place in the log. One pass from the end: a question with a later line in its thread was taken back.
 fn unread<'a>(
     log: &'a [Message],
     cursors: &BTreeMap<String, usize>,
-    seat: &'a str,
-) -> impl Iterator<Item = (usize, &'a Message)> {
+    seat: &str,
+) -> impl Iterator<Item = (usize, &'a Message)> + use<'a> {
     let from = cursors.get(seat).copied().unwrap_or(0);
-    (log.iter().enumerate().skip(from))
+    let mut later = std::collections::HashSet::new();
+    let mut found = vec![];
+    for (at, m) in log.iter().enumerate().skip(from).rev() {
+        let taken_back = m.asked_first() && !later.insert(m.thread.as_str()) && m.kind == Kind::Ask;
         // A timeout is addressed to the person, and the asker that it names as `from` is told too.
-        .filter(|(_, m)| m.kind != Kind::Typed)
-        .filter(move |(_, m)| m.to == seat || (m.kind == Kind::Timeout && m.from == seat))
-        .filter(move |(_, m)| !taken_back(log, m))
+        let its = m.to == seat || (m.kind == Kind::Timeout && m.from == seat);
+        if its && m.kind != Kind::Typed && !taken_back {
+            found.push((at, m));
+        }
+    }
+    found.into_iter().rev()
 }
 
 #[cfg(test)]
@@ -1611,62 +1649,6 @@ mod tests {
             serde_json::from_slice(&fs::read(log.dir.join("pins.json")).unwrap()).unwrap();
         assert_eq!(kept.ids, ["m1", "m2"]);
         let _ = fs::remove_dir_all(home);
-    }
-    #[test]
-    fn guard_room_size_cap() {
-        let (log, home) = self::log("roomfull");
-        fs::create_dir_all(&log.dir).unwrap();
-        let line = |i: usize| {
-            let m = serde_json::to_string(&Message {
-                id: format!("m{i}"),
-                kind: Kind::Message,
-                from: format!("a{i}"),
-                to: "x".into(),
-                thread: format!("m{i}"),
-                reply_to: None,
-                body: "b".into(),
-                created_by: By::Agent,
-                ts: 0,
-                team: None,
-                send: None,
-                changed_by: None,
-                question: None,
-            })
-            .unwrap();
-            m + "\n"
-        };
-        let full: String = (1..=LOG_MAX_MESSAGES).map(line).collect();
-        fs::write(log.dir.join("log.jsonl"), full).unwrap();
-        let err = log
-            .add(draft("w1", "lead", None, "one", By::Agent))
-            .unwrap_err();
-        assert!(err.starts_with("room_full"), "{err}");
-        assert!(
-            log.add(draft("w2", "lead", None, "two", By::Agent))
-                .is_err()
-        );
-        let notes = log.find(|m| m.kind == Kind::Cap).unwrap();
-        assert_eq!(notes.len(), 1, "the person is told once");
-        assert_eq!(notes[0].to, PERSON);
-        // An ask's timeout event still lands, so a timed-out wait can report it; the person still gets through.
-        let mut timeout = draft("w1", "lead", None, "t", By::Agent);
-        timeout.kind = Kind::Timeout;
-        log.event(timeout).unwrap();
-        log.add(draft(PERSON, "w1", None, "moving it aside", By::Person))
-            .unwrap();
-        // The byte limit alone: one big file of few lines.
-        let (log2, home2) = self::log("roombytes");
-        fs::create_dir_all(&log2.dir).unwrap();
-        let mut big = line(1);
-        big.push_str(&" ".repeat(LOG_MAX_BYTES as usize));
-        big.push('\n');
-        fs::write(log2.dir.join("log.jsonl"), big).unwrap();
-        let err = log2
-            .add(draft("w1", "lead", None, "one", By::Agent))
-            .unwrap_err();
-        assert!(err.starts_with("room_full"), "{err}");
-        let _ = fs::remove_dir_all(home);
-        let _ = fs::remove_dir_all(home2);
     }
     #[test]
     fn timeout_event_lands_in_full_inbox() {

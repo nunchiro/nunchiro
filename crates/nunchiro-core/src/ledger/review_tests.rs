@@ -835,12 +835,10 @@ fn each_address_of_a_word_is_masked_alone() {
     ] {
         assert_eq!(masked(text), text);
     }
-    for (text, want) in [(
-        "ssh://bob:p@PW@h.example/r.git",
-        "ssh://bob:«redacted»@h.example/r.git",
-    )] {
-        assert_eq!(masked(text), want);
-    }
+    assert_eq!(
+        masked("ssh://bob:p@PW@h.example/r.git"),
+        "ssh://bob:«redacted»@h.example/r.git"
+    );
     // Nobody can say where a password ends in a word of several addresses, so nothing of the word stays.
     for word in [
         "https://u:SECRET:https://suffix@127.0.0.1:9/x",

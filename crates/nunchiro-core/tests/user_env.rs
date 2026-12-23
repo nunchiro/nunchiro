@@ -639,16 +639,19 @@ fn a_value_from_the_login_shell_wins() {
     assert_eq!(worker[SUGGESTIONS], "true");
 }
 
-// The owner's button for a task role sends the staffing receipt; no session is the caller.
+// The owner's button for a task role sends the staffing receipt; no session is the caller. A receipt a person made up
+// for a retry (`--receipt`) is free text and staffs nothing.
 #[test]
 fn a_role_the_owner_staffs_starts_without_suggestions() {
     let core = Core::on("uenv-sugg-staff");
-    let staffed = core.env_by(
-        None,
-        json!({"op":"start","receipt":"staff-builder","session":{"kind":"claude",
-            "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}}),
-    );
-    assert_eq!(staffed.get(SUGGESTIONS).map(String::as_str), Some("false"));
+    let start = |receipt: &str| {
+        let start = json!({"op":"start","receipt":receipt,"session":{"kind":"claude",
+            "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}});
+        core.env_by(None, start).remove(SUGGESTIONS)
+    };
+    let staffed = start("staff-0b5c2f4e-7a1d-4c3b-9e8f-1234567890ab");
+    assert_eq!(staffed.as_deref(), Some("false"));
+    assert_eq!(start("staff-personal"), None);
 }
 
 // A start the owner sent from another Mac arrives wrapped as a remote worker's; it is still the owner's session.

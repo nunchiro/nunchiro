@@ -210,11 +210,14 @@ pub(super) fn runtime_of_prior(
     runtime
 }
 
-/// Whether a receipt names a task role. `staff-core-` does not: the core gives it to every start it counts as a
-/// worker, also to the owner's own session from another Mac once that session is replaced.
+/// Whether a receipt names a task role, in the exact form staffing makes it: a person's own `--receipt` may start with
+/// the same word. `staff-core-` does not count: the core gives it to every start it counts as a worker, also to the
+/// owner's own session from another Mac once that session is replaced.
 fn staffed(receipt: Option<&str>) -> bool {
     receipt.is_some_and(|r| {
-        r.starts_with("route-") || (r.starts_with("staff-") && !r.starts_with("staff-core-"))
+        r.starts_with("route-")
+            || r.strip_prefix("staff-")
+                .is_some_and(crate::ledger::redact::is_uuid)
     })
 }
 

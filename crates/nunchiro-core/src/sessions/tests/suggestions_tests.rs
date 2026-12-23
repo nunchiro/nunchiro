@@ -250,3 +250,33 @@ fn a_staffed_role_without_a_lead_is_managed() {
     assert_eq!(f.shown(&next), "false", "a writer that takes over");
     assert_eq!(f.shown(&f.resumed(&next)), "unset", "the known limit");
 }
+
+/// A new level opens a new seat in place of the idle one, and the core marks it as it marks a replaced worker.
+#[test]
+fn an_ordinary_teammate_keeps_suggestions_at_another_level() {
+    use crate::team::{Level, Opener, Team, open_seat};
+    let f = Fix::new("level");
+    let mate = serde_json::from_value(serde_json::json!({
+        "id": "", "name": "Helper", "job": "Helps.", "kind": "claude", "project": f.proj,
+    }));
+    let all = Team::open(&f.home).save(None, mate.unwrap()).unwrap();
+    let open = |level| open_seat(&f.reg, &all[0].id, None, level, Opener::Window).unwrap();
+    let first = open(None).session;
+    assert_eq!(f.shown(&first), "unset");
+    {
+        // Its first turn is over, so the seat is idle.
+        let mut core = f.reg.lock().unwrap();
+        core.queue.acp_turn(&first.id, true).unwrap();
+        core.queue.acp_turn(&first.id, false).unwrap();
+        let entry = core.entries.get_mut(&first.id).unwrap();
+        entry.meta.send_queue.clear();
+        entry.delivery = Default::default();
+        entry.delivery.touch_input(0, false);
+    }
+    let deep = open(Some(Level::Deep));
+    assert!(deep.started && deep.session.id != first.id);
+    let receipt = deep.session.start_receipt.clone().unwrap_or_default();
+    assert!(receipt.starts_with("staff-core-"), "{receipt:?}");
+    assert_eq!(f.shown(&deep.session), "unset");
+    assert_eq!(f.shown(&f.resumed(&deep.session)), "unset", "a resume");
+}

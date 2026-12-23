@@ -1,0 +1,377 @@
+//! Property tests for the shell-command rules. Each command is built from known parts, so the right answer is known
+//! without asking the code under test. Nothing is run: only the decision is asked.
+//!
+//! Every run uses the same seed. A failure prints the rule, the seed and the smallest failing input; repeat it, or try
+//! other inputs, with `NUNCHIRO_PROPERTY_SEED=<seed>`. No failure file is written: a found case becomes a fixed test.
+//!
+//! Which commands act outside is taken from written rules and older tests, never decided here:
+//! - `PUBLISH`: guarantee G13 in `docs/security-architecture.md`, and the fixed examples in the tests of
+//!   `nunchiro-core/src/outward.rs` (kinds and spellings). They ask in every session and every mode.
+//! - `REMOTE`: the Home seat rule `ASK_SHELL` ("shell commands always ask") in `src/home_lock.rs`, and the tests
+//!   `hook_fails_closed_and_shell_follows_the_mode` (`nunchiro-core/src/home_lock.rs`) and
+//!   `home_lock_pure_decisions_fail_closed_over_facts` (`safety.rs`). A project session does not ask for these (N3 in
+//!   the same document names the two `git` and `gh` commands), so only Home seats are tested with them.
+//!
+//! A command put together at run time (a variable, an alias, `$'\x70'`) is out: N3 names it as a limit of the gate.
+use nunchiro_safety::home_lock::{HomeLockFacts, HomeLockRefusal, Mode, decide_verdict};
+use nunchiro_safety::outward::{
+    Kind, OutwardFacts, OutwardRefusal, OutwardSink, OutwardTarget, classify_tool, decide_outward,
+};
+use proptest::collection::vec;
+use proptest::prelude::*;
+use proptest::sample::select;
+use proptest::test_runner::{Config, RngAlgorithm, TestCaseError, TestRng, TestRunner};
+
+const CASES: u32 = 256;
+const SEED: u64 = 7;
+
+type Words = &'static [&'static str];
+
+const PUBLISH: &[Words] = &[
+    &["npm", "publish"],
+    &["pnpm", "publish", "--access", "public"],
+    &["cargo", "publish", "-p", "nunchiro-core"],
+    &["yarn", "npm", "publish"],
+    &["npx", "--yes", "npm@10", "publish"],
+    &["vsce", "publish"],
+    &["poetry", "publish", "--build"],
+    &["gh", "release", "create", "v1.0"],
+    &["gh", "repo", "create", "me/x", "--public"],
+    &["gh", "repo", "edit", "--visibility", "public"],
+    &["gh", "repo", "edit", "--visibility=public"],
+    &["gh", "gist", "create", "-p", "notes.md"],
+    &["gh", "gist", "create", "note.md"],
+    &[
+        "gh",
+        "api",
+        "-X",
+        "PATCH",
+        "repos/me/x",
+        "-f",
+        "private=false",
+    ],
+    &["gh", "api", "repos/me/x/releases", "-f", "tag_name=v1"],
+];
+
+const REMOTE: &[Words] = &[
+    &["git", "push", "origin", "main"],
+    &["git", "push", "--force-with-lease", "origin", "lead/x"],
+    &["gh", "pr", "create", "--fill"],
+    &["gh", "pr", "create", "--base", "main", "--head", "lead/x"],
+    &["curl", "https://example.com"],
+];
+
+/// Sends nothing. The same shape around it must stay unasked, or the shape and not the command was what asked.
+const LOCAL: Words = &["cargo", "test", "-p", "nunchiro-core"];
+
+/// Complete commands that send nothing and hold no word of `PUBLISH`.
+const HARMLESS: &[&str] = &[
+    "true",
+    "cd pkg",
+    "ls -la",
+    "git status",
+    "echo ok",
+    "echo 'it is done'",
+    "grep -rn needle src",
+    "git log --oneline",
+    "git commit -m 'a note'",
+    "cat notes.md",
+];
+
+const PREFIXES: &[&str] = &[
+    "A=1 ",
+    "NPM_TOKEN='a b' ",
+    "env ",
+    "env -i A=1 ",
+    "command ",
+    "nohup ",
+    "time ",
+    "sudo ",
+    "exec ",
+    ">/tmp/out.txt ",
+    "2>/dev/null ",
+];
+
+/// Between two words of one command: spaces, an escaped line break, or a redirect, which the shell takes anywhere.
+const GAPS: &[&str] = &[
+    " ",
+    "   ",
+    "\t",
+    " \\\n",
+    " 2>/dev/null ",
+    " >/tmp/out.txt ",
+    ">>/tmp/out.txt ",
+    " </dev/null ",
+    " 2>&1 ",
+];
+
+const FOLDERS: &[&str] = &["", "", "/usr/local/bin/", "/opt/homebrew/bin/", "./"];
+const JOINS: &[&str] = &["; ", " && ", " || ", " | ", " & ", "\n", ";", "|"];
+const SHELLS: &[&str] = &["sh -c", "/bin/sh -c", "bash -lc", "zsh -c", "env sh -c"];
+
+/// Ways to write one word that the shell reads as the same word.
+#[derive(Clone, Copy, Debug)]
+enum Spelling {
+    Plain,
+    Single,
+    Double,
+    HalfQuoted,
+    EmptyQuotes,
+    Backslash,
+    LineBreak,
+}
+
+/// Ways to run a whole command from inside another one.
+#[derive(Clone, Copy, Debug)]
+enum Layer {
+    After(&'static str, &'static str),
+    Before(&'static str, &'static str),
+    SubShell,
+    Group,
+    Substitution,
+    Backticks,
+    ShellSingle(&'static str),
+    ShellDouble(&'static str),
+    Eval,
+    If,
+    For,
+    AfterComment,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Frame {
+    None,
+    ShellHeredoc,
+    AfterHeredoc,
+}
+
+/// One way to write any command.
+#[derive(Clone, Debug)]
+struct Shape {
+    prefixes: Vec<&'static str>,
+    folder: &'static str,
+    spellings: Vec<(Spelling, usize)>,
+    gaps: Vec<&'static str>,
+    layers: Vec<Layer>,
+    frame: Frame,
+}
+
+fn single_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+fn escaped(text: &str, marks: &[char]) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if marks.contains(&c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn double_quoted(text: &str) -> String {
+    format!("\"{}\"", escaped(text, &['\\', '"', '$', '`']))
+}
+
+/// `word` holds only characters that need no quotes.
+fn spell(word: &str, spelling: Spelling, at: usize) -> String {
+    let (head, tail) = word.split_at(at % word.len());
+    match spelling {
+        Spelling::Plain => word.into(),
+        Spelling::Single => format!("'{word}'"),
+        Spelling::Double => format!("\"{word}\""),
+        Spelling::HalfQuoted => format!("{head}'{tail}'"),
+        Spelling::EmptyQuotes => format!("{head}\"\"{tail}"),
+        Spelling::Backslash => format!("{head}\\{tail}"),
+        Spelling::LineBreak => format!("{head}\\\n{tail}"),
+    }
+}
+
+impl Shape {
+    fn write(&self, words: Words) -> String {
+        let mut text: String = self.prefixes.concat();
+        for (i, word) in words.iter().enumerate() {
+            let (spelling, at) = self.spellings[i % self.spellings.len()];
+            if i == 0 {
+                text.push_str(&spell(&format!("{}{word}", self.folder), spelling, at));
+            } else {
+                text.push_str(self.gaps[i % self.gaps.len()]);
+                text.push_str(&spell(word, spelling, at));
+            }
+        }
+        for layer in &self.layers {
+            text = match layer {
+                Layer::After(harmless, join) => format!("{harmless}{join}{text}"),
+                Layer::Before(join, harmless) => format!("{text}{join}{harmless}"),
+                Layer::SubShell => format!("( {text} )"),
+                Layer::Group => format!("{{ {text}; }}"),
+                Layer::Substitution => format!("echo \"$( {text} )\""),
+                Layer::Backticks => format!("x=`{}`", escaped(&text, &['\\', '$', '`'])),
+                Layer::ShellSingle(shell) => format!("{shell} {}", single_quoted(&text)),
+                Layer::ShellDouble(shell) => format!("{shell} {}", double_quoted(&text)),
+                Layer::Eval => format!("eval {}", single_quoted(&text)),
+                Layer::If => format!("if true; then {text}; fi"),
+                Layer::For => format!("for i in 1; do {text}; done"),
+                Layer::AfterComment => format!("true # it's a note\n{text}"),
+            };
+        }
+        match self.frame {
+            Frame::None => text,
+            Frame::ShellHeredoc => format!("sh <<'EOF'\n{text}\nEOF\n"),
+            Frame::AfterHeredoc => format!("cat <<'EOF' > /tmp/notes.md\nhello\nEOF\n{text}"),
+        }
+    }
+}
+
+fn spellings() -> impl Strategy<Value = Spelling> {
+    select(vec![
+        Spelling::Plain,
+        Spelling::Single,
+        Spelling::Double,
+        Spelling::HalfQuoted,
+        Spelling::EmptyQuotes,
+        Spelling::Backslash,
+        Spelling::LineBreak,
+    ])
+}
+
+fn layers() -> impl Strategy<Value = Layer> {
+    prop_oneof![
+        3 => (select(HARMLESS), select(JOINS)).prop_map(|(h, j)| Layer::After(h, j)),
+        3 => (select(JOINS), select(HARMLESS)).prop_map(|(j, h)| Layer::Before(j, h)),
+        2 => select(SHELLS).prop_map(Layer::ShellSingle),
+        2 => select(SHELLS).prop_map(Layer::ShellDouble),
+        6 => select(vec![
+            Layer::SubShell,
+            Layer::Group,
+            Layer::Substitution,
+            Layer::Backticks,
+            Layer::Eval,
+            Layer::If,
+            Layer::For,
+            Layer::AfterComment,
+        ]),
+    ]
+}
+
+fn shapes() -> impl Strategy<Value = Shape> {
+    (
+        vec(select(PREFIXES), 0..3),
+        select(FOLDERS),
+        vec((spellings(), 0..64usize), 1..8),
+        vec(select(GAPS), 1..8),
+        vec(layers(), 0..4),
+        prop_oneof![
+            6 => Just(Frame::None),
+            1 => Just(Frame::ShellHeredoc),
+            1 => Just(Frame::AfterHeredoc),
+        ],
+    )
+        .prop_map(|(prefixes, folder, spellings, gaps, layers, frame)| Shape {
+            prefixes,
+            folder,
+            spellings,
+            gaps,
+            layers,
+            frame,
+        })
+}
+
+/// Runs `rule` on `CASES` inputs from the fixed seed, or from the one the environment names.
+#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
+fn check<S: Strategy>(name: &str, inputs: S, rule: impl Fn(S::Value) -> Result<(), TestCaseError>) {
+    let seed = std::env::var("NUNCHIRO_PROPERTY_SEED").map_or(SEED, |s| {
+        s.parse().expect("NUNCHIRO_PROPERTY_SEED is a whole number")
+    });
+    let mut bytes = [0; 32];
+    bytes[..8].copy_from_slice(&seed.to_le_bytes());
+    let config = Config {
+        cases: CASES,
+        failure_persistence: None,
+        ..Config::default()
+    };
+    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
+    if let Err(e) = TestRunner::new_with_rng(config, rng).run(&inputs, rule) {
+        panic!("{name}\nrepeat with NUNCHIRO_PROPERTY_SEED={seed}\n{e}");
+    }
+}
+
+fn bash(command: &str) -> Option<Kind> {
+    classify_tool("Bash", Some(command))
+}
+
+/// The facts of a Home seat's shell call. Every fact the kernel must not take as a yes for another command is free;
+/// `is_setup_line` is the core's own proof that the text is one exact setup line, so it is false for these.
+fn home_facts(mode: Mode, bits: u8, command: &str) -> HomeLockFacts<'_> {
+    let bit = |n: u8| bits & (1 << n) != 0;
+    HomeLockFacts {
+        tool: "Bash",
+        command: Some(command),
+        dangerously_disable_sandbox: bit(0),
+        mode,
+        no_mcp: bit(1),
+        allow_home_connectors: bit(2),
+        is_setup_line: false,
+        is_seat_skill_get: bit(3),
+        is_outbox_command: bit(4),
+        is_verified_home_only_server: bit(5),
+    }
+}
+
+/// Rule 1, every session: a publish command asks however it is written, and gets no permit without the owner's yes.
+#[test]
+fn a_publish_command_is_never_allowed_by_itself() {
+    let inputs = (select(PUBLISH), shapes(), any::<u8>());
+    check("publish always asks", inputs, |(words, shape, bits)| {
+        let command = shape.write(words);
+        prop_assert_eq!(bash(&command), Some(Kind::Publish), "{}", command);
+        let facts = OutwardFacts {
+            tool: "Bash",
+            command: Some(&command),
+            in_home: bits & 1 != 0,
+            target: OutwardTarget {
+                sink: OutwardSink::SubprocessSpawn,
+                target_id: "seat".into(),
+                payload_fingerprint: "sha256:abcd".into(),
+            },
+            owner_approved_fingerprint: None,
+        };
+        let refused = matches!(
+            decide_outward(&facts),
+            Err(OutwardRefusal::ApprovalRequired { .. })
+        );
+        prop_assert!(refused, "permit without a yes: {}", command);
+        for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
+            let verdict = decide_verdict(&home_facts(mode, bits, &command));
+            let asks = matches!(verdict, Err(HomeLockRefusal::Ask(_)));
+            prop_assert!(asks, "Home seat, {:?}: {}", mode, command);
+        }
+        let local = shape.write(LOCAL);
+        prop_assert_eq!(bash(&local), None, "the shape alone asks: {}", local);
+        Ok(())
+    });
+}
+
+/// Rule 1, Home seats: a command that reaches another machine asks (or needs its Outbox card) in every mode below
+/// "Full access, shell included", however it is written.
+#[test]
+fn a_remote_command_is_never_allowed_by_itself_on_a_home_seat() {
+    let modes = select(vec![Mode::Ask, Mode::AcceptEdits, Mode::Full]);
+    let inputs = (select(REMOTE), shapes(), modes, any::<u8>());
+    check(
+        "remote asks at Home",
+        inputs,
+        |(words, shape, mode, bits)| {
+            let command = shape.write(words);
+            let verdict = decide_verdict(&home_facts(mode, bits, &command));
+            let held = matches!(
+                verdict,
+                Err(HomeLockRefusal::Ask(_) | HomeLockRefusal::Spend)
+            );
+            prop_assert!(held, "{:?} {:?}: {}", mode, verdict, command);
+            Ok(())
+        },
+    );
+}

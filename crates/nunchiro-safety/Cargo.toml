@@ -8,3 +8,8 @@ license.workspace = true
 # Never add `nunchiro-wire`, `serde`, `serde_json`, or any I/O / third-party runtime crate here.
 [dependencies]
 nunchiro-vocab = { path = "../nunchiro-vocab" }
+
+# Tests only (`tests/properties.rs`), never in a shipped binary. Without `std` it reads no operating-system randomness,
+# saves no failure files and brings no I/O crate.
+[dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["alloc", "no_std"] }

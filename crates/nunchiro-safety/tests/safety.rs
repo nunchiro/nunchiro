@@ -1888,6 +1888,10 @@ fn audit_vocab_source_purity(text: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The one dev-dependency, exactly as `Cargo.toml` declares it.
+const PROPTEST_LINE: &str =
+    r#"proptest = { version = "1.12", default-features = false, features = ["alloc", "no_std"] }"#;
+
 #[test]
 #[allow(
     clippy::disallowed_methods,
@@ -1925,9 +1929,14 @@ fn dependency_closure_allows_only_vocab() {
         "nunchiro-safety must not enable optional schema feature on nunchiro-vocab: {}",
         deps[0].1
     );
+    assert_eq!(
+        dev_deps,
+        vec!["proptest"],
+        "nunchiro-safety may declare only proptest as a dev-dependency"
+    );
     assert!(
-        dev_deps.is_empty(),
-        "nunchiro-safety should not declare dev-dependencies: {dev_deps:?}"
+        manifest.lines().any(|l| l == PROPTEST_LINE),
+        "proptest must stay without `std`, `fork` and its other default features: {PROPTEST_LINE}"
     );
     assert!(
         build_deps.is_empty(),
@@ -2002,9 +2011,16 @@ fn dependency_closure_allows_only_vocab() {
         .collect();
     assert_eq!(
         direct_lock_deps,
-        vec!["nunchiro-vocab"],
-        "Cargo.lock direct dependencies for nunchiro-safety must be solely nunchiro-vocab"
+        vec!["nunchiro-vocab", "proptest"],
+        "Cargo.lock direct dependencies for nunchiro-safety must be solely nunchiro-vocab and the dev-only proptest"
     );
+
+    // Cargo.lock does not mark dev edges. The manifest check above proves that proptest is a dev-dependency only, so
+    // the runtime closures below leave that one edge out.
+    graph
+        .get_mut("nunchiro-safety")
+        .expect("nunchiro-safety present in Cargo.lock")
+        .remove("proptest");
 
     // Active runtime transitive closure (excluding nunchiro-vocab's verified-optional `schemars` edge):
     // must contain ONLY nunchiro-safety, nunchiro-vocab, serde, serde_core, serde_derive, and proc-macro helpers.

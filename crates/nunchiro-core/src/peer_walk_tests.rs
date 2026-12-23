@@ -35,19 +35,22 @@ fn line(rows: &[Row], pid: i32) -> Vec<Row> {
 }
 
 /// What `walk` says of the first process of `line`; `None` when that process ended, runs another program or has other
-/// processes above it by now. That is asked after a refusal: an end is final, so a refused walk of a living one stays.
+/// processes above it by now. That is asked after the walk: an end is final, so a refused walk of a living one stays,
+/// and a walk that passed because the root process above had gone proves nothing.
 fn walked(line: &[Row], walk: impl Fn(&Peer) -> io::Result<()>) -> Option<io::Result<()>> {
     let (pid, uid, _) = line[0];
     let version = || pidinfo::<Unique>(pid, PROC_PIDUNIQIDENTIFIERINFO).map(|u| u.version);
-    let (before, refused) = match version() {
-        Ok(version) => match walk(&Peer { uid, pid, version }) {
-            Ok(()) => return Some(Ok(())),
-            Err(e) => (Some(version), e),
-        },
-        Err(e) => (None, e),
+    let before = version();
+    let said = match &before {
+        Ok(version) => walk(&Peer {
+            uid,
+            pid,
+            version: *version,
+        }),
+        Err(e) => Err(io::Error::other(e.to_string())),
     };
-    let same = self::line(&table(), pid) == line && version().ok() == before;
-    same.then_some(Err(refused))
+    let same = self::line(&table(), pid) == line && version().ok() == before.ok();
+    same.then_some(said)
 }
 
 // V2-1b r6 (security delta MUST): a root-owned process (`logind`, `sshd-session [priv]`) is read with its uid and
@@ -82,6 +85,8 @@ fn the_walks_pass_a_real_root_ancestor() {
         .iter()
         .filter(|(_, uid, _)| *uid == me)
         .map(|(pid, ..)| line(&rows, *pid))
+        // Up to launchd: with a gap in it (a process that is ending), the walk meets one that is not listed.
+        .filter(|line| line.last().is_some_and(|top| top.2 <= 1))
         .filter(|line| line[1..].iter().any(|(_, uid, _)| *uid == 0))
         .find_map(|line| walked(&line, both).map(|said| (line, said)));
     match done {

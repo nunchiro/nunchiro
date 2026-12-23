@@ -296,3 +296,13 @@ fn a_damaged_line_hides_no_open_ask() {
     let after = stored("m8", "message", "lead", "worker", "t", json!({}));
     assert!(open_asks(&parsed(&(ask + &after)), |_| true).is_empty());
 }
+#[test]
+fn an_ask_to_the_person_with_a_doubled_id_never_times_out() {
+    let mine = stored("m2", "ask", "w1", PERSON, "a", json!({}));
+    let other = stored("m2", "ask", "w2", "lead", "b", json!({}));
+    for all in [mine.clone() + &other, other + &mine] {
+        let late = late_asks(&parsed(&all), ASK_TTL_MS + 1, ASK_TTL_MS);
+        let to: Vec<_> = late.iter().map(|m| m.to.as_str()).collect();
+        assert_eq!(to, ["lead"]);
+    }
+}

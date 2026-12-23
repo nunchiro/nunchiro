@@ -860,35 +860,37 @@ fn late_asks(all: &[Message], now: u64, ttl: u64) -> Vec<Message> {
 
 /// The asks that `which` names and that are still open, in log order. One pass over the log collects the asks no reply,
 /// timeout, `lost` or later message from the asked seat has closed yet; only those few meet `open_ask`, the rule itself,
-/// so a room full of answered asks costs one pass, not one pass per ask.
+/// so a room full of answered asks costs one pass, not one pass per ask. Asks are kept by their place, not by their id:
+/// in a damaged log an id can stand twice.
 pub(crate) fn open_asks(all: &[Message], which: impl Fn(&Message) -> bool) -> Vec<&Message> {
     use std::collections::HashMap;
-    let mut open: HashMap<&str, &Message> = HashMap::new();
-    let mut threads: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut open: Vec<Option<&Message>> = vec![];
+    let mut ids: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut threads: HashMap<&str, Vec<usize>> = HashMap::new();
     for m in all {
         if let (Kind::Reply | Kind::Timeout | Kind::Lost, Some(id)) =
             (m.kind, m.reply_to.as_deref())
         {
-            open.remove(id);
+            for at in ids.remove(id).unwrap_or_default() {
+                open[at] = None;
+            }
         }
         if matches!(m.kind, Kind::Message | Kind::Reply)
-            && let Some(ids) = threads.get_mut(m.thread.as_str())
+            && let Some(asks) = threads.get_mut(m.thread.as_str())
         {
-            ids.retain(|id| {
-                if open.get(id).is_some_and(|ask| answers(m, ask)) {
-                    open.remove(id);
-                }
-                open.contains_key(id)
+            asks.retain(|&at| {
+                open[at] = open[at].filter(|ask| !answers(m, ask));
+                open[at].is_some()
             });
         }
         if m.kind == Kind::Ask && which(m) {
-            open.insert(&m.id, m);
-            threads.entry(&m.thread).or_default().push(&m.id);
+            ids.entry(&m.id).or_default().push(open.len());
+            threads.entry(&m.thread).or_default().push(open.len());
+            open.push(Some(m));
         }
     }
-    all.iter()
-        .filter(|m| open.contains_key(m.id.as_str()) && m.kind == Kind::Ask && open_ask(all, m))
-        .collect()
+    let open = open.into_iter().flatten();
+    open.filter(|ask| open_ask(all, ask)).collect()
 }
 /// The core numbers messages m1, m2, ...; the id of a hand-edited line may not parse.
 fn number(m: &Message) -> Option<u64> {

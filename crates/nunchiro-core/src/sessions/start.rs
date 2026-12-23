@@ -109,8 +109,7 @@ impl Sessions {
         let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
             || (!prior_runs.is_empty()
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
-        let mut runtime =
-            super::launch_plan::runtime_from_row(prior.and_then(|e| e.meta.skill_seat.clone()));
+        let mut runtime = super::launch::runtime_of_prior(&self.home, prior.map(|e| &e.meta));
         runtime.vaulted |= side_parent(&start).is_some_and(|id| lineage_vaulted(self, &id))
             || prior_runs.iter().any(|id| lineage_vaulted(self, id));
         let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
@@ -280,6 +279,7 @@ impl Sessions {
             }
             launch.restrict_to_vault();
         }
+        launch.runtime.managed |= caller.is_some();
         launch.origin = caller.and_then(|c| self.token_of(c));
         // Ticket 1002 lane 1 (check MUST 1): a session a locked one starts, in any folder, is locked too.
         launch.home_lock |= caller
@@ -1285,6 +1285,8 @@ pub(super) fn carry_grants_from_meta(sessions: &Sessions, launch: &mut Launch, m
     if let Some(cap) = inherited_grants_cap(sessions, meta) {
         merge_parent_grants(&mut launch.parent_grants, cap);
     }
+    // Last: the runtime above may be a new one.
+    launch.runtime.managed |= super::launch::managed_row(&sessions.home, meta);
 }
 
 /// Walks session lineage (`meta.teammate`, `meta.grants_bot`, else `meta.parent` / `grants.parents`)

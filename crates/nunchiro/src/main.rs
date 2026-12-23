@@ -1265,7 +1265,14 @@ fn ensure_core_via(home: &Path, start: Option<&Start>, here: bool) -> Result<(),
             }
             cmd
         }
-        None => Command::new(env::current_exe().map_err(|e| e.to_string())?),
+        None => {
+            let mut cmd = Command::new(env::current_exe().map_err(|e| e.to_string())?);
+            // An agent runs this: what Nunchiro set for that one Claude is no choice of the owner's.
+            if env::var_os("NUNCHIRO_SESSION").is_some() {
+                cmd.env_remove(nunchiro_core::SUGGESTIONS_ENV);
+            }
+            cmd
+        }
     };
     // v1a-23 r2: a core never gets the dynamic loader's variables.
     for (key, _) in env::vars_os() {

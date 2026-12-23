@@ -342,8 +342,8 @@ fn an_undo_that_was_shown_before_a_drop_or_an_edit_changes_nothing() {
         let kept = Notes::open(home).keep("A", Scope::Me, "the user", None, 5);
         kept.unwrap();
     };
-    let ways: [(&str, &dyn Fn(&Path, &str, &str)); 3] =
-        [("drop", &drop_it), ("edit", &edit), ("reuse", &reuse)];
+    type Way<'a> = &'a dyn Fn(&Path, &str, &str);
+    let ways: [(&str, Way); 3] = [("drop", &drop_it), ("edit", &edit), ("reuse", &reuse)];
     for (name, way) in ways {
         let (home, task) = week("late-undo", &["A", "B"]);
         let note = keep_it(&home, "l1").remove(0).id;
@@ -421,7 +421,7 @@ fn a_project_whose_folder_is_not_there_keeps_its_week_and_its_undo() {
     assert_eq!(look(8 * DAY, &looked).len(), 2);
     assert_eq!((row(&away), row(&here).made), (old, 8 * DAY));
     let was = bytes(&home);
-    assert_eq!(look(8 * DAY + 1, &looked), [away.clone()]);
+    assert_eq!(look(8 * DAY + 1, &looked), std::slice::from_ref(&away));
     assert_eq!(bytes(&home), was, "nothing is written");
     undo(&home, "l1", no(&home, "l1")).unwrap();
     std::fs::create_dir(&away).unwrap();
@@ -433,6 +433,11 @@ fn a_project_whose_folder_is_not_there_keeps_its_week_and_its_undo() {
     let unknown = folder_is_there(&away);
     std::fs::set_permissions(&home, PermissionsExt::from_mode(0o700)).unwrap();
     assert!(!unknown);
+    // The same for a disk that hangs.
+    crate::tree::STALLED.lock().unwrap().insert(here.clone());
+    let hangs = folder_is_there(&here);
+    crate::tree::STALLED.lock().unwrap().remove(&here);
+    assert!(!hangs);
 }
 
 #[test]

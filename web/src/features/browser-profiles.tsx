@@ -69,6 +69,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const [asked, setAsked] = useState<Asked | null>(null);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
+  const [switching, setSwitching] = useState(0);
   const app = inApp();
   // The name field saves again when it loses focus: kept open, it would then rename over the newer list.
   useEffect(() => void (readError === CHANGED && setRenaming(null)), [readError]);
@@ -97,14 +98,17 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const setAgentMode = (mode: string) => {
     setError('');
     setDone('');
-    void setAgentDefault(mode).then((ok) => {
-      if (ok) rereadBots(); // the core gives every binding a new epoch when the default goes back to sealed
-      if (!ok || !app) return;
-      if (mode === 'sealed') {
-        void invoke('browser_close_legacy_agent_views', {}).then(syncBindings, (x) => setError(rawError(x)));
-      } else {
-        syncBindings();
+    // The core gives every binding a new epoch when the default goes back to sealed. A binding changed before this page has
+    // read them again would be refused as another window's change, so the bindings wait until then.
+    setSwitching((n) => n + 1);
+    void setAgentDefault(mode).then(async (ok) => {
+      const read = ok && rereadBots();
+      if (ok && app) {
+        if (mode === 'sealed') void invoke('browser_close_legacy_agent_views', {}).then(syncBindings, (x) => setError(rawError(x)));
+        else syncBindings();
       }
+      await read;
+      setSwitching((n) => n - 1);
     });
   };
 
@@ -147,12 +151,12 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
       () => {
         setAsked(null);
         setDone(t(kind === 'clear' ? 'bprofiles.cleared' : 'bprofiles.removed', { name: nameOf(profile) }));
-        if (kind === 'remove') reread(); // the app wrote the list
+        if (kind === 'remove') void reread(); // the app wrote the list
         refresh();
       },
       (x) => {
         setError(rawError(x));
-        if (kind === 'remove') reread(); // refused on a changed list: show that list
+        if (kind === 'remove') void reread(); // refused on a changed list: show that list
       },
     );
   };
@@ -328,6 +332,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
         bindings={botBindings}
         isSealed={isSealed}
         agentDefaultRead={agentDefaultRead}
+        waits={switching > 0}
         saveError={botProfilesError}
         retry={botProfilesRetry}
         onChangeBinding={changeBotBinding}

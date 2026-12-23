@@ -149,7 +149,7 @@ export function useCoreFeature<T>(
   key: string,
   fallback: T,
   overrideCore?: CoreClient | null,
-): [T, (v: T | null, extra?: Record<string, unknown>) => Promise<boolean>, string, (() => void) | undefined, boolean, (v: T | null, extra?: Record<string, unknown>, back?: Record<string, unknown>) => Promise<Undo | null>, () => void, Edit] {
+): [T, (v: T | null, extra?: Record<string, unknown>) => Promise<boolean>, string, (() => void) | undefined, boolean, (v: T | null, extra?: Record<string, unknown>, back?: Record<string, unknown>) => Promise<Undo | null>, () => Promise<void>, Edit] {
   const ctxCore = useContext(CoreFeatureClient);
   const core = overrideCore ?? ctxCore;
   if (!core) throw new Error('useCoreFeature runs inside a Settings page or section');
@@ -176,10 +176,10 @@ export function useCoreFeature<T>(
   );
   /** `stays`: which error on the page a read that works leaves there. */
   const load = useCallback(
-    (stays: (error: string) => boolean) => {
+    (stays: (error: string) => boolean): Promise<void> => {
       const at = ++turn.current;
       base.current = null;
-      core.request({ op: 'quit_settings' }).then(
+      return core.request({ op: 'quit_settings' }).then(
         (r) => {
           take(r, at);
           if (at !== turn.current) return;
@@ -195,7 +195,7 @@ export function useCoreFeature<T>(
     },
     [core, take],
   );
-  const first = useCallback(() => load(() => false), [load]); // also Try again
+  const first = useCallback(() => void load(() => false), [load]); // also Try again
   useEffect(first, [first]);
   // After the saves that still run: a read sent before them would show an older value than their replies. A refusal
   // stays on the page: this read has another reason, and the person must still learn that the edit was not saved.
@@ -205,7 +205,7 @@ export function useCoreFeature<T>(
       last = base.current;
       await last?.catch(() => {});
     }
-    if (at === turn.current) load((e) => e === CHANGED);
+    if (at === turn.current) await load((e) => e === CHANGED);
   }, [load]);
   // Only once the value is drawn: an edit made before that was built on the older one.
   useLayoutEffect(() => {
@@ -222,7 +222,7 @@ export function useCoreFeature<T>(
           return take(await reply, at);
         } catch (e) {
           setError(rawError(e));
-          if (at === turn.current) load(() => true);
+          if (at === turn.current) void load(() => true);
           throw e;
         }
       })();
@@ -239,8 +239,8 @@ export function useCoreFeature<T>(
   /** As `set`, and resolves to its Undo, or null when it was not saved. */
   const change = (v: T | null, extra?: Record<string, unknown>, back?: Record<string, unknown>) => undoable([{ edit, v }], extra, back);
   // The fifth: the core's value is in (until then the first is the fallback; a summary line leaves it out). The seventh
-  // reads the setting again after something else than this hook wrote it. The last is for `changeTogether`.
-  return [value, set, error, read || !error ? undefined : first, read, change, () => void reread(), edit];
+  // reads the setting again after something else than this hook wrote it, and resolves when that read ends. The last is for `changeTogether`.
+  return [value, set, error, read || !error ? undefined : first, read, change, reread, edit];
 }
 
 // A core flag that readers mounted at once share (the status bar and a Settings page: "Show Codex resets", needs 225;

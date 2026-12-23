@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 import { ownerOk } from './acp-fakes';
 import { expect, openWindow, stripOnTop, test, type Core } from './fixtures';
+import { mates } from './leader-990';
 import { openLevels, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
@@ -582,4 +583,47 @@ test('stale_save_refused_field: a field that saves when it is left sends a refus
   expect(l.saves).toHaveLength(5);
   await root.press('Enter');
   await expect.poll(() => l.saves.length).toBe(6);
+});
+
+test('stale_save_own_reseal: the bot profiles wait until the core has renewed them', async ({ app, core }) => {
+  mates(core, [{ id: 'alice', name: 'Alice' }]);
+  const list = [{ id: 'p-work', name: 'Work' }, { id: 'p-docs', name: 'Docs' }];
+  elsewhere(core, { 'browser.agent_default': 'sealed', 'browser.profiles': { default: 'default', list } });
+  elsewhere(core, { 'browser.bot_profiles': { alice: { profile_id: 'p-work' } } });
+  elsewhere(core, { 'browser.agent_default': 'built-in' });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const alice = body.getByLabel('Browser profile for Alice');
+  const mode = body.getByRole('region', { name: 'Agent browsers' });
+  await expect(alice).toHaveValue('p-work');
+  await expect(alice).toBeEnabled();
+  // A refused change brings them back.
+  l.toCore = (f) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  await mode.getByRole('radio', { name: 'Sealed' }).click();
+  await expect(mode.getByRole('radio', { name: 'Shared' })).toBeChecked();
+  await expect(alice).toBeEnabled();
+  // The core has stored the change, and its reply is on the way.
+  l.toCore = () => true;
+  l.toWindow = () => false;
+  await mode.getByRole('radio', { name: 'Sealed' }).click();
+  await expect.poll(() => l.kept.length).toBe(1);
+  await expect(alice).toBeDisabled();
+  l.release();
+  await expect.poll(() => l.kept.length, 'the bindings are read again').toBe(1);
+  await expect(alice).toBeDisabled();
+  l.toWindow = () => true;
+  l.release();
+  await expect(alice).toBeEnabled();
+  await alice.selectOption('p-docs');
+  await expect.poll(() => features(core)['browser.bot_profiles'].alice.profile_id).toBe('p-docs');
+  await expect(body.getByRole('alert').filter({ hasText: CHANGED })).toHaveCount(0);
+  // A read that fails brings them back too, with Try again.
+  await mode.getByRole('radio', { name: 'Shared' }).click();
+  await expect.poll(() => features(core)['browser.agent_default']).toBe('built-in');
+  await expect(alice).toBeEnabled();
+  l.toCore = (f) => (f.request?.patch ? true : { Err: 'settings unreadable' });
+  await mode.getByRole('radio', { name: 'Sealed' }).click();
+  const bots = body.getByRole('region', { name: 'Bot profile bindings' });
+  await expect(bots.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(alice).toBeEnabled();
 });

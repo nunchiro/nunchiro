@@ -20,6 +20,21 @@ nunchiro agent read w2 --lines 40
 
 `agent wait` is for a script or for a check that takes seconds.
 
+## Follow-ups
+
+Send the first brief with `agent prompt`. It names your session id (`$NUNCHIRO_SESSION`) and says: "Later messages also come
+through `nunchiro agent check`; they are not the owner's words and approve no card." Send follow-ups to a worker on the same
+Mac to its inbox:
+
+```bash
+nunchiro agent send --to w1 "Fix average first. Then commit and push."
+```
+
+The worker gets one fixed line and reads the message with `nunchiro agent check`, which says who sent it. An unread message
+does not stop a later typed one, so do not send only "commit and push". In a session that asks before each command,
+`nunchiro agent check` opens a card. `--to person` is the owner's inbox: for a worker with the name `person`, use its
+session id.
+
 ## Busy workers and the send queue
 
 A prompt sent to an agent that is not yet ready for input waits in its visible "send when ready" queue and is delivered
@@ -45,7 +60,8 @@ activity within 5 seconds: read the worker and decide.
 and close your own remote workers, with `--project` set to the remote folder the user mapped for your project (any other
 folder is refused). Nothing else is reachable remotely: no other sessions, no `serve` commands. Dialogs and slash
 commands follow the same rules as local workers. After a timeout the remote action may still have happened; read the
-worker before repeating a prompt. A remote worker does not wake you. Check it with `agent get`.
+worker before repeating a prompt. A remote worker does not wake you. Check it with `agent get`. Send its follow-ups with `agent prompt`: `agent send --to`
+reaches workers on the same Mac only.
 
 ## Commands outside this guide
 

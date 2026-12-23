@@ -1789,3 +1789,51 @@ fn owner_close_credits_actual_writer_seat_model_not_mutable_roles_preset() {
         "mutable roles.json preset opus must not be credited"
     );
 }
+
+/// A review seat the owner asks for, with no Lead running, is a staffed role: a delegated worker.
+#[test]
+fn a_review_seat_starts_without_suggestions() {
+    use crate::sessions::launch_plan::tests::{fixture, recording_claude, suggestions, verified};
+    let (home, _, task) = fixture("review-suggestions");
+    recording_claude(&home);
+    verified(&home, &task.place, crate::accounts::Agent::Claude);
+    let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let who = super::ops::Who {
+        place: Some(task.place.clone()),
+        lead: None,
+        decides: true,
+        session: None,
+        name: "owner".into(),
+    };
+    let ask = super::ops::Ask {
+        operation: "review".into(),
+        id: Some(task.id.clone()),
+        text: String::new(),
+        accept: vec![],
+        project: Some(task.place.clone()),
+        path: None,
+        session: None,
+        cites: None,
+        all: false,
+        level: None,
+        who: None,
+        due: None,
+        effort: None,
+        package: None,
+        why: None,
+        account: None,
+        after: vec![],
+        item: Some(Box::new(super::item_ops::ItemParams {
+            kind: Some(AgentKind::Claude),
+            ..Default::default()
+        })),
+    };
+    let reply = super::review::op_review(&reg, &home, &who, &ask, crate::queue::now_ms());
+    let Ok(crate::api::Reply::Started { session, .. }) = reply else {
+        panic!("not started: {reply:?}");
+    };
+    let shown = suggestions(&home, &session.id);
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(shown, "false");
+}

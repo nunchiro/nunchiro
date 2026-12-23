@@ -6385,6 +6385,18 @@ fn t1094_his_own_enter_sends_the_dropped_copy_once() {
         "no turn yet: not delivered, and not pasted"
     );
     assert_eq!(copies(&f), first);
+    // Claude may have his words already: a cancel now would hand them out a second time.
+    let cancel = f
+        .core
+        .handle(Request::Chat(crate::api::ChatReq::CancelSend {
+            id: f.id.clone(),
+            send: send.id.clone(),
+        }));
+    assert_eq!(
+        cancel.unwrap_err(),
+        "send may already be with the agent; wait a moment, then try again"
+    );
+    assert_eq!(send_row(&f, &send.id).status, "queued");
     hook(&mut f, "UserPromptSubmit");
     f.core.flush_delivery().unwrap();
     assert_eq!(send_row(&f, &send.id).status, "delivered");
@@ -11637,6 +11649,7 @@ mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ dir
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod stale_save_tests; // a save on an older value of a setting is refused
 mod start_dialog_report_tests; // a terminal report never answers a dialog
+mod suggestions_tests; // which starts turn Claude's prompt suggestions off
 mod taint_tests; // after outside content only the owner says yes
 mod worktree_start_tests; // worktree start checkout timeout and rollback cleanup
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under

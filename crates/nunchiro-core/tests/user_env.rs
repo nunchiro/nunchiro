@@ -24,7 +24,8 @@ fn script(path: &Path, body: &str) {
 
 /// The only variables the fake agent records: the markers and what the tests check (round 2: never a whole environment,
 /// so no runner credential is written to the test folder or printed by a failing assertion).
-const RECORDED: &str = "FROM_SHELL LISTED LANG SSH_AUTH_SOCK CORE_ONLY PATH NUNCHIRO_HOME TERM NUNCHIRO_LOGIN_PATH_PROBE NUNCHIRO_SESSION W36_TEST_API_SECRET SHELL_API_TOKEN W36_RAW_SECRET NUNCHIRO_TOKEN W75_CACHE_URL";
+const RECORDED: &str = "FROM_SHELL LISTED LANG SSH_AUTH_SOCK CORE_ONLY PATH NUNCHIRO_HOME TERM NUNCHIRO_LOGIN_PATH_PROBE NUNCHIRO_SESSION W36_TEST_API_SECRET SHELL_API_TOKEN W36_RAW_SECRET NUNCHIRO_TOKEN W75_CACHE_URL CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 
 /// The fake login shell: the user's setup (an rc file's exports, a folder added to PATH), then the probe's argv.
 const SHELL_ENV: &str = "export FROM_SHELL=shell-marker LISTED=listed-value LANG=xx_XX.UTF-8 \
@@ -145,10 +146,14 @@ impl Core {
     }
     /// The environment of a `kind` session started by the session whose token is `caller` (None: the owner).
     fn env_as(&self, caller: Option<&str>, kind: &str, args: Value) -> BTreeMap<String, String> {
-        let file = self.home.join("claude.env");
-        let _ = fs::remove_file(&file);
         let request = json!({"op":"start","session":{"kind":kind,"project":self.home.join("proj"),
             "args":args,"model":null,"effort":null,"resume":null}});
+        self.env_by(caller, request)
+    }
+    /// The environment of the session that `request` starts.
+    fn env_by(&self, caller: Option<&str>, request: Value) -> BTreeMap<String, String> {
+        let file = self.home.join("claude.env");
+        let _ = fs::remove_file(&file);
         let started = match caller {
             None => self.ok(request),
             Some(token) => {
@@ -603,4 +608,111 @@ fn core_children_get_no_secret() {
         }
     }
     assert_eq!(holders, 1, "the session's holder and its environment");
+}
+
+// Claude's prompt suggestions are off for a worker and stay as they are for the owner's own session.
+#[test]
+fn a_worker_starts_without_suggestions() {
+    let core = Core::on("uenv-sugg");
+    let owner = core.claude_env();
+    let worker = core.env_as(Some(&owner["NUNCHIRO_TOKEN"]), "claude", json!([]));
+    assert_eq!(worker.get(SUGGESTIONS).map(String::as_str), Some("false"));
+}
+
+#[test]
+fn the_owners_session_keeps_suggestions() {
+    let core = Core::on("uenv-sugg-own");
+    assert_eq!(core.claude_env().get(SUGGESTIONS), None);
+}
+
+#[test]
+fn a_value_from_the_login_shell_wins() {
+    let core = Core::new(
+        "uenv-sugg-shell",
+        &format!(
+            "{SHELL_ENV}\nexport {SUGGESTIONS}=true PATH={{bin}}:\"$PATH\"\nexec /bin/sh -c \"$2\""
+        ),
+    );
+    let owner = core.claude_env();
+    assert_eq!(owner[SUGGESTIONS], "true");
+    let worker = core.env_as(Some(&owner["NUNCHIRO_TOKEN"]), "claude", json!([]));
+    assert_eq!(worker[SUGGESTIONS], "true");
+}
+
+// The owner's button for a task role sends the staffing receipt; no session is the caller. A receipt a person made up
+// for a retry (`--receipt`) is free text and staffs nothing.
+#[test]
+fn a_role_the_owner_staffs_starts_without_suggestions() {
+    let core = Core::on("uenv-sugg-staff");
+    let start = |receipt: &str| {
+        let start = json!({"op":"start","receipt":receipt,"session":{"kind":"claude",
+            "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}});
+        core.env_by(None, start).remove(SUGGESTIONS)
+    };
+    let staffed = start("staff-0b5c2f4e-7a1d-4c3b-9e8f-1234567890ab");
+    assert_eq!(staffed.as_deref(), Some("false"));
+    assert_eq!(start("staff-personal"), None);
+}
+
+// A start the owner sent from another Mac arrives wrapped as a remote worker's; it is still the owner's session.
+#[test]
+fn the_owners_start_on_another_mac_keeps_suggestions() {
+    let core = Core::on("uenv-sugg-mac");
+    let start = json!({"op":"start","receipt":"0123456789abcdef01234567","session":{"kind":"claude",
+        "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}});
+    let sent = json!({"op":"admit","start":{"op":"machine_start","access":"auto","start":start}});
+    assert_eq!(core.env_by(None, sent).get(SUGGESTIONS), None);
+}
+
+// The same start, sent by an agent on another Mac: that agent delegates it.
+#[test]
+fn an_agents_start_from_another_mac_starts_without_suggestions() {
+    let core = Core::on("uenv-sugg-fwd");
+    let project = core.home.join("proj");
+    let start = json!({"op":"start","session":{"kind":"claude","project":project,"args":[],
+        "model":null,"effort":null,"resume":null}});
+    let sent = json!({"op":"forwarded","request":start,
+        "caller":{"id":"remote-lead","project":project,"permission_answers":false}});
+    let worker = core.env_by(None, sent);
+    assert_eq!(worker.get(SUGGESTIONS).map(String::as_str), Some("false"));
+}
+
+/// What the shell has that a staffed role's Claude leaves in its terminal (a worker with a parent closes instead);
+/// `exports` is in the user's login shell setup.
+fn suggestions_in_the_shell_after(tag: &str, exports: &str) -> String {
+    let core = Core::new(
+        tag,
+        &format!(
+            "case \"$1\" in -i) printf %s \"${{{SUGGESTIONS}-unset}}\" > \"$HOME/left.tmp\"; mv \"$HOME/left.tmp\" \"$HOME/left.env\"; exit;; esac\n{SHELL_ENV}\nexport {exports} PATH={{bin}}:\"$PATH\"\nexec /bin/sh -c \"$2\""
+        ),
+    );
+    // The fake Claude ends as soon as it wrote its environment.
+    let claude = core.home.join("login-bin/claude");
+    let body = fs::read_to_string(&claude).unwrap();
+    fs::write(&claude, body.replace("\nread line", "")).unwrap();
+    core.env_by(
+        None,
+        json!({"op":"start","receipt":"staff-0b5c2f4e-7a1d-4c3b-9e8f-1234567890ab","session":{"kind":"claude",
+            "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    let left = core.home.join("left.env");
+    home::wait_for("the shell after the agent", Duration::from_secs(40), || {
+        // The core notices the agent's end as it takes the window's snapshot; the wrapper waits for that.
+        core.raw(json!({"op":"snapshot"}));
+        left.exists()
+    });
+    fs::read_to_string(left).unwrap()
+}
+
+// That shell is the user's: a `claude` they type there is their own session.
+#[test]
+fn the_shell_after_a_managed_claude_does_not_keep_the_variable() {
+    let left = suggestions_in_the_shell_after("uenv-sugg-left", "OTHER=1");
+    assert_eq!(left, "unset");
+}
+
+#[test]
+fn the_shell_after_a_managed_claude_keeps_the_login_shells_value() {
+    let left = suggestions_in_the_shell_after("uenv-sugg-own", &format!("{SUGGESTIONS}=true"));
+    assert_eq!(left, "true");
 }

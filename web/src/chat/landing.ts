@@ -61,7 +61,7 @@ const save = (rows: Held[]) => {
 export const setLanding = (text: string) => (setDraft(DRAFT, text), emit());
 export const useLandingDraft = () => useSyncExternalStore(subscribe, () => getDraft(DRAFT));
 export const useLandingBusy = () => useSyncExternalStore(subscribe, () => busy);
-/** The owner took the held prompt back with its Cancel: its words are in that session's box now. */
+/** The owner took the held prompt back (Edit or Delete): its words are that session's now. */
 export const forgetPrompt = (send: string) => save(load().filter((h) => h.send !== send));
 
 /** What the start screen's chips say for the next start, kept while another tab is in front. Absent: the default. */

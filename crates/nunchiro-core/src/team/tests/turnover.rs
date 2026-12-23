@@ -1464,3 +1464,45 @@ fn automatic_turnover(how: How, bot: bool) {
     });
     cleanup(reg, home, proj);
 }
+
+/// What the session starts with that takes over from `old`, which the user named as coordinator.
+fn shown_after_turnover(s: &ClaudeSeats, old: &crate::api::Session) -> String {
+    name_coordinator(&s.home, &s.proj, &old.id);
+    let fresh = std::thread::scope(|scope| {
+        let run = scope
+            .spawn(|| turnover::run(&s.reg, &s.proj, How::Now, std::time::Duration::from_secs(2)));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let note = s.proj.join(turnover::NOTE);
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "nothing open\n").unwrap();
+        run.join().unwrap()
+    })
+    .unwrap()
+    .expect("took over");
+    turnover::forget(&s.home);
+    assert_ne!(fresh.session.id, old.id);
+    s.shown(&fresh.session)
+}
+
+/// A session the user named as coordinator is a Lead: the one that takes over starts Claude without suggestions.
+#[test]
+fn a_named_coordinators_turnover_starts_without_suggestions() {
+    let s = ClaudeSeats::new();
+    let start = crate::api::StartSession::empty(AgentKind::Claude, s.proj.clone());
+    let launch = s.reg.lock().unwrap().launch_as(None, start, false);
+    let mut launch = launch.unwrap().owner_start().prepare().unwrap();
+    let old = s.reg.lock().unwrap().start(&launch).unwrap();
+    launch.committed = true;
+    assert_eq!(s.shown(&old), "unset", "the owner's own session");
+    assert_eq!(shown_after_turnover(&s, &old), "false");
+}
+
+/// The same when the named session is the seat of an ordinary teammate, which takes over through its own new seat.
+#[test]
+fn a_named_teammates_turnover_starts_without_suggestions() {
+    let s = ClaudeSeats::new();
+    let helper = s.mate("Helper", false, Some(s.proj.clone()));
+    let old = s.open(&helper, Opener::Window);
+    assert_eq!(s.shown(&old), "unset", "no coordinator yet");
+    assert_eq!(shown_after_turnover(&s, &old), "false");
+}

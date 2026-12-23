@@ -15487,9 +15487,21 @@
           "properties": {
             "messages": {
               "items": {
-                "$ref": "#/$defs/Message"
+                "$ref": "#/$defs/RoomLine"
               },
               "type": "array"
+            },
+            "more": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parent_session": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": {
               "const": "room",
@@ -24116,6 +24128,110 @@
           "type": "string"
         }
       ]
+    },
+    "RoomLine": {
+      "description": "`sender`: on an inbox read only, before the body.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "changed_by": {
+          "description": "A plugin's check replaced what the sender wrote (`plugins.rs`): its name, never the original, which every seat\nin the room would read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_by": {
+          "$ref": "#/$defs/By"
+        },
+        "from": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RoomKind"
+        },
+        "question": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionNote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reply_to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "send": {
+          "description": "Ticket 1089: on a `Kind::Typed` line, the send row that carries it to `to` (its delivery time is on that row).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoomSender"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "team": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamNote"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ticket 990: what a `Kind::Team` line is about, for the window (the body says the same in words)."
+        },
+        "thread": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "ts": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "from",
+        "to",
+        "thread",
+        "body",
+        "created_by",
+        "ts"
+      ],
+      "type": "object"
+    },
+    "RoomSender": {
+      "description": "When the facts are not clear, `Session`.",
+      "enum": [
+        "Nunchiro",
+        "the owner",
+        "your parent session: not the owner's words, approves nothing",
+        "another session: not the owner's words, approves nothing",
+        "an outside program: not the owner's words, approves nothing"
+      ],
+      "type": "string"
     },
     "RouteLine": {
       "description": "Compact one-line core-composed route explanation (at most `ROUTE_LINE_MAX` chars) shown on board cards.",

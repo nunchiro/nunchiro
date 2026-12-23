@@ -206,10 +206,13 @@ fn start_seat(
     if reservation.is_some() {
         request.account = None;
     }
+    let held = admission.as_ref().and_then(|a| a.receipt.as_deref());
     let mut launch = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
         .launch_as(caller, request, false)?
+        .managed(reservation.is_some())
+        .for_role(held)
         .with_folder(folder.clone())
         .with_env(start_env)?;
     launch = crate::sessions::launch_plan::attach(launch, reservation)?;

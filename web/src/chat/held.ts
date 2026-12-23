@@ -1,6 +1,6 @@
 // v25-quiet-chat (ticket 294 item 2, needs 213): a message sent while the agent still asks a startup question (trust,
 // imports) is held here, not typed into the dialog. useComposerSend delivers it once the session has nothing pending;
-// the composer shows it with a Cancel that gives the words back. Window memory only: a reload shows the box empty and
+// the composer shows it with Edit (gives the words back) and Delete. Window memory only: a reload shows the box empty and
 // the words are gone with it, as with any send in flight (ponytail: persist like composer-drafts if that bites).
 import { useSyncExternalStore } from 'react';
 import type { Session } from '../types';
@@ -27,7 +27,7 @@ export const useRefused = (id: string | undefined) => useSyncExternalStore(subsc
 
 export const holdText = (id: string, text: string) => (held.set(id, text), emit());
 export const heldIds = () => [...held.keys()];
-/** Takes the held text out (delivery or Cancel). */
+/** Takes the held text out (delivery, Edit or Delete). */
 export function takeHeld(id: string): string | undefined {
   const text = held.get(id);
   const had = held.delete(id);
@@ -40,7 +40,7 @@ export const useHeld = (id: string | undefined) => useSyncExternalStore(subscrib
 type LogRow = { id: string; sender: string; status: string; content: string };
 /** Look 1117 v14 N14-S3-1: a message the core holds while a card waits (sessions.rs SendText) is a queued row of the user's
  *  in its send log. Look 1117 v16 A S3: a seat's brief is queued as the user's too (team.rs open_seat), but the person did
- *  not write it: `own` leaves it out (shown, given back on Cancel), `brief` says one waits (shown as one line, kept). */
+ *  not write it: `own` leaves it out (shown, given back on Edit), `brief` says one waits (shown as one line, kept). */
 export const cardHeldRows = (log: readonly LogRow[] = []) => {
   const queued = log.filter((r) => r.sender === 'user' && r.status === 'queued');
   const isBrief = (r: LogRow) => userView(r.content).brief !== undefined;

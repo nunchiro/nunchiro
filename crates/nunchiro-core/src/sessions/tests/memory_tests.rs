@@ -62,7 +62,7 @@ fn a_marked_seat_marks_who_hears_it() {
     bot_seat(&mut core, &seat, "bot-a");
     let marked = |id: &str| crate::team::outside(&home, &[id.to_string()]);
     // A message from a session whose tool calls the core cannot see (a plain terminal here) marks its reader too.
-    let Ok(Reply::Room { messages }) = core.handle_agent(
+    let Ok(Reply::Room { messages, .. }) = core.handle_agent(
         &other,
         Request::RoomSend {
             to: Some(sub.id.clone()),
@@ -77,7 +77,7 @@ fn a_marked_seat_marks_who_hears_it() {
     let _ = core.handle_agent(
         &sub,
         Request::RoomThread {
-            thread: messages[0].thread.clone(),
+            thread: messages[0].message.thread.clone(),
             project: None,
         },
     );
@@ -107,7 +107,7 @@ fn a_marked_seat_marks_who_hears_it() {
         Some(Source::Web)
     );
     // A room message marks the seat that reads it, when it reads it.
-    let Ok(Reply::Room { messages }) = core.handle_agent(
+    let Ok(Reply::Room { messages, .. }) = core.handle_agent(
         &seat,
         Request::RoomSend {
             to: Some(worker.id.clone()),
@@ -119,7 +119,7 @@ fn a_marked_seat_marks_who_hears_it() {
     ) else {
         panic!("room send")
     };
-    let thread = messages[0].thread.clone();
+    let thread = messages[0].message.thread.clone();
     let from_its_start = Some(Source::Tool); // a plain terminal started it
     assert_eq!(marked(&worker.id), from_its_start, "not read yet");
     let read = core.handle_agent(

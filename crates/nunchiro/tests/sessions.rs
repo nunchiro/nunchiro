@@ -1403,6 +1403,47 @@ fn auto_started_core_log_is_owner_only() {
     assert_eq!(dir_mode, 0o700);
 }
 
+// A command an agent runs may start the first core. What Nunchiro set for that agent's own Claude must not become the
+// environment of every session the core starts later.
+#[test]
+fn a_core_started_from_a_session_does_not_keep_the_variable() {
+    const NAME: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+    for (inside, kept) in [(true, "unset"), (false, "false")] {
+        let mut h = Harness::new();
+        h.request(Request::Stop);
+        h.core.wait().unwrap();
+        let mut cli = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
+        cli.env("NUNCHIRO_HOME", &h.home)
+            .env(NAME, "false")
+            .args(["session", "list"]);
+        if inside {
+            cli.env("NUNCHIRO_SESSION", "some-session");
+        }
+        let output = cli.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let file = h.home.join("seen");
+        let write = format!(
+            "printf %s \"${{{NAME}-unset}}\" > '{0}.tmp' && mv '{0}.tmp' '{0}'; exec cat",
+            file.display()
+        );
+        h.request(Request::Session(SessionReq::Start {
+            session: StartSession {
+                args: vec!["/bin/sh".into(), "-c".into(), write],
+                ..StartSession::empty(AgentKind::Shell, h.home.clone())
+            },
+            folder: None,
+            env: Default::default(),
+            receipt: None,
+        }));
+        home::wait_for("the shell to run", Duration::from_secs(20), || {
+            file.exists()
+        });
+        let seen = std::fs::read_to_string(&file).unwrap();
+        h.request(Request::Stop);
+        assert_eq!(seen, kept, "inside a session: {inside}");
+    }
+}
+
 #[test]
 fn stop_drains_in_flight_preparation_without_starting_an_agent() {
     let mut command = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));

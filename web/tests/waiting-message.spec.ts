@@ -780,7 +780,7 @@ test('other_mac_has_no_buttons: a row of a session on another Mac offers neither
   expect(w.ops('cancel_send')).toEqual([]);
   await expect(held(app)).toHaveCount(1);
   holds(w, id, [row('m1', 'far away')], (s) => void Object.assign(s, { machine: 'studio', stopped_sends: ['m1'] }));
-  await expect(held(app).locator('b')).toContainText('will not be pasted again');
+  await expect(held(app).locator('b')).toContainText('It will not be sent again by itself');
   await expect(held(app).locator('b')).not.toContainText('Edit');
 });
 

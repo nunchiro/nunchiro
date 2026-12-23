@@ -7,7 +7,7 @@ import type { CoreClient } from '../api';
 import { plainError } from '../errors';
 import { editorApps } from '../files/open';
 import type { T } from '../i18n';
-import { Reset, Row, Sec, Select } from '../settings/shell/Row';
+import { Reset, Row, Sec, Select, WhyFix } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsSection } from './registry';
@@ -15,7 +15,7 @@ import { registerSettingsSection } from './registry';
 function EditorRow({ core, t }: { core: CoreClient; t: T }) {
   const { isRemote, localCore } = useScope();
   const targetCore = isRemote && localCore ? localCore : core;
-  const [app, set, error] = useCoreFeature('editor.app', '', targetCore);
+  const [app, set, error, retry] = useCoreFeature('editor.app', '', targetCore);
   const [apps, setApps] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
@@ -34,7 +34,7 @@ function EditorRow({ core, t }: { core: CoreClient; t: T }) {
         setting="editorApp"
         label={label}
         chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
-        desc={error ? <span role="alert" title={error}>{plainError(t, error)}</span> : t('files.editorDesc')}
+        desc={error ? <span role="alert" title={error}>{plainError(t, error)} {retry && <WhyFix label={t('settings.kit.retry')} run={retry} />}</span> : t('files.editorDesc')}
         reset={!isRemote && <Reset t={t} label={label} show={app !== ''} run={() => void set(null)} />}
         control={
           <Select value={app} label={label} disabled={isRemote} onChange={(v) => void set(v || null)}>

@@ -16,7 +16,7 @@ import { useScope } from '../shell/scope';
 import { currentFeature, useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
 import { Ln, type T } from './providers';
 import { RenameRow } from './rename';
-import { ErrorLine } from '../../errors';
+import { ErrorLine, tipError } from '../../errors';
 
 const SIGNED: Record<Account['signed_in'], Key> = {
   yes: 'settings.accounts.signedIn',
@@ -626,7 +626,7 @@ export function ModelSection({ t, kind }: { t: T; kind: AgentCli }) {
       escape();
     }
   };
-  const failed = problem || coreError;
+  const failed = [problem, coreError && tipError(t, coreError)].filter(Boolean);
   return (
     <div className="psplit-sec" data-detail-section="models" data-field="models" data-agent={kind}>
       <div className="psplit-sec-hd">
@@ -722,11 +722,11 @@ export function ModelSection({ t, kind }: { t: T; kind: AgentCli }) {
       )}
       <div className="psplit-note">{t('providers.modelsNote')}</div>
       {kind === 'claude' && <div className="psplit-note">{t('providerModels.claudeSwitch')}</div>}
-      {failed && (
-        <p role="alert" className="psplit-note bad">
-          {failed}
+      {failed.map((text) => (
+        <p key={text} role="alert" className="psplit-note bad">
+          {text}
         </p>
-      )}
+      ))}
     </div>
   );
 }

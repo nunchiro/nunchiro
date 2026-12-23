@@ -6,8 +6,8 @@ import './reach-warning.css';
 
 /** Reach control at the top of Permissions & Approvals: red warning while off, toggleable row while on. */
 export function ReachOffRow({ t }: { t: T }) {
-  const [reach, setReach, error, , read] = useCoreFeature<string>('life.reach', 'off');
-  if (!read) return null;
+  const [reach, setReach, error, retry, read] = useCoreFeature<string>('life.reach', 'off');
+  if (!read) return <ErrorLine t={t} error={error} retry={retry} className="err" />;
   if (reach === 'on') {
     return (
       <Sec label={t('approvals.reachOn.label')}>

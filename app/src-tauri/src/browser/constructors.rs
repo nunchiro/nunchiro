@@ -74,12 +74,16 @@ impl SpaceStore {
     }
 }
 
-/// Persists updated `browser.space_profiles` rows to core settings.
-pub fn save_picks(rows: Value) -> Result<(), String> {
-    let patch = json!({"features": {"browser.space_profiles": rows}});
-    crate::core_call(json!({"op": "quit_settings", "patch": patch}))
-        .map(|_| ())
-        .ok_or_else(|| "The browser profile could not be saved".to_string())
+/// Persists `browser.space_profiles` rows built on `read` to core settings.
+pub fn save_picks(read: &Profiles, rows: Value) -> Result<(), String> {
+    let features = [("browser.space_profiles".to_string(), rows)];
+    let failed = "The browser profile could not be saved";
+    read.save(features.into_iter().collect(), failed, crate::core_reply)
+        // An agent reads this one too, so it gets a sentence and not the code.
+        .map_err(|e| match e.as_str() {
+            view::SETTING_CHANGED => "The browser profiles changed meanwhile; try again".into(),
+            _ => e,
+        })
 }
 
 /// Reads the live session ids from core so stale space profile rows can be pruned.
@@ -137,7 +141,7 @@ pub fn allocate_agent_store_for(
         ViewKind::Sealed => (SpaceStore::Sealed(sealed_store_id()?), None),
         ViewKind::Bound(p) => {
             if before.as_deref() != Some(p.as_str()) {
-                save_picks(profiles.picks_with(space, &p, known_sessions)?)?;
+                save_picks(&profiles, profiles.picks_with(space, &p, known_sessions)?)?;
             }
             let hosts = profiles.hosts_of(&p).to_vec();
             (
@@ -151,7 +155,10 @@ pub fn allocate_agent_store_for(
         }
         ViewKind::LegacyShared => {
             if before.as_deref() != Some(BUILT_IN) {
-                save_picks(profiles.picks_with(space, BUILT_IN, known_sessions)?)?;
+                save_picks(
+                    &profiles,
+                    profiles.picks_with(space, BUILT_IN, known_sessions)?,
+                )?;
             }
             (SpaceStore::LegacyShared, Some(BUILT_IN.to_string()))
         }
@@ -173,7 +180,7 @@ pub fn rollback_agent_store(space: &str, alloc: AllocatedStore) {
         && alloc.before.as_deref() != Some(p.as_str())
         && let Ok(now) = Profiles::read()
     {
-        let _ = save_picks(now.picks_back(space, alloc.before.as_deref()));
+        let _ = save_picks(&now, now.picks_back(space, alloc.before.as_deref()));
     }
 }
 

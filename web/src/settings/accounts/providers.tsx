@@ -128,9 +128,11 @@ export function OpenRouterCard({
   const [auth, setAuth] = useState<{ attemptId: string; url: string; phase: OpenrouterAuthPhase } | null>(null);
   const [capMode, setCapMode] = useState<'off' | 'per_run' | 'per_day'>('off');
   const [draftHarness, setDraftHarness] = useState<OpenrouterHarness>();
-  const [limits, saveLimits, limitError, , limitsReady] = useCoreFeature<{
+  const [limits, saveLimits, limitError, limitRetry, limitsReady] = useCoreFeature<{
     enabled: boolean; mode?: 'off' | 'per_run' | 'per_day'; per_run_micro_usd: number; per_day_micro_usd: number; harness?: OpenrouterHarness;
   }>('team.overflow', { enabled: false, per_run_micro_usd: 0, per_day_micro_usd: 0 }, core);
+  // A harness is picked without a save only while paid use is off. Once it is on, also by another window, the stored one counts.
+  const harness = (limits.enabled ? undefined : draftHarness) ?? limits.harness ?? 'claude';
   const [run, setRun] = useState('');
   const [day, setDay] = useState('');
   useEffect(() => {
@@ -276,7 +278,7 @@ export function OpenRouterCard({
     try {
       const saved = await saveLimits(mode === 'off'
         ? { ...limits, enabled: false, mode }
-        : { ...limits, enabled: true, mode, harness: draftHarness ?? limits.harness ?? 'claude',
+        : { ...limits, enabled: true, mode, harness,
             per_run_micro_usd: perRun, per_day_micro_usd: perDay });
       if (saved) setDraftHarness(undefined);
       else if (mode === 'off' && limits.enabled) setCapMode(limits.mode === 'per_day' ? 'per_day' : 'per_run');
@@ -391,7 +393,7 @@ export function OpenRouterCard({
       <Ln k={t('providers.openrouter.harness')} sp>
         <div role="radiogroup" aria-label={t('providers.openrouter.harness')} className="acts2">
           {harnesses.map(([id, labelKey]) => {
-            const active = (draftHarness ?? limits.harness ?? 'claude') === id;
+            const active = harness === id;
             const unavailable = id === 'hermes' && status !== null && !status.hermes_installed;
             return (
               <button
@@ -454,7 +456,7 @@ export function OpenRouterCard({
           </button>
         </Ln>
       </>}
-      <ErrorLine t={t} error={limitError} />
+      <ErrorLine t={t} error={limitError} retry={limitRetry} />
       <p className="prv-note">{t('providers.openrouter.capNote')}</p>
 
       {error && (

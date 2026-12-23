@@ -87,6 +87,11 @@ pub struct LifetimePatch {
     // Ticket 456: the custom extension ids the owner turned on after reading what they run (the window's dialog, the
     // CLI's question). A `features["extensions.enabled"]` change that adds an id not named here is refused.
     pub extensions_confirmed: Option<Vec<String>>,
+    /// For each feature key this save depends on, written or only read: its `feature_tags` entry in the reply that the
+    /// writer built on, or `null` when the key was not there. One difference refuses the whole patch (`setting_changed`).
+    /// Sent only to a core whose last reply had `feature_tags`: an older core refuses a field it does not know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<BTreeMap<String, Option<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +119,10 @@ pub struct LifetimeSettings {
     // Ticket 250: `settings.json` `features`; absent reads as empty.
     #[serde(default)]
     pub features: BTreeMap<String, serde_json::Value>,
+    /// One tag for each `features` key, for `LifetimePatch.expected`. Absent from a core that does not compare, and when
+    /// the keys and tags together pass 64 KB; it is never a part of the keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_tags: Option<BTreeMap<String, String>>,
     // v25f: as stored; `None` is the default folder.
     #[serde(default)]
     pub worktrees_dir: Option<PathBuf>,

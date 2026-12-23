@@ -209,7 +209,7 @@ export function MemoryTab({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }
 
 /** The Bots view's Memory group: settings for every bot (inside a CoreFeatureClient provider). */
 export function MemoryRows({ t, core }: { t: T; core: CoreClient }) {
-  const [stored, set, error] = useCoreFeature<MemorySettings>(MEMORY_KEY, DEFAULTS);
+  const [stored, set, error, retry] = useCoreFeature<MemorySettings>(MEMORY_KEY, DEFAULTS);
   const settings = { ...DEFAULTS, ...stored };
   const [stats, setStats] = useState<TidyStats | null>(null);
   useEffect(() => void core.request({ op: 'memory_tidy' }).then((r) => setStats((r as { stats: TidyStats }).stats), () => {}), [core]);
@@ -265,14 +265,14 @@ export function MemoryRows({ t, core }: { t: T; core: CoreClient }) {
         setting={MEMORY_KEY}
         control={<Seg name="memory-keep" label={t('memory.keep')} value={String(settings.keep_days) as (typeof days)[number]} options={days.map((d) => [d, t('memory.keep.days', { n: d })])} onChange={(d) => save({ keep_days: Number(d) })} />}
       />
-      <ErrorLine t={t} error={error} />
+      <ErrorLine t={t} error={error} retry={retry} />
     </Sec>
   );
 }
 
 /** The Memory tab's night tidy row: this bot follows the setting for every bot, or turns it on or off for itself. */
 function TidyChoice({ t, bot }: { t: T; bot: Bot }) {
-  const [stored, set, error] = useCoreFeature<MemorySettings>(MEMORY_KEY, DEFAULTS);
+  const [stored, set, error, retry] = useCoreFeature<MemorySettings>(MEMORY_KEY, DEFAULTS);
   const settings = { ...DEFAULTS, ...stored };
   const choice = settings.bots[bot.id] ?? 'follow';
   const state = settings.tidy ? t('memory.tidy.state.on', { every: t(`memory.tidy.every.${settings.every}` as Key), model: settings.model }) : t('memory.tidy.state.off');
@@ -288,7 +288,7 @@ function TidyChoice({ t, bot }: { t: T; bot: Bot }) {
         <b>{t('memory.tidy.bot', { name: bot.name })}</b> <span className="dim">{t('memory.tidy.bot.follow', { state })}</span>
       </span>
       <Seg name={`memory-tidy-${bot.id}`} label={t('memory.tidy.choice', { name: bot.name })} value={choice} options={[['follow', t('memory.tidy.choice.follow')], ['on', t('memory.tidy.choice.on')], ['off', t('memory.tidy.choice.off')]]} onChange={pick} />
-      <ErrorLine t={t} error={error} />
+      <ErrorLine t={t} error={error} retry={retry} />
     </section>
   );
 }

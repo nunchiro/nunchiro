@@ -9,6 +9,7 @@ import { Icon } from '../../icons/Icon';
 import { StrokeIcon } from './NavIcon';
 import { basename } from '../../tree';
 import { push as pushUndo } from '../../undo/store';
+import type { Undo } from '../useFeatureSetting';
 import type { Key } from '../../i18n';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -164,17 +165,21 @@ export function Reset({ t, label, show, run }: { t: T; label: string; show: bool
   );
 }
 
-/** Ticket 311: a card's "Reset to defaults" (Sec `action`), one undo away; drawn only while something in the card differs. */
-export function SecReset({ t, section, show, run, undo }: { t: T; section: string; show: boolean; run: () => void; undo: () => void }) {
+/** Ticket 311: a card's "Reset to defaults" (Sec `action`), one undo away; drawn only while something in the card differs.
+ *  Window settings give `undo`. A core setting's `run` resolves to its Undo, or to null when the core did not save the reset
+ *  (useCoreFeature `change`); only a saved reset is offered back. */
+export function SecReset({ t, section, show, run, undo }: { t: T; section: string; show: boolean } & ({ run: () => void; undo: () => void } | { run: () => Promise<Undo | null>; undo?: undefined })) {
   if (!show) return null;
+  const offer = (undo: () => unknown) => pushUndo({ label: t('settings.kit.resetDone', { section }), undo });
   return (
     <button
       type="button"
       className="btn"
       aria-label={t('settings.kit.resetSec', { section })}
       onClick={() => {
-        run();
-        pushUndo({ label: t('settings.kit.resetDone', { section }), undo });
+        const saved = run();
+        if (undo) offer(undo);
+        else void saved?.then((back) => back && offer(back));
       }}
     >
       {t('settings.kit.toDefaults')}

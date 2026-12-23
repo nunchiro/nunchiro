@@ -23,7 +23,7 @@ import type { Session } from '../../types';
 import { RefreshIcon } from '../git/logos';
 import { DOCS, INSTALL } from '../onboarding/state';
 import { StrokeIcon } from '../shell/NavIcon';
-import { Reset, Row, Switch } from '../shell/Row';
+import { Reset, Row, Switch, WhyFix } from '../shell/Row';
 import { useScope } from '../shell/scope';
 import { useCoreFeature } from '../useFeatureSetting';
 import { AcpLogin, AcpLoginChip } from './acpSignIn';
@@ -190,7 +190,7 @@ export function ProviderSplit(p: SplitProps) {
   } = p;
 
   const updates = useUpdates(core);
-  const [autoUpdateIdle, setAutoUpdateIdle, autoUpdateErr] = useCoreFeature<boolean>(
+  const [autoUpdateIdle, setAutoUpdateIdle, autoUpdateErr, autoUpdateRetry] = useCoreFeature<boolean>(
     'providers.auto_update_idle',
     false,
     isRemote && localCore ? localCore : undefined,
@@ -961,7 +961,7 @@ export function ProviderSplit(p: SplitProps) {
                 desc={
                   autoUpdateErr ? (
                     <span role="alert" title={autoUpdateErr}>
-                      {plainError(t, autoUpdateErr)}
+                      {plainError(t, autoUpdateErr)} {autoUpdateRetry && <WhyFix label={t('settings.kit.retry')} run={autoUpdateRetry} />}
                     </span>
                   ) : (
                     t('providerUpdate.autoIdleDesc')

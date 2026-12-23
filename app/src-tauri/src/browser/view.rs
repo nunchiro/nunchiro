@@ -313,6 +313,9 @@ fn profile_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The core's refusal of a save on an older value; the window has a text for it.
+pub const SETTING_CHANGED: &str = "setting_changed";
+
 /// Ticket 264 (needs 198): the core's `browser.profiles` (`{"default": id, "list": [{"id", "name"}]}`) and
 /// `browser.space_profiles` (`[[space, profile], ...]`, every space's profile since its first view). Written by the window and by this app only: a
 /// session's `quit_settings` is refused by the core. Checked again on every read; a bad row is dropped.
@@ -331,6 +334,8 @@ pub struct Profiles {
     /// Core-managed monotonic epoch counter from `browser.bot_profile_epoch`.
     pub bot_profile_epoch: u64,
     picks: Vec<(String, String)>,
+    /// The reply's `feature_tags`. `None`: this core does not compare, or it left the tags out.
+    tags: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 fn parse_profile_hosts(id: &str, row: &serde_json::Value) -> Vec<String> {
@@ -446,13 +451,63 @@ impl Profiles {
             bot_profiles,
             bot_profile_epoch,
             picks,
+            tags: None,
         }
+    }
+
+    /// From a reply's `settings`, with the tags that a save built on this read sends back.
+    pub fn from_settings(s: &serde_json::Value) -> Profiles {
+        Profiles {
+            tags: s["feature_tags"].as_object().cloned(),
+            ..Profiles::from_features(&s["features"])
+        }
+    }
+
+    /// Stores `features`, whole values built on this read. The core refuses them with [`SETTING_CHANGED`] when one of the
+    /// keys was changed since, so the change of another writer is never lost. `send` is `core_reply`.
+    pub fn save(
+        &self,
+        features: serde_json::Map<String, serde_json::Value>,
+        failed: &str,
+        send: impl FnOnce(serde_json::Value) -> Option<serde_json::Value>,
+    ) -> Result<(), String> {
+        let expected = self.tags.as_ref().map(|tags| {
+            let tag = |key: &String| (key.clone(), tags.get(key).cloned().unwrap_or_default());
+            features.keys().map(tag).collect::<serde_json::Map<_, _>>()
+        });
+        let mut patch = serde_json::json!({"features": features});
+        if let Some(expected) = expected {
+            patch["expected"] = expected.into();
+        }
+        match send(serde_json::json!({"op": "quit_settings", "patch": patch})) {
+            Some(reply) if reply.get("Ok").is_some() => Ok(()),
+            Some(reply) if reply["Err"] == SETTING_CHANGED => Err(SETTING_CHANGED.into()),
+            _ => Err(failed.into()),
+        }
+    }
+
+    /// Takes `profile` off the list; the spaces that picked it ask again.
+    pub fn remove(
+        &self,
+        profile: &str,
+        send: impl FnOnce(serde_json::Value) -> Option<serde_json::Value>,
+    ) -> Result<(), String> {
+        let rows = [
+            ("browser.profiles", self.without(profile)),
+            ("browser.space_profiles", self.picks_asking_again(profile)),
+        ];
+        let features = rows.map(|(key, value)| (key.to_string(), value));
+        self.save(
+            features.into_iter().collect(),
+            "The profile list could not be saved",
+            send,
+        )
     }
 
     /// No core is an error, not the defaults: a view must not open on the built-in profile's logins because of a failed read.
     pub fn read() -> Result<Profiles, String> {
         crate::core_call(serde_json::json!({"op": "quit_settings"}))
-            .map(|r| Profiles::from_features(&r["settings"]["features"]))
+            .map(|r| Profiles::from_settings(&r["settings"]))
             .ok_or_else(|| "The browser profiles could not be read; is the core running?".into())
     }
 

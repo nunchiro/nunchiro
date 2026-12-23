@@ -323,3 +323,46 @@ fn bot_profile_binding_refused_while_agent_default_built_in() {
         assert_eq!(kept["list"][0]["hosts"], json!(["example.com"]));
     }
 }
+
+/// A removal writes two whole values, so it must not take back what another writer stored since the read.
+#[test]
+fn a_profile_removed_while_the_list_changed_is_refused() {
+    let read = |tags: serde_json::Value| {
+        Profiles::from_settings(&serde_json::json!({
+            "features": {"browser.profiles": {"list": [{"id": "a", "name": "A"}]}},
+            "feature_tags": tags,
+        }))
+    };
+    // The core's rule: each expected tag is the one of now, null for a key that is not there.
+    let core = |now: serde_json::Value| {
+        move |request: serde_json::Value| {
+            let expected = request["patch"]["expected"].as_object().cloned();
+            let old = expected
+                .unwrap_or_default()
+                .iter()
+                .any(|(k, t)| now[k] != *t);
+            Some(match old {
+                true => serde_json::json!({"Err": "setting_changed"}),
+                false => serde_json::json!({"Ok": request}),
+            })
+        }
+    };
+    let p = read(serde_json::json!({"browser.profiles": "t1", "other": "x"}));
+    let same = serde_json::json!({"browser.profiles": "t1"});
+    assert_eq!(p.remove("a", core(same)), Ok(()));
+    for newer in [
+        serde_json::json!({"browser.profiles": "t2"}),
+        serde_json::json!({"browser.profiles": "t1", "browser.space_profiles": "t3"}),
+    ] {
+        let refused = p.remove("a", core(newer));
+        assert_eq!(refused.unwrap_err(), super::view::SETTING_CHANGED);
+    }
+    // A core that gives no tags refuses the field it does not know, so nothing is sent to compare.
+    let older = |request: serde_json::Value| {
+        assert!(request["patch"].get("expected").is_none(), "{request}");
+        Some(serde_json::json!({"Ok": {}}))
+    };
+    assert_eq!(read(serde_json::Value::Null).remove("a", older), Ok(()));
+    let failed = p.remove("a", |_| None).unwrap_err();
+    assert_eq!(failed, "The profile list could not be saved");
+}

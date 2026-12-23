@@ -238,9 +238,8 @@ fn read(name: &str, content: Content) {
     heap("memory after the reads under the lock");
     // As the live watch reads a room (off the registry's lock).
     let open = timed("open asks of the live watch", || {
-        let all = log.read().unwrap();
-        let asks = all.iter().filter(|m| m.kind == Kind::Ask);
-        asks.filter(|m| open_ask(&all, m)).count()
+        log.scan(|all| open_asks(all, |m| m.to != PERSON).len())
+            .unwrap()
     });
     println!("ROOM open asks: {open}");
     heap("memory after the live watch");

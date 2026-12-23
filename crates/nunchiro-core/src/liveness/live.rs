@@ -350,18 +350,16 @@ fn read_open_asks(
     let mut out = BTreeMap::new();
     for (t, _) in tasks {
         out.entry(t.place.clone()).or_insert_with(|| {
-            let all = crate::room::Log::open(home, &t.place)
-                .read()
-                .unwrap_or_default();
-            all.iter()
-                .filter(|m| {
-                    m.kind == crate::room::Kind::Ask
-                        && !m.to.is_empty()
-                        && m.to != crate::room::PERSON
-                        && crate::sessions::open_ask(&all, m)
+            let to_agent =
+                |m: &crate::room::Message| !m.to.is_empty() && m.to != crate::room::PERSON;
+            crate::room::Log::open(home, &t.place)
+                .scan(|all| {
+                    crate::sessions::open_asks(all, to_agent)
+                        .into_iter()
+                        .map(|m| (m.from.clone(), (m.to.clone(), m.id.clone())))
+                        .collect()
                 })
-                .map(|m| (m.from.clone(), (m.to.clone(), m.id.clone())))
-                .collect()
+                .unwrap_or_default()
         });
     }
     out

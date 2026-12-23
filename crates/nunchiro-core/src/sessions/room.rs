@@ -32,7 +32,7 @@ pub(crate) struct State {
     /// Tests only: a shorter deadline (ms) than `ASK_TTL_MS`.
     ttl_ms: Option<u64>,
 }
-/// The window shows the newest messages only; a room is capped at 10000 and the panel polls.
+/// The window shows the newest messages only; a room is capped at `LOG_MAX_MESSAGES` and the panel polls.
 const ROOM_READ_MAX: usize = 500;
 const WAIT_SEEN: Duration = Duration::from_secs(3);
 /// Deadlines are read from the log (so a restarted core keeps them) this often: a timeout comes up to this late.
@@ -802,11 +802,7 @@ impl Sessions {
     pub(crate) fn asks_lead(&self, seat: &str, lead: &str) -> bool {
         self.room_project(seat).is_some_and(|project| {
             Log::open(&self.home, &project)
-                .scan(|all| {
-                    all.iter().any(|m| {
-                        m.kind == Kind::Ask && m.from == seat && m.to == lead && open_ask(all, m)
-                    })
-                })
+                .scan(|all| !open_asks(all, |m| m.from == seat && m.to == lead).is_empty())
                 .unwrap_or(false)
         })
     }
@@ -836,12 +832,22 @@ impl Sessions {
 #[cfg(test)]
 thread_local! { static OPEN_ASK_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-/// The asks between agents that are still open and were sent `ttl` ms or more before `now`. One pass over the log
-/// collects the asks no reply, timeout, `lost` or later message from the asked seat has closed yet; only those few
-/// meet `open_ask`, the rule itself, so a room full of answered asks costs one pass, not one pass per ask.
-fn late_asks(all: &[crate::room::Message], now: u64, ttl: u64) -> Vec<crate::room::Message> {
+/// The asks between agents that are still open and were sent `ttl` ms or more before `now`.
+fn late_asks(all: &[Message], now: u64, ttl: u64) -> Vec<Message> {
+    let ours = |m: &Message| {
+        m.to != PERSON && m.from != PERSON && !m.asked_first() && now.saturating_sub(m.ts) >= ttl
+    };
+    let mut late: Vec<_> = open_asks(all, ours).into_iter().cloned().collect();
+    late.sort_by(|a, b| (a.ts, a.id.len(), &a.id).cmp(&(b.ts, b.id.len(), &b.id))); // m9 before m10
+    late
+}
+
+/// The asks that `which` names and that are still open, in log order. One pass over the log collects the asks no reply,
+/// timeout, `lost` or later message from the asked seat has closed yet; only those few meet `open_ask`, the rule itself,
+/// so a room full of answered asks costs one pass, not one pass per ask.
+pub(crate) fn open_asks(all: &[Message], which: impl Fn(&Message) -> bool) -> Vec<&Message> {
     use std::collections::HashMap;
-    let mut open: HashMap<&str, &crate::room::Message> = HashMap::new();
+    let mut open: HashMap<&str, &Message> = HashMap::new();
     let mut threads: HashMap<&str, Vec<&str>> = HashMap::new();
     for m in all {
         if let (Kind::Reply | Kind::Timeout | Kind::Lost, Some(id)) =
@@ -853,33 +859,37 @@ fn late_asks(all: &[crate::room::Message], now: u64, ttl: u64) -> Vec<crate::roo
             && let Some(ids) = threads.get_mut(m.thread.as_str())
         {
             ids.retain(|id| {
-                if open.get(id).is_some_and(|ask| ask.to == m.from) {
+                if open.get(id).is_some_and(|ask| answers(m, ask)) {
                     open.remove(id);
                 }
                 open.contains_key(id)
             });
         }
-        if m.kind == Kind::Ask && m.to != PERSON && m.from != PERSON && !m.asked_first() {
+        if m.kind == Kind::Ask && which(m) {
             open.insert(&m.id, m);
             threads.entry(&m.thread).or_default().push(&m.id);
         }
     }
-    let mut late: Vec<_> = open
-        .into_values()
-        .filter(|ask| now.saturating_sub(ask.ts) >= ttl && open_ask(all, ask))
-        .cloned()
-        .collect();
-    late.sort_by(|a, b| (a.ts, a.id.len(), &a.id).cmp(&(b.ts, b.id.len(), &b.id))); // m9 before m10
-    late
+    all.iter()
+        .filter(|m| open.contains_key(m.id.as_str()) && m.kind == Kind::Ask && open_ask(all, m))
+        .collect()
+}
+/// `m` comes from the seat that `ask` went to (for the person: any message the person wrote).
+fn answers(m: &Message, ask: &Message) -> bool {
+    if ask.to == PERSON {
+        m.created_by == By::Person
+    } else {
+        m.from == ask.to
+    }
 }
 
 /// An ask is open until a reply, a timeout or a `lost` event names it, or a later message in its thread comes from the seat it
 /// was sent to (for the person: any message the person wrote). The window reads an ask the same way (`RoomView` `needs`).
-pub(crate) fn open_ask(thread: &[crate::room::Message], ask: &crate::room::Message) -> bool {
+fn open_ask(thread: &[Message], ask: &Message) -> bool {
     #[cfg(test)]
     OPEN_ASK_CALLS.with(|c| c.set(c.get() + 1));
     // The core numbers messages m1, m2, ...; a hand-edited line whose id does not parse is no answer, and an ask that does not parse is not judged.
-    let num = |m: &crate::room::Message| m.id.strip_prefix('m')?.parse::<u64>().ok();
+    let num = |m: &Message| m.id.strip_prefix('m')?.parse::<u64>().ok();
     let Some(asked) = num(ask) else {
         return false;
     };
@@ -889,11 +899,7 @@ pub(crate) fn open_ask(thread: &[crate::room::Message], ask: &crate::room::Messa
             || (m.thread == ask.thread
                 && num(m).is_some_and(|n| n > asked)
                 && matches!(m.kind, Kind::Message | Kind::Reply)
-                && if ask.to == PERSON {
-                    m.created_by == By::Person
-                } else {
-                    m.from == ask.to
-                })
+                && answers(m, ask))
     })
 }
 

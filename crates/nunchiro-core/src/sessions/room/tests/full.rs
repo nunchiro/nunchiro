@@ -1,0 +1,195 @@
+//! A room log at its limits. What it costs is in `limit.rs`.
+use super::*;
+use crate::room::{Asked, LOG_MAX_BYTES, LOG_MAX_MESSAGES, faults};
+
+struct Room {
+    log: Log,
+    home: PathBuf,
+}
+impl Drop for Room {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+/// A room of `lines` messages from `a` to `b`, written straight into its file; `tail` ends the last one.
+fn room(name: &str, lines: usize, tail: &str) -> Room {
+    let home = std::env::temp_dir().join(format!("ns-full-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    let log = Log::open(&home, Path::new(&format!("/{name}")));
+    fs::create_dir_all(log.dir()).unwrap();
+    let mut text = String::new();
+    for n in 1..=lines {
+        text.push_str(&format!(
+            r#"{{"id":"m{n}","kind":"message","from":"a","to":"b","thread":"m{n}","body":"b","created_by":"agent","ts":{n}}}"#
+        ));
+        text.push_str(if n == lines { tail } else { "\n" });
+    }
+    fs::write(log.dir().join("log.jsonl"), text).unwrap();
+    Room { log, home }
+}
+fn draft(from: &str, body: &str, by: By) -> Draft {
+    Draft {
+        kind: Kind::Message,
+        from: from.into(),
+        to: "lead".into(),
+        thread: None,
+        reply_to: None,
+        body: body.into(),
+        created_by: by,
+        peers: true,
+    }
+}
+
+#[test]
+fn a_room_takes_line_10_001() {
+    let room = room("line-10001", 10_000, "\n");
+    let taken = room.log.add(draft("w1", "one more", By::Agent)).unwrap();
+    assert_eq!(taken.id, "m10001");
+}
+/// Every agent is refused, the person is told once and can still write.
+fn refuses(room: &Room) {
+    for from in ["w1", "w2"] {
+        assert_eq!(
+            room.log.add(draft(from, "one", By::Agent)).unwrap_err(),
+            "room_full: this project's room log is at its limit (50000 messages or 64 MB); the person was told"
+        );
+    }
+    let told = room.log.find(|m| m.kind == Kind::Cap).unwrap();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].to, PERSON);
+    // An ask's timeout still lands, so a timed-out wait can report it.
+    let timeout = Draft {
+        kind: Kind::Timeout,
+        ..draft("w1", "t", By::Agent)
+    };
+    room.log.event(timeout).unwrap();
+    room.log
+        .add(draft(PERSON, "I move it aside", By::Person))
+        .unwrap();
+}
+#[test]
+fn a_room_full_of_lines_refuses_agents_and_tells_the_person_once() {
+    refuses(&room("lines", LOG_MAX_MESSAGES, "\n"));
+}
+#[test]
+fn a_room_full_of_bytes_refuses_agents_and_tells_the_person_once() {
+    // Few messages, and lines that do not parse: they count as bytes only.
+    let line = "x".repeat(1023) + "\n";
+    let long = "\n".to_string() + &line.repeat(LOG_MAX_BYTES as usize / line.len());
+    refuses(&room("bytes", 1, &long));
+}
+#[test]
+fn a_window_without_pins_reads_no_log_for_them() {
+    let room = room("no-pins", 3, "\n");
+    faults::READS.set(0);
+    assert!(room.log.pins().unwrap().is_empty());
+    assert_eq!(faults::READS.get(), 0, "nothing is pinned");
+    room.log.pin("m2", true).unwrap();
+    assert_eq!(room.log.pins().unwrap(), ["m2"]);
+    room.log.pin("m2", false).unwrap();
+    faults::READS.set(0);
+    assert!(room.log.pins().unwrap().is_empty());
+    assert_eq!(faults::READS.get(), 0, "nothing is pinned any more");
+}
+#[test]
+fn a_look_for_an_open_ask_is_no_pass_per_answered_ask() {
+    let (mut f, lead, worker, _) = Fix::room("full-asks");
+    let log = Log::open(&f.home, &f.home.join("p"));
+    for n in 0..5 {
+        let ask = ask_to(&mut f, &worker, &lead, &format!("q{n}"));
+        let reply = Draft {
+            kind: Kind::Reply,
+            to: worker.clone(),
+            reply_to: Some(ask.id),
+            ..draft(&lead, &format!("a{n}"), By::Agent)
+        };
+        log.add(reply).unwrap();
+    }
+    OPEN_ASK_CALLS.set(0);
+    assert!(!f.core.asks_lead(&worker, &lead));
+    assert_eq!(OPEN_ASK_CALLS.get(), 0, "passes over the log");
+    ask_to(&mut f, &worker, &lead, "the open one");
+    OPEN_ASK_CALLS.set(0);
+    assert!(f.core.asks_lead(&worker, &lead));
+    assert_eq!(OPEN_ASK_CALLS.get(), 1, "passes over the log");
+}
+#[test]
+fn an_ask_to_the_person_is_open_until_the_person_writes_in_its_thread() {
+    let room = room("person-ask", 1, "\n");
+    let ask = |body| {
+        let to_person = Draft {
+            kind: Kind::Ask,
+            to: PERSON.into(),
+            ..draft("w1", body, By::Agent)
+        };
+        room.log.add(to_person).unwrap()
+    };
+    let (first, second) = (ask("one?"), ask("two?"));
+    let open = || {
+        let ids = |all: &[Message]| -> Vec<String> {
+            let open = open_asks(all, |_| true);
+            open.into_iter().map(|m| m.id.clone()).collect()
+        };
+        room.log.scan(ids).unwrap()
+    };
+    let answer = |from: &str, by| {
+        let thread = Some(first.thread.clone());
+        room.log
+            .add(Draft {
+                thread,
+                ..draft(from, "an answer", by)
+            })
+            .unwrap()
+    };
+    answer("w2", By::Agent);
+    assert_eq!(open(), [first.id.clone(), second.id.clone()]);
+    answer(PERSON, By::Person);
+    assert_eq!(open(), [second.id]);
+}
+#[test]
+fn only_the_last_line_that_asks_a_question_is_unread() {
+    let room = room("taken-back", 1, "\n");
+    let asked = |delivery| Asked {
+        task: None,
+        title: "t".into(),
+        place: "/p".into(),
+        text: "which?".into(),
+        options: vec![],
+        delivery,
+    };
+    let ask = |thread: &str, body, delivery| {
+        let line = Draft {
+            kind: Kind::Ask,
+            thread: Some(thread.into()),
+            ..draft("w1", body, By::Agent)
+        };
+        room.log.ask_first(line, asked(delivery)).unwrap().id
+    };
+    ask("lf-1", "asked", 1);
+    let again = ask("lf-1", "asked again", 2);
+    ask("lf-2", "withdrawn", 1);
+    let end = Draft {
+        kind: Kind::Reply,
+        to: PERSON.into(),
+        thread: Some("lf-2".into()),
+        ..draft("lead", "gone", By::Core)
+    };
+    room.log.question(end, QuestionNote::Withdrawn).unwrap();
+    let plain = room.log.add(draft("w2", "plain", By::Agent)).unwrap().id;
+    let inbox = room.log.inbox("lead").unwrap();
+    let ids: Vec<_> = inbox.into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, [again, plain]);
+    assert_eq!(room.log.unread("lead").unwrap(), 2);
+}
+#[test]
+fn a_long_read_keeps_the_newest_read_times() {
+    let room = room("read-times", 2_500, "\n");
+    room.log.reached(&["old".into()]).unwrap();
+    std::thread::sleep(Duration::from_millis(2));
+    assert_eq!(room.log.check("b").unwrap().0.len(), 2_500);
+    let saved = fs::read(room.log.dir().join("cursors.json")).unwrap();
+    let saved: Value = serde_json::from_slice(&saved).unwrap();
+    let got = saved["got"].as_object().unwrap();
+    assert_eq!(got.len(), 2_000);
+    assert!(!got.contains_key("old"), "the oldest goes first");
+}

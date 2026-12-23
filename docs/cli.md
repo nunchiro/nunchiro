@@ -694,7 +694,7 @@ agent messages since the last person message refuses the next agent message (`ro
 for the person. Two peer seats (agent sessions where neither started the other, such as a worker and a reviewer) are also
 capped across threads: 12 messages between them with no person message to either refuses the next one and leaves one
 note for the person, so fresh `send`s do not get around the cap. A lead and its own worker are capped the same way at
-80 messages (ticket 590: a lead hands one worker many short threads). A room log at 10000 messages or 8 MB refuses
+80 messages (ticket 590: a lead hands one worker many short threads). A room log at 50000 messages or 64 MB refuses
 every agent message (`room_full`) and tells the person once; the person can still write. When `log.jsonl` is moved
 aside, the next message starts a new log and every seat reads it from its start.
 

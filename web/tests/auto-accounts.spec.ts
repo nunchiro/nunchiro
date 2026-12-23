@@ -181,6 +181,15 @@ test('auto_use_openrouter: its check is the switch of its limit, and off and on 
   await expect(list).toContainText('Auto uses only paid accounts now.');
 });
 
+test('auto_use_limit_reached: with nothing left today the list says that Auto starts nothing at OpenRouter', async ({ app, core }) => {
+  elsewhere(core, { 'team.overflow': { enabled: true, ...CAPS } });
+  const { row, check, list } = await open(app, { router: { overflow_left_micro_usd: 0 } });
+  await expect(row('openrouter')).toContainText('$0 left today');
+  await expect(list.getByRole('status')).toHaveText('OpenRouter limit reached. Auto starts no work there.');
+  await check('OpenRouter $').click();
+  await expect(list.getByRole('status'), 'off: its limit does not matter').toHaveCount(0);
+});
+
 test('auto_use_no_limit: without a limit OpenRouter cannot be checked, and the link opens its page', async ({ app }) => {
   const { row, check } = await open(app, { router: {} });
   await expect(check('OpenRouter $')).toBeDisabled();

@@ -4,6 +4,7 @@ declare module '../index' {
     "composer.label": true;
     "composer.sessionFallback": true;
     "composer.placeholder": true;
+    "composer.placeholderAcp": true;
     "composer.notRunning": true;
     "composer.open": true;
     "composer.exited": true;
@@ -138,6 +139,7 @@ export const en = {
   "composer.label": "Message {name}",
   "composer.sessionFallback": "session",
   "composer.placeholder": "Ask anything. @ files & apps, # sessions, / commands & skills, ! bash",
+  "composer.placeholderAcp": "Ask anything. @ files & apps, # sessions",
   "composer.notRunning": "{pin} is not running",
   "composer.open": "Open a session to type",
   "composer.exited": "{name} has exited: read only",
@@ -269,6 +271,7 @@ export const ko = {
   "composer.label": "{name}에게 메시지 보내기",
   "composer.sessionFallback": "세션",
   "composer.placeholder": "무엇이든 물어보세요. @ 파일·앱, # 세션, / 명령·스킬, ! 쉘",
+  "composer.placeholderAcp": "무엇이든 물어보세요. @ 파일·앱, # 세션",
   "composer.notRunning": "{pin}이(가) 실행 중이 아닙니다",
   "composer.open": "세션을 열면 입력할 수 있습니다",
   "composer.exited": "{name} 종료됨: 읽기 전용",
@@ -398,6 +401,7 @@ export const ja = {
   "composer.label": "{name} にメッセージ",
   "composer.sessionFallback": "セッション",
   "composer.placeholder": "何でも聞いてください。@ ファイルとアプリ、# セッション、/ コマンドとスキル、! bash",
+  "composer.placeholderAcp": "何でも聞いてください。@ ファイルとアプリ、# セッション",
   "composer.notRunning": "{pin} は実行されていません",
   "composer.open": "セッションを開いて入力します",
   "composer.exited": "{name} は終了しました：読み取り専用",
@@ -527,6 +531,7 @@ export const zhHans = {
   "composer.label": "给 {name} 发消息",
   "composer.sessionFallback": "会话",
   "composer.placeholder": "随便问。@ 文件和应用 · # 会话 · / 命令和技能 · ! bash",
+  "composer.placeholderAcp": "随便问。@ 文件和应用 · # 会话",
   "composer.notRunning": "{pin} 未运行",
   "composer.open": "打开一个会话来输入",
   "composer.exited": "{name} 已退出：只读",
@@ -656,6 +661,7 @@ export const zhHant = {
   "composer.label": "傳送訊息給 {name}",
   "composer.sessionFallback": "工作階段",
   "composer.placeholder": "隨便問。@ 檔案和 App · # 工作階段 · / 指令和技能 · ! bash",
+  "composer.placeholderAcp": "隨便問。@ 檔案和 App · # 工作階段",
   "composer.notRunning": "{pin} 未執行",
   "composer.open": "開啟一個工作階段來輸入",
   "composer.exited": "{name} 已結束：唯讀",
@@ -785,6 +791,7 @@ export const es = {
   "composer.label": "Mensaje a {name}",
   "composer.sessionFallback": "sesión",
   "composer.placeholder": "Pregunta lo que quieras. @ archivos y apps, # sesiones, / comandos y skills, ! bash",
+  "composer.placeholderAcp": "Pregunta lo que quieras. @ archivos y apps, # sesiones",
   "composer.notRunning": "{pin} no se está ejecutando",
   "composer.open": "Abre una sesión para escribir",
   "composer.exited": "{name} ha terminado: solo lectura",
@@ -914,6 +921,7 @@ export const fr = {
   "composer.label": "Message à {name}",
   "composer.sessionFallback": "session",
   "composer.placeholder": "Demandez ce que vous voulez. @ fichiers et apps, # sessions, / commandes et skills, ! bash",
+  "composer.placeholderAcp": "Demandez ce que vous voulez. @ fichiers et apps, # sessions",
   "composer.notRunning": "{pin} n’est pas en cours d’exécution",
   "composer.open": "Ouvrez une session pour écrire",
   "composer.exited": "{name} est terminé : lecture seule",
@@ -1043,6 +1051,7 @@ export const pt = {
   "composer.label": "Mensagem para {name}",
   "composer.sessionFallback": "sessão",
   "composer.placeholder": "Pergunte o que quiser. @ arquivos e apps, # sessões, / comandos e skills, ! bash",
+  "composer.placeholderAcp": "Pergunte o que quiser. @ arquivos e apps, # sessões",
   "composer.notRunning": "{pin} não está em execução",
   "composer.open": "Abra uma sessão para digitar",
   "composer.exited": "{name} foi encerrado: somente leitura",

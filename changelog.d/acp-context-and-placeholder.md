@@ -1,0 +1,2 @@
+- Chats with ACP agents show the context ring and the Context section when the agent reports its use.
+- The input box in a chat with an ACP agent no longer names `/` commands and `!` bash, which do not work there.

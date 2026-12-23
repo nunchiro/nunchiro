@@ -10,15 +10,17 @@ type Snap = { id: string; machine?: string; resumed_from?: string[]; completion_
 type Req = { op: string; [k: string]: unknown };
 type Frame = { event?: string; sessions?: Snap[]; id?: number; request?: Req };
 /** `cancel`: the core's answer to cancel_send. 'hold' keeps it for `release`; 'lose' drops the connection instead.
+ *  `steer`: set to a list, it holds the replies to steer_now, each `m1` waiting in the core.
  *  `gone`: sessions the snapshot leaves out. `takes`: the agent takes every send (or refuses it with these words), and none reaches the fake. */
 async function wire(app: Page) {
   const again = new Map<object, () => void>();
-  const w = { edit: null as ((s: Snap) => void) | null, sent: [] as Req[], cancel: 'ok' as 'ok' | 'hold' | 'lose' | { err: string }, release: [] as (() => void)[], gone: new Set<string>(), takes: false as boolean | string, again: () => again.forEach((f) => f()), ops: (op: string) => w.sent.filter((r) => r.op === op) };
+  const w = { edit: null as ((s: Snap) => void) | null, sent: [] as Req[], cancel: 'ok' as 'ok' | 'hold' | 'lose' | { err: string }, release: [] as (() => void)[], gone: new Set<string>(), takes: false as boolean | string, steer: null as (() => void)[] | null, again: () => again.forEach((f) => f()), ops: (op: string) => w.sent.filter((r) => r.op === op) };
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = (typeof m === 'string' ? JSON.parse(m) : null) as Frame | null;
       if (msg?.request) w.sent.push(msg.request);
+      if (w.steer && msg?.request?.op === 'steer_now') return void w.steer.push(() => ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'send', send: { id: 'm1', status: 'queued' } } } })));
       if (w.takes && ['send_text', 'send_keys', 'steer_now'].includes(msg?.request?.op ?? '')) return ws.send(JSON.stringify({ id: msg!.id, response: typeof w.takes === 'string' ? { Err: w.takes } : { Ok: { type: 'ack' } } }));
       if (msg?.request?.op !== 'cancel_send') return server.send(m);
       const ok = () => ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'ack' } } }));
@@ -260,6 +262,83 @@ test("lost_answer_with_a_copy: the window's own copy comes back once, paused, an
   await expect(app.locator('.composer .qt')).toHaveText(['steered words', 'next one']);
   await expect(app.locator('.composer .qsent')).toHaveCount(0);
   await expect(box(app)).toHaveValue('');
+  nothingSent(w);
+});
+
+test('slow_answer: a snapshot quicker than the reply neither gives the copy back nor pauses the list', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  holds(w, id, [row('m1', 'steered words')], working);
+  await seedList(app, id, [steered(), { id: 'r2', text: 'next one' }]);
+  w.cancel = 'hold';
+  await button(app, 'Delete').click();
+  await expect.poll(() => w.release.length).toBe(1);
+  w.edit = canceled(id);
+  w.again();
+  await expect(held(app)).toHaveCount(0);
+  await app.waitForTimeout(2500); // longer than one look at the transcript
+  expect(await readList(app, id)).toMatchObject({ rows: [{ id: 'r1', sent: { send: 'm1' } }, { id: 'r2' }] });
+  expect((await readList(app, id))?.paused).toBeFalsy();
+  w.release[0]();
+  await expect(texts(app)).toHaveText(['next one']);
+  await app.waitForTimeout(1500);
+  expect((await readList(app, id))?.paused).toBeFalsy();
+  nothingSent(w);
+});
+
+for (const first of ['cancel', 'send'])
+  test(`late_send_reply_${first}_first: Delete pressed before Send now has its reply leaves no copy, and Undo brings one line`, async ({ app, core }) => {
+    const w = await wire(app);
+    const { id } = await start(app, core);
+    holds(w, id, [], working);
+    await seedList(app, id, [{ id: 'r1', text: 'steered words' }, { id: 'r2', text: 'next one' }]);
+    w.steer = [];
+    await act(app, 0, 'Send now').click();
+    await expect.poll(() => w.steer!.length).toBe(1);
+    holds(w, id, [row('m1', 'steered words')], working); // the snapshot is quicker than the reply
+    w.cancel = 'hold';
+    await button(app, 'Delete').click();
+    await expect.poll(() => w.release.length).toBe(1);
+    const [one, two] = first === 'cancel' ? [w.release[0], w.steer[0]] : [w.steer[0], w.release[0]];
+    one();
+    await app.waitForTimeout(300);
+    w.edit = canceled(id);
+    w.again();
+    await app.waitForTimeout(300);
+    two();
+    await expect(texts(app)).toHaveText(['next one']);
+    await app.waitForTimeout(2500); // longer than one look at the transcript
+    await expect(texts(app)).toHaveText(['next one']);
+    expect((await readList(app, id))?.paused).toBeFalsy();
+    await undo(app);
+    await expect(texts(app)).toHaveText(['steered words', 'next one']);
+    await expect(notSent(app)).toHaveText(['steered words']);
+  });
+
+test('sent_line_leaves_with_no_news: the agent has it and rests, and no other snapshot comes; one timer looks again', async ({ app, core }) => {
+  await app.addInitScript(() => {
+    const [set, clear] = [window.setTimeout.bind(window), window.clearTimeout.bind(window)];
+    const open = ((window as unknown as { __looks: Set<number> }).__looks = new Set<number>());
+    window.setTimeout = ((f: () => void, ms?: number, ...rest: unknown[]) => {
+      const n = set(() => (open.delete(n), f()), ms, ...rest) as unknown as number;
+      if (ms && ms > 500 && ms < 1200) open.add(n);
+      return n;
+    }) as typeof window.setTimeout;
+    window.clearTimeout = ((n?: number) => (open.delete(n!), clear(n))) as typeof window.clearTimeout;
+  });
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  const log = [{ ...row('m1', 'steered words'), status: 'delivered' }];
+  let n = 0;
+  w.edit = (s) => void (s.id === id && Object.assign(s, { send_log: log, send_queue: [], attention: { ...s.attention, working: true }, completion_seq: n }));
+  await seedList(app, id, [{ ...steered(), sent: { send: 'm1', seq: 0, at: Date.now() - 9_000, base: 0 } }]);
+  await expect(qrows(app)).toHaveCount(1);
+  for (n = 1; n <= 40; n++) w.again();
+  await app.waitForTimeout(200);
+  expect(await app.evaluate(() => (window as unknown as { __looks: Set<number> }).__looks.size)).toBeLessThan(10);
+  w.edit = (s) => void (s.id === id && Object.assign(s, { send_log: log, send_queue: [], completion_seq: 41 }));
+  w.again();
+  await expect(qrows(app)).toHaveCount(0, { timeout: 12_000 });
   nothingSent(w);
 });
 

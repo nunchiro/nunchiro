@@ -142,6 +142,14 @@ export function takeRow(id: string, rowId: string, sentAt?: Session): Row | unde
   return done ? row : undefined;
 }
 
+/** Core rows this window is taking back ('asked') or took: a second press asks nothing, also before the next snapshot, and
+ *  the list's own copy waits for the answer (useComposerSend `watchSent`). */
+export const taking = new Map<string, 'asked' | 'took'>();
+/** The list's copy of a message sent into a running turn, in whichever list it is now. */
+export const copyOf = (send: string) => {
+  for (const id of queueIds()) for (const r of read()[id].rows) if (r.sent?.send === send) return { id, row: r.id };
+};
+
 /** Empties a list, returning its text in order, or '' when storage refused (the rows then stay for the next look). */
 export function takeAll(id: string): string {
   const text = (read()[id]?.rows ?? []).map((r) => r.text).join('\n');

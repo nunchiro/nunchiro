@@ -35,7 +35,7 @@ import { putRefs, takeRefs, useRefs } from './contextRefs';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
-import { busyRow, keepRow, queueOf, takeRow, useQueue } from './queued';
+import { busyRow, copyOf, keepRow, queueOf, takeRow, taking, useQueue } from './queued';
 import { keepPlace, WaitingButtons } from './WaitingButtons';
 import { push as pushUndo } from '../undo/store';
 import type { RefObject } from 'react';
@@ -135,9 +135,6 @@ const dockHeight = (el: HTMLDivElement | null) => {
 
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
 const boxOf = (from: Element) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
-
-/** Core rows this window is taking back, or took: a second press asks nothing, also before the next snapshot. */
-const taking = new Set<string>();
 
 export function ComposerWidget(props: Props) {
   const target = props.pin ? props.pinned(props.pin) : props.current;
@@ -251,15 +248,16 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const takeBack = (row: (typeof cardHeld)[number], then: (id: string) => void) => {
     if (!target || !canTake || taking.has(row.id)) return;
     const id = target.id;
-    // A message sent into Claude's turn is in the window's list too: that copy goes as well, or it comes back as a plain
-    // row. Looked up now: the snapshot that says "canceled" can be quicker than the reply and unmark it.
-    const copy = queueOf(id)?.rows.find((r) => r.sent?.send === row.id);
-    taking.add(row.id);
+    taking.set(row.id, 'asked');
     void core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
+        taking.set(row.id, 'took');
         clearPendingSteer(id, row.id);
         forgetPrompt(row.id); // the start screen's prompt: its words are the owner's again
-        if (copy) takeRow(id, copy.id);
+        // A message sent into Claude's turn is in the window's list too: that copy goes as well, or it comes back as a plain
+        // row. Looked up at the answer: the reply that marks the copy, or a move of the list, can come after the press.
+        const copy = copyOf(row.id);
+        if (copy) takeRow(copy.id, copy.row);
         then(id);
       },
       (e) => {
@@ -268,7 +266,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         // No answer proves nothing, so nothing goes back in the box. The list's own copy comes back by itself once the core
         // says canceled; words with no copy can be copied.
         const lost = { text: t('chat.held.unknown'), details: rawError(e), session: id };
-        if (copy) setPaneNote(lost);
+        if (copyOf(row.id)) setPaneNote(lost);
         else offerCopy(lost, row.content);
       },
     );

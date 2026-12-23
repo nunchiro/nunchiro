@@ -16,7 +16,7 @@ import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
 import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
-import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
+import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
@@ -207,7 +207,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         const text = takeAll(id);
         if (text) rowsToDraft(id, text);
       } else if (!sendingFork.current.has(id)) {
-        for (const r of queueOf(id)?.rows ?? []) if (r.sent) void watchSent(target, r);
+        for (const r of queueOf(id)?.rows ?? []) if (r.sent) (lookAgain(), void watchSent(target, r));
         // Two windows read the same rows: taking one is a read and a write, so it runs under a lock both windows share,
         // or both could take the row and send it twice (seen in the nightly, 2026-11-16).
         const release = () => {
@@ -228,13 +228,19 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
    *  has the words (a stopped Claude puts them back in its own box), and a row given back here could go in twice. */
   const watching = useRef(new Set<string>());
   const looked = useRef(new Map<string, number>());
+  /** While a sent row waits, one look a second also when no snapshot comes: one timer, however many snapshots do. */
+  const looker = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lookAgain = () => void (looker.current ??= setTimeout(() => ((looker.current = undefined), setWake((n) => n + 1)), LOOK_MS + 50));
   const watchSent = async (s: Session, row: Row) => {
     const sent = row.sent;
     if (!sent) return;
-    // A working Claude sends many snapshots: one chat_page per row a second, and a skipped look comes back by itself,
-    // one skipped while the last is still out too (that look may have read the page before this snapshot's line).
-    const wait = watching.current.has(row.id) ? LOOK_MS : (looked.current.get(row.id) ?? 0) + LOOK_MS - Date.now();
-    if (wait > 0) return void setTimeout(() => setWake((n) => n + 1), wait);
+    // Its Edit or Delete is on its way: that answer decides (ComposerWidget `takeBack`), not a snapshot quicker than it. Taken
+    // already: the reply that marked this row came after it, and its words are the owner's again.
+    const back = taking.get(sent.send);
+    if (back) return void (back === 'took' && takeRow(s.id, row.id));
+    // A working Claude sends many snapshots: one chat_page per row a second, and a skipped look comes back by itself
+    // (`lookAgain`), one skipped while the last is still out too (that look may have read the page before this snapshot's line).
+    if (watching.current.has(row.id) || (looked.current.get(row.id) ?? 0) + LOOK_MS > Date.now()) return;
     looked.current.set(row.id, Date.now());
     watching.current.add(row.id);
     try {

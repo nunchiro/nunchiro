@@ -22,8 +22,15 @@ impl Sender {
         match m.created_by {
             By::Core => Self::Nunchiro,
             // Written by the core for a seat.
-            _ if matches!(m.kind, Kind::Lost | Kind::Cap) => Self::Nunchiro,
-            By::Person if m.from == PERSON && m.changed_by.is_none() => Self::Owner,
+            By::Agent if matches!(m.kind, Kind::Lost | Kind::Cap) => Self::Nunchiro,
+            // The kinds a person writes; a new kind is not the owner's by itself.
+            By::Person
+                if matches!(m.kind, Kind::Message | Kind::Ask | Kind::Reply)
+                    && m.from == PERSON
+                    && m.changed_by.is_none() =>
+            {
+                Self::Owner
+            }
             By::Agent if m.from.starts_with(crate::tokens::CALLER) => Self::Program,
             By::Agent if parent == Some(m.from.as_str()) => Self::Parent,
             _ => Self::Session,

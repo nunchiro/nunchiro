@@ -137,9 +137,27 @@ fn unclear_facts_never_name_the_owner() {
             peers: false,
         })
         .unwrap();
+    // Kinds that no person writes.
+    let kinds = [
+        Kind::Team,
+        Kind::Timeout,
+        Kind::Typed,
+        Kind::Cap,
+        Kind::Lost,
+    ];
+    for kind in kinds {
+        stored(&f, kind, By::Person, PERSON, &worker, "not a person's kind");
+    }
+    let log = Log::open(&f.core.home, &f.home.join("p"));
+    let all = log.read().unwrap();
+    // A typed line is in no inbox.
+    let who: Vec<_> = (all.iter())
+        .map(|m| json!(Sender::of(m, Some(&lead))))
+        .collect();
+    assert_eq!(who, [OTHER; 9]);
     let read = check(&mut f, &worker);
     let who: Vec<_> = senders(&read).into_iter().map(|(_, who)| who).collect();
-    assert_eq!(who, [OTHER; 4]);
+    assert_eq!(who, [OTHER; 8]);
 }
 #[test]
 fn a_replaced_parent_is_another_session() {

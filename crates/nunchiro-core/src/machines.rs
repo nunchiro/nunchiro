@@ -8,6 +8,7 @@ pub(crate) mod chat_relay; // REMOTE-CHAT-01
 pub mod discovery;
 pub mod folder_probe;
 pub mod health;
+pub(crate) mod heavy;
 pub mod meta; // SET-2
 #[cfg(test)]
 mod meta_integration_tests;

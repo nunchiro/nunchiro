@@ -9,6 +9,10 @@ pub const WARNING_FREE: i32 = 25;
 /// Debug builds only: test hook for faking memory pressure (level integer, "fail", or path).
 const FAKE_PRESSURE: &str = "NUNCHIRO_TEST_MEMORY_PRESSURE";
 
+/// Debug builds only: the program run in place of `pmset`, so a test can make the power reading slow.
+#[cfg(target_os = "macos")]
+const FAKE_PMSET: &str = "NUNCHIRO_TEST_PMSET";
+
 /// Schema bound on reported `capacity.limit` (measured PTY + FD ceiling).
 pub const LIMIT_SCHEMA_MAX: u32 = 1024;
 
@@ -542,10 +546,10 @@ fn macos_machine_form(hw_model: Option<&str>, pmset_batt: Option<&str>) -> &'sta
 
 #[cfg(target_os = "macos")]
 fn run_pmset(args: &[&str]) -> Option<String> {
-    let out = crate::process::command("/usr/bin/pmset")
-        .args(args)
-        .output()
-        .ok()?;
+    let fake = std::env::var_os(FAKE_PMSET).filter(|_| cfg!(debug_assertions));
+    let mut cmd = crate::process::command(fake.unwrap_or_else(|| "/usr/bin/pmset".into()));
+    cmd.args(args);
+    let out = crate::process::output(cmd, Duration::from_secs(2)).ok()?;
     if !out.status.success() {
         return None;
     }

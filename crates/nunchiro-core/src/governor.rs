@@ -4,9 +4,10 @@
 //! PostToolUse hook (`nunchiro hook mac --done`) frees the slot. Reading, editing and chat never wait.
 //!
 //! Heavy is a fixed list (cargo, xcodebuild, pnpm, npm or yarn build and test, tsc, playwright) plus the exact commands
-//! this Mac saw run long in the last two weeks (`OBSERVED`). The slots follow the core's CPU count, and one under memory pressure. The user alone
-//! lets a waiting job run now, or keeps a place to one heavy job at a time (`Place.one_heavy`); an agent never jumps
-//! the line. A seat that waits here is not stalled (`Sessions::seat_facts`).
+//! this Mac saw run long in the last two weeks (`OBSERVED`). The slots are this machine's "Heavy jobs at once"
+//! (`machines/heavy.rs`): by default from its CPU count, and one under memory pressure. The user alone lets a waiting
+//! job run now, or keeps a place to one heavy job at a time (`Place.one_heavy`); an agent never jumps the line. A seat
+//! that waits here is not stalled (`Sessions::seat_facts`).
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -149,13 +150,8 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
     false
 }
 
-/// The slots for heavy work now: one for every five cores (at least one), and one only under memory pressure.
-pub fn slots() -> usize {
-    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    slots_for(cores, crate::probe::memory_pressure().level)
-}
-
-/// Pure slot calculation: `Unknown` allows (same as normal); `Warn` and `Critical` reduce to 1.
+/// The automatic slots: one for every five cores (at least one). `Unknown` memory allows (same as normal); `Warn` and
+/// `Critical` reduce to 1. The owner's number and rules come on top (`machines/heavy.rs`).
 pub(crate) fn slots_for(cores: usize, level: crate::probe::MemoryLevel) -> usize {
     if level.is_above_normal() {
         1
@@ -213,7 +209,8 @@ pub struct Ask<'a> {
     pub call: &'a str,
     pub command: &'a str,
     pub place: &'a Path,
-    pub slots: usize,
+    /// How many heavy jobs run at once now; asked only for a heavy command.
+    pub slots: &'a dyn Fn() -> usize,
     pub now: u64,
 }
 
@@ -236,9 +233,12 @@ pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) ->
         return Turn::Go;
     }
     // A new call of the same agent: its earlier one is over. Claude runs a command that is not read-only alone, so
-    // this frees the slot of a call that was denied after its wait (no PostToolUse comes for it).
-    line.running
-        .retain(|j| !(j.session == a.session && j.agent == a.agent));
+    // this frees the slot of a call that was denied after its wait (no PostToolUse comes for it). A call that waits
+    // already is no new one, and what runs beside it counts.
+    if !line.waiting.iter().any(mine) {
+        line.running
+            .retain(|j| !(j.session == a.session && j.agent == a.agent));
+    }
     if !heavy(a.command, &observed) {
         line.started.insert(
             (a.session.into(), a.call.into()),
@@ -259,28 +259,34 @@ pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) ->
             now_please: false,
         }),
     }
-    admit(line, a.slots, one, a.now);
-    if line.running.iter().any(mine) {
-        return Turn::Go;
+    let at = line.waiting.iter().position(mine).unwrap_or_default();
+    if !may_go(line, at, (a.slots)(), one) {
+        return Turn::Wait(at + 1);
     }
-    Turn::Wait(line.waiting.iter().position(mine).map_or(1, |i| i + 1))
+    let mut job = line.waiting.remove(at);
+    job.since = a.now;
+    line.running.push(job);
+    Turn::Go
 }
 
-/// First in, first out: each waiter in order runs while a slot is free and its place's "One at a time" allows it; one
-/// the user said to run now always does.
-fn admit(line: &mut Line, slots: usize, one: &dyn Fn(&Path) -> bool, now: u64) {
-    let mut i = 0;
-    while i < line.waiting.len() {
-        let j = &line.waiting[i];
-        let place_busy = one(&j.place) && line.running.iter().any(|r| r.place == j.place);
-        if j.now_please || (line.running.len() < slots && !place_busy) {
-            let mut j = line.waiting.remove(i);
-            j.since = now;
-            line.running.push(j);
-        } else {
-            i += 1;
+/// Whether the waiter at `at` runs now. First in, first out: each waiter before it that could run now has its slot kept,
+/// but only the one that asks is let go, so a waiter not told yet is judged again with the number of its own ask. A
+/// waiter runs while a slot is free and its place's "One at a time" allows it; one the user said to run now always does.
+fn may_go(line: &Line, at: usize, slots: usize, one: &dyn Fn(&Path) -> bool) -> bool {
+    let me = &line.waiting[at];
+    let mut taken: Vec<&Path> = line.running.iter().map(|r| r.place.as_path()).collect();
+    let free = |j: &Job, taken: &[&Path]| {
+        let place_busy = one(&j.place) && taken.contains(&j.place.as_path());
+        j.now_please || (taken.len() < slots && !place_busy)
+    };
+    for j in &line.waiting[..at] {
+        // The same agent's earlier call is over (`ask`): it keeps no slot from this one.
+        let mine = j.session == me.session && j.agent == me.agent;
+        if !mine && free(j, &taken) {
+            taken.push(&j.place);
         }
     }
+    free(me, &taken)
 }
 
 /// The call ended (its PostToolUse hook): its slot is free; a light call that ran long is heavy from now on.
@@ -328,6 +334,10 @@ pub fn waiting(home: &Path, session: &str, now: u64) -> Option<(usize, String)> 
 }
 
 #[cfg(test)]
+#[path = "governor_tests.rs"]
+mod line_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -351,7 +361,7 @@ mod tests {
             call: "c1",
             command,
             place,
-            slots: 1,
+            slots: &|| 1,
             now,
         }
     }
@@ -444,13 +454,13 @@ mod tests {
         let (p, q) = (PathBuf::from("/p"), PathBuf::from("/q"));
         let one = |place: &Path| place == Path::new("/p");
         let mut a = asking(&h, "s1", "cargo test", &p, 1);
-        a.slots = 4;
+        a.slots = &|| 4;
         assert_eq!(ask(&a, &LIVE, &one), Turn::Go);
         let mut b = asking(&h, "s2", "cargo test", &p, 2);
-        b.slots = 4;
+        b.slots = &|| 4;
         assert_eq!(ask(&b, &LIVE, &one), Turn::Wait(1));
         let mut c = asking(&h, "s3", "cargo test", &q, 3);
-        c.slots = 4;
+        c.slots = &|| 4;
         assert_eq!(ask(&c, &LIVE, &one), Turn::Go);
         std::fs::remove_dir_all(h).unwrap();
     }

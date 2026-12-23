@@ -1045,9 +1045,9 @@ export class CoreClient {
    *  list already on its way is joined: the window's connect readers (split starts, the status bar's account switch) send
    *  one, not one each, as each holds one of the core's 6 probe places for seconds (MAX_PROBE_JOBS, http/mod.rs). A read
    *  after an account changed does not share, so it never gets a list asked for before the change. */
-  accounts(share = false): Promise<{ accounts: Account[]; incomplete?: boolean }> {
+  accounts(share = false): Promise<{ accounts: Account[]; incomplete?: boolean; auto_unreadable?: boolean }> {
     if (share && this.listing) return this.listing;
-    const list = this.busyRetry({ op: 'account_list' }) as Promise<{ accounts: Account[]; incomplete?: boolean }>;
+    const list = this.busyRetry({ op: 'account_list' }) as Promise<{ accounts: Account[]; incomplete?: boolean; auto_unreadable?: boolean }>;
     const done = () => void (this.listing === list && (this.listing = null));
     list.then(done, done);
     this.listing = list;

@@ -39,7 +39,8 @@ function agents(core: Core) {
   fs.writeFileSync(registry(core), `version = 1\n${entry('codex', SECOND, 'second')}`);
 }
 
-type Said = { router?: object | null; usage?: object[]; agy?: boolean };
+/** `settings`: an answer to a settings request in place of the core's. */
+type Said = { router?: object | null; usage?: object[]; agy?: boolean; settings?: (request: Features) => object | undefined };
 /** Puts `said` in place of the core's answers. Returns the saves that the window sends. */
 async function answer(app: Page, said: Said = {}) {
   const saves: Features[] = [];
@@ -58,6 +59,8 @@ async function answer(app: Page, said: Said = {}) {
       if (op === 'provider_openrouter_status' && said.router) return answer({ type: 'openrouter_status', status: { connected: true, fresh: true, harness: 'claude', overflow_cap: 'off', hermes_installed: false, ...said.router } });
       if (op === 'acp_agents' && said.agy) return answer({ type: 'acp_agents', terminal: [], acp: [{ name: 'antigravity', label: 'Antigravity', command: 'agy', args: [], env: [], source: 'known', state: 'approved' }], file: '' });
       if (op === 'quit_settings' && f.request.patch) saves.push(f.request.patch);
+      const instead = op === 'quit_settings' ? said.settings?.(f.request) : undefined;
+      if (instead) return ws.send(JSON.stringify({ id: f.id, response: instead }));
       server.send(m);
     });
     server.onMessage((m) => ws.send(m));
@@ -219,6 +222,46 @@ test('auto_use_unreadable_list: a stored list that cannot be read shows no check
   await expect(check('OpenRouter $'), 'paid use was shown as off').not.toBeChecked();
   expect(features(core)['team.overflow']).toEqual({ enabled: false, ...CAPS });
   await expect(list).not.toContainText('The saved list cannot be read');
+});
+
+test('auto_use_unreadable_name: a name that only the core refuses makes the list unreadable, and paid use shows as off', async ({ app, core }) => {
+  await storedAs(app, core, { 'accounts.auto': ['claude:own', 'acp:BAD'], 'team.overflow': { enabled: true, ...CAPS } });
+  const { list, check, saves } = await open(app, { router: {} });
+  await expect(list).toContainText('The saved list cannot be read. Choose again.');
+  for (const name of ['Claude', 'Codex · Default', 'OpenRouter $']) await expect(check(name)).not.toBeChecked();
+  await check('Claude').click();
+  await check('Codex · Default').click(); // at once: built on the first choice, which may still be on its way
+  await expect.poll(() => features(core)['accounts.auto']).toEqual(['claude:own', 'codex:own']);
+  await expect(check('OpenRouter $')).not.toBeChecked();
+  expect(features(core)['team.overflow']).toEqual({ enabled: false, ...CAPS });
+  expect(saves.map((s) => Object.keys(s.features)), 'the core turns paid use off, not the window').toEqual([['accounts.auto'], ['accounts.auto']]);
+  await expect(list).not.toContainText('The saved list cannot be read');
+});
+
+test('auto_use_unreadable_paid: a choice of OpenRouter beside an unreadable list turns it on, with no plan', async ({ app, core }) => {
+  await storedAs(app, core, { 'accounts.auto': 'broken', 'team.overflow': { enabled: true, ...CAPS } });
+  const { list, check } = await open(app, { router: {} });
+  await expect(check('OpenRouter $')).not.toBeChecked();
+  await check('OpenRouter $').click();
+  await expect(check('OpenRouter $')).toBeChecked();
+  await expect.poll(() => features(core)['accounts.auto']).toEqual([]);
+  expect(features(core)['team.overflow']).toEqual({ enabled: true, ...CAPS });
+  await expect(list).toContainText('Auto uses only paid accounts now.');
+});
+
+test('auto_use_unreadable_refused: a refused repair changes nothing, and the list still says that it cannot be read', async ({ app, core }) => {
+  await storedAs(app, core, { 'accounts.auto': 'broken', 'team.overflow': { enabled: true, ...CAPS } });
+  let refuse = true;
+  const { list, check } = await open(app, { router: {}, settings: (r) => (refuse && r.patch ? { Err: 'settings unreadable' } : undefined) });
+  await check('Claude').click();
+  await expect(list.getByRole('alert')).toBeVisible();
+  await expect(list).toContainText('The saved list cannot be read. Choose again.');
+  for (const name of ['Claude', 'OpenRouter $']) await expect(check(name)).not.toBeChecked();
+  refuse = false;
+  await check('Claude').click();
+  await expect.poll(() => features(core)['accounts.auto']).toEqual(['claude:own']);
+  await expect(check('Claude')).toBeChecked();
+  await expect(check('OpenRouter $')).not.toBeChecked();
 });
 
 test('auto_use_incomplete: a registry of another version disables the plans until it is repaired', async ({ app, core }) => {

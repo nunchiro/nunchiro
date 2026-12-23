@@ -14487,6 +14487,10 @@
               },
               "type": "array"
             },
+            "auto_unreadable": {
+              "description": "The stored `accounts.auto` cannot be read: `Auto` starts nothing until the owner chooses again.",
+              "type": "boolean"
+            },
             "incomplete": {
               "description": "Registered accounts are missing here: their file was set aside, and none stands in its place.",
               "type": "boolean"

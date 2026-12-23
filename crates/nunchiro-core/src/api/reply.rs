@@ -104,6 +104,9 @@ pub enum Reply {
         /// Registered accounts are missing here: their file was set aside, and none stands in its place.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         incomplete: bool,
+        /// The stored `accounts.auto` cannot be read: `Auto` starts nothing until the owner chooses again.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto_unreadable: bool,
     },
     // v2-2c
     AccountUsage {

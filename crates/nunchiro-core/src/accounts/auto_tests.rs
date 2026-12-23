@@ -77,3 +77,30 @@ fn only_an_entry_that_has_its_account_counts_as_on() {
     fs::write(home.join(NAME), "version = ").unwrap();
     assert!(!off(json!(["codex:gone"])));
 }
+
+#[test]
+fn the_accounts_reply_says_when_the_stored_list_cannot_be_read() {
+    let home = scratch("reply");
+    let said = |list: Value| {
+        let stored = json!({"features": {"accounts.auto": list}});
+        fs::write(home.join("settings.json"), stored.to_string()).unwrap();
+        let reply = super::super::probe_reply(&home, crate::api::Request::AccountList).unwrap();
+        serde_json::to_value(reply).unwrap()["auto_unreadable"] == true
+    };
+    for bad in [
+        json!("broken"),
+        json!(["acp:BAD"]),
+        json!(["acp:two words"]),
+        json!(["claude:own", "claude:own"]),
+        json!([1]),
+    ] {
+        assert!(said(bad.clone()), "{bad}");
+    }
+    for good in [
+        json!(null),
+        json!([]),
+        json!(["claude:own", "acp:antigravity", "openrouter"]),
+    ] {
+        assert!(!said(good.clone()), "{good}");
+    }
+}

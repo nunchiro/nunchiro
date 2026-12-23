@@ -408,6 +408,7 @@ pub(crate) fn probe_reply(home: &Path, request: Request) -> Response {
         Request::AccountList => list(&home).map(|accounts| Reply::Accounts {
             accounts,
             incomplete: auto::whole_registry(&home).is_none(),
+            auto_unreadable: billing::unreadable(features(&home).get(billing::AUTO_KEY)),
         }),
         Request::AccountCheck { agent, force } => Ok(Reply::AccountChecked {
             account: check_own(&home, agent, force),

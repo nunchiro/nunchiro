@@ -18,13 +18,11 @@ const AGENTS: [AccountAgent, string][] = [
   ['codex', 'Codex'],
 ];
 const OWN = 'own';
-const POOLS_MAX = 64;
 /** At this much room or less the words of a row turn to the warning colour. */
 const LOW_PCT = 10;
 /** From here on a gauge is amber (design book, --limit-at: 80 % used). */
 const GAUGE_WARN_PCT = 20;
 const ID = /^[A-Za-z0-9-]{1,80}$/; // the core's `valid_id`
-const POOL = /^(?:(?:claude|codex):[A-Za-z0-9-]{1,80}|acp:.+|openrouter)$/; // the core's `valid_pool`
 const isPlan = (pool: string) => /^(?:claude|codex):/.test(pool);
 
 type Limits = { enabled?: boolean; per_run_micro_usd?: number; per_day_micro_usd?: number };
@@ -35,8 +33,7 @@ const poolOf = (a: Plan) => `${a.agent}:${a.id}`;
 type Stored = string[] | 'unset' | 'unreadable';
 function storedList(raw: unknown): Stored {
   if (raw === null || raw === undefined) return 'unset';
-  const good = Array.isArray(raw) && raw.length <= POOLS_MAX && raw.every((v) => typeof v === 'string' && POOL.test(v)) && new Set(raw).size === raw.length;
-  return good ? (raw as string[]) : 'unreadable';
+  return Array.isArray(raw) ? (raw as string[]) : 'unreadable'; // the names in it are the core's to judge (`auto_unreadable`)
 }
 
 /** The window with the least room, as the router counts it; one whose reset has passed says nothing. */
@@ -80,7 +77,8 @@ export function AutoAccounts({ core, t }: { core: CoreClient; t: T }) {
   const [, , claudeError, claudeRetry, claudeRead, , , claude] = useCoreFeature<string>('accounts.default.claude', '', core);
   const [, , codexError, codexRetry, codexRead, , , codex] = useCoreFeature<string>('accounts.default.codex', '', core);
   const [, , paidError, paidRetry, paidRead, , , paid] = useCoreFeature<Limits>('team.overflow', {}, core);
-  const [list, setList] = useState<{ accounts: Account[]; incomplete?: boolean } | null>(null);
+  const [list, setList] = useState<Awaited<ReturnType<CoreClient['accounts']>> | null>(null);
+  const [repairing, setRepairing] = useState(false); // a choice in place of the unreadable list is on its way
   const [listError, setListError] = useState('');
   const [usage, setUsage] = useState<AccountUsage[]>([]);
   const [router, setRouter] = useState<OpenrouterStatus | null>(null);
@@ -115,7 +113,8 @@ export function AutoAccounts({ core, t }: { core: CoreClient; t: T }) {
   }, [core]);
 
   const ready = autoRead && claudeRead && codexRead;
-  const stored = storedList(auto.old);
+  const broken = !!list?.auto_unreadable;
+  const stored = broken && !repairing ? 'unreadable' : storedList(auto.old);
   const whole = !!list && !list.incomplete && !listError;
   // Claude and Codex are there without the registry, too.
   const plans: Plan[] = AGENTS.flatMap(([agent]) => {
@@ -131,9 +130,18 @@ export function AutoAccounts({ core, t }: { core: CoreClient; t: T }) {
 
   const limits = (paid.old && typeof paid.old === 'object' && !Array.isArray(paid.old) ? paid.old : null) as Limits | null;
   const limited = !!limits && (limits.per_run_micro_usd ?? 0) > 0 && (limits.per_day_micro_usd ?? 0) > 0;
-  const paidOn = paidRead && limited && !!limits?.enabled && stored !== 'unreadable';
+  const paidOn = paidRead && limited && !!limits?.enabled && !broken && stored !== 'unreadable';
   const paidRow = !!router?.connected || (paidRead && paid.old !== null);
 
+  /** Until the core took a choice, its word that the stored list cannot be read stands, and so paid use is off. */
+  const choose = async (...save: Parameters<typeof saveOn>) => {
+    setRepairing(broken);
+    const saved = await saveOn(...save);
+    if (!broken) return;
+    if (saved) setList((l) => l && { ...l, auto_unreadable: false });
+    setRepairing(false);
+    void read();
+  };
   /** The whole list as the page shows it, with one row changed. Entries of accounts without a row stay: they start
    *  nothing, and "no row" does not prove that the account is gone. */
   const pick = (row: Plan, on: boolean) => {
@@ -142,15 +150,14 @@ export function AutoAccounts({ core, t }: { core: CoreClient; t: T }) {
     const known = new Set(plans.map(poolOf));
     const kept = Array.isArray(stored) ? stored.filter((pool) => isPlan(pool) && !known.has(pool)) : [];
     [claude, codex, paid].forEach((e) => e.clear(CHANGED)); // the refusal of an earlier save
-    // The first list is built on the defaults: when one of them changed since, the core refuses it.
-    const seen = stored === 'unset' ? [claude, codex] : [];
-    // A list that cannot be read keeps paid use off, whatever is stored. What the page shows as off stays off.
-    const paidOff: [typeof paid, unknown][] = stored === 'unreadable' && limits?.enabled ? [[paid, { ...limits, enabled: false }]] : [];
-    void saveOn([[auto, [...rows, ...kept]], ...paidOff], seen);
+    // The first list is built on the defaults: when one of them changed since, the core refuses it. In place of a list
+    // that cannot be read, the core also turns paid use off: the reply then has its new value.
+    const seen = stored === 'unset' ? [claude, codex] : broken ? [paid] : [];
+    void choose([[auto, [...rows, ...kept]]], seen);
   };
   const pickPaid = (on: boolean) => {
     auto.clear(CHANGED);
-    void saveOn([[paid, { ...limits, enabled: on }], ...(on && stored === 'unreadable' ? [[auto, []] as [typeof auto, unknown]] : [])]);
+    void choose([[paid, { ...limits, enabled: on }], ...(on && stored === 'unreadable' ? [[auto, []] as [typeof auto, unknown]] : [])]);
   };
 
   const now = Date.now() / 1000;
@@ -187,7 +194,7 @@ export function AutoAccounts({ core, t }: { core: CoreClient; t: T }) {
     );
   };
 
-  const nothingOn = ready && paidRead && whole && !paidOn && !plans.some(isOn);
+  const nothingOn = ready && paidRead && whole && !broken && !paidOn && !plans.some(isOn);
   const onlyPaid = ready && whole && paidOn && !plans.some(isOn);
   const left = router?.overflow_left_micro_usd;
   const notes = [

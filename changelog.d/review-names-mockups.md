@@ -1,0 +1,2 @@
+- A Reviewer that Nunchiro starts now gets the mockups, documents and other links of the task's package. For each mockup it reads whether you approved it, and it must name each difference between the mockup and the result.
+- A review message that is too long is now cut at its longest text, and the links stay. Before, the Reviewer started without any message.

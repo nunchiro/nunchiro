@@ -1790,14 +1790,12 @@ fn owner_close_credits_actual_writer_seat_model_not_mutable_roles_preset() {
     );
 }
 
-/// A review seat the owner asks for, with no Lead running, is a staffed role: a delegated worker.
-#[test]
-fn a_review_seat_starts_without_suggestions() {
-    use crate::sessions::launch_plan::tests::{fixture, recording_claude, suggestions, verified};
-    let (home, _, task) = fixture("review-suggestions");
-    recording_claude(&home);
-    verified(&home, &task.place, crate::accounts::Agent::Claude);
-    let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+/// Starts the review of `task` as the user does, on a fake Claude.
+fn started_review(home: &Path, task: &Task) -> (Mutex<Sessions>, crate::api::Session) {
+    use crate::sessions::launch_plan::tests::{recording_claude, verified};
+    recording_claude(home);
+    verified(home, &task.place, crate::accounts::Agent::Claude);
+    let reg = Mutex::new(Sessions::open(home).unwrap());
     let who = super::ops::Who {
         place: Some(task.place.clone()),
         lead: None,
@@ -1828,10 +1826,33 @@ fn a_review_seat_starts_without_suggestions() {
             ..Default::default()
         })),
     };
-    let reply = super::review::op_review(&reg, &home, &who, &ask, crate::queue::now_ms());
+    let reply = super::review::op_review(&reg, home, &who, &ask, crate::queue::now_ms());
     let Ok(crate::api::Reply::Started { session, .. }) = reply else {
         panic!("not started: {reply:?}");
     };
+    (reg, session)
+}
+
+#[test]
+fn the_review_the_core_starts_names_the_packages_mockups_and_their_state() {
+    let (home, _, task) = crate::sessions::launch_plan::tests::fixture("review-mockup");
+    super::review::review_tests::link(&home, &task.id, "mockup", "docs/design/yes.html", true);
+    super::review::review_tests::link(&home, &task.id, "mockup", "docs/design/no.html", false);
+    super::review::review_tests::link(&home, &task.id, "doc", "docs/spec.md", false);
+    let (reg, session) = started_review(&home, &task);
+    let row = reg.lock().unwrap().session_of(&session.id).unwrap();
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+    let sent = row.send_queue.iter().chain(row.send_log.iter()).next();
+    super::review::review_tests::names_the_links(&sent.unwrap().content);
+}
+
+/// A review seat the owner asks for, with no Lead running, is a staffed role: a delegated worker.
+#[test]
+fn a_review_seat_starts_without_suggestions() {
+    use crate::sessions::launch_plan::tests::{fixture, suggestions};
+    let (home, _, task) = fixture("review-suggestions");
+    let (reg, session) = started_review(&home, &task);
     let shown = suggestions(&home, &session.id);
     let _ = reg.lock().unwrap().handle(Request::Stop);
     let _ = std::fs::remove_dir_all(&home);

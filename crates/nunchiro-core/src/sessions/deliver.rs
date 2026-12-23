@@ -281,10 +281,12 @@ impl Sessions {
         }
         Ok(())
     }
-    /// Writes what a hand or a card sends to session `id`. A CR or LF anywhere in it may submit the copy of a dropped
-    /// message that the core left in the box, so each such row still queued ends first (`stop_row`), and it stays ended
-    /// when the write breaks off: a part may have arrived. The queue's own prompts and Enters do not come here.
-    pub(super) fn write_hand(&mut self, id: &str, data: &[u8]) -> Result<(), String> {
+    /// Writes `data` to session `id`. `hand`: it comes from a hand or a card, not from the queue's own prompt. Then a CR
+    /// or LF anywhere in it may submit the copy of a dropped message that the core left in the box, so each such row
+    /// still queued ends first (`stop_row`), and it stays ended when the write breaks off: a part may have arrived. A
+    /// write that will be refused stops nothing.
+    pub(super) fn write_input(&mut self, id: &str, data: &[u8], hand: bool) -> Result<(), String> {
+        let submits = hand && data.iter().any(|b| matches!(b, b'\r' | b'\n'));
         let meta = &self.send_meta;
         let waits = |s: &crate::delivery::Send| {
             s.status == "queued"
@@ -293,14 +295,13 @@ impl Sessions {
         };
         let rows = self.entries.get(id).map(|e| e.meta.send_queue.iter());
         let dropped: Vec<String> = (rows.into_iter().flatten())
-            .filter(|s| waits(s) && data.iter().any(|b| matches!(b, b'\r' | b'\n')))
+            .filter(|s| submits && waits(s))
             .map(|s| s.id.clone())
             .collect();
-        if !dropped.is_empty() {
-            self.live(id)?.admits(data)?; // a write that is refused stops nothing
-        }
-        for send in dropped {
-            self.stop_row(id, &send, "hand", true)?;
+        if !dropped.is_empty() && self.live(id)?.admits(data) {
+            for send in dropped {
+                self.stop_row(id, &send, "hand", true)?;
+            }
         }
         crate::pty::write_seat_text(self.live(id)?, id, data)
     }
@@ -320,7 +321,12 @@ impl Sessions {
         if automatic {
             send::mark_send(self, id, send, "failed")?;
         } else {
-            send::end_joined(self, id, send, "failed")?;
+            for joined in self.joined_rows.remove(send).unwrap_or_default() {
+                let rows = &self.entry(id)?.meta.send_queue;
+                if rows.iter().any(|s| s.id == joined) {
+                    send::mark_send(self, id, &joined, "failed")?;
+                }
+            }
         }
         self.unsaved
             .store(true, std::sync::atomic::Ordering::SeqCst);

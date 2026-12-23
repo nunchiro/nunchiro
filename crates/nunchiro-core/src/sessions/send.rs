@@ -759,13 +759,8 @@ impl Sessions {
         }
         // Read before the write, whose echo is output too.
         let waiting = self.live(id)?.end() == 0;
-        // Loose words or keys are a hand's (`send-keys`); a prompt of the queue is the core's own write.
-        let wrote = if send.submit {
-            crate::pty::write_seat_text(self.live(id)?, id, &bytes)
-        } else {
-            self.write_hand(id, &bytes)
-        };
-        if let Err(error) = wrote {
+        // Loose words or keys are a hand's (`send-keys`); a prompt is the core's own write.
+        if let Err(error) = self.write_input(id, &bytes, !send.submit) {
             self.entry(id)?.delivery.input.mark_uncertain();
             return Err(error);
         }
@@ -1333,7 +1328,7 @@ pub(super) fn handle_send_text(
     // If the write fails after marking uncertain, bytes may have landed partway so the window must not re-type.
     sessions.live(&id)?;
     sessions
-        .write_hand(&id, text.as_bytes())
+        .write_input(&id, text.as_bytes(), true)
         .map_err(|error| typed_error(error, uncertain))?;
     if text.ends_with('\r') {
         let entry = sessions.entry(&id)?;
@@ -1449,7 +1444,7 @@ pub(super) fn handle_send_keys(
     }
     sessions.live(&id)?;
     sessions
-        .write_hand(&id, &data)
+        .write_input(&id, &data, true)
         .map_err(|error| typed_error(error, uncertain))?;
     if interrupt_key(&keys) {
         sessions.interrupted(&id)?;
@@ -1525,7 +1520,17 @@ pub(super) fn mark_send(
         {
             eprintln!("delivery time not kept in the room: {e}");
         }
-        end_joined(sessions, id, send, status)?;
+        // Wake lines joined into this row went, failed, or were canceled with it.
+        for joined in sessions.joined_rows.remove(send).unwrap_or_default() {
+            if sessions.entries[id]
+                .meta
+                .send_queue
+                .iter()
+                .any(|s| s.id == joined)
+            {
+                mark_send(sessions, id, &joined, status)?;
+            }
+        }
         if owner_sent {
             // A Later waits until after the turn this prompt starts.
             sessions.owner_submitted(id);
@@ -1539,22 +1544,6 @@ pub(super) fn mark_send(
         row.last_activity = attention.last_activity;
     }
     row.status = status.into();
-    Ok(())
-}
-
-/// The rows joined to row `head` went, failed, or were canceled with it.
-pub(super) fn end_joined(
-    sessions: &mut Sessions,
-    id: &str,
-    head: &str,
-    status: &str,
-) -> Result<(), String> {
-    for joined in sessions.joined_rows.remove(head).unwrap_or_default() {
-        let rows = &sessions.entries[id].meta.send_queue;
-        if rows.iter().any(|s| s.id == joined) {
-            mark_send(sessions, id, &joined, status)?;
-        }
-    }
     Ok(())
 }
 

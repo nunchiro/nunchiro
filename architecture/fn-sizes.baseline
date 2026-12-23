@@ -12,7 +12,7 @@
 255 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
 239 crates/nunchiro-core/src/http/answer.rs::answer
-212 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
+202 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 252 crates/nunchiro-core/src/team.rs::open_seat
 239 crates/nunchiro-core/src/server/listen.rs::serve_locked
 246 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe

@@ -1070,7 +1070,7 @@ impl Sessions {
         }
         // Remove durably before sending: a crash can lose an answer but can never replay it.
         self.queue.remove(id)?;
-        self.write_hand(&item.session_id, &bytes)?;
+        self.write_input(&item.session_id, &bytes, true)?;
         if let Some(text) = typed {
             // Claude reads "3words" in one chunk as the digit alone, so the words wait for its text field: a later tick
             // types them once the screen shows it (`advance_typed`), never a pause under the registry lock.
@@ -1131,7 +1131,7 @@ impl Sessions {
             let Some(bytes) = step else { continue };
             let enter = bytes == b"\r";
             if entry.pty.is_some()
-                && let Err(e) = self.write_hand(&id, &bytes)
+                && let Err(e) = self.write_input(&id, &bytes, true)
             {
                 eprintln!("session {id}: the question's answer was not typed: {e}");
                 self.typed_answers.remove(&id);

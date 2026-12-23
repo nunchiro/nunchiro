@@ -369,8 +369,7 @@ fn drop_submit_bytes_of_the_queue() {
             let why = format!("{kind:?} keys={keys}");
             let mut f = seat(&format!("he-queue-{n}-{keys}"), kind);
             let (row, id) = (dropped(&mut f, "user", HI), f.id.clone());
-            let later = Instant::now() + Duration::from_secs(600);
-            f.core.send_meta.retry_at.insert(row.clone(), later);
+            f.core.send_meta.later_rows.insert(row.clone(), None); // it lets the next one go first
             draw(&mut f, kind, &[""]);
             let text = "one\ntwo";
             let next = if keys {

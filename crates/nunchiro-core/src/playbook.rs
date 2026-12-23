@@ -41,13 +41,12 @@ struct Rules {
     /// the line sets nothing. The next write leaves it out.
     #[serde(default, skip_serializing)]
     live_seats: Option<u32>,
-    /// 0: none.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Removed, these four: a file that still has the line reads, and the line sets nothing. The next write leaves it
+    /// out.
+    #[serde(default, skip_serializing)]
     coordinator_turn_budget: Option<u32>,
-    /// Percent of the coordinator's context; 0: off.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     coordinator_context_handover: Option<u32>,
-    /// Removed (Q6): a file that still has the line reads, and the line sets nothing. The next write leaves it out.
     #[serde(default, skip_serializing)]
     goal_run_budget: Option<u8>,
     #[serde(default, skip_serializing)]
@@ -85,8 +84,8 @@ fn rules_of(p: &Place) -> Rules {
         auto_advance: Some(p.auto),
         seats: Some(p.seats.clone()),
         live_seats: None,
-        coordinator_turn_budget: Some(p.turn_budget),
-        coordinator_context_handover: Some(p.context_handover),
+        coordinator_turn_budget: None,
+        coordinator_context_handover: None,
         goal_run_budget: None,
         daily_budget: None,
         unattended: (p.deny_after_min.is_some() || !p.failover.is_empty() || p.proof != "claim")
@@ -104,7 +103,7 @@ pub(crate) fn render(p: &Place) -> String {
     format!(
         "# How this place works (Settings > Team > How this place works). Only you change these rules.\n\
          # An edit made here outside Settings comes to Decisions first; until you say yes the old rules hold.\n\
-         # judge: absent is the project's test command, \"\" is none. coordinator_turn_budget and coordinator_context_handover: 0 is none.\n\n{}",
+         # judge: absent is the project's test command, \"\" is none.\n\n{}",
         toml::to_string(&rules_of(p)).unwrap_or_default()
     )
 }
@@ -132,16 +131,6 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
     }
     if let Some(v) = r.before_unattended_run {
         set("unattended", v)?;
-    }
-    if let Some(v) = r.coordinator_turn_budget {
-        set(
-            "turn-budget",
-            if v == 0 { "none".into() } else { v.to_string() },
-        )?;
-    }
-    if let Some(v) = r.coordinator_context_handover {
-        let v = if v == 0 { "none".into() } else { v.to_string() };
-        set("context-handover", v)?;
     }
     if let Some(v) = r.task_work_ask {
         p.ask_merge = v;
@@ -353,7 +342,6 @@ mod tests {
             ask_main: false,
             judge: Some("make check".into()),
             review_paths: vec!["crates/core/src/ledger".into()],
-            turn_budget: 0,
             ..Place::default()
         };
         assert!(edited(&p, &rules).is_none(), "no file: nothing to ask");
@@ -390,7 +378,7 @@ mod tests {
             ask_merge: true,
             small_fixes: false,
             auto: false,
-            turn_budget: 300,
+            reviewer_family: false,
             seats: "edits".into(),
             way: "strict".into(),
             ..rules.clone()
@@ -401,9 +389,10 @@ mod tests {
         // A value Settings would refuse is refused here too; a field no rule has makes the file unreadable.
         std::fs::write(path(&p), "way_of_working = \"fast\"\n").unwrap();
         assert!(edited(&p, &rules).unwrap().next.is_err());
-        // The gone live-seats line still reads, and sets nothing.
-        std::fs::write(path(&p), format!("{}live_seats = 8\n", render(&rules))).unwrap();
-        assert!(edited(&p, &rules).is_none());
+        // The gone lines still read and set nothing, whatever they say; the next write leaves them out.
+        let old = "live_seats = 8\ncoordinator_turn_budget = 0\ncoordinator_context_handover = 9";
+        std::fs::write(path(&p), format!("{old}\n{}", render(&rules))).unwrap();
+        assert!(edited(&p, &rules).is_none() && !render(&rules).contains("coordinator"));
         std::fs::write(path(&p), "approve_for_user = true\n").unwrap();
         assert!(edited(&p, &rules).unwrap().next.is_err());
         // A long edit stays one bounded line; a linked .nunchiro is never written through.

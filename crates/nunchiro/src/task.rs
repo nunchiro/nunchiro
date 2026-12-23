@@ -38,7 +38,7 @@ nunchiro task account <label>|own --project DIR (the user's choice for a place: 
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
 nunchiro task default-branch <name>|\"\" --project DIR (the user's alone: the project's default branch, which follows main-ask; until it is named every branch does; an agent is refused)\n\
 nunchiro task default-machine <alias>|this-mac|\"\" --project DIR (the user's alone: default target environment for workers in this project; an agent is refused)\n\
-nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | proof claim|core | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | heavy auto|one | turn-budget <1..1000>|none | context-handover <50..95>|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
+nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | proof claim|core | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | heavy auto|one --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
 nunchiro task decide \"<the decision>\" --who \"<the user's words, exactly as the user sent them to you>\" (the coordinator: one line in the project notes' decisions; the core records the source)\n\
 nunchiro task roadmap \"1. <milestone> · <status>\n2. ...\" (the coordinator: the project notes' roadmap, on a card for the user)\n\
 nunchiro task design-ask \"<one question>\" --accept \"<option>\"... (the coordinator, while the user designs first: one question at a time on a card; the answer comes back and goes to the decisions)\n\
@@ -85,6 +85,13 @@ const TEXT_OPS: &[&str] = &[
     "just-do-it",
     "direction",
     "heavy",
+];
+/// Rules that are gone: accepted and ignored, so an old script still runs.
+const REMOVED: [&str; 4] = [
+    "run-budget",
+    "day-budget",
+    "turn-budget",
+    "context-handover",
 ];
 pub const BAD_REQUEST: &str =
     "--request is only supported on task new, task settle, task staff and task review";
@@ -263,7 +270,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     if plain.next().is_some() {
         return Err(format!("too many words; quote the text\n{USAGE}"));
     }
-    if matches!(operation.as_str(), "run-budget" | "day-budget") {
+    if REMOVED.contains(&operation.as_str()) {
         eprintln!("{operation} was removed and is ignored.");
         return Ok(());
     }

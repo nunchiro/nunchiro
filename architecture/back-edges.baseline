@@ -53,7 +53,7 @@ store api 1
 store diff 2
 store tokens 1
 team http 1
-team sessions 50
+team sessions 44
 templates sessions 4
 text_gen sessions 1
 tokens server 1

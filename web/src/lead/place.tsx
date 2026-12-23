@@ -1,9 +1,9 @@
 // Ticket 1099 (owner 11-24, mockup docs/design/cohesion-1099 panels 1-3): how a project's lead works (way of working, what
 // its seats may do, auto-advance) is a setting, so it lives in Settings > Team as one section per project.
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F2): the same section is the user's switchboard, grouped
-// Merging / Checks / Running / Budget. The core refuses every change from an agent. It enforces the merge rules, the
-// judge, the required review paths and "Before an unattended run" (the goal run's Direction card, lead/goal.tsx); the
-// turn budget is stored for the coordinator turnover that comes with the next update, and its row says so.
+// Merging / Checks / Running / Running at once. The core refuses every change from an agent. It enforces the merge
+// rules, the judge, the required review paths and "Before an unattended run" (the goal run's Direction card,
+// lead/goal.tsx).
 // The Team view's gear and the day-one card's "Change" open that section on their project. The core still refuses these
 // place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | ...)`): only this page, the user, sets them.
 import { useEffect, useState } from 'react';
@@ -11,7 +11,7 @@ import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { openSetting } from '../settings/agents/open';
-import { Reset, Row, Sec, Seg, Select, StepBox, Switch } from '../settings/shell/Row';
+import { Reset, Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import { SCOPE_PROJECT, useScope } from '../settings/shell/scope';
 import { writeFeature } from '../settings/useFeatureSetting';
@@ -24,12 +24,6 @@ import { imeKey } from '../keys';
 
 const WAYS = ['auto', 'team', 'solo'] as const;
 const SEATS = ['ask', 'edits', 'auto'] as const;
-const TURN_BUDGET_DEFAULT = 150;
-const TURN_BUDGET_MIN = 1;
-const TURN_BUDGET_MAX = 1000;
-const CONTEXT_DEFAULT = 80;
-const CONTEXT_MIN = 50;
-const CONTEXT_MAX = 95;
 /** The section's field key: the palette's settings.team.place and the deep link's target. */
 export const PLACE_FIELD = 'place';
 
@@ -107,8 +101,6 @@ export function PlaceSection({ core, t, projects, homes, sessions, onSummary }: 
   // Ticket 1122 (ticket 543's rule): each row shows a reset while it differs from the core's default (ledger.rs Place).
   const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
   const failed = err === 'other' && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
-  const budget = place?.turn_budget ?? TURN_BUDGET_DEFAULT;
-  const contextAt = place?.context_handover ?? CONTEXT_DEFAULT;
   const judge = place?.judge === undefined ? 'default' : place.judge === '' ? 'none' : 'custom';
   const paths = place?.review_paths ?? [];
   const openFile = () => void core.request({ op: 'task', operation: 'playbook-file', project: shown, text: '' }).then((r) => openInEditor(core, (r as { text: string }).text)).catch(() => setErr('other'));
@@ -194,55 +186,10 @@ export function PlaceSection({ core, t, projects, homes, sessions, onSummary }: 
           }
         />
       )}
-      <Grp>{t('lead.rules.budget')}</Grp>
+      <Grp>{t('lead.rules.atOnce')}</Grp>
       <p className="place-quiet" data-seats-gone>
         <b>{t('lead.rules.seatsGone')}</b> {t('lead.rules.seatsGoneText')}
       </p>
-      <Row
-        setting="turn-budget"
-        label={t('lead.rules.turns')}
-        desc={t('lead.rules.turnsNote')}
-        reset={reset(t('lead.rules.turns'), budget !== TURN_BUDGET_DEFAULT, 'turn-budget', String(TURN_BUDGET_DEFAULT))}
-        control={
-          <OptionalNumberStep
-            t={t}
-            name="place-turns"
-            setting="turn-budget"
-            label={t('lead.rules.turns')}
-            value={budget}
-            defaultValue={TURN_BUDGET_DEFAULT}
-            min={TURN_BUDGET_MIN}
-            max={TURN_BUDGET_MAX}
-            step={10}
-            disabled={!place}
-            onSave={(n) => set('turn-budget', n === 0 ? 'none' : String(n))}
-          />
-        }
-        why={failed}
-      />
-      <Row
-        setting="context-handover"
-        label={t('lead.rules.contextAt')}
-        desc={t('lead.rules.contextAtNote')}
-        reset={reset(t('lead.rules.contextAt'), contextAt !== CONTEXT_DEFAULT, 'context-handover', String(CONTEXT_DEFAULT))}
-        control={
-          <OptionalNumberStep
-            t={t}
-            name="place-context"
-            setting="context-handover"
-            label={t('lead.rules.contextAt')}
-            value={contextAt}
-            defaultValue={CONTEXT_DEFAULT}
-            min={CONTEXT_MIN}
-            max={CONTEXT_MAX}
-            step={5}
-            unit="%"
-            disabled={!place}
-            onSave={(n) => set('context-handover', n === 0 ? 'none' : String(n))}
-          />
-        }
-      />
-      <Grp>{t('lead.rules.atOnce')}</Grp>
       {/* Lead structure m5 F4: no seat number to set. One writer per task is a core rule with no switch. */}
       <Row
         label={t('lead.rules.writers')}
@@ -259,6 +206,7 @@ export function PlaceSection({ core, t, projects, homes, sessions, onSummary }: 
         desc={t('lead.rules.heavyNote')}
         reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
         control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
+        why={failed}
       />
       <div className="place-always" role="note">
         <StrokeIcon name="lock" size={14} />
@@ -270,164 +218,6 @@ export function PlaceSection({ core, t, projects, homes, sessions, onSummary }: 
       <p className="place-quiet">{t('lead.rules.outbox')}</p>
       <p className="place-quiet">{t('lead.place.quiet')}</p>
     </Sec>
-  );
-}
-
-/** Compact numeric stepper with blank/0 = off and an inline None toggle matching Settings kit styling. */
-function OptionalNumberStep({
-  t,
-  name,
-  setting,
-  label,
-  value,
-  defaultValue,
-  min,
-  max,
-  step,
-  unit,
-  disabled,
-  onSave,
-}: {
-  t: T;
-  name: string;
-  setting: string;
-  label: string;
-  value: number;
-  defaultValue: number;
-  min: number;
-  max: number;
-  step: number;
-  unit?: string;
-  disabled: boolean;
-  onSave: (v: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [badInput, setBadInput] = useState(false);
-  const savedText = value === 0 ? '' : String(value);
-  const shown = draft ?? savedText;
-  const trimmed = shown.trim();
-  const parsed = trimmed === '' ? 0 : Number(trimmed);
-  const valid =
-    !badInput &&
-    (trimmed === '' ||
-      (Number.isInteger(parsed) && (parsed === 0 || (parsed >= min && parsed <= max))));
-  const currentNum =
-    !badInput && draft !== null && trimmed !== '' && Number.isInteger(parsed) && parsed >= min && parsed <= max
-      ? parsed
-      : value;
-
-  const commit = (raw: string) => {
-    if (badInput) return;
-    const s = raw.trim();
-    if (s === '' || s === '0') {
-      setDraft(null);
-      setBadInput(false);
-      if (value !== 0) onSave(0);
-      return;
-    }
-    const n = Number(s);
-    if (!Number.isInteger(n) || n < min || n > max) {
-      return;
-    }
-    setDraft(null);
-    setBadInput(false);
-    if (n !== value) onSave(n);
-  };
-
-  const stepBy = (delta: number) => {
-    setDraft(null);
-    setBadInput(false);
-    if (currentNum === 0) {
-      if (delta > 0) onSave(defaultValue);
-      return;
-    }
-    const next = Math.min(max, Math.max(min, currentNum + delta));
-    if (next !== value) onSave(next);
-  };
-
-  const rangeHint = `${min}–${max}${unit ?? ''}`;
-  return (
-    <div
-      className="place-num-ctl"
-      onMouseDown={(e) => {
-        if ((e.target as HTMLElement).closest('.sstep > button')) e.preventDefault();
-      }}
-    >
-      <StepBox
-        t={t}
-        label={label}
-        unit={value > 0 || trimmed !== '' ? unit : undefined}
-        down={!disabled && currentNum > min ? () => stepBy(-step) : null}
-        up={!disabled && (currentNum === 0 || currentNum < max) ? () => stepBy(step) : null}
-      >
-        <input
-          {...PLAIN}
-          type="number"
-          inputMode="numeric"
-          name={name}
-          data-setting={setting}
-          aria-label={label}
-          min={min}
-          max={max}
-          step={1}
-          disabled={disabled}
-          placeholder={t('lead.rules.none')}
-          value={shown}
-          aria-invalid={!valid}
-          title={rangeHint}
-          onInput={(e) => {
-            setBadInput(e.currentTarget.validity.badInput);
-            setDraft(e.currentTarget.value);
-          }}
-          onChange={(e) => {
-            setBadInput(e.target.validity.badInput);
-            setDraft(e.target.value);
-          }}
-          onBlur={(e) => {
-            const isBad = badInput || e.currentTarget.validity.badInput;
-            if (isBad || (draft !== null && draft.trim() === '')) {
-              setDraft(null);
-              setBadInput(false);
-              if (e.currentTarget.validity.badInput) e.currentTarget.value = savedText;
-              return;
-            }
-            if (draft !== null) {
-              if (valid) commit(draft);
-              else {
-                setDraft(null);
-                setBadInput(false);
-              }
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              commit(shown);
-            } else if (e.key === 'Escape' && !e.nativeEvent.isComposing && (draft !== null || badInput)) {
-              e.stopPropagation();
-              setDraft(null);
-              setBadInput(false);
-              if (e.currentTarget.validity.badInput) e.currentTarget.value = savedText;
-            }
-          }}
-        />
-      </StepBox>
-      <button
-        type="button"
-        className={`place-off-btn${value === 0 ? ' is-off' : ''}`}
-        data-off-toggle
-        aria-label={`${label}: ${t('lead.rules.none')}`}
-        aria-pressed={value === 0}
-        disabled={disabled}
-        onClick={() => {
-          setDraft(null);
-          setBadInput(false);
-          onSave(value === 0 ? defaultValue : 0);
-        }}
-      >
-        {t('lead.rules.none')}
-      </button>
-    </div>
   );
 }
 

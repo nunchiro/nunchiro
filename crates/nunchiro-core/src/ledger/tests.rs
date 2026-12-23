@@ -1853,22 +1853,21 @@ fn a_required_review_path_matches_its_files() {
     assert!(ops::under("src/a.rs", &slash));
 }
 
-/// The "you are the coordinator" line names the place, the rules and the turn budget the turnover enforces (none: no
-/// sentence).
+/// The "you are the coordinator" line names the place and the rules, and no limit an older version stored.
 #[test]
-fn the_coordinator_line_says_the_turn_budget_and_nothing_without_one() {
-    let line = ops::coordinator_line("nunchiro", &Place::default(), Path::new("/p"));
-    assert!(
-        line.contains("coordinator of nunchiro")
-            && line.contains("Your turn budget is 150 turns; then a fresh session takes over with a checked handoff."),
-        "{line}"
-    );
-    let none = Place {
-        turn_budget: 0,
+fn the_coordinator_line_names_no_limit_of_the_lead() {
+    let old = Place {
+        turn_budget: 300,
+        context_handover: 60,
         ..Place::default()
     };
-    let line = ops::coordinator_line("nunchiro", &none, Path::new("/p"));
-    assert!(!line.contains("turn budget"), "{line}");
+    for place in [Place::default(), old] {
+        let line = ops::coordinator_line("nunchiro", &place, Path::new("/p"));
+        assert!(
+            line.contains("coordinator of nunchiro") && !line.contains("budget"),
+            "{line}"
+        );
+    }
 }
 
 /// A writer never reviews its own task: a reviewer seat that is the same bot as a writer seat is refused.

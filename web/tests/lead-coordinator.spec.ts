@@ -119,15 +119,15 @@ test('playbook_card_review_all: a long value or more than six changes hide nothi
   expect(place(core, project).seats).toBe('edits');
 });
 
-test('rules_switchboard: Settings > Team > How this place works has the four groups, the new rules and the Always-on box', async ({ app, core }) => {
+test('rules_switchboard: Settings > Team > How this place works has its groups, the rules and the Always-on box', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
   await openSettings(app);
   await goPage(app, 'team');
   const sec = app.locator('.settings .place-sec');
   await sec.locator('.place-pick button').first().click();
-  await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Session health', 'Running at once'], { ignoreCase: true });
-  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Lead turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
+  await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Running at once'], { ignoreCase: true });
+  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Writers', 'Heavy work on this Mac']);
   await expect(sec).not.toContainText('Outward card');
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
   await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).');
@@ -161,8 +161,6 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await expect(family).toBeChecked();
   await family.click();
   await expect.poll(() => place(core, project).reviewer_family).toBe(false);
-  await sec.locator('[data-row="turn-budget"] [data-off-toggle]').click();
-  await expect.poll(() => place(core, project).turn_budget).toBe(0);
   // Saved in the project's playbook file, which Open as file opens.
   await sec.getByRole('button', { name: 'Open as file' }).click();
   const file = path.join(project, '.nunchiro/playbook.toml');
@@ -170,96 +168,26 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await expect.poll(() => core.opened()).toContain('playbook.toml');
 });
 
-test('team budget and context handover accept custom numeric values, off, reset, and reject invalid input', async ({ app, core }) => {
-  const { project } = await scene(app, core);
+// The error of a rule that did not save showed on a row that is gone: it still shows.
+test('rules_switchboard_failed: a rule the core refuses says so in the section', async ({ app, core }) => {
+  await scene(app, core);
+  await app.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const frame = JSON.parse(String(m));
+      if (frame?.request?.operation === 'small-fixes') ws.send(JSON.stringify({ id: frame.id, response: { Err: 'small fixes is on or off' } }));
+      else server.send(m);
+    });
+  });
+  await app.reload();
   await openSettings(app);
   await goPage(app, 'team');
   const sec = app.locator('.settings .place-sec');
   const pick = sec.locator('.place-pick button').first();
+  await expect(sec.locator('.place-pick button, .place-grp').first()).toBeVisible();
   if (await pick.isVisible()) await pick.click();
-
-  const turnsRow = sec.locator('[data-row="turn-budget"]');
-  const ctxRow = sec.locator('[data-row="context-handover"]');
-  const turnsIn = turnsRow.locator('input[name="place-turns"][type="number"]');
-  const ctxIn = ctxRow.locator('input[name="place-context"][type="number"]');
-
-  // Default values displayed in compact numeric controls (150 turns, 80%)
-  await expect(turnsIn).toHaveValue('150');
-  await expect(ctxIn).toHaveValue('80');
-  await expect(ctxRow.locator('.unit')).toHaveText('%');
-
-  // Custom values save cleanly to core & playbook.toml
-  await turnsIn.fill('200');
-  await turnsIn.press('Enter');
-  await expect.poll(() => place(core, project).turn_budget).toBe(200);
-
-  await ctxIn.fill('85');
-  await ctxIn.press('Enter');
-  await expect.poll(() => place(core, project).context_handover).toBe(85);
-
-  const file = path.join(project, '.nunchiro/playbook.toml');
-  await expect.poll(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8')).toContain('coordinator_turn_budget = 200');
-  await expect.poll(() => fs.readFileSync(file, 'utf8')).toContain('coordinator_context_handover = 85');
-
-  // Invalid values are rejected (aria-invalid while typing, never persisted, reverted on blur)
-  await turnsIn.fill('5000');
-  await expect(turnsIn).toHaveAttribute('aria-invalid', 'true');
-  await turnsIn.press('Enter');
-  await turnsIn.blur();
-  await expect(turnsIn).toHaveValue('200');
-  expect(place(core, project).turn_budget).toBe(200);
-
-  await ctxIn.fill('30');
-  await expect(ctxIn).toHaveAttribute('aria-invalid', 'true');
-  await ctxIn.press('Enter');
-  await ctxIn.blur();
-  await expect(ctxIn).toHaveValue('85');
-  expect(place(core, project).context_handover).toBe(85);
-
-  // Typing '-' (badInput) sets aria-invalid and blurring restores saved value without saving none (0)
-  await turnsIn.click();
-  await turnsIn.selectText();
-  await turnsIn.press('Backspace');
-  await turnsIn.press('-');
-  await expect(turnsIn).toHaveAttribute('aria-invalid', 'true');
-  await turnsIn.blur();
-  await expect(turnsIn).toHaveValue('200');
-  expect(place(core, project).turn_budget).toBe(200);
-
-  // Clearing to blank and blurring restores saved value without saving none (0)
-  await ctxIn.fill('');
-  await ctxIn.blur();
-  await expect(ctxIn).toHaveValue('85');
-  expect(place(core, project).context_handover).toBe(85);
-
-  // S6: Clicking stepper + steps from the current valid typed draft rather than stale saved value
-  await turnsIn.fill('250');
-  await turnsRow.getByRole('button', { name: /More|Increase|Up|\+/i }).or(turnsRow.locator('.sstep > button').last()).click();
-  await expect.poll(() => place(core, project).turn_budget).toBe(260);
-  await expect(turnsIn).toHaveValue('260');
-
-  // S7: Each None button has a distinct accessible aria-label naming its row
-  await expect(turnsRow.locator('[data-off-toggle]')).toHaveAttribute('aria-label', 'Lead turn budget: None');
-  await expect(ctxRow.locator('[data-off-toggle]')).toHaveAttribute('aria-label', 'Hand over at context: None');
-
-  // Turning Off via None button or clearing to blank sets 0 (disabled)
-  await turnsRow.locator('[data-off-toggle]').click();
-  await expect.poll(() => place(core, project).turn_budget).toBe(0);
-  await expect(turnsIn).toHaveValue('');
-
-  await ctxIn.fill('');
-  await ctxIn.press('Enter');
-  await expect.poll(() => place(core, project).context_handover).toBe(0);
-  await expect(ctxIn).toHaveValue('');
-
-  // Reset buttons restore defaults (150 and 80; core omits default values on wire)
-  await turnsRow.locator('button.sreset').click();
-  await expect.poll(() => place(core, project).turn_budget ?? 150).toBe(150);
-  await expect(turnsIn).toHaveValue('150');
-
-  await ctxRow.locator('button.sreset').click();
-  await expect.poll(() => place(core, project).context_handover ?? 80).toBe(80);
-  await expect(ctxIn).toHaveValue('80');
+  await sec.getByRole('switch', { name: 'Small fixes' }).click();
+  await expect(sec.locator('.place-err')).toBeVisible();
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.

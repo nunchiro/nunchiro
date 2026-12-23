@@ -92,12 +92,6 @@ impl Ledger {
             .unwrap_or_default()
     }
 
-    /// The coordinator's turn budget for `place`: the turns after which a fresh session takes over with a checked
-    /// handoff. `None`: the user set no budget. Default 150.
-    pub fn coordinator_turn_budget(&self, place: &Path) -> Option<u32> {
-        Some(self.place(place).turn_budget).filter(|b| *b > 0)
-    }
-
     /// The user's yes to merging the files at `revision`.
     pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
         self.change_then(

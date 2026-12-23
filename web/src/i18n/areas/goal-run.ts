@@ -23,9 +23,6 @@ declare module '../index' {
     'goal.card.judge': true;
     'goal.card.judgeRules': true;
     'goal.card.judgeSet': true;
-    'goal.card.budget': true;
-    'goal.card.turns': true;
-    'goal.card.stop': true;
     'goal.card.stopAt': true;
     'goal.card.asks': true;
     'goal.card.asksMain': true;
@@ -70,9 +67,6 @@ export const en = {
   'goal.card.judge': "Judge",
   'goal.card.judgeRules': "from this project's rules",
   'goal.card.judgeSet': "set for this run",
-  'goal.card.budget': "Budget",
-  'goal.card.turns': "{n} lead turns",
-  'goal.card.stop': "stop at {at}",
   'goal.card.stopAt': "Stop at",
   'goal.card.asks': "Asks you",
   'goal.card.asksMain': "Merging into main",
@@ -116,9 +110,6 @@ export const ko = {
   'goal.card.judge': '판정자',
   'goal.card.judgeRules': '이 프로젝트 규칙에서',
   'goal.card.judgeSet': '이번 실행용으로 정함',
-  'goal.card.budget': '예산',
-  'goal.card.turns': '리더 턴 {n}회',
-  'goal.card.stop': '{at}에 중지',
   'goal.card.stopAt': '중지 시각',
   'goal.card.asks': '나에게 묻는 것',
   'goal.card.asksMain': 'main에 병합',
@@ -162,9 +153,6 @@ export const ja = {
   'goal.card.judge': '判定',
   'goal.card.judgeRules': 'このプロジェクトのルールから',
   'goal.card.judgeSet': 'この実行用に設定',
-  'goal.card.budget': '予算',
-  'goal.card.turns': 'リーダーの {n} ターン',
-  'goal.card.stop': '{at} に停止',
   'goal.card.stopAt': '停止時刻',
   'goal.card.asks': 'あなたに確認すること',
   'goal.card.asksMain': 'main へのマージ',
@@ -208,9 +196,6 @@ export const zhHans = {
   'goal.card.judge': '评判',
   'goal.card.judgeRules': '来自此项目的规则',
   'goal.card.judgeSet': '为本次运行设置',
-  'goal.card.budget': '预算',
-  'goal.card.turns': '负责人 {n} 轮',
-  'goal.card.stop': '在 {at} 停止',
   'goal.card.stopAt': '停止时间',
   'goal.card.asks': '需要问你',
   'goal.card.asksMain': '合并到 main',
@@ -254,9 +239,6 @@ export const zhHant = {
   'goal.card.judge': '評審',
   'goal.card.judgeRules': '取自此專案的規則',
   'goal.card.judgeSet': '為此次執行設定',
-  'goal.card.budget': '預算',
-  'goal.card.turns': '負責人 {n} 輪',
-  'goal.card.stop': '於 {at} 停止',
   'goal.card.stopAt': '停止時間',
   'goal.card.asks': '會詢問你',
   'goal.card.asksMain': '合併到 main',
@@ -300,9 +282,6 @@ export const es = {
   'goal.card.judge': 'Juez',
   'goal.card.judgeRules': 'según las reglas de este proyecto',
   'goal.card.judgeSet': 'fijado para esta ejecución',
-  'goal.card.budget': 'Presupuesto',
-  'goal.card.turns': '{n} turnos del líder',
-  'goal.card.stop': 'detener a las {at}',
   'goal.card.stopAt': 'Detener a las',
   'goal.card.asks': 'Te pregunta',
   'goal.card.asksMain': 'Fusionar en main',
@@ -346,9 +325,6 @@ export const fr = {
   'goal.card.judge': 'Juge',
   'goal.card.judgeRules': 'tiré des règles de ce projet',
   'goal.card.judgeSet': 'défini pour cette course',
-  'goal.card.budget': 'Budget',
-  'goal.card.turns': '{n} tours du responsable',
-  'goal.card.stop': 'arrêt à {at}',
   'goal.card.stopAt': 'Arrêter à',
   'goal.card.asks': 'Vous demande',
   'goal.card.asksMain': 'Fusionner dans main',
@@ -392,9 +368,6 @@ export const pt = {
   'goal.card.judge': 'Juiz',
   'goal.card.judgeRules': 'das regras deste projeto',
   'goal.card.judgeSet': 'definido para esta execução',
-  'goal.card.budget': 'Orçamento',
-  'goal.card.turns': '{n} turnos do líder',
-  'goal.card.stop': 'parar às {at}',
   'goal.card.stopAt': 'Parar às',
   'goal.card.asks': 'Pergunta a você',
   'goal.card.asksMain': 'Mesclar no main',

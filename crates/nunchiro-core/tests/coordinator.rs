@@ -253,58 +253,35 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         user("main-ask", "off")["Ok"]["place"]["ask_main"],
         json!(false)
     );
-    assert_eq!(
-        user("turn-budget", "200")["Ok"]["place"]["turn_budget"],
-        json!(200)
-    );
-    let bad_budget = task(
-        owner,
-        json!({"operation":"turn-budget","project":proj,"text":"5000"}),
-    );
-    assert!(
-        bad_budget["Err"]
-            .as_str()
-            .is_some_and(|e| e.contains("1 to 1000")),
-        "{bad_budget}"
-    );
-    assert_eq!(
-        user("turn-budget", "300")["Ok"]["place"]["turn_budget"],
-        json!(300)
-    );
-    // The context handover: 80 by default, 50..=95 percent (or none/0), and the user's choice written.
-    assert_eq!(place()["context_handover"], Value::Null, "80 by default");
-    assert_eq!(
-        user("context-handover", "85")["Ok"]["place"]["context_handover"],
-        json!(85)
-    );
-    assert_eq!(
-        user("context-handover", "70")["Ok"]["place"]["context_handover"],
-        json!(70)
-    );
-    let odd = task(
-        owner,
-        json!({"operation":"context-handover","project":proj,"text":"30"}),
-    );
-    assert!(
-        odd["Err"].as_str().is_some_and(|e| e.contains("50 to 95")),
-        "{odd}"
-    );
-    assert!(
-        fs::read_to_string(proj.join(".nunchiro/playbook.toml"))
-            .unwrap()
-            .contains("coordinator_context_handover = 70")
-    );
+    // The two gone handover limits, from an old window or script: accepted, and nothing changes or is said for them.
+    let file = proj.join(".nunchiro/playbook.toml");
+    let (rules, written) = (place(), fs::read_to_string(&file).unwrap());
+    for (op, text) in [
+        ("turn-budget", "300"),
+        ("turn-budget", "5000"),
+        ("context-handover", "70"),
+        ("context-handover", "none"),
+    ] {
+        let r = user(op, text);
+        assert_eq!(r["Ok"]["place"]["turn_budget"], Value::Null, "{op}: {r}");
+        assert_eq!(
+            r["Ok"]["place"]["context_handover"],
+            Value::Null,
+            "{op}: {r}"
+        );
+    }
+    assert_eq!(place(), rules);
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
     // "Reviewer from another model family" is on by default, and the user's off is kept and written.
     assert_eq!(place()["reviewer_family"], Value::Null, "on by default");
     assert_eq!(
         user("reviewer-family", "off")["Ok"]["place"]["reviewer_family"],
         json!(false)
     );
-    let file = proj.join(".nunchiro/playbook.toml");
     let text = fs::read_to_string(&file).unwrap();
     assert!(
         text.contains("into_main_ask = false")
-            && text.contains("coordinator_turn_budget = 300")
+            && !text.contains("coordinator_")
             && !text.contains("goal_run_budget")
             && !text.contains("daily_budget")
             && text.contains("reviewer_other_family = false"),
@@ -2380,8 +2357,13 @@ fn q6_playbook_upgrade_and_cli_grace() {
         "saved playbook omits removed budget lines: {saved}"
     );
 
-    // (d) CLI grace: `run-budget 25` and `day-budget 40` exit 0 and print removal note to stderr.
-    for (op, val) in [("run-budget", "25"), ("day-budget", "40")] {
+    // (d) CLI grace: the removed limits exit 0 and print a removal note to stderr.
+    for (op, val) in [
+        ("run-budget", "25"),
+        ("day-budget", "40"),
+        ("turn-budget", "200"),
+        ("context-handover", "70"),
+    ] {
         let out = std::process::Command::new(home::cli::path())
             .args(["task", op, val, "--project"])
             .arg(&proj)

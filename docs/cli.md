@@ -1336,13 +1336,8 @@ and `progress.md`) are the only files of the project a clean check (the automati
   free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
-- `turn-budget 1..1000|none` (150) is stored now and used from the next update (the coordinator turnover).
-- `context-handover 50..95|none` (80): once the coordinator has used that share of its context (as Claude Code and
-  Codex report it), between turns, with no merge card waiting in the place, Nunchiro says so in the room and runs the
-  same turnover: it asks for the handoff note, checks it, and a fresh session takes over with the tasks and workers.
-  At most once in four hours per place.
-- `run-budget` and `day-budget` were removed. For one release the CLI still accepts them, changes nothing, prints a
-  removal note to stderr, and exits 0.
+- `run-budget`, `day-budget`, `turn-budget` and `context-handover` were removed. The CLI still accepts them, changes
+  nothing, prints a removal note to stderr, and exits 0. A Lead is replaced only when you press it in the window.
 
 ### `nunchiro task direction "<goal>"`
 ### `nunchiro task direction-start <id>`

@@ -47,7 +47,7 @@ pub fn serve_recording(home: &Path) -> Result<(), String> {
 fn off_lock_watches(sessions: &Arc<Mutex<Sessions>>) {
     // Ticket 1002 lane 2: an Outbox card past its undo time wakes the Home lead to send it, off the lock.
     crate::team::wake_goals(sessions);
-    // A coordinator past its turn budget hands over, on a thread of its own.
+    // Coordinator turnover cards whose session closed or no longer coordinates go.
     crate::team::turnover::watch(sessions);
     // VC1: a new agent version's own delivery turn, on a thread of its own.
     crate::agent_canary::turn_watch(sessions);

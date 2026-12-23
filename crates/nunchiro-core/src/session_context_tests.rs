@@ -398,45 +398,6 @@ fn t1048_status_line_window_wins_and_no_guess() {
     assert!(matches!(reply_of(fill, None, None), Reply::Unknown));
     assert_eq!(told("t1048-other"), None);
 }
-/// The coordinator's context handover acts only on a window the agent reported: a Claude session with no status-line
-/// window yet (after a core restart, a 1M session would read ~85% of the 200k table) gives no reading; Codex's
-/// rollout names its own window.
-#[test]
-fn the_context_handover_reads_only_a_reported_window() {
-    let at = |window, used_percentage| Reply::SessionContext {
-        used: 170_000,
-        window,
-        used_percentage,
-        model: None,
-        effort: None,
-        breakdown: None,
-    };
-    assert_eq!(sure(AgentKind::Claude, None, at(200_000, None)), None);
-    assert_eq!(
-        sure(
-            AgentKind::Claude,
-            Some(Told {
-                window: 1_000_000,
-                used_percentage: Some(42.0),
-            }),
-            at(1_000_000, Some(42.0)),
-        ),
-        Some(Fill {
-            used: 170_000,
-            window: 1_000_000,
-            used_percentage: Some(42.0),
-        })
-    );
-    assert_eq!(
-        sure(AgentKind::Codex, None, at(200_000, None)),
-        Some(Fill {
-            used: 170_000,
-            window: 200_000,
-            used_percentage: None,
-        })
-    );
-    assert_eq!(sure(AgentKind::Codex, None, Reply::Unknown), None);
-}
 #[test]
 fn usage_counts_input_and_cache_partial_line_and_bad_store() {
     let p = root();
@@ -638,27 +599,6 @@ fn used_percentage_preserved_through_observe_and_reply() {
 }
 
 #[test]
-fn handover_triggers_on_used_percentage_below_token_ratio() {
-    let id = "used-pct-handover";
-    observe(
-        id,
-        &json!({"context_window_size": 1_000_000, "used_percentage": 82}),
-    );
-    let reply = reply_of(
-        Some(Context {
-            used: 328_000,
-            window: None,
-        }),
-        None,
-        told(id),
-    );
-    let fill = sure(AgentKind::Claude, told(id), reply).unwrap();
-    let now = 100 * 60 * 60 * 1000;
-    let ready = crate::team::turnover::context_ready(fill, 80, None, now);
-    assert_eq!(ready, Some(82));
-}
-
-#[test]
 fn synthetic_zero_usage_record_is_skipped_in_parse() {
     let with_zero = concat!(
         r#"{"type":"assistant","message":{"model":"claude-sonnet-4-20250514","usage":{"input_tokens":280000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}"#,
@@ -689,7 +629,7 @@ fn synthetic_zero_usage_record_is_skipped_in_parse() {
 }
 
 #[test]
-fn acp_usage_update_updates_live_context_but_sure_fill_stays_none() {
+fn acp_usage_update_updates_live_context() {
     let home = root();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     let start = crate::api::StartSession {
@@ -723,27 +663,6 @@ fn acp_usage_update_updates_live_context_but_sure_fill_stays_none() {
             }
         ),
         "live session_context should reflect ACP usage_update: {live:?}"
-    );
-    assert_eq!(
-        sure_fill(&home, &registry, &id),
-        None,
-        "ACP usage_update must never feed sure_fill / automatic coordinator handover"
-    );
-    assert_eq!(
-        sure(
-            AgentKind::Acp,
-            None,
-            Reply::SessionContext {
-                used: 190_000,
-                window: 200_000,
-                used_percentage: None,
-                model: None,
-                effort: None,
-                breakdown: None,
-            }
-        ),
-        None,
-        "sure() must reject AgentKind::Acp"
     );
     let _ = fs::remove_dir_all(&home);
 }

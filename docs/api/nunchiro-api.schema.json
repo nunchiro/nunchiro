@@ -12425,7 +12425,6 @@
           "type": "boolean"
         },
         "context_handover": {
-          "description": "Percent of its context at which a coordinator hands over the same way (`50..=95`; 0 off).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -12569,7 +12568,7 @@
           ]
         },
         "turn_budget": {
-          "description": "Coordinator turns before a fresh session takes over with a checked handoff (`1..=1000`; 0 is none).\nRead through `Ledger::coordinator_turn_budget`.",
+          "description": "Nothing acts on this and the next: an older version's limits for its automatic handovers (turns, percent of the\ncontext; 0 none), kept as stored for that version. No request changes them.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -27550,7 +27549,7 @@
       "type": "object"
     },
     "Turnover": {
-      "description": "What the window shows for a session (`api::Session::turnover`). Kept in `FILE`, except an asked or held state\n(after a restart that coordinator is asked again).",
+      "description": "What the window shows for a session (`api::Session::turnover`). Kept in `FILE`, except an asked or held state: a\nrestart ends that handover.",
       "oneOf": [
         {
           "description": "The old session was asked for its note (or to finish it) at `asked` (ms), at its turn `turn`; that turn runs.",
@@ -27693,7 +27692,7 @@
           "type": "object"
         },
         {
-          "description": "The user named this session the coordinator when it was past its turn budget (`budget`) already: it hands over\nonce a turn ends after `turn`, unless the user keeps it.",
+          "description": "Never made any more: an older version's card of a session past its turn budget. Read, so the rest of its file\nstill reads, and dropped.",
           "properties": {
             "budget": {
               "format": "uint64",

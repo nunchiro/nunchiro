@@ -1608,35 +1608,6 @@ button.lead-go {
   font-family: var(--font-mono);
   font-size: var(--fs-12);
 }
-.place-num-ctl {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-6);
-}
-.place-off-btn {
-  height: var(--hit);
-  padding: 0 var(--sp-8);
-  border: 1px solid var(--line);
-  border-radius: var(--r-6);
-  background: var(--panel);
-  color: var(--muted);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-.place-off-btn:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--tint-2);
-}
-.place-off-btn.is-off {
-  background: var(--tint-1);
-  border-color: var(--tint-2);
-  color: var(--text);
-  font-weight: 500;
-}
-.place-off-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
 
 /* Lead structure F3: the goal-run chip above the coordinator's composer, and the Direction card. */
 .goal-chip {

@@ -143,7 +143,6 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   if (!d || (d.ended && waits) || (d.started && !d.report && !d.stopped) || (!waits && hidden === d.at)) return null;
   const kind = waits ? 'waits' : d.stopped ? 'stopped' : 'report';
   const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));
-  const budget = [place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: whenText(t, d.stop, d.started ?? Date.now()) }) : null].filter(Boolean).join(' · ');
   return (
     <div className="coord-after" data-direction={kind}>
       <p className="coord-line" role="status">
@@ -183,8 +182,12 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
               t('lead.rules.none')
             )}
           </dd>
-          <dt>{t('goal.card.budget')}</dt>
-          <dd>{editing ? <span>{budget} <input {...PLAIN} aria-label={t('goal.card.stopAt')} className="dir-stop" placeholder="07:00" value={fields.stop} maxLength={5} onChange={(e) => setFields({ ...fields, stop: e.target.value })} /></span> : budget}</dd>
+          {(editing || d.stop) && (
+            <>
+              <dt>{t('goal.card.stopAt')}</dt>
+              <dd data-stop>{editing ? <input {...PLAIN} aria-label={t('goal.card.stopAt')} className="dir-stop" placeholder="07:00" value={fields.stop} maxLength={5} onChange={(e) => setFields({ ...fields, stop: e.target.value })} /> : whenText(t, d.stop!, d.started ?? Date.now())}</dd>
+            </>
+          )}
           <dt>{t('goal.card.asks')}</dt>
           <dd>{place && asksOf(t, place)}</dd>
           {waits && d.untrusted && (

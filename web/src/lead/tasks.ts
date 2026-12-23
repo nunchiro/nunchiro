@@ -47,12 +47,12 @@ export type TaskView = {
 /** crates/nunchiro-core/src/ledger.rs `Place`: the place's way of working and what its writing seats may do unasked. */
 /** `auto` (ticket 1081): the core leaves it out while on. */
 // Ticket 1120: `account` is the label of the agent account the place's seats start on; absent: the lead's own.
-/** ledger.rs `Place`: a field left out is its default (`ask_main`, `small_fixes`, `reviewer_family` true; `unattended` card; `turn_budget` 150, `context_handover` 80, 0 none). */
-export type Place = { way: 'auto' | 'team' | 'solo' | 'strict'; seats: 'ask' | 'edits' | 'auto'; auto?: boolean; account?: string; ask_merge?: boolean; ask_main?: boolean; coordinator?: string; judge?: string; judge_found?: string; review_paths?: string[]; unattended?: 'card' | 'act'; small_fixes?: boolean; one_heavy?: boolean; reviewer_family?: boolean; turn_budget?: number; context_handover?: number; direction?: Direction };
+/** ledger.rs `Place`: a field left out is its default (`ask_main`, `small_fixes`, `reviewer_family` true; `unattended` card). */
+export type Place = { way: 'auto' | 'team' | 'solo' | 'strict'; seats: 'ask' | 'edits' | 'auto'; auto?: boolean; account?: string; ask_merge?: boolean; ask_main?: boolean; coordinator?: string; judge?: string; judge_found?: string; review_paths?: string[]; unattended?: 'card' | 'act'; small_fixes?: boolean; one_heavy?: boolean; reviewer_family?: boolean; direction?: Direction };
 /** ledger/goal.rs `Direction`: a goal run's direction; `started` absent: the card waits for the user's Start. */
 export type Direction = { goal: string; done?: string[]; judge?: string; stop?: string; by: string; at: number; started?: number; report?: boolean; ended?: number; stop_at?: number; stopped?: number; judged?: string; shown?: string; unreviewed?: string[]; unreviewed_count?: number; untrusted?: boolean };
 /** The place ops the user's window sends (ledger/ops.rs); the core refuses each from an agent. */
-export type PlaceOp = 'way' | 'grant' | 'auto' | 'account' | 'merge-ask' | 'main-ask' | 'coordinator' | 'judge' | 'review-paths' | 'unattended' | 'small-fixes' | 'reviewer-family' | 'heavy' | 'turn-budget' | 'context-handover' | 'direction-judge' | 'direction-start' | 'direction-drop';
+export type PlaceOp = 'way' | 'grant' | 'auto' | 'account' | 'merge-ask' | 'main-ask' | 'coordinator' | 'judge' | 'review-paths' | 'unattended' | 'small-fixes' | 'reviewer-family' | 'heavy' | 'direction-judge' | 'direction-start' | 'direction-drop';
 export type Role = { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean };
 
 type Snapshot = { tasks: TaskView[]; place: Place | null };

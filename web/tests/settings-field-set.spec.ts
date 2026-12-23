@@ -1,7 +1,7 @@
 // T-9 & T-12 Web (FINAL-SPEC §7.5): No setting lost, and Q6 budget removal complete.
 // Asserts the sorted list of all Settings FIELDS (built-in + registered) matches the stored baseline
 // (including the 7 D3 digest.* keys), that every key's `at` selector resolves on its page, and that
-// PR 1B removed run-budget/day-budget controls while preserving turn-budget, context-handover, and codex_reset_week_max.
+// the removed rule controls (run-budget, day-budget, turn-budget, context-handover) are gone while codex_reset_week_max stays.
 import type { Page } from '@playwright/test';
 import type { Field } from '../src/features/registry';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
@@ -209,14 +209,14 @@ test('T-9 settings_field_set_complete_and_selectors_resolve: sorted FIELDS basel
 
     if (page === 'team') {
       // Wait for Lead rules to load for the scoped project; verify T-12 (Q6):
-      // run-budget and day-budget are gone, while turn-budget and context-handover remain.
+      // the run, day and Lead turn budgets and the context handover are gone.
       await expect(app.locator('.settings [data-setting="place"]').first()).toBeVisible();
       await expect(app.locator('.settings input[name="place-run-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings input[name="place-day-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings [data-setting="run-budget"], .settings [data-row="run-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings [data-setting="day-budget"], .settings [data-row="day-budget"]')).toHaveCount(0);
-      await expect(app.locator('.settings [data-row="turn-budget"] input[name="place-turns"]').first()).toBeAttached();
-      await expect(app.locator('.settings [data-row="context-handover"] input[name="place-context"]').first()).toBeAttached();
+      await expect(app.locator('.settings [data-setting="turn-budget"], .settings [data-row="turn-budget"]')).toHaveCount(0);
+      await expect(app.locator('.settings [data-setting="context-handover"], .settings [data-row="context-handover"]')).toHaveCount(0);
     }
 
     if (page === 'projects') {

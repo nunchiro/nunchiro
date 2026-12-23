@@ -66,22 +66,6 @@ fn context_folder(home: &Path, target: &Target) -> Option<PathBuf> {
         }
     }
 }
-/// A trusted context fill reading for handover decisions (`sure_fill`): `used_percentage` from the agent's status
-/// line wins over `used / window` when present (Claude measures `used_percentage` against its auto-compact window).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Fill {
-    pub used: u64,
-    pub window: u64,
-    pub used_percentage: Option<f64>,
-}
-impl Fill {
-    pub(crate) fn percent(self) -> Option<u64> {
-        if let Some(pct) = self.used_percentage.filter(|p| p.is_finite()) {
-            return Some(pct.clamp(0.0, 100.0).floor() as u64);
-        }
-        self.used.saturating_mul(100).checked_div(self.window)
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Told {
     window: u64,
@@ -288,39 +272,6 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
         }
         reply
     }))
-}
-/// The context fill the coordinator's context handover acts on: only a window the agent itself reported. A Claude
-/// session's window and auto-compact `used_percentage` come from its status line; with none yet (the first message
-/// after a core restart) the model table may name a smaller window than the session has, so there is no reading.
-pub(crate) fn sure_fill(home: &Path, registry: &Mutex<Sessions>, id: &str) -> Option<Fill> {
-    let kind = registry.lock().ok()?.context_target(id)?.kind;
-    // Untrusted ACP `usage_update` feeds only the live UI Context % bar (`reply`), never automatic coordinator handover.
-    if kind == AgentKind::Acp {
-        return None;
-    }
-    if kind == AgentKind::Claude && told(id).is_none() {
-        return None;
-    }
-    sure(kind, told(id), reply(home, registry, id, false).ok()?)
-}
-/// `sure_fill`'s rule on a context reply: a Claude window only as its status line told it (`told`), never ACP.
-fn sure(kind: AgentKind, told: Option<Told>, reply: Reply) -> Option<Fill> {
-    if kind == AgentKind::Acp {
-        return None;
-    }
-    match reply {
-        Reply::SessionContext {
-            used,
-            window,
-            used_percentage,
-            ..
-        } if kind != AgentKind::Claude || told.is_some() => Some(Fill {
-            used,
-            window,
-            used_percentage,
-        }),
-        _ => None,
-    }
 }
 /// The context and model the last `TAIL` bytes of a Codex rollout name; a cut first line is skipped. The file itself is
 /// never a link and never a FIFO or device (it would block or point elsewhere); its folders may be links, as the

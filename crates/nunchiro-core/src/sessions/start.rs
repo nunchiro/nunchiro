@@ -341,7 +341,7 @@ impl Sessions {
             return Ok(false);
         }
         match admission {
-            Admission::Tab | Admission::Turnover => return Ok(false),
+            Admission::Tab => return Ok(false),
             Admission::Replacement(old) => {
                 return Ok(self
                     .entries

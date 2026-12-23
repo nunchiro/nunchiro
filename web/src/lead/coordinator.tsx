@@ -115,7 +115,7 @@ export function coordinatorCommands(core: CoreClient, team: Team, sessions: Sess
         if (s) void stopCoordinating(core, s, t, say);
       },
     },
-    // Coordinator turnover by hand: the same ask and handoff check as at the turn budget (team/turnover.rs).
+    // Coordinator turnover by hand: the ask for the note, then its check (team/turnover.rs).
     {
       id: 'session.handover',
       title: t('turnover.handNow'),

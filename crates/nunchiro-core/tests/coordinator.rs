@@ -253,58 +253,35 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         user("main-ask", "off")["Ok"]["place"]["ask_main"],
         json!(false)
     );
-    assert_eq!(
-        user("turn-budget", "200")["Ok"]["place"]["turn_budget"],
-        json!(200)
-    );
-    let bad_budget = task(
-        owner,
-        json!({"operation":"turn-budget","project":proj,"text":"5000"}),
-    );
-    assert!(
-        bad_budget["Err"]
-            .as_str()
-            .is_some_and(|e| e.contains("1 to 1000")),
-        "{bad_budget}"
-    );
-    assert_eq!(
-        user("turn-budget", "300")["Ok"]["place"]["turn_budget"],
-        json!(300)
-    );
-    // The context handover: 80 by default, 50..=95 percent (or none/0), and the user's choice written.
-    assert_eq!(place()["context_handover"], Value::Null, "80 by default");
-    assert_eq!(
-        user("context-handover", "85")["Ok"]["place"]["context_handover"],
-        json!(85)
-    );
-    assert_eq!(
-        user("context-handover", "70")["Ok"]["place"]["context_handover"],
-        json!(70)
-    );
-    let odd = task(
-        owner,
-        json!({"operation":"context-handover","project":proj,"text":"30"}),
-    );
-    assert!(
-        odd["Err"].as_str().is_some_and(|e| e.contains("50 to 95")),
-        "{odd}"
-    );
-    assert!(
-        fs::read_to_string(proj.join(".nunchiro/playbook.toml"))
-            .unwrap()
-            .contains("coordinator_context_handover = 70")
-    );
+    // The two gone handover limits, from an old window or script: accepted, and nothing changes or is said for them.
+    let file = proj.join(".nunchiro/playbook.toml");
+    let (rules, written) = (place(), fs::read_to_string(&file).unwrap());
+    for (op, text) in [
+        ("turn-budget", "300"),
+        ("turn-budget", "5000"),
+        ("context-handover", "70"),
+        ("context-handover", "none"),
+    ] {
+        let r = user(op, text);
+        assert_eq!(r["Ok"]["place"]["turn_budget"], Value::Null, "{op}: {r}");
+        assert_eq!(
+            r["Ok"]["place"]["context_handover"],
+            Value::Null,
+            "{op}: {r}"
+        );
+    }
+    assert_eq!(place(), rules);
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
     // "Reviewer from another model family" is on by default, and the user's off is kept and written.
     assert_eq!(place()["reviewer_family"], Value::Null, "on by default");
     assert_eq!(
         user("reviewer-family", "off")["Ok"]["place"]["reviewer_family"],
         json!(false)
     );
-    let file = proj.join(".nunchiro/playbook.toml");
     let text = fs::read_to_string(&file).unwrap();
     assert!(
         text.contains("into_main_ask = false")
-            && text.contains("coordinator_turn_budget = 300")
+            && !text.contains("coordinator_")
             && !text.contains("goal_run_budget")
             && !text.contains("daily_budget")
             && text.contains("reviewer_other_family = false"),
@@ -1254,6 +1231,47 @@ fn a_project_that_had_a_hosted_remote_keeps_the_card_once_the_host_is_gone() {
     let yes = raw(&g.home, &g.owner, answer);
     assert!(yes["Ok"].is_string() || yes["Ok"].is_object(), "{yes}");
     assert!(g.stored()["revision"].is_string() && g.stored()["into"].is_null());
+    g.end();
+}
+
+/// A session's `turn-budget` and `context-handover` commands are answered as the other removed limits are: ignored with
+/// exit 0. No stored rule, no playbook line and no Lead changes for them.
+#[test]
+fn an_agents_removed_limit_commands_change_nothing() {
+    let g = Gaps::new("coord-gone", &[], &[]);
+    let ledger = || -> Value {
+        serde_json::from_slice(&fs::read(g.home.join("ledger.json")).unwrap()).unwrap()
+    };
+    let playbook = || fs::read_to_string(g.proj.join(".nunchiro/playbook.toml")).unwrap();
+    let sessions = || {
+        let r = raw(&g.home, &g.owner, json!({"op":"snapshot"}));
+        let all = r["Ok"]["sessions"].as_array().unwrap().clone();
+        all.iter()
+            .map(|s| (s["id"].clone(), s["turnover"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = (ledger(), playbook(), sessions());
+    for (op, text) in [("turn-budget", "1"), ("context-handover", "50")] {
+        let out = std::process::Command::new(home::cli::path())
+            .args(["task", op, text, "--project"])
+            .arg(&g.proj)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &g.home)
+            .env("NUNCHIRO_HOME", &g.home)
+            .env("NUNCHIRO_SESSION", &g.coord)
+            .env("NUNCHIRO_TOKEN", &g.coord_token)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && said.contains(&format!("{op} was removed and is ignored.")),
+            "{op}: {out:?}"
+        );
+    }
+    assert_eq!((ledger(), playbook(), sessions()), before);
+    assert!(before.2.iter().all(|(_, turnover)| turnover.is_null()));
+    assert!(!output(&g.home, &g.coord).contains("handoff.md"));
     g.end();
 }
 
@@ -2213,6 +2231,56 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// "None" (0) as an older version stored it for its two handover limits stays in ledger.json through the write of another
+/// rule, an old window's request with a number and a second read: that version reads a missing value as 150 and 80.
+#[test]
+fn a_stored_none_of_a_removed_limit_stays_stored() {
+    let home = home::short("coord-none");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    let file = home.join("ledger.json");
+    let key = proj.to_string_lossy().to_string();
+    let none = json!({"way":"team","seats":"ask","turn_budget":0,"context_handover":0});
+    let old = json!({"version":1,"next":1,"tasks":[],"places":{&key: none}});
+    fs::write(&file, old.to_string()).unwrap();
+    let limits = |place: &Value| {
+        (
+            place["turn_budget"].clone(),
+            place["context_handover"].clone(),
+        )
+    };
+    let stored = || {
+        let all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        limits(&all["places"][&key])
+    };
+    let ask = |op: &str, text: &str| {
+        let owner = fs::read_to_string(home.join("core.token")).unwrap();
+        let r = raw(
+            &home,
+            owner.trim(),
+            json!({"op":"task","operation":op,"project":proj,"text":text}),
+        );
+        assert!(r["Ok"]["place"].is_object(), "{op}: {r}");
+        r["Ok"]["place"].clone()
+    };
+    let zero = (json!(0), json!(0));
+    let mut core = home::spawn_serve(&home, &[]);
+    assert_eq!(ask("small-fixes", "off")["small_fixes"], json!(false));
+    assert_eq!(stored(), zero, "after the write of another rule");
+    for (op, text) in [("turn-budget", "150"), ("context-handover", "80")] {
+        assert_eq!(limits(&ask(op, text)), zero, "{op}");
+    }
+    assert_eq!(stored(), zero, "after an old window's request");
+    core.stop();
+    let mut core = home::spawn_serve(&home, &[]);
+    assert_eq!(limits(&ask("list", "")), zero, "the second read");
+    ask("small-fixes", "on");
+    assert_eq!(stored(), zero, "after the second read and a write");
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// T-12 (Q6): legacy playbook budget lines read and are stripped on save; upgrade retires pending budget cards
 /// (one Digest line) and clears cap-stop markers without auto-resuming stopped sessions or re-running missed
 /// schedules; CLI `run-budget` and `day-budget` exit 0 with the removal note on stderr.
@@ -2380,8 +2448,13 @@ fn q6_playbook_upgrade_and_cli_grace() {
         "saved playbook omits removed budget lines: {saved}"
     );
 
-    // (d) CLI grace: `run-budget 25` and `day-budget 40` exit 0 and print removal note to stderr.
-    for (op, val) in [("run-budget", "25"), ("day-budget", "40")] {
+    // (d) CLI grace: the removed limits exit 0 and print a removal note to stderr.
+    for (op, val) in [
+        ("run-budget", "25"),
+        ("day-budget", "40"),
+        ("turn-budget", "200"),
+        ("context-handover", "70"),
+    ] {
         let out = std::process::Command::new(home::cli::path())
             .args(["task", op, val, "--project"])
             .arg(&proj)

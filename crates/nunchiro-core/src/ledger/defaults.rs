@@ -1,15 +1,21 @@
 //! A place's defaults (`Place::default`) and the serde helpers its fields name.
 use super::*;
 
-/// Allowed range and default of `Place.turn_budget` (0: no budget).
-pub const TURN_BUDGET_MIN: u32 = 1;
-pub const TURN_BUDGET_MAX: u32 = 1000;
+/// What an older version reads for a missing `Place.turn_budget` and `Place.context_handover`: a stored value that
+/// differs (its 0 is "none") must stay written, or that version would hand over by itself again.
 const TURN_BUDGET: u32 = 150;
+const CONTEXT_HANDOVER: u32 = 80;
 pub(super) fn budget_default() -> u32 {
     TURN_BUDGET
 }
 pub(super) fn is_budget_default(b: &u32) -> bool {
     *b == TURN_BUDGET
+}
+pub(super) fn context_default() -> u32 {
+    CONTEXT_HANDOVER
+}
+pub(super) fn is_context_default(at: &u32) -> bool {
+    *at == CONTEXT_HANDOVER
 }
 pub(super) fn card() -> String {
     "card".into()
@@ -60,7 +66,7 @@ impl Default for Place {
             one_heavy: false,
             reviewer_family: true,
             turn_budget: TURN_BUDGET,
-            context_handover: crate::team::turnover::CONTEXT_DEFAULT,
+            context_handover: CONTEXT_HANDOVER,
             direction: None,
             trusted: None,
             judge_found: None,

@@ -49,7 +49,7 @@ test('turnover_failed_card: the check rows, the waiting sentence, the three butt
   const { asked } = await fake(page, s.cwd);
   await openChat(page, s.id);
   const card = chat(page, s.id).locator('[data-turnover="failed"] .to-card');
-  await expect(card.locator('.to-hd')).toHaveText(/Handoff check failed\s*turn budget reached at 150 · \d\d:\d\d/);
+  await expect(card.locator('.to-hd')).toHaveText(/Handoff check failed\s*at turn 150 · \d\d:\d\d/);
   await expect(card.locator('[data-check="notes"]')).toHaveText(/Notes written\s*handoff\.md · 2 min ago/);
   await expect(card.locator('[data-check="tasks"]')).toHaveText(/Task list: 2 open tasks are not in the notes\s*Japanese and Korean, the 100 ms check/);
   await expect(card.locator('.to-fine')).toHaveText('The old session is still open and waits. Nothing new starts until you pick.');
@@ -101,17 +101,6 @@ test('turnover_start_failed_card: a fresh start that failed says why and offers 
   await card.getByRole('button', { name: 'Retry' }).click();
   await card.getByRole('button', { name: 'Keep this session' }).click();
   await expect.poll(() => f.asked).toEqual([`retry ${s.id}`, `keep ${s.id}`]);
-});
-
-test('turnover_past_line: a session named past its budget says so, and Keep it asks the core', async ({ page, chatCore }) => {
-  const s = chatCore.chat('nunchiro');
-  const f = await fake(page, s.cwd);
-  f.set({ state: 'past', turn: 180, budget: 150 });
-  await openChat(page, s.id);
-  const line = chat(page, s.id).locator('[data-turnover="past"] .to-quiet');
-  await expect(line).toHaveText('nunchiro is past its turn budget (150): it hands over at its next pauseKeep it');
-  await line.getByRole('button', { name: 'Keep it' }).click();
-  await expect.poll(() => f.asked).toEqual([`keep ${s.id}`]);
 });
 
 test('turnover_cmd_enter_scope: ⌘↩ finishes the note only from this chat or its empty composer', async ({ page, chatCore }) => {

@@ -904,14 +904,13 @@ pub struct Place {
     /// A Reviewer the core starts runs on another model family than the task's writer (on by default).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub reviewer_family: bool,
-    /// Coordinator turns before a fresh session takes over with a checked handoff (`1..=1000`; 0 is none).
-    /// Read through `Ledger::coordinator_turn_budget`.
+    /// Nothing acts on this and the next: an older version's limits for its automatic handovers (turns, percent of the
+    /// context; 0 none), kept as stored for that version. No request changes them.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
-    /// Percent of its context at which a coordinator hands over the same way (`50..=95`; 0 off).
     #[serde(
-        default = "crate::team::turnover::context_default",
-        skip_serializing_if = "crate::team::turnover::is_context_default"
+        default = "super::defaults::context_default",
+        skip_serializing_if = "super::defaults::is_context_default"
     )]
     pub context_handover: u32,
     /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once

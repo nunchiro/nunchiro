@@ -45,6 +45,9 @@ pub(crate) struct Entry {
     pub evidence: Option<String>,
     #[serde(default)]
     pub outside: Outside,
+    /// Fields of a later build, written back as they were read.
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +59,9 @@ struct Stored {
     // ponytail: never pruned. Only an older core adds lessons to tasks, so it holds a few hundred at most.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     taken: BTreeSet<String>,
+    /// As `Entry::more`, for what must outlive an entry.
+    #[serde(flatten)]
+    more: serde_json::Map<String, serde_json::Value>,
 }
 
 static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -114,6 +120,7 @@ fn read(home: &Path) -> Result<Stored, String> {
                 next: 1,
                 entries: vec![],
                 taken: BTreeSet::new(),
+                more: Default::default(),
             });
         }
         Err(e) => return Err(left(e.to_string())),
@@ -184,6 +191,7 @@ pub(crate) fn take_over(home: &Path) -> Result<(), String> {
                 family: None,
                 evidence: None,
                 outside: Outside::NotKnown,
+                more: Default::default(),
             };
             if !s.push(entry, Some(mark)) {
                 break; // the rest wait on their tasks until there is room
@@ -280,6 +288,7 @@ pub(super) fn propose(
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
         outside,
+        more: Default::default(),
     };
     add(ctx.home, entry)?;
     Ok(task)

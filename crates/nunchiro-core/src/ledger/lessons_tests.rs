@@ -41,6 +41,7 @@ fn entry(task: &str, text: &str, at: u64) -> Entry {
         family: Some("claude".into()),
         evidence: None,
         outside: Outside::None,
+        more: Default::default(),
     }
 }
 
@@ -359,4 +360,31 @@ fn an_outside_mark_this_build_does_not_know_reads_as_not_known() {
     bare.as_object_mut().unwrap().remove("outside");
     let bare: Entry = serde_json::from_value(bare).unwrap();
     assert_eq!(bare.outside, Outside::NotKnown);
+}
+
+#[test]
+fn fields_of_a_later_build_stay_when_this_one_writes_the_file() {
+    let home = home("later");
+    let (a, b) = (task(&home, "a"), task(&home, "b"));
+    add(&home, entry(&a, "stays", 2)).unwrap();
+    add(&home, entry(&b, "goes", 2)).unwrap();
+    let mut later = file(&home);
+    later["entries"][0]["shown"] = serde_json::json!({"at": 7, "on": ["card"]});
+    later["answers"] = serde_json::json!({"abc": {"yes": true, "undo": null}});
+    std::fs::write(home.join(FILE), later.to_string()).unwrap();
+
+    // Every kind of write: a new entry, a keep, a drop, a take-over and a moved project.
+    add(&home, entry(&a, "new", 3)).unwrap();
+    kept(&home, &the_task(&home, &a), "new");
+    Ledger::open(&home).close(&b, "dropped", 4).unwrap();
+    older_core_learns(&home, &a, "old");
+    take_over(&home).unwrap();
+    locate(&home, Path::new(PLACE), Path::new("/moved")).unwrap();
+
+    let now = file(&home);
+    assert_eq!(waiting(&home), ["stays", "old"]);
+    let mut want = later["entries"][0].clone();
+    want["project"] = "/moved".into();
+    assert_eq!(now["entries"][0], want);
+    assert_eq!(now["answers"], later["answers"]);
 }

@@ -20171,8 +20171,7 @@
                 {
                   "type": "null"
                 }
-              ],
-              "default": null
+              ]
             },
             "ref": {
               "default": null,

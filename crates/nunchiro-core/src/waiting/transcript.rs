@@ -509,6 +509,14 @@ pub fn validate_pending_path(session: &Session, path: &Path) -> Result<Option<Pa
             }
             Ok(None)
         }
+        // Codex makes its file at the first turn, after this hook: the id counts, and the file is searched for later.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && session.kind == AgentKind::Codex
+                && path.is_absolute() =>
+        {
+            Ok(None)
+        }
         _ => validate_path(session, path).map(Some),
     }
 }

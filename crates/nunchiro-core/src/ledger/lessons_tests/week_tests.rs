@@ -769,7 +769,7 @@ fn the_window_gets_each_week_as_the_file_says_it_and_no_agent_does() {
         let text = serde_json::to_string(&own).unwrap();
         assert!(!text.contains("lessons:"), "the shell's snapshot has none");
         let mut shown = own;
-        show_weeks(&home, &mut shown);
+        show_weeks(&home, &Device::MAC, &mut shown);
         let Reply::Snapshot {
             owner_decisions,
             asks,
@@ -780,6 +780,9 @@ fn the_window_gets_each_week_as_the_file_says_it_and_no_agent_does() {
         };
         (owner_decisions, asks.len())
     };
+    let mut phone = sessions.lock().unwrap().snapshot(&Device::PAIRED).unwrap();
+    show_weeks(&home, &Device::PAIRED, &mut phone);
+    assert!(!serde_json::to_string(&phone).unwrap().contains("lessons:"));
     let (cards, asks) = look();
     assert_eq!((cards.len(), asks), (1, 1));
     assert_eq!(cards[0].observed_at, 40);

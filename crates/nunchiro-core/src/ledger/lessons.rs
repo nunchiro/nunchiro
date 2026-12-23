@@ -628,8 +628,16 @@ pub(crate) fn week_cards(home: &Path) -> Vec<Decision> {
     weeks.into_iter().map(card).collect()
 }
 
-/// Puts the weeks into this Mac's own snapshot. One counts as waiting only while a lesson in it has no answer.
-pub(crate) fn show_weeks(home: &Path, snapshot: &mut crate::api::Reply) {
+/// Puts the weeks into the snapshot of this Mac's own window; a paired device gets none. One counts as waiting only while
+/// a lesson in it has no answer.
+pub(crate) fn show_weeks(
+    home: &Path,
+    device: &crate::queue::view::Device,
+    snapshot: &mut crate::api::Reply,
+) {
+    if !device.mac {
+        return;
+    }
     let crate::api::Reply::Snapshot {
         owner_decisions,
         asks,
@@ -642,8 +650,7 @@ pub(crate) fn show_weeks(home: &Path, snapshot: &mut crate::api::Reply) {
         let waits = |l: &WeekLesson| l.state == WeekState::Waits;
         if matches!(&card.owner, Some(OwnerAsk::Lessons { lessons, .. }) if lessons.iter().any(waits))
         {
-            let mac = crate::queue::view::Device::MAC;
-            asks.push(crate::queue::view::view(&card, &mac));
+            asks.push(crate::queue::view::view(&card, device));
         }
         owner_decisions.push(card);
     }

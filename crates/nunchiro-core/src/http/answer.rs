@@ -44,9 +44,7 @@ pub(super) fn own_snapshot(
         .lock()
         .map_err(|_| "session registry unavailable")?
         .snapshot(device)?;
-    if device.mac {
-        crate::ledger::lessons::show_weeks(home, &mut reply);
-    }
+    crate::ledger::lessons::show_weeks(home, device, &mut reply);
     Ok(reply)
 }
 

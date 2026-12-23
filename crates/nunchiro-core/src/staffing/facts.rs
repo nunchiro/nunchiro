@@ -377,18 +377,20 @@ impl OverflowFacts {
         {
             return Some("metered");
         }
-        let Some(available) = self
-            .available_micro_usd
-            .filter(|_| pool.signed_in == SignedIn::Yes)
-        else {
+        let Some(left) = self.left().filter(|_| pool.signed_in == SignedIn::Yes) else {
             return Some("provider_unverified");
         };
-        let remaining = self
+        (left == 0).then_some("overflow_spent")
+    }
+
+    /// What can still be reserved today: 0 when it is not enough for one run. None: the credits are not known.
+    pub(crate) fn left(&self) -> Option<u64> {
+        let left = self
             .per_day_micro_usd
             .saturating_sub(self.spent_micro_usd)
-            .min(available)
+            .min(self.available_micro_usd?)
             .saturating_sub(self.reserved_micro_usd);
-        (remaining < self.per_run_micro_usd).then_some("overflow_spent")
+        Some(left * u64::from(left >= self.per_run_micro_usd))
     }
 }
 

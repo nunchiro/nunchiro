@@ -629,7 +629,17 @@ fn what_is_left_today_is_the_limit_less_what_is_used_and_never_more_than_the_cre
     std::fs::write(&path, ledger.to_string()).unwrap();
     assert_eq!(meter::left(home), Some(9), "5 spent and 6 reserved");
     test_balance(home, 4, false);
-    assert_eq!(meter::left(home), Some(4), "the credits");
+    assert_eq!(meter::left(home), Some(0), "4 credits, and 6 are reserved");
+    test_balance(home, 17, false);
+    assert_eq!(meter::left(home), Some(9), "the limit is less");
+    test_balance(home, 13, false);
+    assert_eq!(meter::left(home), Some(7), "the credits are less");
+    test_balance(home, 11, false);
+    assert_eq!(
+        meter::left(home),
+        Some(0),
+        "5 are not enough for a run of 6"
+    );
     std::fs::write(&path, "broken").unwrap();
     assert_eq!(meter::left(home), Some(0), "nobody knows what was spent");
     std::fs::remove_file(&path).unwrap();

@@ -91,8 +91,9 @@ pub struct OpenrouterStatus {
     pub checked_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits_error: Option<String>,
-    /// What `Auto` may still spend today: the owner's day limit less what is spent and reserved, and never more than the
-    /// verified credits. Absent without a limit or without a verified balance.
+    /// What `Auto` may still reserve today: the owner's day limit less what is spent, never more than the verified
+    /// credits, less what is reserved. 0 when that is not enough for one run. Absent without a limit or without a
+    /// verified balance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overflow_left_micro_usd: Option<u64>,
     pub harness: OpenrouterHarness,

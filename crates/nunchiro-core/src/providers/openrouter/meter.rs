@@ -261,12 +261,7 @@ impl Drop for SpendLease {
 /// What is left of the owner's day limit now, whether paid use is on or off.
 pub(super) fn left(home: &Path) -> Option<u64> {
     let config = crate::staffing::facts::overflow_limits(&crate::accounts::auto::features(home))?;
-    let facts = OverflowMeter::default().facts(home, config);
-    let used = facts
-        .spent_micro_usd
-        .saturating_add(facts.reserved_micro_usd);
-    let day = facts.per_day_micro_usd.saturating_sub(used);
-    Some(facts.available_micro_usd?.min(day))
+    OverflowMeter::default().facts(home, config).left()
 }
 
 pub(super) fn ended(home: &Path) -> Vec<String> {

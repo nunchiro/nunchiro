@@ -238,18 +238,7 @@ impl Sessions {
         if replayed {
             queue.flush()?; // ticket 1133: the replayed ids, which `replay` alone does not save
         }
-        // V2-1b: a reattached session's items stay waiting, marked as restored until fresh evidence proves them;
-        // r3 (S2): so do items the journal replay above raised again (a hook that fired while no core ran).
-        for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
-            queue.checking(&entry.meta.id)?;
-        }
-        for entry in entries.values().filter(|e| !kept.contains(&e.meta.id)) {
-            queue.close(&entry.meta.id, entry.meta.state == SessionState::Failed)?;
-        }
-        // Last: in a nearly full file this must not take the room of a write above, which would stop the start.
-        for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
-            clear_false_failed(home, entry, &mut queue);
-        }
+        settle_kept(home, &entries, &kept, &mut queue)?;
         let tree = crate::tree::Tree::load(home);
         if let Err(error) = &tree {
             eprintln!("{error}");
@@ -753,6 +742,27 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
     }
 }
 
+/// What a start does with each stored row: one that runs on keeps its items, one that ended closes them.
+fn settle_kept(
+    home: &Path,
+    entries: &BTreeMap<String, Entry>,
+    kept: &std::collections::BTreeSet<String>,
+    queue: &mut Queue,
+) -> Result<(), String> {
+    // V2-1b: a reattached session's items stay waiting, marked as restored until fresh evidence proves them;
+    // r3 (S2): so do items the journal replay above raised again (a hook that fired while no core ran).
+    for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
+        queue.checking(&entry.meta.id)?;
+    }
+    for entry in entries.values().filter(|e| !kept.contains(&e.meta.id)) {
+        queue.close(&entry.meta.id, entry.meta.state == SessionState::Failed)?;
+    }
+    // Last: in a nearly full file this must not take the room of a write above, which would stop the start.
+    for entry in entries.values().filter(|e| kept.contains(&e.meta.id)) {
+        clear_false_failed(home, entry, queue);
+    }
+    Ok(())
+}
 fn register_entries(
     queue: &mut Queue,
     entries: &BTreeMap<String, Entry>,

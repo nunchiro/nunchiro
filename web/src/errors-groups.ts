@@ -195,7 +195,7 @@ export const GROUPS: Record<string, string[]> = {
     "the agent is not reading its input", // acp/probe.rs: an ACP agent's check, the OS words left out
   ],
   'err.h.inside': [
-    "ledger unavailable", "notes unavailable", "waiting lessons unavailable", "roles unavailable", "open loops unavailable", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
+    "ledger unavailable", "notes unavailable", "roles unavailable", "open loops unavailable", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "team store unavailable", // team.rs (ticket 970)
     'team unavailable', // team.rs: Locate moves a project's teammates (ticket 1040)
     'memory search unavailable', // chat/recall.rs: the search index's lock (Forget on a bot's Memory tab)

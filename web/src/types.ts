@@ -46,7 +46,8 @@ export type OwnerAsk =
   | { type: 'setup'; path: string; hash: string }
   // Needs 225: an agent's ask to use one Codex reset ticket; `folder` null is "Your own". Allow or Deny, window only.
   | { type: 'codex_reset'; folder: string | null; account: string; reason: string }
-  // Ticket 990 slice h: a lead asks to merge a reviewed task; `learned` (at most two) may each be kept as a note first.
+  // Ticket 990 slice h: a lead asks to merge a reviewed task; each of `learned` may be kept as a note first: those on the
+  // task (an older core's, at most two), then the newest two that wait, as they are now.
   | { type: 'merge'; task: string; title: string; place: string; revision: string; learned?: Lesson[]; reason?: string }
   // A bot offers the user a new bot; `place` is where it was offered.
   | { type: 'bot'; name: string; job: string; why: string; from: string; place: string }
@@ -174,6 +175,8 @@ export interface OpenLoop {
 
 /** crates/nunchiro-core/src/ledger.rs `Lesson`: one line a seat proposes on its task; `at` in ms. */
 export interface Lesson {
+  /** Of a lesson that waits; one that stands on its task has none. */
+  id?: string;
   text: string;
   name: string;
   role: string;

@@ -25,8 +25,8 @@ const MERGE = (place: string) => ({
     place,
     revision: '9c1e04abcdef',
     learned: [
-      { text: 'A test must fail without the fix before it counts as proof.', name: 'Reviewer · discount', role: 'reviewer', at: 1 },
-      { text: 'Discount codes are stored lower-case: compare lower-case.', name: 'Builder · discount', role: 'builder', cites: 'shop/codes.py', at: 2 },
+      { id: 'l1', text: 'A test must fail without the fix before it counts as proof.', name: 'Reviewer · discount', role: 'reviewer', at: 1 },
+      { id: 'l2', text: 'Discount codes are stored lower-case: compare lower-case.', name: 'Builder · discount', role: 'builder', cites: 'shop/codes.py', at: 2 },
     ],
   },
 });
@@ -91,7 +91,7 @@ test('notes_merge_keep_one: change one scope, drop one, "Merge and keep 1 note" 
   await lessons.nth(1).getByRole('button', { name: /^Do not keep: Discount codes/ }).click();
   await c.getByRole('button', { name: 'Merge and keep 1 note' }).click();
   await expect.poll(() => sent.filter((r) => r.op !== 'task')).toEqual([
-    { op: 'note', operation: 'keep', task: 't1', lesson: 0, scope: { kind: 'role', role: 'reviewer' } },
+    { op: 'note', operation: 'keep', id: 'l1', scope: { kind: 'role', role: 'reviewer' } },
     { op: 'answer', item: 'own-merge-1', answer: { type: 'allow_once' }, confirmed: true },
   ]);
 });
@@ -137,41 +137,62 @@ test('notes_merge_keep_fails: a refused keep shows the error and sends no yes', 
   expect(sent.filter((r) => r.op === 'answer')).toEqual([]);
 });
 
-test('notes_merge_keep_says_what_is_true: the reason at the end of a refused keep does not change the line', async () => {
+test('notes_merge_keep_says_what_is_true: three lines for a refused change, whatever reason stands at the end', async () => {
   const { explainError } = await import('../src/errors');
-  const key = (k: string) => k;
-  for (const [said, line] of [
-    ['the note was kept and the lesson no longer waits, but its list was not written: ', 'err.h.keptDone'],
-    ['the note was kept, but the lesson still waits: ', 'err.h.keptWaits'],
-    ['the note was not kept and the lesson still waits: ', 'err.h.notKept'],
-    ['the note was not kept yet and is tried again later; until then the lesson does not wait: ', 'err.h.notKeptLater'],
-    ['the note was not kept, and the lesson is no longer in the list: ', 'err.h.notKeptLeft'],
-  ])
-    for (const why of ['No space left on device (os error 28)', 'Permission denied (os error 13)', 'notes unavailable'])
-      expect(explainError(key as never, said + why)).toMatchObject({ what: line, details: said + why });
+  const { makeT } = await import('../src/i18n');
+  const t = makeT('en', 'en');
+  expect(explainError(t, 'this lesson no longer waits')).toMatchObject({ what: 'This lesson no longer waits.' });
+  for (const why of ['No space left on device (os error 28)', 'Permission denied (os error 13)', 'a role note names its role', 'notes unavailable']) {
+    expect(explainError(t, `not kept, the lesson still waits: ${why}`)).toMatchObject({ what: `Not kept, the lesson still waits: ${why}.` });
+    expect(explainError(t, `it is not known whether this was saved; look at the notes: ${why}`)).toMatchObject({ what: 'It is not known whether this was saved. Look at the notes.' });
+  }
 });
 
-test('notes_merge_keep_half_done: the card says what is true, and "Merge only" goes on', async ({ app, core }) => {
-  const place = core.project('demo-shop');
-  let items = [MERGE(place)];
+test('notes_merge_lesson_gone: the card is made of what waits now; a refused yes says so and "Merge only" goes on', async ({ app, core }) => {
+  const item = MERGE(core.project('demo-shop'));
+  const [first, second] = item.owner.learned;
+  let items = [item];
   const { sent } = await mock(
     app,
     (r) => {
-      if (r.op === 'note') return new Error('the note was kept, but the lesson still waits: No space left on device (os error 28)');
+      if (r.op === 'note' && r.id === 'l2') return { type: 'notes', notes: [] };
+      if (r.op === 'note') return new Error('this lesson no longer waits');
       if (r.op === 'answer') return (items = []), 'Ack';
       return new Error('no task t1');
     },
     () => items,
   );
   const c = await openCard(app);
+  const lessons = c.locator('.mc-lesson');
+  await lessons.nth(1).getByRole('combobox', { name: 'Where the note applies' }).selectOption({ label: 'About me' });
   await c.getByRole('button', { name: 'Merge and keep 2 notes' }).click();
-  await expect(c.getByRole('alert')).toContainText('The note was kept, but the lesson still waits');
+  await expect(c.getByRole('alert')).toContainText('This lesson no longer waits.');
   expect(sent.filter((r) => r.op === 'answer')).toEqual([]);
-  // The same press tries the same lesson again; the other button leaves the notes out.
+  // The next look has the second and a new one: the choice made for the second stays with it.
+  items = [{ ...item, owner: { ...item.owner, learned: [second, { ...first, id: 'l5', text: 'Name the unit in the test.' }] } }];
+  await expect(c).toContainText('Name the unit in the test.');
+  await expect(lessons.nth(0).getByRole('combobox').locator('option:checked')).toHaveText('About me');
+  await expect(lessons.nth(1).getByRole('combobox').locator('option:checked')).toHaveText('This project');
+  await c.getByRole('button', { name: /^Do not keep: Name the unit/ }).click();
+  await c.getByRole('button', { name: 'Merge and keep 1 note' }).click();
+  await expect.poll(() => sent.filter((r) => r.op !== 'task')).toEqual([
+    { op: 'note', operation: 'keep', id: 'l1', scope: { kind: 'project', project: item.owner.place, area: null } },
+    { op: 'note', operation: 'keep', id: 'l2', scope: { kind: 'me' } },
+    { op: 'answer', item: 'own-merge-1', answer: { type: 'allow_once' }, confirmed: true },
+  ]);
+});
+
+test('notes_merge_on_task: a lesson of an older core has no id, so its yes names the card and the place on it', async ({ app, core }) => {
+  const item = MERGE(core.project('demo-shop'));
+  const [waits, old] = item.owner.learned;
+  const learned = [{ ...old, id: undefined }, waits];
+  const { sent } = await mock(app, (r) => (r.op === 'answer' ? 'Ack' : r.op === 'note' ? { type: 'notes', notes: [] } : new Error('no task t1')), () => [{ ...item, owner: { ...item.owner, learned } }]);
+  const c = await openCard(app);
   await c.getByRole('button', { name: 'Merge and keep 2 notes' }).click();
-  await expect.poll(() => sent.filter((r) => r.op === 'note').map((r) => r.lesson)).toEqual([0, 0]);
-  await c.getByRole('button', { name: 'Merge only' }).click();
-  await expect.poll(() => sent.filter((r) => r.op === 'answer')).toEqual([{ op: 'answer', item: 'own-merge-1', answer: { type: 'allow_once' }, confirmed: true }]);
+  await expect.poll(() => sent.filter((r) => r.op === 'note')).toEqual([
+    { op: 'note', operation: 'keep', task: 't1', card: 'own-merge-1', lesson: 0, scope: { kind: 'project', project: item.owner.place, area: 'shop' } },
+    { op: 'note', operation: 'keep', id: 'l1', scope: { kind: 'project', project: item.owner.place, area: null } },
+  ]);
 });
 
 test('notes_list: rows with scope and the missing-file warning; edit, remove and add send their operations', async ({ app, core }) => {

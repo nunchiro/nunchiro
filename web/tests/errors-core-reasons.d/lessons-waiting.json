@@ -1,3 +1,4 @@
 {
- "the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed": "cli: only `nunchiro task learn` typed by a seat, a lead or the user gets it; the window proposes no lessons"
+ "the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed": "cli: only `nunchiro task learn` typed by a seat, a lead or the user gets it; the window proposes no lessons",
+ "this lesson already waits": "cli: only `nunchiro task learn` typed by a seat, a lead or the user gets it; the window proposes no lessons"
 }

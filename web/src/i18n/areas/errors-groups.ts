@@ -14,11 +14,6 @@ declare module '../index' {
     'err.h.agentStart': true;
     'err.h.inside': true;
     'err.h.io': true;
-    'err.h.keptDone': true;
-    'err.h.keptWaits': true;
-    'err.h.notKept': true;
-    'err.h.notKeptLater': true;
-    'err.h.notKeptLeft': true;
     'err.h.mergeLead': true;
     'err.h.changed': true;
     'err.h.widgetBad': true;
@@ -58,11 +53,6 @@ export const en = {
   'err.h.agentStart': "The agent did not start or did not answer. Details below say why. Check its command in a terminal, then run the check again.",
   'err.h.inside': "Something inside Nunchiro is not ready. Wait a moment, then try again. If it stays, restart Nunchiro.",
   'err.h.io': "A file operation failed. Details below say why. Check the folder’s permissions and free space, then try again.",
-  'err.h.keptDone': "The note was kept and the lesson no longer waits, but its list was not written. Try again, or choose “Merge only”.",
-  'err.h.keptWaits': "The note was kept, but the lesson still waits, so a later card can show it again. Try again, or choose “Merge only”.",
-  'err.h.notKept': "The note was not kept. The lesson still waits. Details below say why. Try again, or choose “Merge only”.",
-  'err.h.notKeptLater': "The note was not kept yet. Nunchiro tries again later, and the lesson does not wait until then. Try again now, or choose “Merge only”.",
-  'err.h.notKeptLeft': "The note was not kept, and the lesson is no longer in the list. Details below say why. Try again, or choose “Merge only”.",
   'err.h.mergeLead': 'No lead or coordinator is available to merge this task. In the project, choose “Lead from this session”, then approve again.',
   'err.h.changed': "Something changed while you were working. Refresh, then try again.",
   'err.h.widgetBad': "The widget’s folder or widget.toml has a problem. Details below say what. Fix it, then check the widget again.",
@@ -121,11 +111,6 @@ export const ko = {
   'err.h.teamLeft': "팀원은 제거했지만 남은 것 중 일부를 멈추거나 끄지 못했습니다. 남은 할 일은 아래 상세 내용에 나와 있습니다.",
   'err.h.outboxOpen': '메일 앱이나 캘린더가 열리지 않아 카드가 그대로 기다리고 있습니다. 이유는 아래 상세 내용에 나와 있습니다. 그 앱을 확인한 뒤 버튼을 다시 누르세요.',
   'err.h.glabAnswer': 'glab 도구가 Nunchiro가 쓸 수 없는 응답을 주었습니다. glab을 업데이트하고 로그인되어 있는지 확인한 뒤 다시 시도하세요.',
-  'err.h.keptDone': "노트는 저장되었고 교훈은 더 이상 대기하지 않지만, 대기 목록을 쓰지 못했습니다. 다시 시도하거나 “병합만”을 고르세요.",
-  'err.h.keptWaits': "노트는 저장되었지만 교훈이 아직 대기 중이어서 나중 카드에 다시 나올 수 있습니다. 다시 시도하거나 “병합만”을 고르세요.",
-  'err.h.notKept': "노트가 저장되지 않았습니다. 교훈은 아직 대기 중입니다. 아래 상세 내용에 이유가 있습니다. 다시 시도하거나 “병합만”을 고르세요.",
-  'err.h.notKeptLater': "노트가 아직 저장되지 않았습니다. Nunchiro가 나중에 다시 시도하며, 그때까지 교훈은 대기하지 않습니다. 지금 다시 시도하거나 “병합만”을 고르세요.",
-  'err.h.notKeptLeft': "노트가 저장되지 않았고, 교훈은 더 이상 목록에 없습니다. 아래 상세 내용에 이유가 있습니다. 다시 시도하거나 “병합만”을 고르세요.",
 };
 
 export const ja = {
@@ -161,11 +146,6 @@ export const ja = {
   'err.h.teamLeft': "チームメイトは削除しましたが、残ったものの一部を止めることもオフにすることもできませんでした。残りの作業は下の詳細に表示されます。",
   'err.h.outboxOpen': "メールアプリまたはカレンダーが開かなかったため、カードはそのまま待っています。理由は下の詳細に表示されます。そのアプリを確認してから、もう一度ボタンを押してください。",
   'err.h.glabAnswer': 'glab ツールが Nunchiro で使えない応答を返しました。glab をアップデートし、ログイン済みか確認してから、もう一度お試しください。',
-  'err.h.keptDone': "ノートは保存され、教訓はもう待機していませんが、一覧を書き込めませんでした。もう一度試すか、「マージのみ」を選んでください。",
-  'err.h.keptWaits': "ノートは保存されましたが、教訓はまだ待機中のため、後のカードにもう一度出ることがあります。もう一度試すか、「マージのみ」を選んでください。",
-  'err.h.notKept': "ノートは保存されませんでした。教訓はまだ待機中です。理由は下の詳細にあります。もう一度試すか、「マージのみ」を選んでください。",
-  'err.h.notKeptLater': "ノートはまだ保存されていません。Nunchiro が後でもう一度試します。それまで教訓は待機しません。今もう一度試すか、「マージのみ」を選んでください。",
-  'err.h.notKeptLeft': "ノートは保存されず、教訓はもう一覧にありません。理由は下の詳細にあります。もう一度試すか、「マージのみ」を選んでください。",
 };
 
 export const zhHans = {
@@ -201,11 +181,6 @@ export const zhHans = {
   'err.h.teamLeft': "队友已移除，但它留下的部分内容无法停止或关闭。剩下要做的事见下方详情。",
   'err.h.outboxOpen': "邮件应用或日历没有打开，因此该卡片仍在等待。原因见下方详情。请检查该应用，然后再次按下按钮。",
   'err.h.glabAnswer': 'glab 返回了 Nunchiro 无法识别的结果。请更新 glab 并确认它已登录，然后重试。',
-  'err.h.keptDone': "笔记已保存，经验也不再等待，但未能写入等待列表。请重试，或选择“仅合并”。",
-  'err.h.keptWaits': "笔记已保存，但经验仍在等待，之后的卡片可能会再次显示它。请重试，或选择“仅合并”。",
-  'err.h.notKept': "笔记未保存，经验仍在等待。原因见下方详情。请重试，或选择“仅合并”。",
-  'err.h.notKeptLater': "笔记尚未保存。Nunchiro 稍后会再试，在此之前这条经验不再等待。请立即重试，或选择“仅合并”。",
-  'err.h.notKeptLeft': "笔记未保存，经验也已不在列表中。原因见下方详情。请重试，或选择“仅合并”。",
 };
 
 export const zhHant = {
@@ -241,11 +216,6 @@ export const zhHant = {
   'err.h.teamLeft': "隊友已移除，但它留下的部分內容無法停止或關閉。剩下要做的事見下方詳細資料。",
   'err.h.outboxOpen': "郵件 App 或行事曆沒有開啟，因此該卡片仍在等待。原因見下方詳細資料。請檢查該 App，然後再按一次按鈕。",
   'err.h.glabAnswer': 'glab 工具回傳了 Nunchiro 無法使用的結果。請更新 glab 並確認已登入，然後再試一次。',
-  'err.h.keptDone': "筆記已儲存，經驗也不再等待，但未能寫入等待清單。請再試一次，或選擇「僅合併」。",
-  'err.h.keptWaits': "筆記已儲存，但經驗仍在等待，之後的卡片可能會再次顯示它。請再試一次，或選擇「僅合併」。",
-  'err.h.notKept': "筆記未儲存，經驗仍在等待。原因見下方詳細資訊。請再試一次，或選擇「僅合併」。",
-  'err.h.notKeptLater': "筆記尚未儲存。Nunchiro 稍後會再試，在此之前這條經驗不再等待。請立即再試一次，或選擇「僅合併」。",
-  'err.h.notKeptLeft': "筆記未儲存，經驗也已不在清單中。原因見下方詳細資訊。請再試一次，或選擇「僅合併」。",
 };
 
 export const es = {
@@ -281,11 +251,6 @@ export const es = {
   'err.h.teamLeft': "Se quitó al compañero, pero algo que dejó no se pudo detener ni desactivar. Los detalles de abajo dicen qué falta por hacer.",
   'err.h.outboxOpen': "Tu app de correo o Calendario no se abrió, así que la tarjeta sigue esperando. Los detalles de abajo dicen por qué. Revisa esa app y vuelve a pulsar el botón.",
   'err.h.glabAnswer': 'La herramienta glab dio una respuesta que Nunchiro no puede usar. Actualiza glab y comprueba que tenga la sesión iniciada; luego vuelve a intentarlo.',
-  'err.h.keptDone': "La nota se guardó y la lección ya no espera, pero no se pudo escribir su lista. Inténtalo de nuevo o elige “Solo fusionar”.",
-  'err.h.keptWaits': "La nota se guardó, pero la lección sigue en espera y otra tarjeta puede volver a mostrarla. Inténtalo de nuevo o elige “Solo fusionar”.",
-  'err.h.notKept': "La nota no se guardó. La lección sigue en espera. Los detalles de abajo dicen por qué. Inténtalo de nuevo o elige “Solo fusionar”.",
-  'err.h.notKeptLater': "La nota aún no se guardó. Nunchiro lo intentará más tarde y, hasta entonces, la lección no espera. Inténtalo ahora o elige “Solo fusionar”.",
-  'err.h.notKeptLeft': "La nota no se guardó y la lección ya no está en la lista. Los detalles de abajo dicen por qué. Inténtalo de nuevo o elige “Solo fusionar”.",
 };
 
 export const fr = {
@@ -321,11 +286,6 @@ export const fr = {
   'err.h.teamLeft': "Le coéquipier a été retiré, mais une partie de ce qu’il laisse n’a pas pu être arrêtée ou désactivée. Les détails ci-dessous indiquent ce qu’il reste à faire.",
   'err.h.outboxOpen': "Votre app de mail ou Calendrier ne s’est pas ouverte, la carte attend donc toujours. Les détails ci-dessous indiquent pourquoi. Vérifiez cette app, puis appuyez à nouveau sur le bouton.",
   'err.h.glabAnswer': 'L’outil glab a donné une réponse que Nunchiro ne peut pas utiliser. Mettez glab à jour et vérifiez qu’il est connecté, puis réessayez.',
-  'err.h.keptDone': "La note est gardée et la leçon n’attend plus, mais sa liste n’a pas pu être écrite. Réessayez ou choisissez « Fusionner seulement ».",
-  'err.h.keptWaits': "La note est gardée, mais la leçon attend toujours : une autre carte peut la montrer de nouveau. Réessayez ou choisissez « Fusionner seulement ».",
-  'err.h.notKept': "La note n’est pas gardée. La leçon attend toujours. Les détails ci-dessous disent pourquoi. Réessayez ou choisissez « Fusionner seulement ».",
-  'err.h.notKeptLater': "La note n’est pas encore gardée. Nunchiro réessaiera plus tard ; d’ici là, la leçon n’attend plus. Réessayez maintenant ou choisissez « Fusionner seulement ».",
-  'err.h.notKeptLeft': "La note n’est pas gardée et la leçon n’est plus dans la liste. Les détails ci-dessous disent pourquoi. Réessayez ou choisissez « Fusionner seulement ».",
 };
 
 export const pt = {
@@ -361,9 +321,4 @@ export const pt = {
   'err.h.teamLeft': "O colega foi removido, mas algo que ele deixou não pôde ser parado nem desativado. Os detalhes abaixo dizem o que falta fazer.",
   'err.h.outboxOpen': "Seu app de e-mail ou o Calendário não abriu, então o cartão continua esperando. Os detalhes abaixo dizem por quê. Verifique esse app e pressione o botão novamente.",
   'err.h.glabAnswer': 'A ferramenta glab deu uma resposta que o Nunchiro não consegue usar. Atualize o glab e confira se ele está conectado; depois tente de novo.',
-  'err.h.keptDone': "A nota foi salva e a lição não espera mais, mas a lista não pôde ser gravada. Tente de novo ou escolha “Só mesclar”.",
-  'err.h.keptWaits': "A nota foi salva, mas a lição ainda espera e outro cartão pode mostrá-la de novo. Tente de novo ou escolha “Só mesclar”.",
-  'err.h.notKept': "A nota não foi salva. A lição ainda espera. Os detalhes abaixo dizem o motivo. Tente de novo ou escolha “Só mesclar”.",
-  'err.h.notKeptLater': "A nota ainda não foi salva. O Nunchiro tenta de novo mais tarde e, até lá, a lição não espera. Tente agora ou escolha “Só mesclar”.",
-  'err.h.notKeptLeft': "A nota não foi salva e a lição não está mais na lista. Os detalhes abaixo dizem o motivo. Tente de novo ou escolha “Só mesclar”.",
 };

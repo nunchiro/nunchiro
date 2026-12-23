@@ -61,7 +61,7 @@ impl Restarted {
     fn ask(&mut self) -> Ask {
         let ask = next(&mut self.s, &self.lead, "other").unwrap();
         let q = self.question();
-        (q.number, q.running) = (ask.number, true);
+        (q.number, q.running, q.end) = (ask.number, true, ask.end.clone());
         ask
     }
     fn worker(&self) -> Session {
@@ -420,11 +420,11 @@ fn a_waiter_gets_the_result_of_the_question_it_joined() {
         let registry = registry.clone();
         thread::spawn(move || ask_first(&registry, TOKEN, "other", &close))
     };
-    thread::sleep(Duration::from_millis(300));
+    wait("the waiter", || Arc::strong_count(&first.end) == 3);
     let mut s = registry.lock().unwrap();
     settle(&mut s, &first, Err("the first one failed".into()));
     let q = newest(&mut s, &lead, "other").unwrap();
-    (q.number, q.running) = (q.number + 1, true);
+    (q.number, q.running, q.end) = (q.number + 1, true, End::default());
     drop(s);
     assert_eq!(waiter.join().unwrap(), Err("the first one failed".into()));
 }
@@ -440,12 +440,9 @@ fn a_question_is_prepared_off_the_lock() {
     machine.projects = BTreeMap::from([(link.clone(), "/remote/project".into())]);
     let registry = core.shared();
     let failed = || {
-        begin(&mut registry.lock().unwrap(), &registry, &lead, "other").unwrap();
-        wait("the end of the question", || {
-            registry.lock().unwrap().remote.asking == 0
-        });
-        let mut s = registry.lock().unwrap();
-        newest(&mut s, &lead.id, "other").unwrap().failed.clone()
+        let end = begin(&mut registry.lock().unwrap(), &registry, &lead, "other").unwrap();
+        wait("the end of the question", || end.get().is_some());
+        end.get().cloned().unwrap().unwrap_err()
     };
     assert!(failed().contains("not mapped"));
     std::os::unix::fs::symlink(&home, &link).unwrap();

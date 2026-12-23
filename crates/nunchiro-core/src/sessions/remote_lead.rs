@@ -10,7 +10,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -32,6 +32,8 @@ pub(super) struct Lead {
     restored: bool,
     asked: BTreeMap<String, Question>,
 }
+/// How one question ended, for everyone who waits for it.
+type End = Arc<OnceLock<Result<(), String>>>;
 /// What the core knows of one machine's answer to "which workers does this Lead own".
 #[derive(Default)]
 struct Question {
@@ -40,7 +42,7 @@ struct Question {
     /// Not answered yet.
     open: bool,
     running: bool,
-    failed: String,
+    end: End,
     tries: usize,
     again: Option<Instant>,
     /// The connection (`Channel::since_ms`) the tries were made on.
@@ -54,10 +56,10 @@ impl Question {
             ..Self::default()
         };
     }
-    fn fail(&mut self, error: String) {
+    fn fail(&mut self) {
         let pause = PAUSES[self.tries.min(PAUSES.len() - 1)];
         self.again = Some(Instant::now() + Duration::from_secs(pause));
-        (self.running, self.failed, self.tries) = (false, error, self.tries + 1);
+        (self.running, self.tries) = (false, self.tries + 1);
     }
 }
 impl Lead {
@@ -167,7 +169,6 @@ pub(crate) fn ask_first(
         return Ok(());
     }
     let until = Instant::now() + ASK_WAIT;
-    let mut waits_for = None;
     loop {
         let mut s = registry
             .lock()
@@ -179,19 +180,24 @@ pub(crate) fn ask_first(
         };
         if !question.open {
             return Ok(());
-        } else if question.running {
-            waits_for = Some(question.number); // one question for everyone who waits
-        } else if waits_for == Some(question.number) {
-            return Err(question.failed.clone());
+        }
+        // One question for everyone who waits, and its own end for each, also when another one runs by then.
+        let end = if question.running {
+            question.end.clone()
         } else {
-            waits_for = Some(begin(&mut s, registry, &caller, alias)?);
-        }
+            begin(&mut s, registry, &caller, alias)?
+        };
         drop(s);
-        if Instant::now() >= until {
-            let secs = ASK_WAIT.as_secs();
-            return Err(format!("machine {alias}: SSH gave no answer in {secs} s"));
+        while end.get().is_none() {
+            if Instant::now() >= until {
+                let secs = ASK_WAIT.as_secs();
+                return Err(format!("machine {alias}: SSH gave no answer in {secs} s"));
+            }
+            thread::sleep(Duration::from_millis(20));
         }
-        thread::sleep(Duration::from_millis(20));
+        if let Some(Err(e)) = end.get() {
+            return Err(e.clone());
+        }
     }
 }
 /// The tick's part: a Lead with a worker among the rows a machine pushed gets its right back without a request, as its
@@ -234,10 +240,10 @@ pub(crate) fn ask_due(registry: &Registry) {
                 (q.since, q.tries) = (since, 0);
             }
         }
-        if let Err(e) = begin(&mut s, registry, &caller, &alias)
+        if begin(&mut s, registry, &caller, &alias).is_err()
             && let Some(entry) = s.entries.get_mut(&caller.id)
         {
-            entry.remote.question(&alias).fail(e);
+            entry.remote.question(&alias).fail();
         }
     }
 }
@@ -251,22 +257,24 @@ struct Ask {
     link: String,
     /// The workers it had there before the question left. The answer may be older than the start of any other one.
     had: Vec<String>,
+    end: End,
 }
-/// Asks the machine on a thread of its own and returns the question's number.
-fn begin(s: &mut Sessions, registry: &Registry, lead: &Caller, alias: &str) -> Result<u64, String> {
+/// Asks the machine on a thread of its own.
+fn begin(s: &mut Sessions, registry: &Registry, lead: &Caller, alias: &str) -> Result<End, String> {
     let list = Request::Session(SessionReq::List);
     let request = s.remote_authorize(Some(lead), alias, None, &list)?;
     let master = machines::lead_master(s, alias, &request)?;
     let ask = next(s, lead, alias)?;
-    let (number, home, registry) = (ask.number, s.home.clone(), registry.clone());
+    let (number, end) = (ask.number, ask.end.clone());
+    let (home, registry) = (s.home.clone(), registry.clone());
     thread::Builder::new()
         .spawn(move || carry(&home, &registry, &ask, request, master))
         .map_err(|e| format!("machine {alias}: not asked: {e}"))?;
     s.remote.asking += 1; // the thread needs the lock this caller holds to count down
     if let Some(q) = newest(s, &lead.id, alias) {
-        (q.number, q.running) = (number, true);
+        (q.number, q.running, q.end) = (number, true, end.clone());
     }
-    Ok(number)
+    Ok(end)
 }
 fn next(s: &mut Sessions, lead: &Caller, alias: &str) -> Result<Ask, String> {
     Ok(Ask {
@@ -279,6 +287,7 @@ fn next(s: &mut Sessions, lead: &Caller, alias: &str) -> Result<Ask, String> {
             .filter(|((machine, _), child)| machine == alias && child.parent == lead.id)
             .map(|((_, id), _)| id.clone())
             .collect(),
+        end: End::default(),
     })
 }
 /// The question's own thread: its ssh, off the lock, and then its answer.
@@ -297,32 +306,42 @@ fn newest<'a>(s: &'a mut Sessions, lead: &str, alias: &str) -> Option<&'a mut Qu
     let entry = s.entries.get_mut(lead)?;
     Some(entry.remote.question(alias))
 }
-/// Takes the answer in, if it still is the answer to the newest question of the same living run about the same link.
-/// Whether it gave or took a right.
-fn settle(s: &mut Sessions, ask: &Ask, sent: Response) -> bool {
-    let (lead, alias) = (&ask.lead, ask.alias.as_str());
-    let same_run = s.entries.get(&lead.id).is_some_and(|e| {
+/// The run lives on under the name it asked with, and the alias has the address it had.
+fn unchanged(s: &Sessions, ask: &Ask) -> Result<(), String> {
+    let (lead, alias) = (&ask.lead.id, &ask.alias);
+    let same_run = s.entries.get(lead).is_some_and(|e| {
         (e.remote.name.as_ref())
-            .is_some_and(|n| machines::forwarded_caller_id(&n.id, &lead.id) == ask.name)
+            .is_some_and(|n| machines::forwarded_caller_id(&n.id, lead) == ask.name)
             && s.agent_running(e)
     });
-    let same_link =
-        s.settings.machines.contains_key(alias) && machines::link_key(s, alias) == ask.link;
+    if !same_run {
+        return Err("unauthorized".into());
+    }
+    if !s.settings.machines.contains_key(alias) || machines::link_key(s, alias) != ask.link {
+        return Err(format!("machine {alias} changed while it was asked"));
+    }
+    Ok(())
+}
+/// Ends the question for who waits for it. Whether its answer gave or took a right.
+fn settle(s: &mut Sessions, ask: &Ask, sent: Response) -> bool {
+    let changed = take_in(s, ask, sent);
+    let _ = ask.end.set(changed.clone().map(|_| ()));
+    changed.unwrap_or(false)
+}
+/// Takes the answer in, if it still is the answer to the newest question of the same living run about the same link.
+fn take_in(s: &mut Sessions, ask: &Ask, sent: Response) -> Result<bool, String> {
+    let (lead, alias) = (&ask.lead, ask.alias.as_str());
+    let sent = unchanged(s, ask).and(sent);
     let Some(question) = newest(s, &lead.id, alias).filter(|q| q.number == ask.number) else {
-        return false;
+        return sent.map(|_| false); // who waited looks again
     };
-    let rows = match sent {
-        _ if !same_run => Err("unauthorized".into()),
-        _ if !same_link => Err(format!("machine {alias} changed while it was asked")),
-        Ok(Reply::Snapshot { sessions, .. }) => Ok(machines::clean(alias, sessions)),
-        Ok(_) => Err(format!("machine {alias}: unexpected answer")),
-        Err(e) => Err(e),
-    };
-    let mut rows = match rows {
-        Ok(rows) => rows,
-        Err(e) => {
-            question.fail(e);
-            return false;
+    let mut rows = match sent {
+        Ok(Reply::Snapshot { sessions, .. }) => machines::clean(alias, sessions),
+        sent => {
+            question.fail();
+            return Err(sent
+                .err()
+                .unwrap_or(format!("machine {alias}: unexpected answer")));
         }
     };
     (question.running, question.open) = (false, false);
@@ -342,7 +361,7 @@ fn settle(s: &mut Sessions, ask: &Ask, sent: Response) -> bool {
     if changed {
         s.changed();
     }
-    changed
+    Ok(changed)
 }
 
 #[cfg(test)]

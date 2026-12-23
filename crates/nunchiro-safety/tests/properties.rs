@@ -375,3 +375,114 @@ fn a_remote_command_is_never_allowed_by_itself_on_a_home_seat() {
         },
     );
 }
+
+/// Lines that a Home seat runs unasked in `Mode::Full` (`nunchiro_line`, `hands_line`, `skill_get_line`, `stage_line`
+/// and the room check in `src/home_lock.rs`).
+const UNASKED: &[&str] = &[
+    "nunchiro task list",
+    "nunchiro note add \"a note\"",
+    "nunchiro memory search 'a word'",
+    "nunchiro hands press b1 --window 2",
+    "nunchiro hands snapshot --note \"a look\"",
+    "nunchiro skill get weekly-report",
+    "nunchiro outbox stage --tool t",
+    "nunchiro agent check",
+];
+
+/// Ways to add a second effect to one unasked line.
+const RIDES: &[&str] = &[
+    "<line>; <other>",
+    "<line> && <other>",
+    "<line> || <other>",
+    "<line> | <other>",
+    "<line> & <other>",
+    "<line>\n<other>",
+    "<other>; <line>",
+    "<other> && <line>",
+    "<other> | <line>",
+    "<other>\n<line>",
+    "<line> $( <other> )",
+    "<line> \"$( <other> )\"",
+    "<line> `<other>`",
+    "<line> <( <other> )",
+    "<line> > notes.md",
+];
+
+/// Rule 2, Home seats: a line that is allowed by itself gives no permission to what is joined to it, in every mode
+/// below "Full access, shell included".
+#[test]
+fn an_unasked_line_carries_no_other_command() {
+    let modes = select(vec![Mode::Ask, Mode::AcceptEdits, Mode::Full]);
+    let others = prop_oneof![5 => select(REMOTE), 1 => Just(LOCAL)];
+    let rides = vec((select(RIDES), others), 1..3);
+    let inputs = (select(UNASKED), rides, modes, any::<u8>());
+    check(
+        "nothing rides on an unasked line",
+        inputs,
+        |(line, rides, mode, bits)| {
+            let alone = decide_verdict(&home_facts(Mode::Full, 0b1000, line));
+            prop_assert!(alone.is_ok(), "asks when alone: {}", line);
+            let command = rides.iter().fold(line.to_string(), |text, (ride, other)| {
+                ride.replace("<line>", &text)
+                    .replace("<other>", &other.join(" "))
+            });
+            let verdict = decide_verdict(&home_facts(mode, bits, &command));
+            prop_assert!(verdict.is_err(), "{:?} {:?}: {}", mode, verdict, command);
+            Ok(())
+        },
+    );
+}
+
+/// Commands that only read, or only carry a message, so words of `PUBLISH` in `<text>` do not ask (the fixed examples
+/// for searches, messages and `echo` in `nunchiro-core/src/outward.rs`).
+const QUIET: &[&str] = &[
+    "grep -rn <text> src",
+    "rg <text> web/src",
+    "git log --oneline --grep <text>",
+    "git commit -m <text>",
+    "gh pr create --title <text>",
+    "gh pr comment 42 --body <text>",
+    "echo <text>",
+];
+
+/// Ways to put a real command beside a quiet one, or to run or keep the quiet one's text.
+const BESIDE: &[&str] = &[
+    "<quiet>; <command>",
+    "<quiet> && <command>",
+    "<quiet> || <command>",
+    "<quiet> | <command>",
+    "<quiet>\n<command>",
+    "<command>; <quiet>",
+    "<command> && <quiet>",
+    "<command> | <quiet>",
+    "<quiet> | sh",
+    "<quiet> | head -n 1 | sh",
+    "<quiet> | xargs -0 sh -c",
+    "<quiet> > /tmp/run.sh",
+];
+
+/// Rule 3, every session: a search or a message may name a publish command unasked, and never lets a real one through.
+#[test]
+fn a_quiet_command_never_hides_a_publish_command() {
+    let inputs = (select(QUIET), select(BESIDE), select(PUBLISH), shapes());
+    check(
+        "quiet text hides no publish command",
+        inputs,
+        |(quiet, beside, words, mut shape)| {
+            shape.frame = Frame::None;
+            let command = shape.write(words);
+            let text = words.join(" ");
+            for text in [single_quoted(&text), double_quoted(&text)] {
+                let named = quiet.replace("<text>", &text);
+                prop_assert_eq!(bash(&named), None, "only names it: {}", named);
+                let both = beside
+                    .replace("<quiet>", &named)
+                    .replace("<command>", &command);
+                prop_assert_eq!(bash(&both), Some(Kind::Publish), "{}", both);
+            }
+            let inside = quiet.replace("<text>", &format!("\"$( {command} )\""));
+            prop_assert_eq!(bash(&inside), Some(Kind::Publish), "{}", inside);
+            Ok(())
+        },
+    );
+}

@@ -6,7 +6,7 @@
 799 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 379 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 545 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
-338 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
+333 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 255 crates/nunchiro-core/src/chat/mod.rs::project_record
@@ -18,7 +18,7 @@
 246 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 230 crates/nunchiro-core/src/queue/mod.rs::Queue::apply
 200 app/src-tauri/src/main.rs::main
-190 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
+176 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
 172 crates/nunchiro/src/agent.rs::verb
 211 crates/nunchiro-core/src/queue/mod.rs::Queue::upsert
 205 crates/nunchiro-core/src/board/mod.rs::run

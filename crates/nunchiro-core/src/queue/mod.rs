@@ -1066,6 +1066,15 @@ impl Queue {
             Ok(())
         })
     }
+    /// The caller proved that the session runs (`sessions/persist.rs`: `clear_false_failed`).
+    pub(crate) fn clear_failed(&mut self, id: &str) -> Result<(), String> {
+        self.change(|q| {
+            if let Some(s) = q.disk.sessions.get_mut(id) {
+                s.attention.failed = false;
+            }
+            Ok(())
+        })
+    }
     pub fn tick(
         &mut self,
         now: u64,

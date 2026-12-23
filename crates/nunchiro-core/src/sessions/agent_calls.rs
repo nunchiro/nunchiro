@@ -52,7 +52,10 @@ fn is_agent_board(request: &Request) -> bool {
 impl Sessions {
     /// v1a-23: the leader pid of each live local session, with its token (the owner peer check names the caller).
     pub(crate) fn live_leaders(&mut self) -> Result<BTreeMap<u32, (u32, Option<String>)>, String> {
-        self.refresh()?;
+        // A request that waited on the lock while the core let go: looked up as it is, so it gets the wind-down reply.
+        if !self.left {
+            self.refresh()?;
+        }
         Ok(self
             .entries
             .values()

@@ -143,6 +143,8 @@ struct Memory {
     last_pass: u64,
     /// Seats the registry no longer holds, each with whether the event journal records its end (read once per seat).
     absent: BTreeMap<String, bool>,
+    /// The ended turn of each writer that the lead or the Digest was last told of.
+    told: BTreeMap<String, u64>,
 }
 
 impl Memory {
@@ -152,6 +154,7 @@ impl Memory {
             holds: BTreeSet::new(),
             last_pass: 0,
             absent: BTreeMap::new(),
+            told: BTreeMap::new(),
         }
     }
 
@@ -205,7 +208,7 @@ pub(crate) fn pass_in_mode(
         *mem = Memory::default();
         return;
     }
-    let Some((mut facts, leads)) = read_registry(registry, &tasks) else {
+    let Some((mut facts, leads, turns)) = read_registry(registry, &tasks) else {
         return;
     };
     settle_absent(home, &mut facts, &mut mem.absent);
@@ -216,10 +219,9 @@ pub(crate) fn pass_in_mode(
         .map(|(t, gate)| {
             let rev = crate::ledger::revision_of(t).unwrap_or_default();
             let place_asks = asks.get(&t.place);
-            (
-                t,
-                live_item_of(t, *gate, &rev, &facts, &leads, place_asks, now),
-            )
+            let mut item = live_item_of(t, *gate, &rev, &facts, &leads, place_asks, now);
+            read_ended(t, &mut item, &turns, &mem.told);
+            (t, item)
         })
         .collect();
     let planned = plan_live(&items, &facts, &mut mem, now);
@@ -240,16 +242,28 @@ fn clear_legacy_stalled(ledger: &Ledger, all: &[Task]) {
 }
 
 type LiveLeads = BTreeMap<String, (String, LiveSeat)>;
+/// The last turn of each live writer that ended it: its number and when it began (ms).
+type EndedTurns = BTreeMap<String, (u64, u64)>;
 
 fn read_registry(
     registry: &Mutex<crate::sessions::Sessions>,
     tasks: &[(Task, bool)],
-) -> Option<(BTreeMap<String, LiveSeat>, LiveLeads)> {
+) -> Option<(BTreeMap<String, LiveSeat>, LiveLeads, EndedTurns)> {
     let sessions = registry.lock().ok()?;
     let mut facts: BTreeMap<String, LiveSeat> = tasks
         .iter()
         .flat_map(|(t, _)| &t.seats)
         .map(|s| (s.session.clone(), sessions.live_seat_facts(&s.session)))
+        .collect();
+    let turns = tasks
+        .iter()
+        .flat_map(|(t, _)| &t.seats)
+        .filter(|s| s.writes && facts.get(&s.session).is_some_and(|f| f.live))
+        .filter_map(|s| {
+            let turn = sessions.queue.attention(&s.session);
+            let run = sessions.session_meta(&s.session).ok()?;
+            Some((s.session.clone(), ended_turn(&turn, run.started_at)?))
+        })
         .collect();
     let leads: LiveLeads = tasks
         .iter()
@@ -261,7 +275,32 @@ fn read_registry(
             Some((l.clone(), (seat, f)))
         })
         .collect();
-    Some((facts, leads))
+    Some((facts, leads, turns))
+}
+
+/// The number and the start of a session's last turn, once it ended: cleanly, interrupted or failed, the queue does not
+/// tell which. Only a turn of the run that began at `started`: a resumed run keeps the count of the one before it, which
+/// may have stopped in the middle.
+fn ended_turn(turn: &crate::queue::Attention, started: Option<u64>) -> Option<(u64, u64)> {
+    (!turn.working && turn.completion_seq > 0 && turn.working_since >= started.unwrap_or(0))
+        .then_some((turn.completion_seq, turn.working_since))
+}
+
+/// Notes on `item` which live writers of `task` ended a turn that began after they were seated on it. One that did not
+/// is the item's writer: it still owes the work.
+fn read_ended(task: &Task, item: &mut ItemFacts, turns: &EndedTurns, told: &BTreeMap<String, u64>) {
+    for (seat, view) in task.seats.iter().zip(&item.seats) {
+        if !seat.writes || !view.state.counts_live() {
+            continue;
+        }
+        match turns.get(&seat.session) {
+            Some((turn, began)) if *began >= seat.at => {
+                item.ended.push((seat.session.clone(), *turn));
+            }
+            _ => item.writer = Some(seat.session.clone()),
+        }
+    }
+    item.told = (item.ended.iter()).all(|(w, turn)| told.get(w) == Some(turn));
 }
 
 /// A closed session's row leaves the registry, so a seat it does not hold is `Ended` when the event journal says so,
@@ -393,6 +432,8 @@ pub(crate) fn live_item_of(
             .find(|(s, v)| s.writes && v.state != SeatState::Ended)
             .map(|(s, _)| s.session.clone()),
         settled: signalled || verdict.is_some(),
+        ended: vec![],
+        told: false,
         gate_needs_verdict: gate,
         verdict,
         coordinator: lead.map(|(seat, f)| SeatView {
@@ -415,6 +456,8 @@ enum LiveAction {
         episode: Episode,
         prev_episode: Option<Episode>,
         quiet_min: u64,
+        /// `ItemFacts::ended`.
+        ended: Vec<(String, u64)>,
     },
     /// A2 had no parent seat (root): persist the incremented alert counter so restarts respect the 3-line cap.
     PersistEpisode { task_id: String, episode: Episode },
@@ -475,6 +518,7 @@ fn plan_live(
                         episode: ep.clone(),
                         prev_episode: was.clone(),
                         quiet_min,
+                        ended: item.ended.clone(),
                     });
                 } else if advanced {
                     out.push(LiveAction::PersistEpisode {
@@ -492,6 +536,8 @@ fn plan_live(
     let open: BTreeSet<&String> = items.iter().map(|(_, i)| &i.id).collect();
     memory.episodes.retain(|id, _| open.contains(id));
     memory.holds.retain(|h| held_now.contains(h));
+    let seats = || items.iter().flat_map(|(t, _)| &t.seats);
+    (memory.told).retain(|w, _| seats().any(|s| &s.session == w));
     out
 }
 
@@ -598,6 +644,10 @@ fn alert_prompt(task: &Task, alert: &Alert, actor_name: &str, quiet_min: u64) ->
             "Task {} passed review at {} (quiet {} min) and awaits merge.",
             task.id, rev, quiet_min
         ),
+        FINISHED => format!(
+            "Task {}: its worker ended its turn and the task is still open (quiet {} min). Check its work, send it the next step, or close the task.",
+            task.id, quiet_min
+        ),
         _ => format!(
             "Task {} has been quiet for {} min with no signal or clean turn end. Continue, commit, or run `nunchiro task settle {} --outcome blocked`.",
             task.id, quiet_min, task.id
@@ -650,22 +700,22 @@ fn execute(
             episode,
             prev_episode,
             quiet_min,
-        } => execute_alert(
-            registry,
-            home,
-            ledger,
-            facts,
-            leads,
-            &task,
-            &alert,
-            &episode,
-            prev_episode.as_ref(),
-            quiet_min,
-            now,
-        ),
+            ended,
+        } => {
+            let prev = prev_episode.as_ref();
+            let sent = execute_alert(
+                registry, home, ledger, facts, leads, &task, &alert, &episode, prev, quiet_min,
+                &ended, now,
+            );
+            if sent && alert.status == FINISHED {
+                let mut mem = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+                mem.told.extend(ended);
+            }
+        }
     }
 }
 
+/// True when the line went.
 #[allow(clippy::too_many_arguments)]
 fn execute_alert(
     registry: &Mutex<crate::sessions::Sessions>,
@@ -678,8 +728,9 @@ fn execute_alert(
     episode: &Episode,
     prev_episode: Option<&Episode>,
     quiet_min: u64,
+    ended: &[(String, u64)],
     now: u64,
-) {
+) -> bool {
     let lead_seat = task
         .lead
         .as_deref()
@@ -687,21 +738,32 @@ fn execute_alert(
         .map(|(s, _)| s.clone());
     match &alert.to {
         To::Digest => {
-            let note = format!(
-                "task {} ({}) quiet {} min after A1 and A2 ({})",
-                task.id, alert.status, quiet_min, task.title
-            );
+            let note = if alert.status == FINISHED {
+                format!(
+                    "task {}: its worker ended its turn and the task is still open (quiet {} min, {})",
+                    task.id, quiet_min, task.title
+                )
+            } else {
+                format!(
+                    "task {} ({}) quiet {} min after A1 and A2 ({})",
+                    task.id, alert.status, quiet_min, task.title
+                )
+            };
             let event = ItemEvent {
                 at: now,
                 kind: "watch_digest".into(),
                 note: note.clone(),
             };
-            if persist_watch(ledger, &task.id, episode, Some(event)).is_ok()
-                && let Some(lead) = lead_seat.as_deref()
-            {
+            if let Err(e) = persist_watch(ledger, &task.id, episode, Some(event)) {
+                rollback_episode(&task.id, prev_episode);
+                eprintln!("liveness: task {}: {e}", task.id);
+                return false;
+            }
+            if let Some(lead) = lead_seat.as_deref() {
                 let body = format!("core noted in Digest: {note}");
                 write_room_note(home, &task.place, lead, &body, None);
             }
+            true
         }
         To::Seat(target) => {
             let was = facts.get(target).cloned().unwrap_or_default();
@@ -714,7 +776,7 @@ fn execute_alert(
                 task.seats
                     .iter()
                     .rev()
-                    .find(|s| s.writes)
+                    .find(|s| s.writes && !ended.iter().any(|(w, _)| w == &s.session))
                     .map(|s| s.name.clone())
                     .unwrap_or_else(|| target_name.clone())
             } else {
@@ -734,10 +796,12 @@ fn execute_alert(
                     let _ = persist_watch(ledger, &task.id, episode, None);
                     let room_to = lead_seat.as_deref().unwrap_or(target.as_str());
                     write_room_note(home, &task.place, room_to, &room_base, Some(target));
+                    true
                 }
                 Err(DeliverErr::Skipped(e)) => {
                     rollback_episode(&task.id, prev_episode);
                     eprintln!("liveness: task {}: {e}", task.id);
+                    false
                 }
                 Err(DeliverErr::Failed(e)) => {
                     rollback_episode(&task.id, prev_episode);
@@ -745,6 +809,7 @@ fn execute_alert(
                     let room_to = lead_seat.as_deref().unwrap_or(target.as_str());
                     let body = format!("core could not act ({room_base}): {e}");
                     write_room_note(home, &task.place, room_to, &body, Some(target));
+                    false
                 }
             }
         }
@@ -851,11 +916,9 @@ fn persist_watch(
                 t.watch.alerts = episode.lines;
                 changed = true;
             }
+            // A new episode may read as an earlier one did: only a repeat of the same one is dropped.
             if let Some(ev) = event.clone()
-                && !t
-                    .history
-                    .iter()
-                    .any(|h| h.kind == ev.kind && h.note == ev.note)
+                && (changed || !(t.history.iter()).any(|h| h.kind == ev.kind && h.note == ev.note))
             {
                 t.history.push(ev);
                 changed = true;

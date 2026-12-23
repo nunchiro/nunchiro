@@ -141,6 +141,8 @@ pub(super) fn item_of(
             .find(|(s, v)| s.writes && v.state != SeatState::Ended)
             .map(|(s, _)| s.session.clone()),
         settled: signalled || verdict.is_some(),
+        ended: vec![],
+        told: false,
         gate_needs_verdict: gate,
         verdict,
         coordinator: lead.map(|(seat, f)| SeatView {

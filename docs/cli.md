@@ -1267,7 +1267,10 @@ the quoted lines of the conversation, the lead's background, the lines the user 
 documents, code and URLs. Only the place's lead seat and the user fill a package; a closed task's package is kept as it is.
 A quote is never edited: a wrong line is removed with `unquote` and the right one added. Only the user marks a
 you-will-see line (`approve`) or a mockup link (`--approved`) as approved; a lead is refused and asks the user.
-The package reaches a seat's first prompt through `task staff --prompt` (and the core's own Reviewer).
+The package reaches a seat's first prompt through `task staff --prompt`. The review message of a Reviewer that the core
+starts or replaces names the package's links, not its other parts. For a mockup it also says whether the user approved it,
+and asks the Reviewer to compare the result with it. When that message is over 65,536 bytes, the longer of the author's
+note and the review instructions is cut first; the links stay.
 
 ### `nunchiro task auto on|off`
 `nunchiro task auto on|off --project DIR` (ticket 1081, on by default) is one more owner's choice for a place. On, the core nudges a seat of an open task once

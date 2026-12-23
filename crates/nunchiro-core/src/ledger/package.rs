@@ -362,6 +362,16 @@ pub fn too_long(text: &str) -> String {
     )
 }
 
+/// What a seat reads of a link before its target: the kind, and the user's stored approval.
+pub(super) fn link_head(l: &Link) -> String {
+    let yes = if l.approved.is_some() {
+        ", approved by the user"
+    } else {
+        ""
+    };
+    format!("{}{yes}", l.kind)
+}
+
 /// The package as the seat's first prompt carries it, in full (outside the notes' cap). Empty when nothing but
 /// briefs is in it, so the prompt reads as before.
 pub fn block(p: &Package) -> String {
@@ -405,12 +415,7 @@ pub fn block(p: &Package) -> String {
     if !p.links.is_empty() {
         out += "Links:\n";
         for l in &p.links {
-            let yes = if l.approved.is_some() {
-                ", approved by the user"
-            } else {
-                ""
-            };
-            out += &format!("- {}{yes}: {}\n", l.kind, l.target);
+            out += &format!("- {}: {}\n", link_head(l), l.target);
         }
     }
     out

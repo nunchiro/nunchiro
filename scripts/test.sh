@@ -2,7 +2,8 @@
 # Ticket 1130 C9 (rubric p26 MD1): run a check command so it behaves the same inside a Nunchiro session as outside.
 #   sh scripts/test.sh COMMAND [ARGS...]      e.g. sh scripts/test.sh cargo test -p nunchiro-core some_test
 # Drops NUNCHIRO_SESSION, NUNCHIRO_TOKEN, NUNCHIRO_ARTIFACTS and NUNCHIRO_HOME (in a session that is the owner's home,
-# so nothing run here reaches ~/.nunchiro), and runs COMMAND outside the session's process tree: a double fork with
+# so nothing run here reaches ~/.nunchiro), CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION (false in a worker's session), and
+# runs COMMAND outside the session's process tree: a double fork with
 # setsid, so launchd is its parent (as scripts/measure/scorecard.py outside_holder does). Inside a session the holder
 # tests otherwise fail: the core refuses a peer that runs under a session holder (peer.rs).
 # stdout and stderr stream apart; the exit code is COMMAND's real exit (128+N when a signal N ended it), not the end of
@@ -22,7 +23,8 @@ import os, re, select, signal, subprocess, sys, time
 GRACE = 5  # seconds between TERM and KILL
 cmd = sys.argv[1:]
 env = {k: v for k, v in os.environ.items()
-       if k not in ("NUNCHIRO_SESSION", "NUNCHIRO_TOKEN", "NUNCHIRO_ARTIFACTS", "NUNCHIRO_HOME")}
+       if k not in ("NUNCHIRO_SESSION", "NUNCHIRO_TOKEN", "NUNCHIRO_ARTIFACTS", "NUNCHIRO_HOME",
+                    "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION")}
 # The mark of this run: in the environment of COMMAND, and so of all it starts that keeps its environment.
 MARK = "TEST_SH_RUN=%d-%d" % (os.getpid(), time.time_ns())
 env["TEST_SH_RUN"] = MARK.split("=", 1)[1]

@@ -385,3 +385,39 @@ fn a_replaced_run_is_out_of_its_forwarded_leads_reach_after_a_restart() {
     let repeated = s.find_session_by_receipt(Some(&lead.id), "r-1");
     assert_eq!(repeated.map(|s| s.id), Some(id));
 }
+
+/// A Reviewer moved to another account is sent the review message again, with the links of the task's package.
+#[test]
+fn a_replacement_reviewer_is_told_the_packages_mockups() {
+    use crate::ledger::review::review_tests::{link, names_the_links};
+    let (core, ledger, id) = standalone_run("reviewer-mockup");
+    let home = Home(core.lock().unwrap().home.clone());
+    let task = ledger.list().unwrap().remove(0).id;
+    ledger
+        .change_task_with_wakes(&task, |t, _| {
+            t.seats.push(
+                serde_json::from_value(serde_json::json!({
+                    "session": &id, "name": "Reviewer", "role": "Reviewer", "writes": false, "verdict": true,
+                    "at": 2, "kind": "codex", "brief_delivery": {"acked": false}
+                }))
+                .unwrap(),
+            );
+            Ok(true)
+        })
+        .unwrap();
+    link(&home.0, &task, "mockup", "docs/design/yes.html", true);
+    link(&home.0, &task, "mockup", "docs/design/no.html", false);
+    link(&home.0, &task, "doc", "docs/spec.md", false);
+    let moved = serve(&core, None, &id, Some("plan".into()), None);
+    let mut s = core.lock().unwrap();
+    let sent = moved.as_ref().ok().and_then(|r| match r {
+        Reply::Started { session, .. } => {
+            let meta = &s.entries[&session.id].meta;
+            let mut rows = meta.send_queue.iter().chain(meta.send_log.iter());
+            rows.next().map(|r| r.content.clone())
+        }
+        _ => None,
+    });
+    let _ = s.handle(Request::Stop);
+    names_the_links(&sent.unwrap_or_else(|| panic!("no message: {moved:?}")));
+}

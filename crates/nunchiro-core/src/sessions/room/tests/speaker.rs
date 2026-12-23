@@ -268,7 +268,7 @@ fn read_all(f: &mut Fix, seat: &str, total: usize) -> usize {
         }
         assert_eq!(
             read["more"],
-            format!("{left} more messages wait: run nunchiro agent check again")
+            format!("{left} more messages wait: run the same command again")
         );
         assert_eq!(kept, (1, true, false));
     }
@@ -279,6 +279,10 @@ fn read_all(f: &mut Fix, seat: &str, total: usize) -> usize {
 }
 #[test]
 fn a_full_inbox_is_read_in_parts_and_loses_nothing() {
+    assert_eq!(
+        crate::room::more(1),
+        "1 more message waits: run the same command again"
+    );
     full("who-many", &vec!["n".repeat(440); 8_000]);
 }
 #[test]

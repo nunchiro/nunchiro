@@ -364,7 +364,7 @@ fn check_reads_a_very_full_inbox_in_parts() {
         let left = 8_001 - ids.len();
         assert_eq!(
             more,
-            json!({"more": format!("{left} more messages wait: run nunchiro agent check again")})
+            json!({"more": format!("{left} more messages wait: run the same command again")})
         );
     }
     let want: Vec<_> = (1..=8_001).map(|n| format!("m{n}")).collect();

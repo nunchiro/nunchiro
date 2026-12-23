@@ -51,7 +51,7 @@ pub(crate) fn more(waiting: usize) -> String {
     } else {
         "messages wait"
     };
-    format!("{waiting} more {wait}: run nunchiro agent check again")
+    format!("{waiting} more {wait}: run the same command again")
 }
 /// One inbox read: half of what a client reads of a reply (`server/client.rs`), as a longer one is lost. The rest is
 /// for the fields a read adds.

@@ -708,7 +708,8 @@ there is none (the person must name a seat). Without `--thread` the message star
 words (`agent send <agent> <text>`) type into a terminal as before.
 
 Give a worker its first brief with `agent prompt`. Send a follow-up to a worker on the same Mac with `agent send --to`, so
-that the worker reads who sent it (`agent check` below); for a worker on another Mac use `agent prompt`. An unread message
+that the worker reads who sent it (`agent check` below); for a worker on another Mac use `agent prompt`. `--to person` is
+always the person's inbox: for a worker with the label `person`, give its session id. An unread message
 does not stop a text that is typed after it, so say the whole order in each one ("Fix average first. Then commit and
 push.").
 
@@ -747,8 +748,12 @@ prints about 4 MB at most. When more is unread, the last line says so, and the c
 When the stored facts are not clear, the sender is `another session`, never `the owner`. When the reader has a parent
 session, one line comes above the messages: `{"parent_session":"Your parent session is <id> (<label>)."}`. Both are worked
 out at each read and never saved. A body cannot add either one: it stays quoted inside its own JSON line. With no unread
-message nothing is printed. The API reply of `room_check` and the MCP tool `room_check` carry the same two fields. In a
-session that asks before each command, `nunchiro agent check` opens a card.
+message nothing is printed. In a session that asks before each command, `nunchiro agent check` opens a card.
+
+The API reply of `room_check` has the fields `parent_session`, `messages` (each with `sender`) and `more`. The MCP tool
+`room_check` returns the printed lines as a list: the parent line first, then the messages, then the `more` line. It is a
+list for one message too, when there is a parent line. One message with no other line is that object alone, and no unread
+message is an empty list.
 
 ### `nunchiro agent thread read <thread>`
 Prints every message of one thread in the room, read or not; the cursor does not move.

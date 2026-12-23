@@ -32,7 +32,8 @@ nunchiro agent send --to w1 "Fix average first. Then commit and push."
 
 The worker gets one fixed line and reads the message with `nunchiro agent check`, which says who sent it. An unread message
 does not stop a later typed one, so do not send only "commit and push". In a session that asks before each command,
-`nunchiro agent check` opens a card.
+`nunchiro agent check` opens a card. `--to person` is the owner's inbox: for a worker with the name `person`, use its
+session id.
 
 ## Busy workers and the send queue
 

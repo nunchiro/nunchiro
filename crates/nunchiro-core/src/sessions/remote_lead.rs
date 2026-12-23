@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
+    path::Path,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -254,32 +255,37 @@ fn begin(s: &mut Sessions, registry: &Registry, lead: &Caller, alias: &str) -> R
     let list = Request::Session(SessionReq::List);
     let request = s.remote_authorize(Some(lead), alias, None, &list)?;
     let master = machines::lead_master(s, alias, &request)?;
-    let ask = Ask {
-        lead: lead.clone(),
-        alias: alias.into(),
-        name: send_as(s, &lead.id, alias, None)?,
-        number: newest(s, &lead.id, alias).map_or(0, |q| q.number) + 1,
-        link: machines::link_key(s, alias),
-    };
+    let ask = next(s, lead, alias)?;
     let (number, home, registry) = (ask.number, s.home.clone(), registry.clone());
     thread::Builder::new()
-        .spawn(move || {
-            let master = master.and_then(|slot| machines::control_path(&home, slot).ok());
-            let sent = machines::send(&home, &ask.alias, request, master.as_deref());
-            let Ok(mut s) = registry.lock() else { return };
-            s.remote.asking -= 1;
-            let given = settle(&mut s, &ask, sent);
-            drop(s);
-            if given {
-                crate::pty::wake_windows();
-            }
-        })
+        .spawn(move || carry(&home, &registry, &ask, request, master))
         .map_err(|e| format!("machine {alias}: not asked: {e}"))?;
     s.remote.asking += 1; // the thread needs the lock this caller holds to count down
     if let Some(q) = newest(s, &lead.id, alias) {
         (q.number, q.running) = (number, true);
     }
     Ok(number)
+}
+fn next(s: &mut Sessions, lead: &Caller, alias: &str) -> Result<Ask, String> {
+    Ok(Ask {
+        lead: lead.clone(),
+        alias: alias.into(),
+        name: send_as(s, &lead.id, alias, None)?,
+        number: newest(s, &lead.id, alias).map_or(0, |q| q.number) + 1,
+        link: machines::link_key(s, alias),
+    })
+}
+/// The question's own thread: its ssh, off the lock, and then its answer.
+fn carry(home: &Path, registry: &Registry, ask: &Ask, request: Request, master: Option<usize>) {
+    let master = master.and_then(|slot| machines::control_path(home, slot).ok());
+    let sent = machines::send(home, &ask.alias, request, master.as_deref());
+    let Ok(mut s) = registry.lock() else { return };
+    s.remote.asking -= 1;
+    let changed = settle(&mut s, ask, sent);
+    drop(s);
+    if changed {
+        crate::pty::wake_windows();
+    }
 }
 fn newest<'a>(s: &'a mut Sessions, lead: &str, alias: &str) -> Option<&'a mut Question> {
     let entry = s.entries.get_mut(lead)?;

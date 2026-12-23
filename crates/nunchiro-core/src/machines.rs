@@ -27,7 +27,7 @@ pub use channel::{
     Channel, ChannelState, PROTOCOL, accepts, control_path, core_in_ssh_login,
     login_session_matters, parse_relay_envelope, private_dir, relay_accepts, ssh_login,
 };
-pub(crate) use channel::{clean, learn_peer, link_key};
+pub(crate) use channel::{clean, lead_master, learn_peer, link_key};
 pub use policy::LinkAccess;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -504,17 +504,6 @@ fn channel_master(
         }
         _ => Ok(None),
     }
-}
-/// `channel_master` for a Lead's request. An edited address is read at the next connection, so until then the open
-/// channel may still reach the Mac of the old one.
-pub(crate) fn lead_master(
-    sessions: &Sessions,
-    alias: &str,
-    request: &Request,
-) -> Result<Option<usize>, String> {
-    let current =
-        (sessions.remote.channels.get(alias)).is_some_and(|c| c.link == link_key(sessions, alias));
-    Ok(channel_master(sessions, alias, request)?.filter(|_| current))
 }
 pub(crate) fn dispatch(
     registry: &Mutex<Sessions>,
@@ -1990,4 +1979,4 @@ pub(crate) fn up_slot(sessions: &Sessions, alias: &str) -> Result<usize, String>
 }
 
 #[cfg(test)]
-mod compatibility_tests;
+pub(crate) mod compatibility_tests;

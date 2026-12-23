@@ -2,7 +2,11 @@
 //! `nunchiro machine relay --stream`, which pushes the remote core's rows whenever they change; one-shot
 //! requests ride the same master through `ControlPath`. Every relay line is untrusted data: it can only
 //! replace the cached rows of its own alias, never answer or approve anything here.
-use crate::{api::Session, sessions::Sessions, store};
+use crate::{
+    api::{Request, Session},
+    sessions::Sessions,
+    store,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -167,6 +171,16 @@ pub(crate) fn link_key(s: &Sessions, alias: &str) -> String {
     let generation = s.remote.routes.generations.get(alias).unwrap_or(&0);
     let c = s.machine_config(alias);
     format!("{generation} {:?} {:?} {:?}", c.host, c.user, c.port)
+}
+/// `channel_master` for a Lead's request. An edited address is read at the next connection, so until then the open
+/// channel may still reach the Mac of the old one.
+pub(crate) fn lead_master(
+    s: &Sessions,
+    alias: &str,
+    request: &Request,
+) -> Result<Option<usize>, String> {
+    let current = (s.remote.channels.get(alias)).is_some_and(|c| c.link == link_key(s, alias));
+    Ok(super::channel_master(s, alias, request)?.filter(|_| current))
 }
 impl Channel {
     pub(super) fn new(slot: usize) -> Self {

@@ -1234,6 +1234,47 @@ fn a_project_that_had_a_hosted_remote_keeps_the_card_once_the_host_is_gone() {
     g.end();
 }
 
+/// A session's `turn-budget` and `context-handover` commands are answered as the other removed limits are: ignored with
+/// exit 0. No stored rule, no playbook line and no Lead changes for them.
+#[test]
+fn an_agents_removed_limit_commands_change_nothing() {
+    let g = Gaps::new("coord-gone", &[], &[]);
+    let ledger = || -> Value {
+        serde_json::from_slice(&fs::read(g.home.join("ledger.json")).unwrap()).unwrap()
+    };
+    let playbook = || fs::read_to_string(g.proj.join(".nunchiro/playbook.toml")).unwrap();
+    let sessions = || {
+        let r = raw(&g.home, &g.owner, json!({"op":"snapshot"}));
+        let all = r["Ok"]["sessions"].as_array().unwrap().clone();
+        all.iter()
+            .map(|s| (s["id"].clone(), s["turnover"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = (ledger(), playbook(), sessions());
+    for (op, text) in [("turn-budget", "1"), ("context-handover", "50")] {
+        let out = std::process::Command::new(home::cli::path())
+            .args(["task", op, text, "--project"])
+            .arg(&g.proj)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &g.home)
+            .env("NUNCHIRO_HOME", &g.home)
+            .env("NUNCHIRO_SESSION", &g.coord)
+            .env("NUNCHIRO_TOKEN", &g.coord_token)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && said.contains(&format!("{op} was removed and is ignored.")),
+            "{op}: {out:?}"
+        );
+    }
+    assert_eq!((ledger(), playbook(), sessions()), before);
+    assert!(before.2.iter().all(|(_, turnover)| turnover.is_null()));
+    assert!(!output(&g.home, &g.coord).contains("handoff.md"));
+    g.end();
+}
+
 /// A session that checked out its own branch before the user's first rule does not get that branch taken for the
 /// default one: the real default branch, of another name than main, still waits for the user's card.
 #[test]

@@ -102,7 +102,6 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
 ) -> std::ops::ControlFlow<Response, Request> {
     use crate::machines::PreLockRoute;
     use std::ops::ControlFlow;
-    crate::machines::heavy::before_ask(home, &request);
     match crate::machines::classify_pre_lock(owner, request, |req| {
         lock()
             .ok()

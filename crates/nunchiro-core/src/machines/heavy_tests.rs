@@ -19,12 +19,27 @@ fn on(power: &str) -> SystemHealth {
         ..Default::default()
     }
 }
-fn ask(event: &str) -> Request {
-    Request::Session(SessionReq::Hook {
-        id: "s1".into(),
-        event: event.into(),
-        payload: serde_json::Value::Null,
-    })
+fn scratch() -> PathBuf {
+    let home = std::env::temp_dir().join(format!("ns-heavy-{}", crate::store::new_id().unwrap()));
+    std::fs::create_dir_all(&home).unwrap();
+    home
+}
+/// When the last readings were taken, once no refresh runs.
+fn settled(home: &Path) -> Option<Instant> {
+    let began = Instant::now();
+    loop {
+        let all = READINGS.lock().unwrap();
+        let readings = &all[home];
+        if !readings.refreshing {
+            return readings.last.as_ref().map(|(at, _)| *at);
+        }
+        drop(all);
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "the refresh does not end"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// 12 cores: two slots by themselves.
@@ -64,38 +79,62 @@ fn the_number_and_what_set_it() {
     }
 }
 
-/// The readings are taken only for a rule that needs them and serve the asks that follow; settings that cannot be read
-/// leave the automatic number.
+/// The readings are taken only for a rule that needs them, beside the ask, and serve the asks that follow; settings
+/// that cannot be read leave the automatic number.
 #[test]
 fn an_ask_measures_only_for_a_rule_and_not_each_time() {
-    let home = std::env::temp_dir().join(format!("ns-heavy-{}", crate::store::new_id().unwrap()));
-    std::fs::create_dir_all(&home).unwrap();
-    let taken = || LAST.lock().unwrap().get(&home).map(|(at, _)| *at);
+    let home = scratch();
     let automatic = slots(&home);
-
-    before_ask(&home, &ask("MacWait"));
-    assert_eq!(taken(), None, "no rule needs a reading");
-
     let mut file = policy::MetaFileV2::new();
     file.this_machine.heavy_jobs = Some(3);
     file.this_machine.disk_low_gb = Some(u32::MAX);
+    file.this_machine.when = Some(vec![rule("memory_tight", 2)]);
+    policy::save_v2(&home, &file).unwrap();
+    assert_eq!(slots(&home), 3);
+    assert!(
+        !READINGS.lock().unwrap().contains_key(&home),
+        "no rule needs a reading"
+    );
+
     file.this_machine.when = Some(vec![rule("disk_low", 2)]);
     policy::save_v2(&home, &file).unwrap();
-    before_ask(&home, &ask("MacDone"));
-    assert_eq!(taken(), None, "only a call that asks for a slot");
     assert_eq!(slots(&home), 3, "a missing reading is no condition");
-    before_ask(&home, &ask("MacWait"));
-    let first = taken().expect("a rule needs the readings");
+    let first = settled(&home).expect("a rule needs the readings");
     assert_eq!(slots(&home), 2);
-    before_ask(&home, &ask("MacWait"));
-    assert_eq!(taken(), Some(first), "measured again at once");
+    assert_eq!(settled(&home), Some(first), "measured again at once");
     if let Some(old) = Instant::now().checked_sub(FRESH) {
-        LAST.lock().unwrap().get_mut(&home).unwrap().0 = old;
-        before_ask(&home, &ask("MacWait"));
-        assert_ne!(taken(), Some(old), "an old reading stayed");
+        let mut all = READINGS.lock().unwrap();
+        all.get_mut(&home).unwrap().last.as_mut().unwrap().0 = old;
+        drop(all);
+        assert_eq!(slots(&home), 2, "the last readings serve until new ones");
+        assert_ne!(settled(&home), Some(old), "an old reading stayed");
     }
 
     std::fs::write(policy::path_v2(&home), "{").unwrap();
     assert_eq!(slots(&home), automatic);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// A reading that never answers, as from a stuck disk, holds one thread: no ask waits and none starts another.
+#[test]
+fn a_stuck_reading_holds_one_thread_and_no_ask() {
+    let home = scratch();
+    let (free, stuck) = std::sync::mpsc::channel::<()>();
+    refresh(&home, move |_| {
+        let _ = stuck.recv();
+        on("battery")
+    });
+    for _ in 0..50 {
+        refresh(&home, |_| panic!("a second refresh beside the stuck one"));
+    }
+    assert!(READINGS.lock().unwrap()[&home].last.is_none());
+    free.send(()).unwrap();
+    assert!(settled(&home).is_some());
+    // One that fails does not end the refreshes for good.
+    READINGS.lock().unwrap().get_mut(&home).unwrap().last = None;
+    refresh(&home, |_| panic!("a reading that fails (expected)"));
+    assert_eq!(settled(&home), None);
+    refresh(&home, |_| on("ac"));
+    assert!(settled(&home).is_some());
     std::fs::remove_dir_all(home).unwrap();
 }

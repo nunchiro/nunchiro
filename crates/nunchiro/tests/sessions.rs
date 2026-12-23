@@ -2106,7 +2106,17 @@ fn a_new_seat_is_held_under_memory_pressure() {
     }
 }
 
-/// A core with one working seat, whose memory reading the test changes, asked for this Mac's line for heavy work.
+/// In place of `pmset`: the power source and the wait are read before the wait, as a slow reading's are.
+const FAKE_PMSET: &str = r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+source=$(cat power) seconds=$(cat seconds)
+echo reading >> starts
+sleep "$seconds"
+printf "Now drawing from '%s'\n -InternalBattery-0 (id=1)\t50%%; charging; present: true\n" "$source"
+"#;
+
+/// A core with one working seat, whose memory and power readings the test changes, asked for this Mac's line for heavy
+/// work.
 struct HeavyLine {
     h: Harness,
     seat: String,
@@ -2116,7 +2126,16 @@ impl HeavyLine {
     fn new() -> Self {
         let mac = home::short("mem");
         std::fs::write(mac.join("level"), "1").unwrap();
-        let h = under_pressure(mac.join("level").to_str().unwrap());
+        let pmset = mac.join("pmset");
+        std::fs::write(&pmset, FAKE_PMSET).unwrap();
+        std::fs::set_permissions(&pmset, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut command = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
+        command
+            .arg("serve")
+            .env("NUNCHIRO_TEST_MEMORY_PRESSURE", mac.join("level"))
+            .env("NUNCHIRO_TEST_PMSET", &pmset);
+        let h = Harness::with_command(None, command);
         let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
             panic!("no seat");
         };
@@ -2125,11 +2144,47 @@ impl HeavyLine {
             seat: session.id,
             mac,
         };
+        line.power("AC Power", "0");
         line.hook("UserPromptSubmit", "");
         line
     }
     fn memory(&self, level: &str) {
         std::fs::write(self.mac.join("level"), level).unwrap();
+    }
+    /// What `pmset` answers from now on, and after how many seconds.
+    fn power(&self, source: &str, seconds: &str) {
+        std::fs::write(self.mac.join("power"), source).unwrap();
+        std::fs::write(self.mac.join("seconds"), seconds).unwrap();
+    }
+    /// How many times `pmset` was started.
+    fn readings(&self) -> usize {
+        std::fs::read_to_string(self.mac.join("starts")).map_or(0, |s| s.lines().count())
+    }
+    /// `nunchiro hook mac` for a `Bash` call, as an agent runs it, from another session with a turn under way.
+    fn bash(&self, command: &str) -> Child {
+        use std::io::Write;
+        let s = print_env(&self.h, &["NUNCHIRO_TOKEN"]);
+        self.h.wait_text(&s.id, "NUNCHIRO_TOKEN:");
+        let out = self.h.read(&s.id);
+        let token = out.split("NUNCHIRO_TOKEN:").nth(1).unwrap();
+        let token = token.lines().next().unwrap().trim_end();
+        self.h.request(Request::Session(SessionReq::Hook {
+            id: s.id.clone(),
+            event: "UserPromptSubmit".into(),
+            payload: serde_json::json!({}),
+        }));
+        let mut hook = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+            .args(["hook", "mac"])
+            .env("NUNCHIRO_HOME", &self.h.home)
+            .env("NUNCHIRO_SESSION", &s.id)
+            .env("NUNCHIRO_TOKEN", token)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let call = serde_json::json!({"tool_use_id": "b1", "tool_input": {"command": command}});
+        let mut stdin = hook.stdin.take().unwrap();
+        stdin.write_all(call.to_string().as_bytes()).unwrap();
+        hook
     }
     fn hook(&self, event: &str, call: &str) -> Reply {
         self.h.request(Request::Session(SessionReq::Hook {
@@ -2217,10 +2272,59 @@ fn an_active_rule_narrows_the_heavy_line_of_this_mac() {
     }}));
     // No disk has this much free: the condition is active now.
     line.policy(serde_json::json!({"op": "set", "disk_low_gb": u32::MAX}));
-    assert!(!line.goes("c3"), "the rule leaves one slot, and c1 has it");
+    // The snapshot takes a reading, which the next call uses.
     assert_eq!(line.shown(), (1, "condition".into()));
+    assert!(!line.goes("c3"), "the rule leaves one slot, and c1 has it");
     line.done("c1");
     assert!(line.goes("c3"));
+}
+
+/// The readings behind a rule never hold a call. While `pmset` hangs, the real hook command gets its answer within its
+/// own limit and stays in line; without an answer it would let the build run. A light call takes no reading.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_slow_reading_lets_no_heavy_call_past_the_line() {
+    let line = HeavyLine::new();
+    line.policy(serde_json::json!({"op": "set", "heavy_jobs": 1}));
+    assert!(line.goes("c1"));
+    line.power("AC Power", "30");
+    line.policy(serde_json::json!({"op": "when", "action": {
+        "op": "add", "rule": {"if": "on_battery", "set": {"heavy_jobs": 1}},
+    }}));
+
+    let mut build = line.bash("cargo test");
+    let asked = Instant::now();
+    while asked.elapsed() < Duration::from_secs(5) {
+        assert!(
+            build.try_wait().unwrap().is_none(),
+            "the build ran beside c1 after {:?}",
+            asked.elapsed()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(line.readings(), 1, "one reading at a time");
+    line.done("c1");
+    home::wait_for("the build goes", Duration::from_secs(10), || {
+        build.try_wait().unwrap().is_some()
+    });
+}
+
+/// Only a heavy call needs the number, so a light one starts no reading.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_light_call_takes_no_reading() {
+    let line = HeavyLine::new();
+    line.policy(serde_json::json!({"op": "when", "action": {
+        "op": "add", "rule": {"if": "on_battery", "set": {"heavy_jobs": 1}},
+    }}));
+    let mut light = line.bash("git status");
+    assert!(light.wait().unwrap().success());
+    assert_eq!(line.readings(), 0);
+    let mut heavy = line.bash("cargo test");
+    assert!(heavy.wait().unwrap().success());
+    home::wait_for("a heavy call's reading", Duration::from_secs(10), || {
+        line.readings() > 0
+    });
 }
 
 /// The owner starts a held seat anyway; a session's own token cannot, even with the owner's word for it.

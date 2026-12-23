@@ -209,7 +209,8 @@ pub struct Ask<'a> {
     pub call: &'a str,
     pub command: &'a str,
     pub place: &'a Path,
-    pub slots: usize,
+    /// How many heavy jobs run at once now; asked only for a heavy command.
+    pub slots: &'a dyn Fn() -> usize,
     pub now: u64,
 }
 
@@ -255,7 +256,7 @@ pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) ->
             now_please: false,
         }),
     }
-    admit(line, a.slots, one, a.now);
+    admit(line, (a.slots)(), one, a.now);
     if line.running.iter().any(mine) {
         return Turn::Go;
     }
@@ -347,7 +348,7 @@ mod tests {
             call: "c1",
             command,
             place,
-            slots: 1,
+            slots: &|| 1,
             now,
         }
     }
@@ -440,13 +441,13 @@ mod tests {
         let (p, q) = (PathBuf::from("/p"), PathBuf::from("/q"));
         let one = |place: &Path| place == Path::new("/p");
         let mut a = asking(&h, "s1", "cargo test", &p, 1);
-        a.slots = 4;
+        a.slots = &|| 4;
         assert_eq!(ask(&a, &LIVE, &one), Turn::Go);
         let mut b = asking(&h, "s2", "cargo test", &p, 2);
-        b.slots = 4;
+        b.slots = &|| 4;
         assert_eq!(ask(&b, &LIVE, &one), Turn::Wait(1));
         let mut c = asking(&h, "s3", "cargo test", &q, 3);
-        c.slots = 4;
+        c.slots = &|| 4;
         assert_eq!(ask(&c, &LIVE, &one), Turn::Go);
         std::fs::remove_dir_all(h).unwrap();
     }

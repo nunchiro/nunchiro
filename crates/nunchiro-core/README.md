@@ -78,9 +78,9 @@ including when process inspection fails or the leader has exited. Exit observati
 signal that group again once the leader has been reaped. Launch probes use the same ordering.
 
 Claude gets a generated `--session-id`, or the explicitly requested `--resume` ID. Codex identity
-comes from SessionStart or read-only inspection of rollout files opened by its own process tree
-(macOS `ps`/`lsof`). Discovery requires exactly one CLI rollout with matching cwd and a valid ID;
-it never guesses the latest global transcript. The fallback is fixture-tested; real Codex fallback
+comes from SessionStart or read-only inspection of the rollout file its own process tree has open for
+writing (macOS `ps`/`lsof`). Discovery requires exactly one CLI rollout with matching cwd and a valid ID
+that no other session had; until then the identity stays unknown. It never guesses the latest global transcript. The fallback is fixture-tested; real Codex fallback
 compatibility has not been verified on this host because live quota had no headroom.
 
 ## Transport and extension points

@@ -1,0 +1,1 @@
+- A new Codex session no longer takes the conversation of an earlier one in the same folder: it does not show that one's answers or its "done". Until Codex starts its own conversation, the chat says that the agent has not reported its session id.

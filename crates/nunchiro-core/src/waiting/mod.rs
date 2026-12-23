@@ -79,7 +79,7 @@ pub struct Observer {
     /// Ticket 1010: Claude's fast mode pause notice on the last screen read (`claude_modes::fast_read`): one that stays
     /// up is read once.
     pub fast_notice: Option<String>,
-    /// Idle CPU: set once the agent's session id is known, which ends the Codex identity watch (`identity::watch`).
+    /// Idle CPU: set once the agent itself told its session id, which ends the Codex identity watch (`identity::watch`).
     pub identified: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 /// An interrupt key the core wrote: the screen may end the turn it stopped, and no other.
@@ -176,7 +176,7 @@ impl Observer {
                 .quiet_since
                 .is_none_or(|t| t.elapsed() < startup_quiet())
     }
-    /// Idle CPU: the agent's session id is known; the Codex identity watch ends.
+    /// Idle CPU: the agent told its session id; the Codex identity watch ends.
     pub(crate) fn identify(&self) {
         self.identified
             .store(true, std::sync::atomic::Ordering::SeqCst);

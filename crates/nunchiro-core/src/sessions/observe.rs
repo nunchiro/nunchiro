@@ -738,7 +738,7 @@ impl Sessions {
             if !main
                 || !source_ok
                 || !verify_hook_cwd(&entry.meta.cwd, payload)
-                || self.claude_id_in_use(agent_id)
+                || self.conversation_in_use(AgentKind::Claude, agent_id)
                 || waiting::transcript::claude_transcript_predates_session(&entry.meta, agent_id)
             {
                 return Err("Claude session id changed".into());
@@ -759,6 +759,23 @@ impl Sessions {
                 return Err("token conversation limit reached".into());
             }
         }
+        let found = payload[crate::identity::FOUND] == true;
+        if entry.meta.kind == AgentKind::Codex && changed {
+            // A helper of the agent is in a conversation of its own.
+            if !main {
+                return Ok(None);
+            }
+            // A look that was on its way when the agent told its id comes too late.
+            if found
+                && (entry
+                    .observer
+                    .identified
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    || self.conversation_in_use(AgentKind::Codex, agent_id))
+            {
+                return Err("that Codex conversation is another session's".into());
+            }
+        }
         let transcript = if main && let Some(path) = payload["transcript_path"].as_str() {
             let mut candidate = entry.meta.clone();
             candidate.agent_session_id = Some(agent_id.into());
@@ -766,6 +783,10 @@ impl Sessions {
         } else {
             None
         };
+        // The agent told its id itself: the watch has nothing left to look for.
+        if !found && main {
+            entry.observer.identify();
+        }
         Ok(Some((agent_id.into(), changed, transcript)))
     }
     /// Token-origin record for a Claude session's current conversation when detaching it on adoption.
@@ -779,14 +800,14 @@ impl Sessions {
         })?
     }
     /// Whether any session row (current or prior), pending close, token record, or historical `ran` entry owns `agent_id`.
-    fn claude_id_in_use(&self, agent_id: &str) -> bool {
+    fn conversation_in_use(&self, kind: AgentKind, agent_id: &str) -> bool {
         self.board_entries()
-            .any(|e| e.meta.kind == AgentKind::Claude && e.meta.owns_agent_session_id(agent_id))
+            .any(|e| e.meta.kind == kind && e.meta.owns_agent_session_id(agent_id))
             || self
                 .token_origins
                 .conversations
                 .iter()
-                .any(|t| t.kind == AgentKind::Claude && t.conversation == agent_id)
+                .any(|t| t.kind == kind && t.conversation == agent_id)
             || self.ran.lock().map_or(true, |r| r.contains(agent_id))
     }
     /// Commits a previously validated `SessionStart` adoption without clearing outside taint or grants.
@@ -828,7 +849,6 @@ impl Sessions {
             entry.observer.transcript = None;
             entry.observer.search_soon(std::time::Instant::now());
         }
-        entry.observer.identify();
         self.save()
     }
     /// Handles a session hook event and observes any resulting state transition right away so back-to-back

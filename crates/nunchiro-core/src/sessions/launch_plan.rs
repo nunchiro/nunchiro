@@ -1603,12 +1603,12 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
         if entry.root_dir.file_name() != Some(std::ffi::OsStr::new(name)) {
             return refuse(name, "its folder has another name than the skill");
         }
-        if let Some(old) = &launch.runtime.row {
-            match old.pins.get(name) {
-                Some(pin) if *pin == entry.sha256 => {}
-                Some(_) => return refuse(name, "it changed after this session first started"),
-                None => return refuse(name, "it was added after this session first started"),
-            }
+        if let Some(old) = &launch.runtime.row
+            && old.pins.get(name) != Some(&entry.sha256)
+        {
+            let new = "it was not part of this session when it first started";
+            let changed = |_| "it changed after this session first started";
+            return refuse(name, old.pins.get(name).map_or(new, changed));
         }
         mounts.push(entry.clone());
     }

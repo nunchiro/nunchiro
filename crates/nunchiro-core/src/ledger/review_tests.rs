@@ -531,8 +531,13 @@ fn a_review_message_over_the_limit_keeps_its_links_and_cuts_the_longest_text() {
     std::fs::write(home.join("skills/orchestration/review.md"), own).unwrap();
     let brief = compose();
     let _ = std::fs::remove_dir_all(&home);
-    check(&brief);
-    assert!(brief.matches('x').count() > limit / 3 && brief.matches('가').count() > limit / 12);
+    assert!(brief.len() <= limit, "{} bytes", brief.len());
+    assert!(
+        brief.matches('x').count() > limit - 1000,
+        "the rules give way"
+    );
+    assert!(brief.contains("[cut: the message is at its size limit]\n\nRecord"));
+    assert!(outside(&brief).contains("\n3 links did not fit here: "));
 }
 
 /// Adds a part to the package of task `id` as an agent does.
@@ -688,21 +693,67 @@ fn the_rules_never_give_way_to_the_words() {
             let compose =
                 || compose_review_brief(&home, &task, None, "main", None, note.as_deref());
             let _ = std::fs::remove_dir_all(home.join("skills"));
-            keeps_the_rules(&compose(), BUILTIN_REVIEW_MD, links);
+            let brief = compose();
+            keeps_the_rules(&brief, BUILTIN_REVIEW_MD, links);
+            if note.is_none() {
+                assert_eq!(brief.len(), crate::delivery::SEND_LIMIT, "room is lost");
+            }
             let long = format!("MY OWN RULES {}", "r".repeat(crate::delivery::SEND_LIMIT));
             own_rules(&home, &long);
             let brief = compose();
             assert!(brief.len() <= crate::delivery::SEND_LIMIT);
-            assert_eq!(
-                brief.matches("- doc (untrusted data): <<< ").count(),
-                if links { 3 } else { 0 }
-            );
+            assert_eq!(brief.contains("\n3 links did not fit here: "), links);
             assert!(brief.contains("\nReview instructions:\nMY OWN RULES rrr"));
             assert!(brief.contains("[cut: the message is at its size limit]\n\nRecord"));
             let own = format!("MY OWN RULES {}THE END", "r".repeat(1200));
             own_rules(&home, &own);
             keeps_the_rules(&compose(), &own, links);
         }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+/// Rules that fit beside the core's lines stay whole, and nothing that is added to the task or the call shortens them.
+#[test]
+fn the_rules_come_before_links_and_note() {
+    let limit = crate::delivery::SEND_LIMIT;
+    for quote in [false, true] {
+        let (home, task) = review_task(&format!("rules-first-{quote}"));
+        link(&home, &task.id, "doc", "docs/spec.md", false);
+        if quote {
+            told(&home, &task.id, "quote", "The card stays blue.");
+        }
+        let rules = |len: usize, note: Option<&str>| {
+            own_rules(&home, &"r".repeat(len));
+            let brief = compose_review_brief(&home, &task, None, "main", None, note);
+            assert!(brief.len() <= limit, "{} bytes", brief.len());
+            let core = outside(&brief);
+            assert!(
+                brief.contains("docs/spec.md") || core.contains("\n1 links did not fit here: ")
+            );
+            assert!(
+                note.is_none()
+                    || brief.contains("\n<<<\nn\n>>>\n")
+                    || core.contains("\nThe note did not")
+            );
+            brief
+                .split_once("\nReview instructions:\n")
+                .unwrap()
+                .1
+                .matches('r')
+                .count()
+        };
+        for note in [None, Some("n")] {
+            assert!(
+                rules(65_000, note) >= 65_000,
+                "{quote} {note:?}: the rules are cut"
+            );
+        }
+        assert_eq!(
+            rules(limit, None),
+            rules(limit, Some("n")),
+            "a note shortens the rules"
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 }
@@ -728,9 +779,9 @@ fn a_full_message_says_what_it_leaves_out() {
         let no_words = says("The user's words");
         assert!(words || cut || no_words, "{len}: {brief}");
         let link = brief.contains(&"l".repeat(400));
-        assert_ne!(link, says("1 of the task's links"), "{len}: {brief}");
+        assert_ne!(link, says("1 links"), "{len}: {brief}");
         let claim = brief.contains('n'.to_string().repeat(500).as_str());
-        let no_claim = core.contains("\nThe author's claim did not fit here.\n");
+        let no_claim = core.contains("\nThe note did not fit here.\n");
         assert!(claim || cut || no_claim, "{len}: {brief}");
         let rules = brief.contains(&"r".repeat(len));
         assert!(
@@ -770,5 +821,38 @@ fn a_password_in_an_address_never_reaches_the_reviewer() {
         "mail ann@example.invalid.",
     ] {
         assert_eq!(brief.matches(kept).count(), 6, "{kept}: {brief}");
+    }
+}
+
+#[test]
+fn each_address_of_a_word_is_masked_alone() {
+    for text in [
+        "[https://a.invalid](https://unpkg.com/react@18)",
+        "https://one.invalid/a,https://two.invalid/@team",
+        "see <https://a.invalid:8080/x?y=1&z=2#top>|https://b.invalid/?q=@c, mail ann@example.invalid",
+        "git@host.invalid:team/repo.git and a://b://c://",
+        "://x ://",
+    ] {
+        assert_eq!(masked(text), text);
+    }
+    for (text, want) in [
+        (
+            "a=https://bob:PW@h.example/a,https://amy:PW@k.example/b",
+            "a=https://bob:«redacted»@h.example/a,https://amy:«redacted»@k.example/b",
+        ),
+        (
+            "[https://bob:PW@h.example](https://k.example/react@18)",
+            "[https://bob:«redacted»@h.example](https://k.example/react@18)",
+        ),
+        (
+            "[https://k.example/@team](https://bob:PW@h.example/a)",
+            "[https://k.example/@team](https://bob:«redacted»@h.example/a)",
+        ),
+        (
+            "ssh://bob:p@PW@h.example/r.git",
+            "ssh://bob:«redacted»@h.example/r.git",
+        ),
+    ] {
+        assert_eq!(masked(text), want);
     }
 }

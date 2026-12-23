@@ -1674,7 +1674,7 @@ fn a_refused_skill_of_a_started_session_gets_a_true_reason() {
     pins(&mut launch, None);
     let said = refused(&launch, "inspect");
     assert!(
-        said.ends_with("it was added after this session first started"),
+        said.ends_with("it was not part of this session when it first started"),
         "{said}"
     );
     pins(&mut launch, Some("another"));

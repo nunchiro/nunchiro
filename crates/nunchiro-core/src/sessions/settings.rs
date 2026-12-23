@@ -3,13 +3,26 @@ use super::*;
 #[path = "linked_worktree.rs"]
 pub(super) mod linked_worktree; // which project's switches a session reads, a linked git worktree's included
 impl Sessions {
-    // v1a-09: edits the file as it is now (not the copy read at start), changes only the patched keys and keeps
-    // any other key, then writes atomically; the running core follows only after the write succeeded.
-    pub(crate) fn quit_settings(&mut self, edit: impl Into<Edit>) -> Response {
-        let (patch, expected) = match edit.into() {
+    /// The patch and the reviewed file's hash, when each setting that the patch expects still has the value its writer
+    /// read. It compares with the settings that every reply shows, not with the file: a hand edit of the file is in no
+    /// reply, so it would refuse every save until the next start.
+    fn unchanged(&self, edit: Edit) -> Result<(LifetimePatch, Option<String>), String> {
+        let (patch, reviewed) = match edit {
             Edit::Direct(patch) => (patch, None),
             Edit::Reviewed(patch, hash) => (patch, Some(hash)),
         };
+        for (key, tag) in patch.expected.iter().flatten() {
+            if self.settings.features.get(key).and_then(feature_tag) != *tag {
+                return Err("setting_changed".into());
+            }
+        }
+        Ok((patch, reviewed))
+    }
+
+    // v1a-09: edits the file as it is now (not the copy read at start), changes only the patched keys and keeps
+    // any other key, then writes atomically; the running core follows only after the write succeeded.
+    pub(crate) fn quit_settings(&mut self, edit: impl Into<Edit>) -> Response {
+        let (patch, expected) = self.unchanged(edit.into())?;
         let override_dir = self.home.join("skills/orchestration");
         // The window's read on opening Settings: nothing to write.
         if patch.lifetime.is_none()
@@ -660,6 +673,34 @@ impl From<LifetimePatch> for Edit {
         Self::Direct(patch)
     }
 }
+
+/// The keys and tags of one reply together; past it the reply has no tags at all, so a valid file with many long names
+/// cannot push the reply over its size limit.
+const FEATURE_TAGS_MAX: usize = 64 * 1024;
+
+/// A stored `null` reads as absent everywhere, so it has no tag.
+fn feature_tag(value: &serde_json::Value) -> Option<String> {
+    (!value.is_null()).then(|| crate::queue::library::etag(value))
+}
+
+fn feature_tags(
+    features: &BTreeMap<String, serde_json::Value>,
+) -> Option<BTreeMap<String, String>> {
+    let mut size = 0;
+    let mut tags = BTreeMap::new();
+    for (key, value) in features {
+        let Some(tag) = feature_tag(value) else {
+            continue;
+        };
+        size += key.len() + tag.len();
+        if size > FEATURE_TAGS_MAX {
+            return None;
+        }
+        tags.insert(key.clone(), tag);
+    }
+    Some(tags)
+}
+
 fn settings_reply(s: &Settings, override_dir: &Path) -> Response {
     Ok(Reply::QuitSettings {
         settings: LifetimeSettings {
@@ -674,6 +715,7 @@ fn settings_reply(s: &Settings, override_dir: &Path) -> Response {
             orchestration: s.orchestration,
             orchestration_override: override_dir.to_owned(),
             features: s.features.clone(),
+            feature_tags: feature_tags(&s.features),
             worktrees_dir: s.worktrees_dir.clone(),
             shell_env_error: crate::user_env::error(), // ticket 260
             secret_env_names: crate::user_env::secret_names(), // ticket 1008

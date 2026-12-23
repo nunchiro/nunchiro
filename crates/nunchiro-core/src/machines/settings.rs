@@ -46,6 +46,7 @@ pub(crate) fn check_quit_patch(patch: &LifetimePatch) -> Result<bool, String> {
         worktrees_dir,
         features,
         extensions_confirmed,
+        expected,
     } = patch;
 
     if start_at_login.is_some() {
@@ -63,13 +64,12 @@ pub(crate) fn check_quit_patch(patch: &LifetimePatch) -> Result<bool, String> {
     if usage_allow_link.is_some() {
         return Err("usage_allow_link is a local folder grant and cannot run remotely".into());
     }
-    if let Some(map) = features {
-        for key in map.keys() {
-            if !ALLOWED_FEATURE_KEYS.contains(&key.as_str()) {
-                return Err(format!(
-                    "setting key {key:?} is local-only or not allowed on a remote machine"
-                ));
-            }
+    let written = features.iter().flat_map(|map| map.keys());
+    for key in written.chain(expected.iter().flat_map(|map| map.keys())) {
+        if !ALLOWED_FEATURE_KEYS.contains(&key.as_str()) {
+            return Err(format!(
+                "setting key {key:?} is local-only or not allowed on a remote machine"
+            ));
         }
     }
 

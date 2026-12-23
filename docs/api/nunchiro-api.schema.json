@@ -8711,6 +8711,19 @@
             "null"
           ]
         },
+        "expected": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "For each feature key this save depends on, written or only read: its `feature_tags` entry in the reply that the\nwriter built on, or `null` when the key was not there. One difference refuses the whole patch (`setting_changed`).\nSent only to a core whose last reply had `feature_tags`: an older core refuses a field it does not know.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "extensions_confirmed": {
           "default": null,
           "items": {
@@ -8811,6 +8824,16 @@
         },
         "disable_hook_injection": {
           "type": "boolean"
+        },
+        "feature_tags": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "One tag for each `features` key, for `LifetimePatch.expected`. Absent from a core that does not compare, and when\nthe keys and tags together pass 64 KB; it is never a part of the keys.",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "features": {
           "additionalProperties": true,

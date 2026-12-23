@@ -2309,6 +2309,29 @@ fn a_slow_reading_lets_no_heavy_call_past_the_line() {
     });
 }
 
+/// A reading that was taken earlier and ends later does not replace a newer one.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_older_reading_does_not_replace_a_newer_one() {
+    let line = HeavyLine::new();
+    line.policy(serde_json::json!({"op": "set", "heavy_jobs": 2}));
+    line.policy(serde_json::json!({"op": "when", "action": {
+        "op": "add", "rule": {"if": "on_battery", "set": {"heavy_jobs": 1}},
+    }}));
+    line.power("Battery Power", "1.5");
+    thread::scope(|s| {
+        let older = s.spawn(|| line.shown());
+        home::wait_for("the older reading", Duration::from_secs(5), || {
+            line.readings() == 1
+        });
+        line.power("AC Power", "0");
+        assert_eq!(line.shown(), (2, "owner".into()));
+        assert_eq!(older.join().unwrap(), (1, "condition".into()));
+    });
+    assert!(line.goes("c1"));
+    assert!(line.goes("c2"), "the battery reading is the older one");
+}
+
 /// Only a heavy call needs the number, so a light one starts no reading.
 #[cfg(target_os = "macos")]
 #[test]

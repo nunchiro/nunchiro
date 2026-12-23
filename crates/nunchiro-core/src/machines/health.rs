@@ -337,8 +337,9 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
     let held = crate::pressure::shown().len() as u32;
 
     let mem = probe::memory_pressure();
+    let taken = std::time::Instant::now();
     let (machine_form, health) = measured(home, facts.worktrees_dir, cores, mem);
-    super::heavy::keep(home, &health);
+    super::heavy::keep(home, taken, &health);
     let (heavy_running, heavy_waiting) = crate::governor::counts(home);
     let (heavy_slots, heavy_source) =
         super::heavy::limit(&v2.this_machine, &health, cores, mem.level);

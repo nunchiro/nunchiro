@@ -20,16 +20,20 @@ const FRESH: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 struct Readings {
+    /// With the time at which they were taken: when the measurement began, since it can take long to end.
     last: Option<(Instant, SystemHealth)>,
     /// A refresh runs.
     refreshing: bool,
 }
 static READINGS: Mutex<BTreeMap<PathBuf, Readings>> = Mutex::new(BTreeMap::new());
 
-/// Remembers a measurement of this machine for the next asks.
-pub(super) fn keep(home: &Path, health: &SystemHealth) {
+/// Remembers a measurement of this machine that began at `taken`, unless a newer one is there.
+pub(super) fn keep(home: &Path, taken: Instant, health: &SystemHealth) {
     if let Ok(mut all) = READINGS.lock() {
-        all.entry(home.to_path_buf()).or_default().last = Some((Instant::now(), health.clone()));
+        let last = &mut all.entry(home.to_path_buf()).or_default().last;
+        if last.as_ref().is_none_or(|(at, _)| *at <= taken) {
+            *last = Some((taken, health.clone()));
+        }
     }
 }
 
@@ -71,7 +75,7 @@ fn refresh(home: &Path, measure: impl FnOnce(&Path) -> SystemHealth + Send + 'st
     let this = Refresh(home.to_path_buf());
     let _ = thread::Builder::new()
         .name("heavy-readings".into())
-        .spawn(move || keep(&this.0, &measure(&this.0)));
+        .spawn(move || keep(&this.0, Instant::now(), &measure(&this.0)));
 }
 
 /// The slots of this machine's line now, from the last readings: it waits for none, so it may run under the registry

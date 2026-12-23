@@ -120,16 +120,20 @@ fn an_ask_measures_only_for_a_rule_and_not_each_time() {
 fn a_stuck_reading_holds_one_thread_and_no_ask() {
     let home = scratch();
     let (free, stuck) = std::sync::mpsc::channel::<()>();
+    let (tell, began) = std::sync::mpsc::channel();
     refresh(&home, move |_| {
+        tell.send(Instant::now()).unwrap();
         let _ = stuck.recv();
         on("battery")
     });
+    let began = began.recv().unwrap();
     for _ in 0..50 {
         refresh(&home, |_| panic!("a second refresh beside the stuck one"));
     }
     assert!(READINGS.lock().unwrap()[&home].last.is_none());
     free.send(()).unwrap();
-    assert!(settled(&home).is_some());
+    let taken = settled(&home).expect("the reading ended");
+    assert!(taken <= began, "as old as its start, not its end");
     // One that fails does not end the refreshes for good.
     READINGS.lock().unwrap().get_mut(&home).unwrap().last = None;
     refresh(&home, |_| panic!("a reading that fails (expected)"));

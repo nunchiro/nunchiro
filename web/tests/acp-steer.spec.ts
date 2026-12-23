@@ -104,7 +104,7 @@ test('acp_steer_held_list_both_texts_disables_other_send_now_and_survives_reload
   // While stopping, Send now on remaining local rows is disabled, while Remove stays enabled.
   const secondSend = qrows(app).nth(0).getByRole('button', { name: '1 Send now', exact: true });
   await expect(secondSend).toBeDisabled();
-  const secondRemove = qrows(app).nth(0).getByRole('button', { name: '1 Discard', exact: true });
+  const secondRemove = qrows(app).nth(0).getByRole('button', { name: '1 Delete', exact: true });
   await expect(secondRemove).toBeEnabled();
 
   // stop_slow text shows when core marks the steer slow.
@@ -135,7 +135,7 @@ test('acp_steer_cancel_and_stop_return_words_and_send_nothing', async ({ app, co
   await box(app).fill('cancel me please');
   await box(app).press('Control+Enter');
   await expect(held(app).locator('.queued-text')).toHaveText('cancel me please');
-  await held(app).getByRole('button', { name: 'Cancel' }).click();
+  await held(app).getByRole('button', { name: 'Edit' }).click();
   await expect(box(app)).toHaveValue('cancel me please');
   await expect(held(app)).toHaveCount(0);
   fs.writeFileSync(gate1, 'go');

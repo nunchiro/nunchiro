@@ -6385,6 +6385,18 @@ fn t1094_his_own_enter_sends_the_dropped_copy_once() {
         "no turn yet: not delivered, and not pasted"
     );
     assert_eq!(copies(&f), first);
+    // Claude may have his words already: a cancel now would hand them out a second time.
+    let cancel = f
+        .core
+        .handle(Request::Chat(crate::api::ChatReq::CancelSend {
+            id: f.id.clone(),
+            send: send.id.clone(),
+        }));
+    assert_eq!(
+        cancel.unwrap_err(),
+        "send may already be with the agent; wait a moment, then try again"
+    );
+    assert_eq!(send_row(&f, &send.id).status, "queued");
     hook(&mut f, "UserPromptSubmit");
     f.core.flush_delivery().unwrap();
     assert_eq!(send_row(&f, &send.id).status, "delivered");

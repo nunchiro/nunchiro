@@ -16,7 +16,7 @@ import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
 import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
-import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, type Row } from './queued';
+import { claimSteer, copyOf, dropCopy, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
@@ -207,10 +207,11 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         const text = takeAll(id);
         if (text) rowsToDraft(id, text);
       } else if (!sendingFork.current.has(id)) {
-        for (const r of queueOf(id)?.rows ?? []) if (r.sent) void watchSent(target, r);
+        for (const r of queueOf(id)?.rows ?? []) if (r.sent) (lookAgain(), void watchSent(target, r));
         // Two windows read the same rows: taking one is a read and a write, so it runs under a lock both windows share,
         // or both could take the row and send it twice (seen in the nightly, 2026-11-16).
         const release = () => {
+          if (leaving.has(id)) return LOOK_MS; // `send` would drop it: it moves along, or goes once the session stays
           const { row, retryIn } = nextRow(target);
           if (row) deliver(target, row);
           return retryIn;
@@ -228,17 +229,25 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
    *  has the words (a stopped Claude puts them back in its own box), and a row given back here could go in twice. */
   const watching = useRef(new Set<string>());
   const looked = useRef(new Map<string, number>());
+  /** While a sent row waits, one look a second also when no snapshot comes: one timer, however many snapshots do. */
+  const looker = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lookAgain = () => void (looker.current ??= setTimeout(() => ((looker.current = undefined), setWake((n) => n + 1)), LOOK_MS + 50));
   const watchSent = async (s: Session, row: Row) => {
     const sent = row.sent;
     if (!sent) return;
-    // A working Claude sends many snapshots: one chat_page per row a second, and a skipped look comes back by itself,
-    // one skipped while the last is still out too (that look may have read the page before this snapshot's line).
-    const wait = watching.current.has(row.id) ? LOOK_MS : (looked.current.get(row.id) ?? 0) + LOOK_MS - Date.now();
-    if (wait > 0) return void setTimeout(() => setWake((n) => n + 1), wait);
+    // Its Edit or Delete is on its way: that answer decides (ComposerWidget `takeBack`), not a snapshot quicker than it. Taken
+    // already: the reply that marked this row came after it, and its words are the owner's again.
+    const back = taking.get(sent.send);
+    if (back) return void (back.took && dropCopy(sent.send));
+    // A working Claude sends many snapshots: one chat_page per row a second, and a skipped look comes back by itself
+    // (`lookAgain`), one skipped while the last is still out too (that look may have read the page before this snapshot's line).
+    if (watching.current.has(row.id) || (looked.current.get(row.id) ?? 0) + LOOK_MS > Date.now()) return;
     looked.current.set(row.id, Date.now());
     watching.current.add(row.id);
     try {
-      if ((await transcriptCount(s, row.text)) > (sent.base ?? 0)) return void takeRow(s.id, row.id);
+      const count = await transcriptCount(s, row.text);
+      if (copyOf(sent.send)?.row !== row.id) return; // it left meanwhile, and Undo may have brought the same line back
+      if (count > (sent.base ?? 0)) return void takeRow(s.id, row.id);
       const status = logRow(s, sent.send)?.status;
       if (status === 'canceled' || status === 'failed') return unsend(s.id, row.id);
       // A row gone from the log (its cap, a core restart) went in or was dropped; it must not stay "sent" for good.
@@ -254,10 +263,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const page = ((await core.request({ op: 'chat_page', id: s.id })) as { page?: { events?: { data?: Record<string, unknown> }[] } }).page;
     return (page?.events ?? []).filter(({ data }) => data?.kind === 'message' && data.role === 'user' && typeof data.text === 'string' && data.text.includes(text.trim())).length;
   };
-  /** Rows of a session that ended: first in its draft, any draft kept. A box showing that session is the draft's truth. */
-  const rowsToDraft = (id: string, text: string) => {
+  /** Words that go back to a session: first in its draft, any draft kept. A box showing that session is the draft's truth.
+   *  A session that runs on under a new id (a model switch, a resume) has its draft there. */
+  const rowsToDraft = (old: string, text: string) => {
+    const id = latest.current.find((s) => s.state === 'running' && s.resumed_from?.includes(old))?.id ?? old;
     const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-draft-for="${CSS.escape(id)}"]`);
-    const kept = box ? box.value : getDraft(id);
+    const kept = box ? boxText(box) : getDraft(id);
+    // shortcut: the saved draft is capped at 100,000 characters (composer-drafts.ts), so words and a draft that together
+    // pass it lose the draft's end. Upgrade to a second draft slot if a real report shows it.
     const merged = kept ? `${text}\n${kept}` : text;
     if (box) {
       box.value = merged;
@@ -281,7 +294,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     };
     window.addEventListener(STOP_RETURN_EVENT, on);
     return () => window.removeEventListener(STOP_RETURN_EVENT, on);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- rowsToDraft reads no state
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- rowsToDraft reads refs only
   useEffect(() => syncPendingSteers(sessions), [sessions]);
   /** A row already out of storage goes in through a detached box: the live box belongs to whatever the user is typing. */
   const deliver = (target: Session, row: Row) => {
@@ -291,6 +304,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   };
   /** A row's own button, and Ctrl+Enter with an empty box: "Send now" breaks the running turn; "Send" is a normal send. */
   const pressRow = async (target: Session, rowId: string) => {
+    if (leaving.has(target.id)) return; // before the row leaves the list: `send` sends nothing then, and the row moves along
     if (status(target) !== 'working') {
       if (asks(target) || sendingFork.current.has(target.id)) return; // the text would be taken as the answer
       const row = takeRow(target.id, rowId, target);
@@ -311,7 +325,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       else finishSteer(target.id, rowId, target);
       noteSteer(target.id, row.text);
     } catch (e) {
-      unclaimSteer(target.id);
+      unclaimSteer(target.id, row);
       if (hasRefusalCode(e, 'no_interrupt')) return setPaneNote(t('composer.steerNoInterrupt'));
       // Only the core's before-writing refusals prove nothing was sent, so anything else is never retyped.
       if (!(e instanceof CoreRefusal) || hasRefusalCode(e, 'uncertain')) {
@@ -415,7 +429,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // Ticket 371 item 15: a plain send while the turn runs waits in the list, and behind any row still waiting its turn.
     const st = status(target);
     const waiting = queueOf(target.id);
-    if (!released && !ho && !retry && target.kind !== 'shell' && (st === 'working' || (st === 'idle' && waiting && !waiting.paused))) {
+    if (!released && !ho && !retry && target.kind !== 'shell' && (st === 'working' || (st === 'idle' && waiting?.rows.some((r) => !r.kept) && !waiting.paused))) {
       if (!text.trim()) return;
       if (!enqueue(target, text)) return setPaneNote(t('composer.queue.notSaved')); // the box and chips keep it
       el.value = '';
@@ -507,7 +521,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     const chips = images.of(target.id);
     // Chips count as words, except in bash mode, where they never go.
     if (!el.value.trim() && !chips.length && (!refsOf(target.id).length || boxText(el).startsWith('!'))) {
-      const top = queueOf(target.id)?.rows.find((r) => !r.sent); // ticket 1056: a sent row is the agent's already
+      const top = queueOf(target.id)?.rows.find(waits);
       return top ? pressRow(target, top.id) : undefined;
     }
     // Ticket 1087: the images go with the words, as Enter's send does (v1b-05): saved first, each path on its own line.

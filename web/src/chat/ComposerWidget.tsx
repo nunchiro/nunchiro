@@ -5,7 +5,7 @@ import { useTasks } from '../lead/tasks';
 import { flushSync } from 'react-dom';
 import { PLAIN } from '../plainText';
 import { errorNote, notePlain, rawError, type Note } from '../errors';
-import { CoreClient } from '../api';
+import { CoreClient, CoreRefusal } from '../api';
 import { hasTranscript } from './ChatView';
 import { useOlderRemoteChat } from './remoteFallback';
 import { download } from '../terminal/save';
@@ -18,6 +18,7 @@ import { ContextChips } from './ContextChips';
 import { ComposerStash } from './ComposerStash';
 import { applyRestoreToBox, clearDockReveal, clearReviewStashFor, getReviewStash, getSavedSelection, saveSelection, takePendingRestore, useDockRevealedFor } from './reviewStash';
 import { getDraft, setDraft } from '../composer-drafts';
+import { copyText } from '../terminal/clipboard';
 import { ContextRing, useSessionContext } from './ContextRing';
 import { openInspector } from '../inspector/open';
 import { PlusMenu } from '../chrome/PlusMenu';
@@ -34,7 +35,9 @@ import { putRefs, takeRefs, useRefs } from './contextRefs';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
-import { busyRow, takeRow, useQueue } from './queued';
+import { busyRow, copyOf, dropCopy, keepRow, takeRow, taking, useQueue } from './queued';
+import { keepPlace, WaitingButtons } from './WaitingButtons';
+import { push as pushUndo } from '../undo/store';
 import type { RefObject } from 'react';
 import type { T } from '../i18n';
 import { FOLLOWUP } from '../features/followup-default';
@@ -131,7 +134,7 @@ const dockHeight = (el: HTMLDivElement | null) => {
 };
 
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
-const boxOf = (from: HTMLElement) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
+const boxOf = (from: Element) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
 
 export function ComposerWidget(props: Props) {
   const target = props.pin ? props.pinned(props.pin) : props.current;
@@ -147,9 +150,9 @@ export function ComposerWidget(props: Props) {
   return <ComposerBody {...props} target={target} />;
 }
 
-function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
+function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
   const name = target ? sessionName(target) : pin;
-  // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Cancel and Esc put the words back in the box.
+  // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Edit and Esc put the words back in the box.
   const held = useHeld(target?.id);
   const context = useSessionContext(core, target, !!target && target.id === current?.id, connected);
   const refused = useRefused(target?.id);
@@ -230,27 +233,48 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const text = target && takeHeld(target.id);
     if (text) toBox(box, text);
   };
-  // Held while a card waits (held.ts cardHeldRows); it goes in once the card is answered. Cancel takes it back, as the held first message.
+  /** A note whose button copies `words`: to the clipboard only, never into a box. */
+  const offerCopy = (note: Exclude<Note, string>, words: string) => {
+    const full: Note = { ...note, action: { label: t('chat.held.unknownCopy'), tip: t('chat.held.unknownCopy'), run: () => void copyText(words).then((ok) => setPaneNote(ok ? t('about.copied') : full)) } };
+    setPaneNote(full);
+  };
+  /** A deleted message's Undo: it is the same line of its session's list again (`from`: `keepRow`), and only a press sends it. */
+  const deleted = (id: string, text: string, from: string = crypto.randomUUID()) => pushUndo({ label: t('chat.held.deleted'), undo: () => void (keepRow(id, text, from) || offerCopy({ text: t('chat.held.notBack'), details: '', session: id }, text)) });
+  // Held while a card waits (held.ts cardHeldRows); it goes in once the card is answered. Edit and Delete take it back.
   const { own: cardHeld, brief: briefHeld } = cardHeldRows((target as (Session & { send_log?: Parameters<typeof cardHeldRows>[0] }) | null)?.send_log);
-  // The reply is async: the box may show another session's draft by then (Codex w23 MUST). The words go back to their
-  // own session: into the box only while it still holds that session, else ahead of its saved draft.
-  const cancelCardHeld = (box: HTMLTextAreaElement, row: (typeof cardHeld)[number]) => {
-    if (!target) return;
+  // Only this Mac's core takes a row back: `cancel_send` is not routed to another Mac.
+  const canTake = !!target && !target.machine;
+  /** Takes a row out of the core's queue; `then` runs only once the core confirmed that this press did it. */
+  const takeBack = (row: (typeof cardHeld)[number], then: (id: string) => void) => {
+    if (!target || !canTake || taking.has(row.id)) return;
     const id = target.id;
-    return core.request({ op: 'cancel_send', id, send: row.id }).then(
+    taking.set(row.id, { line: copyOf(row.id)?.row });
+    void core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
         clearPendingSteer(id, row.id);
-        forgetPrompt(row.id); // the start screen's prompt: its words are in a box again
-        if ((box.dataset.draftFor ?? id) === id) return toBox(box, row.content); // a box with no draftFor is not the shared one
-        // shortcut: the saved draft is capped at 100,000 characters (composer-drafts.ts), so a held message and a draft
-        // that together pass it lose the draft's end; needs a session switch inside the cancel round trip as well. Upgrade
-        // to a second draft slot if a real report shows it.
-        const kept = getDraft(id);
-        setDraft(id, kept ? `${row.content}\n${kept}` : row.content);
-        setDrafts((d) => ({ ...d, [id]: true }));
+        forgetPrompt(row.id); // the start screen's prompt: its words are the owner's again
+        // A message sent into Claude's turn is in the window's list too: that copy goes as well, or it comes back as a plain row.
+        dropCopy(row.id);
+        then(id);
       },
-      (e) => setPaneNote(errorNote(notePlain(t, e), e)),
+      (e) => {
+        taking.delete(row.id);
+        if (e instanceof CoreRefusal) return setPaneNote(errorNote(notePlain(t, e), e));
+        // No answer proves nothing, so nothing goes back in the box. The list's own copy comes back by itself once the core
+        // says canceled; words with no copy can be copied.
+        const lost = { text: t('chat.held.unknown'), details: rawError(e), session: id };
+        if (copyOf(row.id)) setPaneNote(lost);
+        else offerCopy(lost, row.content);
+      },
     );
+  };
+  // The reply is async: the box may show another session's draft by then (Codex w23 MUST), or be gone. The words go back
+  // to their own session: into the box only while it still holds that session, else ahead of its saved draft.
+  const editCardHeld = (box: HTMLTextAreaElement, row: (typeof cardHeld)[number]) =>
+    takeBack(row, (id) => (box.isConnected && (box.dataset.draftFor ?? id) === id ? toBox(box, row.content) : rowsToDraft(id, row.content)));
+  const deleteCardHeld = (button: HTMLButtonElement, row: (typeof cardHeld)[number]) => {
+    const place = keepPlace(button);
+    takeBack(row, (id) => (deleted(id, row.content, row.id), place()));
   };
   const stopShows = !!target && connected && agentState(target) === 'running' && status(target) === 'working'; // CHAT-STOP
   // Ticket 517: on Steer, Enter and the send-now chord trade places while the agent works; idle keys stay as they were.
@@ -269,7 +293,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const sendWaits = target?.send_waits ?? {};
   const stoppingTurn = Object.values(sendWaits).some((w) => w === 'stopping' || w === 'stop_slow');
   const heldWhy = (id?: string) => {
-    if (target && stuckAgent(target)) return t('chat.held.stuck'); // ticket 1191: held in the core, never pasted
+    // A row with no Edit here (a brief, a session on another Mac) does not name it.
+    if (target && stuckAgent(target)) return t(canTake && id ? 'chat.held.stuck' : 'knock.why.stuck'); // ticket 1191: held in the core, never pasted
     const wait = id ? sendWaits[id] : undefined;
     if (wait === 'stopping') return t('chat.held.stopping');
     if (wait === 'stop_slow') return t('chat.held.stopSlow');
@@ -277,12 +302,14 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (wait === 'switch') return t('chat.held.switch');
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
-    if (id && stopped.includes(id)) return t('chat.held.stopped');
+    if (id && stopped.includes(id)) return t(canTake ? 'chat.held.stopped' : 'chat.held.stoppedAway');
     if (id && heldLog.find((r) => r.id === id)?.settle?.startsWith('enter_dropped')) return t('chat.held.retry');
     // A new Codex seat whose start is not over (the core's `start_held`): no turn runs, the core waits out Codex's own start questions.
     if ((target as (Session & { start_held?: boolean }) | null)?.start_held) return t('chat.held.starting');
     const ahead = id ? heldLog.findIndex((r) => r.id === id) : -1;
-    return ahead > 0 ? t('chat.held.behind', { n: ahead }) : t('chat.held.working');
+    if (ahead > 0) return t('chat.held.behind', { n: ahead });
+    // With no turn running and no reason from the core, only the agent's box is left: never a turn that is not there.
+    return wait === 'turn' || target?.attention.working ? t('chat.held.working') : t('chat.held.input');
   };
   // Typing deferral: defer only newly arriving cards while actively typing / composing IME in the
   // focused composer; cards already visible before typing started stay visible (Shift+Tab keeps working).
@@ -395,15 +422,26 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const row = takeRow(target.id, rowId);
     if (row) toBox(box, row.text);
   };
+  const deleteRow = (rowId: string, button: HTMLButtonElement) => {
+    if (!target) return;
+    const place = keepPlace(button);
+    const row = takeRow(target.id, rowId);
+    if (!row) return; // sent, or another window took it
+    deleted(target.id, row.text, rowId);
+    place();
+  };
+  const waiting = queued?.rows.filter((r) => !r.kept).length ?? 0;
   return (
     <div className="composer" data-hint-region="composer" data-pinned={pin ? '' : undefined}>
       {target && queued && (
         <div className="qlist" role="group" aria-label={t('composer.queue.label')}>
           <p className="qhead">
-            {queued.paused ? (
+            {!waiting ? (
+              <><b>{t('composer.queue.kept')}</b>{t('composer.queue.stoppedNote')}</>
+            ) : queued.paused ? (
               <><b>{t('composer.queue.stopped')}</b>{t('composer.queue.stoppedNote')}</>
             ) : (
-              <><b><span aria-hidden="true">⏳ </span>{t('composer.queue.head', { n: queued.rows.length })}</b>{t('composer.queue.note')}</>
+              <><b><span aria-hidden="true">⏳ </span>{t('composer.queue.head', { n: waiting })}</b>{t('composer.queue.note')}</>
             )}
           </p>
           {queued.rows.map((r, i) => {
@@ -420,9 +458,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
                 {Array.from({ length: pics }, (_, k) => (
                   <span className="qimg" key={k}>{t('composer.imageN', { n: k + 1 })}</span>
                 ))}
-                {r.sent && <span className="qn qsent" role="status">{t('composer.queue.sentWaiting')}</span>}
-                <button className="qa" type="button" disabled={off} aria-label={name(t('composer.queue.edit'))} onClick={(e) => editRow(r.id, e.currentTarget)}>{t('composer.queue.edit')}</button>
-                <button className="qa" type="button" disabled={off} aria-label={name(t('composer.queue.remove'))} onClick={() => takeRow(target.id, r.id)}>{t('composer.queue.remove')}</button>
+                {r.sent ? <span className="qn qsent" role="status">{t('composer.queue.sentWaiting')}</span> : r.kept && <span className="qn qkept" role="status">{t('composer.queue.kept')}</span>}
+                <WaitingButtons t={t} name={name} disabled={off} onEdit={(b) => editRow(r.id, b)} onDelete={(b) => deleteRow(r.id, b)} />
                 <button className="qa" type="button" disabled={off || (stopShows && stoppingTurn) || (!stopShows && asks(target))} title={rowTip} aria-label={name(rowAct)} onClick={() => void pressRow(target, r.id)}>{rowAct}</button>
               </div>
             );
@@ -552,9 +589,11 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         {target && held !== undefined && (
           <p className="queued held" role="status">
             <b>{t('chat.held.lead')}</b> <span className="queued-text">{held}</span>
-            <button className="steer" aria-label={t('chat.held.cancel')} data-tip={t('chat.held.cancelTip')} onClick={(e) => giveBackHeld(e.currentTarget.closest('.cbox')!.querySelector('textarea:not(.hoff-edit)')!)}>
-              {t('chat.held.cancel')}
-            </button>
+            <WaitingButtons t={t} esc onEdit={(b) => giveBackHeld(boxOf(b)!)} onDelete={(b) => {
+              const place = keepPlace(b);
+              const text = takeHeld(target.id);
+              if (text) (deleted(target.id, text), place());
+            }} />
           </p>
         )}
         {briefHeld && (
@@ -562,12 +601,10 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             <b>{heldWhy()}</b> <span className="queued-text">{t('chat.row.brief')}</span>
           </p>
         )}
-        {cardHeld.map((r) => (
+        {cardHeld.map((r, i) => (
           <p key={r.id} className="queued held" role="status">
             <b>{heldWhy(r.id)}</b> <span className="queued-text">{r.content}</span>
-            <button className="steer" aria-label={t('chat.held.cancel')} data-tip={t('chat.held.cancelTip')} onClick={(e) => void cancelCardHeld(e.currentTarget.closest('.cbox')!.querySelector('textarea:not(.hoff-edit)')!, r)}>
-              {t('chat.held.cancel')}
-            </button>
+            {canTake && <WaitingButtons t={t} esc={!stopShows && held === undefined && i === cardHeld.length - 1} onEdit={(b) => editCardHeld(boxOf(b)!, r)} onDelete={(b) => deleteCardHeld(b, r)} />}
           </p>
         ))}
         {target && held !== undefined && refused && <p className="chint held-why" role="status">{t('chat.held.second')}</p>}
@@ -689,7 +726,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             // A held message waits on a pending ask, which reads "waiting" (no Stop; Esc would answer the dialog), so this Esc only
             // gives the words back; once nothing is held and the agent works, the next Esc reaches CHAT-STOP below (V2.5-82).
             if (e.key === 'Escape' && held !== undefined && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), giveBackHeld(e.currentTarget));
-            if (e.key === 'Escape' && cardHeld.length && !stopShows && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), void cancelCardHeld(e.currentTarget, cardHeld[cardHeld.length - 1]));
+            if (e.key === 'Escape' && canTake && cardHeld.length && !stopShows && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), editCardHeld(e.currentTarget, cardHeld[cardHeld.length - 1]));
             // v2-3b: Esc drops a pending handoff (an IME's Esc is its own).
             if (e.key === 'Escape' && handoff && (handoff.fork?.id ?? handoff.from) === target?.id && !e.nativeEvent.isComposing && e.keyCode !== 229) return (e.preventDefault(), setHandoff(null));
             // CHAT-STOP: Esc stops the working agent; a held key and an IME's Esc do not.

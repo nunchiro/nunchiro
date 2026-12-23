@@ -222,7 +222,7 @@ test2('N13-S2-3: Send while a hook permission waits answers nothing; the text is
   await expect(strip(page)).toHaveCount(1);
 });
 
-test2('N14-S3-1: a message the core holds behind a permission shows as held, and Cancel send puts it back in the box', async ({ page, cc }) => {
+test2('N14-S3-1: a message the core holds behind a permission shows as held, and Edit puts it back in the box', async ({ page, cc }) => {
   const s = cc.card();
   await openChat(page, s.id);
   cc.cli('session', 'send-text', s.id, 'STOP\r'); // one finished turn: the core holds the send, not the window
@@ -235,7 +235,7 @@ test2('N14-S3-1: a message the core holds behind a permission shows as held, and
   const held = page.locator('.composer .queued.held');
   await expect(held).toContainText('Held until you answer:');
   await expect(held).toContainText('use make test instead');
-  await held.getByRole('button', { name: 'Cancel send' }).click();
+  await held.getByRole('button', { name: 'Edit' }).click();
   await expect(held).toHaveCount(0);
   await expect(box).toHaveValue('use make test instead');
   expect(await answers(page)).toEqual([]);

@@ -435,7 +435,7 @@ a[href],
 .cbox .queued.held {
   max-height: 8.5em;
   overflow-y: auto;
-  /* Why it waits, then its words under it, and Cancel beside both, at the typed text's own left edge. */
+  /* Why it waits, then its words under it, and its icons beside both, at the typed text's own left edge. */
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-2) var(--sp-8);
@@ -449,28 +449,37 @@ a[href],
   color: var(--text);
   font-weight: 500;
 }
-.cbox .queued .steer {
-  margin-left: 8px;
-  font: inherit;
-  color: var(--muted);
-  background: var(--control-quiet-bg);
-  border: 0;
-  border-radius: var(--r-4);
-  padding: 1px 6px;
-  cursor: pointer;
-}
-.cbox .queued.held > .steer {
+.cbox .queued.held > .wacts {
   grid-area: 1 / 2 / span 2;
   align-self: start;
-  position: sticky; /* a long message scrolls; its Cancel stays in view */
+  position: sticky; /* a long message scrolls; its icons stay in view */
   top: 0;
-  min-height: var(--hit);
-  margin-left: 0;
-  padding: 0 var(--sp-8);
 }
-.cbox .queued .steer:hover {
+/* A waiting message's icons (WaitingButtons.tsx), here and in the window's own list below. */
+.wacts {
+  flex: none;
+  display: flex;
+  gap: var(--sp-2);
+}
+.wbtn {
+  display: grid;
+  place-items: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: var(--r-4);
+  cursor: pointer;
+}
+.wbtn:hover:not(:disabled) {
   color: var(--text);
   background: var(--control-quiet-hover);
+}
+.wbtn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 /* N132: one width, the box's (it was 760 against the box's 700) */
 .composer .chint {

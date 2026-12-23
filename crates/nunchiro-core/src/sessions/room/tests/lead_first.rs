@@ -13,6 +13,7 @@ mod crash;
 mod fixes;
 mod refusal;
 mod storage;
+mod swap;
 
 /// `Fix::room` whose lead is the Lead of the project `p`, with the worker `w1` on the open task "Port".
 fn led(name: &str) -> (Fix, String, String, String) {

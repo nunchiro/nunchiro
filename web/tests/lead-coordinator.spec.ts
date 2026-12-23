@@ -168,14 +168,15 @@ test('rules_switchboard: Settings > Team > How this place works has its groups, 
   await expect.poll(() => core.opened()).toContain('playbook.toml');
 });
 
-// The error of a rule that did not save showed on a row that is gone: it still shows.
-test('rules_switchboard_failed: a rule the core refuses says so in the section', async ({ app, core }) => {
+// The error of a rule that did not save sits on its own row, and moves with the next rule that fails. The file that did
+// not open is no rule: its error is under the section's head, on no row.
+test('rules_switchboard_failed: a rule the core refuses says so on its own row', async ({ app, core }) => {
   await scene(app, core);
   await app.routeWebSocket(/\/ws/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const frame = JSON.parse(String(m));
-      if (frame?.request?.operation === 'small-fixes') ws.send(JSON.stringify({ id: frame.id, response: { Err: 'small fixes is on or off' } }));
+      if (['small-fixes', 'main-ask', 'heavy', 'playbook-file'].includes(frame?.request?.operation)) ws.send(JSON.stringify({ id: frame.id, response: { Err: 'refused' } }));
       else server.send(m);
     });
   });
@@ -186,8 +187,16 @@ test('rules_switchboard_failed: a rule the core refuses says so in the section',
   const pick = sec.locator('.place-pick button').first();
   await expect(sec.locator('.place-pick button, .place-grp').first()).toBeVisible();
   if (await pick.isVisible()) await pick.click();
-  await sec.getByRole('switch', { name: 'Small fixes' }).click();
-  await expect(sec.locator('.place-err')).toBeVisible();
+  const err = sec.locator('.place-err');
+  for (const control of [app.getByRole('switch', { name: 'Small fixes' }), app.getByRole('switch', { name: 'Into main: ask me' }), app.getByRole('radio', { name: 'One at a time' })]) {
+    const row = sec.locator('.srow').filter({ has: control });
+    await row.locator(control).click();
+    await expect(err).toHaveCount(1);
+    await expect(row.locator('.place-err')).toBeVisible();
+  }
+  await sec.getByRole('button', { name: 'Open as file' }).click();
+  await expect(sec.locator('.scard > .place-err')).toBeVisible();
+  await expect(err).toHaveCount(1);
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.

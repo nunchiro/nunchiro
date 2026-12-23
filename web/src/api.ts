@@ -344,6 +344,10 @@ export interface Account {
   plan?: string;
   /** Ticket 423 round 2: an account_check reply whose check still waits for a probe slot; the page asks again. */
   checking?: boolean;
+  /** How the account pays here, as the router reads it; in a list only. */
+  billing?: 'plan' | 'metered' | 'unknown';
+  /** A registered account whose folder cannot be read now. */
+  folder_unreadable?: boolean;
 }
 
 /** V2-4b: the ACP agent rows and checks of Settings > Agents (crates/nunchiro-core/src/acp: `AcpRow`, `probe::Check`). */
@@ -1041,9 +1045,9 @@ export class CoreClient {
    *  list already on its way is joined: the window's connect readers (split starts, the status bar's account switch) send
    *  one, not one each, as each holds one of the core's 6 probe places for seconds (MAX_PROBE_JOBS, http/mod.rs). A read
    *  after an account changed does not share, so it never gets a list asked for before the change. */
-  accounts(share = false): Promise<{ accounts: Account[] }> {
+  accounts(share = false): Promise<{ accounts: Account[]; incomplete?: boolean }> {
     if (share && this.listing) return this.listing;
-    const list = this.busyRetry({ op: 'account_list' }) as Promise<{ accounts: Account[] }>;
+    const list = this.busyRetry({ op: 'account_list' }) as Promise<{ accounts: Account[]; incomplete?: boolean }>;
     const done = () => void (this.listing === list && (this.listing = null));
     list.then(done, done);
     this.listing = list;
@@ -1302,6 +1306,8 @@ export type OpenrouterStatus = {
   fresh: boolean;
   checked_at_ms?: number;
   credits_error?: string;
+  /** What `Auto` may still spend today; absent without a limit or a verified balance. */
+  overflow_left_micro_usd?: number;
   harness: OpenrouterHarness;
   overflow_cap: OpenrouterOverflowCap;
   hermes_installed: boolean;

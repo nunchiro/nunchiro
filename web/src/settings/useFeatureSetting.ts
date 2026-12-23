@@ -137,6 +137,11 @@ export async function changeTogether(changes: [edit: Edit, v: unknown][], oneRul
   return undoable(parts);
 }
 
+/** One save of all `changes`, also of a value that equals the fallback: stored, an empty list is another choice than no
+ *  list. `seen`: settings that the changes were built on; when one of them changed since, the core refuses the save. */
+export const saveOn = (changes: [edit: Edit, v: unknown][], seen: Edit[] = []): Promise<boolean> =>
+  send([...changes.map(([edit, v]) => ({ edit, v })), ...seen.map((edit) => ({ edit, v: undefined }))]).then(() => true, () => false);
+
 /** A text typed in a field and not saved. `over`: the value that it hides on the page (undefined: it hides none). */
 type Typed = { id: string; text: string; over?: string; refused: string; held: boolean; sent?: { text: string; over?: string } };
 

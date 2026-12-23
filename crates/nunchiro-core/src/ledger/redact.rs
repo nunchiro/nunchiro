@@ -466,7 +466,7 @@ fn shannon_entropy(s: &str) -> f64 {
         .sum()
 }
 
-fn is_uuid(val: &str) -> bool {
+pub(crate) fn is_uuid(val: &str) -> bool {
     let b = val.as_bytes();
     if b.len() != 36 {
         return false;

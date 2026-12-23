@@ -136,6 +136,7 @@ export function useTabs({ core, tabs, visible, setTabs, active, setActive, byId,
       const reply = (await core.request(startOp({ op: 'start', session: restartRequest(s) }, anyway))) as { session?: Session };
       if (reply.session) {
         const next = reply.session.id;
+        moveQueue(s.id, next); // its list is empty by now, but an Undo may still bring a message back to it
         setDraft(next, getDraft(s.id)); // ticket 371 item 17: before the box meets the new id; text a refused send or the queue gave back is in this draft too
         setTabs((t) => (t.includes(s.id) ? t.map((x) => (x === s.id ? next : x)) : [...t, next]).filter((x, i, a) => a.indexOf(x) === i));
         setActive(next);

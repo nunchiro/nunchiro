@@ -16,7 +16,8 @@ const BUSY_MS = 30_000;
 /** Ticket 1056: a row sent into Claude's running turn stays, marked, until the transcript shows it (`send` is the core's row). */
 /** `base`: how many user messages with this text the transcript held before the send (an older "yes" is not this one). */
 export type Sent = { send: string; seq: number; at: number; base?: number };
-export type Row = { id: string; text: string; sent?: Sent };
+/** `kept`: a deleted message that Undo brought back. Only a press sends it; the list goes on past it. */
+export type Row = { id: string; text: string; sent?: Sent; kept?: true };
 /** A row just went in, so the next waits for that turn to finish: `seq` is the session's completion count at the send.
  *  A Claude local command ends in the core too (its answer counts as a completion), so no timer frees the list.
  *  `soft` (the time of the send) marks a release the core may count no completion for: it is also freed by rest. */
@@ -31,12 +32,33 @@ function parse(raw: string | null): Store {
     for (const [id, q] of Object.entries(all)) {
       const rows = Array.isArray(q?.rows) ? q.rows.filter((r) => typeof r?.id === 'string' && typeof r?.text === 'string' && r.text && (r.sent === undefined || typeof r.sent?.send === 'string')) : [];
       if (rows.length) out[id] = { ...q, rows };
+      learn(rows);
     }
   } catch {
     /* not JSON: start empty */
   }
   return out;
 }
+
+/** Every row this window has seen, in list order. A row that left keeps its place here, so it can come back to it. In memory
+ *  only: a row that left before the window opened is not known. */
+const order: string[] = [];
+const at = (r: Row) => order.indexOf(r.id);
+function learn(rows: Row[]) {
+  rows.forEach((r, i) => {
+    if (at(r) < 0) order.splice(rows.slice(i + 1).map(at).find((n) => n >= 0) ?? order.length, 0, r.id);
+    else if (i && at(r) < at(rows[i - 1])) {
+      order.splice(at(r), 1); // two lists became one (`moveQueue`): the list shown is right
+      order.splice(at(rows[i - 1]) + 1, 0, r.id);
+    }
+  });
+}
+/** `rows` with `row` where it stood; one this window never saw goes on top. A row that is there already stays the only one. */
+const placed = (rows: Row[], row: Row) => {
+  if (rows.some((r) => r.id === row.id)) return rows;
+  const i = rows.findLastIndex((r) => at(r) < at(row)) + 1;
+  return [...rows.slice(0, i), row, ...rows.slice(i)];
+};
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -69,8 +91,9 @@ function read(): Store {
 function change(id: string, fn: (q: Queue) => Queue): boolean {
   const all = { ...read() };
   const next = fn(all[id] ?? { rows: [] });
-  if (next.rows.length) all[id] = next;
-  else delete all[id]; // with its last row a list also loses its pause
+  if (next.rows.some((r) => !r.kept)) all[id] = next;
+  else if (next.rows.length) all[id] = { rows: next.rows, ...(next.busy ? { busy: next.busy } : {}) };
+  else delete all[id]; // with its last row that waits a list also loses its pause and gate
   try {
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch {
@@ -86,6 +109,8 @@ const gateFor = (s: Session, text: string): Gate => ({ seq: seqOf(s), ...(s.kind
 const seqOf = (s: Session) => (s as Session & { completion_seq?: number }).completion_seq ?? 0;
 export const busyRow = (q: Queue | undefined, rowId: string) => q?.busy?.row === rowId && Date.now() - q.busy.at < BUSY_MS;
 
+/** A row that goes in by itself in its turn: not the agent's already, and not one that Undo brought back. */
+export const waits = (r: Row) => !r.sent && !r.kept;
 export const queueOf = (id: string): Queue | undefined => read()[id];
 export const queueIds = () => Object.keys(read());
 export const useQueue = (id: string | undefined) => useSyncExternalStore(subscribe, () => (id ? read()[id] : undefined));
@@ -130,12 +155,34 @@ const inStoppedTurn = (s: Session) => {
 
 export const enqueue = (s: Session, text: string) => change(s.id, (q) => ({ ...q, ...(inStoppedTurn(s) ? { paused: true } : {}), rows: [...q.rows, { id: crypto.randomUUID(), text }] }));
 
+/** What a Send changed in its list, by the row it took: `putBack` and `unclaimSteer` set it back. */
+const gates = new WeakMap<Row, { own: Gate; was?: Gate }>();
+const claims = new WeakMap<Row, Queue['busy']>();
 /** Removes one row and returns it; undefined when another window already took it or storage refused. With `sentAt`, it is going in. */
 export function takeRow(id: string, rowId: string, sentAt?: Session): Row | undefined {
   const row = read()[id]?.rows.find((r) => r.id === rowId);
   if (!row) return undefined;
-  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(sentAt ? { gate: gateFor(sentAt, row.text) } : {}) }));
+  const own = sentAt && gateFor(sentAt, row.text);
+  if (own) gates.set(row, { own, was: read()[id].gate });
+  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(own ? { gate: own } : {}) }));
   return done ? row : undefined;
+}
+
+/** Core rows this window is taking back, or took: a second press asks nothing, also before the next snapshot, and the list's
+ *  own copy waits for the answer (useComposerSend `watchSent`). `line`: that copy's row id, as the press or the answer found it. */
+export const taking = new Map<string, { took?: true; line?: string }>();
+const find = (is: (r: Row, q: Queue) => boolean) => {
+  for (const id of queueIds()) for (const r of read()[id].rows) if (is(r, read()[id])) return { id, row: r.id };
+};
+/** The list's copy of a message sent into a running turn, in whichever list it is now. */
+export const copyOf = (send: string) => find((r) => r.sent?.send === send);
+/** The core gave `send` back, so its copy goes too: the marked one, which can be marked after the press, else the line the
+ *  press found, whose mark another window took away (not when it is on its way again). */
+export function dropCopy(send: string) {
+  const { line } = taking.get(send) ?? {};
+  const copy = copyOf(send) ?? find((r, q) => r.id === line && !r.sent && !busyRow(q, r.id));
+  if (copy) takeRow(copy.id, copy.row);
+  taking.set(send, { took: true, line: copy?.row ?? line });
 }
 
 /** Empties a list, returning its text in order, or '' when storage refused (the rows then stay for the next look). */
@@ -144,10 +191,20 @@ export function takeAll(id: string): string {
   return change(id, () => ({ rows: [] })) ? text : '';
 }
 
+/** Where a replaced session's list went, for an Undo pressed after the move. This window only, as the Undo is. */
+const moved = new Map<string, string>();
+const listNow = (id: string): string => (moved.has(id) ? listNow(moved.get(id)!) : id);
+/** Undo of a Delete: the same line again, in its place, marked `kept`. `from`: its row id, or the core's row, whose copy it
+ *  then is (a message with no copy in the list goes on top). False when storage refused. */
+export const keepRow = (id: string, text: string, from: string) =>
+  change(listNow(id), (q) => ({ ...q, rows: placed(q.rows, { id: taking.get(from)?.line ?? from, text, kept: true }) }));
+
 /** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs.
  *  Strips stale turn gate and busy lock that belonged to `oldId`, keeping `sent` markers so restarts never double-send. */
 export function moveQueue(oldId: string, newId: string): void {
   if (oldId === newId) return;
+  moved.delete(newId); // never a circle
+  moved.set(oldId, newId);
   const source = read()[oldId];
   if (!source?.rows.length) return;
   const all = { ...read() };
@@ -165,8 +222,17 @@ export function moveQueue(oldId: string, newId: string): void {
   emit();
 }
 
-/** A release the core refused goes back on top, paused: a refusal that repeats must not be retried on every snapshot. */
-export const putBack = (id: string, row: Row) => change(id, (q) => ({ rows: [row, ...q.rows], paused: true }));
+/** A Send that was not taken: the list is what it was, with the row in its place, the wait for the turn that runs and the row on
+ *  its way; its own wait goes, unless a later send has set another. A plain row also pauses the list, as a refusal that
+ *  repeats must not be retried on every snapshot; a `kept` row is never retried, so it holds no other row.
+ *  shortcut: two sends at the same completion count set the same gate, so of two pressed within one round trip the first
+ *  one's refusal also ends the wait for the second. Upgrade: an id in the gate. */
+export const putBack = (id: string, row: Row) =>
+  change(id, (q) => {
+    const { own, was } = gates.get(row) ?? {};
+    const mine = !q.gate || (q.gate.seq === own?.seq && q.gate.soft === own?.soft);
+    return { ...q, rows: placed(q.rows, row), gate: mine ? was : q.gate, paused: !row.kept || q.paused };
+  });
 
 export const setPaused = (id: string, paused: boolean) => {
   if (read()[id]) change(id, (q) => ({ ...q, paused }));
@@ -177,9 +243,16 @@ export function claimSteer(id: string, rowId: string): Row | undefined {
   const q = read()[id];
   const row = q?.rows.find((r) => r.id === rowId);
   if (!row || row.sent || busyRow(q, rowId)) return undefined;
+  claims.set(row, q?.busy);
   return change(id, (cur) => ({ ...cur, busy: { row: rowId, at: Date.now() } })) ? row : undefined;
 }
-export const unclaimSteer = (id: string) => void (read()[id] && change(id, ({ busy: _, ...q }) => q));
+/** A send-now that was not taken: a row that was on its way before it still is (until its own answer, or BUSY_MS). */
+export const unclaimSteer = (id: string, row: Row) =>
+  void (read()[id] && change(id, ({ busy, ...q }) => {
+    const was = claims.get(row);
+    const next = busy?.row !== row.id ? busy : was && q.rows.some((r) => r.id === was.row && !r.sent) ? was : undefined;
+    return { ...q, ...(next ? { busy: next } : {}) };
+  }));
 /** The core accepted a send-now: the row goes, and the next waits for the turn it started. */
 export const finishSteer = (id: string, rowId: string, s: Session) =>
   void change(id, ({ busy: _, ...q }) => ({ ...q, rows: without(q, rowId), gate: gateFor(s, q.rows.find((r) => r.id === rowId)?.text ?? '') }));
@@ -187,9 +260,14 @@ export const finishSteer = (id: string, rowId: string, s: Session) =>
 /** Ticket 1056: Claude took the send-now into its running turn: the row stays, marked as sent, until the transcript shows it. */
 export const markSent = (id: string, rowId: string, sent: Sent) =>
   void change(id, ({ busy: _, ...q }) => ({ ...q, rows: q.rows.map((r) => (r.id === rowId ? { ...r, sent } : r)) }));
-/** The send did not reach the agent (canceled, stopped, never shown): the row is an ordinary row again, once, and the list waits. */
-export const unsend = (id: string, rowId: string) =>
-  void change(id, (q) => ({ ...q, paused: true, rows: q.rows.map((r) => (r.id === rowId ? { id: r.id, text: r.text } : r)) }));
+/** The send did not reach the agent (canceled, stopped, never shown): the row is what it was before, once, and the list waits
+ *  (not for a `kept` row, which never goes in by itself). A row that left meanwhile (its Edit or Delete) changes nothing. */
+export const unsend = (id: string, rowId: string) => {
+  const row = read()[id]?.rows.find((r) => r.id === rowId);
+  if (!row) return;
+  const { sent: _, ...plain } = row;
+  change(id, (q) => ({ ...q, paused: !row.kept || q.paused, rows: q.rows.map((r) => (r.id === rowId ? plain : r)) }));
+};
 /** A row may be typed now: never while starting, into a question (where text would be taken as the answer),
  *  while compacting, or ahead of rows the core's own send_queue still holds. */
 const rested = (s: Session) => !s.attention.working && !s.attention.compacting;
@@ -220,7 +298,7 @@ export function nextRow(s: Session): { row?: Row; retryIn?: number } {
   }
   if (q.paused || !ready(s)) return {};
   if (q.busy && busyRow(q, q.busy.row)) return { retryIn: q.busy.at + BUSY_MS - Date.now() };
-  const top = q.rows.find((r) => !r.sent); // a sent row is the agent's already
+  const top = q.rows.find(waits);
   return top ? { row: takeRow(s.id, top.id, s) } : {};
 }
 

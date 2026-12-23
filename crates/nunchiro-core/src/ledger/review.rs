@@ -347,6 +347,7 @@ fn launch_review_seat(
         }
         sessions
             .launch_as_review(caller.as_ref(), start, false)?
+            .managed(true)
             .with_folder(spec.folder.clone())
     };
     let mut prepared = launch_plan::attach(launch, reservation)?.prepare()?;

@@ -139,3 +139,36 @@ fn u6_replacement_preserves_custom_writer_role() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The writer the core starts in place of a stalled one, with no Lead running, is a delegated worker.
+#[test]
+fn a_replacement_writer_starts_without_suggestions() {
+    use crate::sessions::launch_plan::tests::{fixture, recording_claude, suggestions, verified};
+    let (home, ledger, task) = fixture("replacement-writer");
+    recording_claude(&home);
+    verified(&home, &task.place, crate::accounts::Agent::Claude);
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = gone.id();
+    let _ = { gone }.wait();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.replacing = Some(PendingReplace {
+                old: "stalled".into(),
+                name: "Builder".into(),
+                kind: Some(crate::api::AgentKind::Claude),
+                proc_id: crate::proc_id::ProcId::leader(pid, Some(1)),
+                at: 1,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    replace_follow_ups(&registry, &home, crate::queue::now_ms());
+    let task = ledger.list().unwrap().remove(0);
+    let id = task.seats.last().map(|s| s.session.clone());
+    let id = id.expect("the replacement is seated");
+    let shown = suggestions(&home, &id);
+    let _ = registry.lock().unwrap().stop();
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(shown, "false");
+}

@@ -630,6 +630,7 @@ fn start_follows(
         start.account = None;
         let launch = sessions
             .launch_as(caller.as_ref(), start, false)?
+            .managed(true)
             .with_folder(folder.clone());
         launch_plan::attach(launch, reservation)?
     };

@@ -178,11 +178,11 @@ test('long_held_message_keeps_terminal_rows: a held lead brief stays a short box
   expect((await held.boundingBox())!.height).toBeLessThan(160);
   const rows = page.locator(`[data-side-pane] .term[data-session="${s.id}"] .xterm-rows > div`);
   await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(30);
-  await held.getByRole('button', { name: 'Cancel send' }).click(); // still reachable inside the capped box
+  await held.getByRole('button', { name: 'Edit' }).click(); // still reachable inside the capped box
   await expect(held).toHaveCount(0);
 });
 
-test('quiet_chat_basic_interactions: the held message has a named Cancel that gives the words back and returns focus', async ({ page, chatCore }) => {
+test('quiet_chat_basic_interactions: the held message has a named Edit that gives the words back and returns focus', async ({ page, chatCore }) => {
   const s = chatCore.chat('basics', false);
   const p = await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
   await openChat(page, s.id);
@@ -191,9 +191,9 @@ test('quiet_chat_basic_interactions: the held message has a named Cancel that gi
   await page.locator('.composer .send').click();
   const held = page.locator('.composer .held');
   await expect(held).toContainText('keep these words');
-  const cancel = held.getByRole('button', { name: 'Cancel send' });
+  const cancel = held.getByRole('button', { name: 'Edit' });
   await cancel.hover();
-  await expect(page.locator('#app-tip')).toContainText('Cancel send');
+  await expect(page.locator('#app-tip')).toContainText('Edit: put the words back in the box (Esc)');
   await cancel.click();
   await expect(held).toHaveCount(0);
   await expect(box).toHaveValue('keep these words');

@@ -199,6 +199,41 @@ pub struct Launch {
     /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
     pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
 }
+/// The runtime of a launch that continues `prior`.
+pub(super) fn runtime_of_prior(
+    home: &Path,
+    prior: Option<&Session>,
+) -> super::launch_plan::Runtime {
+    let mut runtime =
+        super::launch_plan::runtime_from_row(prior.and_then(|row| row.skill_seat.clone()));
+    runtime.managed = prior.is_some_and(|row| managed_row(home, row));
+    runtime
+}
+
+/// Whether a receipt names a task role, in the exact form staffing makes it: a person's own `--receipt` may start with
+/// the same word. `staff-core-` does not count: the core gives it to every start it counts as a worker, also to the
+/// owner's own session from another Mac once that session is replaced.
+fn staffed(receipt: Option<&str>) -> bool {
+    receipt.is_some_and(|r| {
+        r.starts_with("route-")
+            || r.strip_prefix("staff-")
+                .is_some_and(crate::ledger::redact::is_uuid)
+    })
+}
+
+/// Whether `row` ran as a delegated worker, or leads a place now.
+pub(super) fn managed_row(home: &Path, row: &Session) -> bool {
+    row.parent.is_some()
+        || staffed(row.start_receipt.as_deref())
+        || crate::ledger::Ledger::open(home)
+            .coordinated_by(&row.id)
+            .is_some()
+        || row.teammate.as_ref().is_some_and(|id| {
+            let team = crate::team::Team::open(home).list();
+            team.is_ok_and(|all| all.iter().any(|t| t.lead && t.id == *id))
+        })
+}
+
 pub(super) fn managed_start_folder(
     home: &Path,
     settings: &Settings,
@@ -291,6 +326,27 @@ impl Launch {
     }
     pub(crate) fn for_teammate(mut self, teammate: impl Into<String>) -> Self {
         self.teammate = Some(teammate.into());
+        self
+    }
+    /// A teammate's seat. One that keeps a parent still reports to the Lead that opened it. One that opens with a
+    /// turnover's note takes over as the coordinator, a role it gets only once it runs.
+    pub(crate) fn for_seat(
+        self,
+        mate: &crate::team::Teammate,
+        opener: &crate::team::Opener<'_>,
+        has_parent: bool,
+    ) -> Self {
+        let takes_over = matches!(opener, crate::team::Opener::Fresh(_, Some(_)));
+        self.for_teammate(mate.id.clone())
+            .managed(mate.lead || has_parent || takes_over)
+    }
+    /// A task role's seat, by the receipt its start came with; also when the owner pressed the button.
+    pub(crate) fn for_role(self, receipt: Option<&str>) -> Self {
+        self.managed(staffed(receipt))
+    }
+    /// A Lead or a delegated worker when `on` (`Runtime::managed`); false changes nothing.
+    pub(crate) fn managed(mut self, on: bool) -> Self {
+        self.runtime.managed |= on;
         self
     }
     pub(super) fn effective_grants_bot(&self) -> Option<String> {

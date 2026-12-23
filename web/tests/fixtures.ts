@@ -1,6 +1,6 @@
 // Each test gets its own real core (`nunchiro serve`) with a private NUNCHIRO_HOME under .scratch and a
 // fake `claude` on PATH, so no test touches ~/.claude, ~/.codex or a real agent.
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -373,24 +373,43 @@ export class Core {
   }
 }
 
+/** Keeps a failed test's core log: stop() removes the home, and attach copies the file now. */
+async function attachLog(core: Core, info: TestInfo) {
+  const log = path.join(core.home, 'core.log');
+  if (fs.existsSync(log)) await info.attach('core.log', { path: log, contentType: 'text/plain' });
+}
+
+/** A fixture's wait for its new core. Playwright runs nothing after `use` when the setup before it throws, so a core
+ *  that is not ready in time is stopped here: it would live on past the retry and fail the end of the run. */
+export async function readyOrStop(core: Core, info: TestInfo) {
+  try {
+    await core.ready();
+  } catch (e) {
+    // Each on its own: neither may skip the stop or hide the first error. A core still left is named by global-setup.ts.
+    await attachLog(core, info).catch(() => {});
+    await core.stop().catch(() => {});
+    throw e;
+  }
+}
+
 let next = 0;
 let current: Core | null = null;
+/** The `core` fixture, by name so that core-ready-cleanup.spec.ts can run it with a core that never gets ready. */
+export async function coreFixture({}: object, use: (core: Core) => Promise<void>, info: TestInfo) {
+  const core = new Core(`${info.workerIndex}-${next++}`);
+  await readyOrStop(core, info);
+  current = core;
+  await use(core);
+  // V1A-52 after-test guard: nothing in the test fell back to $HOME/.nunchiro (the sentinel stands in for ~).
+  const leaked = fs.existsSync(path.join(core.home, 'sentinel-home', '.nunchiro'));
+  if (info.status !== info.expectedStatus) await attachLog(core, info);
+  await core.stop();
+  expect(leaked, 'a call fell back to $HOME/.nunchiro (the sentinel HOME)').toBe(false);
+}
 export const test = base.extend<{ core: Core; app: Page; firstRun: boolean }>({
   // Ticket 305: a fresh window opens Settings > Onboarding once. Specs start past that; `test.use({ firstRun: true })` keeps it.
   firstRun: [false, { option: true }],
-  core: async ({}, use, info) => {
-    const core = new Core(`${info.workerIndex}-${next++}`);
-    await core.ready();
-    current = core;
-    await use(core);
-    // V1A-52 after-test guard: nothing in the test fell back to $HOME/.nunchiro (the sentinel stands in for ~).
-    const leaked = fs.existsSync(path.join(core.home, 'sentinel-home', '.nunchiro'));
-    // Ticket 504: stop() removes the home; a failed test keeps its core's log (attach copies the file now).
-    const log = path.join(core.home, 'core.log');
-    if (info.status !== info.expectedStatus && fs.existsSync(log)) await info.attach('core.log', { path: log, contentType: 'text/plain' });
-    await core.stop();
-    expect(leaked, 'a call fell back to $HOME/.nunchiro (the sentinel HOME)').toBe(false);
-  },
+  core: coreFixture,
   app: async ({ page, core, firstRun }, use) => {
     if (!firstRun) await page.addInitScript(() => localStorage.setItem('nunchiro.firstrun.started', '1'));
     await page.addInitScript((boot) => {

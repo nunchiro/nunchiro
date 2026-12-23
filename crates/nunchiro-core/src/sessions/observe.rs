@@ -773,7 +773,7 @@ impl Sessions {
                     .load(std::sync::atomic::Ordering::SeqCst)
                     || self.conversation_in_use(AgentKind::Codex, agent_id))
             {
-                return Err("that Codex conversation is not this session's".into());
+                return Err("that Codex conversation is another session's".into());
             }
         }
         let transcript = if main && let Some(path) = payload["transcript_path"].as_str() {
@@ -783,8 +783,8 @@ impl Sessions {
         } else {
             None
         };
-        // The agent told its id itself, and will again after a `/new`: the watch has nothing left to look for.
-        if !found {
+        // The agent told its id itself: the watch has nothing left to look for.
+        if !found && main {
             entry.observer.identify();
         }
         Ok(Some((agent_id.into(), changed, transcript)))

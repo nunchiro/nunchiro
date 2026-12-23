@@ -248,21 +248,14 @@ fn a_resumed_session_keeps_its_conversation() {
     core.is_only_in(&again, A, "ANSWER-A");
 }
 
-fn second_conversation(hooks: bool) {
-    let core = Core::new(hooks);
+#[test]
+fn a_second_conversation_of_the_session_is_followed_with_hooks() {
+    let core = Core::new(true);
     let session = core.start(None);
     core.say(&session, &format!("turn {A} ANSWER-A"));
     core.is_only_in(&session, A, "ANSWER-A");
     core.say(&session, &format!("turn {C} ANSWER-C"));
     core.is_only_in(&session, C, "ANSWER-C");
-}
-#[test]
-fn a_second_conversation_of_the_session_is_followed() {
-    second_conversation(false);
-}
-#[test]
-fn a_second_conversation_of_the_session_is_followed_with_hooks() {
-    second_conversation(true);
 }
 
 #[test]

@@ -17,10 +17,8 @@ use std::{
 };
 
 /// In a `SessionStart` the watch sends: the id was found, not reported by the agent, so the core checks that no other
-/// session had it, and the watch goes on (with no hooks, nothing else tells of a `/new`).
+/// session had it.
 pub(crate) const FOUND: &str = "nunchiro_found";
-/// The wait between looks once an id was found: each look runs `ps -A` and `lsof`.
-const AFTER_FOUND: Duration = Duration::from_secs(10);
 
 pub fn watch(
     home: PathBuf,
@@ -33,24 +31,19 @@ pub fn watch(
 ) {
     thread::spawn(move || {
         let started = Instant::now();
-        let mut found = None;
         // Idle CPU: a hook that named the session id ends the watch; each look runs `ps -A` and `lsof`.
         while alive.load(Ordering::SeqCst) && !identified.load(Ordering::SeqCst) {
-            if let Some(agent_id) = discover(pid, &cwd)
-                && found.as_ref() != Some(&agent_id)
-            {
+            if let Some(agent_id) = discover(pid, &cwd) {
                 let request = Request::Session(SessionReq::Hook {
                     id: session.clone(),
                     event: "SessionStart".into(),
                     payload: serde_json::json!({"session_id":agent_id, FOUND:true}),
                 });
                 if server::call_with_token(&home, &token, request).is_ok() {
-                    found = Some(agent_id);
+                    return;
                 }
             }
-            thread::sleep(if found.is_some() {
-                AFTER_FOUND
-            } else if started.elapsed().as_secs() < 10 {
+            thread::sleep(if started.elapsed().as_secs() < 10 {
                 Duration::from_millis(200)
             } else {
                 Duration::from_secs(2)

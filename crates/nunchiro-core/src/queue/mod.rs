@@ -37,6 +37,7 @@ pub(crate) mod activity;
 pub(crate) mod child_counts;
 mod child_waits;
 mod commands;
+mod failed;
 mod hooks;
 pub mod journal;
 pub(crate) mod library;
@@ -1286,7 +1287,7 @@ impl Queue {
                         .collect();
                 }
                 s.attention.background = background;
-                s.stop_pending = background > 0;
+                failed::stopped(s, background);
                 if background > 0 {
                     s.stop_at = now;
                     self.upsert(

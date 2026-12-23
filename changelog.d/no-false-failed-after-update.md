@@ -1,0 +1,1 @@
+- Sessions no longer show a red "failed" after Nunchiro restarted its core, for example for an update, while their agents ran on. Marks left by an earlier version go at the next start when the agent is seen to run, and else when its next turn ends well. A Lead with such a mark hears the questions of its workers again.

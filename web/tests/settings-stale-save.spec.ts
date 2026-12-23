@@ -31,6 +31,8 @@ async function link(page: Page) {
     release: () => l.kept.splice(0).forEach((send) => send()),
     /** The kept frames never reach the core: each request gets this refusal, late. */
     refuse: (error: string) => (l.kept.splice(0), [...asked.keys()].forEach((id) => (asked.delete(id), l.ws!.send(JSON.stringify({ id, response: { Err: error } }))))),
+    /** The connection breaks, and the window connects again by itself. */
+    drop: async () => (l.kept.splice(0), asked.clear(), await l.ws!.close()),
     /** Every settings request has its answer: an edit made before that is refused, as the page still reads. */
     idle: async () => {
       await page.waitForTimeout(100); // a request of the last click is on its way to this route
@@ -529,6 +531,49 @@ test('stale_save_extensions_reset: the skill list and the switches are reset and
   await expect(orch).not.toBeChecked();
   await expect(skill).not.toBeChecked();
   await expect.poll(() => features(core)['extensions.enabled']).toEqual([]);
+});
+
+test('stale_save_extensions_reset_lost: after a reset on a lost connection the switches are the stored ones, and Undo puts all back', async ({ app, core }) => {
+  const off = () => ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled: false }, features: { 'extensions.enabled': [] } } });
+  const stored = () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8'));
+  off();
+  const l = await link(app);
+  const body = await open(app, 'extensions');
+  const orch = body.getByRole('switch', { name: 'Orchestration skill for new sessions' });
+  const skill = body.locator('[data-row="ext:nunchiro"]').getByRole('switch');
+  const base = body.locator('.ext-base');
+  await expect(orch).not.toBeChecked();
+  // The core saves it and answers, and no read after that works.
+  l.toCore = (f) => (f.request?.patch ? true : { Err: 'core disconnected' });
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect.poll(() => stored().features['extensions.enabled']).toEqual(['nunchiro']);
+  await l.idle();
+  await expect(skill).toBeChecked();
+  await expect(orch, 'the switch that was saved with the list').toBeChecked();
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect(orch).not.toBeChecked();
+  await expect(skill).not.toBeChecked();
+  expect(stored().orchestration.enabled).toBe(false);
+  expect(stored().features['extensions.enabled']).toEqual([]);
+
+  // The core saves it, and its answer is lost with the connection.
+  l.toCore = () => true;
+  l.toWindow = (_f, asked) => !asked?.patch;
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect.poll(() => l.kept.length).toBe(1);
+  l.toWindow = () => true;
+  await l.drop();
+  await expect(base.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(orch, 'no switch in a state that nobody knows').toHaveCount(0);
+  await expect(skill).toHaveCount(0);
+  await expect(async () => {
+    await base.getByRole('button', { name: 'Try again' }).click({ timeout: 1000 });
+    await expect(orch).toBeChecked({ timeout: 1000 });
+  }).toPass();
+  await expect(skill).toBeChecked();
+  await expect(body.getByRole('alert')).toHaveCount(0);
+  await expect(toDefaults(body, 'Nunchiro defaults')).toHaveCount(0);
 });
 
 test('stale_save_late_field: text refused before the first read is not sent when the field is left', async ({ app, core }) => {

@@ -116,22 +116,26 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
   const [values, setValues] = useState<Base | null>(null);
   const [error, setError] = useState('');
   const [orchOpen, setOrchOpen] = useState(false);
-  const [enabled, setEnabled, skillsError, skillsRetry, , changeEnabled] = skills;
-  const load = () => {
-    core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: Base }).settings), setError('')), (e) => setError(message(e)));
+  const [enabled, setEnabled, skillsError, skillsRetry, skillsRead, changeEnabled] = skills;
+  // A save whose answer never came may be stored or not. When the read after it fails as well, nobody knows: then no
+  // switch is shown, only the error with Try again. `why`: the refusal that this read follows; it stays on the page.
+  const load = (why = '') => {
+    core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: Base }).settings), setError(why)), (e) => (setValues(null), setError(why || message(e))));
   };
-  useEffect(load, [core]); // eslint-disable-line react-hooks/exhaustive-deps
+  const known = values !== null && skillsRead;
+  useEffect(() => load(), [core]); // eslint-disable-line react-hooks/exhaustive-deps
   const patch = async (p: BasePatch) => ((await core.request({ op: 'quit_settings', patch: p })) as { settings: Base }).settings;
+  const show = (p: BasePatch) => setValues((v) => v && ({ ...v, ...p } as Base));
   const apply = async (p: BasePatch) => {
     setError('');
     const stored = values;
-    setValues((v) => v && ({ ...v, ...p } as Base));
+    show(p);
     try {
       setValues(await patch(p));
       return true;
     } catch (e) {
       setValues(stored);
-      setError(message(e));
+      load(message(e));
       return false;
     }
   };
@@ -165,12 +169,13 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     const hooks = hooksHere && !!values?.disable_hook_injection;
     const orch = skillsHere && !values?.orchestration.enabled;
     const to = (on: boolean): BasePatch => ({ ...(hooks ? { disable_hook_injection: !on } : {}), ...(orch ? { orchestration: { enabled: on } } : {}) });
-    if (!skillsHere || skillOn) return (await apply(to(true))) ? async () => setValues(await patch(to(false))) : null;
+    if (!skillsHere || skillOn) return (await apply(to(true))) ? () => patch(to(false)).then(setValues, (e) => (load(), Promise.reject(e))) : null;
     // The skill is part of a list that another window may have changed. The switches go in the same save: refused, nothing
     // is reset.
     const back = await changeEnabled([...new Set([...enabled, 'nunchiro'])], to(true), to(false));
-    load();
-    return back && (() => back().finally(load));
+    if (!back) return (load(), null);
+    show(to(true)); // one save: what holds for the list holds for the switches
+    return () => back().then(() => show(to(false)), (e) => (load(), Promise.reject(e)));
   };
   return (
     <Sec
@@ -180,7 +185,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
       label={full ? undefined : t('settings.extensions.base')}
       className={`ext-base${hooksHere || skillsHere ? '' : ' ext-off'}`}
       action={
-        full && values && !isRemote && !machineReadOnly ? (
+        full && known && !isRemote && !machineReadOnly ? (
           <SecReset
             t={t}
             section={t('settings.extensions.base')}
@@ -192,7 +197,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     >
       {/* Ticket 1043: the page's summary counts every switch it shows: these three and the custom rows (`more`). */}
       {full && <PageSummary parts={values && more ? [[t('summary.itemsOn'), t('summary.of', { n: Number(!values.disable_hook_injection) + Number(skillOn) + Number(values.orchestration.enabled) + more.on, all: 3 + more.all })], [t('summary.mcp'), more.mcp]] : []} />}
-      <ErrorLines t={t} all={[[error, values === null ? load : undefined], [full ? '' : skillsError, skillsRetry]]} />
+      <ErrorLines t={t} all={[[error, values === null ? () => (load(), skillsRetry?.()) : undefined], [full ? '' : skillsError, skillsRetry]]} />
       {values === null ? (
         !error && (
           <p className="lede srow" role="status">
@@ -224,36 +229,38 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
         />
       )}
       {hooksHere && hookPanel}
-      <Row
-        className={away(skillsHere)}
-        label={skill}
-        setting="ext:nunchiro"
-        chip={
-          full && (
+      {known && (
+        <Row
+          className={away(skillsHere)}
+          label={skill}
+          setting="ext:nunchiro"
+          chip={
+            full && (
+              <>
+                {kind('extView.kind.skill')}
+                {tag(t('extView.shipped'))}
+                {off(!skillOn)}
+              </>
+            )
+          }
+          desc={full && shipped ? `${t('settings.extensions.skillAbout')} ${t('settings.extensions.skillDesc')}` : t('settings.extensions.skillDesc')}
+          extra={
+            full && (
+              <>
+                {shipped && <div className="sds ext-meta">{holds(t, shipped)}</div>}
+                <ReachDots t={t} reach={CLAUDE_ONLY} />
+              </>
+            )
+          }
+          control={
             <>
-              {kind('extView.kind.skill')}
-              {tag(t('extView.shipped'))}
-              {off(!skillOn)}
+              {view}
+              <Switch label={skill} checked={skillOn} disabled={isRemote || machineReadOnly} onChange={setSkill} />
             </>
-          )
-        }
-        desc={full && shipped ? `${t('settings.extensions.skillAbout')} ${t('settings.extensions.skillDesc')}` : t('settings.extensions.skillDesc')}
-        extra={
-          full && (
-            <>
-              {shipped && <div className="sds ext-meta">{holds(t, shipped)}</div>}
-              <ReachDots t={t} reach={CLAUDE_ONLY} />
-            </>
-          )
-        }
-        control={
-          <>
-            {view}
-            <Switch label={skill} checked={skillOn} disabled={isRemote || machineReadOnly} onChange={setSkill} />
-          </>
-        }
-        reset={!isRemote && !machineReadOnly && back(skill, !skillOn, () => setSkill(true))}
-      />
+          }
+          reset={!isRemote && !machineReadOnly && back(skill, !skillOn, () => setSkill(true))}
+        />
+      )}
       {skillsHere && panel}
       {values && (
         <Row
@@ -284,7 +291,7 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
           }
         />
       )}
-      {values && !full && (
+      {known && !full && (
         // Onboarding: the step is done once shown, so it names what is on (ticket 582 follow-up, F1).
         <p className="ob-why" role="status">
           {t('onboarding.skills.done', {

@@ -29,6 +29,8 @@ async function link(page: Page) {
     toWindow: (_f: Frame, _asked?: Frame['request']): boolean => true,
     kept: [] as (() => void)[],
     release: () => l.kept.splice(0).forEach((send) => send()),
+    /** The kept frames never reach the core: each request gets this refusal, late. */
+    refuse: (error: string) => (l.kept.splice(0), [...asked.keys()].forEach((id) => (asked.delete(id), l.ws!.send(JSON.stringify({ id, response: { Err: error } }))))),
     /** Every settings request has its answer: an edit made before that is refused, as the page still reads. */
     idle: async () => {
       await page.waitForTimeout(100); // a request of the last click is on its way to this route
@@ -603,6 +605,91 @@ test('stale_save_text_second_enter: a refused text is not saved by a second Ente
   await expect(home).toHaveValue('https://newer.example/');
   await expect(row.getByRole('alert')).toContainText(CHANGED);
   expect(features(core)['browser.home_page']).toBe('https://newer.example/');
+});
+
+test('stale_save_text_name_enter: a refused profile name is not saved by a second Enter over a name that came later', async ({ app, core }) => {
+  const profiles = (...names: string[]) => ({ default: 'default', list: names.map((name, i) => ({ id: `p-${i}`, name })) });
+  elsewhere(core, { 'browser.profiles': profiles('Work', 'Docs') });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const refuse = (f: Frame) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  const list = body.getByRole('region', { name: 'Browser profiles' });
+  await body.getByRole('button', { name: 'Rename: Work' }).click();
+  const name = body.getByLabel('New name for Work');
+  l.toCore = refuse;
+  await name.fill('Mine');
+  elsewhere(core, { 'browser.profiles': profiles('Newer', 'Docs') });
+  await name.press('Enter');
+  await expect(list.getByRole('alert')).toBeVisible();
+  await l.idle();
+  l.toCore = () => true;
+  const field = body.locator('[data-row="browserProfile-p-0"]').getByRole('textbox', { name: /^New name for / });
+  await expect(field).toHaveValue('Mine');
+  await field.press('Enter');
+  await expect(body.getByRole('button', { name: 'Rename: Newer' })).toBeVisible();
+  await expect(list.getByRole('alert')).toContainText(CHANGED);
+  expect(features(core)['browser.profiles'].list[0].name).toBe('Newer');
+});
+
+test('stale_save_text_message_stays: another save in the same list does not take the message of a text that is not saved', async ({ app, core }) => {
+  elsewhere(core, { 'browser.profiles': { default: 'default', list: [{ id: 'p-0', name: 'Work' }, { id: 'p-1', name: 'Docs' }] } });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const list = body.getByRole('region', { name: 'Browser profiles' });
+  await body.getByRole('button', { name: 'Rename: Work' }).click();
+  const name = body.getByLabel('New name for Work');
+  l.toCore = (f) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  await name.fill('Mine');
+  await name.press('Enter');
+  await expect(list.getByRole('alert')).toBeVisible();
+  await l.idle();
+  l.toCore = () => true;
+  await body.getByRole('button', { name: 'Make default: Docs' }).click();
+  await expect.poll(() => features(core)['browser.profiles'].default).toBe('p-1');
+  await l.idle();
+  await expect(name).toHaveValue('Mine');
+  await expect(list.getByRole('alert')).toBeVisible();
+  // The page showed the name that this text replaces all the time: Enter saves it, and the other change stays.
+  await name.press('Enter');
+  await expect.poll(() => features(core)['browser.profiles'].list[0].name).toBe('Mine');
+  expect(features(core)['browser.profiles'].default).toBe('p-1');
+  await expect(list.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_same_name: a late failure of one profile name does not stop another profile from taking it', async ({ app, core }) => {
+  const list = [{ id: 'p-0', name: 'Work' }, { id: 'p-1', name: 'Docs' }];
+  elsewhere(core, { 'browser.profiles': { default: 'default', list } });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const names = () => features(core)['browser.profiles'].list.map((p: { name: string }) => p.name);
+  const twice = async (from: [string, string], fail: () => void) => {
+    l.toCore = (f) => !f.request?.patch;
+    await body.getByRole('button', { name: `Rename: ${from[0]}` }).click();
+    await body.getByLabel(`New name for ${from[0]}`).fill('Same');
+    await body.getByLabel(`New name for ${from[0]}`).press('Enter');
+    await expect.poll(() => l.kept.length).toBe(1);
+    await body.getByRole('button', { name: `Rename: ${from[1]}` }).click();
+    const second = body.getByLabel(`New name for ${from[1]}`);
+    await second.fill('Same');
+    l.toCore = () => true;
+    fail();
+    await l.idle();
+    await expect(body.getByRole('region', { name: 'Browser profiles' }).getByRole('alert')).toBeVisible();
+    await expect(second).toHaveValue('Same');
+    await second.blur();
+    await expect.poll(names).toEqual([from[0], 'Same']);
+  };
+  await twice(['Work', 'Docs'], () => l.refuse('settings unreadable'));
+  // Refused because another window changed the list: this name is still the one that the page showed.
+  elsewhere(core, { 'browser.profiles': { default: 'default', list } });
+  await goPage(app, 'extensions');
+  await goPage(app, 'inapp-browser');
+  await l.idle();
+  await twice(['Work', 'Docs'], () => {
+    elsewhere(core, { 'browser.profiles': { default: 'p-0', list } });
+    l.release();
+  });
+  expect(features(core)['browser.profiles'].default).toBe('p-0');
 });
 
 test('stale_save_refused_field: a field that saves when it is left sends a refused text only after more typing', async ({ app, core }) => {

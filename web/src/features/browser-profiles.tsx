@@ -6,7 +6,7 @@
 // Copyright (c) 2026 T3 Tools Inc.) and Orca (BrowserSessionCookiesSection.tsx:82, MIT License, Copyright (c) 2026 Lovecast
 // Inc.): the list pattern and wording only; the rows are this app's row kit (final.html builders).
 import { PLAIN } from '../plainText';
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { imeKey } from '../keys';
@@ -16,7 +16,7 @@ import { ErrorLine, ErrorLines, rawError } from '../errors';
 import { invoke } from '../pane/browser/control/bridge';
 import { inApp } from '../pane/browser/view/bridge';
 import { Reset, Row, Sec, Seg, Why } from '../settings/shell/Row';
-import { CHANGED, useCoreFeature } from '../settings/useFeatureSetting';
+import { useCoreFeature, useTypedText } from '../settings/useFeatureSetting';
 import { PAGE, SECTIONS } from './browser-prefs';
 import {
   BUILT_IN,
@@ -59,21 +59,18 @@ const serializeList = (list: Profile[]): Profile[] =>
 const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 };
 
 function Profiles({ core, t }: { core: CoreClient; t: T }) {
-  const [stored, setStored, readError, readRetry, , , reread] = useCoreFeature<Stored>('browser.profiles', {});
+  const [stored, setStored, readError, readRetry, , , reread, edit] = useCoreFeature<Stored>('browser.profiles', {});
   const [agentDefault, setAgentDefault, agentDefaultError, agentDefaultRetry, agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
   const [rawBotProfiles, setRawBotProfiles, botProfilesError, botProfilesRetry, , , rereadBots] = useCoreFeature<BotBindingsMap>('browser.bot_profiles', {});
   const [live, setLive] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
-  const [renaming, setRenaming] = useState<string | null>(null);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [switching, setSwitching] = useState(0);
   const app = inApp();
-  // The name field saves again when it loses focus: kept open, it would then rename over the newer list.
-  useEffect(() => void (readError === CHANGED && setRenaming(null)), [readError]);
-  const refused = useRef<string | null>(null); // the refused name: leaving the field does not send it again
+  const { typed: naming, type: typeName, save: saveName, drop: closeName, refused } = useTypedText(edit); // the open name field
   const rows = rowsOf(stored);
   const current = rows.some((p) => p.id === stored.default) ? stored.default! : BUILT_IN;
   const isSealed = agentDefault === 'sealed';
@@ -112,7 +109,8 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
     });
   };
 
-  const write = (list: Profile[], fallback = current) => setStored({ default: fallback, list: serializeList(list) });
+  const next = (list: Profile[], fallback = current): Stored => ({ default: fallback, list: serializeList(list) });
+  const write = (list: Profile[], fallback = current) => setStored(next(list, fallback));
   // The typed name goes only once the core took it: a refused write keeps it, with the error under the list.
   const add = (e: FormEvent) => {
     e.preventDefault();
@@ -120,10 +118,10 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
     if (!name) return;
     void write([...rows, { id: `p-${crypto.randomUUID().slice(0, 8)}`, name }]).then((ok) => ok && (setDraft(''), setAdding(false)));
   };
-  const rename = (p: Profile, text: string) => {
-    const name = text.trim().slice(0, NAME_MAX);
-    if (!name || name === p.name) return setRenaming(null);
-    void write(rows.map((x) => (x.id === p.id ? { ...x, name } : x))).then((ok) => (ok ? setRenaming(null) : (refused.current = text)));
+  const rename = (p: Profile, leaving = false) => {
+    const name = (naming?.text ?? '').trim().slice(0, NAME_MAX);
+    if (!name) return closeName();
+    saveName(next(rows.map((x) => (x.id === p.id ? { ...x, name } : x))), name, p.name, leaving);
   };
   const saveHosts = async (p: Profile, hosts: string[]) => {
     setError('');
@@ -243,23 +241,23 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
               }
               control={
                 <div style={LINE}>
-                  {renaming === p.id ? (
+                  {naming?.id === p.id ? (
                     <input {...PLAIN}
                       className="sinp"
                       autoFocus
                       aria-label={t('bprofiles.renameLabel', { name: nameOf(p) })}
-                      defaultValue={p.name}
+                      value={naming.text}
                       maxLength={NAME_MAX}
-                      onChange={() => (refused.current = null)}
-                      onBlur={(e) => e.target.value !== refused.current && rename(p, e.target.value)}
+                      onChange={(e) => typeName(e.target.value, p.name, p.id)}
+                      onBlur={() => rename(p, true)}
                       onKeyDown={(e) => {
                         if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
-                        if (e.key === 'Enter') rename(p, e.currentTarget.value);
-                        if (e.key === 'Escape') (e.stopPropagation(), setRenaming(null));
+                        if (e.key === 'Enter') rename(p);
+                        if (e.key === 'Escape') (e.stopPropagation(), closeName());
                       }}
                     />
                   ) : (
-                    <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => ((refused.current = null), setRenaming(p.id))}>
+                    <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => typeName(p.name, p.name, p.id)}>
                       {t('bprofiles.rename')}
                     </button>
                   )}
@@ -305,7 +303,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
             }
           />
         )}
-        <ErrorLines t={t} all={[[readError, readRetry], [asked ? '' : error]]} className="sds" />
+        <ErrorLines t={t} all={[[readError || refused, readRetry], [asked ? '' : error]]} className="sds" />
         {done && (
           <p className="sds" role="status">
             {done}

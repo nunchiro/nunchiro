@@ -180,10 +180,23 @@ it (`nunchiro --machine <m> agent prompt`) is kept in the session's queue until 
 or `agent cancel` drops it; the command says which session waits, on which machine, and what to
 do. Trusting the folder once avoids the question at later starts.
 
-Remote child grants are in memory and drop on a local core restart; remote workers continue
-running. The owner can inspect and close them explicitly over SSH. A restarted local session
-cannot reclaim them. A remote core restart also drops its defensive parent records; the local
-parent must start new workers. Already authorized visible sends may finish remotely after a local restart. No restart replays approval answers.
+A session keeps its remote workers when either core restarts, or both. Its first request to another machine gives its
+run a random name, saved in `sessions.json` before the request leaves. The other core keeps that name as the parent of
+the workers, over its own restarts too. Rights to remote workers stay in memory: after a local restart the core asks
+the other machine which workers that run owns, and only the answer gives a right. No stored file, pushed row or reply
+to a start with a receipt does.
+
+- A request that names a worker waits up to 6 s for that question. If it gets no answer, the request fails with the SSH
+  error and was not sent.
+- The list without `--machine` never waits. It shows the workers once the link is up and the core has asked in the
+  background; a failed question is repeated a few times, with pauses.
+- A resumed session is a new run with a new name and does not get the workers of the run before. An ended agent gets
+  nothing back. The owner can inspect and close such workers over SSH.
+- An edit of a machine's host, user or port ends every right there. A start repeated with the same receipt after it is
+  refused with `start_receipt_stale`, since the alias may reach another machine: look for the first worker, or use a new
+  receipt.
+
+Already authorized visible sends may finish remotely after a local restart. No restart replays approval answers.
 
 `Session.machine` is absent for local sessions and equals the SSH alias on remote rows. Pending
 queue items remain nested in their labelled session. Local snapshots return the last pushed remote

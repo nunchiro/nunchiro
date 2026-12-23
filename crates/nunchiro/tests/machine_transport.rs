@@ -766,7 +766,7 @@ fn a_command_waits_a_bounded_time_for_the_question_and_acts_once() {
     });
     assert!(!screen().contains("never-sent"));
 }
-// DF-01: retrying the same start_receipt after a local core restart (fresh remote_epoch) must fail closed on the
+// DF-01: retrying the same start_receipt after a local core restart (under a new name) must fail closed on the
 // destination without spawning a duplicate worker and without restoring remote child authority.
 #[test]
 fn retried_start_receipt_after_local_restart_fails_closed_without_duplicate_or_regrant() {

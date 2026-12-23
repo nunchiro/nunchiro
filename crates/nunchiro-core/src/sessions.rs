@@ -271,7 +271,7 @@ const STALE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 /// this core: a holder from before the fix whose app was updated answers busy for as long as it lives.
 const BUSY_TRIES: u32 = 4;
 pub struct Sessions {
-    // v1a-06: remote authority expires with this local core.
+    // v1a-06: remote authority expires with this local core; `remote_lead` asks the other Mac for it again.
     pub(crate) remote: crate::machines::State,
     pub(crate) worker_slots: crate::machines::admission::SlotTable,
     start_modes: Option<Modes>, // W35: `start_with_modes`, for one `spawn`

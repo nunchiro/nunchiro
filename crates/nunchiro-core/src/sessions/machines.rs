@@ -172,7 +172,7 @@ impl Sessions {
             .map(|e| e.meta.clone())
     }
     /// DF-01: find an unclosed, non-failed local session started with `receipt` by the same lead
-    /// under an earlier origin `remote_epoch`.
+    /// under another name (`store::RemoteName`).
     pub(crate) fn find_stale_receipt_session(
         &self,
         caller_id: &str,

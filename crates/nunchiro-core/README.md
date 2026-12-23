@@ -996,7 +996,8 @@ left untouched. Aliases contain ASCII letters, digits, dots, underscores and hyp
 128 bytes; they cannot begin with a hyphen. Configured settings aliases also feed snapshots.
 Project mappings do not live in this store. Remote child records, delegated callers and snapshot
 caches are memory-only and drop on core restart; remote processes continue. Already authorized
-visible sends may finish remotely after a local restart; new calls cannot reclaim old grants.
+visible sends may finish remotely after a local restart. A running Lead gets its remote child records back
+from the other core's answer only (`sessions/remote_lead.rs`, `docs/remote.md`).
 No approval answer is persisted or replayed by this module.
 
 ## File access

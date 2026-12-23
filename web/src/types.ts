@@ -108,7 +108,28 @@ export type OwnerAsk =
   // A project lead proposes a machine policy change (`nunchiro machines propose`); nothing is written until Allow.
   | { type: 'machine_policy'; target: { kind: 'this_mac' } | { kind: 'alias'; alias: string }; patch: Record<string, unknown>; reason: string; summary: string; from: string; place: string }
   // An outward action whose result the core never saw: a yes says that it happened, a no that it did not. `at`: sent off.
-  | { type: 'effect_unknown'; effect_id: string; op: string; target: string; at: number };
+  | { type: 'effect_unknown'; effect_id: string; op: string; target: string; at: number }
+  // The lessons of this week in `place` (ledger/lessons.rs): each is answered with a note request by its `id` and `no`.
+  // `waiting` counts all that wait in the project; `full`: the list takes no proposal now.
+  | { type: 'lessons'; place: string; lessons: WeekLesson[]; waiting: number; full?: boolean };
+
+/** crates/nunchiro-core/src/ledger/lessons.rs `WeekLesson`; `missing`: the cited file is not in the project. */
+export interface WeekLesson {
+  id: string;
+  no: number;
+  state: 'waits' | 'kept' | 'not_kept';
+  text: string;
+  task: string;
+  title?: string;
+  role: string;
+  at: number;
+  evidence?: string;
+  outside: 'none' | 'tool' | 'web' | 'mail' | 'not_known';
+  cites?: string;
+  missing?: boolean;
+  undo_removes_note?: boolean;
+  in_briefs?: boolean;
+}
 
 /** The verb a Step card would run once (crates/nunchiro-core/src/browser/mod.rs `Verb`). */
 export type StepVerb = { verb: 'click'; index: number } | { verb: 'press'; key: string } | { verb: 'snapshot'; full?: boolean; tree?: boolean };

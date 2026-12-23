@@ -8396,6 +8396,17 @@
       ],
       "type": "object"
     },
+    "LessonOutside": {
+      "description": "Whether the seat had read outside content when it proposed. What the core cannot tell is `NotKnown`, never `None`.",
+      "enum": [
+        "none",
+        "tool",
+        "web",
+        "mail",
+        "not_known"
+      ],
+      "type": "string"
+    },
     "LibraryReq": {
       "oneOf": [
         {
@@ -11795,6 +11806,41 @@
             "op",
             "target",
             "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The lessons that the core chose for this week in `place` (`ledger::lessons`), each answered by its own id with\n`Request::Note`. Worked out at each look of this Mac's window; never stored in the queue, so its list of kinds\n(`OWNER_KINDS`) does not name it.",
+          "properties": {
+            "full": {
+              "description": "The list of all projects takes no proposal now.",
+              "type": "boolean"
+            },
+            "lessons": {
+              "items": {
+                "$ref": "#/$defs/WeekLesson"
+              },
+              "type": "array"
+            },
+            "place": {
+              "type": "string"
+            },
+            "type": {
+              "const": "lessons",
+              "type": "string"
+            },
+            "waiting": {
+              "description": "How many wait in this project, those of the week too.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "lessons",
+            "waiting"
           ],
           "type": "object"
         }
@@ -23549,7 +23595,7 @@
           "x-stability": "window"
         },
         {
-          "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`).",
+          "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the\nwindow showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` (the number of each).",
           "properties": {
             "card": {
               "default": null,
@@ -23573,6 +23619,14 @@
                 "integer",
                 "null"
               ]
+            },
+            "nos": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             },
             "op": {
               "const": "note",
@@ -28775,6 +28829,98 @@
         "named"
       ],
       "type": "string"
+    },
+    "WeekLesson": {
+      "description": "One lesson of a week, as the window shows it.",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cites": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "in_briefs": {
+          "description": "Kept, and a brief can have the note now.",
+          "type": "boolean"
+        },
+        "missing": {
+          "description": "The cited file is not in the project.",
+          "type": "boolean"
+        },
+        "no": {
+          "description": "Every press on it names this number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "outside": {
+          "$ref": "#/$defs/LessonOutside"
+        },
+        "role": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/WeekState"
+        },
+        "task": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "description": "None: the ledger has the task no more.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undo_removes_note": {
+          "description": "An undo takes the note away too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "no",
+        "state",
+        "text",
+        "task",
+        "role",
+        "at",
+        "outside"
+      ],
+      "type": "object"
+    },
+    "WeekState": {
+      "oneOf": [
+        {
+          "enum": [
+            "waits",
+            "kept"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "not_kept",
+          "description": "Also when the note of a yes was removed since.",
+          "type": "string"
+        }
+      ]
     },
     "When": {
       "additionalProperties": true,

@@ -1,7 +1,7 @@
 # scripts/fn-sizes.py: Rust functions over 100 code lines keyed by <path>::<Type>::<name> (or <path>::<name> for free functions).
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1078 crates/nunchiro-core/src/ledger/ops.rs::serve
-767 crates/nunchiro-core/src/http/mod.rs::serve
+762 crates/nunchiro-core/src/http/mod.rs::serve
 770 crates/nunchiro-core/src/server.rs::connection
 799 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 378 crates/nunchiro-core/src/sessions.rs::Sessions::handle
@@ -11,7 +11,7 @@
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 255 crates/nunchiro-core/src/chat/mod.rs::project_record
 278 crates/nunchiro/src/mcp.rs::tools
-239 crates/nunchiro-core/src/http/answer.rs::answer
+236 crates/nunchiro-core/src/http/answer.rs::answer
 212 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 252 crates/nunchiro-core/src/team.rs::open_seat
 239 crates/nunchiro-core/src/server/listen.rs::serve_locked

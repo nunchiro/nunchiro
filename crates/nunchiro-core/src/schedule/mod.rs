@@ -1661,6 +1661,10 @@ pub(crate) fn spawn(
                     crate::queue::now_ms(),
                     &crate::usage::local_offset,
                 );
+                // A notes.json that cannot be read or written says so where the user looks at it, not here each second.
+                let home = registry.lock().map(|s| s.home().to_path_buf());
+                let _ =
+                    home.map(|home| crate::ledger::lessons::weekly(&home, crate::queue::now_ms()));
             }
         })
 }

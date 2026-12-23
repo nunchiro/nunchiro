@@ -58,6 +58,7 @@ fn learn(home: &Path, task: &str, text: &str, at: u64) -> Lesson {
         family: None,
         evidence: None,
         outside: Default::default(),
+        shown: None,
     };
     lessons::add(home, entry).unwrap();
     lessons::for_card(home, task).pop().unwrap()

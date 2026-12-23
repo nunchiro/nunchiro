@@ -55,6 +55,7 @@ pub fn is_receipt_ask(ask: &OwnerAsk) -> bool {
         | OwnerAsk::HandsFill { .. }
         | OwnerAsk::MachinePolicy { .. }
         | OwnerAsk::EffectUnknown { .. }
+        | OwnerAsk::Lessons { .. }
         | OwnerAsk::Unknown => false,
     }
 }
@@ -69,7 +70,8 @@ pub fn has_outward_effect(ask: &OwnerAsk) -> bool {
         | OwnerAsk::Stall { .. }
         | OwnerAsk::Design { .. }
         | OwnerAsk::GoalEnd { .. }
-        | OwnerAsk::ItemAsk { .. } => false,
+        | OwnerAsk::ItemAsk { .. }
+        | OwnerAsk::Lessons { .. } => false,
         OwnerAsk::Schedule { change, .. } => change != "failed",
         OwnerAsk::Approval { .. }
         | OwnerAsk::PermissionAnswers { .. }

@@ -1102,11 +1102,9 @@ fn serve(
                             )
                         ) =>
                     {
-                        let registry = registry.clone();
+                        let (registry, local) = (registry.clone(), window.is_some());
                         let request = frame.request.unwrap();
-                        jobs.spawn(frame.id, move || {
-                            crate::ledger::dispatch(&registry, None, request)
-                        })
+                        jobs.spawn(frame.id, move || answer::ledger(&registry, local, request))
                     }
                     // Ticket 993: Run now starts a session (a seat's brief, a launch check): off this loop, with the
                     // owner's reach as on the socket.
@@ -1552,10 +1550,7 @@ fn serve(
                 output_counts.builds.fetch_add(1, Ordering::SeqCst);
             }
             let mut snapshot = if fresh {
-                registry
-                    .lock()
-                    .map_err(|_| "session registry unavailable")?
-                    .snapshot(&crate::queue::view::Device::of(role))
+                answer::own_snapshot(registry, home, &crate::queue::view::Device::of(role))
             } else {
                 Err(String::new()) // unchanged: nothing to send
             };

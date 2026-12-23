@@ -5,7 +5,7 @@
 //! makes it a note. Until then it stands in the second list of the same file, `waiting` (`ledger::lessons`).
 //!
 //! One file, `<home>/notes.json`. The repo's own rule files are not written (not yet: the user exports by hand).
-use crate::ledger::lessons::{self, Entry};
+use crate::ledger::lessons::{self, Entry, Week};
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -69,6 +69,9 @@ pub(crate) struct Stored {
     /// The lessons that wait for the user. No brief and no list of notes reads them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) waiting: Vec<Entry>,
+    /// What the user is asked this week and answered, at most one row for each project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) weeks: Vec<Week>,
 }
 
 /// The order of locks is registry, notes, ledger. Who holds this one only reads `ledger.json`, which takes no lock.
@@ -107,7 +110,7 @@ impl Notes {
         }
     }
 
-    fn read(&self) -> Result<Stored, String> {
+    pub(crate) fn read(&self) -> Result<Stored, String> {
         let bytes = match store::open_regular(&self.file)
             .and_then(|file| store::read_capped(file, FILE_MAX))
         {
@@ -118,6 +121,7 @@ impl Notes {
                     next: 1,
                     notes: vec![],
                     waiting: vec![],
+                    weeks: vec![],
                 });
             }
             Err(e) => return Err(format!("notes.json: {e}")),
@@ -139,6 +143,7 @@ impl Notes {
         Ok(Moving {
             notes: self,
             went: vec![],
+            weeks: None,
             _one: one,
         })
     }
@@ -151,7 +156,7 @@ impl Notes {
         let _one = CHANGE.lock().map_err(|_| "notes unavailable".to_string())?;
         let before = self.read().map_err(|e| format!("{UNKNOWN}{e}"))?;
         let mut after = before.clone();
-        lessons::leave_dropped(&self.home, &mut after.waiting);
+        lessons::leave_dropped(&self.home, &mut after);
         let out = f(&mut after)?;
         self.write(&before, &after)?;
         Ok((out, after.notes))
@@ -249,7 +254,9 @@ impl Notes {
                 n.scope = scope;
             }
             n.edited = Some(now);
-            Ok(n.clone())
+            let edited = n.clone();
+            s.used(id);
+            Ok(edited)
         })
     }
 
@@ -293,11 +300,18 @@ pub(crate) struct Moving {
     notes: Notes,
     /// What this move changed: each id with its old path.
     went: Vec<(String, PathBuf)>,
+    /// The weeks as they were before it.
+    weeks: Option<Vec<Week>>,
     _one: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Moving {
-    /// Both lists in one write. No file is made where there was none.
+    /// Before the first write of the move: whether the weeks of both folders can become one.
+    pub(crate) fn check(&self, from: &Path, to: &Path) -> Result<(), String> {
+        self.notes.read()?.move_weeks(from, to)
+    }
+
+    /// All lists in one write. No file is made where there was none.
     pub(crate) fn go(&mut self, from: &Path, to: &Path) -> Result<(), String> {
         let before = self.notes.read()?;
         let mut after = before.clone();
@@ -307,11 +321,14 @@ impl Moving {
                     .push((id.clone(), std::mem::replace(project, next)));
             }
         }
+        after.move_weeks(from, to)?;
+        self.weeks = Some(before.weeks.clone());
         self.notes.write(&before, &after)
     }
 
     /// A later step failed: exactly what `go` changed gets its old path, in the file as it stands now.
-    pub(crate) fn back(self) {
+    pub(crate) fn back(mut self) {
+        let weeks = self.weeks.take();
         let put = self.notes.read().and_then(|before| {
             let mut after = before.clone();
             for (id, project) in after.projects() {
@@ -319,6 +336,8 @@ impl Moving {
                     project.clone_from(old);
                 }
             }
+            // Nobody changed them since `go`: this still holds the lock.
+            after.weeks = weeks.unwrap_or(after.weeks);
             self.notes.write(&before, &after)
         });
         if let Err(e) = put {
@@ -366,8 +385,9 @@ impl Stored {
             Scope::Me => Scope::Me,
         };
         let same = |n: &&Note| n.scope == scope && n.text == text;
-        if let Some(same) = self.notes.iter().find(same) {
-            return Ok(same.clone());
+        if let Some(same) = self.notes.iter().find(same).cloned() {
+            self.used(&same.id);
+            return Ok(same);
         }
         if self.notes.len() >= NOTES_MAX {
             return Err(format!(
@@ -390,7 +410,7 @@ impl Stored {
 }
 
 /// Newest first, each flagged when its cited file is gone.
-fn listed(mut notes: Vec<Note>) -> Vec<Listed> {
+pub(crate) fn listed(mut notes: Vec<Note>) -> Vec<Listed> {
     notes.sort_by_key(|n| std::cmp::Reverse(n.at));
     let flagged = notes.into_iter().map(|note| {
         let missing = match (&note.scope, &note.cites) {
@@ -429,10 +449,50 @@ pub fn quote(notes: &[Note]) -> String {
     out
 }
 
-/// `Request::Note`. The owner keeps, edits and removes; a session only reads what applies to it.
+/// The user's yes to a lesson that stands on its task: `place` is the task, its merge card and the lesson's place there.
+fn keep_on_task(
+    notes: &Notes,
+    (task, lesson): (String, Option<usize>),
+    on_card: impl Fn(&str) -> Result<Option<Vec<crate::ledger::Lesson>>, String>,
+    text: Option<&str>,
+    scope: Scope,
+    now: u64,
+) -> Result<Vec<Note>, String> {
+    let t = crate::ledger::Ledger::open(&notes.home)
+        .list()?
+        .into_iter()
+        .find(|t| t.id == task)
+        .ok_or_else(|| format!("no task {task}"))?;
+    if t.closed.is_some() {
+        return Err(format!(
+            "task {} is closed; nothing is kept from a closed task",
+            t.id
+        ));
+    }
+    // The user's yes is to the lesson as the merge card shows it. A seat that proposes other lessons after the card
+    // opened changes the task, not the card, so the card's own copy is what is kept.
+    let shown =
+        on_card(&t.id)?.ok_or("this task has no merge card: a lesson is kept from its card")?;
+    let l = shown
+        .get(lesson.ok_or("name the lesson by its number")?)
+        .ok_or("no such lesson on this task's card")?;
+    let source = format!("{}, task {}: {}", l.name, t.id, t.title);
+    let words = text.unwrap_or(&l.text);
+    Ok(notes
+        .keep(words, scope, &source, l.cites.as_deref(), now)?
+        .1)
+}
+
+pub(crate) fn is_note(request: &crate::api::Request) -> bool {
+    matches!(request, crate::api::Request::Note { .. })
+}
+
+/// `Request::Note`. The owner keeps, edits and removes; a session only reads what applies to it. `window`: the request
+/// came through this Mac's own window. Only a transport says so, from its own connection.
 pub(crate) fn serve(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     caller: Option<&crate::grants::Caller>,
+    window: bool,
     request: crate::api::Request,
 ) -> crate::api::Response {
     let crate::api::Request::Note {
@@ -443,6 +503,7 @@ pub(crate) fn serve(
         task,
         card,
         lesson,
+        nos,
     } = request
     else {
         return Err("not a ledger request".into());
@@ -479,43 +540,35 @@ pub(crate) fn serve(
             .collect();
         return Ok(crate::api::Reply::Notes { notes: listed });
     }
+    let op = operation.as_str();
+    if !window && (matches!(op, "not_keep" | "undo" | "close") || op == "keep" && id.is_some()) {
+        return Err("a waiting lesson is answered in the Nunchiro window only".into());
+    }
+    let one = || match (id.as_deref(), &nos[..]) {
+        (Some(id), [no]) => Ok((id, *no)),
+        _ => Err("name the lesson and its number"),
+    };
     // A stored change answers with the list it wrote: a later read cannot make an error of it.
-    let after = match operation.as_str() {
+    let after = match op {
         "list" => notes.read()?.notes,
         "keep" => {
             let scope = scope.ok_or("a note needs its scope")?;
-            match (id, task) {
+            match (id.as_deref(), task) {
                 // A lesson that waits: its own id says which, and nothing else does.
-                (Some(id), _) => lessons::accept(&home, &id, text.as_deref(), scope, now)?,
+                (Some(id), _) => {
+                    let no = if nos.is_empty() { None } else { Some(one()?.1) };
+                    lessons::accept(&home, id, no, text.as_deref(), scope, now)?
+                }
                 // One that an older core left on its task: its words unless the user rewrote them on the card.
                 (None, Some(task)) => {
-                    let ledger = crate::ledger::Ledger::open(&home);
-                    let t = ledger
-                        .list()?
-                        .into_iter()
-                        .find(|t| t.id == task)
-                        .ok_or_else(|| format!("no task {task}"))?;
-                    if t.closed.is_some() {
-                        return Err(format!(
-                            "task {} is closed; nothing is kept from a closed task",
-                            t.id
-                        ));
-                    }
-                    // The user's yes is to the lesson as the merge card shows it. A seat that proposes other lessons
-                    // after the card opened changes the task, not the card, so the card's own copy is what is kept.
-                    let shown = registry
-                        .lock()
-                        .map_err(|_| "session registry unavailable".to_string())?
-                        .merge_lessons(card.as_deref().unwrap_or_default(), &t.id)
-                        .ok_or("this task has no merge card: a lesson is kept from its card")?;
-                    let l = shown
-                        .get(lesson.ok_or("name the lesson by its number")?)
-                        .ok_or("no such lesson on this task's card")?;
-                    let words = text.as_deref().unwrap_or(&l.text);
-                    let source = format!("{}, task {}: {}", l.name, t.id, t.title);
-                    notes
-                        .keep(words, scope, &source, l.cites.as_deref(), now)?
-                        .1
+                    let on_card = |task: &str| {
+                        let sessions = registry
+                            .lock()
+                            .map_err(|_| "session registry unavailable")?;
+                        Ok(sessions.merge_lessons(card.as_deref().unwrap_or_default(), task))
+                    };
+                    let place = (task, lesson);
+                    keep_on_task(&notes, place, on_card, text.as_deref(), scope, now)?
                 }
                 (None, None) => {
                     let words = text.as_deref().unwrap_or_default();
@@ -523,6 +576,15 @@ pub(crate) fn serve(
                 }
             }
         }
+        "not_keep" => {
+            let (id, no) = one()?;
+            lessons::decline(&home, id, no)?
+        }
+        "undo" => {
+            let (id, no) = one()?;
+            lessons::undo(&home, id, no)?
+        }
+        "close" => lessons::close_week(&home, &nos)?,
         "edit" => {
             let id = id.as_deref().ok_or("name the note")?;
             notes.edit(id, text.as_deref(), scope, now)?.1

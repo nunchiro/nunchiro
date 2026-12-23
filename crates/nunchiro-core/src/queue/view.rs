@@ -231,6 +231,7 @@ pub const PHONE_TIERS: &[(&str, PhoneTier)] = &[
     ("hands_fill", PhoneTier::T3b),
     ("machine_policy", PhoneTier::T3b),
     ("effect_unknown", PhoneTier::T3b),
+    ("lessons", PhoneTier::T3b),
 ];
 
 /// The phone tier of owner kind `kind`; fail closed: a kind not in `PHONE_TIERS` is T3b.
@@ -410,6 +411,7 @@ fn owner_shape(
         | OwnerAsk::HandsFill { .. }
         | OwnerAsk::MachinePolicy { .. }
         | OwnerAsk::EffectUnknown { .. }
+        | OwnerAsk::Lessons { .. }
         | OwnerAsk::Unknown => owner_shape_tail(ask),
     }
 }
@@ -450,6 +452,8 @@ fn owner_shape_tail(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<S
             }],
             Some(reason.clone()),
         ),
+        // Each lesson is answered by its own id, in the window only.
+        OwnerAsk::Lessons { .. } => (Shape::Confirm, vec![], vec![], None),
         // Its no settles it too ("It did not"), so a plain No is never offered for it: its card has both words.
         OwnerAsk::EffectUnknown { .. } => (Shape::Confirm, vec![], vec![], None),
         _ => (Shape::Unknown, vec![No], vec![], None),

@@ -34,6 +34,30 @@ fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
     }
 }
 
+/// The snapshot for one connection's device. This Mac's window also gets the weeks of lessons, once the registry is free.
+pub(super) fn own_snapshot(
+    registry: &Reg,
+    home: &Path,
+    device: &crate::queue::view::Device,
+) -> Response {
+    let mut reply = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .snapshot(device)?;
+    if device.mac {
+        crate::ledger::lessons::show_weeks(home, &mut reply);
+    }
+    Ok(reply)
+}
+
+/// A ledger, note or role request with the owner's reach. `window`: it came through this Mac's own window.
+pub(super) fn ledger(registry: &Reg, window: bool, request: Request) -> Response {
+    if crate::notes::is_note(&request) {
+        return crate::notes::serve(registry, None, window, request);
+    }
+    crate::ledger::dispatch(registry, None, request)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn answer(
     frame: Frame,
@@ -91,10 +115,7 @@ pub(super) fn answer(
             // This connection's own projection: a paired browser never reads the Mac's.
             Request::Session(
                 SessionReq::List | SessionReq::Snapshot | SessionReq::AgentList { mine: false },
-            ) => registry
-                .lock()
-                .map_err(|_| "session registry unavailable")?
-                .snapshot(device),
+            ) => own_snapshot(registry, home, device),
             // v1b-02
             Request::Chat(req @ ChatReq::ChatPage { .. }) => read_chat_req(registry, req),
             // v2-3a

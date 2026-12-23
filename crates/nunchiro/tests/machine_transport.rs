@@ -637,6 +637,30 @@ fn a_restarted_core_lists_a_leads_remote_question() {
     let answered = p.local.call(Some(&lead), deny);
     assert!(answered.is_ok(), "{answered:?}");
 }
+// The answer to a card is the Lead's first command after the restart: it asks first, and without an answer to that it
+// is not sent.
+#[test]
+fn an_answer_to_a_card_asks_first_after_a_restart() {
+    let p = Pair::new();
+    let lead = p.coordinator();
+    let worker = p.call(Some(&lead), json!({"op":"start","session":{"kind":"claude","project":p.project,"args":["--fixture-permission"]}})).unwrap()["session"].clone();
+    let item = remote_item(&p, &worker);
+    p.switch("fail-list", true);
+    restart(&p.local);
+    assert_eq!(remote_item(&p, &worker), item); // the owner's window opens the link
+    let deny = json!({"op":"answer","item":item,"answer":{"type":"deny"},"confirmed":true});
+    let error = p.call(Some(&lead), deny.clone()).unwrap_err();
+    assert!(error.starts_with("machine other: SSH "), "{error}");
+    let pending = || {
+        let rows = p.remote.call(None, json!({"op":"list"})).unwrap();
+        rows["sessions"].to_string().contains(&item)
+    };
+    assert!(pending(), "the answer was sent");
+    p.switch("fail-list", false);
+    let answered = p.call(Some(&lead), deny);
+    assert!(answered.is_ok(), "{answered:?}");
+    assert!(!pending());
+}
 // A failed background question is repeated with a pause, without a new push, and one at a time.
 #[test]
 fn a_failed_background_question_is_repeated_without_a_new_push() {
@@ -761,10 +785,14 @@ fn a_command_waits_a_bounded_time_for_the_question_and_acts_once() {
         let read = json!({"op":"agent_read","id":id,"source":"screen","lines":40});
         p.local.call(Some(&lead), read).unwrap()["text"].to_string()
     };
+    // Each text is there twice: the terminal's echo and what `cat` prints.
+    let times = |text: &str| screen().matches(text).count();
     home::wait_for("both prompts", Duration::from_secs(10), || {
-        screen().contains("one-") && screen().contains("two-")
+        times("one-") >= 2 && times("two-") >= 2
     });
-    assert!(!screen().contains("never-sent"));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!((times("one-"), times("two-")), (2, 2), "{}", screen());
+    assert_eq!(times("never-sent"), 0);
 }
 // DF-01: retrying the same start_receipt after a local core restart (under a new name) must fail closed on the
 // destination without spawning a duplicate worker and without restoring remote child authority.

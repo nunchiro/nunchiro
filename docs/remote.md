@@ -194,7 +194,10 @@ to a start with a receipt does.
   nothing back. The owner can inspect and close such workers over SSH.
 - An edit of a machine's host, user or port ends every right there. A start repeated with the same receipt after it is
   refused with `start_receipt_stale`, since the alias may reach another machine: look for the first worker, or use a new
-  receipt.
+  receipt. A run remembers its last 1,024 receipts; a start repeated with an older one is not checked this way.
+- A command goes only to the address that was checked for it: after an edit in between it is refused and was not sent.
+  The late reply to a start from before the edit gives no right.
+- An answer also takes rights away: a worker it names as closed, or does not name, is lost to the session.
 
 Already authorized visible sends may finish remotely after a local restart. No restart replays approval answers.
 

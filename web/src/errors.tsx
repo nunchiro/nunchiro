@@ -479,7 +479,7 @@ export function notePlain(t: T, e: unknown, foreign = false): string {
 export function tipError(t: T, e: unknown, foreign = false): string {
   const { what, todo, details, known, group } = explainError(t, e, foreign);
   const line = todo ? `${what} ${todo}` : what;
-  return !known ? `${what} (${details})` : group ? `${line} (${details})` : line;
+  return !known ? `${what} (${details})` : group && details ? `${line} (${details})` : line;
 }
 
 /** A failure: the plain line, `retry` (for a read that left the page with nothing to show), and the raw text under a

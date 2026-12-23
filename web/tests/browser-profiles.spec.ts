@@ -285,6 +285,24 @@ test('a_refusal_stays_when_a_remove_ends_before_it', async ({ app, core }) => {
   await expect(section.getByRole('alert')).toContainText('This setting was changed in another window.');
 });
 
+// The app's refusal of a removal is said in words, with no code under Details.
+test('a_refused_remove_says_it_in_words', async ({ app, core }) => {
+  await fakeApp(app);
+  await app.addInitScript(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } };
+    const real = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c, a) => (c === 'browser_profile_remove' ? Promise.reject('setting_changed') : real(c, a));
+  });
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await openPage(app);
+  await addWork(app, core.home);
+  await app.getByRole('region', { name: 'Browser profiles' }).getByRole('button', { name: 'Remove: Work' }).click();
+  const ask = app.getByRole('alertdialog');
+  await ask.getByRole('button', { name: 'Remove profile' }).click();
+  await expect(ask.getByRole('alert')).toHaveText('This setting was changed in another window.');
+});
+
 test('new_space_offers_profile_picker_only_with_two_profiles', async ({ app, core }) => {
   await fakeApp(app);
   const a = core.agent(core.project('a'), 'a', 'never-created', false);

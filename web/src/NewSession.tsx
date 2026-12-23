@@ -11,7 +11,7 @@ import { chordOf, label, merge, type Bindings } from './keys';
 import { pickFolder } from './pickFolder';
 import { FILE_ACCESS, FolderAccess } from './PermissionNeeded';
 import { makeT, type Lang, type T } from './i18n';
-import { ErrorDetails, errorNote, heldNote, isHeld, notePlain, plainError, startOp, type Note, rawError } from './errors';
+import { ErrorDetails, errorNote, explainError, heldNote, isHeld, notePlain, plainError, startOp, type Note, rawError } from './errors';
 import { agentName } from './chat/conversation';
 import { sessionName } from './Sidebar';
 import type { AgentKind, CanonicalMode, Session } from './types';
@@ -652,7 +652,7 @@ export function StopAsk({ name, error, onCancel, onStop, words }: { name: string
       {error && (
         <span className="conflict" role="alert">
           {plainError(t, error)}
-          <ErrorDetails t={t} details={error} />
+          <ErrorDetails t={t} details={explainError(t, error).details} />
         </span>
       )}
       <div className="row">

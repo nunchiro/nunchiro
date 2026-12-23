@@ -2231,6 +2231,56 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// "None" (0) as an older version stored it for its two handover limits stays in ledger.json through the write of another
+/// rule, an old window's request with a number and a second read: that version reads a missing value as 150 and 80.
+#[test]
+fn a_stored_none_of_a_removed_limit_stays_stored() {
+    let home = home::short("coord-none");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    let file = home.join("ledger.json");
+    let key = proj.to_string_lossy().to_string();
+    let none = json!({"way":"team","seats":"ask","turn_budget":0,"context_handover":0});
+    let old = json!({"version":1,"next":1,"tasks":[],"places":{&key: none}});
+    fs::write(&file, old.to_string()).unwrap();
+    let limits = |place: &Value| {
+        (
+            place["turn_budget"].clone(),
+            place["context_handover"].clone(),
+        )
+    };
+    let stored = || {
+        let all: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        limits(&all["places"][&key])
+    };
+    let ask = |op: &str, text: &str| {
+        let owner = fs::read_to_string(home.join("core.token")).unwrap();
+        let r = raw(
+            &home,
+            owner.trim(),
+            json!({"op":"task","operation":op,"project":proj,"text":text}),
+        );
+        assert!(r["Ok"]["place"].is_object(), "{op}: {r}");
+        r["Ok"]["place"].clone()
+    };
+    let zero = (json!(0), json!(0));
+    let mut core = home::spawn_serve(&home, &[]);
+    assert_eq!(ask("small-fixes", "off")["small_fixes"], json!(false));
+    assert_eq!(stored(), zero, "after the write of another rule");
+    for (op, text) in [("turn-budget", "150"), ("context-handover", "80")] {
+        assert_eq!(limits(&ask(op, text)), zero, "{op}");
+    }
+    assert_eq!(stored(), zero, "after an old window's request");
+    core.stop();
+    let mut core = home::spawn_serve(&home, &[]);
+    assert_eq!(limits(&ask("list", "")), zero, "the second read");
+    ask("small-fixes", "on");
+    assert_eq!(stored(), zero, "after the second read and a write");
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// T-12 (Q6): legacy playbook budget lines read and are stripped on save; upgrade retires pending budget cards
 /// (one Digest line) and clears cap-stop markers without auto-resuming stopped sessions or re-running missed
 /// schedules; CLI `run-budget` and `day-budget` exit 0 with the removal note on stderr.

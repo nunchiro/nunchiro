@@ -143,11 +143,14 @@ impl Sessions {
             .collect();
         for (child, parent) in links {
             let meta = &self.entries[&child].meta;
-            // A snapshot of an ended row reads its folder; a forwarded parent's worker is seeded without it, as
-            // `wake_parents` reads ended rows.
-            let told = if meta.state != SessionState::Running && !self.entries.contains_key(&parent)
-            {
-                reached_ended(meta.state).map(|r| (r, self.queue.attention(&child).completion_seq))
+            // A snapshot may read the worker's folder; a forwarded parent's worker is seeded without one, from its state
+            // and its turn count. What a running one waits for is not looked up: its parent is not told from here.
+            let told = if !self.entries.contains_key(&parent) {
+                let a = self.queue.attention(&child);
+                let idle =
+                    meta.state == SessionState::Running && !a.working && a.completion_seq > 0;
+                (reached_ended(meta.state).or(idle.then_some(Reached::Done)))
+                    .map(|r| (r, a.completion_seq))
             } else {
                 let snapshot = self.snapshot_session(meta);
                 reached(&snapshot).map(|r| (r, snapshot.completion_seq))

@@ -465,6 +465,40 @@ fn the_start_restores_a_forwarded_worker_without_its_folder() {
         assert_eq!(built, 0, "the start built snapshots of ended rows");
     });
 }
+/// The same for a worker that ran on while no core did: its finished turn counts as told, and no snapshot is built.
+#[test]
+fn the_start_restores_a_running_forwarded_worker_without_a_snapshot() {
+    use crate::api::{AgentKind, Request, SessionState};
+    crate::sessions::tests::fake_agents();
+    // A short name: the holder's socket is bound under this home.
+    let home = std::env::temp_dir().join(format!("ns-rl-{}-0", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(home.join("project")).unwrap();
+    let home = fs::canonicalize(&home).unwrap();
+    let lead = lead_of(EPOCH, "lead", home.join("project"));
+    let mut core = Sessions::open(&home).unwrap();
+    let worker = crate::sessions::tests::cat_as(&mut core, &lead.project, AgentKind::Claude);
+    let meta = &mut core.entry(&worker).unwrap().meta;
+    meta.parent = Some(lead.id.clone());
+    meta.remote_worker = true;
+    core.queue.acp_turn(&worker, true).unwrap();
+    core.queue.acp_turn(&worker, false).unwrap();
+    core.leave().unwrap();
+    drop(core);
+    let mut core = Sessions::open(&home).unwrap();
+    let built = core.snapshots.load(std::sync::atomic::Ordering::SeqCst);
+    let state = core.entry(&worker).unwrap().meta.state;
+    let reached = reaches(&mut core, &lead, &worker);
+    let told = core.wakes.get(&worker).cloned().unwrap_or_default();
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    let _ = fs::remove_dir_all(&home);
+    assert_eq!(state, SessionState::Running);
+    assert!(reached);
+    let done = [(crate::sessions::wake::Reached::Done, 1)];
+    assert!(told.iter().eq(&done), "{told:?}");
+    assert_eq!(built, 0, "the start built a snapshot of the running row");
+}
 /// The owner resumes the worker from another Mac: the run is marked as started from there and copies the parent, but
 /// the Lead was not given it, before or after a restart.
 #[test]

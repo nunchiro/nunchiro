@@ -688,9 +688,8 @@ impl Sessions {
             resumed_from: collect_prior_resumed(&self.entries, &prior_ids),
             // `start_granted` clears it: an agent's resume of another run's conversation inherits no close rights.
             owned_from: collect_prior_owned(&self.entries, &prior_ids),
-            folders: daily_sandbox
-                .map(|s| s.granted_folders.clone())
-                .unwrap_or_default(), // Claude starts empty; Seatbelt Home seats carry inherited grants
+            // Claude starts empty; Seatbelt Home seats carry inherited grants
+            folders: daily_sandbox.map_or_else(Vec::new, |s| s.granted_folders.clone()),
             level: prior_ids.iter().find_map(|id| self.entries[id].meta.level),
             // Ticket 993: a resumed run of a scheduled run is still that run until the user speaks to it.
             schedule: prior_meta(&self.entries, &prior_ids, |m| m.schedule.clone()),

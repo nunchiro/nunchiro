@@ -43,6 +43,13 @@ pub fn serve_recording(home: &Path) -> Result<(), String> {
     serve_with(home, true)
 }
 
+/// A link or a question to another Mac still has its ssh.
+fn remote_busy(sessions: &Registry) -> Result<bool, String> {
+    let s = sessions
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    Ok(!s.remote.refreshing.is_empty() || s.remote.asking > 0)
+}
 /// Each tick, off the registry lock: what starts work of its own.
 fn off_lock_watches(sessions: &Registry) {
     // A restarted core asks the other Macs which workers its Leads own, each question on a thread of its own.
@@ -423,14 +430,7 @@ pub(super) fn serve_locked(home: &Path) -> Result<(), String> {
         thread::sleep(Duration::from_millis(10));
     }
     // v1a-06: each refresh has a bounded transport; let it retire its owned SSH group.
-    loop {
-        let s = sessions
-            .lock()
-            .map_err(|_| "session registry unavailable")?;
-        if s.remote.refreshing.is_empty() && s.remote.asking == 0 {
-            break;
-        }
-        drop(s);
+    while remote_busy(&sessions)? {
         thread::sleep(Duration::from_millis(10));
     }
     // Outside filesystem I/O cannot keep the core alive; late results are discarded above.

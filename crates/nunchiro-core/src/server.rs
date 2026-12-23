@@ -456,7 +456,7 @@ fn connection(
             None
         } else {
             match crate::machines::split_session_remote(&sessions, env.request) {
-                std::ops::ControlFlow::Break((machine, mut request, check_mismatch)) => {
+                std::ops::ControlFlow::Break((machine, request, check_mismatch)) => {
                     let caller_id = remote::check_session_remote_caller(
                         &sessions,
                         &env.token,
@@ -465,19 +465,8 @@ fn connection(
                         check_mismatch,
                     )?;
                     drop(sessions);
-                    crate::sessions::remote_lead::ask_first(
-                        registry, &env.token, &machine, &request,
-                    )?;
-                    check_request(home, Asker::Agent, &caller_id, &mut request, true)?;
-                    return remote::with_named_placed(
-                        crate::grants::dispatch_remote(
-                            registry,
-                            &env.token,
-                            machine.clone(),
-                            request,
-                            stopping,
-                        ),
-                        machine,
+                    return remote::from_session(
+                        registry, home, &env.token, machine, &caller_id, request, stopping,
                     );
                 }
                 std::ops::ControlFlow::Continue(req) => env.request = req,

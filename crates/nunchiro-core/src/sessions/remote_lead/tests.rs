@@ -208,7 +208,7 @@ fn a_repeated_receipt_needs_the_same_mac() {
     let mut core = restarted("receipt");
     let lead = core.lead.id.clone();
     let name = core.name();
-    let mut start = |s: &mut Sessions, receipt| send_as(s, &lead, "other", Some(receipt));
+    let start = |s: &mut Sessions, receipt| send_as(s, &lead, "other", Some(receipt));
     assert_eq!(start(&mut core.s, "r-1"), Ok(name.clone()));
     core.s = Sessions::open(&core.home).unwrap();
     assert_eq!(start(&mut core.s, "r-1"), Ok(name.clone()));

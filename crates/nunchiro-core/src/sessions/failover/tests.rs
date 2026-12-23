@@ -179,11 +179,21 @@ fn explicit_owner_move_accepts_unprobed_standalone_account() {
     move_to_paid_account(true);
 }
 
+/// A test's home, removed when the test ends, also by a failed assertion. Declared before the core, so it goes last.
+struct Home(PathBuf);
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A Codex failover starts a new conversation, so the replaced run's row stays. A restart of this Mac's core does not
 /// give it back to the Lead on another Mac that started it.
 #[test]
 fn a_replaced_run_is_out_of_its_forwarded_leads_reach_after_a_restart() {
+    let _home;
     let (core, _, id) = running("forwarded");
+    _home = Home(core.lock().unwrap().home.clone());
     let lead = {
         let mut s = core.lock().unwrap();
         let meta = &mut s.entries.get_mut(&id).unwrap().meta;

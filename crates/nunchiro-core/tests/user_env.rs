@@ -673,3 +673,43 @@ fn an_agents_start_from_another_mac_starts_without_suggestions() {
     let worker = core.env_by(None, sent);
     assert_eq!(worker.get(SUGGESTIONS).map(String::as_str), Some("false"));
 }
+
+/// What the shell has that a staffed role's Claude leaves in its terminal (a worker with a parent closes instead);
+/// `exports` is in the user's login shell setup.
+fn suggestions_in_the_shell_after(tag: &str, exports: &str) -> String {
+    let core = Core::new(
+        tag,
+        &format!(
+            "case \"$1\" in -i) printf %s \"${{{SUGGESTIONS}-unset}}\" > \"$HOME/left.tmp\"; mv \"$HOME/left.tmp\" \"$HOME/left.env\"; exit;; esac\n{SHELL_ENV}\nexport {exports} PATH={{bin}}:\"$PATH\"\nexec /bin/sh -c \"$2\""
+        ),
+    );
+    // The fake Claude ends as soon as it wrote its environment.
+    let claude = core.home.join("login-bin/claude");
+    let body = fs::read_to_string(&claude).unwrap();
+    fs::write(&claude, body.replace("\nread line", "")).unwrap();
+    core.env_by(
+        None,
+        json!({"op":"start","receipt":"staff-0b5c2f4e-7a1d-4c3b-9e8f-1234567890ab","session":{"kind":"claude",
+            "project":core.home.join("proj"),"args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    let left = core.home.join("left.env");
+    home::wait_for("the shell after the agent", Duration::from_secs(40), || {
+        // The core notices the agent's end as it takes the window's snapshot; the wrapper waits for that.
+        core.raw(json!({"op":"snapshot"}));
+        left.exists()
+    });
+    fs::read_to_string(left).unwrap()
+}
+
+// That shell is the user's: a `claude` they type there is their own session.
+#[test]
+fn the_shell_after_a_managed_claude_does_not_keep_the_variable() {
+    let left = suggestions_in_the_shell_after("uenv-sugg-left", "OTHER=1");
+    assert_eq!(left, "unset");
+}
+
+#[test]
+fn the_shell_after_a_managed_claude_keeps_the_login_shells_value() {
+    let left = suggestions_in_the_shell_after("uenv-sugg-own", &format!("{SUGGESTIONS}=true"));
+    assert_eq!(left, "true");
+}

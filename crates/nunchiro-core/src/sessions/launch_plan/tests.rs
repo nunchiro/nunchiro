@@ -1329,7 +1329,7 @@ fn openrouter_regression_helper_grants() {
                 &launch.id,
                 &launch.start,
                 "/bin/cat",
-                launch.runtime.paid.is_some(),
+                &launch.runtime,
             );
             assert!(
                 cmd.get_argv()[2]

@@ -1190,3 +1190,35 @@ fn model_intel_wire_variants_round_trip() {
         assert_eq!(serde_json::to_value(&back).unwrap(), json);
     }
 }
+
+/// A card change that names no receipt keeps it, also after a relay to another Mac wrote the request again; a clear stays
+/// a clear.
+#[test]
+fn a_card_change_without_a_receipt_keeps_it_over_the_wire() {
+    for (key, want) in [("", None), (r#","receipt":null"#, Some(None))] {
+        let line = format!(r#"{{"op":"board_task_put","id":"c1","group":"g"{key}}}"#);
+        let relayed: Request = serde_json::from_str(&line).unwrap();
+        let relayed = serde_json::to_string(&relayed).unwrap();
+        let Request::Board(BoardReq::BoardTaskPut { receipt, .. }) =
+            serde_json::from_str(&relayed).unwrap()
+        else {
+            panic!("another request")
+        };
+        assert_eq!(
+            receipt.map(|r| r.is_some()),
+            want.map(|r: Option<()>| r.is_some()),
+            "{relayed}"
+        );
+        let task: BoardTaskRequest = serde_json::from_str(&line).unwrap();
+        let task = serde_json::to_string(&task).unwrap();
+        let BoardTaskRequest::BoardTaskPut { receipt, .. } = serde_json::from_str(&task).unwrap()
+        else {
+            panic!("another request")
+        };
+        assert_eq!(
+            receipt.map(|r| r.is_some()),
+            want.map(|r: Option<()>| r.is_some()),
+            "{task}"
+        );
+    }
+}

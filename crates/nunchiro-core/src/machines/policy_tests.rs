@@ -65,6 +65,60 @@ fn stored_pacing_loads_and_another_policy_change_keeps_it() {
     assert_eq!((back.pacing, back.max_workers), (Pacing::Off, Some(3)));
 }
 
+/// What the command line sends: a value that nobody named is not on the wire, so the core keeps it. A named "clear" is.
+#[test]
+fn a_change_of_one_value_keeps_the_others_over_the_wire() {
+    let sent = |request: &Request| -> Request {
+        serde_json::from_str(&serde_json::to_string(request).unwrap()).unwrap()
+    };
+    let set = |patch: PolicyPatch| {
+        let request = sent(&Request::Machine(crate::api::MachineReq::MachinePolicy {
+            action: Action::Set {
+                target: meta::MetaTarget::ThisMac,
+                patch,
+            },
+        }));
+        let Request::Machine(crate::api::MachineReq::MachinePolicy {
+            action: Action::Set { patch, .. },
+        }) = request
+        else {
+            panic!("another request")
+        };
+        let mut policy = MachinePolicy {
+            role_note: Some("Primary".into()),
+            max_workers: Some(3),
+            heavy_jobs: Some(2),
+            ..Default::default()
+        };
+        apply_policy_patch(&mut policy, &mut Fleet::default(), &patch).unwrap();
+        policy
+    };
+    let after = set(PolicyPatch {
+        disk_low_gb: Some(Some(20)),
+        ..Default::default()
+    });
+    assert_eq!(after.role_note.as_deref(), Some("Primary"));
+    assert_eq!((after.max_workers, after.heavy_jobs), (Some(3), Some(2)));
+    assert_eq!(after.disk_low_gb, Some(20));
+    let after = set(PolicyPatch {
+        heavy_jobs: Some(None),
+        ..Default::default()
+    });
+    assert_eq!((after.max_workers, after.heavy_jobs), (Some(3), None));
+
+    let request = sent(&Request::Machine(crate::api::MachineReq::MachineMetaSet {
+        target: meta::MetaTarget::ThisMac,
+        role_note: Some(Some("Primary".into())),
+        max_workers: None,
+        display_name: None,
+    }));
+    let Request::Machine(crate::api::MachineReq::MachineMetaSet { max_workers, .. }) = request
+    else {
+        panic!("another request")
+    };
+    assert_eq!(max_workers, None, "kept, not cleared");
+}
+
 #[test]
 fn v2_keeps_unknown_fields() {
     let h = TempHome::new("pol-unk");

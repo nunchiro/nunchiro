@@ -144,10 +144,10 @@ fn drop_joined() {
                 .begin_send("user", &id, "next".into(), vec![], true, "queued")
                 .unwrap()
                 .id;
-            key(&mut f, "left", true);
-            assert_waits(&f, &head, &why);
-            assert_eq!(send_row(&f, &joined).status, "attempting", "{why}");
             let reason = if enter {
+                key(&mut f, "left", true);
+                assert_waits(&f, &head, &why);
+                assert_eq!(send_row(&f, &joined).status, "attempting", "{why}");
                 key(&mut f, "enter", true);
                 "hand"
             } else {
@@ -243,8 +243,7 @@ fn card(f: &mut Flood, text: &str, first: Option<&str>) -> String {
     queue.items_of(&id)[0].id.clone()
 }
 fn answer(f: &mut Flood, item: String) -> Response {
-    let answer = queue::Answer::Choose { index: 0 };
-    f.core.answer(&item, answer, false)
+    f.core.answer(&item, queue::Answer::AllowOnce, true)
 }
 
 #[test]
@@ -341,7 +340,7 @@ fn drop_submit_bytes_refused_or_partial() {
             _ => {
                 let item = card(&mut f, PROCEED, Some("enter"));
                 let pty = f.core.entries.get_mut(&id).unwrap().pty.take();
-                answer(&mut f, item).unwrap_err();
+                assert_eq!(answer(&mut f, item).unwrap_err(), "session is not running");
                 f.core.entries.get_mut(&id).unwrap().pty = pty;
             }
         }
@@ -552,9 +551,9 @@ impl Seen {
 #[test]
 fn drop_orders() {
     for (n, kind) in KINDS.into_iter().enumerate() {
-        for seed in 0..CLEARS[n].len() {
+        for (seed, most) in CLEARS[n].into_iter().enumerate() {
             let clears = drop_order(kind, seed);
-            assert!(clears <= CLEARS[n][seed], "{kind:?} seed={seed}: {clears}");
+            assert!(clears <= most, "{kind:?} seed={seed}: {clears}");
         }
     }
 }

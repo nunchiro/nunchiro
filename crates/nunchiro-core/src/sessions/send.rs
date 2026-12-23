@@ -759,7 +759,13 @@ impl Sessions {
         }
         // Read before the write, whose echo is output too.
         let waiting = self.live(id)?.end() == 0;
-        if let Err(error) = crate::pty::write_seat_text(self.live(id)?, id, &bytes) {
+        // Loose words or keys are a hand's (`send-keys`); a prompt of the queue is the core's own write.
+        let wrote = if send.submit {
+            crate::pty::write_seat_text(self.live(id)?, id, &bytes)
+        } else {
+            self.write_hand(id, &bytes)
+        };
+        if let Err(error) = wrote {
             self.entry(id)?.delivery.input.mark_uncertain();
             return Err(error);
         }
@@ -1095,10 +1101,6 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
     if row.status != "queued" {
         return Err("send is not queued".into());
     }
-    // The owner's own Enter may have sent it: canceled now, its words could go in twice (`settle_hand_sent`).
-    if (sessions.entries[id].delivery.hand_sent.as_ref()).is_some_and(|h| h.send_id == send) {
-        return Err("send may already be with the agent; wait a moment, then try again".into());
-    }
     // A prompt canceled after a dropped Enter needed human intervention (counted once).
     if (sessions.send_meta.drops.contains_key(send) || sessions.send_meta.retried.contains(send))
         && !sessions.send_meta.spent.contains(send)
@@ -1328,15 +1330,10 @@ pub(super) fn handle_send_text(
         // text exceeding `SEND_LIMIT` makes the box unprovable.
         delivery.record_hand_typed(&text);
     }
-    // Read before the owner's Enter goes, while the box still shows what it sends.
-    let taken = if text.ends_with('\r') {
-        sessions.taken_by_hand(&id)
-    } else {
-        vec![]
-    };
-    let before = sessions.queue.attention(&id);
     // If the write fails after marking uncertain, bytes may have landed partway so the window must not re-type.
-    crate::pty::write_seat_text(sessions.live(&id)?, &id, text.as_bytes())
+    sessions.live(&id)?;
+    sessions
+        .write_hand(&id, text.as_bytes())
         .map_err(|error| typed_error(error, uncertain))?;
     if text.ends_with('\r') {
         let entry = sessions.entry(&id)?;
@@ -1345,16 +1342,6 @@ pub(super) fn handle_send_text(
         }
         // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
-    }
-    // Not delivered yet: only a turn that starts after this Enter proves it went (`settle_hand_sent`).
-    for send in taken {
-        sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
-            send_id: send,
-            completion_seq: before.completion_seq,
-            working: before.working,
-            at_ms: queue::now_ms(),
-            at: std::time::Instant::now(),
-        });
     }
     if !report {
         sessions.touch_input(&id);
@@ -1460,14 +1447,9 @@ pub(super) fn handle_send_keys(
     if data != b"\r" {
         sessions.entry(&id)?.delivery.invalidate_hand_typed();
     }
-    // Read before the owner's Enter goes, while the box still shows what it sends.
-    let taken = if data.ends_with(b"\r") {
-        sessions.taken_by_hand(&id)
-    } else {
-        vec![]
-    };
-    let before = sessions.queue.attention(&id);
-    crate::pty::write_seat_text(sessions.live(&id)?, &id, &data)
+    sessions.live(&id)?;
+    sessions
+        .write_hand(&id, &data)
         .map_err(|error| typed_error(error, uncertain))?;
     if interrupt_key(&keys) {
         sessions.interrupted(&id)?;
@@ -1479,16 +1461,6 @@ pub(super) fn handle_send_keys(
         }
         // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
-    }
-    // Not delivered yet: only a turn that starts after this Enter proves it went.
-    for send in taken {
-        sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
-            send_id: send,
-            completion_seq: before.completion_seq,
-            working: before.working,
-            at_ms: queue::now_ms(),
-            at: std::time::Instant::now(),
-        });
     }
     if data.ends_with(b"\r") {
         // Owner's Enter releases a queued Later after its turn.
@@ -1553,17 +1525,7 @@ pub(super) fn mark_send(
         {
             eprintln!("delivery time not kept in the room: {e}");
         }
-        // Wake lines joined into this row went, failed, or were canceled with it.
-        for joined in sessions.joined_rows.remove(send).unwrap_or_default() {
-            if sessions.entries[id]
-                .meta
-                .send_queue
-                .iter()
-                .any(|s| s.id == joined)
-            {
-                mark_send(sessions, id, &joined, status)?;
-            }
-        }
+        end_joined(sessions, id, send, status)?;
         if owner_sent {
             // A Later waits until after the turn this prompt starts.
             sessions.owner_submitted(id);
@@ -1577,6 +1539,22 @@ pub(super) fn mark_send(
         row.last_activity = attention.last_activity;
     }
     row.status = status.into();
+    Ok(())
+}
+
+/// The rows joined to row `head` went, failed, or were canceled with it.
+pub(super) fn end_joined(
+    sessions: &mut Sessions,
+    id: &str,
+    head: &str,
+    status: &str,
+) -> Result<(), String> {
+    for joined in sessions.joined_rows.remove(head).unwrap_or_default() {
+        let rows = &sessions.entries[id].meta.send_queue;
+        if rows.iter().any(|s| s.id == joined) {
+            mark_send(sessions, id, &joined, status)?;
+        }
+    }
     Ok(())
 }
 

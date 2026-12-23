@@ -527,11 +527,6 @@ impl Sessions {
                 closing.until.saturating_sub(close_clock()),
             ));
         }
-        for entry in self.entries.values() {
-            if let Some(hand) = &entry.delivery.hand_sent {
-                take((hand.at + HAND_PROOF).saturating_duration_since(now));
-            }
-        }
         if let Some(d) = self.next_enter_deadline(now) {
             take(d);
         }

@@ -281,37 +281,51 @@ impl Sessions {
         }
         Ok(())
     }
-    /// Ticket 1094 r4: the user's queued row whose dropped paste the core left in session `id`'s box (r5:
-    /// `copy_left`, not cleared or pasted over since) and that the box still shows, word for word. His own Enter in the
-    /// terminal sends it with his words; sent again by the core, the agent got his message twice. A screen that is
-    /// behind proves nothing, so then none: the row goes once more, never lost.
-    pub(super) fn taken_by_hand(&self, id: &str) -> Vec<String> {
-        let Some(e) = self.entries.get(id) else {
-            return vec![];
+    /// Writes what a hand or a card sends to session `id`. A CR or LF anywhere in it may submit the copy of a dropped
+    /// message that the core left in the box, so each such row still queued ends first (`stop_row`), and it stays ended
+    /// when the write breaks off: a part may have arrived. The queue's own prompts and Enters do not come here.
+    pub(super) fn write_hand(&mut self, id: &str, data: &[u8]) -> Result<(), String> {
+        let meta = &self.send_meta;
+        let waits = |s: &crate::delivery::Send| {
+            s.status == "queued"
+                && !meta.spent.contains(&s.id)
+                && (meta.drops.contains_key(&s.id) || meta.retried.contains(&s.id))
         };
-        let Some(copy) = &e.delivery.dropped_copy else {
-            return vec![];
-        };
-        let Some(typed) = &copy.hand_typed else {
-            return vec![];
-        };
-        if e.meta.kind != AgentKind::Claude || e.observer.behind {
-            return vec![];
-        }
-        let Some(c) = composer(&e.observer.screen.text(), e.meta.kind) else {
-            return vec![];
-        };
-        e.meta
-            .send_queue
-            .iter()
-            .filter(|s| {
-                s.id == copy.send_id
-                    && s.status == "queued"
-                    && s.sender == "user"
-                    && proven_copy(&c, &s.content, typed)
-            })
+        let rows = self.entries.get(id).map(|e| e.meta.send_queue.iter());
+        let dropped: Vec<String> = (rows.into_iter().flatten())
+            .filter(|s| waits(s) && data.iter().any(|b| matches!(b, b'\r' | b'\n')))
             .map(|s| s.id.clone())
-            .collect()
+            .collect();
+        if !dropped.is_empty() {
+            self.live(id)?.admits(data)?; // a write that is refused stops nothing
+        }
+        for send in dropped {
+            self.stop_row(id, &send, "hand", true)?;
+        }
+        crate::pty::write_seat_text(self.live(id)?, id, data)
+    }
+    /// The core will not send queued row `send` again: its senders hear why, once. The owner's row stays in the queue
+    /// and says so (`Session::stopped_sends`), an agent's fails, and the rows joined to either fail with it.
+    fn stop_row(&mut self, id: &str, send: &str, why: &str, pasted: bool) -> Result<(), String> {
+        let rows = &self.entry(id)?.meta.send_queue;
+        let Some(row) = rows.iter().find(|s| s.id == send && s.status == "queued") else {
+            return Ok(()); // it ended with an earlier one
+        };
+        let automatic = row.sender != "user";
+        // The delivery record: it needs a person, once.
+        if self.send_meta.spent.insert(send.into()) {
+            self.gave_up(id, send);
+            room::tell_failure(self, id, send, why, pasted);
+        }
+        if automatic {
+            send::mark_send(self, id, send, "failed")?;
+        } else {
+            send::end_joined(self, id, send, "failed")?;
+        }
+        self.unsaved
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.changed();
+        Ok(())
     }
     fn needs_clear(&self, id: &str, shown: Option<&str>, drops: u32, content: &str) -> bool {
         // A later row has no drops of its own. It still waits for the failed paste to disappear.
@@ -331,41 +345,6 @@ impl Sessions {
                 || e.delivery.has_dropped_copy()
                     && composer(&e.observer.screen.text(), e.meta.kind).is_none()
         })
-    }
-    /// A dropped row sent by the owner's own Enter is delivered once a turn starts after that Enter;
-    /// with no such turn after HAND_PROOF idle, the proof failed and the row goes again.
-    fn settle_hand_sent(&mut self) -> Result<(), String> {
-        let ids: Vec<String> = self
-            .entries
-            .iter()
-            .filter(|(_, e)| e.delivery.hand_sent.is_some())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            let Some(hand) = self.entries[&id].delivery.hand_sent.clone() else {
-                continue;
-            };
-            let queued = self.entries[&id]
-                .meta
-                .send_queue
-                .iter()
-                .any(|s| s.id == hand.send_id && s.status == "queued");
-            let a = self.queue.attention(&id);
-            let started = a.working && a.working_since >= hand.at_ms
-                || a.completion_seq > hand.completion_seq + u64::from(hand.working);
-            if !queued || started || !a.working && hand.at.elapsed() >= HAND_PROOF {
-                self.entries.get_mut(&id).unwrap().delivery.hand_sent = None;
-            }
-            if queued && started {
-                self.send_meta.drops.remove(&hand.send_id);
-                // His own Enter sent it, so it needed a person (counted already if the core had given up on it).
-                if !self.send_meta.spent.contains(&hand.send_id) {
-                    crate::record::count(&self.home, false, false, true);
-                }
-                self.finish_send(&id, &hand.send_id, "delivered")?;
-            }
-        }
-        Ok(())
     }
     /// Ticket 1094 r4: session `id`'s screen shows its input box, and the box is empty: every row of it, not only the
     /// first (a draft may start with a blank line).
@@ -783,7 +762,6 @@ impl Sessions {
             .collect();
         super::room::before_delivery(self);
         self.prune_delivery_maps();
-        self.settle_hand_sent()?;
         self.verify_submits();
         let mut delivered = self.flush_enters()?;
         // Home.rs: `wants_home` holds sessions whose row waits only for the owner's text in the box.
@@ -830,13 +808,7 @@ impl Sessions {
                     && self.box_edited(&id)
                     && !self.entries[&id].observer.clear_box;
                 // A user row dropped again waits out its own retry time; newer messages go meanwhile.
-                // If the owner's own Enter may have sent it, wait for turn-start proof (`settle_hand_sent`).
-                let later = self.send_meta.waiting_retry(&send.id)
-                    || self.entries[&id]
-                        .delivery
-                        .hand_sent
-                        .as_ref()
-                        .is_some_and(|h| h.send_id == send.id);
+                let later = self.send_meta.waiting_retry(&send.id);
                 // Drops so far of a row whose Enter was dropped, and its words (guarded below).
                 let again = (self.send_meta.drops.get(&send.id).copied())
                     .or_else(|| self.send_meta.retried.contains(&send.id).then_some(1))
@@ -924,17 +896,12 @@ impl Sessions {
                         self.entry(&id)?.observer.clear_box |= n > 0;
                         self.clear_box_first(&id)?;
                     }
-                    // The delivery record: the core gives up on it, so it needs a person, once.
-                    if give_up && self.send_meta.spent.insert(send_id.clone()) {
-                        self.gave_up(&id, &send_id);
-                        room::tell_failure(self, &id, &send_id, "stopped", false);
-                    }
-                    if self.send_meta.spent.contains(&send_id) && automatic {
-                        send::mark_send(self, &id, &send_id, "failed")?;
+                    if give_up || automatic && self.send_meta.spent.contains(&send_id) {
+                        self.stop_row(&id, &send_id, "stopped", false)?;
                         canceled = true;
-                        continue; // no `at += 1`: the row left the queue
+                        break; // rows before `at` may have left the queue with it
                     }
-                    if self.send_meta.spent.contains(&send_id) || !clean {
+                    if !clean {
                         at += 1;
                         continue;
                     }
@@ -1375,8 +1342,6 @@ pub(super) const ENTER_CATCH_UP: std::time::Duration = std::time::Duration::from
 pub(super) const PASTE_WAIT: u32 = 7;
 // Logged only: the persisted settle marks are a fixed list (`delivery::SETTLE_MARKS`), so the row has none.
 pub(super) const BEHIND: &str = "enter_dropped_behind";
-/// Ticket 1094 r6: how long an idle agent may show no turn after his own Enter before the dropped row goes again.
-pub(super) const HAND_PROOF: std::time::Duration = std::time::Duration::from_secs(15);
 /// Ticket 1094: an idle agent that shows its input box this long after a write took no turn from it.
 pub(super) const INFLIGHT_IDLE: std::time::Duration = std::time::Duration::from_secs(15);
 /// Ticket 1094: the wait before a user message whose Enter was dropped twice is tried again, doubled each time.

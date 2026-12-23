@@ -33,16 +33,6 @@ pub(super) struct DroppedCopy {
     pub(super) hand_typed: Option<String>,
 }
 
-/// Dropped user row sent by the owner's own Enter, awaiting proof that a turn started.
-#[derive(Clone, Debug)]
-pub(super) struct HandSent {
-    pub(super) send_id: String,
-    pub(super) completion_seq: u64,
-    pub(super) working: bool,
-    pub(super) at_ms: u64,
-    pub(super) at: Instant,
-}
-
 /// A bracketed-paste submit whose pasted text was written and whose Enter waits for a later tick.
 pub(super) struct PendingEnter {
     pub(super) send: String,
@@ -88,8 +78,6 @@ pub(super) struct EntryDelivery {
     pub(super) left_typed: bool,
     /// Dropped user paste left in the box, paired with hand-typed edits since the drop.
     pub(super) dropped_copy: Option<DroppedCopy>,
-    /// Dropped user row sent by the owner's own Enter, awaiting proof that a turn started.
-    pub(super) hand_sent: Option<HandSent>,
     /// Owner counts as typing in the terminal until this instant.
     pub(super) typing_until: Option<Instant>,
     /// Owner is in Type-in-terminal mode until this instant.
@@ -244,7 +232,6 @@ impl EntryDelivery {
         self.submitted = None;
         self.left_typed = false;
         self.dropped_copy = None;
-        self.hand_sent = None;
         self.typing_until = None;
         self.direct_until = None;
         self.wake_keys.clear();
@@ -256,7 +243,6 @@ impl EntryDelivery {
     pub(super) fn has_work(&self) -> bool {
         self.pending_enter.is_some()
             || self.submitted.is_some()
-            || self.hand_sent.is_some()
             || self.typing_until.is_some()
             || self.direct_until.is_some()
             || self.next_switch.as_ref().is_some_and(|s| s.is_active())

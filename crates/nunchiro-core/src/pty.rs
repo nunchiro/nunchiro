@@ -616,6 +616,16 @@ impl Pty {
         let r = self.replay.lock().unwrap_or_else(|e| e.into_inner());
         r.parts().0
     }
+    /// Whether a write of `data` would start now; the refusals are those `write` gives before any byte goes.
+    pub(crate) fn admits(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.len() > INPUT_BYTES {
+            return Err("terminal input exceeds 64 KiB".into());
+        }
+        if !self.alive()? {
+            return Err("session has exited".into());
+        }
+        Ok(())
+    }
     fn write(&mut self, data: &[u8]) -> Result<(), String> {
         if data.len() > INPUT_BYTES {
             return Err("terminal input exceeds 64 KiB".into());

@@ -68,7 +68,7 @@ text): `days` maps each local date to `delivered` (queued prompts that reached t
 other senders' lines, and composer sends the core queued; keys, text without Enter, card answers and model switches are
 no prompt, and the window's own composer writes that go straight to the terminal have no queue row and are not
 counted), `resent` (of those, prompts the core sent again by itself after a dropped Enter) and `person` (prompts that
-needed a person, once each: his own Enter in the terminal sent one, he canceled one after a dropped Enter, or the core
+needed a person, once each: his own Enter in the terminal may have sent one, he canceled one after a dropped Enter, or the core
 gave one up); `restarts` lists each core start that found agents the last core ran, with `at_ms`, `before` (those
 agents) and `after` (those that came back), and `lost` names the agents a restart counted lost (by process id and start
 time) so a later start does not count them again. A missing record reads as empty; an unreadable one is moved to

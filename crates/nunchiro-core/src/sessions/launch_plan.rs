@@ -1334,6 +1334,7 @@ pub(super) fn observe_quota(
     }
 }
 
+use crate::library::plan::refuse;
 use crate::library::{ProjectionPlan, SkillIndex, SkillRoots, mcp, plan::REFUSED, project};
 use crate::team::hat;
 use nunchiro_safety::authority::Allow;
@@ -1586,7 +1587,12 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
     };
     let mut mounts = vec![];
     for name in names {
-        let entry = index.get(name).ok_or(REFUSED)?;
+        let Some(entry) = index.get(name) else {
+            return refuse(
+                name,
+                "it is missing, or holds a link or a file that is not allowed",
+            );
+        };
         if crate::library::vault::restricted(&launch.home, name)
             && (!launch.runtime.vaulted
                 || !launch.read_only
@@ -1594,15 +1600,15 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
                 || entry.root_dir != vault_dir(&launch.home)?.join(name)
                 || !crate::library::vault::valid(&launch.home.join("library"), entry))
         {
-            return Err(REFUSED.into());
+            return refuse(name, "it belongs to the vault; this start may not use it");
         }
         if entry.root_dir.file_name() != Some(std::ffi::OsStr::new(name)) {
-            return Err(REFUSED.into());
+            return refuse(name, "its folder is a link to a folder of another name");
         }
         if let Some(old) = &launch.runtime.row
             && old.pins.get(name) != Some(&entry.sha256)
         {
-            return Err(REFUSED.into());
+            return refuse(name, "it changed after this session first started");
         }
         mounts.push(entry.clone());
     }

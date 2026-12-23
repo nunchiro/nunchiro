@@ -1025,3 +1025,55 @@ fn library_vault_regression_queue_and_revocation() {
     assert!(same && off.is_ok(), "deduplicated={same}, disabled={off:?}");
     assert!(!h.join("team").join(id).join("delegation.json").exists());
 }
+
+#[test]
+fn a_refused_mount_names_its_skill_and_the_reason() {
+    let fx = TempFixture::new("named-refusal");
+    write_skill(fx.path(), "notes", "# notes", &[]);
+    let roots = SkillRoots::new(vec![SkillRoot::trusted(fx.path(), SkillSource::Agents)]);
+    let good = SkillIndex::scan(&roots).get("notes").unwrap().clone();
+    let named = |name: &str| SkillEntry {
+        name: name.into(),
+        ..good.clone()
+    };
+    let linked = SkillEntry {
+        linked: true,
+        ..good.clone()
+    };
+    let unsummed = SkillEntry {
+        sha256: String::new(),
+        ..good.clone()
+    };
+    for (mounts, name, why) in [
+        (vec![linked], "notes", "link"),
+        (vec![good.clone(), named("Notes")], "Notes", "same name"),
+        (vec![named("Artifacts")], "Artifacts", "reserved"),
+        (vec![named("a b")], "a b", "not a valid skill name"),
+        (vec![unsummed], "notes", "checksum"),
+    ] {
+        let said = ProjectionPlan::new(mounts, Default::default(), vec![]).unwrap_err();
+        assert!(
+            said.starts_with("skill_scope_invalid: ") && said.contains(&format!("{name:?}")),
+            "{said}"
+        );
+        assert!(said.contains(why), "{said}");
+    }
+}
+
+#[test]
+fn an_unreadable_account_folder_is_named_when_a_start_is_refused() {
+    let fx = TempFixture::new("named-config");
+    fs::write(fx.path().join("skills"), "a file").unwrap();
+    fs::write(fx.path().join("settings.json"), "{").unwrap();
+    let skills = project::global_skills(&fx.path().join("skills")).unwrap_err();
+    let plugins = project::plugins(fx.path(), true).unwrap_err();
+    for (said, what) in [
+        (skills, "/skills cannot"),
+        (plugins, " settings.json cannot"),
+    ] {
+        assert!(
+            said.starts_with("skill_scope_invalid: ") && said.contains(what),
+            "{said}"
+        );
+    }
+}

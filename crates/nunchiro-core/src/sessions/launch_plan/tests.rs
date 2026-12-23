@@ -323,6 +323,15 @@ pub(crate) fn recording_claude(home: &Path) {
         .unwrap();
 }
 
+/// Session `id` runs as the bot `bot`.
+pub(crate) fn run_as(core: &mut Sessions, id: &str, bot: &str) {
+    let skills = crate::team::bot_skills::list_bot_skill_names(&core.home.join("team"), bot);
+    let meta = &mut core.entries.get_mut(id).unwrap().meta;
+    meta.teammate = Some(bot.into());
+    // As the start of a bot's own seat records them.
+    meta.effective_grants.as_mut().unwrap().skills = skills;
+}
+
 /// The suggestion variable session `id`'s `recording_claude` started with, or "unset".
 pub(crate) fn suggestions(home: &Path, id: &str) -> String {
     let file = home.join(format!("recording-claude.{id}"));

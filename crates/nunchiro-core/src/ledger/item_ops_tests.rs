@@ -1793,15 +1793,34 @@ fn owner_close_credits_actual_writer_seat_model_not_mutable_roles_preset() {
 
 /// Starts the review of `task` as the user does, on a fake Claude.
 fn started_review(home: &Path, task: &Task) -> (Mutex<Sessions>, crate::api::Session) {
+    let (reg, reply) = asked_review(home, task, None);
+    let Ok(crate::api::Reply::Started { session, .. }) = reply else {
+        panic!("not started: {reply:?}");
+    };
+    (reg, session)
+}
+
+/// Asks for the review of `task` on a fake Claude: the user, or a session that runs as the bot `bot`.
+fn asked_review(
+    home: &Path,
+    task: &Task,
+    bot: Option<&str>,
+) -> (Mutex<Sessions>, crate::api::Response) {
     use crate::sessions::launch_plan::tests::{recording_claude, verified};
     recording_claude(home);
     verified(home, &task.place, crate::accounts::Agent::Claude);
-    let reg = Mutex::new(Sessions::open(home).unwrap());
+    let mut core = Sessions::open(home).unwrap();
+    let session = bot.map(|bot| {
+        let id = start_shell(&mut core, home, &task.place, "lead");
+        crate::sessions::launch_plan::tests::run_as(&mut core, &id, bot);
+        id
+    });
+    let reg = Mutex::new(core);
     let who = super::ops::Who {
         place: Some(task.place.clone()),
         lead: None,
         decides: true,
-        session: None,
+        session,
         name: "owner".into(),
     };
     let ask = super::ops::Ask {
@@ -1828,10 +1847,66 @@ fn started_review(home: &Path, task: &Task) -> (Mutex<Sessions>, crate::api::Ses
         })),
     };
     let reply = super::review::op_review(&reg, home, &who, &ask, crate::queue::now_ms());
-    let Ok(crate::api::Reply::Started { session, .. }) = reply else {
-        panic!("not started: {reply:?}");
+    (reg, reply)
+}
+
+/// A review that a bot's session starts takes that bot's skills. A linked, a reserved and a capital name are no skill of
+/// a bot, so they never stop it; a skill the bot does hold and the seat may not mount does, and is named.
+#[test]
+fn a_review_names_the_bot_skill_that_stops_it() {
+    let run = |bad: Option<&str>| {
+        let (home, _, task) = crate::sessions::launch_plan::tests::fixture(&format!(
+            "review-skill-{}",
+            bad.unwrap_or("none")
+        ));
+        let bot = save_lead(&crate::team::Team::open(&home), Some(task.place.clone()));
+        let skills = home.join("team").join(&bot).join("skills");
+        let skill = |dir: &Path, name: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: d\n---\nText\n"),
+            )
+            .unwrap();
+        };
+        for name in ["notes", "artifacts", "Capital"] {
+            skill(&skills.join(name), name);
+        }
+        skill(&home.join("elsewhere/linked"), "linked");
+        std::os::unix::fs::symlink(home.join("elsewhere/linked"), skills.join("linked")).unwrap();
+        match bad {
+            Some("file-link") => {
+                skill(&skills.join("file-link"), "file-link");
+                std::os::unix::fs::symlink(
+                    home.join("elsewhere/linked/SKILL.md"),
+                    skills.join("file-link/more.md"),
+                )
+                .unwrap();
+            }
+            Some(name) => {
+                skill(&skills.join(name), name);
+                std::fs::create_dir_all(home.join("library/pins")).unwrap();
+                std::fs::write(home.join("library/pins").join(name), "{}").unwrap();
+            }
+            None => {}
+        }
+        let (reg, reply) = asked_review(&home, &task, Some(&bot));
+        let row = reply.map(|r| match r {
+            Reply::Started { session, .. } => reg.lock().unwrap().session_of(&session.id).unwrap(),
+            other => panic!("{other:?}"),
+        });
+        let _ = reg.lock().unwrap().handle(Request::Stop);
+        let _ = std::fs::remove_dir_all(&home);
+        row.map(|s| s.skill_seat.unwrap().pins.into_keys().collect::<Vec<_>>())
     };
-    (reg, session)
+    assert_eq!(run(None).unwrap(), ["notes"]);
+    for (bad, why) in [("file-link", "a link"), ("in-vault", "the vault")] {
+        let said = run(Some(bad)).unwrap_err();
+        assert!(
+            said.starts_with("skill_scope_invalid: ") && said.contains(bad) && said.contains(why),
+            "{said}"
+        );
+    }
 }
 
 #[test]

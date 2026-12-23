@@ -613,7 +613,7 @@ fn no_text_of_a_task_leaves_its_fence() {
     for op in ["quote", "background", "see"] {
         told(&home, &task.id, op, &attack);
     }
-    // A card's title from the board keeps its lines.
+    // The makers of a task flatten its title; the message does not rely on it.
     task.title = attack.clone();
     task.accept = vec![attack.clone()];
     let brief = compose_review_brief(&home, &task, None, "main", None, Some(&attack));

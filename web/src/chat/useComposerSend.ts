@@ -323,7 +323,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       else finishSteer(target.id, rowId, target);
       noteSteer(target.id, row.text);
     } catch (e) {
-      unclaimSteer(target.id);
+      unclaimSteer(target.id, row);
       if (hasRefusalCode(e, 'no_interrupt')) return setPaneNote(t('composer.steerNoInterrupt'));
       // Only the core's before-writing refusals prove nothing was sent, so anything else is never retyped.
       if (!(e instanceof CoreRefusal) || hasRefusalCode(e, 'uncertain')) {

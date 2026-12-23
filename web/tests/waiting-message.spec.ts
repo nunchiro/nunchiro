@@ -611,28 +611,78 @@ test('send_sends_it_once: a deleted line that came back goes at a double press o
   expect(w.ops('steer_now')).toHaveLength(1);
 });
 
-test('refused_send_keeps_the_mark: the line is there again, not sent, and the rows behind it still go', async ({ app, core }) => {
+const REFUSED = 'model switch in progress';
+/** The press on line `n` is refused and changes nothing in the list; what waits behind it is not sent then either. */
+const refusedSend = async (app: Page, w: Awaited<ReturnType<typeof wire>>, id: string, n: number, name: string) => {
+  const before = await readList(app, id);
+  const op = name === 'Send' ? 'send_text' : 'steer_now';
+  const asked = w.ops(op).length;
+  w.takes = REFUSED;
+  await act(app, n, name).click();
+  await expect(app.locator('.status')).toContainText('Not sent');
+  w.takes = true;
+  w.again();
+  await app.waitForTimeout(700);
+  expect(w.ops(op).slice(asked).map((r) => String(r.text).replace(/\x1b\[20[01]~/g, ''))).toEqual([before!.rows[n].text]);
+  expect(await readList(app, id)).toEqual(before);
+};
+
+test('refused_send_keeps_the_mark: the line is there again, not sent, and the rows behind it wait for the turn that runs, then go', async ({ app, core }) => {
   const w = await wire(app);
   const { id } = await start(app, core);
-  w.takes = 'model switch in progress';
+  w.takes = true;
   const turn = turns(w, id);
   turn.begin();
-  await seedList(app, id, [{ id: 'a', text: 'came back', kept: true }]);
+  await seedList(app, id, [{ id: 'a', text: 'first' }, { id: 'b', text: 'came back', kept: true }, { id: 'c', text: 'next one' }]);
   turn.end();
-  await act(app, 0, 'Send').click();
-  await expect.poll(() => w.ops('send_text').length).toBe(1);
+  await expect.poll(() => sentTexts(w)).toEqual(['first']); // its turn has not begun in this window yet
+  await expect.poll(() => w.ops('send_keys').length).toBe(1); // its Enter too: only the next press is refused
+  await expect(texts(app)).toHaveText(['came back', 'next one']);
+  await refusedSend(app, w, id, 0, 'Send');
   await expect(notSent(app)).toHaveText(['came back']);
-  w.takes = true;
+  await expect(qhead(app)).toContainText('1 queued');
   turn.begin();
   await busy(app);
   await box(app).fill('typed later');
   await box(app).press('Enter');
-  await expect(texts(app)).toHaveText(['came back', 'typed later']);
-  await expect(qhead(app)).toContainText('1 queued');
+  await expect(texts(app)).toHaveText(['came back', 'next one', 'typed later']);
   turn.end();
-  await expect.poll(() => sentTexts(w)).toEqual(['came back', 'typed later']);
+  await expect.poll(() => sentTexts(w)).toEqual(['first', 'came back', 'next one']);
+  turn.begin();
+  turn.end();
+  await expect.poll(() => sentTexts(w)).toEqual(['first', 'came back', 'next one', 'typed later']);
   await expect(notSent(app)).toHaveText(['came back']);
 });
+
+test('refused_send_in_a_stopped_list: it leaves no wait of its own behind, and the line keeps its place', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  w.takes = true;
+  turns(w, id).end();
+  await seedList(app, id, [{ id: 'a', text: 'one' }, { id: 'b', text: 'came back', kept: true }, { id: 'c', text: 'three' }], true);
+  await refusedSend(app, w, id, 1, 'Send');
+  await expect(texts(app)).toHaveText(['one', 'came back', 'three']);
+});
+
+for (const how of ['Send', 'Send now'])
+  test(`refused_${how === 'Send' ? 'send' : 'send_now'}_beside_a_send_now: a line on its way is not sent a second time`, async ({ app, core }) => {
+    const w = await wire(app);
+    const { id } = await start(app, core);
+    const turn = turns(w, id);
+    turn.begin();
+    await seedList(app, id, [{ id: 'a', text: 'came back', kept: true }, { id: 'b', text: 'on its way' }]);
+    const replies: (() => void)[] = (w.steer = []);
+    await act(app, 1, 'Send now').click();
+    await expect.poll(() => replies.length).toBe(1);
+    w.steer = null;
+    if (how === 'Send') turn.end();
+    await refusedSend(app, w, id, 0, how);
+    if (how === 'Send now') turn.end();
+    await app.waitForTimeout(700);
+    expect(sentTexts(w)).toEqual(how === 'Send' ? ['came back'] : []);
+    expect(w.ops('steer_now').filter((r) => r.text === 'on its way')).toHaveLength(1);
+    await expect(texts(app)).toHaveText(['came back', 'on its way']);
+  });
 
 test('canceled_send_keeps_the_mark: a line sent into the turn and taken back is not sent again, and the others wait for no press', async ({ app, core }) => {
   const w = await wire(app);

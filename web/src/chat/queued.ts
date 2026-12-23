@@ -155,11 +155,16 @@ const inStoppedTurn = (s: Session) => {
 
 export const enqueue = (s: Session, text: string) => change(s.id, (q) => ({ ...q, ...(inStoppedTurn(s) ? { paused: true } : {}), rows: [...q.rows, { id: crypto.randomUUID(), text }] }));
 
+/** What a Send changed in its list, by the row it took: `putBack` and `unclaimSteer` set it back. */
+const gates = new WeakMap<Row, { own: Gate; was?: Gate }>();
+const claims = new WeakMap<Row, Queue['busy']>();
 /** Removes one row and returns it; undefined when another window already took it or storage refused. With `sentAt`, it is going in. */
 export function takeRow(id: string, rowId: string, sentAt?: Session): Row | undefined {
   const row = read()[id]?.rows.find((r) => r.id === rowId);
   if (!row) return undefined;
-  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(sentAt ? { gate: gateFor(sentAt, row.text) } : {}) }));
+  const own = sentAt && gateFor(sentAt, row.text);
+  if (own) gates.set(row, { own, was: read()[id].gate });
+  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(own ? { gate: own } : {}) }));
   return done ? row : undefined;
 }
 
@@ -217,9 +222,17 @@ export function moveQueue(oldId: string, newId: string): void {
   emit();
 }
 
-/** A release the core refused goes back on top, paused: a refusal that repeats must not be retried on every snapshot. A
- *  `kept` row is never retried, so it holds no other row. */
-export const putBack = (id: string, row: Row) => change(id, (q) => ({ rows: [row, ...q.rows], paused: !row.kept || q.paused }));
+/** A Send that was not taken: the list is what it was, with the row in its place, the wait for the turn that runs and the row on
+ *  its way; its own wait goes, unless a later send has set another. A plain row also pauses the list, as a refusal that
+ *  repeats must not be retried on every snapshot; a `kept` row is never retried, so it holds no other row.
+ *  shortcut: two sends at the same completion count set the same gate, so of two pressed within one round trip the first
+ *  one's refusal also ends the wait for the second. Upgrade: an id in the gate. */
+export const putBack = (id: string, row: Row) =>
+  change(id, (q) => {
+    const { own, was } = gates.get(row) ?? {};
+    const mine = !q.gate || (q.gate.seq === own?.seq && q.gate.soft === own?.soft);
+    return { ...q, rows: placed(q.rows, row), gate: mine ? was : q.gate, paused: !row.kept || q.paused };
+  });
 
 export const setPaused = (id: string, paused: boolean) => {
   if (read()[id]) change(id, (q) => ({ ...q, paused }));
@@ -230,9 +243,16 @@ export function claimSteer(id: string, rowId: string): Row | undefined {
   const q = read()[id];
   const row = q?.rows.find((r) => r.id === rowId);
   if (!row || row.sent || busyRow(q, rowId)) return undefined;
+  claims.set(row, q?.busy);
   return change(id, (cur) => ({ ...cur, busy: { row: rowId, at: Date.now() } })) ? row : undefined;
 }
-export const unclaimSteer = (id: string) => void (read()[id] && change(id, ({ busy: _, ...q }) => q));
+/** A send-now that was not taken: a row that was on its way before it still is (until its own answer, or BUSY_MS). */
+export const unclaimSteer = (id: string, row: Row) =>
+  void (read()[id] && change(id, ({ busy, ...q }) => {
+    const was = claims.get(row);
+    const next = busy?.row !== row.id ? busy : was && q.rows.some((r) => r.id === was.row && !r.sent) ? was : undefined;
+    return { ...q, ...(next ? { busy: next } : {}) };
+  }));
 /** The core accepted a send-now: the row goes, and the next waits for the turn it started. */
 export const finishSteer = (id: string, rowId: string, s: Session) =>
   void change(id, ({ busy: _, ...q }) => ({ ...q, rows: without(q, rowId), gate: gateFor(s, q.rows.find((r) => r.id === rowId)?.text ?? '') }));

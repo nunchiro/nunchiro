@@ -1,0 +1,1 @@
+- Changing one setting of a Mac with the `nunchiro` command line, or approving such a change that an agent proposed, no longer clears its other settings (role note, worker limit, "Heavy jobs at once", low-disk mark).

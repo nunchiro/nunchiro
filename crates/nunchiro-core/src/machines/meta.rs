@@ -129,7 +129,8 @@ pub fn validate_role_note(raw: &str) -> Result<Option<String>, String> {
 }
 
 /// Deserialize a tri-state patch field: omitted -> `None` (keep), `null` -> `Some(None)` (clear),
-/// value -> `Some(Some(v))` (set).
+/// value -> `Some(Some(v))` (set). Such a field needs `skip_serializing_if = "Option::is_none"` too: written as `null`,
+/// "keep" would be read as "clear".
 pub fn de_patch<'de, T, D>(d: D) -> Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,

@@ -1138,6 +1138,20 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         "Reviewer · review-tax",
         "{learned}"
     );
+    // From here on each Claude seat has a transcript that began in its run; the fake `claude` writes none.
+    let rows: Value =
+        serde_json::from_slice(&fs::read(home.join("sessions.json")).unwrap()).unwrap();
+    for row in rows["sessions"].as_array().unwrap() {
+        let (Some(conversation), Some(cwd)) =
+            (row["agent_session_id"].as_str(), row["cwd"].as_str())
+        else {
+            continue;
+        };
+        let folder = cwd.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let folder = home.join("claude-home/projects").join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{conversation}.jsonl")), "").unwrap();
+    }
     task(
         &builder_token,
         json!({"operation":"learn","text":"Money is integer cents.","cites":"tax.py","why":"test_tax.py failed on 0.1 + 0.2"}),
@@ -1169,7 +1183,9 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let second = waiting()[1].clone();
     assert_eq!(second["evidence"], "test_tax.py failed on 0.1 + 0.2");
     assert_eq!(second["family"], "claude");
-    assert_eq!(second["outside"], "none", "the core sees this seat's tools");
+    let marks: Vec<Value> = waiting().iter().map(|e| e["outside"].clone()).collect();
+    // The Reviewer had no transcript to tell by, and a Lead may have started from another one's handoff.
+    assert_eq!(marks, ["not_known", "none", "not_known"]);
     assert_eq!(waiting()[2]["name"], "Lead · Main");
     assert!(
         !fs::read_to_string(home.join("ledger.json"))

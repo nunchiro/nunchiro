@@ -601,3 +601,96 @@ fn a_closed_seat_s_step_pictures_go() {
         "its picture goes with it"
     );
 }
+
+/// A waiting lesson says "none" only for a conversation that the core saw from its first line.
+#[test]
+fn a_lessons_outside_mark_is_none_only_for_a_conversation_seen_from_its_start() {
+    use crate::ledger::lessons::Outside;
+    use crate::sessions::memory::outside_mark;
+    let (mut core, launches, [seat, ..]) = family("lesson-outside");
+    let config = core.home.join("claude-config");
+    let meta = &mut core.entries.get_mut(&seat.id).unwrap().meta;
+    meta.kind = AgentKind::Claude;
+    meta.config_dir = Some(config);
+    meta.agent_session_id = Some("conv-1".into());
+    let dir = waiting::transcript::claude_project_dir(meta).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    for seen in ["conv-1", "conv-2"] {
+        fs::write(dir.join(format!("{seen}.jsonl")), "{}").unwrap();
+    }
+    let clean = meta.clone();
+    crate::team::mark_outside(&core.home, "read-mail", Source::Mail).unwrap();
+    type Change = fn(&mut Session);
+    let cases: [(&str, Change, Outside); 9] = [
+        ("seen from its start", |_| (), Outside::None),
+        (
+            "compacted while the core looked on",
+            |m| {
+                m.agent_session_id = Some("conv-2".into());
+                m.prior_agent_session_ids = vec!["conv-1".into()];
+            },
+            Outside::None,
+        ),
+        (
+            "resumed from a row, an imported one too",
+            |m| m.resumed_from = vec!["run-before".into()],
+            Outside::NotKnown,
+        ),
+        (
+            "resumed from a row that read mail",
+            |m| m.resumed_from = vec!["read-mail".into()],
+            Outside::Mail,
+        ),
+        (
+            "resumed with no row: the transcript is older than the run",
+            |m| m.started_at = m.started_at.map(|t| t + 3_600_000),
+            Outside::NotKnown,
+        ),
+        (
+            "no transcript to tell by",
+            |m| m.agent_session_id = Some("conv-3".into()),
+            Outside::NotKnown,
+        ),
+        (
+            "compacted from one that cannot be told",
+            |m| m.prior_agent_session_ids = vec!["conv-3".into()],
+            Outside::NotKnown,
+        ),
+        (
+            "handed over from another agent",
+            |m| m.conversation = Some("chain".into()),
+            Outside::NotKnown,
+        ),
+        (
+            "an ACP run, which keeps no trace of the run it continues",
+            |m| m.kind = AgentKind::Acp,
+            Outside::NotKnown,
+        ),
+    ];
+    let mut wrong = vec![];
+    for (name, change, want) in cases {
+        let meta = &mut core.entries.get_mut(&seat.id).unwrap().meta;
+        *meta = clean.clone();
+        change(meta);
+        let got = outside_mark(&core, &seat.id);
+        if got != want {
+            wrong.push(format!("{name}: {got:?}"));
+        }
+    }
+    // A seat on another Mac: its core's "none" does not tell where the conversation began.
+    for (said, want) in [
+        ("", Outside::NotKnown),
+        (r#", "after_reading": null"#, Outside::NotKnown),
+        (r#", "after_reading": "web""#, Outside::Web),
+    ] {
+        let caller = format!(r#"{{"id": "far", "project": "/p"{said}}}"#);
+        let caller = serde_json::from_str(&caller).unwrap();
+        core.remote.callers.insert("far".into(), caller);
+        let got = outside_mark(&core, "far");
+        if got != want {
+            wrong.push(format!("another Mac{said}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    end_family(core, launches);
+}

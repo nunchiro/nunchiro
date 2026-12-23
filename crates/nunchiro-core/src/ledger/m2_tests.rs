@@ -57,6 +57,7 @@ fn learn(home: &Path, task: &str, text: &str, at: u64) -> Lesson {
         family: None,
         evidence: None,
         outside: Default::default(),
+        keeping: None,
         more: Default::default(),
     };
     lessons::add(home, entry).unwrap();

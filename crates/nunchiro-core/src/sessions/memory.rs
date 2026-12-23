@@ -58,26 +58,34 @@ pub(crate) fn hands_may_read(sessions: &Sessions, session: &str) -> bool {
     })
 }
 
-/// What the marks say of `session` for a waiting lesson. `read_outside` counts a seat the core cannot see as one that
-/// read a tool's results; here that is not known, and so is a peer's bare "a tool", which can mean the same.
+/// Whether the core saw a Claude seat's conversation from its first line. A resume, an import and a handoff bring lines
+/// that it may not have seen; where the row does not tell, the age of the transcript does.
+fn seen_from_its_start(meta: &Session) -> bool {
+    meta.resumed_from.is_empty()
+        && meta.conversation.is_none()
+        && meta.agent_session_id.is_some()
+        && meta.agent_session_ids().all(|conversation| {
+            waiting::transcript::claude_transcript_age(meta, conversation) == Some(false)
+        })
+}
+
+/// What the marks say of `session` for a waiting lesson; no mark is "none" only when the core saw the whole
+/// conversation. `read_outside` counts a seat the core cannot see as one that read a tool's results; here that is not
+/// known, and so is a peer's bare "a tool", which can mean the same. A peer's "none" and an ACP row do not tell whether
+/// they continue an older conversation.
 pub(crate) fn outside_mark(sessions: &Sessions, session: &str) -> Outside {
     let (marked, seen) = match sessions.entries.get(session) {
         Some(e) => (
             seat_marked_outside(&sessions.home, &e.meta),
-            e.meta.kind == AgentKind::Acp || seat_seen(&sessions.settings, &e.meta),
+            seat_seen(&sessions.settings, &e.meta) && seen_from_its_start(&e.meta),
         ),
         None => {
+            let caller = sessions.remote.callers.get(session);
+            let carried = caller
+                .and_then(|c| c.after_reading)
+                .filter(|s| *s != Source::Tool);
             let marked = crate::team::outside(&sessions.home, &[session.to_string()]);
-            match sessions
-                .remote
-                .callers
-                .get(session)
-                .map(|c| c.after_reading)
-            {
-                Some(None) => (marked, true),
-                Some(Some(Source::Tool)) | None => (marked, false),
-                Some(carried) => (marked.max(carried), true),
-            }
+            (marked.max(carried), false)
         }
     };
     match marked {

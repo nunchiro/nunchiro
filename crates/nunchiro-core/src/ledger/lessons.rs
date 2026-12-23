@@ -6,7 +6,7 @@
 //! outlives the entry, so a lesson that was kept or dropped does not come back.
 use super::redact::sanitize_line;
 use super::{Ledger, Lesson, Task, TaskAsk, View, Who, ops};
-use crate::notes::{self, Note, Notes};
+use crate::notes::{self, Note, Notes, Scope};
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -45,9 +45,33 @@ pub(crate) struct Entry {
     pub evidence: Option<String>,
     #[serde(default)]
     pub outside: Outside,
+    /// The user said yes and the note may not be written yet. Such an entry no longer waits; `take_over` finishes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeping: Option<Keeping>,
     /// Fields of a later build, written back as they were read.
     #[serde(flatten)]
     pub more: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The note that the user's yes makes, with their own words when they rewrote the lesson.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Keeping {
+    pub text: String,
+    pub scope: Scope,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cites: Option<String>,
+    pub at: u64,
+}
+
+impl Keeping {
+    /// The same words in the same scope are one note, so doing this twice is safe.
+    pub(super) fn note(&self, home: &Path) -> Result<(), String> {
+        let cites = self.cites.as_deref();
+        Notes::open(home)
+            .keep(&self.text, self.scope.clone(), &self.source, cites, self.at)
+            .map(drop)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,7 +121,8 @@ fn is_dropped(task: &Task) -> bool {
     task.closed.as_ref().is_some_and(|c| c.how == "dropped")
 }
 
-/// Whether the user already kept this lesson from this task's card: `notes::serve` names the seat and the task.
+/// Whether an older core kept this lesson of its own from this task's card: `notes::serve` names the seat and the task.
+/// Never asked about an entry: the words of a note do not tell which proposal the user answered.
 fn noted(notes: &[Note], task: &str, lesson: &Lesson) -> bool {
     let source = notes::line(&format!("{}, task {task}:", lesson.name));
     let text = notes::line(&lesson.text);
@@ -153,6 +178,14 @@ fn change<T>(home: &Path, f: impl FnOnce(&mut Stored) -> Result<T, String>) -> R
 
 /// Takes over what an older core left on tasks, and finishes a keep or a drop that a crash cut short.
 pub(crate) fn take_over(home: &Path) -> Result<(), String> {
+    // On its own and first: a notes.json that cannot be read must not leave a lesson neither kept nor waiting.
+    change(home, |s| {
+        s.entries.retain_mut(|e| match e.keeping.take() {
+            Some(keeping) => keeping.note(home).is_err(),
+            None => true,
+        });
+        Ok(())
+    })?;
     change(home, |s| {
         let tasks = Ledger::open(home).list()?;
         let notes = Notes::open(home).all()?;
@@ -161,8 +194,7 @@ pub(crate) fn take_over(home: &Path) -> Result<(), String> {
             .filter(|t| is_dropped(t))
             .map(|t| t.id.as_str())
             .collect();
-        s.entries
-            .retain(|e| !gone.contains(e.task.as_str()) && !noted(&notes, &e.task, &e.lesson));
+        s.entries.retain(|e| !gone.contains(e.task.as_str()));
         for (task, old) in tasks
             .iter()
             .flat_map(|t| t.learned.iter().map(move |l| (t, l)))
@@ -191,6 +223,7 @@ pub(crate) fn take_over(home: &Path) -> Result<(), String> {
                 family: None,
                 evidence: None,
                 outside: Outside::NotKnown,
+                keeping: None,
                 more: Default::default(),
             };
             if !s.push(entry, Some(mark)) {
@@ -222,10 +255,7 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<(), String> {
         {
             return Err(format!("no open task {}", entry.task));
         }
-        let kept = Notes::open(home)
-            .all()
-            .is_ok_and(|n| noted(&n, &entry.task, &entry.lesson));
-        if kept || s.holds(&entry.task, &entry.lesson.text) || s.push(entry, None) {
+        if s.holds(&entry.task, &entry.lesson.text) || s.push(entry, None) {
             return Ok(());
         }
         Err("the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed".into())
@@ -269,7 +299,11 @@ pub(super) fn propose(
                 .map_err(|_| "session registry unavailable".to_string())?;
             (
                 sessions.seat_bot(id).map(|(_, family)| family),
-                crate::sessions::memory::outside_mark(&sessions, id),
+                match crate::sessions::memory::outside_mark(&sessions, id) {
+                    // A new Lead starts from the old one's handoff, and not every way to do that leaves a trace.
+                    Outside::None if who.decides => Outside::NotKnown,
+                    mark => mark,
+                },
             )
         }
         None => (None, Outside::NotKnown),
@@ -288,6 +322,7 @@ pub(super) fn propose(
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
         outside,
+        keeping: None,
         more: Default::default(),
     };
     add(ctx.home, entry)?;
@@ -323,23 +358,58 @@ pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
     }
 }
 
-/// The user kept `text`, as the merge card of `task` showed it. The note stands when this fails.
-pub(crate) fn kept(home: &Path, task: &Task, text: &str) {
-    let left = change(home, |s| {
+/// Writes the user's yes on the entry, or takes it away again.
+pub(super) fn set_keeping(
+    home: &Path,
+    task: &str,
+    text: &str,
+    keeping: Option<Keeping>,
+) -> Result<(), String> {
+    change(home, |s| {
+        let mut entries = s.entries.iter_mut();
+        if let Some(e) = entries.find(|e| e.task == task && e.lesson.text == text) {
+            e.keeping = keeping;
+        }
+        Ok(())
+    })
+}
+
+/// The user's yes to `text`, as the merge card of `task` showed it: written on the entry, then the note, then the entry
+/// goes. A list that cannot be written stops neither the note nor the merge: the lesson then only waits once more.
+pub(crate) fn keep(home: &Path, task: &Task, text: &str, keeping: Keeping) -> Result<(), String> {
+    let left = |e: String| eprintln!("task {}: a kept lesson still waits: {e}", task.id);
+    // Cleaned as the note will be: this file holds no secret either.
+    let keeping = Keeping {
+        text: notes::line(&keeping.text),
+        source: notes::line(&keeping.source),
+        cites: keeping.cites.as_deref().and_then(notes::inside),
+        ..keeping
+    };
+    set_keeping(home, &task.id, text, Some(keeping.clone())).unwrap_or_else(left);
+    let noted = keeping.note(home);
+    match noted {
+        Ok(()) => kept(home, task, text).unwrap_or_else(left),
+        Err(_) => set_keeping(home, &task.id, text, None).unwrap_or_else(left),
+    }
+    noted
+}
+
+/// The note of `text` is written: its entry goes.
+pub(super) fn kept(home: &Path, task: &Task, text: &str) -> Result<(), String> {
+    change(home, |s| {
         s.entries
             .retain(|e| e.task != task.id || e.lesson.text != text);
         if task.learned.iter().any(|l| l.text == text) {
             s.taken.insert(mark(&task.id, text));
         }
         Ok(())
-    });
-    if let Err(e) = left {
-        eprintln!("task {}: a kept lesson still waits: {e}", task.id);
-    }
+    })
 }
 
 fn of_task(entries: &[Entry], task: &str) -> Vec<Lesson> {
-    let own = entries.iter().filter(|e| e.task == task);
+    let own = entries
+        .iter()
+        .filter(|e| e.task == task && e.keeping.is_none());
     let mut own: Vec<Lesson> = own.map(|e| e.lesson.clone()).collect();
     own.sort_by_key(|l| l.at);
     own
@@ -364,7 +434,7 @@ pub(super) fn list(home: &Path, place: Option<&Path>) -> Result<String, String> 
     let _ = take_over(home);
     let mut out = String::new();
     for e in read(home)?.entries {
-        if place.is_some_and(|p| p != e.project) {
+        if e.keeping.is_some() || place.is_some_and(|p| p != e.project) {
             continue;
         }
         let l = &e.lesson;
@@ -400,6 +470,11 @@ pub(crate) fn locate(home: &Path, from: &Path, to: &Path) -> Result<(), String> 
         for e in &mut s.entries {
             if let Some(next) = crate::tree::moved_path(&e.project, from, to) {
                 e.project = next;
+            }
+            if let Some(Scope::Project { project, .. }) = e.keeping.as_mut().map(|k| &mut k.scope)
+                && let Some(next) = crate::tree::moved_path(project, from, to)
+            {
+                *project = next;
             }
         }
         Ok(())

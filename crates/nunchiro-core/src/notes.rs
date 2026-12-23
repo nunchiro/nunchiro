@@ -387,15 +387,15 @@ pub(crate) fn serve(
                     let l = shown
                         .get(lesson.ok_or("name the lesson by its number")?)
                         .ok_or("no such lesson on this task's card")?;
-                    notes.keep(
-                        text.as_deref().unwrap_or(&l.text),
-                        scope,
-                        &format!("{}, task {}: {}", l.name, t.id, t.title),
-                        l.cites.as_deref(),
-                        now,
-                    )?;
                     // By the card's words, also when the user rewrote them for the note.
-                    crate::ledger::lessons::kept(&home, &t, &l.text);
+                    let keeping = crate::ledger::lessons::Keeping {
+                        text: text.unwrap_or_else(|| l.text.clone()),
+                        scope,
+                        source: format!("{}, task {}: {}", l.name, t.id, t.title),
+                        cites: l.cites.clone(),
+                        at: now,
+                    };
+                    crate::ledger::lessons::keep(&home, &t, &l.text, keeping)?;
                 }
                 None => {
                     notes.keep(

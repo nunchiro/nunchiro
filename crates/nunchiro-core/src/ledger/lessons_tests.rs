@@ -41,6 +41,7 @@ fn entry(task: &str, text: &str, at: u64) -> Entry {
         family: Some("claude".into()),
         evidence: None,
         outside: Outside::None,
+        keeping: None,
         more: Default::default(),
     }
 }
@@ -76,7 +77,7 @@ fn the_task(home: &Path, id: &str) -> Task {
     all.into_iter().find(|t| t.id == id).unwrap()
 }
 
-/// The user's yes on the merge card, as `notes::serve` writes it.
+/// The note that an older core's `notes::serve` wrote for a yes on the merge card.
 fn note(home: &Path, id: &str, text: &str) {
     let source = format!("Builder · tax, task {id}: Tax");
     Notes::open(home)
@@ -181,8 +182,8 @@ fn old_lessons_are_taken_over_once_and_the_ledger_is_not_changed() {
     assert_eq!(marks, 4, "each has its mark in the write that added it");
 
     // Kept on the card with other words, so no note tells it: the mark does.
-    kept(&home, &the_task(&home, &open), "same words");
-    note(&home, &open, "the owner's own words");
+    let words = yes(&open, "the owner's own words");
+    keep(&home, &the_task(&home, &open), "same words", words).unwrap();
     Sessions::open(&home).unwrap();
     take_over(&home).unwrap();
     assert_eq!(waiting(&home), ["second", "same words"]);
@@ -201,7 +202,7 @@ fn a_way_back_to_an_older_core_brings_only_what_is_new() {
     older_core_learns(&home, &a, "kept");
     older_core_learns(&home, &b, "dropped");
     take_over(&home).unwrap();
-    kept(&home, &the_task(&home, &a), "kept");
+    kept(&home, &the_task(&home, &a), "kept").unwrap();
     add(&home, entry(&b, "new core", 6)).unwrap();
 
     // The older core runs again: it adds one, keeps one on its card, and drops a task, all without this file.
@@ -226,22 +227,129 @@ fn a_way_back_to_an_older_core_brings_only_what_is_new() {
 }
 
 #[test]
-fn a_crash_between_the_two_writes_is_finished_at_the_next_start() {
+fn a_drop_cut_short_by_a_crash_is_finished_at_the_next_start() {
     let home = home("crash");
-    let (a, b) = (task(&home, "a"), task(&home, "b"));
-    add(&home, entry(&a, "kept", 2)).unwrap();
+    let b = task(&home, "b");
     add(&home, entry(&b, "dropped", 2)).unwrap();
     let list = std::fs::read(home.join(FILE)).unwrap();
-    // The note and the drop are on disk; the list is as it was before them.
-    note(&home, &a, "kept");
+    // The drop is on disk; the list is as it was before it.
     Ledger::open(&home).close(&b, "dropped", 3).unwrap();
     std::fs::write(home.join(FILE), &list).unwrap();
-    assert_eq!(waiting(&home).len(), 2);
+    assert_eq!(waiting(&home), ["dropped"]);
     Sessions::open(&home).unwrap();
     assert!(waiting(&home).is_empty(), "{:?}", waiting(&home));
-    // Said again after it was kept: it is a note already, and does not wait twice.
-    add(&home, entry(&a, "kept", 4)).unwrap();
-    assert!(waiting(&home).is_empty());
+}
+
+fn yes(id: &str, words: &str) -> Keeping {
+    Keeping {
+        text: words.into(),
+        scope: Scope::Me,
+        source: format!("Builder · tax, task {id}: Tax"),
+        cites: Some("tax.py".into()),
+        at: 9,
+    }
+}
+
+fn notes(home: &Path) -> Vec<String> {
+    let all = Notes::open(home).all().unwrap();
+    all.into_iter().map(|n| n.text).collect()
+}
+
+#[test]
+fn a_keep_with_other_words_is_finished_after_a_crash_on_either_side_of_the_note() {
+    for note_written in [false, true] {
+        let home = home("keeping");
+        let id = task(&home, "a");
+        for text in ["kept", "waits"] {
+            add(&home, entry(&id, text, 2)).unwrap();
+        }
+        let words = yes(&id, "the owner's own words");
+        set_keeping(&home, &id, "kept", Some(words.clone())).unwrap();
+        if note_written {
+            words.note(&home).unwrap();
+        }
+        // The core stopped here. Until the next start the lesson stands nowhere.
+        let card: Vec<String> = for_card(&home, &id).into_iter().map(|l| l.text).collect();
+        assert_eq!(card, ["waits"], "note written: {note_written}");
+        Sessions::open(&home).unwrap();
+        assert_eq!(waiting(&home), ["waits"], "note written: {note_written}");
+        assert_eq!(notes(&home), ["the owner's own words"]);
+        let note = Notes::open(&home).all().unwrap().remove(0);
+        assert_eq!((note.cites.as_deref(), note.at), (Some("tax.py"), 9));
+        assert!(!list(&home, None).unwrap().contains("] kept"));
+    }
+}
+
+#[test]
+fn a_lesson_with_the_words_of_another_ones_note_still_waits() {
+    let home = home("two");
+    let id = task(&home, "a");
+    for text in ["A", "B"] {
+        add(&home, entry(&id, text, 2)).unwrap();
+    }
+    keep(&home, &the_task(&home, &id), "A", yes(&id, "B")).unwrap();
+    Sessions::open(&home).unwrap();
+    assert_eq!(waiting(&home), ["B"], "the owner never answered B");
+    // Nor does a later proposal go without an answer because its words are a note already.
+    keep(&home, &the_task(&home, &id), "B", yes(&id, "C")).unwrap();
+    add(&home, entry(&id, "C", 3)).unwrap();
+    assert_eq!(waiting(&home), ["C"]);
+    assert_eq!(notes(&home), ["B", "C"]);
+}
+
+#[test]
+fn a_refused_note_leaves_its_lesson_waiting() {
+    let home = home("refused");
+    let id = task(&home, "a");
+    add(&home, entry(&id, "a lesson", 2)).unwrap();
+    let before = file(&home);
+    let nobody = Keeping {
+        scope: Scope::Role { role: " ".into() },
+        ..yes(&id, "x")
+    };
+    let refused = keep(&home, &the_task(&home, &id), "a lesson", nobody.clone());
+    assert_eq!(refused.unwrap_err(), "a role note names its role");
+    assert_eq!(file(&home), before);
+    // The same when the core stopped first, and when notes.json cannot be read at the next start.
+    for (keeping, notes_json) in [(nobody, None), (yes(&id, "x"), Some("{ not json"))] {
+        set_keeping(&home, &id, "a lesson", Some(keeping)).unwrap();
+        assert!(for_card(&home, &id).is_empty());
+        if let Some(bytes) = notes_json {
+            std::fs::write(home.join("notes.json"), bytes).unwrap();
+        }
+        Sessions::open(&home).unwrap();
+        assert_eq!(for_card(&home, &id).len(), 1);
+        assert_eq!(file(&home), before);
+    }
+}
+
+#[test]
+fn a_keep_that_is_not_finished_follows_its_project() {
+    let home = home("moved");
+    let id = task(&home, "a");
+    add(&home, entry(&id, "a lesson", 2)).unwrap();
+    let here = |project: &str| Scope::Project {
+        project: project.into(),
+        area: None,
+    };
+    let keeping = Keeping {
+        scope: here(PLACE),
+        ..yes(&id, "x")
+    };
+    set_keeping(&home, &id, "a lesson", Some(keeping)).unwrap();
+    locate(&home, Path::new(PLACE), Path::new("/moved")).unwrap();
+    take_over(&home).unwrap();
+    assert_eq!(Notes::open(&home).all().unwrap()[0].scope, here("/moved"));
+}
+
+#[test]
+fn a_keep_stands_when_the_list_cannot_be_written() {
+    let home = home("unwritable");
+    let id = task(&home, "a");
+    std::fs::write(home.join(FILE), "{ not json").unwrap();
+    keep(&home, &the_task(&home, &id), "a lesson", yes(&id, "x")).unwrap();
+    assert_eq!(notes(&home), ["x"]);
+    assert_eq!(std::fs::read(home.join(FILE)).unwrap(), b"{ not json");
 }
 
 #[test]
@@ -259,7 +367,7 @@ fn a_full_list_refuses_and_removes_nothing() {
     let all = waiting(&by_count);
     assert_eq!((all.len(), all[0].as_str()), (200, "lesson 0"));
     assert_eq!(all[199], "old one");
-    kept(&by_count, &the_task(&by_count, &id), "lesson 0");
+    kept(&by_count, &the_task(&by_count, &id), "lesson 0").unwrap();
     take_over(&by_count).unwrap();
     assert_eq!(
         waiting(&by_count)[199],
@@ -294,7 +402,7 @@ fn a_damaged_or_newer_file_is_left_alone_and_only_learn_says_so() {
         assert!(list(&home, None).unwrap_err().contains(FILE));
         let sessions = std::sync::Mutex::new(Sessions::open(&home).unwrap());
         assert!(for_card(&home, &a).is_empty());
-        kept(&home, &the_task(&home, &a), "old");
+        assert!(kept(&home, &the_task(&home, &a), "old").is_err());
         let shown = views(&sessions, &home, ledger.list().unwrap()).unwrap();
         assert!(shown.iter().all(|v| v.task.learned.is_empty()));
         ledger.close(&a, "merged", 3).unwrap();
@@ -375,7 +483,7 @@ fn fields_of_a_later_build_stay_when_this_one_writes_the_file() {
 
     // Every kind of write: a new entry, a keep, a drop, a take-over and a moved project.
     add(&home, entry(&a, "new", 3)).unwrap();
-    kept(&home, &the_task(&home, &a), "new");
+    kept(&home, &the_task(&home, &a), "new").unwrap();
     Ledger::open(&home).close(&b, "dropped", 4).unwrap();
     older_core_learns(&home, &a, "old");
     take_over(&home).unwrap();

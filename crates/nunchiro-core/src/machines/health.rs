@@ -100,7 +100,7 @@ pub struct Heavy {
     pub waiting: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct SystemHealth {
     pub memory: MemoryHealth,
@@ -112,7 +112,7 @@ pub struct SystemHealth {
     pub signals: BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MemoryHealth {
     pub level: String,
@@ -120,7 +120,16 @@ pub struct MemoryHealth {
     pub free_pct: Option<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+impl From<probe::MemoryReading> for MemoryHealth {
+    fn from(read: probe::MemoryReading) -> Self {
+        Self {
+            level: read.level.as_str().into(),
+            free_pct: read.free_pct,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct CpuHealth {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,16 +278,21 @@ fn suggested_capacity(ram_gb: Option<u32>, limit: u32) -> u32 {
     ram_gb.map_or(4, |gb| gb.max(4)).min(limit)
 }
 
-/// Collect a complete `v: 1` `Health` snapshot off the registry lock.
-pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
-    let v2 = super::policy::load_v2_or_default(home);
-    let owner_max = v2.this_machine.max_workers;
-    let (cores, ram_gb) = probe::hardware();
-    let (limit, limit_reason) = probe::seat_ceiling();
-    let suggested = suggested_capacity(ram_gb, limit);
-    let held = crate::pressure::shown().len() as u32;
+/// This machine's memory, CPU, disks and power now, for `machines/heavy.rs`. Starts `pmset`: never under the registry
+/// lock.
+pub(super) fn measure(home: &Path) -> SystemHealth {
+    let (cores, _) = probe::hardware();
+    let memory = probe::memory_pressure();
+    measured(home, saved_worktrees_dir(home), cores, memory).1
+}
 
-    let mem = probe::memory_pressure();
+/// The machine's form (from the same `pmset` run as its power) and its readings. The first disk is the state disk.
+fn measured(
+    home: &Path,
+    worktrees_dir: Option<PathBuf>,
+    cores: u32,
+    memory: probe::MemoryReading,
+) -> (&'static str, SystemHealth) {
     let (load1, idle_cores) = probe::cpu_load(cores);
     let state_disk = probe::disk_space(home, true);
     let mut disk = vec![DiskHealth {
@@ -287,7 +301,7 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
         total_gb: state_disk.total_gb,
         level: state_disk.level.into(),
     }];
-    if let Some(wt_dir) = facts.worktrees_dir.filter(|p| p.exists()) {
+    if let Some(wt_dir) = worktrees_dir.filter(|p| p.exists()) {
         let wt_disk = probe::disk_space(&wt_dir, false);
         if wt_disk.dev.is_some() && wt_disk.dev != state_disk.dev {
             disk.push(DiskHealth {
@@ -298,20 +312,43 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
             });
         }
     }
-    let (machine_form, power) = probe::machine_form_and_power();
-    let power = power.map(|p| PowerHealth {
-        source: p.source,
-        pct: p.pct,
-        low_power: p.low_power,
-    });
+    let (form, power) = probe::machine_form_and_power();
+    let health = SystemHealth {
+        memory: memory.into(),
+        cpu: CpuHealth { load1, idle_cores },
+        disk,
+        power: power.map(|p| PowerHealth {
+            source: p.source,
+            pct: p.pct,
+            low_power: p.low_power,
+        }),
+        signals: BTreeMap::new(),
+    };
+    (form, health)
+}
+
+/// Collect a complete `v: 1` `Health` snapshot off the registry lock.
+pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
+    let v2 = super::policy::load_v2_or_default(home);
+    let owner_max = v2.this_machine.max_workers;
+    let (cores, ram_gb) = probe::hardware();
+    let (limit, limit_reason) = probe::seat_ceiling();
+    let suggested = suggested_capacity(ram_gb, limit);
+    let held = crate::pressure::shown().len() as u32;
+
+    let mem = probe::memory_pressure();
+    let taken = std::time::Instant::now();
+    let (machine_form, health) = measured(home, facts.worktrees_dir, cores, mem);
+    super::heavy::keep(home, taken, &health);
     let (heavy_running, heavy_waiting) = crate::governor::counts(home);
-    let heavy_slots = crate::governor::slots_for(cores as usize, mem.level) as u32;
+    let (heavy_slots, heavy_source) =
+        super::heavy::limit(&v2.this_machine, &health, cores, mem.level);
 
     let mut reasons = Vec::new();
     if mem.level == probe::MemoryLevel::Critical {
         reasons.push("memory_critical".into());
     }
-    if state_disk.level == "critical" {
+    if health.disk[0].level == "critical" {
         reasons.push("disk_critical".into());
     }
     if let Some(cap) = owner_max
@@ -349,20 +386,11 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
         },
         heavy: Heavy {
             slots: heavy_slots,
-            source: "automatic".into(),
+            source: heavy_source.into(),
             running: heavy_running,
             waiting: heavy_waiting,
         },
-        health: SystemHealth {
-            memory: MemoryHealth {
-                level: mem.level.as_str().into(),
-                free_pct: mem.free_pct,
-            },
-            cpu: CpuHealth { load1, idle_cores },
-            disk,
-            power,
-            signals: BTreeMap::new(),
-        },
+        health,
         provides,
         accepts: Accepts {
             new_workers: reasons.is_empty(),

@@ -606,13 +606,13 @@ pub fn is_known_condition(name: &str) -> bool {
     KNOWN_CONDITIONS.contains(&name)
 }
 
-/// Compute active condition names from a `health::Snapshot`. Missing readings never trigger a condition.
+/// Compute active condition names from a machine's readings. Missing readings never trigger a condition.
 pub fn active_conditions(
-    snapshot: &health::Snapshot,
+    health: &health::SystemHealth,
     disk_low_gb: Option<u32>,
 ) -> BTreeSet<String> {
     let mut active = BTreeSet::new();
-    if let Some(power) = &snapshot.health.power {
+    if let Some(power) = &health.power {
         if power.source == "battery" {
             active.insert("on_battery".into());
         }
@@ -620,7 +620,7 @@ pub fn active_conditions(
             active.insert("low_power".into());
         }
     }
-    let disk_low = snapshot.health.disk.iter().any(|d| {
+    let disk_low = health.disk.iter().any(|d| {
         if matches!(d.level.as_str(), "low" | "critical") {
             return true;
         }
@@ -632,15 +632,10 @@ pub fn active_conditions(
     if disk_low {
         active.insert("disk_low".into());
     }
-    if matches!(snapshot.health.memory.level.as_str(), "warn" | "critical") {
+    if matches!(health.memory.level.as_str(), "warn" | "critical") {
         active.insert("memory_tight".into());
     }
-    if snapshot
-        .health
-        .cpu
-        .idle_cores
-        .is_some_and(|idle| idle < 2.0)
-    {
+    if health.cpu.idle_cores.is_some_and(|idle| idle < 2.0) {
         active.insert("busy".into());
     }
     active

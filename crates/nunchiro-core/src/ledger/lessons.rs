@@ -233,11 +233,11 @@ pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
         return;
     }
     let left = Notes::open(home).change(|s| {
-        // A failed move puts the old ledger back, so a task dropped meanwhile can be open again: its lessons stay.
+        // A drop can fail, or a failed move undo it: a task that stands there as anything but dropped keeps its lessons.
         let now = Ledger::open(home).list()?;
-        let open = |id: &str| now.iter().any(|t| t.id == id && t.closed.is_none());
+        let stands = |id: &str| now.iter().any(|t| t.id == id && !is_dropped(t));
         s.waiting
-            .retain(|e| !tasks.contains(&e.task) || open(&e.task));
+            .retain(|e| !tasks.contains(&e.task) || stands(&e.task));
         Ok(())
     });
     if let Err(e) = left {

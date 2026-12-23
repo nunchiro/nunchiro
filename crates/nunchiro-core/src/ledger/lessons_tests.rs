@@ -319,6 +319,24 @@ fn a_drop_whose_ledger_write_fails_after_the_rename_takes_the_entries_too() {
 }
 
 #[test]
+fn a_task_closed_another_way_before_the_cleanup_of_its_failed_drop_keeps_its_entries() {
+    let home = home("drop-overtaken");
+    let ledger = Ledger::open(&home);
+    for how in ["merged", "done", "removed"] {
+        let id = task(&home, how);
+        add(&home, entry(&id, how, 2)).unwrap();
+        mode(&home, REFUSED);
+        let refused = ledger.close(&id, "dropped", 3);
+        mode(&home, FINE);
+        assert!(refused.is_err());
+        ledger.close(&id, how, 4).unwrap();
+        // Called by hand: nothing here can hold the failed drop between its ledger lock and its own cleanup.
+        drop_tasks(&home, std::slice::from_ref(&id));
+        assert!(waiting(&home).contains(&how.to_string()), "{how}");
+    }
+}
+
+#[test]
 fn a_task_merged_and_cut_from_the_ledger_in_one_change_keeps_its_entries() {
     let home = home("cut");
     let ledger = Ledger::open(&home);

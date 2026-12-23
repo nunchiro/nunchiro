@@ -65,6 +65,9 @@ pub(crate) fn older(left: usize) -> String {
 /// One read of an inbox or a thread, under the registry's lock: about 10 ms. Far below what a client reads of a reply
 /// (`server/client.rs`), as a longer one is lost.
 const CHECK_BYTES: usize = 2 << 20;
+/// One page of the window. More than the window shows of a usual room, and below the 8 MiB that is read of a reply from
+/// another Mac.
+const PAGE_BYTES: usize = 6 << 20;
 /// How many of `messages` fit in one part of `max` bytes, at least one. As JSON: escapes make a body up to six times
 /// longer.
 fn fitting<'a>(messages: impl Iterator<Item = &'a Message>, max: usize) -> usize {
@@ -475,7 +478,7 @@ impl Log {
         self.with(|log, _| log.to_vec())
     }
     /// The window's read: the messages after number `since` when `since` and `log` still name this log, else the newest `max`
-    /// (a reset). Cloned inside `with`, so a poll copies only what it returns. `log` is the time of the first message.
+    /// that fit in `PAGE_BYTES` (a reset). Cloned inside `with`, so a poll copies only what it returns. `log` is the time of the first message.
     pub fn page(
         &self,
         since: Option<(usize, u64)>,
@@ -486,8 +489,9 @@ impl Log {
             let known = since.filter(|(n, l)| *l == id && *n <= log.len());
             let mut start = known.map_or(0, |(n, _)| n);
             let mut reset = known.is_none();
-            if log.len() - start > max {
-                (start, reset) = (log.len() - max, true);
+            let fit = fitting(log[start..].iter().rev().take(max), PAGE_BYTES);
+            if log.len() - start > fit {
+                (start, reset) = (log.len() - fit, true);
             }
             (log[start..].to_vec(), reset, id)
         })

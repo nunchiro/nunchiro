@@ -267,3 +267,20 @@ fn a_long_thread_gives_its_newest_part_and_says_how_many_are_left_out() {
     let said = "1 older message is left out: only the newest are shown";
     assert_eq!(more.as_deref(), Some(said));
 }
+#[test]
+fn a_page_of_the_window_stays_below_what_another_mac_can_read() {
+    let room = room("page", 1, "\n");
+    let body = json!({"body": "\n".repeat(8192)});
+    let line = |n| stored(&format!("m{n}"), "message", "a", "b", "t", body.clone());
+    let lines: String = (1..=600).map(line).collect();
+    fs::write(room.log.dir().join("log.jsonl"), lines).unwrap();
+    let (page, reset, id) = room.log.page(None, 500).unwrap();
+    let bytes = serde_json::to_vec(&page).unwrap().len();
+    assert!(bytes < 7 << 20, "{bytes} bytes in one page");
+    assert!(reset && page.last().unwrap().id == "m600");
+    // A later read that finds too much starts over with the newest; one that fits does not.
+    let (again, reset, _) = room.log.page(Some((150, id)), 500).unwrap();
+    assert_eq!((again.len(), reset), (page.len(), true));
+    let (some, reset, _) = room.log.page(Some((590, id)), 500).unwrap();
+    assert_eq!((some.len(), reset), (10, false));
+}

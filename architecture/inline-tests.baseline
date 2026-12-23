@@ -99,7 +99,7 @@
 536 crates/nunchiro-core/src/record.rs
 149 crates/nunchiro-core/src/replay.rs
 132 crates/nunchiro-core/src/roles.rs
-596 crates/nunchiro-core/src/room.rs
+584 crates/nunchiro-core/src/room.rs
 73 crates/nunchiro-core/src/sandbox/mod.rs
 180 crates/nunchiro-core/src/sandbox/proxy.rs
 63 crates/nunchiro-core/src/schedule/github.rs

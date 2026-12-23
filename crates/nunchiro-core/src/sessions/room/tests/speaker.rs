@@ -211,3 +211,71 @@ fn the_sender_is_never_saved() {
     assert_eq!(senders(&check(&mut f, &worker)), [("one", PARENT)]);
     assert_eq!(fs::read(log.dir().join("log.jsonl")).unwrap(), before);
 }
+/// Core notes written straight into the log file: past the room's own limits, and no event for each.
+fn fill(f: &Fix, to: &str, bodies: &[String]) {
+    let log = Log::open(&f.core.home, &f.home.join("p"));
+    let first = log.read().unwrap().len() + 1;
+    let lines: String = (first..)
+        .zip(bodies)
+        .map(|(n, body)| {
+            let note = json!({"id": format!("m{n}"), "kind": "team", "from": PERSON, "to": to, "thread": "team",
+                "body": body, "created_by": "core", "ts": n, "team": {"what": "advance", "name": body}});
+            format!("{note}\n")
+        })
+        .collect();
+    let path = log.dir().join("log.jsonl");
+    let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+    std::io::Write::write_all(&mut file, lines.as_bytes()).unwrap();
+}
+/// Reads until nothing waits; every reply but the last leaves the notice, the due note and the rest unread.
+fn read_all(f: &mut Fix, seat: &str, total: usize) -> usize {
+    let log = Log::open(&f.core.home, &f.home.join("p"));
+    let last = log.read().unwrap().pop().unwrap();
+    let (mut ids, mut reads) = (vec![], 0);
+    loop {
+        let read = check(f, seat);
+        reads += 1;
+        let bytes = read.to_string().len();
+        assert!(bytes < 8 << 20, "a reply of {bytes} bytes");
+        let page = read["messages"].as_array().unwrap();
+        assert!(!page.is_empty(), "nothing after {}", ids.len());
+        ids.extend(page.iter().map(|m| m["id"].as_str().unwrap().to_string()));
+        let notices = f.core.entries[seat].meta.send_queue.len();
+        let kept = (notices, f.core.room.due.contains(seat), log.has_read(&last));
+        let left = total - ids.len();
+        if left == 0 {
+            assert_eq!(read.get("more"), None);
+            assert_eq!(kept, (0, false, true));
+            break;
+        }
+        assert_eq!(
+            read["more"],
+            format!("{left} more messages wait: run nunchiro agent check again")
+        );
+        assert_eq!(kept, (1, true, false));
+    }
+    let want: Vec<_> = (1..=total).map(|n| format!("m{n}")).collect();
+    assert_eq!(ids, want, "each once, in order");
+    assert_eq!(check(f, seat)["messages"], json!([]));
+    reads
+}
+#[test]
+fn a_full_inbox_is_read_in_parts_and_loses_nothing() {
+    full("who-many", &vec!["n".repeat(440); 8_000]);
+}
+#[test]
+fn bodies_that_json_makes_longer_are_read_in_parts() {
+    // Each character is six in the reply.
+    full(
+        "who-long",
+        &vec!["\u{1}".repeat(crate::room::BODY_MAX); 200],
+    );
+}
+fn full(name: &str, bodies: &[String]) {
+    let (mut f, lead, worker, _) = Fix::room(name);
+    f.core.queue.acp_turn(&worker, true).unwrap(); // in a turn: the notice waits in its queue
+    f.call(&lead, send(Some(&worker), None, "first")).unwrap();
+    fill(&f, &worker, bodies);
+    f.core.room.due.insert(worker.clone());
+    assert!(read_all(&mut f, &worker, bodies.len() + 1) > 1);
+}

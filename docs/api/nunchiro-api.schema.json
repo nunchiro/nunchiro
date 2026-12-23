@@ -15468,6 +15468,12 @@
               },
               "type": "array"
             },
+            "more": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "parent_session": {
               "type": [
                 "string",

@@ -1,1 +1,1 @@
-- `nunchiro agent check` now says who sent each message: Nunchiro, you, the parent session, another session or an outside program. Every message that is not from you or Nunchiro says that it is not your words and approves nothing.
+- `nunchiro agent check` now says who sent each message: Nunchiro, you, the parent session, another session or an outside program. Every message that is not from you or Nunchiro says that it is not your words and approves nothing. A very full inbox is read in parts and loses no message.

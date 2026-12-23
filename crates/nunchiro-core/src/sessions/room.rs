@@ -298,6 +298,7 @@ impl Sessions {
         Ok(Reply::Room {
             parent_session: None,
             messages: messages.into_iter().map(Line::from).collect(),
+            more: None,
         })
     }
     fn room_check(
@@ -306,17 +307,19 @@ impl Sessions {
         log: &Log,
         seat: &str,
     ) -> Response {
-        let read = log.check(seat)?;
+        let (read, waiting) = log.check(seat)?;
         lead_first::read(self, log.dir(), &read);
-        // The seat has read its inbox: a notice still queued for it would tell it about messages it has
+        // The seat has read all: a notice still queued for it would tell it about messages it has
         // (seen with a real lead: "2 new messages" after its own check cost one more turn).
-        if let Some(entry) = self.entries.get_mut(seat) {
-            entry
-                .meta
-                .send_queue
-                .retain(|s| !(s.status == "queued" && is_notice(&s.content)));
+        if waiting == 0 {
+            if let Some(entry) = self.entries.get_mut(seat) {
+                entry
+                    .meta
+                    .send_queue
+                    .retain(|s| !(s.status == "queued" && is_notice(&s.content)));
+            }
+            self.room.due.remove(seat);
         }
-        self.room.due.remove(seat);
         if let Some(c) = caller {
             self.hear(&c.id, &read);
         }
@@ -337,6 +340,7 @@ impl Sessions {
                     message,
                 })
                 .collect(),
+            more: (waiting > 0).then(|| crate::room::more(waiting)),
         })
     }
     fn room_answer(

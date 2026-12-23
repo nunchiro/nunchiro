@@ -330,6 +330,8 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_session: Option<String>,
         messages: Vec<crate::room::speaker::Line>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        more: Option<String>,
     },
     /// Ticket 571c: the owner's room read. `log` names the log (the time of its first message, 0 when empty).
     RoomRead {

@@ -45,6 +45,17 @@ pub const NOTICE_ONE: &str = "new message: run nunchiro agent check";
 pub fn notice(n: usize) -> String {
     format!("{n} {}", if n == 1 { NOTICE_ONE } else { NOTICE_TAIL })
 }
+pub(crate) fn more(waiting: usize) -> String {
+    let wait = if waiting == 1 {
+        "message waits"
+    } else {
+        "messages wait"
+    };
+    format!("{waiting} more {wait}: run nunchiro agent check again")
+}
+/// One inbox read: half of what a client reads of a reply (`server/client.rs`), as a longer one is lost. The rest is
+/// for the fields a read adds.
+const CHECK_BYTES: usize = 4 << 20;
 const THREAD_MAX: usize = 40;
 /// How the core names a question of its own; an ordinary thread may start the same (`Message::asked_first`).
 pub(crate) const LEAD_FIRST: &str = "lf-";
@@ -783,14 +794,29 @@ impl Log {
             }
         }
     }
-    /// The seat's unread messages; the cursor moves past them.
-    pub fn check(&self, seat: &str) -> Result<Vec<Message>, String> {
+    /// The oldest unread messages (at least one) and how many still wait; the cursor moves past the returned ones.
+    pub fn check(&self, seat: &str) -> Result<(Vec<Message>, usize), String> {
         let mut cursors = self.stored();
-        let (found, len) = self.with(|log, _| (unread(log, &cursors.seats, seat), log.len()))?;
-        cursors.seats.insert(seat.into(), len);
+        let (found, waiting, next) = self.with(|log, _| {
+            let (mut found, mut bytes, mut waiting, mut next) = (vec![], 0, 0, log.len());
+            for (at, m) in unread(log, &cursors.seats, seat) {
+                if waiting == 0 {
+                    // As JSON: escapes make a body up to six times longer.
+                    bytes += serde_json::to_vec(m).map_or(0, |line| line.len());
+                    if found.is_empty() || bytes <= CHECK_BYTES {
+                        found.push(m.clone());
+                        continue;
+                    }
+                    next = at;
+                }
+                waiting += 1;
+            }
+            (found, waiting, next)
+        })?;
+        cursors.seats.insert(seat.into(), next);
         let ids: Vec<String> = found.iter().map(|m| m.id.clone()).collect();
         self.save_got(cursors, &ids)?;
-        Ok(found)
+        Ok((found, waiting))
     }
     /// Writes a small state file of the room folder whole: a private temp file, then a rename.
     fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -911,12 +937,17 @@ impl Log {
         Ok(())
     }
     pub fn unread(&self, seat: &str) -> Result<usize, String> {
-        self.inbox(seat).map(|m| m.len())
+        let cursors = self.cursors();
+        self.with(|log, _| unread(log, &cursors, seat).count())
     }
     /// The seat's unread messages; the cursor stays.
     pub fn inbox(&self, seat: &str) -> Result<Vec<Message>, String> {
         let cursors = self.cursors();
-        self.with(|log, _| unread(log, &cursors, seat))
+        self.with(|log, _| {
+            unread(log, &cursors, seat)
+                .map(|(_, m)| m.clone())
+                .collect()
+        })
     }
 }
 
@@ -998,7 +1029,7 @@ fn admit(log: &[Message], bytes: u64, cursors: &BTreeMap<String, usize>, draft: 
             .flatten(),
         ));
     }
-    if unread(log, cursors, &draft.to).len() >= UNREAD_CAP {
+    if unread(log, cursors, &draft.to).count() >= UNREAD_CAP {
         return Err((
             format!("inbox_full: {} has {UNREAD_CAP} unread messages", draft.to),
             None,
@@ -1095,16 +1126,18 @@ fn put(file: &mut fs::File, line: &[u8], synced: bool) -> std::io::Result<()> {
     file.write_all(line)?;
     if synced { file.sync_all() } else { Ok(()) }
 }
-fn unread(log: &[Message], cursors: &BTreeMap<String, usize>, seat: &str) -> Vec<Message> {
-    let from = cursors.get(seat).copied().unwrap_or(0).min(log.len());
-    log[from..]
-        .iter()
+/// Each with its place in the log.
+fn unread<'a>(
+    log: &'a [Message],
+    cursors: &BTreeMap<String, usize>,
+    seat: &'a str,
+) -> impl Iterator<Item = (usize, &'a Message)> {
+    let from = cursors.get(seat).copied().unwrap_or(0);
+    (log.iter().enumerate().skip(from))
         // A timeout is addressed to the person, and the asker that it names as `from` is told too.
-        .filter(|m| m.kind != Kind::Typed)
-        .filter(|m| m.to == seat || (m.kind == Kind::Timeout && m.from == seat))
-        .filter(|m| !taken_back(log, m))
-        .cloned()
-        .collect()
+        .filter(|(_, m)| m.kind != Kind::Typed)
+        .filter(move |(_, m)| m.to == seat || (m.kind == Kind::Timeout && m.from == seat))
+        .filter(move |(_, m)| !taken_back(log, m))
 }
 
 #[cfg(test)]
@@ -1241,14 +1274,10 @@ mod tests {
         log.add(draft("w1", "lead", Some("m1"), "three", By::Agent))
             .unwrap();
         assert_eq!(log.unread("lead").unwrap(), 2);
-        let got: Vec<_> = log
-            .check("lead")
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect();
+        let (read, _) = log.check("lead").unwrap();
+        let got: Vec<_> = read.into_iter().map(|m| m.body).collect();
         assert_eq!(got, ["one", "three"]);
-        assert!(log.check("lead").unwrap().is_empty(), "the cursor moved");
+        assert!(log.check("lead").unwrap().0.is_empty(), "the cursor moved");
         assert_eq!(log.unread("rev").unwrap(), 1);
         assert_eq!(log.read().unwrap().len(), 3, "append-only");
         let _ = fs::remove_dir_all(home);
@@ -1376,12 +1405,8 @@ mod tests {
         assert_eq!(log.read().unwrap()[0].body, "한 one", "good lines are kept");
         log.add(draft("w1", "lead", None, "두 two", By::Agent))
             .unwrap();
-        let bodies: Vec<_> = log
-            .check("lead")
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect();
+        let (read, _) = log.check("lead").unwrap();
+        let bodies: Vec<_> = read.into_iter().map(|m| m.body).collect();
         assert_eq!(bodies, ["한 one", "두 two"]);
         let _ = fs::remove_dir_all(home);
     }
@@ -1663,20 +1688,16 @@ mod tests {
             log.add(draft(&format!("w{i}"), "lead", None, "old", By::Agent))
                 .unwrap();
         }
-        assert_eq!(log.check("lead").unwrap().len(), 3);
+        assert_eq!(log.check("lead").unwrap().0.len(), 3);
         fs::rename(log.dir.join("log.jsonl"), log.dir.join("log.old.jsonl")).unwrap();
         for body in ["fresh-1", "fresh-2"] {
             log.add(draft(PERSON, "lead", None, body, By::Person))
                 .unwrap();
         }
-        let got: Vec<_> = log
-            .check("lead")
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect();
+        let (read, _) = log.check("lead").unwrap();
+        let got: Vec<_> = read.into_iter().map(|m| m.body).collect();
         assert_eq!(got, ["fresh-1", "fresh-2"]);
-        assert!(log.check("lead").unwrap().is_empty());
+        assert!(log.check("lead").unwrap().0.is_empty());
         // A same-size replacement (a new file, a new inode) is read again too.
         let old = fs::read(log.dir.join("log.old.jsonl")).unwrap();
         fs::write(log.dir.join("log.new"), &old).unwrap();

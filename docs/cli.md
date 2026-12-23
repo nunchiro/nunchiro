@@ -732,8 +732,9 @@ neither forgets nor repeats one.
 Answers a message addressed to the calling seat; the reply goes to its sender, in its thread.
 
 ### `nunchiro agent check`
-Prints the unread messages addressed to the calling seat and moves its read cursor past them. Each message has a
-`sender`, before its body:
+Prints the unread messages addressed to the calling seat, oldest first, and moves its read cursor past them. One check
+prints about 4 MB at most. When more is unread, the last line says so, and the cursor stays before the rest:
+`{"more":"<n> more messages wait: run nunchiro agent check again"}`. Each message has a `sender`, before its body:
 
 | `sender` | The message |
 |---|---|

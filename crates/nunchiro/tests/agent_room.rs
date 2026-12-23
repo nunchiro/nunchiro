@@ -335,6 +335,44 @@ fn check_marks_a_token_and_stays_readable_for_the_owner() {
 }
 
 #[test]
+fn check_reads_a_very_full_inbox_in_parts() {
+    let h = Harness::new();
+    let (_lead, lead_token) = h.start(None);
+    h.lines(&lead_token, &["agent", "send", "--to", "person", "first"]);
+    let room = fs::read_dir(h.home.join("room")).unwrap().next().unwrap();
+    let log = room.unwrap().path().join("log.jsonl");
+    let note = "n".repeat(440);
+    let lines: String = (2..=8_001)
+        .map(|n| {
+            let m = json!({"id": format!("m{n}"), "kind": "team", "from": "person", "to": "person", "thread": "team",
+                "body": note, "created_by": "core", "ts": n, "team": {"what": "advance", "name": note}});
+            format!("{m}\n")
+        })
+        .collect();
+    let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
+    file.write_all(lines.as_bytes()).unwrap();
+    let owner = fs::read_to_string(h.home.join("core.token")).unwrap();
+    let home = h.home.to_str().unwrap();
+    let (mut ids, mut reads) = (vec![], 0);
+    loop {
+        let mut read = h.lines(&owner, &["agent", "check", "--project", home]);
+        reads += 1;
+        let more = read.pop_if(|line| line.get("more").is_some());
+        assert!(!read.is_empty(), "nothing after {}", ids.len());
+        ids.extend(read.iter().map(|m| m["id"].as_str().unwrap().to_string()));
+        let Some(more) = more else { break };
+        let left = 8_001 - ids.len();
+        assert_eq!(
+            more,
+            json!({"more": format!("{left} more messages wait: run nunchiro agent check again")})
+        );
+    }
+    let want: Vec<_> = (1..=8_001).map(|n| format!("m{n}")).collect();
+    assert_eq!(ids, want, "each once, in order");
+    assert!(reads > 1);
+}
+
+#[test]
 fn ask_timeout_exits_2_with_full_inbox() {
     let h = Harness::new();
     let (lead, lead_token) = h.start(None);

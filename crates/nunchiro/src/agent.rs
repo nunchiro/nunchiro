@@ -565,11 +565,12 @@ fn room_args(home: &Path, args: &[&str], ask: bool, positional: usize) -> Result
 }
 /// One JSON object per message: the body stays quoted data. C0 and C1 control characters other than newline and tab
 /// are dropped: JSON escapes C0 but prints C1 (such as U+009B, a terminal control introducer) raw. The parent line is an
-/// object of its own; an empty inbox prints nothing.
+/// object of its own, and so is the last line when more waits; an empty inbox prints nothing.
 fn room_print(reply: Reply) -> Result<(), String> {
     let Reply::Room {
         parent_session,
         messages,
+        more,
     } = reply
     else {
         return Err("invalid room reply".into());
@@ -585,6 +586,9 @@ fn room_print(reply: Reply) -> Result<(), String> {
             "{}",
             serde_json::to_string(&line).map_err(|e| e.to_string())?
         );
+    }
+    if let Some(more) = more {
+        println!("{}", serde_json::json!({"more": more}));
     }
     Ok(())
 }

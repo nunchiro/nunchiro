@@ -378,6 +378,23 @@ fn a_stopped_row_never_clears_the_box() {
     }
 }
 #[test]
+fn the_pass_that_stops_a_row_for_want_of_a_clean_box_clears_nothing() {
+    let mut f = seat("stops-unclean", AgentKind::Claude);
+    let row = dropped(&mut f, "user", "hi there");
+    f.core.send_meta.retry_at.clear();
+    f.core.flush_delivery().unwrap();
+    let paste = paste_1085("hi there");
+    let want: [&[u8]; 2] = [&paste, b"\x15\x15\x15"];
+    assert_got(&f, &want, "an earlier pass asks for a clean box");
+    let now = Instant::now();
+    let long_ago = now - CLEAN_WAIT - std::time::Duration::from_secs(1);
+    let waits = &mut f.core.send_meta.clean_wait;
+    waits.insert(row.clone(), (long_ago, now));
+    f.core.flush_delivery().unwrap();
+    assert_eq!(stopped(&f), [row]);
+    assert_got(&f, &want, "the pass that stops it writes nothing");
+}
+#[test]
 fn a_stopped_row_does_not_hold_the_next_message() {
     let mut f = seat("spent-next", AgentKind::Claude);
     let row = dropped(&mut f, "user", "hi there");

@@ -316,9 +316,7 @@ impl Sessions {
     fn needs_clear(&self, id: &str, shown: Option<&str>, drops: u32, content: &str) -> bool {
         // A later row has no drops of its own. It still waits for the failed paste to disappear.
         shown.is_some_and(|line| {
-            if drops > REPASTES {
-                false // the row is stopped in this pass: it clears nothing
-            } else if drops > 0 {
+            if drops > 0 {
                 holds_paste(line, content)
             } else {
                 self.entries[id].delivery.left_typed && !self.box_empty(id)
@@ -908,10 +906,6 @@ impl Sessions {
                         self.entries[&id].meta.kind,
                     );
                     let copy = self.needs_clear(&id, shown.as_deref(), n, &content);
-                    if copy {
-                        self.entry(&id)?.observer.clear_box |= n > 0;
-                        self.clear_box_first(&id)?;
-                    }
                     // A row of its own once dropped goes again only into an empty box: Codex's box held the owner's
                     // half-typed words and the copy behind them, read as free of the copy, and took it twice more.
                     let clean = !copy && shown.is_some() && (n == 0 || self.box_empty(&id));
@@ -924,6 +918,11 @@ impl Sessions {
                             CLEAN_GAP,
                             CLEAN_WAIT,
                         );
+                    }
+                    // The pass that stops the owner's row clears nothing for it.
+                    if copy && (automatic || !give_up) {
+                        self.entry(&id)?.observer.clear_box |= n > 0;
+                        self.clear_box_first(&id)?;
                     }
                     // The delivery record: the core gives up on it, so it needs a person, once.
                     if give_up && self.send_meta.spent.insert(send_id.clone()) {

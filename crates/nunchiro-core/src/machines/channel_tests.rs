@@ -180,12 +180,17 @@ fn remote_user_override_passes_user_for_read_only_probe_and_refuses_mutations() 
         .join(format!("s3-user-probe-{}", crate::store::new_id().unwrap()));
     fs::create_dir_all(&home).unwrap();
 
-    let argv =
-        super::remote_argv_with_user(&home, "travel-air.tail1234.ts.net", Some("devuser"), None)
-            .unwrap()
-            .into_iter()
-            .map(|a| a.into_string().unwrap())
-            .collect::<Vec<_>>();
+    let argv = super::remote_argv_with_user(
+        &home,
+        "travel-air.tail1234.ts.net",
+        Some("devuser"),
+        None,
+        None,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|a| a.into_string().unwrap())
+    .collect::<Vec<_>>();
     assert!(
         argv.windows(2).any(|w| w == ["-o", "User=devuser"]),
         "expected -o User=devuser in argv: {argv:?}"

@@ -23,11 +23,11 @@ pub mod share; // ticket 1050
 pub mod tailscale;
 mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
-pub(crate) use channel::learn_peer;
 pub use channel::{
     Channel, ChannelState, PROTOCOL, accepts, control_path, core_in_ssh_login,
     login_session_matters, parse_relay_envelope, private_dir, relay_accepts, ssh_login,
 };
+pub(crate) use channel::{clean, lead_master, learn_peer, link_key};
 pub use policy::LinkAccess;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,7 +63,7 @@ impl MachineAccess {
 fn access_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<MachineAccess, D::Error> {
     Ok(MachineAccess::deserialize(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
     #[serde(default)]
@@ -189,6 +189,8 @@ pub(crate) struct State {
     pub routes: routes::RouteStore,
     pub health: BTreeMap<String, health::Snapshot>,
     pub transports: BTreeMap<String, String>,
+    /// Questions on the way (`sessions::remote_lead`); each is bounded, and the stopping core waits for them.
+    pub asking: usize,
     pub placed_by: place::RemotePlacedBy,
 }
 #[derive(Serialize, Deserialize)]
@@ -301,7 +303,7 @@ impl SendError {
 }
 
 // V2-12m-a: with `master`, the request rides that alias' ControlMaster instead of opening its own connection.
-fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
+pub(crate) fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
     send_raw(home, alias, request, master).map_err(SendError::into_string)
 }
 
@@ -328,13 +330,14 @@ fn send_raw(
     request: Request,
     master: Option<&Path>,
 ) -> Result<Reply, SendError> {
-    send_raw_with_user(home, alias, None, request, master)
+    send_raw_with_user(home, alias, None, None, request, master)
 }
 
 fn send_raw_with_user(
     home: &Path,
     alias: &str,
     user: Option<&str>,
+    link: Option<&str>,
     request: Request,
     master: Option<&Path>,
 ) -> Result<Reply, SendError> {
@@ -359,9 +362,10 @@ fn send_raw_with_user(
         let mut command = crate::process::command(
             std::env::var_os("NUNCHIRO_SSH").unwrap_or_else(|| "ssh".into()),
         );
+        let master = master.map(|path| (path, false));
         command
             .args(
-                channel::remote_argv_with_user(home, alias, user, master.map(|path| (path, false)))
+                channel::remote_argv_with_user(home, alias, user, link, master)
                     .map_err(SendError::Local)?,
             )
             .env_remove("NUNCHIRO_TOKEN")
@@ -425,13 +429,14 @@ pub(crate) fn unwrap_machine_start(
 /// Distinguishes SSH transport failures from decoded remote-core JSON `Response::Err` so post-side-effect remote
 /// errors (such as `worktree start failed: ... Permission denied`) are NEVER rewritten into retryable `offline:`.
 fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
-    send_start_with_user(home, alias, None, request, master)
+    send_start_with_user(home, alias, None, None, request, master)
 }
 
 fn send_start_with_user(
     home: &Path,
     alias: &str,
     user: Option<&str>,
+    link: Option<&str>,
     request: Request,
     master: Option<&Path>,
 ) -> Response {
@@ -440,7 +445,7 @@ fn send_start_with_user(
         Request::Machine(MachineReq::MachineStart { .. } | MachineReq::Admit { .. })
     );
     let window_answer = matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. }));
-    send_raw_with_user(home, alias, user, request, master).map_err(|err| match err {
+    send_raw_with_user(home, alias, user, link, request, master).map_err(|err| match err {
         SendError::Local(e) => e,
         SendError::Remote(e) => {
             chat_relay::map_remote_send_error(alias, wrapped, window_answer, false, e)
@@ -693,7 +698,9 @@ fn prepare_dispatch_locked(
     if chat_relay::requires_start_permission_mode(request) {
         check_remote_start_permission_mode(sessions, alias)?;
     }
-    let master = if listed && user.is_none() {
+    let master = if caller.is_some() {
+        lead_master(sessions, alias, request)?.filter(|_| listed)
+    } else if listed && user.is_none() {
         channel_master(sessions, alias, request)?
     } else {
         None
@@ -778,7 +785,7 @@ fn dispatch_resolved(
     } else {
         None
     };
-    let (caller, forwarded, master, taken, listed) = {
+    let (link, forwarded, master, taken, listed) = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -801,7 +808,9 @@ fn dispatch_resolved(
         {
             channel::ensure_for_dispatch(&mut sessions, arc_reg, home, &alias, arc_stop);
         }
-        (caller, delegated, master, taken, listed)
+        // A Lead's request was checked for the Mac behind this address, so no other one gets it.
+        let link = caller.is_some().then(|| link_key(&sessions, &alias));
+        (link, delegated, master, taken, listed)
     };
     let starts = matches!(
         request,
@@ -813,13 +822,15 @@ fn dispatch_resolved(
     let sent = if stopping.load(Ordering::SeqCst) {
         Err("core is stopping".into())
     } else {
-        send_start_with_user(home, &alias, user.as_deref(), forwarded, master.as_deref())
+        let (user, link) = (user.as_deref(), link.as_deref());
+        send_start_with_user(home, &alias, user, link, forwarded, master.as_deref())
     };
     finish_dispatch(
         registry,
         caller.as_ref(),
         token,
         &alias,
+        link.as_deref(),
         &request,
         taken,
         sent,
@@ -832,6 +843,7 @@ fn finish_dispatch(
     caller: Option<&crate::grants::Caller>,
     token: Option<&str>,
     alias: &str,
+    link: Option<&str>,
     request: &Request,
     taken: Option<crate::queue::Decision>,
     sent: Response,
@@ -913,7 +925,10 @@ fn finish_dispatch(
             sessions.session_of(&caller.id)?;
         }
         if let Reply::Started { session, .. } = &reply {
-            sessions.remote_child(alias, caller, session);
+            // A worker on the Mac the alias reached before the address was edited is none on the present one.
+            let unsure = admission::start_receipt_of(request).is_some()
+                || link != Some(link_key(&sessions, alias).as_str());
+            sessions.remote_child(alias, caller, session, unsure);
         }
     }
     drop(sessions);
@@ -1974,4 +1989,4 @@ pub(crate) fn up_slot(sessions: &Sessions, alias: &str) -> Result<usize, String>
 }
 
 #[cfg(test)]
-mod compatibility_tests;
+pub(crate) mod compatibility_tests;

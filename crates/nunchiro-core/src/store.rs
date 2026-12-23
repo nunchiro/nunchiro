@@ -77,6 +77,36 @@ pub struct Live {
     /// `timeout=1810`, so `Sessions::open` clamps reattached runs to `LEGACY_HOLD_MS` (30 min).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_hold_ms: Option<u64>,
+    /// The run's name on other Macs, once it sent a request there. An older core drops it at its next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_name: Option<RemoteName>,
+}
+/// Names one run of a Lead to other Macs, which keep it as the parent of the workers they start for it. It is public
+/// and gives no power: the Lead's own core vouches for the run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RemoteName {
+    pub id: String,
+    /// The starts with a receipt it sent, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starts: Vec<SentStart>,
+}
+/// Where a start with a receipt went.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SentStart {
+    pub receipt: String,
+    pub machine: String,
+    /// The address the alias had (`machines::link_key`).
+    pub link: String,
+    /// The machine id known for the alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
+}
+impl SentStart {
+    /// Whether a repeat certainly reaches the Mac this start went to.
+    pub fn same_mac(&self, repeat: &Self) -> bool {
+        self.link == repeat.link
+            && (self.peer.is_none() || repeat.peer.is_none() || self.peer == repeat.peer)
+    }
 }
 fn is_zero(n: &u64) -> bool {
     *n == 0

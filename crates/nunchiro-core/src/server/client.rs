@@ -1,5 +1,5 @@
 //! The CLI's side of the socket (one request out, one reply in), moved out of `server.rs` to keep it within its size.
-use super::{FRAME_BYTES, wait::reply_wait};
+use super::{FRAME_BYTES, wait::caller_wait};
 use crate::api::*;
 use std::{
     fs,
@@ -237,7 +237,7 @@ fn call_line_on(
     request: Request,
     until: Option<Instant>,
 ) -> Result<String, String> {
-    let wait = reply_wait(&request);
+    let wait = caller_wait(&request);
     call_line_on_with_wait(stream, token, request, until, wait)
 }
 fn call_line_on_with_wait(

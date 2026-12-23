@@ -10,8 +10,8 @@ fn check_remote_start_project(
     access: crate::machines::MachineAccess,
     allow_full: bool,
 ) -> Result<PathBuf, String> {
-    let mapped = sessions
-        .mapped_remote_project(alias, &caller.project)
+    let mapped = (sessions.settings)
+        .remote_project(alias, &caller.project)
         .ok_or_else(|| {
             RefusalCode::ProjectNotAllowed.format("remote project is not mapped for this caller")
         })?;
@@ -172,7 +172,7 @@ impl Sessions {
             .map(|e| e.meta.clone())
     }
     /// DF-01: find an unclosed, non-failed local session started with `receipt` by the same lead
-    /// under an earlier origin `remote_epoch`.
+    /// under another name (`store::RemoteName`).
     pub(crate) fn find_stale_receipt_session(
         &self,
         caller_id: &str,
@@ -399,6 +399,9 @@ impl Sessions {
             },
         );
         let reply = self.save_machines(&path, file, machines)?;
+        if replace {
+            super::remote_lead::machine_changed(self, &alias_key);
+        }
         if host_changed {
             self.remote.transports.remove(&alias_key);
             if self.remote.routes.invalidate_machine(&alias_key)
@@ -576,9 +579,7 @@ impl Sessions {
         self.remote.answered.remove(key);
         self.remote.health.remove(key);
         self.remote.transports.remove(key);
-        self.remote
-            .children
-            .retain(|(machine, _), _| machine != key);
+        super::remote_lead::machine_changed(self, key);
         if self.remote.routes.invalidate_machine(key)
             && let Err(e) = self.remote.routes.save(&self.home)
         {
@@ -679,9 +680,7 @@ impl Sessions {
         self.remote.answered.remove(alias);
         self.remote.health.remove(alias);
         self.remote.transports.remove(alias);
-        self.remote
-            .children
-            .retain(|(machine, _), _| machine != alias);
+        super::remote_lead::machine_changed(self, alias);
         if self.remote.routes.invalidate_machine(alias)
             && let Err(e) = self.remote.routes.save(&self.home)
         {
@@ -802,8 +801,10 @@ impl Sessions {
             _ => Ok(request.clone()),
         }
     }
-    fn mapped_remote_project(&self, alias: &str, local_project: &Path) -> Option<PathBuf> {
-        let cfg = self.settings.machines.get(alias)?;
+}
+impl Settings {
+    pub(super) fn remote_project(&self, alias: &str, local_project: &Path) -> Option<PathBuf> {
+        let cfg = self.machines.get(alias)?;
         if let Some(p) = cfg.projects.get(local_project) {
             return Some(p.clone());
         }
@@ -813,6 +814,8 @@ impl Sessions {
             .find(|(k, _)| crate::machines::policy::canonical_local_path(k) == canon)
             .map(|(_, v)| v.clone())
     }
+}
+impl Sessions {
     // v1a-06
     pub(crate) fn remote_authorize(
         &mut self,
@@ -851,7 +854,7 @@ impl Sessions {
             request,
             Request::Session(SessionReq::List | SessionReq::Snapshot)
         ) {
-            self.mapped_remote_project(alias, &caller.project)
+            (self.settings.remote_project(alias, &caller.project))
                 .ok_or("remote project is not mapped for this caller")?
         } else {
             let id = if let Request::Approval(ApprovalReq::Answer { item, answer, .. }) = request {
@@ -893,9 +896,11 @@ impl Sessions {
                 .clone()
         };
         let after_reading = self.read_outside(&caller.id);
+        let receipt = crate::machines::admission::start_receipt_of(request);
+        let id = super::remote_lead::send_as(self, &caller.id, alias, receipt)?;
         let forwarded = Request::Machine(MachineReq::Forwarded {
             caller: crate::machines::Caller {
-                id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
+                id,
                 project,
                 // v1a-06; below Full access its children's permission questions go to the owner. The card-answering
                 // meaning, still sent under its old name: an older peer core reads only that. The local caller's exact
@@ -920,13 +925,18 @@ impl Sessions {
             forwarded
         })
     }
-    // v1a-06
+    /// v1a-06: `session` is the caller's worker. `unsure`: the reply to a start with a receipt, or to one sent before the
+    /// address was edited, does not say that by itself.
     pub(crate) fn remote_child(
         &mut self,
         alias: &str,
         caller: &crate::grants::Caller,
         session: &Session,
+        unsure: bool,
     ) {
+        if unsure {
+            return super::remote_lead::ask_again(self, &caller.id, alias);
+        }
         self.remote.children.insert(
             (alias.into(), session.id.clone()),
             crate::machines::Child {

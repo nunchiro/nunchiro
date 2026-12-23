@@ -2,7 +2,11 @@
 //! `nunchiro machine relay --stream`, which pushes the remote core's rows whenever they change; one-shot
 //! requests ride the same master through `ControlPath`. Every relay line is untrusted data: it can only
 //! replace the cached rows of its own alias, never answer or approve anything here.
-use crate::{api::Session, sessions::Sessions, store};
+use crate::{
+    api::{Request, Session},
+    sessions::Sessions,
+    store,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -158,6 +162,30 @@ pub struct Channel {
     /// Fable S1: typed hello capability (`"remote_chat"`) advertised by peers that support remote chat/context relay.
     #[serde(skip)]
     pub(crate) remote_chat: bool,
+    /// `link_key` when this connection was opened.
+    #[serde(skip)]
+    pub(crate) link: String,
+}
+/// The address an alias has now: its link generation and what is saved for it.
+pub(crate) fn link_key(s: &Sessions, alias: &str) -> String {
+    let generation = s.remote.routes.generations.get(alias).unwrap_or(&0);
+    format!("{generation} {}", address(&s.machine_config(alias)))
+}
+pub(super) fn address(c: &super::Config) -> String {
+    format!("{:?} {:?} {:?}", c.host, c.user, c.port)
+}
+/// `channel_master` for a Lead's request. An edited address is read at the next connection, so until then the open
+/// channel may still reach the Mac of the old one: it is not used, and its state says nothing about the new one.
+pub(crate) fn lead_master(
+    s: &Sessions,
+    alias: &str,
+    request: &Request,
+) -> Result<Option<usize>, String> {
+    let channel = s.remote.channels.get(alias);
+    if channel.is_some_and(|c| c.link != link_key(s, alias)) {
+        return Ok(None);
+    }
+    super::channel_master(s, alias, request)
 }
 impl Channel {
     pub(super) fn new(slot: usize) -> Self {
@@ -165,6 +193,7 @@ impl Channel {
             slot,
             peer: None,
             remote_chat: false,
+            link: String::new(),
             state: ChannelState::Connecting,
             since_ms: crate::queue::now_ms(),
             error: None,
@@ -277,15 +306,17 @@ pub(crate) fn remote_argv(
     alias: &str,
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
-    remote_argv_with_user(home, alias, None, master)
+    remote_argv_with_user(home, alias, None, None, master)
 }
 
 /// Variant of `remote_argv` that accepts an optional ad-hoc SSH `user` override (used by read-only
 /// pre-link probes for unlisted Tailscale peers; never weakens `StrictHostKeyChecking=yes` or `BatchMode=yes`).
+/// With `link`, the `link_key` a request was checked under, another saved address is refused.
 pub(crate) fn remote_argv_with_user(
     home: &Path,
     alias: &str,
     user: Option<&str>,
+    link: Option<&str>,
     master: Option<(&Path, bool)>,
 ) -> Result<Vec<OsString>, String> {
     super::valid_alias(alias)?;
@@ -295,7 +326,7 @@ pub(crate) fn remote_argv_with_user(
         super::discovery::validate(alias, Some(u), None)?;
         args.extend(["-o".into(), format!("User={u}").into()]);
     }
-    args.extend(super::discovery::options(home, alias)?);
+    args.extend(super::discovery::options(home, alias, link)?);
     args.extend(ssh_args(master));
     args.extend(["--".into(), alias.into(), remote_command(stream).into()]);
     Ok(args)
@@ -526,6 +557,13 @@ fn attempt(
     };
     // Only this core's channel uses this name in its private folder; a leftover is an earlier master's.
     let _ = fs::remove_file(&path);
+    // Before the address is read from disk: an edit in between leaves the old key, never the new one.
+    if let Ok(mut s) = registry.lock() {
+        let link = link_key(&s, alias);
+        if let Some(channel) = s.remote.channels.get_mut(alias) {
+            channel.link = link;
+        }
+    }
     let mut command =
         crate::process::command(std::env::var_os("NUNCHIRO_SSH").unwrap_or_else(|| "ssh".into()));
     let args = match remote_argv(home, alias, Some((&path, true))) {

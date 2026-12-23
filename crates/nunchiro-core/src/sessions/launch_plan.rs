@@ -1331,6 +1331,8 @@ pub(super) struct Runtime {
     pub(super) plugin: Option<PathBuf>,
     pub(super) mcp_file: Option<PathBuf>,
     pub(super) soul: Option<PathBuf>,
+    /// A Lead or a delegated worker: its Claude starts with prompt suggestions off (`claude_args`).
+    pub(super) managed: bool,
     wanted: Vec<String>,
     bot: Option<String>,
     catalog: mcp::Catalog,

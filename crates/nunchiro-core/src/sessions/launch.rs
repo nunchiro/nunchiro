@@ -199,6 +199,38 @@ pub struct Launch {
     /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
     pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
 }
+/// The runtime of a launch that continues `prior`.
+pub(super) fn runtime_of_prior(
+    home: &Path,
+    prior: Option<&Session>,
+) -> super::launch_plan::Runtime {
+    let mut runtime =
+        super::launch_plan::runtime_from_row(prior.and_then(|row| row.skill_seat.clone()));
+    runtime.managed = prior.is_some_and(|row| managed_row(home, row));
+    runtime
+}
+
+/// Whether a receipt names a task role. `staff-core-` does not: the core gives it to every start it counts as a
+/// worker, also to the owner's own session from another Mac once that session is replaced.
+fn staffed(receipt: Option<&str>) -> bool {
+    receipt.is_some_and(|r| {
+        r.starts_with("route-") || (r.starts_with("staff-") && !r.starts_with("staff-core-"))
+    })
+}
+
+/// Whether `row` ran as a delegated worker, or leads a place now.
+pub(super) fn managed_row(home: &Path, row: &Session) -> bool {
+    row.parent.is_some()
+        || staffed(row.start_receipt.as_deref())
+        || crate::ledger::Ledger::open(home)
+            .coordinated_by(&row.id)
+            .is_some()
+        || row.teammate.as_ref().is_some_and(|id| {
+            let team = crate::team::Team::open(home).list();
+            team.is_ok_and(|all| all.iter().any(|t| t.lead && t.id == *id))
+        })
+}
+
 pub(super) fn managed_start_folder(
     home: &Path,
     settings: &Settings,
@@ -291,6 +323,20 @@ impl Launch {
     }
     pub(crate) fn for_teammate(mut self, teammate: impl Into<String>) -> Self {
         self.teammate = Some(teammate.into());
+        self
+    }
+    /// A teammate's seat. One that keeps a parent still reports to the Lead that opened it.
+    pub(crate) fn for_seat(self, mate: &crate::team::Teammate, parent: Option<&String>) -> Self {
+        self.for_teammate(mate.id.clone())
+            .managed(mate.lead || parent.is_some())
+    }
+    /// A task role's seat, by the receipt its start came with; also when the owner pressed the button.
+    pub(crate) fn for_role(self, receipt: Option<&str>) -> Self {
+        self.managed(staffed(receipt))
+    }
+    /// A Lead or a delegated worker when `on` (`Runtime::managed`); false changes nothing.
+    pub(crate) fn managed(mut self, on: bool) -> Self {
+        self.runtime.managed |= on;
         self
     }
     pub(super) fn effective_grants_bot(&self) -> Option<String> {

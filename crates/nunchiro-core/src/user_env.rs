@@ -12,6 +12,8 @@ use std::{
 };
 
 pub type Env = Vec<(OsString, OsString)>;
+/// Claude's variable for its grey prompt suggestions; it wins over the setting a person makes in Claude.
+pub const SUGGESTIONS: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 /// Core `features` keys (absent: on, no names).
 pub const INHERIT_KEY: &str = "env.inherit_shell";
 pub const NAMES_KEY: &str = "env.names";

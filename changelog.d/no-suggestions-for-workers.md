@@ -1,0 +1,1 @@
+- Claude Code no longer shows its grey prompt suggestions in a Lead or in a worker that an agent started. Your own sessions keep them. To keep them everywhere, set `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true` in your login shell.

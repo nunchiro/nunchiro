@@ -206,7 +206,7 @@ pub(super) fn answer(
                     crate::plugins::check_start(home, crate::plugins::Asker::Owner, &session)?;
                 }
                 crate::pressure::check_start(&session, who, anyway, "window start")?;
-                window_start(registry, &session, folder, env, None, Tab)
+                window_start(registry, &session, folder, env, None, Tab, false)
             }
             // The owner's held click waits and starts by itself; the status bar lists it with Start anyway and Cancel.
             Request::Session(SessionReq::StartOrWait { start }) => {
@@ -230,7 +230,7 @@ pub(super) fn answer(
                     let key = format!("window:{}", crate::queue::now_ms());
                     let go: crate::pressure::Go = Box::new(move |registry, _, done| match done {
                         crate::pressure::Done::Released | crate::pressure::Done::Anyway => {
-                            match window_start(registry, &session, folder, env, None, Tab)? {
+                            match window_start(registry, &session, folder, env, None, Tab, false)? {
                                 Reply::Started { session, .. } => Ok(session.id),
                                 _ => Err("the core started nothing".into()),
                             }
@@ -248,7 +248,7 @@ pub(super) fn answer(
                     );
                     return Ok(Reply::MemoryWaiting { text: held });
                 }
-                window_start(registry, &session, folder, env, None, Tab)
+                window_start(registry, &session, folder, env, None, Tab, false)
             }
             Request::Session(SessionReq::MemoryWaitGo { id }) => {
                 crate::pressure::answer(registry, stopping, &id, true)
@@ -340,6 +340,7 @@ pub(crate) fn start_like_window(
         Default::default(),
         ran_mode,
         admission,
+        true, // the session it replaces coordinates its place
     )
 }
 
@@ -350,12 +351,14 @@ fn window_start(
     env: std::collections::BTreeMap<String, String>,
     ran_mode: Option<String>,
     admission: Admission<'_>,
+    managed: bool,
 ) -> Response {
     let launch = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
         .launch(session.clone())
         .with_ran_mode(ran_mode)
+        .managed(managed)
         .owner_start() // ticket 362: the window is the owner
         .with_folder(folder.clone())
         .with_env(env)?;

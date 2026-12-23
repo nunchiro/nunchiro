@@ -32,7 +32,7 @@ pub(crate) fn hand_launch(
     from: Option<&str>,
 ) -> Result<Launch, String> {
     let Some(from) = from else {
-        return Ok(sessions.launch(start));
+        return Ok(sessions.launch(start).managed(true));
     };
     let meta = &sessions.entries.get(from).ok_or("writer disappeared")?.meta;
     let all = Ledger::open(sessions.home()).list()?;
@@ -47,7 +47,7 @@ pub(crate) fn hand_launch(
     launch.owner = false;
     launch.teammate = None;
     launch.home_lock |= meta.home_lock;
-    Ok(launch)
+    Ok(launch.managed(true))
 }
 
 pub(crate) fn check_hand_launch(

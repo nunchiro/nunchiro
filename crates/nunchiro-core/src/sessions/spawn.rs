@@ -1793,6 +1793,10 @@ fn claude_args(
     session: &str,
     runtime: &super::launch_plan::Runtime,
 ) {
+    // `cmd` has the login shell's, the account's and `--env`'s variables by now: a value from there stays.
+    if runtime.managed && cmd.get_env(crate::user_env::SUGGESTIONS).is_none() {
+        cmd.env(crate::user_env::SUGGESTIONS, "false");
+    }
     // v1b-07: Claude's `--add-dir` takes several values (`<directories...>`); ticket 276 round 3: it goes
     // first, so the `--session-id`/`--resume` that always follows ends the list, never the user's prompt.
     if let Some(folder) = folder {

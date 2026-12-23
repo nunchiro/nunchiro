@@ -1435,11 +1435,9 @@ fn a_core_started_from_a_session_does_not_keep_the_variable() {
             env: Default::default(),
             receipt: None,
         }));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !file.exists() {
-            assert!(Instant::now() < deadline, "the shell never ran");
-            thread::sleep(Duration::from_millis(20));
-        }
+        home::wait_for("the shell to run", Duration::from_secs(20), || {
+            file.exists()
+        });
         let seen = std::fs::read_to_string(&file).unwrap();
         h.request(Request::Stop);
         assert_eq!(seen, kept, "inside a session: {inside}");

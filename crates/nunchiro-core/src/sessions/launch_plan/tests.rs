@@ -326,14 +326,13 @@ pub(crate) fn recording_claude(home: &Path) {
 /// The suggestion variable session `id`'s `recording_claude` started with, or "unset".
 pub(crate) fn suggestions(home: &Path, id: &str) -> String {
     let file = home.join(format!("recording-claude.{id}"));
-    let end = Instant::now() + std::time::Duration::from_secs(20);
-    loop {
+    for _ in 0..1000 {
         if let Ok(text) = std::fs::read_to_string(&file) {
             return text;
         }
-        assert!(Instant::now() < end, "{id} never ran the fake Claude");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    panic!("{id} never ran the fake Claude")
 }
 
 fn reviewer(home: &Path) -> crate::roles::Role {

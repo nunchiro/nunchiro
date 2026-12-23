@@ -465,6 +465,39 @@ test('the_others_go_on: with one of three brought back, the two others go out in
   await expect(qhead(app)).not.toContainText('queued');
 });
 
+for (const name of ['Edit', 'Delete'])
+  test(`other_window_sees_it_first_${name.toLowerCase()}: a copy that another window made plain before the answer came goes all the same`, async ({ app, core, context }) => {
+    const w = await wire(app);
+    const { id } = await start(app, core);
+    holds(w, id, [row('m1', 'steered words')], working);
+    await seedList(app, id, [{ id: 'r0', text: 'first one' }, steered(), { id: 'r2', text: 'next one' }]);
+    const { other, w: w2 } = await second(context, core, id, (w2) => holds(w2, id, [row('m1', 'steered words')], working));
+    try {
+      await expect(other.locator('.composer .qsent')).toHaveCount(1);
+      w.cancel = 'hold';
+      await button(app, name).click();
+      await expect.poll(() => w.release.length).toBe(1);
+      w2.edit = canceled(id);
+      w2.again();
+      await expect(app.locator('.composer .qsent')).toHaveCount(0, { timeout: 10_000 }); // the other window took the mark away
+      await expect(texts(app)).toHaveText(['first one', 'steered words', 'next one']);
+      w.edit = canceled(id);
+      w.again();
+      w.release[0]();
+      await expect(texts(app)).toHaveText(['first one', 'next one']);
+      if (name === 'Edit') await expect(box(app)).toHaveValue('steered words');
+      else {
+        await undo(app);
+        await expect(texts(app)).toHaveText(['first one', 'steered words', 'next one']);
+        await expect(notSent(app)).toHaveText(['steered words']);
+      }
+      nothingSent(w);
+      nothingSent(w2);
+    } finally {
+      await other.close();
+    }
+  });
+
 test("undo_of_a_held_row_keeps_its_place: the window's copy stood between two others, and stands there again", async ({ app, core }) => {
   const w = await wire(app);
   const { id } = await start(app, core);

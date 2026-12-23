@@ -248,7 +248,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const takeBack = (row: (typeof cardHeld)[number], then: (id: string) => void) => {
     if (!target || !canTake || taking.has(row.id)) return;
     const id = target.id;
-    taking.set(row.id, {});
+    taking.set(row.id, { line: copyOf(row.id)?.row });
     void core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
         clearPendingSteer(id, row.id);

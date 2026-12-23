@@ -164,17 +164,20 @@ export function takeRow(id: string, rowId: string, sentAt?: Session): Row | unde
 }
 
 /** Core rows this window is taking back, or took: a second press asks nothing, also before the next snapshot, and the list's
- *  own copy waits for the answer (useComposerSend `watchSent`). `line`: that copy's row id, as the answer found it. */
+ *  own copy waits for the answer (useComposerSend `watchSent`). `line`: that copy's row id, as the press or the answer found it. */
 export const taking = new Map<string, { took?: true; line?: string }>();
-/** The list's copy of a message sent into a running turn, in whichever list it is now. */
-export const copyOf = (send: string) => {
-  for (const id of queueIds()) for (const r of read()[id].rows) if (r.sent?.send === send) return { id, row: r.id };
+const find = (is: (r: Row, q: Queue) => boolean) => {
+  for (const id of queueIds()) for (const r of read()[id].rows) if (is(r, read()[id])) return { id, row: r.id };
 };
-/** The core gave `send` back, so its copy goes too: looked up now, as it can be marked after the press. */
+/** The list's copy of a message sent into a running turn, in whichever list it is now. */
+export const copyOf = (send: string) => find((r) => r.sent?.send === send);
+/** The core gave `send` back, so its copy goes too: the marked one, which can be marked after the press, else the line the
+ *  press found, whose mark another window took away (not when it is on its way again). */
 export function dropCopy(send: string) {
-  const copy = copyOf(send);
+  const { line } = taking.get(send) ?? {};
+  const copy = copyOf(send) ?? find((r, q) => r.id === line && !r.sent && !busyRow(q, r.id));
   if (copy) takeRow(copy.id, copy.row);
-  taking.set(send, { took: true, line: copy?.row ?? taking.get(send)?.line });
+  taking.set(send, { took: true, line: copy?.row ?? line });
 }
 
 /** Empties a list, returning its text in order, or '' when storage refused (the rows then stay for the next look). */

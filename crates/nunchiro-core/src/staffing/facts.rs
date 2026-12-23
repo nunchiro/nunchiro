@@ -120,6 +120,25 @@ pub fn overflow(features: &BTreeMap<String, Value>) -> Option<Overflow> {
         .filter(|o| o.enabled && billing::auto_list(features) != billing::AutoList::Unreadable)
 }
 
+/// A list that cannot be read keeps paid use off. The save that repairs it turns that off for good, unless it has the
+/// owner's own choice of it. `file` and `held` (the running core's) differ after an edit by hand.
+pub(crate) fn keep_paid_off(
+    file: &serde_json::Map<String, Value>,
+    held: &BTreeMap<String, Value>,
+    patch: &mut BTreeMap<String, Value>,
+) {
+    let now = |key: &str| [file.get(key), held.get(key)].into_iter();
+    if patch.contains_key(billing::AUTO_KEY)
+        && !patch.contains_key(OVERFLOW_KEY)
+        && now(billing::AUTO_KEY).any(billing::unreadable)
+        && let Some(paid) = now(OVERFLOW_KEY).flatten().find(|v| v.is_object())
+    {
+        let mut paid = paid.clone();
+        paid["enabled"] = false.into();
+        patch.insert(OVERFLOW_KEY.into(), paid);
+    }
+}
+
 /// The stored caps, both set, whether paid use is on or off.
 pub(crate) fn overflow_limits(features: &BTreeMap<String, Value>) -> Option<Overflow> {
     let value = features.get(OVERFLOW_KEY)?;

@@ -142,11 +142,9 @@ impl Sessions {
             file["orchestration"] = serde_json::to_value(*o).map_err(|e| e.to_string())?;
         }
         // Ticket 250: `null` removes the key; the file's other feature keys stay as they are.
-        if let Some(patch) = rewritten_features {
-            let mut stored = match file.get("features") {
-                Some(serde_json::Value::Object(m)) => m.clone(),
-                _ => serde_json::Map::new(),
-            };
+        if let Some(mut patch) = rewritten_features {
+            let mut stored = file["features"].as_object().cloned().unwrap_or_default();
+            crate::staffing::facts::keep_paid_off(&stored, &next.features, &mut patch);
             // V2.5-77: refuse a patch that grows the map past the cap; an over-cap file may still shrink or rewrite.
             let after = patch.iter().fold(stored.len(), |n, (k, v)| {
                 match (v.is_null(), stored.contains_key(k)) {

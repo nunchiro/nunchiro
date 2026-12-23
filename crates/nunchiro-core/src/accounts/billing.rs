@@ -389,9 +389,14 @@ pub enum AutoList {
 pub fn auto_list(features: &BTreeMap<String, Value>) -> AutoList {
     match listed(features, AUTO_KEY) {
         Some(pools) => AutoList::Pools(pools),
-        None if features.get(AUTO_KEY).is_some_and(|v| !v.is_null()) => AutoList::Unreadable,
+        None if unreadable(features.get(AUTO_KEY)) => AutoList::Unreadable,
         None => AutoList::Unset,
     }
+}
+
+/// A stored `accounts.auto` that is there and is no list of accounts.
+pub(crate) fn unreadable(auto: Option<&Value>) -> bool {
+    auto.is_some_and(|v| check_pools(AUTO_KEY, v).is_err())
 }
 
 /// The pool new sessions of `agent` use: the owner's picked account (`accounts.default.<agent>`), else "Your own".

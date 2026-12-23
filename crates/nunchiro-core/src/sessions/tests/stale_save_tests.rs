@@ -290,3 +290,81 @@ fn a_list_of_more_accounts_than_the_limit_is_refused_in_plain_words() {
     assert_eq!(refused, "Auto can use at most 64 accounts.");
     assert_eq!(file(&home), before);
 }
+
+/// Paid use with both limits, as the file holds it.
+fn paid(on: bool) -> Value {
+    json!({"enabled": on, "mode": "per_day", "per_run_micro_usd": 1_000_000, "per_day_micro_usd": 5_000_000, "harness": "codex"})
+}
+/// Paid use as the running core and as the file have it, and whether a start could use it.
+fn paid_now(home: &Path, core: &Sessions) -> (Value, Value, bool) {
+    let file: Value = serde_json::from_slice(&file(home)).unwrap();
+    let features = &core.settings.features;
+    let used = crate::staffing::facts::overflow(features).is_some();
+    let held = features.get("team.overflow").cloned().unwrap_or_default();
+    (held, file["features"]["team.overflow"].clone(), used)
+}
+
+#[test]
+fn a_repaired_auto_list_does_not_bring_paid_use_back() {
+    for (name, broken) in [
+        ("word", json!("broken")),
+        ("name", json!(["acp:BAD"])),
+        ("twice", json!(["claude:own", "claude:own"])),
+    ] {
+        let stored = json!({"accounts.auto": broken, "team.overflow": paid(true)});
+        let (home, mut core) = opened(&format!("paid-mend-{name}"), stored);
+        assert!(!paid_now(&home, &core).2, "off while it cannot be read");
+        // As a window sends it that did not read the paid setting, or an older one.
+        save(&mut core, json!({"accounts.auto": ["claude:own"]}), &[]).unwrap();
+        assert_eq!(
+            paid_now(&home, &core),
+            (paid(false), paid(false), false),
+            "{name}: off, and its limits stay"
+        );
+    }
+}
+
+#[test]
+fn a_removed_unreadable_auto_list_does_not_bring_paid_use_back() {
+    let stored = json!({"accounts.auto": 7, "team.overflow": paid(true)});
+    let (home, mut core) = opened("paid-mend-null", stored);
+    save(&mut core, json!({"accounts.auto": null}), &[]).unwrap();
+    assert_eq!(paid_now(&home, &core), (paid(false), paid(false), false));
+}
+
+#[test]
+fn paid_use_that_another_window_turned_on_beside_an_unreadable_list_goes_off_with_the_repair() {
+    let stored = json!({"accounts.auto": "broken", "team.overflow": paid(false)});
+    let (home, mut core) = opened("paid-mend-second", stored);
+    save(&mut core, json!({"team.overflow": paid(true)}), &[]).unwrap();
+    save(&mut core, json!({"accounts.auto": ["claude:own"]}), &[]).unwrap();
+    assert_eq!(paid_now(&home, &core), (paid(false), paid(false), false));
+}
+
+/// The file was changed by hand after the core read it: the accounts reply shows the list of the file.
+#[test]
+fn an_auto_list_that_only_the_file_has_broken_does_not_leave_paid_use_on() {
+    let stored = json!({"accounts.auto": ["claude:own"], "team.overflow": paid(true)});
+    let (home, mut core) = opened("paid-mend-file", stored);
+    let by_hand = json!({"features": {"accounts.auto": "broken", "team.overflow": paid(true)}});
+    fs::write(home.join("settings.json"), by_hand.to_string()).unwrap();
+    save(&mut core, json!({"accounts.auto": ["codex:own"]}), &[]).unwrap();
+    assert_eq!(paid_now(&home, &core), (paid(false), paid(false), false));
+}
+
+#[test]
+fn a_repair_that_turns_paid_use_on_itself_keeps_it_on() {
+    let stored = json!({"accounts.auto": "broken", "team.overflow": paid(false)});
+    let (home, mut core) = opened("paid-mend-on", stored);
+    let both = json!({"accounts.auto": [], "team.overflow": paid(true)});
+    save(&mut core, both, &["accounts.auto", "team.overflow"]).unwrap();
+    assert_eq!(paid_now(&home, &core), (paid(true), paid(true), true));
+}
+
+#[test]
+fn a_save_of_a_readable_auto_list_leaves_paid_use_alone() {
+    let stored = json!({"accounts.auto": ["claude:own"], "team.overflow": paid(true)});
+    let (home, mut core) = opened("paid-mend-none", stored);
+    save(&mut core, json!({"accounts.auto": []}), &[]).unwrap();
+    assert_eq!(paid_now(&home, &core), (paid(true), paid(true), true));
+}

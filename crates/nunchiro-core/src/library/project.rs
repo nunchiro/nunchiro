@@ -12,20 +12,18 @@ use std::{
 };
 
 pub fn global_skills(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
-    let at = root.display();
-    let bad = || format!("skill_scope_invalid: the skills folder {at} cannot be read");
-    let mut names = BTreeMap::new();
-    let entries = match fs::read_dir(root) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(names),
-        _ => return Err(bad()),
+    let names: Option<BTreeMap<_, _>> = match fs::read_dir(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(_) => None,
+        Ok(entries) => entries
+            .map(|child| {
+                let child = child.ok()?;
+                let name = child.file_name().into_string().ok()?;
+                Some((name, child.path().join("SKILL.md")))
+            })
+            .collect(),
     };
-    for child in entries {
-        let child = child.map_err(|_| bad())?;
-        let name = child.file_name().into_string().map_err(|_| bad())?;
-        names.insert(name, child.path().join("SKILL.md"));
-    }
-    Ok(names)
+    names.ok_or("skill_scope_invalid: the personal skills folder cannot be read".into())
 }
 
 pub fn plugins(config: &Path, managed: bool) -> Result<Vec<String>, String> {

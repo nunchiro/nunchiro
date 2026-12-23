@@ -1068,12 +1068,9 @@ fn an_unreadable_account_folder_is_named_when_a_start_is_refused() {
     let skills = project::global_skills(&fx.path().join("skills")).unwrap_err();
     let plugins = project::plugins(fx.path(), true).unwrap_err();
     for (said, what) in [
-        (skills, "/skills cannot"),
-        (plugins, " settings.json cannot"),
+        (skills, "the personal skills folder"),
+        (plugins, "the plugin list settings.json"),
     ] {
-        assert!(
-            said.starts_with("skill_scope_invalid: ") && said.contains(what),
-            "{said}"
-        );
+        assert_eq!(said, format!("skill_scope_invalid: {what} cannot be read"));
     }
 }

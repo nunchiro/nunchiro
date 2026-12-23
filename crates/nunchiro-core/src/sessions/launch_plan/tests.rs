@@ -1660,6 +1660,36 @@ fn vault_regression_alias_pin() {
     }
 }
 
+#[test]
+fn a_refused_skill_of_a_started_session_gets_a_true_reason() {
+    let (_s, mut launch) = vault_fixture("pin-reasons", false);
+    let refused = |launch: &Launch, name: &str| projection(launch, &[name.into()]).unwrap_err();
+    let pins = |launch: &mut Launch, sha: Option<&str>| {
+        let row = launch.runtime.row.as_mut().unwrap();
+        row.pins = sha
+            .map(|s| ("inspect".into(), s.into()))
+            .into_iter()
+            .collect();
+    };
+    pins(&mut launch, None);
+    let said = refused(&launch, "inspect");
+    assert!(
+        said.ends_with("it was added after this session first started"),
+        "{said}"
+    );
+    pins(&mut launch, Some("another"));
+    let said = refused(&launch, "inspect");
+    assert!(
+        said.ends_with("it changed after this session first started"),
+        "{said}"
+    );
+    let said = refused(&launch, "unknown");
+    assert!(
+        said.ends_with("it was not found among the skills that can be used here"),
+        "{said}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn vault_guard_sandbox_devices_and_exit() {

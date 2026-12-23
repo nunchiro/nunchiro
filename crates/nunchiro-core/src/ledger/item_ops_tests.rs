@@ -1883,6 +1883,8 @@ fn a_review_names_the_bot_skill_that_stops_it() {
                 )
                 .unwrap();
             }
+            // A name the scan leaves out: the skill holds no link and no other file.
+            Some("target") => skill(&skills.join("target"), "target"),
             Some(name) => {
                 skill(&skills.join(name), name);
                 std::fs::create_dir_all(home.join("library/pins")).unwrap();
@@ -1900,7 +1902,17 @@ fn a_review_names_the_bot_skill_that_stops_it() {
         row.map(|s| s.skill_seat.unwrap().pins.into_keys().collect::<Vec<_>>())
     };
     assert_eq!(run(None).unwrap(), ["notes"]);
-    for (bad, why) in [("file-link", "a link"), ("in-vault", "the vault")] {
+    for (bad, why) in [
+        (
+            "file-link",
+            "it was not found among the skills that can be used here",
+        ),
+        (
+            "target",
+            "it was not found among the skills that can be used here",
+        ),
+        ("in-vault", "the vault"),
+    ] {
         let said = run(Some(bad)).unwrap_err();
         assert!(
             said.starts_with("skill_scope_invalid: ") && said.contains(bad) && said.contains(why),

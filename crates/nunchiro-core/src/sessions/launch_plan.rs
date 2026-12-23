@@ -1588,10 +1588,8 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
     let mut mounts = vec![];
     for name in names {
         let Some(entry) = index.get(name) else {
-            return refuse(
-                name,
-                "it is missing, or holds a link or a file that is not allowed",
-            );
+            let why = "it was not found among the skills that can be used here";
+            return refuse(name, why);
         };
         if crate::library::vault::restricted(&launch.home, name)
             && (!launch.runtime.vaulted
@@ -1603,12 +1601,14 @@ fn projection(launch: &Launch, names: &[String]) -> Result<ProjectionPlan, Strin
             return refuse(name, "it belongs to the vault; this start may not use it");
         }
         if entry.root_dir.file_name() != Some(std::ffi::OsStr::new(name)) {
-            return refuse(name, "its folder is a link to a folder of another name");
+            return refuse(name, "its folder has another name than the skill");
         }
-        if let Some(old) = &launch.runtime.row
-            && old.pins.get(name) != Some(&entry.sha256)
-        {
-            return refuse(name, "it changed after this session first started");
+        if let Some(old) = &launch.runtime.row {
+            match old.pins.get(name) {
+                Some(pin) if *pin == entry.sha256 => {}
+                Some(_) => return refuse(name, "it changed after this session first started"),
+                None => return refuse(name, "it was added after this session first started"),
+            }
         }
         mounts.push(entry.clone());
     }

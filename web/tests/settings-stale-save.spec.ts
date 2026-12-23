@@ -29,6 +29,10 @@ async function link(page: Page) {
     toWindow: (_f: Frame, _asked?: Frame['request']): boolean => true,
     kept: [] as (() => void)[],
     release: () => l.kept.splice(0).forEach((send) => send()),
+    /** The kept frames never reach the core: each request gets this refusal, late. */
+    refuse: (error: string) => (l.kept.splice(0), [...asked.keys()].forEach((id) => (asked.delete(id), l.ws!.send(JSON.stringify({ id, response: { Err: error } }))))),
+    /** The connection breaks, and the window connects again by itself. */
+    drop: async () => (l.kept.splice(0), asked.clear(), await l.ws!.close()),
     /** Every settings request has its answer: an edit made before that is refused, as the page still reads. */
     idle: async () => {
       await page.waitForTimeout(100); // a request of the last click is on its way to this route
@@ -529,6 +533,70 @@ test('stale_save_extensions_reset: the skill list and the switches are reset and
   await expect.poll(() => features(core)['extensions.enabled']).toEqual([]);
 });
 
+test('stale_save_extensions_reset_other: after a reset, and after its Undo, the switches are the stored ones', async ({ app, core }) => {
+  const orchestration = (enabled: boolean) => ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled } } });
+  ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled: true }, features: { 'extensions.enabled': [] } } });
+  const l = await link(app);
+  const body = await open(app, 'extensions');
+  const orch = body.getByRole('switch', { name: 'Orchestration skill for new sessions' });
+  const skill = body.locator('[data-row="ext:nunchiro"]').getByRole('switch');
+  await expect(orch).toBeChecked();
+  await expect(skill).not.toBeChecked();
+  orchestration(false); // another window; the reset sends only the skill, as this page shows the switch as on
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect(skill).toBeChecked();
+  await expect(orch).not.toBeChecked();
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await l.idle();
+  orchestration(true);
+  await app.keyboard.press('Meta+z');
+  await expect(skill).not.toBeChecked();
+  await expect(orch).toBeChecked();
+});
+
+test('stale_save_extensions_reset_lost: after a reset on a lost connection the switches are the stored ones, and Undo puts all back', async ({ app, core }) => {
+  const off = () => ownerOk(core, { op: 'quit_settings', patch: { orchestration: { enabled: false }, features: { 'extensions.enabled': [] } } });
+  const stored = () => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8'));
+  off();
+  const l = await link(app);
+  const body = await open(app, 'extensions');
+  const orch = body.getByRole('switch', { name: 'Orchestration skill for new sessions' });
+  const skill = body.locator('[data-row="ext:nunchiro"]').getByRole('switch');
+  const base = body.locator('.ext-base');
+  await expect(orch).not.toBeChecked();
+  // The core saves it and answers, and no read after that works.
+  l.toCore = (f) => (f.request?.patch ? true : { Err: 'core disconnected' });
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect.poll(() => stored().features['extensions.enabled']).toEqual(['nunchiro']);
+  await l.idle();
+  await expect(skill).toBeChecked();
+  await expect(orch, 'the switch that was saved with the list').toBeChecked();
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect(orch).not.toBeChecked();
+  await expect(skill).not.toBeChecked();
+  expect(stored().orchestration.enabled).toBe(false);
+  expect(stored().features['extensions.enabled']).toEqual([]);
+
+  // The core saves it, and its answer is lost with the connection.
+  l.toCore = () => true;
+  l.toWindow = (_f, asked) => !asked?.patch;
+  await toDefaults(body, 'Nunchiro defaults').click();
+  await expect.poll(() => l.kept.length).toBe(1);
+  l.toWindow = () => true;
+  await l.drop();
+  await expect(base.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(orch, 'no switch in a state that nobody knows').toHaveCount(0);
+  await expect(skill).toHaveCount(0);
+  await expect(async () => {
+    await base.getByRole('button', { name: 'Try again' }).click({ timeout: 1000 });
+    await expect(orch).toBeChecked({ timeout: 1000 });
+  }).toPass();
+  await expect(skill).toBeChecked();
+  await expect(body.getByRole('alert')).toHaveCount(0);
+  await expect(toDefaults(body, 'Nunchiro defaults')).toHaveCount(0);
+});
+
 test('stale_save_late_field: text refused before the first read is not sent when the field is left', async ({ app, core }) => {
   const l = await link(app);
   await openWindow(app);
@@ -543,16 +611,208 @@ test('stale_save_late_field: text refused before the first read is not sent when
   elsewhere(core, { 'browser.home_page': 'https://newer.example/' });
   l.toCore = () => true;
   l.release();
-  await expect(row.getByRole('alert')).toHaveCount(0);
+  await l.idle();
+  // The read worked, and the text is still not saved: its message stays with it.
+  await expect(row.getByRole('alert')).toContainText(LOADING);
   await home.blur();
   await home.focus();
   await home.blur();
   await app.waitForTimeout(300);
   expect(l.saves).toEqual([]);
+  // Enter asks again, but the page never showed the newer value: it is shown now, not replaced.
+  await home.press('Enter');
+  await expect(home).toHaveValue('https://newer.example/');
+  await expect(row.getByRole('alert')).toContainText(CHANGED);
   expect(features(core)['browser.home_page']).toBe('https://newer.example/');
-  // Enter sends it: the person asks again.
+  await home.fill('mine.example');
   await home.press('Enter');
   await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_loaded: a text refused before the first read is saved by Enter when nothing newer is stored', async ({ app, core }) => {
+  const l = await link(app);
+  await openWindow(app);
+  await openSettings(app);
+  l.toCore = () => false;
+  await goPage(app, 'inapp-browser');
+  const row = app.locator('[data-row="browserHome"]');
+  const home = row.getByLabel('Home page', { exact: true });
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  l.toCore = () => true;
+  l.release();
+  await l.idle();
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  // The message is there for this text only as long as it is not saved.
+  await home.fill('mine.example/a');
+  await expect(row.getByRole('alert')).toContainText(LOADING);
+  await home.press('Enter');
+  await expect.poll(() => features(core)['browser.home_page']).toBe('https://mine.example/a');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_second_enter: a refused text is not saved by a second Enter over a value that came later', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const refuse = (f: Frame) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+
+  const home = body.getByLabel('Home page', { exact: true });
+  const row = body.locator('[data-row="browserHome"]');
+  elsewhere(core, { 'browser.home_page': 'https://newer.example/' });
+  l.toCore = refuse;
+  await home.fill('mine.example');
+  await home.press('Enter');
+  await expect(row.getByRole('alert')).toBeVisible();
+  await l.idle();
+  l.toCore = () => true;
+  await home.press('Enter');
+  await expect(home).toHaveValue('https://newer.example/');
+  await expect(row.getByRole('alert')).toContainText(CHANGED);
+  expect(features(core)['browser.home_page']).toBe('https://newer.example/');
+});
+
+test('stale_save_text_name_enter: a refused profile name is not saved by a second Enter over a name that came later', async ({ app, core }) => {
+  const profiles = (...names: string[]) => ({ default: 'default', list: names.map((name, i) => ({ id: `p-${i}`, name })) });
+  elsewhere(core, { 'browser.profiles': profiles('Work', 'Docs') });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const refuse = (f: Frame) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  const list = body.getByRole('region', { name: 'Browser profiles' });
+  await body.getByRole('button', { name: 'Rename: Work' }).click();
+  const name = body.getByLabel('New name for Work');
+  l.toCore = refuse;
+  await name.fill('Mine');
+  elsewhere(core, { 'browser.profiles': profiles('Newer', 'Docs') });
+  await name.press('Enter');
+  await expect(list.getByRole('alert')).toBeVisible();
+  await l.idle();
+  l.toCore = () => true;
+  const field = body.locator('[data-row="browserProfile-p-0"]').getByRole('textbox', { name: /^New name for / });
+  await expect(field).toHaveValue('Mine');
+  await field.press('Enter');
+  await expect(body.getByRole('button', { name: 'Rename: Newer' })).toBeVisible();
+  await expect(list.getByRole('alert')).toContainText(CHANGED);
+  expect(features(core)['browser.profiles'].list[0].name).toBe('Newer');
+});
+
+test('stale_save_text_message_stays: another save in the same list does not take the message of a text that is not saved', async ({ app, core }) => {
+  elsewhere(core, { 'browser.profiles': { default: 'default', list: [{ id: 'p-0', name: 'Work' }, { id: 'p-1', name: 'Docs' }] } });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const list = body.getByRole('region', { name: 'Browser profiles' });
+  await body.getByRole('button', { name: 'Rename: Work' }).click();
+  const name = body.getByLabel('New name for Work');
+  l.toCore = (f) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  await name.fill('Mine');
+  await name.press('Enter');
+  await expect(list.getByRole('alert')).toBeVisible();
+  await l.idle();
+  l.toCore = () => true;
+  await body.getByRole('button', { name: 'Make default: Docs' }).click();
+  await expect.poll(() => features(core)['browser.profiles'].default).toBe('p-1');
+  await l.idle();
+  await expect(name).toHaveValue('Mine');
+  await expect(list.getByRole('alert')).toBeVisible();
+  // The page showed the name that this text replaces all the time: Enter saves it, and the other change stays.
+  await name.press('Enter');
+  await expect.poll(() => features(core)['browser.profiles'].list[0].name).toBe('Mine');
+  expect(features(core)['browser.profiles'].default).toBe('p-1');
+  await expect(list.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_same_name: a late failure of one profile name does not stop another profile from taking it', async ({ app, core }) => {
+  const list = [{ id: 'p-0', name: 'Work' }, { id: 'p-1', name: 'Docs' }];
+  elsewhere(core, { 'browser.profiles': { default: 'default', list } });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const names = () => features(core)['browser.profiles'].list.map((p: { name: string }) => p.name);
+  const twice = async (from: [string, string], fail: () => void) => {
+    l.toCore = (f) => !f.request?.patch;
+    await body.getByRole('button', { name: `Rename: ${from[0]}` }).click();
+    await body.getByLabel(`New name for ${from[0]}`).fill('Same');
+    await body.getByLabel(`New name for ${from[0]}`).press('Enter');
+    await expect.poll(() => l.kept.length).toBe(1);
+    await body.getByRole('button', { name: `Rename: ${from[1]}` }).click();
+    const second = body.getByLabel(`New name for ${from[1]}`);
+    await second.fill('Same');
+    l.toCore = () => true;
+    fail();
+    await l.idle();
+    await expect(body.getByRole('region', { name: 'Browser profiles' }).getByRole('alert')).toBeVisible();
+    await expect(second).toHaveValue('Same');
+    await second.blur();
+    await expect.poll(names).toEqual([from[0], 'Same']);
+  };
+  await twice(['Work', 'Docs'], () => l.refuse('settings unreadable'));
+  // Refused because another window changed the list: this name is still the one that the page showed.
+  elsewhere(core, { 'browser.profiles': { default: 'default', list } });
+  await goPage(app, 'extensions');
+  await goPage(app, 'inapp-browser');
+  await l.idle();
+  await twice(['Work', 'Docs'], () => {
+    elsewhere(core, { 'browser.profiles': { default: 'p-0', list } });
+    l.release();
+  });
+  expect(features(core)['browser.profiles'].default).toBe('p-0');
+});
+
+/** Two texts in one field, the second sent before the first has its answer. `second` says what becomes of it. */
+const twoTexts = async (app: Page, l: Awaited<ReturnType<typeof link>>, field: Locator, [a, b]: [string, string]) => {
+  l.toCore = (f) => !f.request?.patch;
+  await field.fill(a);
+  await field.press('Enter');
+  await expect.poll(() => l.kept.length).toBe(1);
+  await field.fill(b);
+  await field.press('Enter');
+  await app.waitForTimeout(100);
+  expect(l.saves, 'the second waits for the first').toHaveLength(1);
+};
+
+test('stale_save_text_two_fails: the first of two texts is saved and the second fails: Enter sends the second again', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const home = body.getByLabel('Home page', { exact: true });
+  const row = body.locator('[data-row="browserHome"]');
+  await twoTexts(app, l, home, ['a.example', 'b.example']);
+  l.toCore = (f) => (f.request?.patch ? { Err: 'settings unreadable' } : true);
+  l.release();
+  await expect(row.getByRole('alert')).toBeVisible();
+  await l.idle();
+  expect(features(core)['browser.home_page']).toBe('https://a.example/');
+  await expect(home).toHaveValue('b.example');
+  l.toCore = () => true;
+  await home.press('Enter');
+  await expect.poll(() => features(core)['browser.home_page']).toBe('https://b.example/');
+  await expect(row.getByRole('alert')).toHaveCount(0);
+});
+
+test('stale_save_text_two_names: two names for one profile are both saved, and the field closes', async ({ app, core }) => {
+  elsewhere(core, { 'browser.profiles': { default: 'default', list: [{ id: 'p-0', name: 'Work' }] } });
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  await body.getByRole('button', { name: 'Rename: Work' }).click();
+  const field = body.locator('[data-row="browserProfile-p-0"]').getByRole('textbox', { name: /^New name for / });
+  await twoTexts(app, l, field, ['First', 'Second']);
+  l.toCore = () => true;
+  l.release();
+  await expect.poll(() => features(core)['browser.profiles'].list[0].name).toBe('Second');
+  await expect(body.getByRole('button', { name: 'Rename: Second' })).toBeVisible();
+  await expect(field).toHaveCount(0);
+});
+
+test('stale_save_text_two_changed: the second of two texts is refused for a newer value, and that value shows', async ({ app, core }) => {
+  const l = await link(app);
+  const body = await open(app, 'inapp-browser');
+  const home = body.getByLabel('Home page', { exact: true });
+  await twoTexts(app, l, home, ['a.example', 'b.example']);
+  // The first is saved; before the second arrives, another window saves.
+  l.toCore = (f) => (f.request?.patch && elsewhere(core, { 'browser.home_page': 'https://newer.example/' }), true);
+  l.release();
+  await expect(body.locator('[data-row="browserHome"]').getByRole('alert')).toContainText(CHANGED);
+  await expect(home).toHaveValue('https://newer.example/');
+  expect(features(core)['browser.home_page']).toBe('https://newer.example/');
 });
 
 test('stale_save_refused_field: a field that saves when it is left sends a refused text only after more typing', async ({ app, core }) => {

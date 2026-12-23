@@ -72,6 +72,8 @@ mod claude_limits;
 mod close_undo;
 #[path = "close_undo_followups.rs"]
 mod close_undo_followups;
+#[path = "codex_conversation.rs"]
+mod codex_conversation;
 #[path = "coordinator.rs"]
 mod coordinator;
 #[path = "decision_answers.rs"]

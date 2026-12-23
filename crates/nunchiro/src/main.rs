@@ -1464,7 +1464,7 @@ fn account(home: &Path, args: &[String]) -> Result<(), String> {
         _ => return Err("usage: nunchiro account list [--json]".into()),
     };
     ensure_core(home)?;
-    let Reply::Accounts { accounts } = call(home, Request::AccountList)? else {
+    let Reply::Accounts { accounts, .. } = call(home, Request::AccountList)? else {
         return Err("unexpected reply".into());
     };
     if json {

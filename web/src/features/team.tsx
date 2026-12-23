@@ -1,7 +1,8 @@
-// Settings > Team: project rules (how each project's lead works) and the way to levels / worker models.
+// Settings > Staffing (page id `team`): project rules (how each project's lead works) and the way to levels / worker models.
 // Bots themselves live in the Bots view (bots/BotsView.tsx); the shared level/model form controls
 // exported below (`Draft`, `draftOf`, `saveOp`, `UpTo`, `LevelRule`, `LevelTable`, `MatePicks`)
 // are reused by the Bots view, New bot dialog, and Leader dialog.
+import { AutoAccounts } from './AutoAccounts';
 import { StylePresets } from './SkillLibrary';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AcpRow } from '../api';
@@ -72,6 +73,7 @@ function TeamPage({ core, t, projects, homes, sessions }: Pick<PageContext, 'cor
       <PageSummary parts={[[t('summary.teammates'), team.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Project rules: how each project's lead works. */}
       <PlaceSection core={core} t={t} projects={projects} homes={homes} sessions={sessions ?? []} onSummary={setPlaceSum} />
+      <AutoAccounts core={core} t={t} />
       <StylePresets core={core} t={t} project={scopeProject || placeSum?.project || projects[0]} />
       {/* The level table and Worker models are in the Bots view (Models and limits): one line that goes there. */}
       <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
@@ -405,7 +407,7 @@ export function MatePicks<D extends Pick<Draft, 'kind' | 'agent' | 'model' | 'ef
 
 const word = (key: 'team.title' | 'team.desc') => {
   const lang = document.documentElement.lang as keyof typeof TABLES;
-  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Team';
+  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Staffing';
 };
 registerSettingsPage({
   id: PAGE,

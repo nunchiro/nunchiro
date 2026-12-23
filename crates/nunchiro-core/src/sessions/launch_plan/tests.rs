@@ -1810,3 +1810,6 @@ fn launch_plan_persists_pace_history_only_when_enabled_and_forget_wipes_it() {
     assert_eq!(reply["forgotten"], true);
     assert!(!crate::usage::history::path(&home).exists());
 }
+
+#[path = "auto_tests.rs"]
+mod auto_tests; // the list "Auto may use" at the choice, the reservation and the last check

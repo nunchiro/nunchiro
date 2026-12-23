@@ -1,0 +1,4 @@
+- Settings > Staffing has a new list, "Auto may use": one check for each Claude and Codex account and for OpenRouter. It shows the room that is left and says why an account cannot work now. An account that is off still works in a session that you open yourself.
+- When every account is off, Auto starts nothing and says so at once.
+- When the saved list cannot be read, Auto starts nothing, on a plan or paid, until you choose again.
+- The settings page "Team" is now called "Staffing".

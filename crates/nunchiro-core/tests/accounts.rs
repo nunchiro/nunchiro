@@ -53,6 +53,7 @@ D="${CODEX_HOME:-$HOME/.codex}"
 case "$1" in --version) echo "codex-cli 0.161.0"; exit 0;; esac
 if [ "$1 $2" = "login status" ]; then
   [ -z "$CODEX_HOME" ] && echo codex >> "$HOME/own-probes.log"
+  [ -e "$D/aside" ] && mv "$D/../../../accounts.toml" "$D/../../../accounts.toml.v9.1.aside"
   [ -e "$D/hang" ] && exec sleep 30
   if [ -e "$D/.logged-in" ]; then echo "Logged in using ChatGPT sk-ant-oat01-PROBESENTINEL0123456789" >&2; exit 0; fi
   echo "Not logged in" >&2; exit 1
@@ -135,7 +136,7 @@ impl Core {
     }
     fn list(&self) -> Vec<Value> {
         match call(&self.home, Request::AccountList) {
-            Ok(Reply::Accounts { accounts }) => serde_json::to_value(accounts)
+            Ok(Reply::Accounts { accounts, .. }) => serde_json::to_value(accounts)
                 .unwrap()
                 .as_array()
                 .unwrap()
@@ -1458,4 +1459,26 @@ fn an_old_settings_file_without_custom_models_keeps_the_catalogue() {
     };
     assert!(start("opus").get("Ok").is_some());
     assert_eq!(start("claude-x-preview")["Err"], "unknown model");
+}
+
+/// The status check of an account runs between the read of the registry and the end of the reply; here it takes the
+/// registry away.
+#[test]
+fn account_list_and_its_completeness_come_from_one_read() {
+    let core = Core::new(false);
+    let (account, _) = core.added(Agent::Codex, "work");
+    let folder = PathBuf::from(account["folder"].as_str().unwrap());
+    let reply = || serde_json::to_value(call(&core.home, Request::AccountList).unwrap()).unwrap();
+    let row = |reply: &Value| {
+        let rows = reply["accounts"].as_array().unwrap();
+        rows.iter().any(|r| r["id"] == account["id"])
+    };
+    fs::write(folder.join("aside"), "").unwrap();
+    let first = reply();
+    assert!(!core.home.join("accounts.toml").exists(), "it was taken");
+    assert!(row(&first), "{first}");
+    assert_eq!(first.get("incomplete"), None, "every account is there");
+    let next = reply();
+    assert!(!row(&next));
+    assert_eq!(next["incomplete"], true);
 }

@@ -101,7 +101,7 @@ fn rules_of(p: &Place) -> Rules {
 /// The file's text for these rules.
 pub(crate) fn render(p: &Place) -> String {
     format!(
-        "# How this place works (Settings > Team > How this place works). Only you change these rules.\n\
+        "# How this place works (Settings > Staffing > How this place works). Only you change these rules.\n\
          # An edit made here outside Settings comes to Decisions first; until you say yes the old rules hold.\n\
          # judge: absent is the project's test command, \"\" is none.\n\n{}",
         toml::to_string(&rules_of(p)).unwrap_or_default()

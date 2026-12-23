@@ -390,6 +390,9 @@ impl Sessions {
         self.sweep_orphan_face_stages();
         self.init_agent_browser_default(existing_install);
         self.load_remote_routes();
+        for entry in self.entries.values() {
+            watch_identity(&self.home, entry);
+        }
     }
     fn load_remote_routes(&mut self) {
         if !crate::machines::routes::RouteStore::path(&self.home).exists() {
@@ -825,7 +828,25 @@ pub(super) fn attach_again(home: &Path, entry: &mut Entry, queue: &mut Queue) ->
     let wait = std::time::Duration::from_millis(200);
     let kept = reattach(entry, &record, pid, started, run_start, wait, false);
     clear_false_failed(home, entry, queue);
+    watch_identity(home, entry);
     kept
+}
+/// A Codex session taken back before its conversation was known: the watch its start began ended with the last core.
+fn watch_identity(home: &Path, entry: &Entry) {
+    if entry.meta.kind == AgentKind::Codex
+        && entry.meta.agent_session_id.is_none()
+        && let (Some(pty), Some(token)) = (&entry.pty, &entry.token)
+    {
+        crate::identity::watch(
+            home.into(),
+            entry.meta.id.clone(),
+            token.clone(),
+            pty.pid(),
+            entry.meta.cwd.clone(),
+            pty.lifetime(),
+            entry.observer.identified.clone(),
+        );
+    }
 }
 /// V2-1b: takes a session whose holder outlived the last core back; `true` when it runs (attached, or kept unattached
 /// while its agent runs). A holder of this protocol is attached; one of another protocol keeps its agent with a status

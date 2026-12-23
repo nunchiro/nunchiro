@@ -1,4 +1,4 @@
-//! Discover Codex resume identity from rollout files opened by its own process tree.
+//! Discover Codex resume identity from the rollout file its own process tree writes.
 //! This is read-only and works with hook injection disabled; no global rollout guessing.
 use crate::{
     api::{Request, SessionReq},
@@ -15,6 +15,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+/// In a `SessionStart` the watch sends: the id was found, not reported by the agent, so the core checks that no other
+/// session had it.
+pub(crate) const FOUND: &str = "nunchiro_found";
 
 pub fn watch(
     home: PathBuf,
@@ -33,7 +37,7 @@ pub fn watch(
                 let request = Request::Session(SessionReq::Hook {
                     id: session.clone(),
                     event: "SessionStart".into(),
-                    payload: serde_json::json!({"session_id":agent_id}),
+                    payload: serde_json::json!({"session_id":agent_id, FOUND:true}),
                 });
                 if server::call_with_token(&home, &token, request).is_ok() {
                     return;
@@ -46,6 +50,17 @@ pub fn watch(
             });
         }
     });
+}
+/// The files open for writing in `lsof -Fan` output (each file's access line comes before its name). Codex also reads
+/// older conversations of the folder, and makes its own file only at the first turn.
+fn written(names: &str) -> impl Iterator<Item = &str> {
+    let mut writes = false;
+    names.lines().filter_map(move |line| {
+        if let Some(access) = line.strip_prefix('a') {
+            writes = access.starts_with(['w', 'u']);
+        }
+        line.strip_prefix('n').filter(|_| writes)
+    })
 }
 fn discover(pid: u32, cwd: &Path) -> Option<String> {
     let ps = crate::process::command("/bin/ps")
@@ -78,7 +93,7 @@ fn discover(pid: u32, cwd: &Path) -> Option<String> {
         .collect::<Vec<_>>()
         .join(",");
     let mut child = crate::process::command("/usr/sbin/lsof")
-        .args(["-n", "-P", "-a", "-p", &list, "-Fn"])
+        .args(["-n", "-P", "-a", "-p", &list, "-Fan"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -103,7 +118,7 @@ fn discover(pid: u32, cwd: &Path) -> Option<String> {
         .read_to_string(&mut names)
         .ok()?;
     let mut ids = std::collections::BTreeSet::new();
-    for name in names.lines().filter_map(|line| line.strip_prefix('n')) {
+    for name in written(&names) {
         let path = Path::new(name);
         if !path
             .file_name()

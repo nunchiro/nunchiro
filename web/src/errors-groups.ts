@@ -285,6 +285,7 @@ export const GROUPS: Record<string, string[]> = {
   'library.skill_changed': ['skill_changed'],
   'library.config_changed': ['config_changed'],
   'settings.err.changed': ['setting_changed'],
+  'autoUse.max': ['Auto can use at most {} accounts.'],
   'library.config_reason_invalid': ['config_reason_invalid'],
   'library.model_id_invalid': ['model_id_invalid'],
   'library.model_harness_invalid': ['model_harness_invalid'],
@@ -302,4 +303,6 @@ export const GROUP_ROWS: [RegExp, Key, Key?][] = Object.entries(GROUPS)
   .map(([key, templates]) => row(key as Key, templates, TODO[key]));
 
 // Staffing returns structured refusals through RouteRefusal.
-GROUP_ROWS.unshift(row('library.independent', ['same_maker', 'Sign in to a second provider and trust this folder, or turn off cross-family review in Team settings.']));
+GROUP_ROWS.unshift(row('library.independent', ['same_maker', 'Sign in to a second provider and trust this folder, or turn off cross-family review in Staffing settings.']));
+// Constants of the core's accounts/auto.rs; its tests hold the wording.
+GROUP_ROWS.unshift(row('autoUse.incomplete', ['account_list_incomplete']), row('autoUse.offRefusal', ['auto_off', 'No account is on for Auto. Turn one on in Settings > Staffing.']));

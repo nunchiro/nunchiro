@@ -15,7 +15,7 @@ const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id
 async function openBots(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await expect(app.locator('.settings .phd h1')).toHaveText('Team');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Staffing');
   await app.locator('.settings [data-open-bots]').click();
   const bots = app.getByRole('dialog', { name: 'Bots' });
   await expect(bots.locator('[data-bots]')).toBeVisible();

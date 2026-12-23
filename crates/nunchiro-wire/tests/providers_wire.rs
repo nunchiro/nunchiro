@@ -79,6 +79,7 @@ fn provider_reply_roundtrips() {
                 fresh: true,
                 checked_at_ms: Some(1_700_000_000_000),
                 credits_error: None,
+                overflow_left_micro_usd: Some(14_000_000),
                 harness: OpenrouterHarness::Claude,
                 overflow_cap: OpenrouterOverflowCap::PerRun {
                     micro_usd: 2_000_000,

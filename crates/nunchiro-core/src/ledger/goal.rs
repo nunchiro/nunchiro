@@ -313,7 +313,7 @@ pub fn reviewed(
     let out = |what: String| {
         if act {
             format!(
-                "{what}: the judge did not run and the run goes on. The user can end it (`nunchiro task direction-drop`), or accept these commits: set \"Before an unattended run\" to Direction card (Settings > Team > How this place works), then start the next run from its card"
+                "{what}: the judge did not run and the run goes on. The user can end it (`nunchiro task direction-drop`), or accept these commits: set \"Before an unattended run\" to Direction card (Settings > Staffing > How this place works), then start the next run from its card"
             )
         } else {
             format!(

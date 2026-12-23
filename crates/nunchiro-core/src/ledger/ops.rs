@@ -572,7 +572,7 @@ pub(crate) fn serve(
                 .unwrap_or_default();
             let lead = live_project_leader(&*lock()?, &team, &project).ok_or_else(|| {
                 format!(
-                    "{name} has no leader: a goal goes to a project's leader, and only the user adds one (the tree or Settings > Team)"
+                    "{name} has no leader: a goal goes to a project's leader, and only the user adds one (the tree or Settings > Staffing)"
                 )
             })?;
             // Refused, not cleaned: the card would not show hidden characters, and Send would put them in the room.
@@ -1100,7 +1100,7 @@ pub(crate) fn serve(
         // place's lead hears a new way in the room.
         op @ ("way" | "grant" | "auto" | "account" | "merge-ask") => {
             if who.session.is_some() && op == "account" {
-                return Err("only the user sets the account a place's seats start on (`nunchiro task account <label> --project DIR` in the user's shell, or Settings > Team)".into());
+                return Err("only the user sets the account a place's seats start on (`nunchiro task account <label> --project DIR` in the user's shell, or Settings > Staffing)".into());
             }
             if who.session.is_some() {
                 return Err(

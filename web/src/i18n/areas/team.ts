@@ -29,7 +29,7 @@ declare module '../index' {
 
 export const en = {
   'field.place': "How this place works", // ticket 1099, English only until ticket 1035
-  'team.title': "Team",
+  'team.title': "Staffing",
   'team.desc': "Project rules, levels, and worker models.",
   'team.name': "Name",
   'team.job': "Job",
@@ -53,7 +53,7 @@ export const en = {
   'team.remove': "Remove",
 };
 export const ko = {
-  'team.title': "팀",
+  'team.title': "배정",
   'team.desc': "프로젝트 규칙, 레벨, 워커 모델.",
   'team.name': "이름",
   'team.job': "직무",
@@ -78,7 +78,7 @@ export const ko = {
   'field.place': '작업 방식',
 };
 export const ja = {
-  'team.title': "チーム",
+  'team.title': "割り当て",
   'team.desc': "プロジェクトのルール、レベル、ワーカーモデル。",
   'team.name': "名前",
   'team.job': "役割",
@@ -103,7 +103,7 @@ export const ja = {
   'field.place': 'この場の仕組み',
 };
 export const zhHans = {
-  'team.title': "团队",
+  'team.title': "分配",
   'team.desc': "项目规则、级别和执行者模型。",
   'team.name': "名称",
   'team.job': "职责",
@@ -128,7 +128,7 @@ export const zhHans = {
   'field.place': '此处的工作方式',
 };
 export const zhHant = {
-  'team.title': "團隊",
+  'team.title': "分派",
   'team.desc': "專案規則、等級和執行者模型。",
   'team.name': "名稱",
   'team.job': "職責",
@@ -153,7 +153,7 @@ export const zhHant = {
   'field.place': '此處的運作方式',
 };
 export const es = {
-  'team.title': "Equipo",
+  'team.title': "Asignación",
   'team.desc': "Reglas de proyecto, niveles y modelos de trabajadores.",
   'team.name': "Nombre",
   'team.job': "Función",
@@ -178,7 +178,7 @@ export const es = {
   'field.place': 'Cómo funciona este lugar',
 };
 export const fr = {
-  'team.title': "Équipe",
+  'team.title': "Affectation",
   'team.desc': "Règles de projet, niveaux et modèles des exécutants.",
   'team.name': "Nom",
   'team.job': "Mission",
@@ -203,7 +203,7 @@ export const fr = {
   'field.place': 'Fonctionnement de ce lieu',
 };
 export const pt = {
-  'team.title': "Equipe",
+  'team.title': "Alocação",
   'team.desc': "Regras de projeto, níveis e modelos de executores.",
   'team.name': "Nome",
   'team.job': "Função",

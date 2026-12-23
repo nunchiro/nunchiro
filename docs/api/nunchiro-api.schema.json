@@ -23,6 +23,17 @@
         "agent": {
           "$ref": "#/$defs/AccountsAgent"
         },
+        "billing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Billing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the account pays here, as the router reads it (`billing::of`); in a list only."
+        },
         "checking": {
           "description": "Ticket 423 round 2: an `account_check` reply whose check is still queued for a probe slot (`signed_in` unknown):\nthe page shows Checking and asks again.",
           "type": "boolean"
@@ -36,6 +47,10 @@
         },
         "folder": {
           "type": "string"
+        },
+        "folder_unreadable": {
+          "description": "A registered account whose folder cannot be read now.",
+          "type": "boolean"
         },
         "id": {
           "type": "string"
@@ -14471,6 +14486,14 @@
                 "$ref": "#/$defs/Account"
               },
               "type": "array"
+            },
+            "auto_unreadable": {
+              "description": "The stored `accounts.auto` cannot be read: `Auto` starts nothing until the owner chooses again.",
+              "type": "boolean"
+            },
+            "incomplete": {
+              "description": "Registered accounts are missing here: their file was set aside, and none stands in its place.",
+              "type": "boolean"
             },
             "type": {
               "const": "accounts",

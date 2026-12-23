@@ -1,0 +1,3 @@
+{
+  "that Codex conversation is another session's": "internal: the core's own look for a Codex conversation (identity::watch) is refused an id that another session had and looks again; never returned to the window"
+}

@@ -241,7 +241,7 @@ impl Core {
     }
     fn listed(&self) -> Vec<String> {
         match call(&self.home, Request::AccountList) {
-            Ok(Reply::Accounts { accounts }) => accounts.into_iter().map(|a| a.id).collect(),
+            Ok(Reply::Accounts { accounts, .. }) => accounts.into_iter().map(|a| a.id).collect(),
             other => panic!("{other:?}"),
         }
     }

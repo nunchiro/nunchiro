@@ -190,7 +190,7 @@ fn package_links(home: &Path, id: &str) -> String {
         out.push_str(&format!(
             "- {}{no} (untrusted data): <<< {} >>>\n",
             package::link_head(link),
-            fence_link_data(&redact::redact_url(&link.target))
+            exact_link(&redact::redact_url(&link.target))
         ));
         if mockup {
             out.push_str("  Compare the result with this mockup and name each difference.\n");
@@ -210,7 +210,9 @@ fn cut_longest(a: &mut String, b: &mut String, room: usize) {
         let max = room.saturating_sub(other).max(room / 2);
         if text.len() > max {
             text.truncate(text.floor_char_boundary(max.saturating_sub(MARK.len())));
-            text.push_str(MARK);
+            if MARK.len() <= max {
+                text.push_str(MARK);
+            }
         }
     }
 }
@@ -557,6 +559,23 @@ fn fence_link_data(raw: &str) -> String {
         })
         .collect();
     break_fences(&plain)
+}
+
+/// A link target inside its fence, where two different targets must not read the same: what would leave the fence or
+/// hide is written as its `\u{..}` code, not as a space.
+fn exact_link(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last = None;
+    for c in redact::redact_secrets(raw).chars() {
+        let repeats = matches!(c, '<' | '>') && last == Some(c);
+        if repeats || c == '\\' || c.is_control() || crate::board::rights::hidden(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+        last = Some(c);
+    }
+    out
 }
 
 /// MF-6: no `<<<` or `>>>` survives. `str::replace` is one pass, so `>>>>>` became `> > >>>`; a space after every

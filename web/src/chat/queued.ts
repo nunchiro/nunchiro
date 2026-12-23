@@ -163,13 +163,19 @@ export function takeRow(id: string, rowId: string, sentAt?: Session): Row | unde
   return done ? row : undefined;
 }
 
-/** Core rows this window is taking back ('asked') or took: a second press asks nothing, also before the next snapshot, and
- *  the list's own copy waits for the answer (useComposerSend `watchSent`). */
-export const taking = new Map<string, 'asked' | 'took'>();
+/** Core rows this window is taking back, or took: a second press asks nothing, also before the next snapshot, and the list's
+ *  own copy waits for the answer (useComposerSend `watchSent`). `line`: that copy's row id, as the answer found it. */
+export const taking = new Map<string, { took?: true; line?: string }>();
 /** The list's copy of a message sent into a running turn, in whichever list it is now. */
 export const copyOf = (send: string) => {
   for (const id of queueIds()) for (const r of read()[id].rows) if (r.sent?.send === send) return { id, row: r.id };
 };
+/** The core gave `send` back, so its copy goes too: looked up now, as it can be marked after the press. */
+export function dropCopy(send: string) {
+  const copy = copyOf(send);
+  if (copy) takeRow(copy.id, copy.row);
+  taking.set(send, { took: true, line: copy?.row ?? taking.get(send)?.line });
+}
 
 /** Empties a list, returning its text in order, or '' when storage refused (the rows then stay for the next look). */
 export function takeAll(id: string): string {
@@ -180,9 +186,10 @@ export function takeAll(id: string): string {
 /** Where a replaced session's list went, for an Undo pressed after the move. This window only, as the Undo is. */
 const moved = new Map<string, string>();
 const listNow = (id: string): string => (moved.has(id) ? listNow(moved.get(id)!) : id);
-/** Undo of a Delete: the same line again, in its place, marked `kept`. `from`: its row id, or the core's row (on top). False when storage refused. */
+/** Undo of a Delete: the same line again, in its place, marked `kept`. `from`: its row id, or the core's row, whose copy it
+ *  then is (a message with no copy in the list goes on top). False when storage refused. */
 export const keepRow = (id: string, text: string, from: string) =>
-  change(listNow(id), (q) => ({ ...q, rows: placed(q.rows, { id: from, text, kept: true }) }));
+  change(listNow(id), (q) => ({ ...q, rows: placed(q.rows, { id: taking.get(from)?.line ?? from, text, kept: true }) }));
 
 /** Moves a session's local queue to its replacement id (e.g. delayed Codex switch) before ended-session cleanup runs.
  *  Strips stale turn gate and busy lock that belonged to `oldId`, keeping `sent` markers so restarts never double-send. */

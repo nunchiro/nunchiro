@@ -465,6 +465,22 @@ test('the_others_go_on: with one of three brought back, the two others go out in
   await expect(qhead(app)).not.toContainText('queued');
 });
 
+test("undo_of_a_held_row_keeps_its_place: the window's copy stood between two others, and stands there again", async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  holds(w, id, [row('m1', 'steered words')], working);
+  await seedList(app, id, [{ id: 'a', text: 'one' }, steered(), { id: 'c', text: 'three' }]);
+  await button(app, 'Delete').click();
+  w.edit = canceled(id);
+  w.again();
+  await expect(texts(app)).toHaveText(['one', 'three']);
+  await undo(app);
+  await expect(texts(app)).toHaveText(['one', 'steered words', 'three']);
+  await expect(notSent(app)).toHaveText(['steered words']);
+  expect((await readList(app, id))?.rows.map((r) => r.id)).toEqual(['a', 'r1', 'c']); // the same line, not a new one
+  nothingSent(w);
+});
+
 // The window deletes the line at `mine`, then the second window the first line left; the second undoes, then the window.
 for (const [mine, left] of [[1, ['A', 'C']], [0, ['B', 'C']]] as const)
   test(`two_windows_undo_${mine ? 'the_line_before' : 'the_line_after'}: two lines deleted in two windows come back in the old order`, async ({ app, core, context }) => {

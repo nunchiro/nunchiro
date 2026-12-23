@@ -35,7 +35,7 @@ import { putRefs, takeRefs, useRefs } from './contextRefs';
 import { clearPendingSteer } from './interrupt';
 import { asks, cardHeldRows, takeHeld, useHeld, useRefused } from './held';
 import { restartable } from '../chrome/restart';
-import { busyRow, copyOf, keepRow, takeRow, taking, useQueue } from './queued';
+import { busyRow, copyOf, dropCopy, keepRow, takeRow, taking, useQueue } from './queued';
 import { keepPlace, WaitingButtons } from './WaitingButtons';
 import { push as pushUndo } from '../undo/store';
 import type { RefObject } from 'react';
@@ -248,16 +248,13 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const takeBack = (row: (typeof cardHeld)[number], then: (id: string) => void) => {
     if (!target || !canTake || taking.has(row.id)) return;
     const id = target.id;
-    taking.set(row.id, 'asked');
+    taking.set(row.id, {});
     void core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
-        taking.set(row.id, 'took');
         clearPendingSteer(id, row.id);
         forgetPrompt(row.id); // the start screen's prompt: its words are the owner's again
-        // A message sent into Claude's turn is in the window's list too: that copy goes as well, or it comes back as a plain
-        // row. Looked up at the answer: the reply that marks the copy, or a move of the list, can come after the press.
-        const copy = copyOf(row.id);
-        if (copy) takeRow(copy.id, copy.row);
+        // A message sent into Claude's turn is in the window's list too: that copy goes as well, or it comes back as a plain row.
+        dropCopy(row.id);
         then(id);
       },
       (e) => {

@@ -16,7 +16,7 @@ import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
 import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
-import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
+import { claimSteer, copyOf, dropCopy, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import { dropRef, putRefs, refKey, refsOf, takeRefs, withRefs, type Ref } from './contextRefs';
@@ -237,14 +237,16 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // Its Edit or Delete is on its way: that answer decides (ComposerWidget `takeBack`), not a snapshot quicker than it. Taken
     // already: the reply that marked this row came after it, and its words are the owner's again.
     const back = taking.get(sent.send);
-    if (back) return void (back === 'took' && takeRow(s.id, row.id));
+    if (back) return void (back.took && dropCopy(sent.send));
     // A working Claude sends many snapshots: one chat_page per row a second, and a skipped look comes back by itself
     // (`lookAgain`), one skipped while the last is still out too (that look may have read the page before this snapshot's line).
     if (watching.current.has(row.id) || (looked.current.get(row.id) ?? 0) + LOOK_MS > Date.now()) return;
     looked.current.set(row.id, Date.now());
     watching.current.add(row.id);
     try {
-      if ((await transcriptCount(s, row.text)) > (sent.base ?? 0)) return void takeRow(s.id, row.id);
+      const count = await transcriptCount(s, row.text);
+      if (copyOf(sent.send)?.row !== row.id) return; // it left meanwhile, and Undo may have brought the same line back
+      if (count > (sent.base ?? 0)) return void takeRow(s.id, row.id);
       const status = logRow(s, sent.send)?.status;
       if (status === 'canceled' || status === 'failed') return unsend(s.id, row.id);
       // A row gone from the log (its cap, a core restart) went in or was dropped; it must not stay "sent" for good.

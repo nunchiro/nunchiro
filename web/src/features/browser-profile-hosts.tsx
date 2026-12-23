@@ -215,7 +215,9 @@ export function BotProfileBindings({
   bindings,
   isSealed,
   agentDefaultRead,
+  waits,
   saveError,
+  retry,
   onChangeBinding,
 }: {
   core: CoreClient;
@@ -224,7 +226,9 @@ export function BotProfileBindings({
   bindings: BotBindingsMap;
   isSealed: boolean;
   agentDefaultRead: boolean;
+  waits: boolean; // the page is about to read the bindings again
   saveError: string;
+  retry?: () => void;
   onChangeBinding: (botId: string, profileId: string | null) => Promise<boolean>;
 }) {
   const [bots, setBots] = useState<Teammate[]>([]);
@@ -274,7 +278,7 @@ export function BotProfileBindings({
             const noProfiles = namedProfiles.length === 0 && !boundId;
             const whyNoProfilesId = `why-bot-profiles-none-${bot.id}`;
             // In Shared mode, unbound bots cannot bind a new profile, while currently bound bots remain enabled ONLY to unbind ("").
-            const disabled = (blockedShared && !boundId) || noProfiles;
+            const disabled = waits || (blockedShared && !boundId) || noProfiles;
             const describedBy = blockedShared ? (agentDefaultRead ? whySharedId : undefined) : noProfiles ? whyNoProfilesId : undefined;
             const desc = !boundId
               ? t('bprofiles.botUnboundDesc')
@@ -321,6 +325,7 @@ export function BotProfileBindings({
                   <button
                     type="button"
                     className="btn"
+                    disabled={waits}
                     onClick={() => void onChangeBinding(botId, null)}
                   >
                     {t('bprofiles.botUnbind')}
@@ -332,7 +337,7 @@ export function BotProfileBindings({
         </>
       )}
       {teamError && <ErrorLine t={t} error={teamError} className="sds" />}
-      {saveError && <ErrorLine t={t} error={saveError} className="sds" />}
+      {saveError && <ErrorLine t={t} error={saveError} retry={retry} className="sds" />}
     </Sec>
   );
 }

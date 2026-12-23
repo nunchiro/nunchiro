@@ -366,7 +366,7 @@ fn on_profile<T>(
     space: &str,
     picked: Option<&str>,
     read: impl Fn() -> Result<view::Profiles, String>,
-    save: impl Fn(Value) -> Result<(), String>,
+    save: impl Fn(&view::Profiles, Value) -> Result<(), String>,
     known: impl FnOnce() -> Option<Vec<String>>,
     build: impl FnOnce(&str) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -380,7 +380,7 @@ fn on_profile<T>(
                 let before = profiles.pick_of(space).map(str::to_string);
                 let profile = profiles.resolve(picked.or(before.as_deref()))?.to_string();
                 if before.as_deref() != Some(profile.as_str()) {
-                    save(profiles.picks_with(space, &profile, known)?)?;
+                    save(&profiles, profiles.picks_with(space, &profile, known)?)?;
                 }
                 with_space(space, |s| s.profile = Some(profile.clone()));
                 (profile, Some(before))
@@ -396,7 +396,7 @@ fn on_profile<T>(
         if before.as_deref() != Some(profile.as_str())
             && let Ok(now) = read()
         {
-            let _ = save(now.picks_back(space, before.as_deref()));
+            let _ = save(&now, now.picks_back(space, before.as_deref()));
         }
     }
     built

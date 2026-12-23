@@ -35,7 +35,7 @@ import { DEFAULTS, heights } from '../../settings';
 import { Reset, Row, Select, tilde } from '../shell/Row';
 import { PageSummary } from '../shell/PageActions';
 import { WorktreeRoot } from '../git/GitPage';
-import { useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
+import { useFeatureSetting } from '../useFeatureSetting';
 import { KeysStep } from './KeysStep';
 import { computeOnboardingSteps, useMarkProviderReady, type Found, type Step, type StepId } from './progress';
 import { folderRows, startedSession, DEFAULT_AGENT, INSTALL, ONBOARDING_MARKS, type FolderRow, type Mark as Done } from './state';
@@ -205,14 +205,13 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
   // accepts them (the look, keys and skills steps count as seen), keeps the found agent as the default, asks macOS for
   // notifications once, and goes on to the one thing only the user can give: a project folder.
   const [defaultAgent, setDefaultAgent] = useFeatureSetting(DEFAULT_AGENT);
-  const [, setAutoPull] = useCoreFeature<boolean>('git.auto_pull', false);
   const storePermission = (choice: string) => Promise.all(['claude', 'codex'].map((agent) => core.request({ op: 'agent_permission_set', agent, choice })));
   const accept = async () => {
     setMarks([...new Set<Done>([...marks, 'appearance', 'keys', 'skills'])]);
     const agent = (signedAgent ?? firstFound)?.agent;
     if (!defaultAgent && agent) setDefaultAgent(agent);
     // Owner 2026-11-16: the two Git helpers are off for an existing setup and on for one that takes the recommended settings.
-    void setAutoPull(true);
+    void core.request({ op: 'quit_settings', patch: { features: { 'git.auto_pull': true } } }).catch(() => {});
     // Full access is never taken unasked: untouched, the card's Manual is what gets stored, before any session starts.
     if (preselected) await storePermission('ask');
     void core.request({ op: 'quit_settings', patch: { auto_clean_worktrees: true } }).catch(() => {});

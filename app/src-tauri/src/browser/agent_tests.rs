@@ -897,7 +897,7 @@ fn failed_first_open_leaves_the_pick_free() {
             "browser.space_profiles": rows.borrow().clone(),
         })))
     };
-    let save = |v| {
+    let save = |_: &view::Profiles, v| {
         *rows.borrow_mut() = v;
         Ok(())
     };

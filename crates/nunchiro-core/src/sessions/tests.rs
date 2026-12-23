@@ -11647,6 +11647,7 @@ mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ directories
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
+mod stale_save_tests; // a save on an older value of a setting is refused
 mod start_dialog_report_tests; // a terminal report never answers a dialog
 mod suggestions_tests; // which starts turn Claude's prompt suggestions off
 mod taint_tests; // after outside content only the owner says yes

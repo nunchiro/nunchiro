@@ -17,6 +17,8 @@ declare module '../index' {
     'settings.err.folderDots': true;
     'settings.err.folderOut': true;
     'settings.err.folderLong': true;
+    'settings.err.changed': true;
+    'settings.err.loading': true;
   }
 }
 
@@ -37,6 +39,8 @@ export const en = {
   'settings.err.folderDots': 'A full folder path cannot contain "..".',
   'settings.err.folderOut': 'That folder is outside the repository. Use a folder inside it or next to it, like ../.worktrees, or a full path.',
   'settings.err.folderLong': 'Enter a folder path of at most 1024 characters.',
+  'settings.err.changed': 'This setting was changed in another window.',
+  'settings.err.loading': 'This setting is still loading. Try again.',
 };
 
 export const ko = {
@@ -56,6 +60,8 @@ export const ko = {
   'settings.err.folderDots': '전체 경로에는 ".."를 쓸 수 없습니다.',
   'settings.err.folderOut': '그 폴더는 저장소 밖으로 나갑니다. 저장소 안이나 바로 옆(예: ../.worktrees), 또는 전체 경로를 적으세요.',
   'settings.err.folderLong': '폴더 경로는 1024자까지 쓸 수 있습니다.',
+  'settings.err.changed': '다른 창에서 이 설정을 변경했습니다.',
+  'settings.err.loading': '이 설정을 아직 불러오는 중입니다. 다시 시도하세요.',
 };
 
 export const ja = {
@@ -75,6 +81,8 @@ export const ja = {
   'settings.err.folderDots': 'フルパスに ".." は使えません。',
   'settings.err.folderOut': 'そのフォルダーはリポジトリの外にあります。リポジトリ内か隣（例：../.worktrees）のフォルダー、またはフルパスを入力してください。',
   'settings.err.folderLong': 'フォルダーのパスは 1024 文字までです。',
+  'settings.err.changed': 'この設定は別のウィンドウで変更されました。',
+  'settings.err.loading': 'この設定はまだ読み込み中です。もう一度お試しください。',
 };
 
 export const zhHans = {
@@ -94,6 +102,8 @@ export const zhHans = {
   'settings.err.folderDots': '完整路径中不能包含 ".."。',
   'settings.err.folderOut': '该文件夹超出了仓库范围。请使用仓库内或旁边的文件夹（如 ../.worktrees），或填写完整路径。',
   'settings.err.folderLong': '文件夹路径最多 1024 个字符。',
+  'settings.err.changed': '此设置已在另一个窗口中更改。',
+  'settings.err.loading': '此设置仍在加载。请重试。',
 };
 
 export const zhHant = {
@@ -113,6 +123,8 @@ export const zhHant = {
   'settings.err.folderDots': '完整路徑中不能包含 ".."。',
   'settings.err.folderOut': '該資料夾超出了儲存庫範圍。請使用儲存庫內或旁邊的資料夾（如 ../.worktrees），或填寫完整路徑。',
   'settings.err.folderLong': '資料夾路徑最多 1024 個字元。',
+  'settings.err.changed': '此設定已在另一個視窗中變更。',
+  'settings.err.loading': '此設定仍在載入。請再試一次。',
 };
 
 export const es = {
@@ -132,6 +144,8 @@ export const es = {
   'settings.err.folderDots': 'Una ruta completa no puede contener "..".',
   'settings.err.folderOut': 'Esa carpeta está fuera del repositorio. Usa una carpeta dentro o al lado, como ../.worktrees, o una ruta completa.',
   'settings.err.folderLong': 'La ruta admite 1024 caracteres como máximo.',
+  'settings.err.changed': 'Este ajuste se cambió en otra ventana.',
+  'settings.err.loading': 'Este ajuste todavía se está cargando. Inténtalo de nuevo.',
 };
 
 export const fr = {
@@ -151,6 +165,8 @@ export const fr = {
   'settings.err.folderDots': 'Un chemin complet ne peut pas contenir "..".',
   'settings.err.folderOut': 'Ce dossier sort du dépôt. Utilisez-en un dedans ou à côté, comme ../.worktrees, ou un chemin complet.',
   'settings.err.folderLong': 'Le chemin est limité à 1024 caractères.',
+  'settings.err.changed': 'Ce réglage a été modifié dans une autre fenêtre.',
+  'settings.err.loading': 'Ce réglage est encore en cours de chargement. Réessayez.',
 };
 
 export const pt = {
@@ -170,4 +186,6 @@ export const pt = {
   'settings.err.folderDots': 'Um caminho completo não pode conter "..".',
   'settings.err.folderOut': 'Essa pasta sai do repositório. Use uma dentro ou ao lado, como ../.worktrees, ou um caminho completo.',
   'settings.err.folderLong': 'O caminho aceita no máximo 1024 caracteres.',
+  'settings.err.changed': 'Esta configuração foi alterada em outra janela.',
+  'settings.err.loading': 'Esta configuração ainda está carregando. Tente novamente.',
 };

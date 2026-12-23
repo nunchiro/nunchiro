@@ -130,7 +130,7 @@ test('ext_refused_rereads_456: after a refused write the page reads the stored l
   const skill = app.getByRole('region', { name: 'Nunchiro defaults' }).getByRole('switch', { name: 'Nunchiro skill' });
   await extTab(app, 'Skills');
   await skill.click();
-  await expect(app.getByText('custom:guard was not turned on').first()).toBeVisible();
+  await expect(app.getByText('This setting was changed in another window.').first()).toBeVisible();
   await expect.poll(stored(core)).toEqual(['nunchiro']);
   await extTab(app, 'Hooks');
   await expect(row(app, 'custom:guard').getByRole('switch')).not.toBeChecked();

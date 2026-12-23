@@ -240,6 +240,7 @@ test('errors_plain_core_reply: the known core replies map to their lines, anythi
   expect(tipError(t, 'exit status 3')).toBe(`${t('err.failed')} (exit status 3)`);
   expect(tipError(t, 'not found')).toBe(`${t('err.missing')} ${t('err.missing.todo')}`);
   // A group line (ticket 601) is shared by many reasons and says "Details below": the tooltip keeps the reason (web widget act, ticket 730).
+  expect(tipError(t, 'setting_changed'), 'nothing in brackets when the line says all').toBe(t('settings.err.changed'));
   expect(tipError(t, 'no session named nobody')).toBe(`${t('err.h.actRefused')} (no session named nobody)`);
   // Both current and older remote core Side chat refusal strings map to the same plain group line.
   expect(explainError(t, 'Side chat requires Claude, Codex, or an ACP agent')).toMatchObject({ what: t('err.h.notFor'), known: true });
@@ -417,7 +418,7 @@ for (const lang of LANGS) {
     const section = app.locator('[data-setting="stripAgentCredits"]').locator('xpath=ancestor::section[1]');
     await expect(section.locator('[role="alert"]')).toBeVisible(); // also on the base, for its shot
     if (lang === 'en') await shot480(app, section, 'tooltip-credits');
-    await expect(line).toHaveText(t('settings.err.denied'));
+    await expect(line).toHaveText(`${t('settings.err.denied')} ${t('settings.kit.retry')}`); // no save before a read works
     await noRawVisible(app);
   });
 }

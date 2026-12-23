@@ -72,6 +72,51 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+/// The list can change while the person reads what they turn on: the answer must not put the older list back.
+#[test]
+fn turning_on_while_the_list_changed_keeps_the_newer_list() {
+    use std::{
+        io::{Read, Write},
+        os::fd::FromRawFd,
+        process::Stdio,
+        ptr::null_mut,
+    };
+    let cli = Cli::new("extq");
+    for name in ["notes", "tasks"] {
+        cli.ok(&["extensions", "new", name, "--about", "Keeps things tidy."]);
+    }
+    // The question is asked on a terminal only.
+    let (mut ours, mut its) = (0, 0);
+    let made = unsafe { libc::openpty(&mut ours, &mut its, null_mut(), null_mut(), null_mut()) };
+    assert_eq!(made, 0, "{}", std::io::Error::last_os_error());
+    let (mut keys, tty) = unsafe { (fs::File::from_raw_fd(ours), fs::File::from_raw_fd(its)) };
+    let mut child = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["extensions", "on", "custom:notes"])
+        .env("NUNCHIRO_HOME", cli.home())
+        .env("HOME", &cli.user)
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("NUNCHIRO_TOKEN")
+        .stdin(tty)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut asked = child.stdout.take().unwrap();
+    let mut shown = String::new();
+    let mut byte = [0];
+    while !shown.contains("Turn it on? [y/N]") {
+        assert_eq!(asked.read(&mut byte).unwrap(), 1, "no question: {shown}");
+        shown.push(byte[0] as char);
+    }
+    cli.ok(&["extensions", "on", "custom:tasks", "--yes"]);
+    let newer = cli.enabled();
+    keys.write_all(b"y\n").unwrap();
+    asked.read_to_string(&mut shown).unwrap();
+    shown += &text(&child.wait_with_output().unwrap().stderr);
+    assert_eq!(cli.enabled(), newer, "{shown}");
+    assert!(shown.contains("changed meanwhile"), "{shown}");
+}
+
 #[test]
 fn extensions_list_show_new_on_off() {
     let cli = Cli::new("extc");

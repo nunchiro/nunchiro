@@ -1,0 +1,2 @@
+- A window that was open before you changed a setting elsewhere no longer puts the old value back. It shows the newer value and says "This setting was changed in another window." The Mac app and `nunchiro extensions on|off` also no longer save over a newer list.
+- Settings pages show why a change was not saved and offer "Try again" when a setting could not be read. A reset of several settings is saved as a whole or not at all, and its Undo appears only when it was saved.

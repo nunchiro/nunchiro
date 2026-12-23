@@ -12,11 +12,11 @@ import type { T } from '../i18n';
 import { imeKey } from '../keys';
 import { Icon } from '../icons/Icon';
 import { StopAsk } from '../NewSession';
-import { ErrorLine, rawError } from '../errors';
+import { ErrorLine, ErrorLines, rawError } from '../errors';
 import { invoke } from '../pane/browser/control/bridge';
 import { inApp } from '../pane/browser/view/bridge';
 import { Reset, Row, Sec, Seg, Why } from '../settings/shell/Row';
-import { useCoreFeature } from '../settings/useFeatureSetting';
+import { CHANGED, useCoreFeature } from '../settings/useFeatureSetting';
 import { PAGE, SECTIONS } from './browser-prefs';
 import {
   BUILT_IN,
@@ -59,9 +59,9 @@ const serializeList = (list: Profile[]): Profile[] =>
 const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 };
 
 function Profiles({ core, t }: { core: CoreClient; t: T }) {
-  const [stored, setStored, readError] = useCoreFeature<Stored>('browser.profiles', {});
-  const [agentDefault, setAgentDefault, agentDefaultError, , agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
-  const [rawBotProfiles, setRawBotProfiles, botProfilesError] = useCoreFeature<BotBindingsMap>('browser.bot_profiles', {});
+  const [stored, setStored, readError, readRetry, , , reread] = useCoreFeature<Stored>('browser.profiles', {});
+  const [agentDefault, setAgentDefault, agentDefaultError, agentDefaultRetry, agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
+  const [rawBotProfiles, setRawBotProfiles, botProfilesError, botProfilesRetry, , , rereadBots] = useCoreFeature<BotBindingsMap>('browser.bot_profiles', {});
   const [live, setLive] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -69,10 +69,11 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const [asked, setAsked] = useState<Asked | null>(null);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
+  const [switching, setSwitching] = useState(0);
   const app = inApp();
-  // A Remove answers later than its click: it builds on the value then, so a rename or Make default made meanwhile stays.
-  const latest = useRef(stored);
-  latest.current = stored;
+  // The name field saves again when it loses focus: kept open, it would then rename over the newer list.
+  useEffect(() => void (readError === CHANGED && setRenaming(null)), [readError]);
+  const refused = useRef<string | null>(null); // the refused name: leaving the field does not send it again
   const rows = rowsOf(stored);
   const current = rows.some((p) => p.id === stored.default) ? stored.default! : BUILT_IN;
   const isSealed = agentDefault === 'sealed';
@@ -97,13 +98,17 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const setAgentMode = (mode: string) => {
     setError('');
     setDone('');
-    void setAgentDefault(mode).then((ok) => {
-      if (!ok || !app) return;
-      if (mode === 'sealed') {
-        void invoke('browser_close_legacy_agent_views', {}).then(syncBindings, (x) => setError(rawError(x)));
-      } else {
-        syncBindings();
+    // The core gives every binding a new epoch when the default goes back to sealed. A binding changed before this page has
+    // read them again would be refused as another window's change, so the bindings wait until then.
+    setSwitching((n) => n + 1);
+    void setAgentDefault(mode).then(async (ok) => {
+      const read = ok && rereadBots();
+      if (ok && app) {
+        if (mode === 'sealed') void invoke('browser_close_legacy_agent_views', {}).then(syncBindings, (x) => setError(rawError(x)));
+        else syncBindings();
       }
+      await read;
+      setSwitching((n) => n - 1);
     });
   };
 
@@ -118,7 +123,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const rename = (p: Profile, text: string) => {
     const name = text.trim().slice(0, NAME_MAX);
     if (!name || name === p.name) return setRenaming(null);
-    void write(rows.map((x) => (x.id === p.id ? { ...x, name } : x))).then((ok) => ok && setRenaming(null));
+    void write(rows.map((x) => (x.id === p.id ? { ...x, name } : x))).then((ok) => (ok ? setRenaming(null) : (refused.current = text)));
   };
   const saveHosts = async (p: Profile, hosts: string[]) => {
     setError('');
@@ -146,15 +151,13 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
       () => {
         setAsked(null);
         setDone(t(kind === 'clear' ? 'bprofiles.cleared' : 'bprofiles.removed', { name: nameOf(profile) }));
-        // The app already wrote this list on a removal; the same value again keeps this page's copy in step.
-        if (kind === 'remove') {
-          const now = latest.current;
-          const left = rowsOf(now).filter((p) => p.id !== profile.id);
-          void setStored({ default: left.some((p) => p.id === now.default) ? now.default : BUILT_IN, list: serializeList(left) });
-        }
+        if (kind === 'remove') void reread(); // the app wrote the list
         refresh();
       },
-      (x) => setError(rawError(x)),
+      (x) => {
+        setError(rawError(x));
+        if (kind === 'remove') void reread(); // refused on a changed list: show that list
+      },
     );
   };
 
@@ -185,7 +188,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
             {t('bprofiles.agentDefaultWarning')}
           </p>
         )}
-        {agentDefaultError && <ErrorLine t={t} error={agentDefaultError} className="sds" />}
+        {agentDefaultError && <ErrorLine t={t} error={agentDefaultError} retry={agentDefaultRetry} className="sds" />}
       </Sec>
       <Sec
         id="h-bprofiles"
@@ -247,7 +250,8 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
                       aria-label={t('bprofiles.renameLabel', { name: nameOf(p) })}
                       defaultValue={p.name}
                       maxLength={NAME_MAX}
-                      onBlur={(e) => rename(p, e.target.value)}
+                      onChange={() => (refused.current = null)}
+                      onBlur={(e) => e.target.value !== refused.current && rename(p, e.target.value)}
                       onKeyDown={(e) => {
                         if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
                         if (e.key === 'Enter') rename(p, e.currentTarget.value);
@@ -255,7 +259,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
                       }}
                     />
                   ) : (
-                    <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => setRenaming(p.id)}>
+                    <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => ((refused.current = null), setRenaming(p.id))}>
                       {t('bprofiles.rename')}
                     </button>
                   )}
@@ -301,7 +305,7 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
             }
           />
         )}
-        {(readError || (error && !asked)) && <ErrorLine t={t} error={readError || error} className="sds" />}
+        <ErrorLines t={t} all={[[readError, readRetry], [asked ? '' : error]]} className="sds" />
         {done && (
           <p className="sds" role="status">
             {done}
@@ -328,7 +332,9 @@ function Profiles({ core, t }: { core: CoreClient; t: T }) {
         bindings={botBindings}
         isSealed={isSealed}
         agentDefaultRead={agentDefaultRead}
+        waits={switching > 0}
         saveError={botProfilesError}
+        retry={botProfilesRetry}
         onChangeBinding={changeBotBinding}
       />
     </>

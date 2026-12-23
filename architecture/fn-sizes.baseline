@@ -26,7 +26,7 @@
 191 crates/nunchiro-core/src/server/worktree_op.rs::worktree
 189 crates/nunchiro-core/src/team/turnover.rs::turn_over
 166 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
-182 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
+179 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
 113 crates/nunchiro-core/src/sessions/room.rs::Sessions::room
 169 crates/nunchiro-core/src/team.rs::window
 177 crates/nunchiro-core/src/holder/local.rs::Local::spawn

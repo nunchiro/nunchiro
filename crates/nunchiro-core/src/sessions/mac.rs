@@ -60,7 +60,7 @@ impl Sessions {
                         .as_str()
                         .unwrap_or_default(),
                     place: &place,
-                    slots: crate::governor::slots(),
+                    slots: &|| crate::machines::heavy::slots(&self.home),
                     now,
                 };
                 // A turn that ended holds no slot: a call refused after its wait never sends its release.

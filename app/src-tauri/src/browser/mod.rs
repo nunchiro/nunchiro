@@ -522,12 +522,7 @@ fn profile_remove(app: &AppHandle, profile: &str) -> Result<(), String> {
         if agent::spaces_on(profile) > 0 {
             return Err("This profile has open browser spaces; forget them first".into());
         }
-        let patch = serde_json::json!({"features": {
-            "browser.profiles": profiles.without(profile),
-            "browser.space_profiles": profiles.picks_asking_again(profile),
-        }});
-        crate::core_call(serde_json::json!({"op": "quit_settings", "patch": patch}))
-            .ok_or("The profile list could not be saved")?;
+        profiles.remove(profile, crate::core_reply)?;
     }
     remove_store(app, profile)
 }

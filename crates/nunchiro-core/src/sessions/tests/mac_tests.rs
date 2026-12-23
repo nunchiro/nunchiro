@@ -22,7 +22,7 @@ fn decision(reply: Response) -> serde_json::Value {
 fn a_heavy_call_waits_for_the_mac_and_the_seat_is_not_stalled() {
     let mut f = unobserved("mac-wait", b"ready\r\n");
     hook(&mut f, "UserPromptSubmit");
-    let slots = crate::governor::slots();
+    let slots = crate::machines::heavy::slots(&f.core.home);
     for n in 0..slots {
         let d = decision(mac(&mut f, "MacWait", &format!("c{n}"), "cargo test"));
         assert_eq!(d["mac"], "go", "slot {n}");
@@ -53,7 +53,7 @@ fn a_heavy_call_waits_for_the_mac_and_the_seat_is_not_stalled() {
 fn an_agent_cannot_run_now() {
     let mut f = unobserved("mac-now", b"ready\r\n");
     hook(&mut f, "UserPromptSubmit");
-    for n in 0..crate::governor::slots() {
+    for n in 0..crate::machines::heavy::slots(&f.core.home) {
         mac(&mut f, "MacWait", &format!("c{n}"), "cargo build").unwrap();
     }
     assert_eq!(

@@ -1,0 +1,1 @@
+- "Heavy jobs at once" now limits this Mac: builds and test runs above your number wait in line, and an "Adjust when" rule lowers it while its condition is active. Before, the number only helped to choose a machine. While memory is low, one heavy job runs at a time, whatever the number.

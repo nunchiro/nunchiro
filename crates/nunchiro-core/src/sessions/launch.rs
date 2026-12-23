@@ -325,10 +325,17 @@ impl Launch {
         self.teammate = Some(teammate.into());
         self
     }
-    /// A teammate's seat. One that keeps a parent still reports to the Lead that opened it.
-    pub(crate) fn for_seat(self, mate: &crate::team::Teammate, parent: Option<&String>) -> Self {
+    /// A teammate's seat. One that keeps a parent still reports to the Lead that opened it. One that opens with a
+    /// turnover's note takes over as the coordinator, a role it gets only once it runs.
+    pub(crate) fn for_seat(
+        self,
+        mate: &crate::team::Teammate,
+        opener: &crate::team::Opener<'_>,
+        has_parent: bool,
+    ) -> Self {
+        let takes_over = matches!(opener, crate::team::Opener::Fresh(_, Some(_)));
         self.for_teammate(mate.id.clone())
-            .managed(mate.lead || parent.is_some())
+            .managed(mate.lead || has_parent || takes_over)
     }
     /// A task role's seat, by the receipt its start came with; also when the owner pressed the button.
     pub(crate) fn for_role(self, receipt: Option<&str>) -> Self {

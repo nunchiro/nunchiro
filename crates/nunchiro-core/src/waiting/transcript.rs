@@ -513,12 +513,23 @@ pub fn validate_pending_path(session: &Session, path: &Path) -> Result<Option<Pa
         Err(e)
             if e.kind() == std::io::ErrorKind::NotFound
                 && session.kind == AgentKind::Codex
-                && path.is_absolute() =>
+                && path.is_absolute()
+                && names_codex_conversation(session, path) =>
         {
             Ok(None)
         }
         _ => validate_path(session, path).map(Some),
     }
+}
+
+/// Whether `path` is named as Codex names the file of the session's conversation: `rollout-<time>-<id>.jsonl`.
+fn names_codex_conversation(session: &Session, path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str());
+    session
+        .agent_session_id
+        .as_deref()
+        .zip(name)
+        .is_some_and(|(id, n)| n.starts_with("rollout-") && n.ends_with(&format!("-{id}.jsonl")))
 }
 
 /// Whether `candidate_id` already has a Claude transcript on disk that is a symlink or predates `session.started_at`.

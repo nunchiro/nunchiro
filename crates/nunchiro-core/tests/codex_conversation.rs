@@ -309,3 +309,32 @@ fn a_file_that_another_session_had_is_not_taken() {
     core.say(&second, &format!("turn {B} ANSWER-B"));
     core.is_only_in(&second, B, "ANSWER-B");
 }
+
+/// What the agent's own report may say, and that a look which was still on its way never replaces it.
+#[test]
+fn only_the_agents_own_report_of_its_own_conversation_counts() {
+    let core = Core::new(false);
+    let session = core.start(None);
+    let hook = |said: Value| {
+        let (id, event) = (session.clone(), "SessionStart".to_string());
+        let payload = said;
+        call(
+            &core.home,
+            Request::Session(SessionReq::Hook { id, event, payload }),
+        )
+    };
+    let file = |id: &str| {
+        let day = core.home.join("codex-home/sessions/2026/12/24");
+        day.join(format!("rollout-2026-12-24T10-00-00-{id}.jsonl"))
+    };
+    // A file that is not there yet must at least carry the name of the conversation it is said to hold.
+    assert!(hook(json!({"session_id": C, "transcript_path": file(A)})).is_err());
+    assert_eq!(core.row(&session)["agent_session_id"], Value::Null);
+    hook(json!({"session_id": B, "transcript_path": file(B)})).unwrap();
+    core.wait_in(&session, B);
+    // A helper of Codex, and a look that began before the report.
+    let _ = hook(json!({"session_id": C, "agent_id": "helper"}));
+    assert_eq!(core.row(&session)["agent_session_id"], B);
+    let _ = hook(json!({"session_id": C, "nunchiro_found": true}));
+    assert_eq!(core.row(&session)["agent_session_id"], B);
+}

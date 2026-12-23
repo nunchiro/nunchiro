@@ -759,12 +759,22 @@ impl Sessions {
                 return Err("token conversation limit reached".into());
             }
         }
-        if entry.meta.kind == AgentKind::Codex
-            && changed
-            && payload[crate::identity::FOUND] == true
-            && self.conversation_in_use(AgentKind::Codex, agent_id)
-        {
-            return Err("that Codex conversation is another session's".into());
+        let found = payload[crate::identity::FOUND] == true;
+        if entry.meta.kind == AgentKind::Codex && changed {
+            // A helper of the agent is in a conversation of its own.
+            if !main {
+                return Ok(None);
+            }
+            // A look that was on its way when the agent told its id comes too late.
+            if found
+                && (entry
+                    .observer
+                    .identified
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    || self.conversation_in_use(AgentKind::Codex, agent_id))
+            {
+                return Err("that Codex conversation is not this session's".into());
+            }
         }
         let transcript = if main && let Some(path) = payload["transcript_path"].as_str() {
             let mut candidate = entry.meta.clone();
@@ -774,7 +784,7 @@ impl Sessions {
             None
         };
         // The agent told its id itself, and will again after a `/new`: the watch has nothing left to look for.
-        if payload[crate::identity::FOUND] != true {
+        if !found {
             entry.observer.identify();
         }
         Ok(Some((agent_id.into(), changed, transcript)))

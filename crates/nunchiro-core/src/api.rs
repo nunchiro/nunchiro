@@ -1089,9 +1089,10 @@ pub enum Request {
         why: Option<String>,
     },
     /// Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file
-    /// is gone); a session reads the ones for its place and role. The owner's only: `keep` (lesson `lesson` of task
-    /// `task` becomes a note in `scope`, or `text` with no task is the user's own note), `edit` (`id`, `text` and/or
-    /// `scope`), `remove` (`id`).
+    /// is gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`
+    /// becomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place
+    /// `lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`
+    /// (`id`).
     Note {
         operation: String,
         #[serde(default)]
@@ -1102,6 +1103,8 @@ pub enum Request {
         scope: Option<crate::notes::Scope>,
         #[serde(default)]
         task: Option<String>,
+        #[serde(default)]
+        card: Option<String>,
         #[serde(default)]
         lesson: Option<usize>,
     },

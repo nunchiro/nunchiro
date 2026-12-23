@@ -22,7 +22,7 @@ mod defaults;
 pub mod goal;
 mod item;
 pub mod item_ops;
-pub(crate) mod lessons; // the lessons that wait for the user, in a file of their own
+pub(crate) mod lessons; // the lessons that wait for the user, in `notes.json`
 pub mod links;
 pub mod observe;
 mod ops;
@@ -361,10 +361,11 @@ impl Ledger {
         mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
         project: impl FnOnce(&Stored, M) -> Result<T, String>,
     ) -> Result<T, String> {
-        let _one = CHANGE
+        let one = CHANGE
             .lock()
             .map_err(|_| "ledger unavailable".to_string())?;
         let mut stored = self.read()?;
+        let mut dropped = vec![];
         let before: std::collections::HashMap<String, Task> = stored
             .tasks
             .iter()
@@ -373,7 +374,7 @@ impl Ledger {
         let stood = standings(&stored);
         let (meta, changed) = mutate(&mut stored)?;
         if changed {
-            let dropped = lessons::dropped(&before, &stored.tasks);
+            dropped = lessons::dropped(&before, &stored.tasks);
             finalize_tasks(&before, &mut stored.tasks);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
@@ -431,9 +432,11 @@ impl Ledger {
             let moved = |of: &&String| stood.get(*of) != now.get(*of);
             self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
             written?;
-            lessons::drop_tasks(self.file.parent().unwrap_or(Path::new("")), &dropped);
         }
-        project(&stored, meta)
+        let out = project(&stored, meta);
+        drop(one); // the notes lock is never taken under this one
+        lessons::drop_tasks(self.file.parent().unwrap_or(Path::new("")), &dropped);
+        out
     }
 
     /// Reads, runs `f`, and writes when `f` says something changed.

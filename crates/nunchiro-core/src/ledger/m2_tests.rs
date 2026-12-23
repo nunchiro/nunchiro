@@ -48,6 +48,7 @@ fn learn(home: &Path, task: &str, text: &str, at: u64) -> Lesson {
         project: "/p".into(),
         task: task.into(),
         lesson: Lesson {
+            id: None,
             text: text.into(),
             name: "Builder · check".into(),
             role: "builder".into(),
@@ -57,8 +58,6 @@ fn learn(home: &Path, task: &str, text: &str, at: u64) -> Lesson {
         family: None,
         evidence: None,
         outside: Default::default(),
-        keeping: None,
-        more: Default::default(),
     };
     lessons::add(home, entry).unwrap();
     lessons::for_card(home, task).pop().unwrap()
@@ -937,10 +936,10 @@ fn ledger_learn_and_item_setters_redact_secrets_before_persisting() {
     let secret = format!("{}{}", "sk-ant-", "api03-SecretValue1234567890");
     let learned = learn(&home, &task.id, &format!("Never log {secret} in stderr"), 2);
     assert_eq!(learned.text, format!("Never log {REDACTED} in stderr"));
-    let on_disk = std::fs::read_to_string(home.join(lessons::FILE)).unwrap();
+    let on_disk = std::fs::read_to_string(home.join("notes.json")).unwrap();
     assert!(
         !on_disk.contains(&secret),
-        "raw secret landed in lessons-waiting.json"
+        "raw secret landed in notes.json"
     );
     assert!(on_disk.contains(REDACTED));
 

@@ -1,10 +1,11 @@
 //! Ticket 1040 (Settings > Projects): the folder states of the list, and Locate: a project whose folder moved keeps
 //! what the core stores under its old path. One edit, all or nothing: every store file is kept as it was before the
-//! first write, and a step that fails puts them all back.
+//! first write, and a step that fails puts them all back. notes.json goes back by the ids that moved (`notes::Moving`),
+//! never as a whole file.
 //!
 //! Moved: tree.toml (group, pin, added, name), the icon file, settings.json (`worktree.scripts`, `worktree.shared`),
-//! sessions.json (project, and a folder under it), worktrees.json, ledger.json, notes.json,
-//! lessons-waiting.json, the team (team/bots.json; team/team.json before ticket 1168's move) and the room's folder.
+//! sessions.json (project, and a folder under it), worktrees.json, ledger.json, notes.json, the team (team/bots.json;
+//! team/team.json before ticket 1168's move) and the room's folder.
 //! Never moved, they fail closed (coordinator 2026-11-22): what the owner granted for the old folder is dropped and
 //! asked again at the new one: `permission_answers` (verified-yes), the repo setup script's approval and the API tokens
 //! limited to the project. The project's schedules move switched off, so nothing runs until the owner turns them on.
@@ -17,13 +18,11 @@ use std::sync::Mutex;
 pub(crate) const ALREADY: &str = "That folder is already a project in Nunchiro.";
 pub(crate) const RUNNING: &str = "Stop this project's sessions, then try again.";
 /// The stores Locate may write, under the core's home.
-const STORES: [&str; 12] = [
+const STORES: [&str; 10] = [
     "tree.toml",
     "sessions.json",
     "settings.json",
     "ledger.json",
-    "notes.json",
-    crate::ledger::lessons::FILE,
     "team/team.json",
     "team/bots.json", // ticket 1168: where a located project's bots are written
     "worktrees.json",
@@ -120,6 +119,8 @@ impl Sessions {
         }
         let next = tree.moved(from, to)?;
         let home = self.home.clone();
+        // From before the first copy to the end, the way back too: a proposal or an answer waits for the whole move.
+        let mut notes = crate::notes::Notes::open(&home).moving()?;
         let mut before = Before(vec![]);
         let icons = [old, new].map(|p| crate::projects::icon_files(&home, p));
         for file in STORES
@@ -130,7 +131,7 @@ impl Sessions {
             before.keep(file)?;
         }
         let rows = self.rows_located(old, new);
-        match self.stores_located(old, new, &next) {
+        match self.stores_located(old, new, &next, &mut notes) {
             Ok(settings) => {
                 room::located(self, old, new);
                 self.tree = Ok(next.clone());
@@ -146,6 +147,7 @@ impl Sessions {
             }
             Err(e) => {
                 before.back();
+                notes.back();
                 crate::ledger::Ledger::raise_all();
                 self.schedules = crate::schedule::Schedules::load(&home);
                 for (id, project, cwd) in rows {
@@ -183,13 +185,13 @@ impl Sessions {
         from: &Path,
         to: &Path,
         tree: &crate::tree::Tree,
+        notes: &mut crate::notes::Moving,
     ) -> Result<Option<Settings>, String> {
         let home = self.home.clone();
         tree.save(&home)?;
         let settings = settings_located(&home, from, to)?;
         crate::ledger::Ledger::open(&home).locate(from, to)?;
-        crate::notes::Notes::open(&home).locate(from, to)?;
-        crate::ledger::lessons::locate(&home, from, to)?;
+        notes.go(from, to)?;
         crate::team::Team::open(&home).locate(from, to)?;
         worktrees_located(&home, from, to)?;
         // Grants fail closed: the old folder's are dropped, none is carried to the new one.

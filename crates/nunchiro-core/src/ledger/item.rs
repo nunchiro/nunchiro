@@ -73,8 +73,8 @@ pub struct Task {
     pub proof_lines: Option<u32>,
     #[serde(default, skip_serializing_if = "AutoRisk::is_empty")]
     pub auto_risk: AutoRisk,
-    /// In `ledger.json`: what an older core's `task learn` left here, read by `lessons::take_over` and never changed.
-    /// In a reply: the task's lessons that wait for the user (`lessons-waiting.json`), oldest first.
+    /// In `ledger.json`: what an older core's `task learn` left here, never changed.
+    /// In a reply: those, then the task's lessons that wait for the user (`notes.json`), oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub learned: Vec<Lesson>,
     /// Slice h: the user's yes to the merge, for the files at this revision only.
@@ -681,6 +681,9 @@ pub const STALL_SAME: u32 = 3;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Lesson {
+    /// Of a lesson that waits (`lessons::Entry`), on a card or in a view. One that stands on its task has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub text: String,
     /// Who proposed it, as the card shows it ("Reviewer · review-tax").
     pub name: String,

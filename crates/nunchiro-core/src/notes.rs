@@ -2,9 +2,10 @@
 //! that the user accepted on a card. It has a scope (about the user, a role's craft, or one project and maybe an area
 //! of it), a source and a date, and the user edits or removes it line by line. Nothing an agent writes becomes a note
 //! by itself: a seat proposes a lesson on its task (`task learn`), and only the user's yes on the merge card
-//! copies it here. Until then it waits in `lessons-waiting.json` (`ledger::lessons`).
+//! makes it a note. Until then it stands in the second list of the same file, `waiting` (`ledger::lessons`).
 //!
 //! One file, `<home>/notes.json`. The repo's own rule files are not written (not yet: the user exports by hand).
+use crate::ledger::lessons::{self, Entry};
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -60,16 +61,24 @@ pub struct Listed {
     pub missing: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Stored {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Stored {
     version: u32,
-    next: u32,
-    notes: Vec<Note>,
+    pub(crate) next: u32,
+    pub(crate) notes: Vec<Note>,
+    /// The lessons that wait for the user. No brief and no list of notes reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) waiting: Vec<Entry>,
 }
 
+/// The order of locks is registry, notes, ledger. Who holds this one only reads `ledger.json`, which takes no lock.
 static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The file cannot be read, before or after a write, so nobody can say what stands there.
+pub(crate) const UNKNOWN: &str = "it is not known whether this was saved; look at the notes: ";
+
 pub struct Notes {
+    home: PathBuf,
     file: PathBuf,
 }
 
@@ -93,6 +102,7 @@ pub(crate) fn inside(path: &str) -> Option<String> {
 impl Notes {
     pub fn open(home: &Path) -> Self {
         Self {
+            home: home.into(),
             file: home.join("notes.json"),
         }
     }
@@ -107,6 +117,7 @@ impl Notes {
                     version: 1,
                     next: 1,
                     notes: vec![],
+                    waiting: vec![],
                 });
             }
             Err(e) => return Err(format!("notes.json: {e}")),
@@ -122,108 +133,93 @@ impl Notes {
         Ok(stored)
     }
 
-    /// Ticket 1040 (Locate): the project's notes follow it to its new folder. No file is made where there was none.
-    pub(crate) fn locate(&self, from: &Path, to: &Path) -> Result<(), String> {
-        let of = |n: &Note| matches!(&n.scope, Scope::Project { project, .. } if project == from);
-        if !self.read()?.notes.iter().any(of) {
-            return Ok(());
-        }
-        self.change(|stored| {
-            for note in &mut stored.notes {
-                if let Scope::Project { project, .. } = &mut note.scope
-                    && project == from
-                {
-                    *project = to.into();
-                }
-            }
-            Ok(())
+    /// Ticket 1040 (Locate): holds the lock for the whole move of a project, its way back included.
+    pub(crate) fn moving(self) -> Result<Moving, String> {
+        let one = CHANGE.lock().map_err(|_| "notes unavailable".to_string())?;
+        Ok(Moving {
+            notes: self,
+            went: vec![],
+            _one: one,
         })
     }
 
-    fn change<T>(&self, f: impl FnOnce(&mut Stored) -> Result<T, String>) -> Result<T, String> {
+    /// One change of this file, under its one lock: what `f` made, and the notes as they were just written.
+    pub(crate) fn change<T>(
+        &self,
+        f: impl FnOnce(&mut Stored) -> Result<T, String>,
+    ) -> Result<(T, Vec<Note>), String> {
         let _one = CHANGE.lock().map_err(|_| "notes unavailable".to_string())?;
-        let mut stored = self.read()?;
-        let out = f(&mut stored)?;
-        let bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-        // Never a file its own reader refuses.
-        store::write_capped(&self.file, &bytes, FILE_MAX)?;
-        Ok(out)
+        let before = self.read().map_err(|e| format!("{UNKNOWN}{e}"))?;
+        let mut after = before.clone();
+        lessons::leave_dropped(&self.home, &mut after.waiting);
+        let out = f(&mut after)?;
+        self.write(&before, &after)?;
+        Ok((out, after.notes))
     }
 
-    /// Every note as it is stored.
-    pub(crate) fn all(&self) -> Result<Vec<Note>, String> {
-        Ok(self.read()?.notes)
+    /// Under the lock. After an error the file is read again: what stands there decides, not the error.
+    fn write(&self, before: &Stored, after: &Stored) -> Result<(), String> {
+        if after == before {
+            return Ok(());
+        }
+        if before.waiting.is_empty() && !after.waiting.is_empty() {
+            self.back_up()?;
+        }
+        let bytes = serde_json::to_vec_pretty(after).map_err(|e| e.to_string())?;
+        // Never a file its own reader refuses.
+        let Err(why) = store::write_capped(&self.file, &bytes, FILE_MAX) else {
+            return Ok(());
+        };
+        match self.read() {
+            Ok(now) if now == *after => return Ok(()),
+            Ok(now) if now == *before => {}
+            Ok(_) => return Err(format!("{UNKNOWN}{why}")),
+            Err(e) => return Err(format!("{UNKNOWN}{e}")),
+        }
+        Err(why)
+    }
+
+    /// The file as it was before it held a waiting lesson, for the way back to an older app. Made once.
+    fn back_up(&self) -> Result<(), String> {
+        let backup = self.home.join("notes.json.before-waiting");
+        if backup.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        let bytes = store::open_regular(&self.file).and_then(|f| store::read_capped(f, FILE_MAX));
+        match bytes {
+            Ok(bytes) => store::write_capped(&backup, &bytes, FILE_MAX),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("notes.json: {e}")),
+        }
+    }
+
+    /// Every lesson that waits, oldest first.
+    pub(crate) fn waiting(&self) -> Result<Vec<Entry>, String> {
+        Ok(self.read()?.waiting)
     }
 
     /// Every note, newest first, each flagged when its cited file is gone.
     pub fn list(&self) -> Result<Vec<Listed>, String> {
-        let mut notes = self.read()?.notes;
-        notes.sort_by_key(|n| std::cmp::Reverse(n.at));
-        Ok(notes
-            .into_iter()
-            .map(|note| {
-                let missing = match (&note.scope, &note.cites) {
-                    (Scope::Project { project, .. }, Some(file)) => {
-                        project.join(file).symlink_metadata().is_err()
-                    }
-                    _ => false,
-                };
-                Listed { note, missing }
-            })
-            .collect())
+        Ok(listed(self.read()?.notes))
     }
 
-    /// The user's yes: one new note. The same words in the same scope are one note.
+    /// The user's yes: one new note, and all of them as they were just written.
     pub fn keep(
         &self,
         text: &str,
-        scope: Scope,
+        mut scope: Scope,
         source: &str,
         cites: Option<&str>,
         now: u64,
-    ) -> Result<Note, String> {
-        let text = line(text);
-        if text.is_empty() {
-            return Err("a note needs its lesson in a line or two".into());
+    ) -> Result<(Note, Vec<Note>), String> {
+        // The place a seat is matched by is the project's real path (`/private/var/…` for `/var/…`): a note
+        // kept under another spelling of the same folder reached no seat (real run 11-17).
+        if let Scope::Project { project, .. } = &mut scope
+            && let Ok(real) = std::fs::canonicalize(&project)
+        {
+            *project = real;
         }
-        let scope = match scope {
-            Scope::Role { role } => {
-                let role = line(&role).to_lowercase();
-                if role.is_empty() || role.len() > 40 {
-                    return Err("a role note names its role".into());
-                }
-                Scope::Role { role }
-            }
-            Scope::Project { project, area } => Scope::Project {
-                // The place a seat is matched by is the project's real path (`/private/var/…` for `/var/…`): a note
-                // kept under another spelling of the same folder reached no seat (real run 11-17).
-                project: std::fs::canonicalize(&project).unwrap_or(project),
-                area: area.as_deref().and_then(inside),
-            },
-            Scope::Me => Scope::Me,
-        };
-        self.change(|s| {
-            if let Some(same) = s.notes.iter().find(|n| n.scope == scope && n.text == text) {
-                return Ok(same.clone());
-            }
-            if s.notes.len() >= NOTES_MAX {
-                return Err(format!(
-                    "the list holds at most {NOTES_MAX} notes; remove some first"
-                ));
-            }
-            let note = Note {
-                id: format!("n{}", s.next),
-                text,
-                scope,
-                source: line(source),
-                cites: cites.and_then(inside),
-                at: now,
-                edited: None,
-            };
-            s.next += 1;
-            s.notes.push(note.clone());
-            Ok(note)
-        })
+        self.change(|s| s.keep(text, scope, source, cites, now))
     }
 
     /// The user rewrites one note's words or moves it to another scope.
@@ -233,7 +229,7 @@ impl Notes {
         text: Option<&str>,
         scope: Option<Scope>,
         now: u64,
-    ) -> Result<Note, String> {
+    ) -> Result<(Note, Vec<Note>), String> {
         self.change(|s| {
             let n = s
                 .notes
@@ -255,7 +251,7 @@ impl Notes {
         })
     }
 
-    pub fn remove(&self, id: &str) -> Result<(), String> {
+    pub fn remove(&self, id: &str) -> Result<((), Vec<Note>), String> {
         self.change(|s| {
             let before = s.notes.len();
             s.notes.retain(|n| n.id != id);
@@ -289,6 +285,123 @@ impl Notes {
     }
 }
 
+/// A project's notes and waiting lessons on their way to its new folder. Every other change of them waits until this
+/// is dropped.
+pub(crate) struct Moving {
+    notes: Notes,
+    /// What this move changed: each id with its old path.
+    went: Vec<(String, PathBuf)>,
+    _one: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Moving {
+    /// Both lists in one write. No file is made where there was none.
+    pub(crate) fn go(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let before = self.notes.read()?;
+        let mut after = before.clone();
+        for (id, project) in after.projects() {
+            if let Some(next) = crate::tree::moved_path(project, from, to) {
+                self.went
+                    .push((id.clone(), std::mem::replace(project, next)));
+            }
+        }
+        self.notes.write(&before, &after)
+    }
+
+    /// A later step failed: exactly what `go` changed gets its old path, in the file as it stands now.
+    pub(crate) fn back(self) {
+        let put = self.notes.read().and_then(|before| {
+            let mut after = before.clone();
+            for (id, project) in after.projects() {
+                if let Some((_, old)) = self.went.iter().find(|(went, _)| went == id) {
+                    project.clone_from(old);
+                }
+            }
+            self.notes.write(&before, &after)
+        });
+        if let Err(e) = put {
+            eprintln!("locate: the notes were not put back: {e}");
+        }
+    }
+}
+
+impl Stored {
+    /// Each note and waiting lesson of a project: its id and the project.
+    fn projects(&mut self) -> impl Iterator<Item = (&String, &mut PathBuf)> {
+        let notes = self.notes.iter_mut().filter_map(|n| match &mut n.scope {
+            Scope::Project { project, .. } => Some((&n.id, project)),
+            _ => None,
+        });
+        let waiting = self.waiting.iter_mut().map(|e| (&e.id, &mut e.project));
+        notes.chain(waiting)
+    }
+
+    /// The same words in the same scope are one note.
+    pub(crate) fn keep(
+        &mut self,
+        text: &str,
+        scope: Scope,
+        source: &str,
+        cites: Option<&str>,
+        now: u64,
+    ) -> Result<Note, String> {
+        let text = line(text);
+        if text.is_empty() {
+            return Err("a note needs its lesson in a line or two".into());
+        }
+        let scope = match scope {
+            Scope::Role { role } => {
+                let role = line(&role).to_lowercase();
+                if role.is_empty() || role.len() > 40 {
+                    return Err("a role note names its role".into());
+                }
+                Scope::Role { role }
+            }
+            Scope::Project { project, area } => Scope::Project {
+                project,
+                area: area.as_deref().and_then(inside),
+            },
+            Scope::Me => Scope::Me,
+        };
+        let same = |n: &&Note| n.scope == scope && n.text == text;
+        if let Some(same) = self.notes.iter().find(same) {
+            return Ok(same.clone());
+        }
+        if self.notes.len() >= NOTES_MAX {
+            return Err(format!(
+                "the list holds at most {NOTES_MAX} notes; remove some first"
+            ));
+        }
+        let note = Note {
+            id: format!("n{}", self.next),
+            text,
+            scope,
+            source: line(source),
+            cites: cites.and_then(inside),
+            at: now,
+            edited: None,
+        };
+        self.next += 1;
+        self.notes.push(note.clone());
+        Ok(note)
+    }
+}
+
+/// Newest first, each flagged when its cited file is gone.
+fn listed(mut notes: Vec<Note>) -> Vec<Listed> {
+    notes.sort_by_key(|n| std::cmp::Reverse(n.at));
+    let flagged = notes.into_iter().map(|note| {
+        let missing = match (&note.scope, &note.cites) {
+            (Scope::Project { project, .. }, Some(file)) => {
+                project.join(file).symlink_metadata().is_err()
+            }
+            _ => false,
+        };
+        Listed { note, missing }
+    });
+    flagged.collect()
+}
+
 /// The notes as a block for a brief or a first prompt; empty when there is none. Cut at `QUOTE_MAX`, newest kept.
 pub fn quote(notes: &[Note]) -> String {
     if notes.is_empty() {
@@ -315,17 +428,23 @@ pub fn quote(notes: &[Note]) -> String {
 }
 
 /// `Request::Note`. The owner keeps, edits and removes; a session only reads what applies to it.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn serve(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     caller: Option<&crate::grants::Caller>,
-    operation: String,
-    id: Option<String>,
-    text: Option<String>,
-    scope: Option<Scope>,
-    task: Option<String>,
-    lesson: Option<usize>,
+    request: crate::api::Request,
 ) -> crate::api::Response {
+    let crate::api::Request::Note {
+        operation,
+        id,
+        text,
+        scope,
+        task,
+        card,
+        lesson,
+    } = request
+    else {
+        return Err("not a ledger request".into());
+    };
     let (home, who) = {
         let sessions = registry
             .lock()
@@ -358,13 +477,16 @@ pub(crate) fn serve(
             .collect();
         return Ok(crate::api::Reply::Notes { notes: listed });
     }
-    match operation.as_str() {
-        "list" => {}
+    // A stored change answers with the list it wrote: a later read cannot make an error of it.
+    let after = match operation.as_str() {
+        "list" => notes.read()?.notes,
         "keep" => {
             let scope = scope.ok_or("a note needs its scope")?;
-            match task {
-                // A lesson from a task's merge card: its words unless the user rewrote them on the card.
-                Some(task) => {
+            match (id, task) {
+                // A lesson that waits: its own id says which, and nothing else does.
+                (Some(id), _) => lessons::accept(&home, &id, text.as_deref(), scope, now)?,
+                // One that an older core left on its task: its words unless the user rewrote them on the card.
+                (None, Some(task)) => {
                     let ledger = crate::ledger::Ledger::open(&home);
                     let t = ledger
                         .list()?
@@ -382,45 +504,32 @@ pub(crate) fn serve(
                     let shown = registry
                         .lock()
                         .map_err(|_| "session registry unavailable".to_string())?
-                        .merge_lessons(&t.id)
+                        .merge_lessons(card.as_deref().unwrap_or_default(), &t.id)
                         .ok_or("this task has no merge card: a lesson is kept from its card")?;
                     let l = shown
                         .get(lesson.ok_or("name the lesson by its number")?)
                         .ok_or("no such lesson on this task's card")?;
-                    // By the card's words, also when the user rewrote them for the note.
-                    let keeping = crate::ledger::lessons::Keeping {
-                        text: text.unwrap_or_else(|| l.text.clone()),
-                        scope,
-                        source: format!("{}, task {}: {}", l.name, t.id, t.title),
-                        cites: l.cites.clone(),
-                        at: now,
-                    };
-                    crate::ledger::lessons::keep(&home, &t, l, keeping)?;
+                    let words = text.as_deref().unwrap_or(&l.text);
+                    let source = format!("{}, task {}: {}", l.name, t.id, t.title);
+                    notes
+                        .keep(words, scope, &source, l.cites.as_deref(), now)?
+                        .1
                 }
-                None => {
-                    notes.keep(
-                        text.as_deref().unwrap_or_default(),
-                        scope,
-                        "the user",
-                        None,
-                        now,
-                    )?;
+                (None, None) => {
+                    let words = text.as_deref().unwrap_or_default();
+                    notes.keep(words, scope, "the user", None, now)?.1
                 }
             }
         }
         "edit" => {
-            notes.edit(
-                id.as_deref().ok_or("name the note")?,
-                text.as_deref(),
-                scope,
-                now,
-            )?;
+            let id = id.as_deref().ok_or("name the note")?;
+            notes.edit(id, text.as_deref(), scope, now)?.1
         }
-        "remove" => notes.remove(id.as_deref().ok_or("name the note")?)?,
+        "remove" => notes.remove(id.as_deref().ok_or("name the note")?)?.1,
         _ => return Err("unknown note operation".into()),
-    }
+    };
     Ok(crate::api::Reply::Notes {
-        notes: notes.list()?,
+        notes: listed(after),
     })
 }
 
@@ -451,7 +560,7 @@ mod tests {
         };
         let kept = notes.keep("Money is integer cents.", scope, "the user", None, 1);
         assert_eq!(
-            kept.unwrap().scope,
+            kept.unwrap().0.scope,
             Scope::Project {
                 project: proj.clone(),
                 area: None
@@ -475,7 +584,7 @@ mod tests {
             project: proj.clone(),
             area: Some("shop".into()),
         };
-        let a = notes
+        let (a, _) = notes
             .keep(
                 "Codes are stored  lower-case:\ncompare lower-case.",
                 here(),
@@ -489,20 +598,10 @@ mod tests {
             ("n1", "Codes are stored lower-case: compare lower-case.")
         );
         // The same lesson accepted again is the same note.
-        assert_eq!(
-            notes
-                .keep(
-                    "Codes are stored lower-case: compare lower-case.",
-                    here(),
-                    "x",
-                    None,
-                    11
-                )
-                .unwrap()
-                .id,
-            "n1"
-        );
-        let b = notes
+        let same = "Codes are stored lower-case: compare lower-case.";
+        let (again, _) = notes.keep(same, here(), "x", None, 11).unwrap();
+        assert_eq!(again.id, "n1");
+        let (b, _) = notes
             .keep(
                 "A test must fail without the fix.",
                 Scope::Role {
@@ -513,11 +612,11 @@ mod tests {
                 20,
             )
             .unwrap();
-        let c = notes
+        let (c, _) = notes
             .keep("Answer in Korean.", Scope::Me, "the user", None, 30)
             .unwrap();
         // A path that leaves the project is never kept as a citation or an area.
-        let d = notes
+        let (d, _) = notes
             .keep(
                 "x",
                 Scope::Project {
@@ -560,7 +659,7 @@ mod tests {
         assert_eq!(quote(&[]), "");
 
         // The user rewrites one and moves it; the cited file goes: the note is flagged and no seat reads it.
-        let edited = notes
+        let (edited, _) = notes
             .edit(&b.id, Some("A test must fail first."), None, 50)
             .unwrap();
         assert_eq!(

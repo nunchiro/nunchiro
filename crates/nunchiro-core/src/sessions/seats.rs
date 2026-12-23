@@ -812,6 +812,9 @@ impl Sessions {
         revision: &str,
         reason: Option<&str>,
     ) -> Result<String, String> {
+        // The card stores only what stands on the task. `owner_items_read` adds the lessons that wait, at each look.
+        let on_task = task.learned.iter().filter(|l| l.id.is_none());
+        let on_task = on_task.cloned().collect();
         let id = self.queue.ask_owner(
             session,
             queue::OwnerAsk::Merge {
@@ -819,7 +822,7 @@ impl Sessions {
                 title: task.title.clone(),
                 place: task.place.clone(),
                 revision: revision.into(),
-                learned: crate::ledger::lessons::for_card(&self.home, &task.id),
+                learned: on_task,
                 reason: reason.map(Into::into),
             },
         )?;
@@ -903,17 +906,19 @@ impl Sessions {
             )
         })
     }
-    /// The lessons on the task's open merge card, as the user sees them; `None` with no card.
-    pub(crate) fn merge_lessons(&self, task: &str) -> Option<Vec<crate::ledger::Lesson>> {
-        self.queue
-            .owner_items()
-            .into_iter()
-            .find_map(|i| match i.owner {
-                Some(queue::OwnerAsk::Merge {
-                    task: t, learned, ..
-                }) if t == task => Some(learned),
-                _ => None,
-            })
+    /// The lessons that stand on the task, as its open merge card `card` shows them; `None` when that card is gone or
+    /// was replaced.
+    pub(crate) fn merge_lessons(
+        &self,
+        card: &str,
+        task: &str,
+    ) -> Option<Vec<crate::ledger::Lesson>> {
+        match self.queue.owner_decision(card)?.owner {
+            Some(queue::OwnerAsk::Merge {
+                task: t, learned, ..
+            }) if t == task => Some(learned),
+            _ => None,
+        }
     }
     /// Ticket 990 slice h: the notes a seat reads, in front of the first prompt a lead sends it. Once per seat.
     pub(crate) fn with_notes(&self, id: &str, text: String) -> String {

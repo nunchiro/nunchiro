@@ -1,8 +1,8 @@
 //! The user's data out and back in (rubric DS5). `nunchiro export <file>` writes the home's own data to one JSON file:
-//! the sessions and their names, the tree of projects, schedules, the rules in force (the ledger), accepted notes, the
-//! lessons that wait, the bots' souls and memory, and the decisions record. `nunchiro import <file>` writes it into a
-//! fresh home. Only the files named here are carried; secrets never are (tokens, accounts and their folders, keys, webhook secrets), and
-//! the file names each one it left out. Words shaped like a secret in the carried text are masked, and counted.
+//! the sessions and their names, the tree of projects, schedules, the rules in force (the ledger), accepted notes and
+//! the lessons that wait (`notes.json`), the bots' souls and memory, and the decisions record. `nunchiro import <file>`
+//! writes it into a fresh home. Only the files named here are carried; secrets never are (tokens, accounts and their
+//! folders, keys, webhook secrets), and the file names each one it left out. Words shaped like a secret in the carried text are masked, and counted.
 //! Past conversations themselves come in through the first-run import (`import`), from the agents' own folders.
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -17,13 +17,12 @@ use std::{
 
 const VERSION: u32 = 1;
 /// The files carried, by their path in the home.
-const FILES: [&str; 9] = [
+const FILES: [&str; 8] = [
     "sessions.json",
     "tree.toml",
     "layout.toml",
     "ledger.json",
     "notes.json",
-    crate::ledger::lessons::FILE,
     "schedules.json",
     "project-notes.json",
     "import.json",

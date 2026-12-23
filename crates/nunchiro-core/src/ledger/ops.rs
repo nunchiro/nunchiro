@@ -311,14 +311,7 @@ pub(crate) fn dispatch(
             }
             r
         }
-        Request::Note {
-            operation,
-            id,
-            text,
-            scope,
-            task,
-            lesson,
-        } => crate::notes::serve(registry, caller, operation, id, text, scope, task, lesson),
+        note @ Request::Note { .. } => crate::notes::serve(registry, caller, note),
         Request::Role {
             operation,
             role,

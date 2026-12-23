@@ -1,19 +1,17 @@
-//! The lessons that wait for the user, in `<home>/lessons-waiting.json` and nowhere else. `task learn` adds one; it
-//! leaves when the user keeps it on the merge card or its task is dropped, never because the list is full.
+//! The lessons that wait for the user: the list `waiting` of `notes.json`, beside the notes, and nowhere else. A lesson
+//! waits if and only if it stands there. `task learn` adds one under a new id; the user's yes or the drop of its task
+//! takes it away. Each of the three is one write of that file, under the lock of `Notes::change`.
 //!
-//! An older core wrote lessons on the task (`Task.learned`). `take_over` copies those here and never changes the
-//! ledger, so an older core still reads them. The copy and its mark in `taken` are one write of one file, and the mark
-//! outlives the entry, so a lesson that was kept or dropped does not come back.
+//! An older core wrote lessons on the task (`Task.learned`). They stay there as long as the ledger keeps the task, and
+//! are kept from its merge card (`notes::serve`).
 use super::redact::sanitize_line;
 use super::{Ledger, Lesson, Task, TaskAsk, View, Who, ops};
 use crate::notes::{self, Note, Notes, Scope};
-use crate::store;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub(crate) const FILE: &str = "lessons-waiting.json";
-const FILE_MAX: u64 = 1 << 20;
+const BYTES_MAX: usize = 1 << 20;
 const WAITING_MAX: usize = 200;
 /// The merge card shows the newest two of its task.
 const CARD_MAX: usize = 2;
@@ -45,197 +43,30 @@ pub(crate) struct Entry {
     pub evidence: Option<String>,
     #[serde(default)]
     pub outside: Outside,
-    /// The user said yes and the note may not be written yet. Such an entry no longer waits; `take_over` finishes it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub keeping: Option<Keeping>,
-    /// Fields of a later build, written back as they were read.
-    #[serde(flatten)]
-    pub more: serde_json::Map<String, serde_json::Value>,
-}
-
-/// The note that the user's yes makes, with their own words when they rewrote the lesson.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Keeping {
-    pub text: String,
-    pub scope: Scope,
-    pub source: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cites: Option<String>,
-    pub at: u64,
-}
-
-impl Keeping {
-    /// The same words in the same scope are one note, so doing this twice is safe.
-    pub(super) fn note(&self, home: &Path) -> Result<(), String> {
-        let cites = self.cites.as_deref();
-        Notes::open(home)
-            .keep(&self.text, self.scope.clone(), &self.source, cites, self.at)
-            .map(drop)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Stored {
-    version: u32,
-    next: u64,
-    entries: Vec<Entry>,
-    /// `mark` of each lesson on a task that was dealt with.
-    // ponytail: never pruned. Only an older core adds lessons to tasks, so it holds a few hundred at most.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    taken: BTreeSet<String>,
-    /// As `Entry::more`, for what must outlive an entry.
-    #[serde(flatten)]
-    more: serde_json::Map<String, serde_json::Value>,
-}
-
-static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Stored {
-    fn holds(&self, task: &str, text: &str) -> bool {
-        self.entries
-            .iter()
-            .any(|e| e.task == task && e.lesson.text == text)
-    }
-
-    /// Adds `entry` under the next id, with its mark; `false` and nothing changed when the list is full.
-    fn push(&mut self, mut entry: Entry, mark: Option<String>) -> bool {
-        let before = self.clone();
-        entry.id = format!("l{}", self.next);
-        self.next += 1;
-        self.entries.push(entry);
-        self.taken.extend(mark);
-        let fits = self.entries.len() <= WAITING_MAX
-            && serde_json::to_vec_pretty(self).is_ok_and(|b| b.len() as u64 <= FILE_MAX);
-        if !fits {
-            *self = before;
-        }
-        fits
-    }
-}
-
-fn mark(task: &str, text: &str) -> String {
-    format!("{task}:{}", store::token_sha256(text))
 }
 
 fn is_dropped(task: &Task) -> bool {
     task.closed.as_ref().is_some_and(|c| c.how == "dropped")
 }
 
-/// Whether an older core kept this lesson of its own from this task's card: `notes::serve` names the seat and the task.
-/// Never asked about an entry: the words of a note do not tell which proposal the user answered.
-fn noted(notes: &[Note], task: &str, lesson: &Lesson) -> bool {
-    let source = notes::line(&format!("{}, task {task}:", lesson.name));
-    let text = notes::line(&lesson.text);
-    notes
-        .iter()
-        .any(|n| n.text == text && n.source.starts_with(&source))
-}
-
-fn read(home: &Path) -> Result<Stored, String> {
-    let left = |e: String| {
-        format!("the list of waiting lessons cannot be read and is left as it is ({FILE}: {e})")
-    };
-    let bytes = match store::open_regular(&home.join(FILE))
-        .and_then(|file| store::read_capped(file, FILE_MAX))
+/// Under the notes lock, before each change: an entry goes when its task is stored as dropped. A ledger that cannot be
+/// read tells nothing, so every entry stays.
+pub(crate) fn leave_dropped(home: &Path, waiting: &mut Vec<Entry>) {
+    if !waiting.is_empty()
+        && let Ok(tasks) = Ledger::open(home).list()
     {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Stored {
-                version: 1,
-                next: 1,
-                entries: vec![],
-                taken: BTreeSet::new(),
-                more: Default::default(),
-            });
-        }
-        Err(e) => return Err(left(e.to_string())),
-    };
-    // The version first: a newer file may have another shape.
-    let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| left(e.to_string()))?;
-    if value["version"] != 1 {
-        return Err(left(format!(
-            "version {}, this build reads 1",
-            value["version"]
-        )));
+        let gone = |e: &Entry| tasks.iter().any(|t| t.id == e.task && is_dropped(t));
+        waiting.retain(|e| !gone(e));
     }
-    serde_json::from_value(value).map_err(|e| left(e.to_string()))
 }
 
-fn change<T>(home: &Path, f: impl FnOnce(&mut Stored) -> Result<T, String>) -> Result<T, String> {
-    let _one = CHANGE
-        .lock()
-        .map_err(|_| "waiting lessons unavailable".to_string())?;
-    let mut stored = read(home)?;
-    let before = stored.clone();
-    let out = f(&mut stored)?;
-    if stored != before {
-        let bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-        store::write_capped(&home.join(FILE), &bytes, FILE_MAX)?;
-    }
-    Ok(out)
+/// At the start: what a crash or a refused write left of a drop.
+pub(crate) fn sweep(home: &Path) -> Result<(), String> {
+    Notes::open(home).change(|_| Ok(())).map(drop)
 }
 
-/// Takes over what an older core left on tasks, and finishes a keep or a drop that a crash cut short.
-pub(crate) fn take_over(home: &Path) -> Result<(), String> {
-    // On its own and first: a notes.json that cannot be read must not leave a lesson neither kept nor waiting.
-    change(home, |s| {
-        s.entries.retain_mut(|e| match e.keeping.take() {
-            Some(keeping) => keeping.note(home).is_err(),
-            None => true,
-        });
-        Ok(())
-    })?;
-    change(home, |s| {
-        let tasks = Ledger::open(home).list()?;
-        let notes = Notes::open(home).all()?;
-        let gone: HashSet<&str> = tasks
-            .iter()
-            .filter(|t| is_dropped(t))
-            .map(|t| t.id.as_str())
-            .collect();
-        s.entries.retain(|e| !gone.contains(e.task.as_str()));
-        for (task, old) in tasks
-            .iter()
-            .flat_map(|t| t.learned.iter().map(move |l| (t, l)))
-        {
-            let mark = mark(&task.id, &old.text);
-            if s.taken.contains(&mark) {
-                continue;
-            }
-            let text = sanitize_line(&old.text, notes::TEXT_MAX);
-            if text.is_empty()
-                || is_dropped(task)
-                || noted(&notes, &task.id, old)
-                || s.holds(&task.id, &text)
-            {
-                s.taken.insert(mark);
-                continue;
-            }
-            let entry = Entry {
-                id: String::new(),
-                project: task.place.clone(),
-                task: task.id.clone(),
-                lesson: Lesson {
-                    text,
-                    ..old.clone()
-                },
-                family: None,
-                evidence: None,
-                outside: Outside::NotKnown,
-                keeping: None,
-                more: Default::default(),
-            };
-            if !s.push(entry, Some(mark)) {
-                break; // the rest wait on their tasks until there is room
-            }
-        }
-        Ok(())
-    })
-}
-
-/// A new proposal for an open task. The same words for the same task are one lesson.
-pub(super) fn add(home: &Path, mut entry: Entry) -> Result<(), String> {
+/// A new proposal for an open task, and its id. The project is the task's as it is stored now, not as the caller saw it.
+pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
     entry.lesson.text = sanitize_line(&entry.lesson.text, notes::TEXT_MAX);
     if entry.lesson.text.is_empty() {
         return Err("a lesson is a line or two".into());
@@ -245,21 +76,30 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<(), String> {
         .evidence
         .map(|e| sanitize_line(&e, notes::TEXT_MAX))
         .filter(|e| !e.is_empty());
-    // An unreadable list is said by `change` below; an unreadable notes.json does not stop a proposal.
-    let _ = take_over(home);
-    change(home, |s| {
+    let notes = Notes::open(home);
+    notes.waiting()?; // unreadable: refused with that reason, as nothing was written yet
+    let added = notes.change(|s| {
         let tasks = Ledger::open(home).list()?;
-        if !tasks
-            .iter()
-            .any(|t| t.id == entry.task && t.closed.is_none())
-        {
-            return Err(format!("no open task {}", entry.task));
+        let task = tasks
+            .into_iter()
+            .find(|t| t.id == entry.task && t.closed.is_none())
+            .ok_or_else(|| format!("no open task {}", entry.task))?;
+        entry.project = task.place;
+        let same = |e: &Entry| e.task == entry.task && e.lesson.text == entry.lesson.text;
+        if s.waiting.iter().any(same) {
+            return Err("this lesson already waits".into());
         }
-        if s.holds(&entry.task, &entry.lesson.text) || s.push(entry, None) {
-            return Ok(());
+        let id = format!("l{}", s.next);
+        entry.id = id.clone();
+        s.next += 1;
+        s.waiting.push(entry);
+        let bytes = serde_json::to_vec(&s.waiting).map_err(|e| e.to_string())?;
+        if s.waiting.len() > WAITING_MAX || bytes.len() > BYTES_MAX {
+            return Err("the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed".into());
         }
-        Err("the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed".into())
-    })
+        Ok(id)
+    });
+    added.map(|(id, _)| id)
 }
 
 /// `task learn`: a lesson is proposed by who learned it, a seat of the task or its lead.
@@ -310,9 +150,10 @@ pub(super) fn propose(
     };
     let entry = Entry {
         id: String::new(),
-        project: task.place.clone(),
+        project: PathBuf::new(),
         task: task.id.clone(),
         lesson: Lesson {
+            id: None,
             text: ask.text.clone(),
             name,
             role,
@@ -322,11 +163,50 @@ pub(super) fn propose(
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
         outside,
-        keeping: None,
-        more: Default::default(),
     };
     add(ctx.home, entry)?;
     Ok(task)
+}
+
+/// The user's yes to the waiting lesson `id`, with their own words when they rewrote it: in one write it leaves the
+/// list and its note is there. The notes as they were just written.
+pub(crate) fn accept(
+    home: &Path,
+    id: &str,
+    text: Option<&str>,
+    scope: Scope,
+    now: u64,
+) -> Result<Vec<Note>, String> {
+    let mut waits = false;
+    let kept = Notes::open(home).change(|s| {
+        let at = s.waiting.iter().position(|e| e.id == id);
+        let at = at.ok_or("this lesson no longer waits")?;
+        waits = true;
+        let tasks = Ledger::open(home).list()?;
+        let e = s.waiting.remove(at);
+        let title = tasks.iter().find(|t| t.id == e.task).map(|t| &t.title);
+        let source = match title {
+            Some(title) => format!("{}, task {}: {title}", e.lesson.name, e.task),
+            None => format!("{}, task {}", e.lesson.name, e.task),
+        };
+        let scope = match scope {
+            // The project may have moved since the card was made.
+            Scope::Project { area, .. } => Scope::Project {
+                project: e.project,
+                area,
+            },
+            scope => scope,
+        };
+        let text = text.unwrap_or(&e.lesson.text);
+        s.keep(text, scope, &source, e.lesson.cites.as_deref(), now)
+    });
+    match kept {
+        Ok((_, all)) => Ok(all),
+        Err(e) if waits && !e.starts_with(notes::UNKNOWN) => {
+            Err(format!("not kept, the lesson still waits: {e}"))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// The open tasks that a ledger change dropped or took away unused. Asked before old closed tasks are cut, so one that
@@ -344,13 +224,18 @@ pub(super) fn dropped(before: &HashMap<String, Task>, after: &[Task]) -> Vec<Str
         .collect()
 }
 
-/// A dropped task's lessons go with it. The drop stands when this fails; the next `take_over` does it again.
+/// A dropped task's lessons go with it, after the ledger's write. The drop stands when this fails; the next change of
+/// the notes does it again.
 pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
     if tasks.is_empty() {
         return;
     }
-    let left = change(home, |s| {
-        s.entries.retain(|e| !tasks.contains(&e.task));
+    let left = Notes::open(home).change(|s| {
+        // A failed move puts the old ledger back, so a task dropped meanwhile can be open again: its lessons stay.
+        let now = Ledger::open(home).list()?;
+        let open = |id: &str| now.iter().any(|t| t.id == id && t.closed.is_none());
+        s.waiting
+            .retain(|e| !tasks.contains(&e.task) || open(&e.task));
         Ok(())
     });
     if let Err(e) = left {
@@ -358,123 +243,39 @@ pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
     }
 }
 
-/// Writes the user's yes on the entry, or takes it away again.
-pub(super) fn set_keeping(home: &Path, id: &str, keeping: Option<Keeping>) -> Result<(), String> {
-    change(home, |s| {
-        if let Some(e) = s.entries.iter_mut().find(|e| e.id == id) {
-            e.keeping = keeping;
-        }
-        Ok(())
+/// The waiting lessons of `task`, oldest first, each with the id that answers it.
+fn of_task(waiting: &[Entry], task: &str) -> Vec<Lesson> {
+    let own = waiting.iter().filter(|e| e.task == task);
+    own.map(|e| Lesson {
+        id: Some(e.id.clone()),
+        ..e.lesson.clone()
     })
+    .collect()
 }
 
-/// The entry that a card's lesson came from: the same proposal, its time and seat too, not only the same words.
-fn id_of(home: &Path, task: &str, lesson: &Lesson) -> Result<Option<String>, String> {
-    let entries = read(home)?.entries;
-    let one = entries
-        .into_iter()
-        .find(|e| e.task == task && e.lesson == *lesson);
-    Ok(one.map(|e| e.id))
-}
-
-/// The note is written: the entry it answers goes.
-fn finish(home: &Path, task: &Task, text: &str, id: Option<String>) -> Result<(), String> {
-    change(home, |s| {
-        s.entries.retain(|e| Some(&e.id) != id.as_ref());
-        if task.learned.iter().any(|l| l.text == text) {
-            s.taken.insert(mark(&task.id, text));
-        }
-        Ok(())
-    })
-}
-
-/// The user's yes to `lesson`, as the merge card of `task` showed it: written on the entry, then the note, then the
-/// entry goes. A refused write does not stop the ones after it; the error says what is true then.
-pub(crate) fn keep(
-    home: &Path,
-    task: &Task,
-    lesson: &Lesson,
-    keeping: Keeping,
-) -> Result<(), String> {
-    answer(home, task, lesson, keeping, |k| k.note(home))
-}
-
-/// `keep` with its middle step open, so a test can come between.
-pub(super) fn answer(
-    home: &Path,
-    task: &Task,
-    lesson: &Lesson,
-    keeping: Keeping,
-    note: impl FnOnce(&Keeping) -> Result<(), String>,
-) -> Result<(), String> {
-    // Cleaned as the note will be: this file holds no secret either.
-    let keeping = Keeping {
-        text: notes::line(&keeping.text),
-        source: notes::line(&keeping.source),
-        cites: keeping.cites.as_deref().and_then(notes::inside),
-        ..keeping
-    };
-    let set = |id: &Option<String>, k| id.as_ref().map_or(Ok(()), |id| set_keeping(home, id, k));
-    let id = id_of(home, &task.id, lesson);
-    let marked = id
-        .as_ref()
-        .is_ok_and(|id| set(id, Some(keeping.clone())).is_ok());
-    if let Err(why) = note(&keeping) {
-        return match id {
-            Ok(None) => Err(format!(
-                "the note was not kept, and the lesson is no longer in the list: {why}"
-            )),
-            Ok(id) if marked && set(&id, None).is_err() => Err(format!(
-                "the note was not kept yet and is tried again later; until then the lesson does not wait: {why}"
-            )),
-            _ => Err(format!(
-                "the note was not kept and the lesson still waits: {why}"
-            )),
-        };
-    }
-    let done = id
-        .or_else(|_| id_of(home, &task.id, lesson))
-        .and_then(|id| finish(home, task, &lesson.text, id));
-    match done {
-        Err(e) if marked => Err(format!(
-            "the note was kept and the lesson no longer waits, but its list was not written: {e}"
-        )),
-        Err(e) => Err(format!(
-            "the note was kept, but the lesson still waits: {e}"
-        )),
-        Ok(()) => Ok(()),
-    }
-}
-
-fn of_task(entries: &[Entry], task: &str) -> Vec<Lesson> {
-    let own = entries
-        .iter()
-        .filter(|e| e.task == task && e.keeping.is_none());
-    let mut own: Vec<Lesson> = own.map(|e| e.lesson.clone()).collect();
-    own.sort_by_key(|l| l.at);
-    own
-}
-
-/// What the merge card of `task` shows: none when the list cannot be read, so a merge never waits for this file.
+/// What the merge card of `task` shows of them now: none when the file cannot be read, so a merge never waits for it.
 pub(crate) fn for_card(home: &Path, task: &str) -> Vec<Lesson> {
-    let mut own = read(home).map_or(vec![], |s| of_task(&s.entries, task));
+    let waiting = Notes::open(home).waiting().unwrap_or_default();
+    let mut own = of_task(&waiting, task);
     own.split_off(own.len().saturating_sub(CARD_MAX))
 }
 
-/// Puts each task's waiting lessons where its readers look (`Task.learned`), in place of what an older core left there.
+/// Puts each task's waiting lessons where its readers look (`Task.learned`), after those that stand on the task.
 pub(super) fn show(home: &Path, views: &mut [View]) {
-    let entries = read(home).map_or(vec![], |s| s.entries);
+    let waiting = Notes::open(home).waiting().unwrap_or_default();
     for v in views {
-        v.task.learned = of_task(&entries, &v.task.id);
+        v.task.learned.extend(of_task(&waiting, &v.task.id));
     }
 }
 
-/// `task lessons`: every waiting lesson of `place` (`None`: of every place), oldest first.
+/// `task lessons`: every waiting lesson of `place` (`None`: of every place), oldest first, then the ones that an older
+/// core left on a task, one line per task.
 pub(super) fn list(home: &Path, place: Option<&Path>) -> Result<String, String> {
-    let _ = take_over(home);
+    let _ = sweep(home);
+    let here = |p: &Path| place.is_none_or(|place| place == p);
     let mut out = String::new();
-    for e in read(home)?.entries {
-        if e.keeping.is_some() || place.is_some_and(|p| p != e.project) {
+    for e in Notes::open(home).waiting()? {
+        if !here(&e.project) {
             continue;
         }
         let l = &e.lesson;
@@ -498,25 +299,14 @@ pub(super) fn list(home: &Path, place: Option<&Path>) -> Result<String, String> 
             out += &format!("  project: {}\n", e.project.display());
         }
     }
+    for t in Ledger::open(home).list()? {
+        if !t.learned.is_empty() && !is_dropped(&t) && here(&t.place) {
+            let said: Vec<&str> = t.learned.iter().map(|l| l.text.as_str()).collect();
+            out += &format!("[task {}, on the task] {}\n", t.id, said.join(" · "));
+        }
+    }
     if out.is_empty() {
         out = "No lessons wait.".into();
     }
     Ok(out.trim_end().to_string())
-}
-
-/// Ticket 1040 (Locate): a moved project's lessons follow it.
-pub(crate) fn locate(home: &Path, from: &Path, to: &Path) -> Result<(), String> {
-    change(home, |s| {
-        for e in &mut s.entries {
-            if let Some(next) = crate::tree::moved_path(&e.project, from, to) {
-                e.project = next;
-            }
-            if let Some(Scope::Project { project, .. }) = e.keeping.as_mut().map(|k| &mut k.scope)
-                && let Some(next) = crate::tree::moved_path(project, from, to)
-            {
-                *project = next;
-            }
-        }
-        Ok(())
-    })
 }

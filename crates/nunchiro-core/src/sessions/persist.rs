@@ -381,8 +381,8 @@ impl Sessions {
         {
             eprintln!("ledger budget retirement failed: {e}");
         }
-        if let Err(e) = crate::ledger::lessons::take_over(&self.home) {
-            eprintln!("lessons on tasks not taken over: {e}");
+        if let Err(e) = crate::ledger::lessons::sweep(&self.home) {
+            eprintln!("lessons of dropped tasks not removed: {e}");
         }
         self.end_pre_lock_home_seats();
         self.close_canary_turns();

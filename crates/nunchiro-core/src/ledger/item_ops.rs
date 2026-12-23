@@ -757,17 +757,47 @@ fn op_answer(
         return Err("only the user may answer an item question".into());
     }
     let task = resolve_item(ledger, who, &ask.id, false)?;
-    if task.closed.is_some() {
-        return Err(format!("task {} is closed", task.id));
-    }
     let ask_id = ask
         .item
         .as_ref()
         .and_then(|p| p.ask_id.as_deref())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("answer requires --ask <ask-id>")?;
+        .filter(|s| !s.is_empty());
     let answer = redact::redact_secrets(&ask.text).trim().to_string();
+    if let Some(ask_id) = ask_id.filter(|id| id.starts_with(crate::room::LEAD_FIRST)) {
+        if answer.chars().count() > crate::queue::DENY_NOTE_MAX {
+            return Err(
+                "an answer holds at most 500 characters: write it to a file and send the path"
+                    .into(),
+            );
+        }
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let card = sessions.queue.card_of_ask(&task.id, ask_id);
+        let item = card.map(String::from).ok_or_else(|| {
+            format!(
+                "item_changed: no question {ask_id} waits for you on task {}",
+                task.id
+            )
+        })?;
+        let answer = crate::queue::Answer::ChooseWith {
+            index: 0,
+            text: answer,
+        };
+        let request = crate::api::ApprovalReq::Answer {
+            item,
+            answer,
+            confirmed: true,
+        };
+        sessions.handle(request.into())?;
+        drop(sessions);
+        return reply_task(registry, home, task);
+    }
+    if task.closed.is_some() {
+        return Err(format!("task {} is closed", task.id));
+    }
+    let ask_id = ask_id.ok_or("answer requires --ask <ask-id>")?;
     if answer.is_empty() {
         return Err("an answer requires non-empty text".into());
     }
@@ -1216,8 +1246,33 @@ fn op_policy(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response 
     })
 }
 
-/// Handles the owner answering an `OwnerAsk::ItemAsk` question in the chat: an option by its index (`Choose`), the
-/// owner's own words (`ChooseWith`, any index: the words are the answer), or the legacy yes (the first option) and no.
+/// The words of the owner's answer to an item question: an option by its index (`Choose`), the owner's own words
+/// (`ChooseWith`, any index: the words are the answer), or the legacy yes (the first option) and no.
+pub(crate) fn item_answer(
+    options: &[String],
+    answer: &crate::queue::Answer,
+) -> Result<String, String> {
+    let text = match answer {
+        crate::queue::Answer::AllowOnce => options
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "approved".into()),
+        crate::queue::Answer::Deny => "declined".into(),
+        crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
+        crate::queue::Answer::Choose { index } => {
+            options.get(*index).cloned().ok_or("no such option")?
+        }
+        crate::queue::Answer::ChooseWith { text, .. } => crate::queue::deny_note(text),
+        crate::queue::Answer::AllowAlways => {
+            return Err("an item question takes an option or your own words".into());
+        }
+    };
+    if text.is_empty() {
+        return Err("an answer requires non-empty text".into());
+    }
+    Ok(redact::redact_secrets(&text).trim().to_string())
+}
+
 pub(crate) fn answer_item_ask(
     sessions: &mut crate::sessions::Sessions,
     decision_id: &str,
@@ -1235,27 +1290,9 @@ pub(crate) fn answer_item_ask(
     else {
         return Ok(None);
     };
-    let reply_text = match answer {
-        crate::queue::Answer::AllowOnce => options
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "approved".into()),
-        crate::queue::Answer::Deny => "declined".into(),
-        crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
-        crate::queue::Answer::Choose { index } => {
-            options.get(*index).cloned().ok_or("no such option")?
-        }
-        crate::queue::Answer::ChooseWith { text, .. } => crate::queue::deny_note(text),
-        crate::queue::Answer::AllowAlways => {
-            return Err("an item question takes an option or your own words".into());
-        }
-    };
-    if reply_text.is_empty() {
-        return Err("an answer requires non-empty text".into());
-    }
+    let answer_clean = item_answer(&options, answer)?;
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(sessions.home());
-    let answer_clean = redact::redact_secrets(&reply_text).trim().to_string();
     let lead = ledger
         .list()?
         .into_iter()
@@ -1308,7 +1345,9 @@ pub(crate) struct DeriveFacts<'a> {
     pub writer_unsettled: bool,
     pub in_review: bool,
     pub review_stale: bool,
+    pub lead_wait: bool,
 }
+pub(crate) const LEAD_WAIT: &str = "waits for its Lead";
 
 /// Unified derived §3.3 status, explanation, next actor, and optional wait note.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1317,6 +1356,7 @@ pub(crate) struct DerivedStatus {
     pub why: String,
     pub next_actor: &'static str,
     pub wait_note: Option<String>,
+    pub lead_wait: bool,
 }
 
 /// Derives a Work Item's status in exact §3.3 priority order:
@@ -1333,6 +1373,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why: format!("closed ({})", c.how),
             next_actor: "none",
             wait_note: None,
+            lead_wait: false,
         };
     }
     let owner_held = task.custody.holder == CustodyHolder::Owner;
@@ -1342,6 +1383,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why,
             next_actor: "owner",
             wait_note: None,
+            lead_wait: false,
         };
     }
     if let Some((why, note)) = derive_wait(task, facts.blockers, facts.review_stale) {
@@ -1350,6 +1392,16 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why,
             next_actor: if owner_held { "owner" } else { "external" },
             wait_note: Some(note),
+            lead_wait: false,
+        };
+    }
+    if facts.lead_wait {
+        return DerivedStatus {
+            status: "waiting",
+            why: LEAD_WAIT.into(),
+            next_actor: "coordinator",
+            wait_note: Some(LEAD_WAIT.into()),
+            lead_wait: true,
         };
     }
     if facts.any_working || facts.writer_unsettled {
@@ -1365,6 +1417,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             why: why.into(),
             next_actor: if owner_held { "owner" } else { "writer" },
             wait_note: None,
+            lead_wait: false,
         };
     }
     if facts.in_review {
@@ -1377,6 +1430,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
             },
             next_actor: if owner_held { "owner" } else { "coordinator" },
             wait_note: None,
+            lead_wait: false,
         };
     }
     DerivedStatus {
@@ -1388,6 +1442,7 @@ pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> Derive
         },
         next_actor: if owner_held { "owner" } else { "coordinator" },
         wait_note: None,
+        lead_wait: false,
     }
 }
 
@@ -1528,6 +1583,11 @@ fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> Derived
             writer_unsettled,
             in_review,
             review_stale: v.stale,
+            lead_wait: !any_working
+                && t.seats.iter().any(|s| {
+                    now.get(&s.session)
+                        .is_some_and(|n| n.live && n.state == "asks_lead")
+                }),
         },
     )
 }

@@ -531,7 +531,9 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
             let kind = owner_kind(ask);
             let tier = wire_tier(owner_tier(ask, &kind));
             let title = match ask {
-                OwnerAsk::ItemAsk { task, title, .. } => format!("Task {task} ({title}) asks you:"),
+                OwnerAsk::ItemAsk { task, title, .. } => {
+                    format!("{} asks you:", super::owner::item_name(task, title))
+                }
                 OwnerAsk::Design { .. } => "The coordinator asks you:".to_string(),
                 _ if shape == Shape::Unknown => super::owner::UNKNOWN_ASK.to_string(),
                 _ => d.text.clone(),

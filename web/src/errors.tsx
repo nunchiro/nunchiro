@@ -159,6 +159,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^(model switch in progress|a model switch is already running for this session|a mode change is already running for this session)$/, 'err.c.modelBusy'],
   [/^(the agent is working; switch when it is idle|a prompt is being submitted; switch when it is idle|Claude is still answering an earlier message; switch when it is idle)$/, 'err.c.agentBusy'],
   [/^(agent is not running|session is not running|the session ended)$/, 'err.session', 'err.session.todo'],
+  [/^the worker that asked is closed: your answer was not given$/, 'err.session'],
   [/^(Codex's input box is not on the screen|Claude is not at its prompt|agent is not at its composer)/, 'err.c.notReady'],
   [/^bypass permissions is turned off by Claude's settings/, 'err.c.bypassOff'],
   [/^Allow Full access is off/, 'err.c.fullAccessLocked'],

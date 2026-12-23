@@ -26,6 +26,7 @@ pub(super) struct Derived {
     pub why: String,
     pub next_actor: &'static str,
     pub wait_note: Option<String>,
+    pub lead_wait: bool,
     pub stale: bool,
     pub review_stale: bool,
 }
@@ -54,6 +55,11 @@ pub(super) fn derive_code(
             writer_unsettled,
             in_review: phase == State::Review,
             review_stale,
+            lead_wait: !any_working
+                && task.seats.iter().any(|seat| {
+                    let mut s = sessions.iter();
+                    s.any(|s| s.id == seat.session && waits_for_lead(s))
+                }),
         },
     );
     let board_state = status_board_state(core.status);
@@ -74,9 +80,14 @@ pub(super) fn derive_code(
         why,
         next_actor: core.next_actor,
         wait_note: core.wait_note,
+        lead_wait: core.lead_wait,
         review_stale,
         stale: task.closed.is_none() && stale,
     }
+}
+
+pub(super) fn waits_for_lead(s: &Session) -> bool {
+    s.attention.asking && !s.attention.working
 }
 
 fn seat_is_stale(task: &Task, sessions: &[Session]) -> bool {
@@ -719,7 +730,7 @@ fn build_item_card(
         "can_undo": meta.is_some_and(|m| m.undo.is_some()),
         "item_status": item_status, "is_code_item": is_code, "links": task.links,
         "custody": task.custody, "next_actor": derived.next_actor, "why": derived.why,
-        "workers": workers_json, "wait_note": derived.wait_note, "pin": active_pin,
+        "workers": workers_json, "wait_note": derived.wait_note, "lead_wait": derived.lead_wait, "pin": active_pin,
         "receipt_by": task.receipt.as_ref().map(|r| r.by),
         "item_events": item_events(task),
         "open_work": open_work_summary(task, all, &collapsed),

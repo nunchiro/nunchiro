@@ -1169,7 +1169,10 @@ impl Sessions {
     }
     /// V2.5-35: every board request, under the registry lock, with the live sessions the rights check reads.
     pub(super) fn board(&self, writer: crate::board::rights::Writer, request: Request) -> Response {
-        let sessions = self.snapshot_sessions();
+        let mut sessions = self.snapshot_sessions();
+        for s in &mut sessions {
+            s.attention.waiting |= super::room::waits_for_owner(self, &s.id);
+        }
         let merging: Vec<String> = self
             .queue
             .owner_items()

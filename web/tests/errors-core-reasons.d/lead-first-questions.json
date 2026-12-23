@@ -1,0 +1,8 @@
+{
+  "this question was answered already or went to the owner": "internal: the room log's own check before a line of a question; the callers answer with their own words",
+  "the Lead cannot be asked now": "internal: why a question goes to the person instead; no caller hands it on",
+  "the question does not fit on a card": "internal: why a question goes to the person instead; no caller hands it on",
+  "empty answer": "agent: only the Lead's `nunchiro agent reply` to a worker's question gets it",
+  "not taken: {}. {}": "agent: only the Lead's `nunchiro agent reply` to a worker's question gets it",
+  "an answer holds at most 500 characters: write it to a file and send the path": "cli: only `nunchiro task answer` gets it; a card's own field stops at the limit"
+}

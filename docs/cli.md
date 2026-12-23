@@ -570,6 +570,36 @@ the core's record, never a hook payload field. These keep today's path, where th
 with no parent, a parent that is a shell tab or has ended, an ask the guards refuse (a child's thread stops at 6 agent
 messages), and a hook that reaches the core too late for the deny to get back to the agent (1.2 s after the hook
 started). When the deny's reply cannot be written, the person gets the question too, and the ask stays in the log.
+
+Lead first: when the project has a live Lead (Claude, Codex or ACP), such a question goes to that Lead instead. Only a
+question of the agent's question tool goes this way; `task ask` goes to the owner. The worker's open task decides the
+project; only a worker without an open task is heard through its parent, and only when that parent is the Lead. The
+question is a room `ask` in a thread of its own and does not appear in Decisions. It starts with a header of the core
+(the text is the worker's, whether the worker read outside content); every line of the worker's text starts with `> `,
+and so does every line of the answer. The Lead gets the line `a question of a worker waits for you: run nunchiro agent
+check`: a Claude Lead in a turn takes it into the turn, any other Lead gets it when its turn ends. The core never
+presses Esc and never cancels a turn for it. The Lead answers with `nunchiro agent reply <id> "<an option, its number or
+your words>"`; the worker reads "The Lead answered your question: ...". `nunchiro agent reply <id> "ask the owner"`
+passes it on. The question moves to Decisions once, and from then on only the owner answers it: 3 minutes after the line
+reached the Lead, 10 minutes after the Lead was asked when the line did not reach it, or at once when somebody takes the
+line back, when the Lead stops, fails, is at its usage limit, waits on a card itself or has text in its input box, when
+the owner takes the task, when the project has no live Lead any more or one that reads another room, when the worker
+ends, or when its task changes in any way (also away and back). A line that has not reached the Lead is taken back. If
+the Lead is in one of these states when the question is asked, the person gets it as without a Lead. The question of a
+worker that is closed is withdrawn.
+The room log is the only record. After a stop of the core, or when the project gets another Lead (also away and back),
+the present Lead is asked again: a new message with a new id and a new time limit, at most 3 messages for a question,
+then it goes to the owner. Only the newest id takes an answer; a reply to an older one says what happened. When the
+refusal could not be written to the worker's tool, the person gets the question as without a Lead and the Lead's is
+withdrawn. When the core stops between the message to the Lead and that refusal, the question can be with the Lead and
+in Decisions; it is never lost. A room log that cannot be read is tried again. While the task file cannot be read, the
+Lead cannot answer and the question stays where it is; only the time of the Lead goes on. While a failed line cannot be
+cut off from it, nothing happens to its questions, and `agent reply` says "not certain, check again in a moment". The
+same question asked again while it is open is still one question. A planned restart waits for the questions that are
+with the Lead, but only 10 minutes for a log that takes no line. At most 256 questions are open at a time; more, and a
+question too long for a card, go to the person as without a Lead. No agent can write to the thread of such a question.
+The 30-minute `timeout` event does not apply to these asks. While it waits, the Board shows "waits for its Lead" on the
+task or session. A question that needs more than accept or decline over ACP stays with the person.
 Limit for Codex (ticket 589, live Codex 0.161.0; ticket 690): Nunchiro gives a Codex session its hooks only when no
 `hooks.json` or `plugins` exists in the Codex home or any `.codex` folder above the project, and each `config.toml`
 there holds only what Codex writes itself: `[projects."<dir>"]` tables with only `trust_level` (the folder-trust
@@ -1124,9 +1154,13 @@ Clears the open external wait on the item and bumps `seq`.
 
 ### `nunchiro task ask <id> "<question>" [--accept "<option>"]...`
 Records an open owner question on the item (redacting secrets before write) and raises one Decision card for the owner.
+It goes to the owner also while the project has a live Lead: only a question of the agent's question tool goes to the
+Lead first (see "Lead first" above).
 
 ### `nunchiro task answer <id> --ask <ask-id> "<answer>"`
 Owner-only. Answers the open ask matching `<ask-id>`, clears the ask and its Decision card, and enqueues an atomic owed wake. Refused with `item_changed` if `<ask-id>` is stale or no ask is open.
+An id `lf-<uuid>` answers the card of a question of the agent's question tool that went to the Lead first, also on a
+closed task; the text holds at most 500 characters. That card stands beside the item's own question.
 
 ### `nunchiro task link <id> pr:<owner/repo#n>|file:<path>|url:<url>`
 Attaches a deduplicated link to the item (up to 64 links; URL credentials are redacted before write).

@@ -450,6 +450,12 @@ impl Team {
             .map_err(|_| "team store unavailable".to_string())?;
         self.save_locked(id, next)
     }
+    pub(crate) fn hold_still<T>(&self, f: impl FnOnce() -> T) -> Result<T, String> {
+        let _one = CHANGE
+            .lock()
+            .map_err(|_| "team store unavailable".to_string())?;
+        Ok(f())
+    }
     /// Saves the teammate and updates `reach.json` for its exact saved/generated ID under `CHANGE`.
     fn save_with_reach(
         &self,

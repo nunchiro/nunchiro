@@ -664,3 +664,362 @@ fn a_clock_set_back_and_corrected_sends_no_early_alert() {
     let to_w = Some(To::Seat("w".into()));
     assert_eq!(lines(&w, &mut mem, fixed, fixed + 25 * M), [(40, 1, to_w)]);
 }
+
+/// The passes of these tests share `MEMORY`: one core at a time.
+static ONE_CORE: Mutex<()> = Mutex::new(());
+
+/// Starts a session on `home`'s idle script.
+fn start_idle(core: &mut crate::sessions::Sessions, home: &Path, label: &str) -> String {
+    let mut launch = core
+        .launch(crate::api::StartSession {
+            account: None,
+            kind: crate::api::AgentKind::Shell,
+            project: home.join("proj"),
+            worktree: false,
+            label: label.into(),
+            args: vec![home.join("idle.sh").to_str().unwrap().into()],
+            model: None,
+            effort: None,
+            resume: None,
+            permission_mode: None,
+        })
+        .prepare()
+        .unwrap();
+    let id = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    id
+}
+
+/// A core with a live worker on an open task of a place with auto-advance on, watched by the real pass.
+struct Floor {
+    home: PathBuf,
+    registry: Mutex<crate::sessions::Sessions>,
+    worker: String,
+    lead: Option<String>,
+    task: String,
+    now: u64,
+    _one: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Floor {
+    /// `lead_here`: the task's lead has a seat on this Mac; else its key names none here (it works on another Mac).
+    fn new(tag: &str, lead_here: bool) -> Self {
+        let one = ONE_CORE.lock().unwrap_or_else(|e| e.into_inner());
+        *MEMORY.lock().unwrap_or_else(|e| e.into_inner()) = Memory::default();
+        let home = scratch(tag);
+        let proj = home.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let script = home.join("idle.sh");
+        fs::write(&script, "#!/bin/sh\nstty raw -echo\nexec sleep 60\n").unwrap();
+        fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let mut core = crate::sessions::Sessions::open(&home).unwrap();
+        let worker = start_idle(&mut core, &home, "Builder");
+        let lead = lead_here.then(|| start_idle(&mut core, &home, "Lead"));
+        let ledger = Ledger::open(&home);
+        ledger
+            .set_rule(&proj, |p| {
+                (p.auto, p.coordinator) = (true, lead.clone());
+                Ok(())
+            })
+            .unwrap();
+        let key = lead.as_deref().unwrap_or("lead-on-another-mac");
+        let (task, _) = ledger
+            .make(&proj, Some(key), "Fix parser", &[], false, 1)
+            .unwrap();
+        let seats = sample_task("t", &proj, None, &[(&worker, true)]).seats;
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.seats = seats.clone();
+                Ok(true)
+            })
+            .unwrap();
+        Self {
+            home,
+            registry: Mutex::new(core),
+            worker,
+            lead,
+            task: task.id,
+            now: crate::queue::now_ms(),
+            _one: one,
+        }
+    }
+    /// The worker's turn starts (`true`) or ends cleanly (`false`), as the queue records it.
+    fn turn(&self, working: bool) {
+        self.turn_of(&self.worker, working);
+    }
+    fn turn_of(&self, id: &str, working: bool) {
+        let mut core = self.registry.lock().unwrap();
+        core.queue.acp_turn(id, working).unwrap();
+    }
+    fn edit(&self, change: impl Fn(&mut Task)) {
+        let ledger = Ledger::open(&self.home);
+        ledger
+            .change_task_with_wakes(&self.task, |t, _| {
+                change(t);
+                Ok(true)
+            })
+            .unwrap();
+    }
+    /// The Digest lines of the task.
+    fn digest(&self) -> Vec<String> {
+        let all = Ledger::open(&self.home).list().unwrap();
+        let task = all.into_iter().find(|t| t.id == self.task).unwrap();
+        let lines = task.history.into_iter();
+        let lines = lines.filter(|h| h.kind == "watch_digest");
+        lines.map(|h| h.note).collect()
+    }
+    fn lead_lines(&self) -> Vec<String> {
+        self.told(self.lead.as_ref().unwrap())
+    }
+    /// The worker's screen shows a usage limit that resets in about two hours (`true`), or no longer (`false`).
+    fn limit(&self, shown: bool) {
+        let now = crate::queue::now_ms() as i64 / 1000;
+        let hour = (now / 3600 + 2) % 24;
+        let (h, half) = ((hour + 11) % 12 + 1, if hour < 12 { "am" } else { "pm" });
+        let line = format!("You've hit your 5-hour limit \u{b7} resets {h}{half} (UTC)");
+        crate::usage::observe_limit(
+            &self.home,
+            &self.worker,
+            crate::api::AgentKind::Claude,
+            None,
+            if shown { &line } else { "" },
+            now,
+            &|_| 0,
+        );
+        let core = self.registry.lock().unwrap();
+        assert_eq!(core.quota_until(&self.worker).is_some(), shown);
+    }
+    /// The real pass every 30 s for `minutes` of its own clock.
+    fn watch_for(&mut self, minutes: u64) {
+        for _ in 0..minutes * M / EVERY_MS {
+            self.now += EVERY_MS;
+            pass_in_mode(&self.registry, &self.home, Mode::Live, self.now);
+        }
+    }
+    /// The core's lines sent to session `id`.
+    fn told(&self, id: &str) -> Vec<String> {
+        let meta = self.registry.lock().unwrap().session_meta(id).unwrap();
+        let rows = meta.send_log.iter().chain(&meta.send_queue);
+        rows.map(|s| s.content.clone()).collect()
+    }
+}
+
+impl Drop for Floor {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
+#[test]
+fn a_finished_worker_whose_lead_is_on_another_mac_gets_no_note() {
+    let mut floor = Floor::new("done-far", false);
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(90);
+    assert_eq!(floor.told(&floor.worker), Vec::<String>::new());
+}
+
+#[test]
+fn a_finished_worker_is_told_to_its_lead_once() {
+    let mut floor = Floor::new("done-here", true);
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(90);
+    assert_eq!(floor.told(&floor.worker), Vec::<String>::new());
+    let lead = floor.told(floor.lead.as_ref().unwrap());
+    assert_eq!(lead.len(), 1, "{lead:?}");
+    assert!(
+        lead[0].contains(&floor.task) && lead[0].contains("ended its turn"),
+        "{lead:?}"
+    );
+}
+
+#[test]
+fn a_finished_lead_that_is_its_own_worker_is_not_told_of_itself() {
+    let mut floor = Floor::new("done-self", false);
+    let (ledger, worker) = (Ledger::open(&floor.home), floor.worker.clone());
+    ledger
+        .set_rule(&floor.home.join("proj"), |p| {
+            p.coordinator = Some(worker.clone());
+            Ok(())
+        })
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&floor.task, |t, _| {
+            t.lead = Some(worker.clone());
+            Ok(true)
+        })
+        .unwrap();
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(90);
+    assert_eq!(floor.told(&floor.worker), Vec::<String>::new());
+    assert_eq!(floor.digest().len(), 1, "{:?}", floor.digest());
+}
+
+/// A resumed run keeps the turn count of the run before it, which may have stopped in the middle of a turn.
+#[test]
+fn a_resumed_run_has_no_ended_turn_before_its_own_turn_ends() {
+    let floor = Floor::new("resumed", false);
+    floor.turn(true);
+    floor.turn(false);
+    let core = floor.registry.lock().unwrap();
+    let turn = core.queue.attention(&floor.worker);
+    let run = core.session_meta(&floor.worker).unwrap();
+    assert!(ended_turn(&turn, run.started_at).is_some());
+    assert_eq!(ended_turn(&turn, Some(turn.working_since + 1)), None);
+}
+
+/// No turn of it ever ended: it stopped in the middle, or never began.
+#[test]
+fn a_worker_without_a_clean_end_still_gets_the_note() {
+    for hangs in [false, true] {
+        let mut floor = Floor::new("no-end", true);
+        if hangs {
+            floor.turn(true);
+        }
+        floor.watch_for(28);
+        let told = floor.told(&floor.worker);
+        assert_eq!(told.len(), 1, "hangs {hangs}: {told:?}");
+        assert!(told[0].contains("Continue, commit"), "{told:?}");
+    }
+}
+
+#[test]
+fn a_new_turn_after_the_clean_end_is_watched_again() {
+    let mut floor = Floor::new("again", false);
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(5);
+    floor.turn(true);
+    floor.watch_for(30);
+    let told = floor.told(&floor.worker);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("Continue, commit"), "{told:?}");
+}
+
+/// An ACP turn that ends in an error reaches the queue as `acp_turn(id, false)`, as a clean end does.
+#[test]
+fn a_failed_turn_with_no_lead_here_gets_one_digest_line() {
+    let mut floor = Floor::new("failed-far", false);
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(90);
+    assert_eq!(floor.told(&floor.worker), Vec::<String>::new());
+    let digest = floor.digest();
+    assert_eq!(digest.len(), 1, "{digest:?}");
+    assert!(digest[0].contains("ended its turn"), "{digest:?}");
+    // The next ended turn is news again, though its line reads the same.
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(90);
+    assert_eq!(floor.digest().len(), 2, "{:?}", floor.digest());
+}
+
+#[test]
+fn a_hold_after_the_line_does_not_repeat_it() {
+    let mut floor = Floor::new("hold", true);
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(30);
+    assert_eq!(floor.lead_lines().len(), 1);
+    floor.limit(true);
+    floor.watch_for(5);
+    floor.limit(false);
+    floor.watch_for(60);
+    assert_eq!(floor.lead_lines().len(), 1, "{:?}", floor.lead_lines());
+    assert_eq!(floor.told(&floor.worker), Vec::<String>::new());
+}
+
+#[test]
+fn an_owner_card_after_the_line_does_not_repeat_it() {
+    let mut floor = Floor::new("card", true);
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(30);
+    assert_eq!(floor.lead_lines().len(), 1);
+    floor.edit(|t| {
+        t.ask = Some(crate::ledger::Ask::new("q1", "Which one?", vec![], "w", 1).unwrap());
+    });
+    floor.watch_for(5);
+    floor.edit(|t| t.ask = None);
+    floor.watch_for(60);
+    assert_eq!(floor.lead_lines().len(), 1, "{:?}", floor.lead_lines());
+}
+
+/// A review's own lines in between take the place of the stored episode, and the revision may move.
+#[test]
+fn a_review_after_the_line_does_not_repeat_it() {
+    let mut floor = Floor::new("review", true);
+    floor.turn(true);
+    floor.turn(false);
+    floor.watch_for(30);
+    floor.edit(|t| {
+        t.review = Some(
+            serde_json::from_value(serde_json::json!({
+                "pass": false, "by": "r", "name": "Reviewer", "revision": "", "at": 1
+            }))
+            .unwrap(),
+        );
+    });
+    floor.watch_for(30);
+    floor.edit(|t| t.review = None);
+    floor.watch_for(60);
+    let told = floor.lead_lines();
+    let ended = told.iter().filter(|l| l.contains("its worker")).count();
+    assert_eq!((ended, told.len()), (1, 2), "{told:?}");
+}
+
+#[test]
+fn a_turn_from_before_the_seat_does_not_count_for_the_new_task() {
+    let mut floor = Floor::new("second", true);
+    floor.turn(true);
+    floor.turn(false);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let ledger = Ledger::open(&floor.home);
+    ledger.close(&floor.task, "done", 1).unwrap();
+    let proj = floor.home.join("proj");
+    let (task, _) = ledger
+        .make(&proj, floor.lead.as_deref(), "Second", &[], false, 1)
+        .unwrap();
+    floor.task = task.id;
+    let mut seats = sample_task("t", &proj, None, &[(&floor.worker, true)]).seats;
+    seats[0].at = crate::queue::now_ms();
+    floor.edit(|t| t.seats = seats.clone());
+    floor.watch_for(28);
+    let told = floor.told(&floor.worker);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("Continue, commit"), "{told:?}");
+    assert_eq!(floor.lead_lines(), Vec::<String>::new());
+}
+
+#[test]
+fn the_line_waits_until_every_live_writer_ended_its_turn() {
+    for quiet_is_last in [false, true] {
+        let mut floor = Floor::new("two", true);
+        let second = start_idle(&mut floor.registry.lock().unwrap(), &floor.home, "Second");
+        let proj = floor.home.join("proj");
+        let pair = if quiet_is_last {
+            [(floor.worker.as_str(), true), (second.as_str(), true)]
+        } else {
+            [(second.as_str(), true), (floor.worker.as_str(), true)]
+        };
+        let mut seats = sample_task("t", &proj, None, &pair).seats;
+        seats[usize::from(quiet_is_last)].name = "Second".into();
+        floor.edit(|t| t.seats = seats.clone());
+        floor.turn(true);
+        floor.turn(false);
+        floor.turn_of(&second, true);
+        floor.watch_for(40);
+        assert_eq!(floor.told(&floor.worker), Vec::<String>::new());
+        let (note, parent) = (floor.told(&second), floor.lead_lines());
+        assert_eq!((note.len(), parent.len()), (1, 1), "{note:?} {parent:?}");
+        assert!(note[0].contains("Continue, commit"), "{note:?}");
+        assert!(parent[0].contains("after A1 on Second"), "{parent:?}");
+        floor.turn_of(&second, false);
+        floor.watch_for(60);
+        let lead = floor.lead_lines();
+        assert_eq!(lead.len(), 2, "{lead:?}");
+        assert!(lead[1].contains("ended its turn"), "{lead:?}");
+    }
+}

@@ -799,7 +799,7 @@ fn commit_failover(
     if sessions.seat_now(&plan.old_id).live {
         return Err("session holder did not answer; the agent still runs".into());
     }
-    let mut session = prepared.replace(&mut sessions, &plan.old_id)?;
+    let mut session = replace_run(&mut sessions, prepared, &plan.old_id)?;
     prepared.committed = true;
     restore_failover_meta(&mut sessions, &mut session, plan);
     let breaker_reset = match ledger.reseat_failover(
@@ -968,6 +968,38 @@ fn stop_prior_seat(sessions: &mut Sessions, old_id: &str, owner: bool) -> Result
     }
     super::hands_steer::release(&mut sessions.queue, old_id);
     Ok(())
+}
+
+/// Starts the run that replaces `old_id`. Codex starts a new conversation, so the replaced run's row stays: without the
+/// mark it no longer proves the right of a Lead on another Mac to a restarted core (`wake::forwarded_link`). Its parent
+/// stays, a repeated start finds the row by it. A run with no such Lead keeps the mark: it alone says that the row came
+/// from another Mac. The mark goes before the start, so no save holds both the replacement and the old right.
+fn replace_run(
+    sessions: &mut Sessions,
+    prepared: &Launch,
+    old_id: &str,
+) -> Result<Session, String> {
+    let given = sessions.entries.get_mut(old_id).filter(|old| {
+        old.meta.remote_worker
+            && (old.meta.parent.as_deref())
+                .is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
+    });
+    let unmarked = given.map(|old| old.meta.remote_worker = false).is_some();
+    let started = prepared.replace(sessions, old_id);
+    if started.is_err()
+        && unmarked
+        && let Some(old) = sessions.entries.get_mut(old_id)
+    {
+        // Nothing replaced it. The launch record may have been saved without the mark; a save that fails is retried.
+        old.meta.remote_worker = true;
+        sessions
+            .unsaved
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Err(e) = sessions.save_unsaved() {
+            eprintln!("session {old_id}: failed account move not saved yet: {e}");
+        }
+    }
+    started
 }
 
 fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &Plan) {

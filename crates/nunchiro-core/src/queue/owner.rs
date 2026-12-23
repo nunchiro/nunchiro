@@ -658,7 +658,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
         OwnerAsk::Roadmap { .. } | OwnerAsk::Design { .. } => crate::project_notes::card_text(ask),
         OwnerAsk::ItemAsk {
             task, title, text, ..
-        } => format!("Task {task} ({title}): {text}"),
+        } => format!("{}: {text}", item_name(task, title)),
         OwnerAsk::SealAgentBrowser => "Agent browsers share your logins today. Seal them?".into(),
         OwnerAsk::SkillDiff { name, revert, .. } => {
             if *revert {
@@ -760,6 +760,20 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
+pub(super) fn item_name(task: &str, title: &str) -> String {
+    match task {
+        "" => title.into(),
+        _ => format!("Task {task} ({title})"),
+    }
+}
+
+fn same_item_ask((task, id): (&str, &str), (t, a): (&str, &str)) -> bool {
+    let alone = [id, a]
+        .iter()
+        .any(|id| id.starts_with(crate::room::LEAD_FIRST));
+    task == t && (!alone || id == a)
+}
+
 fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
     match (&i.owner, ask) {
         (Some(OwnerAsk::ConfigChange { .. }), OwnerAsk::ConfigChange { .. }) => {
@@ -784,8 +798,13 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
             i.session_id == session && folder == f
         }
         (Some(OwnerAsk::Merge { task, .. }), OwnerAsk::Merge { task: t, .. })
-        | (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. })
-        | (Some(OwnerAsk::ItemAsk { task, .. }), OwnerAsk::ItemAsk { task: t, .. }) => task == t,
+        | (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. }) => task == t,
+        (
+            Some(OwnerAsk::ItemAsk { task, ask_id, .. }),
+            OwnerAsk::ItemAsk {
+                task: t, ask_id: a, ..
+            },
+        ) => same_item_ask((task, ask_id), (t, a)),
         (Some(OwnerAsk::Goal { place, .. }), OwnerAsk::Goal { place: p, .. }) => place == p,
         (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => {
             i.session_id == session && hash == h
@@ -935,6 +954,10 @@ fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     }
 }
 
+pub(crate) fn card_fits(ask: &OwnerAsk) -> bool {
+    owner_text(ask).len() <= super::OWNER_TEXT
+}
+
 impl Queue {
     /// The core home this queue is stored in.
     pub(crate) fn home(&self) -> &Path {
@@ -942,6 +965,10 @@ impl Queue {
     }
     // v1a-23: owner items. One per subject (a new hash replaces the old ask) or per project; never a session item,
     // so `decision` (the only lookup session callers reach) cannot find them.
+    pub(crate) fn card_of_ask(&self, task: &str, ask: &str) -> Option<&str> {
+        let mine = |i: &&Decision| matches!(&i.owner, Some(OwnerAsk::ItemAsk { task: t, ask_id, .. }) if t == task && ask_id == ask);
+        self.disk.owner.iter().find(mine).map(|i| i.id.as_str())
+    }
     pub fn owner_items(&self) -> Vec<Decision> {
         self.disk.owner.iter().map(|i| self.with_yes(i)).collect()
     }

@@ -33,6 +33,8 @@ regexes = [
   '''^sk-live-SECRET123$''',
   # crates/nunchiro-core/src/chat/recall/tests.rs (generic-api-key)
   '''^sk-proj-abcdefghijklmnop1234$''',
+  # crates/nunchiro-core/src/sessions/room/tests/lead_first/answer.rs (github-pat)
+  '''^ghp_0123456789abcdefghijABCDEFGHIJ012345$''',
   # crates/nunchiro-core/src/chat/recall/tests.rs (private-key): each fake key block by its made-up body, which a real
   # key never holds; the block itself spans lines, so its exact text is no one-line value
   '''\\nQyNTUxOQAAACDsecretbody\\n''',

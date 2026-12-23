@@ -1,0 +1,1 @@
+- When Nunchiro restarts on another Mac, a lead on this Mac keeps the workers it started there: it can still read, prompt and close them.

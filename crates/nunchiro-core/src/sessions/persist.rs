@@ -382,6 +382,7 @@ impl Sessions {
         Ok(sessions)
     }
     fn post_open_cleanup(&mut self, existing_install: bool) {
+        room::start(self);
         super::seats::reconcile_briefs(self);
         if let Err(e) = crate::ledger::Ledger::open(&self.home).retire_budget_caps(queue::now_ms())
         {
@@ -453,6 +454,8 @@ impl Sessions {
         self.changed();
         #[cfg(test)]
         self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(test)]
+        crate::room::faults::save()?;
         // V2-1b: after `exit` the file keeps what the next core reattaches.
         if self.left {
             return Ok(());
@@ -522,6 +525,8 @@ impl Sessions {
             .chain(&pending)
             .collect();
         store::save_rows(&self.home, &rows, &live, &self.token_origins.conversations)?;
+        #[cfg(test)]
+        AFTER_SAVE.with_borrow_mut(|look| look.iter_mut().for_each(|look| look(&self.home)));
         self.persist_new_install_agent_default();
         // Ticket 1073: the conversations of the rows (and of the one in its close window) are Nunchiro's; logged, not
         // fatal: a lost write only lets History call that conversation "started in a terminal" after its close.
@@ -597,6 +602,15 @@ impl Sessions {
             }
         }
     }
+}
+
+#[cfg(test)]
+type Look = Box<dyn FnMut(&Path)>;
+#[cfg(test)]
+thread_local! {
+    /// A test's look at the home right after each save of its thread, before anything later is written.
+    pub(super) static AFTER_SAVE: std::cell::RefCell<Option<Look>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn note_replayed_outside(

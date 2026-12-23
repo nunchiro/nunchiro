@@ -3,13 +3,21 @@
 //! send-when-ready queue; the body never goes to a terminal.
 use super::*;
 use crate::room::{
-    ASK_SENT, ASK_TAIL, ASK_TTL_MS, By, Draft, Kind, Log, NOTICE_ONE, NOTICE_TAIL, PERSON, notice,
+    ASK_SENT, ASK_TAIL, ASK_TTL_MS, By, Draft, Kind, Log, Message, NOTICE_ONE, NOTICE_TAIL, PERSON,
+    QuestionNote, notice,
 };
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
+mod lead_first;
+pub(crate) use lead_first::question_unsent;
+pub(super) use lead_first::{
+    answer_card, before_delivery, line_delivered, located, start, waits, waits_for_owner, with_lead,
+};
+
 #[derive(Default)]
 pub(crate) struct State {
+    lead: lead_first::State,
     /// Seats whose notice was refused before anything was written (seat blocked, screen behind).
     due: std::collections::BTreeSet<String>,
     /// (room, ask id) -> last poll of an `ask --wait` and the asker: its reply comes back as output, so it needs no notice.
@@ -274,29 +282,11 @@ impl Sessions {
                 vec![message]
             }
             Request::RoomReply { message, body, .. } => {
-                let original = log
-                    .find(|m| m.id == message)?
-                    .pop()
-                    .ok_or("message not found in this room")?;
-                if original.to != seat {
-                    return Err("only the seat a message went to replies to it".into());
-                }
-                self.locked_reach(&seat, &original.from)?;
-                let message = log.add(Draft {
-                    kind: Kind::Reply,
-                    peers: self.room_peers(&seat, &original.from),
-                    from: seat,
-                    to: original.from,
-                    thread: Some(original.thread),
-                    reply_to: Some(message),
-                    body,
-                    created_by: by,
-                })?;
-                self.room_notice(&project, &message);
-                vec![message]
+                vec![self.room_reply(&log, &project, seat, by, message, body)?]
             }
             Request::RoomCheck { .. } => {
                 let read = log.check(&seat)?;
+                lead_first::read(self, log.dir(), &read);
                 // The seat has read its inbox: a notice still queued for it would tell it about messages it has
                 // (seen with a real lead: "2 new messages" after its own check cost one more turn).
                 if let Some(entry) = self.entries.get_mut(&seat) {
@@ -310,59 +300,7 @@ impl Sessions {
             }
             Request::RoomThread { thread, .. } => log.find(|m| m.thread == thread)?,
             Request::RoomAnswer { ask, give_up, .. } => {
-                // The ask, then its reply and its timeout, if any, in log order.
-                let all = log.find(|m| m.id == ask || m.reply_to.as_deref() == Some(&ask))?;
-                let asked = all
-                    .iter()
-                    .find(|m| m.id == ask && m.kind == Kind::Ask)
-                    .ok_or("ask not found in this room")?;
-                if asked.from != seat {
-                    return Err("only the asker waits for its answer".into());
-                }
-                let key = (project.clone(), ask.clone());
-                let reply = all
-                    .iter()
-                    .find(|m| m.kind == Kind::Reply && m.reply_to.as_deref() == Some(&ask))
-                    .cloned();
-                // Q9 tt-J7-1: a plain thread answer or a `lost` event also closes the ask (`open_ask`); the asker
-                // gets that message instead of polling on to a false timeout. Its own timeout stays below.
-                let reply = match reply {
-                    Some(reply) => Some(reply),
-                    None => log
-                        .find(|m| {
-                            m.thread == asked.thread && m.id != ask && m.kind != Kind::Timeout
-                        })?
-                        .into_iter()
-                        .find(|m| !open_ask(std::slice::from_ref(m), asked)),
-                };
-                if let Some(reply) = reply {
-                    self.room.waits.remove(&key);
-                    // Ticket 1089: the answer reached the asker as its `--wait` output.
-                    if reply.to == seat {
-                        log.reached(std::slice::from_ref(&reply.id))?;
-                    }
-                    vec![reply]
-                } else if give_up {
-                    self.room.waits.remove(&key);
-                    // Once per ask, and through the seat and room caps: an asker cannot fill another inbox this way.
-                    if all.iter().any(|m| m.kind == Kind::Timeout) {
-                        return Err(format!("ask {ask} already timed out"));
-                    }
-                    log.event(Draft {
-                        kind: Kind::Timeout,
-                        from: seat,
-                        to: PERSON.into(), // an unanswered ask goes to the person
-                        thread: Some(asked.thread.clone()),
-                        reply_to: Some(ask),
-                        body: "the asker stopped waiting for a reply".into(),
-                        created_by: By::Core,
-                        peers: false,
-                    })?;
-                    vec![]
-                } else {
-                    self.room.waits.insert(key, (Instant::now(), seat));
-                    vec![]
-                }
+                self.room_answer(&log, &project, seat, ask, give_up)?
             }
             _ => return Err("not a room request".into()),
         };
@@ -370,6 +308,107 @@ impl Sessions {
             self.hear(&c.id, &messages);
         }
         Ok(Reply::Room { messages })
+    }
+    fn room_answer(
+        &mut self,
+        log: &Log,
+        project: &Path,
+        seat: String,
+        ask: String,
+        give_up: bool,
+    ) -> Result<Vec<Message>, String> {
+        // The ask, then its reply and its timeout, if any, in log order.
+        let all = log.find(|m| m.id == ask || m.reply_to.as_deref() == Some(&ask))?;
+        let asked = all
+            .iter()
+            .find(|m| m.id == ask && m.kind == Kind::Ask)
+            .ok_or("ask not found in this room")?;
+        if asked.from != seat {
+            return Err("only the asker waits for its answer".into());
+        }
+        let key = (project.to_path_buf(), ask.clone());
+        let left = |m: &Message| {
+            matches!(
+                m.outcome(),
+                Some(QuestionNote::Moved | QuestionNote::Withdrawn)
+            )
+        };
+        let reply = all
+            .iter()
+            .find(|m| m.kind == Kind::Reply && m.reply_to.as_deref() == Some(&ask) && !left(m))
+            .cloned();
+        // Q9 tt-J7-1: a plain thread answer or a `lost` event also closes the ask (`open_ask`); the asker
+        // gets that message instead of polling on to a false timeout. Its own timeout stays below.
+        let reply = match reply {
+            Some(reply) => Some(reply),
+            None => log
+                .find(|m| m.thread == asked.thread && m.id != ask && m.kind != Kind::Timeout)?
+                .into_iter()
+                .find(|m| !left(m) && !open_ask(std::slice::from_ref(m), asked)),
+        };
+        Ok(if let Some(reply) = reply {
+            self.room.waits.remove(&key);
+            if reply.to == seat {
+                log.reached(std::slice::from_ref(&reply.id))?;
+            }
+            vec![reply]
+        } else if give_up && asked.asked_first() {
+            self.room.waits.remove(&key);
+            vec![]
+        } else if give_up {
+            self.room.waits.remove(&key);
+            // Once per ask, and through the seat and room caps: an asker cannot fill another inbox this way.
+            if all.iter().any(|m| m.kind == Kind::Timeout) {
+                return Err(format!("ask {ask} already timed out"));
+            }
+            log.event(Draft {
+                kind: Kind::Timeout,
+                from: seat,
+                to: PERSON.into(), // an unanswered ask goes to the person
+                thread: Some(asked.thread.clone()),
+                reply_to: Some(ask),
+                body: "the asker stopped waiting for a reply".into(),
+                created_by: By::Core,
+                peers: false,
+            })?;
+            vec![]
+        } else {
+            self.room.waits.insert(key, (Instant::now(), seat));
+            vec![]
+        })
+    }
+    fn room_reply(
+        &mut self,
+        log: &Log,
+        project: &Path,
+        seat: String,
+        by: By,
+        message: String,
+        body: String,
+    ) -> Result<crate::room::Message, String> {
+        let original = log
+            .find(|m| m.id == message)?
+            .pop()
+            .ok_or("message not found in this room")?;
+        if original.to != seat {
+            return Err("only the seat a message went to replies to it".into());
+        }
+        self.locked_reach(&seat, &original.from)?;
+        if let Some(done) = lead_first::reply(self, project, &original, &body) {
+            return done;
+        }
+        let message = log.add(Draft {
+            kind: Kind::Reply,
+            peers: self.room_peers(&seat, &original.from),
+            from: seat,
+            to: original.from,
+            thread: Some(original.thread),
+            reply_to: Some(message),
+            body,
+            created_by: by,
+        })?;
+        self.room_notice(project, &message);
+        Ok(message)
     }
     /// Look 1117 v12 B N11-S2-3: the seat blocks in `agent ask --wait` on its open ask now (it polled within
     /// `WAIT_SEEN`); its turn runs that command, but it waits for the answer, as the ledger's `asking` says.
@@ -422,7 +461,10 @@ impl Sessions {
         let Some(project) = self.room_project(seat) else {
             return;
         };
-        let unread = Log::open(&self.home, &project).unread(seat).unwrap_or(0);
+        let Ok(unread) = Log::open(&self.home, &project).unread(seat) else {
+            self.room.due.insert(seat.into()); // unreadable now: try the next tick
+            return;
+        };
         let Some(entry) = self.entries.get_mut(seat) else {
             return;
         };
@@ -553,7 +595,9 @@ impl Sessions {
                 self.room.lost.remove(&id); // unreadable now: try the next tick
                 continue;
             };
-            let asks: Vec<_> = mine.iter().filter(|m| m.kind == Kind::Ask).collect();
+            let asks: Vec<_> = (mine.iter())
+                .filter(|m| m.kind == Kind::Ask && !m.asked_first())
+                .collect();
             if asks.is_empty() {
                 continue;
             }
@@ -647,6 +691,7 @@ impl Sessions {
     }
     /// Each tick: notices that were refused before anything was written.
     pub(super) fn room_notices(&mut self) {
+        lead_first::pass(self);
         self.room_lost();
         self.room_timeouts();
         let due = std::mem::take(&mut self.room.due);
@@ -686,7 +731,11 @@ impl Sessions {
         if event != "PreToolUse" || !mine.contains(&tool) {
             return None;
         }
-        let parent = entry.meta.parent.clone()?;
+        let parent = entry.meta.parent.clone();
+        if let Ok(Some(seat)) = lead_first::hears(self, id) {
+            return lead_first::ask_hook(self, id, payload, seat).map(|m| sent(&m));
+        }
+        let parent = parent?;
         let project = self.room_project(id)?;
         // An agent seat, as `room_notify` delivers to: only these hear the notice and can answer.
         let agent = |e: &Entry| {
@@ -713,14 +762,7 @@ impl Sessions {
             })
             .ok()?;
         self.room_notice(&project, &ask);
-        Some(json!({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": format!(
-                "{ASK_SENT}{}{ASK_TAIL}",
-                ask.id.strip_prefix('m').unwrap_or(&ask.id)
-            ),
-        }}))
+        Some(sent(&ask.id))
     }
     /// Look v9 B N2-S2-1: an ask from `seat` to `lead` is open in their room (`open_ask`, the room log's own rule).
     pub(crate) fn asks_lead(&self, seat: &str, lead: &str) -> bool {
@@ -783,7 +825,7 @@ fn late_asks(all: &[crate::room::Message], now: u64, ttl: u64) -> Vec<crate::roo
                 open.contains_key(id)
             });
         }
-        if m.kind == Kind::Ask && m.to != PERSON && m.from != PERSON {
+        if m.kind == Kind::Ask && m.to != PERSON && m.from != PERSON && !m.asked_first() {
             open.insert(&m.id, m);
             threads.entry(&m.thread).or_default().push(&m.id);
         }
@@ -819,6 +861,17 @@ pub(crate) fn open_ask(thread: &[crate::room::Message], ask: &crate::room::Messa
                     m.from == ask.to
                 })
     })
+}
+
+fn sent(ask: &str) -> Value {
+    json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": format!(
+            "{ASK_SENT}{}{ASK_TAIL}",
+            ask.strip_prefix('m').unwrap_or(ask)
+        ),
+    }})
 }
 
 /// The question as the ask body: each question, then its numbered options. Both tools send `questions` with

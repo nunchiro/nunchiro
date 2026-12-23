@@ -1,0 +1,1 @@
+- A worker that ended its turn is no longer told to continue after 20 quiet minutes. Its lead is told once that the turn ended and the task is still open, or the Digest says so when no lead on this Mac can be told. A worker that stopped in the middle of a turn still gets the reminder.

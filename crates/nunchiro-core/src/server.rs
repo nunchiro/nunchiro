@@ -1060,12 +1060,11 @@ fn connection(
             if let Some(nudge) = nudged {
                 nudge.unsent(home, sessions);
             }
-            // The deny did not leave: the question takes today's path too (the person's queue item); the ask stays in
-            // the log, so the lead may still answer it.
+            // The deny did not leave: the question takes today's path too (the person's queue item).
             if let Some(hook) = asked
                 && let Ok(mut sessions) = sessions.lock()
             {
-                let _ = sessions.handle(hook);
+                crate::sessions::question_unsent(&mut sessions, hook);
             }
             Err(e)
         }

@@ -425,6 +425,16 @@ pub struct Ask {
 }
 
 impl Ask {
+    fn shown(text: &str) -> String {
+        text.chars()
+            .filter(|c| !crate::board::rights::hidden(*c) && (*c == '\n' || !c.is_control()))
+            .collect()
+    }
+    pub(crate) fn clean(text: &str) -> String {
+        redact::redact_secrets(&Self::shown(&redact::redact_secrets(text)))
+            .trim()
+            .to_string()
+    }
     /// Constructs an `Ask` with secrets redacted from `text` and `options`, and their hidden characters (zero-width,
     /// bidi and tag marks, `board::rights::hidden`) and control characters other than a line break dropped: the owner
     /// reads what the agent asked, nothing more.
@@ -435,18 +445,13 @@ impl Ask {
         by: impl Into<String>,
         at: u64,
     ) -> Result<Self, String> {
-        let shown = |t: &str| -> String {
-            t.chars()
-                .filter(|c| !crate::board::rights::hidden(*c) && (*c == '\n' || !c.is_control()))
-                .collect()
-        };
-        let text = redact::redact_secrets(&shown(text)).trim().to_string();
+        let text = Self::clean(text);
         if text.is_empty() {
             return Err("an ask needs question text".into());
         }
         let options = options
             .into_iter()
-            .map(|o| redact::sanitize_line(&shown(&o), ASK_OPTION_MAX))
+            .map(|o| redact::sanitize_line(&Self::shown(&o), ASK_OPTION_MAX))
             .filter(|o| !o.is_empty())
             .collect();
         Ok(Self {

@@ -12,6 +12,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+pub(crate) mod faults;
+
 pub const BODY_MAX: usize = 8 * 1024;
 /// Agent messages in one thread without a person message; the next one is refused and the person is asked.
 pub const ROUND_CAP: usize = 6;
@@ -42,9 +45,13 @@ pub fn notice(n: usize) -> String {
     format!("{n} {}", if n == 1 { NOTICE_ONE } else { NOTICE_TAIL })
 }
 const THREAD_MAX: usize = 40;
+/// How the core names a question of its own; an ordinary thread may start the same (`Message::asked_first`).
+pub(crate) const LEAD_FIRST: &str = "lf-";
 /// The room log's size cap: past it agents are refused and the person is told once.
 pub const LOG_MAX_MESSAGES: usize = 10_000;
 pub const LOG_MAX_BYTES: u64 = 8 << 20;
+/// A write whose failed line is still in the log: it may count after a stop.
+const UNSURE: &str = "not certain, check again in a moment";
 const ROOM_FULL_THREAD: &str = "room-full";
 
 #[derive(Default)]
@@ -52,8 +59,62 @@ struct Cached {
     ino: u64,
     offset: u64,
     messages: Vec<Message>,
+    /// A failed line behind it could not be cut off.
+    cut: Option<u64>,
+    kept: bool,
+}
+impl Cached {
+    fn follow(&mut self, file: &fs::File) -> Result<u64, String> {
+        use std::os::unix::fs::{FileExt, MetadataExt};
+        #[cfg(test)]
+        faults::READS.set(faults::READS.get() + 1);
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("invalid room log".into());
+        }
+        let mut len = self.cut.unwrap_or(u64::MAX).min(meta.len());
+        if self.ino != meta.ino() || len < self.offset {
+            let cut = self.cut.filter(|_| self.ino == meta.ino());
+            len = cut.unwrap_or(u64::MAX).min(meta.len());
+            *self = Self {
+                ino: meta.ino(),
+                cut,
+                ..Self::default()
+            };
+        }
+        if len > self.offset {
+            let mut chunk = vec![0; (len - self.offset) as usize];
+            file.read_exact_at(&mut chunk, self.offset)
+                .map_err(|e| e.to_string())?;
+            if let Some(end) = chunk.iter().rposition(|b| *b == b'\n') {
+                self.messages.extend(
+                    chunk[..end]
+                        .split(|b| *b == b'\n')
+                        .filter_map(|line| serde_json::from_slice(line).ok()),
+                );
+                self.offset += end as u64 + 1;
+            }
+        }
+        Ok(len)
+    }
+    /// Cuts off a failed or unfinished last line.
+    fn mend(&mut self, file: &fs::File) -> std::io::Result<()> {
+        let end = self.cut.unwrap_or(self.offset);
+        let more = file.metadata()?.len() > end;
+        if more || self.cut.is_some() {
+            #[cfg(test)]
+            faults::cut()?;
+            if more {
+                file.set_len(end)?;
+            }
+            file.sync_all()?;
+        }
+        self.cut = None;
+        Ok(())
+    }
 }
 /// Parsed logs by path, read incrementally (see `Log::with`).
+/// Each writer holds it until its line counts.
 static CACHE: std::sync::Mutex<BTreeMap<PathBuf, Cached>> = std::sync::Mutex::new(BTreeMap::new());
 /// Ticket 920: one pin change at a time, so a pin made at once with another reads the list the other wrote.
 /// Taken before CACHE, never inside it.
@@ -116,7 +177,63 @@ pub struct Message {
     /// in the room would read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionNote>,
 }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum QuestionNote {
+    Asked(Asked),
+    Moved,
+    Withdrawn,
+    Answered { answer: String },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(test, schemars(rename = "QuestionAsked"))]
+pub struct Asked {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    pub title: String,
+    pub place: PathBuf,
+    pub text: String,
+    pub options: Vec<String>,
+    pub delivery: u32,
+}
+#[derive(Debug, Default)]
+pub(crate) struct Thread {
+    pub(crate) ask: Option<(Message, Asked)>,
+    pub(crate) moved: bool,
+    pub(crate) end: Option<Message>,
+}
+impl Thread {
+    fn take(&mut self, m: &Message) {
+        match &m.question {
+            _ if self.end.is_some() => {}
+            Some(QuestionNote::Asked(asked)) => self.ask = Some((m.clone(), asked.clone())),
+            Some(QuestionNote::Moved) => self.moved = true,
+            Some(_) => self.end = Some(m.clone()),
+            None => {}
+        }
+    }
+    /// A handed over answer stands alone in its room.
+    fn admits(&self, draft: &Draft, note: &QuestionNote) -> Result<(), String> {
+        let last = self.ask.as_ref().map(|(_, asked)| asked.delivery);
+        let fits = match note {
+            _ if self.end.is_some() => false,
+            QuestionNote::Asked(asked) => !self.moved && asked.delivery == last.unwrap_or(0) + 1,
+            QuestionNote::Answered { .. } if draft.kind == Kind::Message => last.is_none(),
+            _ if last.is_none() => return Err(NO_QUESTION.into()),
+            QuestionNote::Moved => !self.moved,
+            QuestionNote::Answered { .. } => self.moved == (draft.created_by == By::Person),
+            QuestionNote::Withdrawn => true,
+        };
+        fits.then_some(())
+            .ok_or("this question was answered already or went to the owner".into())
+    }
+}
+pub(crate) const NO_QUESTION: &str = "this question is not in the room any more";
 /// What happened to a lead's team. `worktree` is the worktree's folder; `seat` the sub-bot's session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -151,6 +268,14 @@ pub(crate) fn advance_note(line: &str, seat: Option<&str>) -> TeamNote {
 impl Message {
     fn talk(&self) -> bool {
         matches!(self.kind, Kind::Message | Kind::Ask | Kind::Reply)
+    }
+    /// A line of a question that went to a Lead first: only the note says so, never the name of the thread.
+    pub(crate) fn asked_first(&self) -> bool {
+        self.question.is_some()
+    }
+    pub(crate) fn outcome(&self) -> Option<&QuestionNote> {
+        let asks = |note: &&QuestionNote| matches!(note, QuestionNote::Asked(_));
+        self.question.as_ref().filter(|note| !asks(note))
     }
 }
 
@@ -200,11 +325,28 @@ impl Log {
     pub fn open(home: &Path, project: &Path) -> Self {
         let key = Sha256::digest(project.as_os_str().as_encoded_bytes());
         let key: String = key[..8].iter().map(|b| format!("{b:02x}")).collect();
+        Self::at(&home.join("room").join(key), project)
+    }
+    pub(crate) fn at(dir: &Path, project: &Path) -> Self {
         Self {
-            dir: home.join("room").join(key),
+            dir: dir.to_path_buf(),
             project: project.to_path_buf(),
             changed: Default::default(),
         }
+    }
+    pub(crate) fn folders(home: &Path) -> Result<Vec<PathBuf>, String> {
+        let rooms = match fs::read_dir(home.join("room")) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            rooms => rooms.map_err(|e| e.to_string())?,
+        };
+        let mut found = vec![];
+        for room in rooms {
+            let room = room.map_err(|e| e.to_string())?;
+            if room.file_type().map_err(|e| e.to_string())?.is_dir() {
+                found.push(room.path());
+            }
+        }
+        Ok(found)
     }
     /// Ticket 1040 (Locate): the log's folder, whose name is a hash of the project path.
     pub(crate) fn dir(&self) -> &Path {
@@ -214,7 +356,6 @@ impl Log {
     /// are parsed, so a call under the registry lock does not reread the whole file. A line that does not parse (a
     /// tear inside a multibyte character included) is skipped; every good line is kept.
     fn with<T>(&self, f: impl FnOnce(&[Message], u64) -> T) -> Result<T, String> {
-        use std::os::unix::fs::{FileExt, MetadataExt};
         let path = self.dir.join("log.jsonl");
         let mut cache = CACHE.lock().map_err(|_| "room cache unavailable")?;
         let file = match fs::OpenOptions::new()
@@ -229,32 +370,66 @@ impl Log {
             }
             Err(e) => return Err(e.to_string()),
         };
-        let meta = file.metadata().map_err(|e| e.to_string())?;
-        if !meta.is_file() {
-            return Err("invalid room log".into());
-        }
         let cached = cache.entry(path).or_default();
-        if cached.ino != meta.ino() || meta.len() < cached.offset {
-            *cached = Cached {
-                ino: meta.ino(),
-                ..Cached::default()
-            };
-        }
-        if meta.len() > cached.offset {
-            let mut chunk = vec![0; (meta.len() - cached.offset) as usize];
-            file.read_exact_at(&mut chunk, cached.offset)
-                .map_err(|e| e.to_string())?;
-            // Only whole lines; a tail without its newline is read again once it has one.
-            if let Some(end) = chunk.iter().rposition(|b| *b == b'\n') {
-                cached.messages.extend(
-                    chunk[..end]
-                        .split(|b| *b == b'\n')
-                        .filter_map(|line| serde_json::from_slice(line).ok()),
-                );
-                cached.offset += end as u64 + 1;
+        let len = cached.follow(&file)?;
+        Ok(f(&cached.messages, len))
+    }
+    fn writable(&self, new: bool) -> std::io::Result<fs::File> {
+        fs::OpenOptions::new()
+            .create(new)
+            .read(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.dir.join("log.jsonl"))
+    }
+    pub(crate) fn mend(&self) -> Result<(), String> {
+        let path = self.dir.join("log.jsonl");
+        let mut cache = CACHE.lock().map_err(|_| "room cache unavailable")?;
+        let Some(cached) = cache.get_mut(&path).filter(|c| c.cut.is_some()) else {
+            return Ok(());
+        };
+        let done = match self.writable(false) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                cache.remove(&path);
+                return Ok(());
             }
+            Err(e) => Err(e.to_string()),
+            Ok(file) => {
+                (cached.follow(&file)).and_then(|_| cached.mend(&file).map_err(|e| e.to_string()))
+            }
+        };
+        done.map_err(|e| format!("{UNSURE}: {e}"))
+    }
+    pub(crate) fn threads(&self) -> Result<BTreeMap<String, Thread>, String> {
+        let path = self.dir.join("log.jsonl");
+        let mut cache = CACHE.lock().map_err(|_| "room cache unavailable")?;
+        let file = match self.writable(false) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            file => file.map_err(|e| e.to_string())?,
+        };
+        let cached = cache.entry(path.clone()).or_default();
+        cached.follow(&file)?;
+        cached.mend(&file).map_err(|e| e.to_string())?;
+        let mut threads: BTreeMap<String, Thread> = BTreeMap::new();
+        for m in cached.messages.iter().filter(|m| m.asked_first()) {
+            threads.entry(m.thread.clone()).or_default().take(m);
         }
-        Ok(f(&cached.messages, meta.len()))
+        if threads.is_empty() {
+            cache.remove(&path);
+        } else {
+            file.sync_all().map_err(|e| e.to_string())?;
+        }
+        Ok(threads)
+    }
+    pub(crate) fn thread(&self, id: &str) -> Result<Thread, String> {
+        self.with(|log, _| thread(log, id))
+    }
+    pub(crate) fn has_read(&self, m: &Message) -> bool {
+        let nth = m.id.strip_prefix('m').and_then(|n| n.parse().ok());
+        let cursors = self.stored();
+        cursors.got.contains_key(&m.id)
+            || nth.is_some_and(|nth: usize| cursors.seats.get(&m.to).is_some_and(|n| *n >= nth))
     }
     pub fn read(&self) -> Result<Vec<Message>, String> {
         self.with(|log, _| log.to_vec())
@@ -440,6 +615,7 @@ impl Log {
             None,
             send,
             self.changed.take(),
+            None,
         )
     }
     fn append(&self, draft: Draft) -> Result<Message, String> {
@@ -450,16 +626,13 @@ impl Log {
         self.changed.set(plugin);
         self
     }
-    fn append_changed(&self, draft: Draft) -> Result<Message, String> {
-        self.append_full(draft, None, None, self.changed.take())
-    }
     fn append_noted(
         &self,
         draft: Draft,
         team: Option<TeamNote>,
         send: Option<String>,
     ) -> Result<Message, String> {
-        self.append_full(draft, team, send, None)
+        self.append_full(draft, team, send, None, None)
     }
     fn append_full(
         &self,
@@ -467,12 +640,39 @@ impl Log {
         team: Option<TeamNote>,
         send: Option<String>,
         changed_by: Option<String>,
+        question: Option<QuestionNote>,
     ) -> Result<Message, String> {
-        let id = format!("m{}", self.with(|log, _| log.len())? + 1);
+        let message = self.write(draft, team, send, changed_by, question)?;
+        self.announce(&message);
+        Ok(message)
+    }
+    pub(crate) fn announce(&self, message: &Message) {
+        crate::events::room_message(&self.project, message);
+    }
+    fn write(
+        &self,
+        draft: Draft,
+        team: Option<TeamNote>,
+        send: Option<String>,
+        changed_by: Option<String>,
+        question: Option<QuestionNote>,
+    ) -> Result<Message, String> {
+        self.private_dir()?;
+        let mut cache = CACHE.lock().map_err(|_| "room cache unavailable")?;
+        let mut file = self.writable(true).map_err(|e| e.to_string())?;
+        let cached = cache.entry(self.dir.join("log.jsonl")).or_default();
+        cached.follow(&file)?;
+        if let Some(note) = &question {
+            let id = draft.thread.as_deref().unwrap_or_default();
+            thread(&cached.messages, id).admits(&draft, note)?;
+        }
+        cached.mend(&file).map_err(|e| format!("{UNSURE}: {e}"))?;
+        let id = format!("m{}", cached.messages.len() + 1);
         let message = Message {
             team,
             send,
             changed_by,
+            question,
             thread: draft.thread.unwrap_or_else(|| id.clone()),
             id,
             kind: draft.kind,
@@ -483,33 +683,32 @@ impl Log {
             created_by: draft.created_by,
             ts: crate::queue::now_ms(),
         };
-        self.private_dir()?;
-        let mut line = serde_json::to_string(&message).map_err(|e| e.to_string())?;
-        line.push('\n');
-        fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .append(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(self.dir.join("log.jsonl"))
-            .and_then(|mut f| {
-                use std::os::unix::fs::FileExt;
-                // After a torn last line, start a new line so this message is not glued to the fragment.
-                let len = f.metadata()?.len();
-                let mut last = *b"\n";
-                if len > 0 {
-                    f.read_exact_at(&mut last, len - 1)?;
-                }
-                if last[0] != b'\n' {
-                    line.insert(0, '\n');
-                }
-                f.write_all(line.as_bytes())
-            })
-            .map_err(|e| e.to_string())?;
-        // Ticket 573: every append is one event, so the stream and the log cannot disagree.
-        crate::events::room_message(&self.project, &message);
+        let mut line = serde_json::to_vec(&message).map_err(|e| e.to_string())?;
+        line.push(b'\n');
+        let synced = message.question.is_some();
+        if let Err(e) = put(&mut file, &line, synced).and_then(|()| self.keep(cached, synced)) {
+            *cached = Cached {
+                ino: cached.ino,
+                cut: Some(cached.offset),
+                ..Cached::default()
+            };
+            return Err(match cached.mend(&file) {
+                Ok(()) => e.to_string(),
+                Err(left) => format!("{UNSURE}: {e}; {left}"),
+            });
+        }
+        #[cfg(test)]
+        faults::counted(synced);
         Ok(message)
+    }
+    fn keep(&self, cached: &mut Cached, synced: bool) -> std::io::Result<()> {
+        if synced && !cached.kept {
+            for dir in [Some(self.dir.as_path()), self.dir.parent()] {
+                dir.map_or(Ok(()), |dir| fs::File::open(dir)?.sync_all())?;
+            }
+            cached.kept = true;
+        }
+        Ok(())
     }
     /// A core event with no guard at all: an ask's one timeout, which the caller allows once per ask and only for the
     /// asker (so it is bounded by the asks, which the guards did count). It must land even in a full inbox or room,
@@ -517,8 +716,18 @@ impl Log {
     pub fn event(&self, draft: Draft) -> Result<Message, String> {
         self.append(draft)
     }
+    pub(crate) fn ask_first(&self, draft: Draft, asked: Asked) -> Result<Message, String> {
+        self.guarded(draft, Some(QuestionNote::Asked(asked)))
+    }
+    /// Not announced: the caller may hold a store's lock.
+    pub(crate) fn question(&self, draft: Draft, note: QuestionNote) -> Result<Message, String> {
+        self.write(draft, None, None, None, Some(note))
+    }
     /// The guarded add: size, thread name, room size, the per-seat queue cap, repeats and the round caps.
     pub fn add(&self, draft: Draft) -> Result<Message, String> {
+        self.guarded(draft, None)
+    }
+    fn guarded(&self, draft: Draft, note: Option<QuestionNote>) -> Result<Message, String> {
         if draft.body.len() > BODY_MAX {
             return Err("body over 8 KB: write it to a file and send the path".into());
         }
@@ -536,6 +745,11 @@ impl Log {
         }
         let cursors = self.cursors();
         let verdict = self.with(|log, bytes| {
+            let named = |t: &String| log.iter().any(|m| m.thread == *t && m.asked_first());
+            if note.is_none() && draft.thread.as_ref().is_some_and(named) {
+                let why = "this thread is a question that went to a Lead first: only its own answer goes there";
+                return Err((why.into(), None));
+            }
             admit(log, bytes, &cursors, &draft)?;
             // Q9 zh-hans-J10-2: the person may say the same words again ("continue"); the guard stops agent loops.
             if draft.created_by != By::Person
@@ -549,12 +763,17 @@ impl Log {
             }
             round_cap(log, &draft)
         })?;
-        self.settle(verdict, draft)
+        self.settle(verdict, draft, note)
     }
     /// A refusal may carry one note for the person; it is appended before the refusal returns.
-    fn settle(&self, verdict: Verdict, draft: Draft) -> Result<Message, String> {
+    fn settle(
+        &self,
+        verdict: Verdict,
+        draft: Draft,
+        note: Option<QuestionNote>,
+    ) -> Result<Message, String> {
         match verdict {
-            Ok(()) => self.append_changed(draft),
+            Ok(()) => self.append_full(draft, None, None, self.changed.take(), note),
             Err((reason, note)) => {
                 if let Some(note) = note {
                     self.append(*note)?;
@@ -856,6 +1075,25 @@ fn round_cap(log: &[Message], draft: &Draft) -> Verdict {
     Ok(())
 }
 
+fn taken_back(log: &[Message], ask: &Message) -> bool {
+    let later = log.iter().rev().take_while(|m| m.id != ask.id);
+    ask.asked_first()
+        && ask.kind == Kind::Ask
+        && (later.into_iter()).any(|m| m.thread == ask.thread && m.question.is_some())
+}
+fn thread(log: &[Message], id: &str) -> Thread {
+    let mut found = Thread::default();
+    log.iter()
+        .filter(|m| m.thread == id)
+        .for_each(|m| found.take(m));
+    found
+}
+fn put(file: &mut fs::File, line: &[u8], synced: bool) -> std::io::Result<()> {
+    #[cfg(test)]
+    faults::write(file, line)?;
+    file.write_all(line)?;
+    if synced { file.sync_all() } else { Ok(()) }
+}
 fn unread(log: &[Message], cursors: &BTreeMap<String, usize>, seat: &str) -> Vec<Message> {
     let from = cursors.get(seat).copied().unwrap_or(0).min(log.len());
     log[from..]
@@ -863,6 +1101,7 @@ fn unread(log: &[Message], cursors: &BTreeMap<String, usize>, seat: &str) -> Vec
         // A timeout is addressed to the person, and the asker that it names as `from` is told too.
         .filter(|m| m.kind != Kind::Typed)
         .filter(|m| m.to == seat || (m.kind == Kind::Timeout && m.from == seat))
+        .filter(|m| !taken_back(log, m))
         .cloned()
         .collect()
 }
@@ -1352,7 +1591,7 @@ mod tests {
         let (log, home) = self::log("roomfull");
         fs::create_dir_all(&log.dir).unwrap();
         let line = |i: usize| {
-            let mut m = serde_json::to_string(&Message {
+            let m = serde_json::to_string(&Message {
                 id: format!("m{i}"),
                 kind: Kind::Message,
                 from: format!("a{i}"),
@@ -1365,10 +1604,10 @@ mod tests {
                 team: None,
                 send: None,
                 changed_by: None,
+                question: None,
             })
             .unwrap();
-            m.push('\n');
-            m
+            m + "\n"
         };
         let full: String = (1..=LOG_MAX_MESSAGES).map(line).collect();
         fs::write(log.dir.join("log.jsonl"), full).unwrap();

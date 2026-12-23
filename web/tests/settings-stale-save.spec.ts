@@ -94,6 +94,23 @@ test('stale_save_paid_use_stays_off: off in one window stays off when an older w
   expect(features(core)['team.overflow']).toMatchObject({ enabled: false, harness: 'claude' });
 });
 
+test('stale_save_paid_draft: a harness picked but not saved is dropped when another window turned paid use on', async ({ app, core }) => {
+  const card = await openRouter(app);
+  await card.getByRole('radio', { name: 'Codex' }).click();
+  await card.getByRole('radio', { name: '$ per day' }).click();
+  await card.getByRole('spinbutton', { name: '$ per run' }).fill('0.10');
+  await card.getByRole('spinbutton', { name: '$ per day' }).fill('1.25');
+  elsewhere(core, { 'team.overflow': { enabled: true, mode: 'per_day', per_run_micro_usd: 200_000, per_day_micro_usd: 2_000_000, harness: 'claude' } });
+  await card.getByRole('button', { name: 'Save cap' }).click();
+  await expect(card.getByRole('alert')).toContainText(CHANGED);
+  await expect(card.getByRole('radio', { name: 'Claude Code' })).toHaveAttribute('aria-checked', 'true');
+  // The next save of a limit keeps the stored harness, too.
+  await card.getByRole('spinbutton', { name: '$ per day' }).fill('3');
+  await card.getByRole('button', { name: 'Save cap' }).click();
+  await expect.poll(() => features(core)['team.overflow'].per_day_micro_usd).toBe(3_000_000);
+  expect(features(core)['team.overflow'].harness).toBe('claude');
+});
+
 test('stale_save_list: an older window does not take back a site that another window added, and the next edit works', async ({ app, core }) => {
   const other = await another(app, core);
   const a = await open(app, 'inapp-browser');
@@ -267,6 +284,33 @@ test('stale_save_reset: a refused reset offers no Undo, and Undo after a newer c
   await expect(undo).toContainText(`Could not undo: ${CHANGED}`);
   await expect(size).toHaveValue('1024x768');
   expect(features(core)['browser.viewport']).toBe('1024x768');
+});
+
+test('stale_save_window_reset: a reset of the window switch alone needs no save, and Undo puts it back after a newer page size', async ({ app, core }) => {
+  const body = await open(app, 'inapp-browser');
+  const pane = body.locator('[data-setting="browserShowPane"][role="switch"]');
+  const size = body.getByLabel('Agent page size', { exact: true });
+  const reset = body.getByRole('region', { name: 'Agent access' }).getByRole('button', { name: /^Reset .* to defaults$/ });
+  await expect(size).toHaveValue('1280x800');
+  await pane.click();
+  await expect(pane).not.toBeChecked();
+  elsewhere(core, { 'browser.viewport': '1440x900' });
+  await reset.click();
+  await expect(pane).toBeChecked();
+  await expect(body.getByRole('alert')).toHaveCount(0);
+  expect(features(core)['browser.viewport']).toBe('1440x900');
+  // Both parts reset, then the page size changes elsewhere: Undo still puts the switch back.
+  await pane.click();
+  await size.selectOption('1920x1080'); // refused once: this window had not seen 1440x900
+  await expect(size).toHaveValue('1440x900');
+  await reset.click();
+  await expect.poll(() => features(core)['browser.viewport']).toBeUndefined();
+  await expect(pane).toBeChecked();
+  elsewhere(core, { 'browser.viewport': '1024x768' });
+  await expect(undoLine(app).getByRole('button')).toBeVisible();
+  await app.keyboard.press('Meta+z');
+  await expect(undoLine(app)).toContainText(`Could not undo: ${CHANGED}`);
+  await expect(pane).not.toBeChecked();
 });
 
 test('stale_save_levels_undo: Undo of a reset level table does not take back a newer table', async ({ app, core }) => {

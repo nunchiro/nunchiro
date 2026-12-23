@@ -167,8 +167,9 @@ function NunchiroBase({ core, t, full, tab, skills, shipped, view, panel, hookVi
     if (!was || skillBack === null) return null;
     if (!(await apply({ ...(hooksHere ? { disable_hook_injection: false } : {}), ...(skillsHere ? { orchestration: { enabled: true } } : {}) }))) return skillBack ?? null;
     return async () => {
-      await skillBack?.();
+      // The switches first: they go back also when the core refuses the list.
       setValues(await patch({ ...(hooksHere ? { disable_hook_injection: was.disable_hook_injection } : {}), ...(skillsHere ? { orchestration: { enabled: was.orchestration.enabled } } : {}) }));
+      await skillBack?.();
     };
   };
   return (

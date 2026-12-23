@@ -223,6 +223,41 @@ test('a_removed_profile_leaves_no_conflict', async ({ app, core }) => {
   await expect(section.getByRole('alert')).toHaveCount(0);
 });
 
+// The Remove ends while an edit still waits for the core: the page's new read must not take the refusal off the page.
+test('a_refusal_stays_when_a_remove_ends_before_it', async ({ app, core }) => {
+  await fakeApp(app);
+  let holding = false;
+  const held: (() => void)[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => (holding && typeof m === 'string' && JSON.parse(m).request?.op === 'quit_settings' ? void held.push(() => server.send(m)) : server.send(m)));
+    server.onMessage((m) => ws.send(m));
+  });
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await openPage(app);
+  await addWork(app, core.home);
+  const section = app.getByRole('region', { name: 'Browser profiles' });
+  await section.getByRole('button', { name: 'Add profile' }).click();
+  await section.getByLabel('Profile name').fill('Home');
+  await section.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect.poll(() => features(core.home)['browser.profiles']?.list?.length).toBe(2);
+  const home = features(core.home)['browser.profiles'].list[1];
+  await section.getByRole('button', { name: 'Remove: Work' }).click();
+  holding = true;
+  await section.getByRole('button', { name: 'Make default: Home' }).click();
+  await expect.poll(() => held.length).toBe(1);
+  ownerOk(core, { op: 'quit_settings', patch: { features: { 'browser.profiles': { default: 'default', list: [home] } } } });
+  await app.getByRole('alertdialog').getByRole('button', { name: 'Remove profile' }).click();
+  await expect(section.getByRole('status')).toHaveText('“Work” is removed.');
+  await app.waitForTimeout(200); // a read sent at once would be held here, behind the save
+  holding = false;
+  held.splice(0).forEach((send) => send());
+  await expect(section.locator('.srow')).toHaveCount(2);
+  await app.waitForTimeout(300);
+  await expect(section.getByRole('alert')).toContainText('This setting was changed in another window.');
+});
+
 test('new_space_offers_profile_picker_only_with_two_profiles', async ({ app, core }) => {
   await fakeApp(app);
   const a = core.agent(core.project('a'), 'a', 'never-created', false);

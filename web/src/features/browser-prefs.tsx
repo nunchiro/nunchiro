@@ -204,10 +204,11 @@ function Defaults({ t }: { t: T }) {
   const browsingDiffers = engine !== 'google' || zoom !== 100 || appearance !== 'app' || ua !== 'default';
   // A refused reset leaves the window's own switch as it is, too.
   const resetAgent = async (): Promise<Undo | null> => {
-    const back = await changeViewport(null);
-    if (!back) return null;
+    const back = viewport === '1280x800' ? undefined : await changeViewport(null);
+    if (back === null) return null;
     setShowPane(true);
-    return async () => (await back(), setShowPane(showPane));
+    // The window's own part first: it goes back also when the core refuses the page size.
+    return async () => (setShowPane(showPane), back?.());
   };
   const resetBrowsing = async (): Promise<Undo | null> => {
     const saved = (await Promise.all([changeEngine(null), changeZoom(null), changeAppearance(null), changeUa(null)])).filter((back) => back !== null);

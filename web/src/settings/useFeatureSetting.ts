@@ -152,8 +152,17 @@ export function useCoreFeature<T>(
     },
     [core, take],
   );
-  const reread = useCallback(() => load(false), [load]);
-  useEffect(reread, [reread]);
+  useEffect(() => load(false), [load]);
+  // After the saves that still run: a read sent before them would show an older value than their replies, or take the
+  // error of a refused one off the page. A refused save reads by itself.
+  const reread = useCallback(async () => {
+    const at = turn.current;
+    for (let last: typeof base.current = null; base.current !== last; ) {
+      last = base.current;
+      await last?.catch(() => {});
+    }
+    if (at === turn.current) load(false);
+  }, [load]);
   // Only once the value is drawn: an edit made before that was built on the older one.
   useLayoutEffect(() => {
     if (stored.turn && stored.turn === turn.current) base.current ??= Promise.resolve(stored.tag);
@@ -193,7 +202,7 @@ export function useCoreFeature<T>(
   const change = (v: T | null): Promise<Undo | null> => save(v).then((tag) => () => save(old, undefined, { tag }).then(() => {}), () => null);
   // The fifth: the core's value is in (until then the first is the fallback; a summary line leaves it out). The last
   // reads the setting again after something else than this hook wrote it.
-  return [pending ? pending.value : stored.value, set, error, read || !error ? undefined : reread, read, change, reread];
+  return [pending ? pending.value : stored.value, set, error, read || !error ? undefined : () => void reread(), read, change, () => void reread()];
 }
 
 // A core flag that readers mounted at once share (the status bar and a Settings page: "Show Codex resets", needs 225;

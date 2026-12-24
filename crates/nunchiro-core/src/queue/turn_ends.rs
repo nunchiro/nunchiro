@@ -207,6 +207,12 @@ fn an_old_journaled_prompt_starts_no_turn() {
 
 #[cfg(test)]
 impl Queue {
+    /// Test only: `id` is a session of `kind` (the wake tests start shells and read them as agents).
+    pub(crate) fn set_kind(&mut self, id: &str, kind: AgentKind) {
+        if let Some(s) = self.disk.sessions.get_mut(id) {
+            s.kind = kind;
+        }
+    }
     /// Test only: makes the held Stop of `id`, and its last activity, `ms` older.
     pub(crate) fn age_held_stop(&mut self, id: &str, ms: u64) {
         if let Some(s) = self.disk.sessions.get_mut(id) {

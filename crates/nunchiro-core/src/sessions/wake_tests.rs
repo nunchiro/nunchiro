@@ -2,6 +2,7 @@
 //! parent is busy, `row_gone` integration, and safety invariants for non-wake / attempting / joined rows.
 use super::tests::{Fix, statuses};
 use super::*;
+use serde_json::json;
 
 fn busy_pair(name: &str) -> (Fix, String, String) {
     let (mut f, parent, child) = Fix::pair(name);
@@ -660,4 +661,238 @@ fn closed_task_with_open_worker_keeps_canceled_wake_suppressed() {
         statuses(&f, &parent)
     );
     assert_eq!(statuses(&f, &parent), expected);
+}
+
+// The words of a worker's last message on its "ended a turn" line. They belong to one turn number: the record that
+// ends the turn (the Stop hook or a transcript record) brings them, and nothing else does.
+
+const PLAIN: &str = "worker w1 ended a turn (no report yet)";
+
+/// `Fix::pair` with a worker whose turns end by hooks and transcript records, and which read nothing outside.
+fn agent_pair(name: &str, kind: AgentKind) -> (Fix, String, String) {
+    let (mut f, parent, child) = Fix::pair(name);
+    f.core.entries.get_mut(&child).unwrap().meta.kind = kind;
+    f.core.queue.set_kind(&child, kind);
+    (f, parent, child)
+}
+fn hook(f: &mut Fix, id: &str, event: &str, payload: serde_json::Value) {
+    f.core
+        .handle(
+            SessionReq::Hook {
+                id: id.into(),
+                event: event.into(),
+                payload,
+            }
+            .into(),
+        )
+        .unwrap();
+}
+/// One whole turn by hooks, which ends with `text`.
+fn say(f: &mut Fix, id: &str, text: &str) {
+    hook(f, id, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(f, id, "Stop", json!({"last_assistant_message": text}));
+}
+/// One transcript batch, as the observer reads it.
+fn read(f: &mut Fix, id: &str, records: Vec<serde_json::Value>) {
+    let (key, offset) = f.core.queue.transcript_cursor(id);
+    let job = waiting::TranscriptJob {
+        session: f.core.entries[id].meta.clone(),
+        path: None,
+        key,
+        offset,
+        discarding: false,
+    };
+    let batch = waiting::transcript::Batch {
+        key: "fixture:1:1".into(),
+        end: offset + 1,
+        records,
+        skipped: 0,
+        discarding: false,
+    };
+    f.core.apply_transcript(job, None, Ok(Some(batch))).unwrap();
+}
+/// The newest line the parent got.
+fn told(f: &mut Fix, parent: &str) -> String {
+    f.core.wake_parents();
+    statuses(f, parent).pop().expect("a wake line").0
+}
+/// The line for a turn that ends with `text`.
+fn line_for(name: &str, text: &str) -> String {
+    let (mut f, parent, child) = agent_pair(name, AgentKind::Claude);
+    say(&mut f, &child, text);
+    told(&mut f, &parent)
+}
+
+#[test]
+fn wake_on_done_carries_the_last_message() {
+    assert_eq!(
+        line_for("said-hook", "All tests pass.\n\nDetails follow."),
+        "worker w1 ended a turn; last message: \"All tests pass.\""
+    );
+}
+
+#[test]
+fn wake_on_done_carries_the_last_message_of_the_transcript() {
+    let (mut f, parent, child) = agent_pair("said-records", AgentKind::Claude);
+    let prompt = json!({"type":"user","uuid":"u1","message":{"role":"user","content":"go"}});
+    let end = json!({"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"end_turn",
+        "content":[{"type":"text","text":"All tests pass.\nDetails follow."}]}});
+    read(&mut f, &child, vec![prompt, end]);
+    let line = "worker w1 ended a turn; last message: \"All tests pass.\"";
+    assert_eq!(told(&mut f, &parent), line);
+    // The same turn's Stop hook comes after it: no second line.
+    hook(
+        &mut f,
+        &child,
+        "Stop",
+        json!({"last_assistant_message": "All tests pass."}),
+    );
+    assert_eq!(told(&mut f, &parent), line);
+    assert_eq!(statuses(&f, &parent).len(), 1);
+}
+
+/// The Stop hook of turn 1 arrives after the prompt of turn 2, which ends with no words: turn 1's are not told again.
+#[test]
+fn a_late_hook_brings_no_old_text() {
+    let (mut f, parent, child) = agent_pair("said-late", AgentKind::Claude);
+    say(&mut f, &child, "first answer");
+    assert_eq!(
+        told(&mut f, &parent),
+        "worker w1 ended a turn; last message: \"first answer\""
+    );
+    let earlier = queue::now_ms() - 1;
+    hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(
+        &mut f,
+        &child,
+        "Stop",
+        json!({"last_assistant_message": "first answer", "nunchiro_created": earlier,
+            "nunchiro_event_id": store::new_id().unwrap()}),
+    );
+    assert!(f.core.queue.attention(&child).working, "turn 2 goes on");
+    f.core.queue.acp_turn(&child, false).unwrap();
+    assert_eq!(told(&mut f, &parent), PLAIN);
+}
+
+/// A Stop held for a background task has words, but the task's end ends the turn: neither its words nor the held ones.
+#[test]
+fn a_background_end_has_no_text() {
+    let (mut f, parent, child) = agent_pair("said-held", AgentKind::Claude);
+    hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
+    hook(
+        &mut f,
+        &child,
+        "Stop",
+        json!({"last_assistant_message": "Started it.",
+            "background_tasks": [{"id": "a1", "status": "running"}]}),
+    );
+    f.core.wake_parents();
+    assert!(statuses(&f, &parent).is_empty(), "the turn is held");
+    hook(
+        &mut f,
+        &child,
+        "SubagentStop",
+        json!({"agent_id": "a1", "last_assistant_message": "inner words"}),
+    );
+    assert_eq!(f.core.queue.attention(&child).completion_seq, 1);
+    assert_eq!(told(&mut f, &parent), PLAIN);
+}
+
+/// Text of a worker that read outside content reaches only a lead that already carries as much.
+#[test]
+fn a_marked_workers_text_waits_for_a_lead_with_the_mark() {
+    use crate::team::{Source, mark_outside};
+    let text = "worker w1 ended a turn; last message (after reading: web): \"Found it.\"";
+    let held = "worker w1 ended a turn (no report yet; after reading: web)";
+    for (n, (lead, line)) in [
+        (None, held),
+        (Some(Source::Tool), held),
+        (Some(Source::Web), text),
+        (Some(Source::Mail), text),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (mut f, parent, child) = agent_pair(&format!("said-mark-{n}"), AgentKind::Claude);
+        mark_outside(&f.core.home, &child, Source::Web).unwrap();
+        if let Some(source) = lead {
+            mark_outside(&f.core.home, &parent, source).unwrap();
+        }
+        say(&mut f, &child, "Found it.");
+        assert_eq!(told(&mut f, &parent), line, "{lead:?}");
+    }
+}
+
+/// The core does not see what a Codex worker reads, so its words count as a tool's.
+#[test]
+fn a_codex_workers_text_counts_as_a_tools() {
+    let (mut f, parent, child) = agent_pair("said-codex", AgentKind::Codex);
+    let event = |p: serde_json::Value| json!({"type": "event_msg", "payload": p});
+    let start = event(json!({"type": "task_started", "turn_id": "t1"}));
+    let end =
+        event(json!({"type": "task_complete", "turn_id": "t1", "last_agent_message": "Done."}));
+    read(&mut f, &child, vec![start, end]);
+    assert_eq!(
+        told(&mut f, &parent),
+        "worker w1 ended a turn (no report yet; after reading: a tool)"
+    );
+}
+
+/// The mask runs before each cut: a secret that crosses one is not shown in part.
+#[test]
+fn a_secret_over_a_cut_is_not_shown() {
+    let secret = "k7Qz".repeat(8);
+    crate::logs::register(&secret, "wake-test");
+    let shown = [
+        line_for(
+            "said-secret-200",
+            &format!("{} {secret} end", "x".repeat(185)),
+        ),
+        line_for(
+            "said-secret-4096",
+            &format!("Ready.\n{}{secret} end", "a ".repeat(2040)),
+        ),
+        line_for(
+            "said-secret-long",
+            &format!("{}{secret} end", "a ".repeat(2040)),
+        ),
+        line_for(
+            "said-secret-hidden",
+            &format!("Key {}\u{200b}{}", &secret[..9], &secret[9..]),
+        ),
+    ];
+    crate::logs::unregister(&secret);
+    assert!(shown.iter().all(|l| !l.contains("k7Q")), "{shown:?}");
+    assert!(shown[0].contains("; last message: \"xxx"), "{shown:?}");
+    assert_eq!(shown[1], "worker w1 ended a turn; last message: \"Ready.\"");
+    assert_eq!(shown[2], PLAIN, "no whole line to mask");
+    assert!(shown[3].contains("; last message: \"Key ["), "{shown:?}");
+}
+
+/// The first line with words, in any alphabet; nothing in it closes the quotes.
+#[test]
+fn the_first_line_with_words_is_quoted() {
+    for (n, (text, said)) in [
+        (
+            "He said \"ship it\" and \u{201c}go\u{201d}",
+            "He said 'ship it' and 'go'",
+        ),
+        ("\n\n## 완료했습니다\nmore", "완료했습니다"),
+        ("---\rГотово.\rmore", "Готово."),
+        ("```rust\nfn main() {}\n```", "fn main() {}"),
+        ("ok\u{202e}\u{1b}[2J\u{7} fine", "ok[2J fine"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            line_for(&format!("said-words-{n}"), text),
+            format!("worker w1 ended a turn; last message: \"{said}\"")
+        );
+    }
+    let long = line_for("said-words-long", &"가".repeat(400));
+    assert_eq!(long.matches('가').count(), 200);
+    for (n, text) in ["", " \n\n", "---\n…"].into_iter().enumerate() {
+        assert_eq!(line_for(&format!("said-words-none-{n}"), text), PLAIN);
+    }
 }

@@ -372,6 +372,9 @@ pub(super) fn link_head(l: &Link) -> String {
     format!("{}{yes}", l.kind)
 }
 
+/// The first line of a block with quotes.
+pub(super) const SAID: &str = "What was said, quoted exactly (the lead chose these lines; the user's words win over everything below):\n";
+
 /// The package as the seat's first prompt carries it, in full (outside the notes' cap). Empty when nothing but
 /// briefs is in it, so the prompt reads as before.
 pub fn block(p: &Package) -> String {
@@ -385,7 +388,7 @@ pub fn block(p: &Package) -> String {
     };
     let mut out = String::new();
     if !p.excerpt.is_empty() {
-        out += "What was said, quoted exactly (the lead chose these lines; the user's words win over everything below):\n";
+        out += SAID;
         for q in &p.excerpt {
             out += &format!("- {}, {}:\n", q.who, q.when);
             out += &indent(&q.text, "  > ");

@@ -3,6 +3,12 @@ use super::{SkillEntry, is_valid_skill_name};
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub const REFUSED: &str = "skill_scope_invalid";
+/// Refuses one skill: `REFUSED`, then the skill and the reason in plain words.
+pub fn refuse<T>(name: &str, why: &str) -> Result<T, String> {
+    Err(format!(
+        "skill_scope_invalid: the skill {name:?} cannot be used here: {why}"
+    ))
+}
 pub fn reserved(name: &str) -> bool {
     ["nunchiro", "artifacts", "orchestration"]
         .iter()
@@ -24,15 +30,22 @@ impl ProjectionPlan {
     ) -> Result<Self, String> {
         let mut seen = std::collections::BTreeSet::new();
         for entry in &mounts {
-            if entry.linked
-                || !is_valid_skill_name(&entry.name)
-                || reserved(&entry.name)
-                || !seen.insert(entry.name.to_ascii_lowercase())
-                || entry.sha256.len() != 64
+            let why = if entry.linked {
+                "its folder is a link"
+            } else if reserved(&entry.name) {
+                "its name is reserved for Nunchiro"
+            } else if !is_valid_skill_name(&entry.name) {
+                "its name is not a valid skill name"
+            } else if !seen.insert(entry.name.to_ascii_lowercase()) {
+                "another skill has the same name (capital letters do not count)"
+            } else if entry.sha256.len() != 64
                 || !entry.sha256.bytes().all(|c| c.is_ascii_hexdigit())
             {
-                return Err(REFUSED.into());
-            }
+                "its checksum is not valid"
+            } else {
+                continue;
+            };
+            return refuse(&entry.name, why);
             // Even a same-named global copy is outside the pinned mount.
         }
         Ok(Self {

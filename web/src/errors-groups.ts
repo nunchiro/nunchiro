@@ -94,6 +94,7 @@ export const GROUPS: Record<string, string[]> = {
     "OpenRouter provider folder must not be a symlink", "known.toml: {}", "known.toml service \"{}\" must not define a command or args", "known.toml service \"{}\" must not set acp = true", "known.toml agent \"{}\" requires command", "known.toml agent \"{}\" requires acp",
     'mcp_catalog_invalid', 'mcp_grant_denied',
     'delegation_binding', 'soul_changed', 'delegation_disabled', 'home_bot', 'private_bot', 'skill_scope_invalid',
+    'skill_scope_invalid: the skill "{}" cannot be used here: {}', 'skill_scope_invalid: the personal skills folder cannot be read', 'skill_scope_invalid: the plugin list {} cannot be read',
   ],
   'err.h.limit': [
     'start_breaker_open: staffing paused for this place; resume task {} as owner',

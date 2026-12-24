@@ -1,4 +1,4 @@
-use super::{Channel, ChannelState, Stop, accept, clean, set};
+use super::{Channel, ChannelState, End, Held, Mark, Stop, Waits, clean, set, stream};
 use crate::api::{MachineReq, Request, Session};
 use crate::machines::policy::{Action, LinkAccess};
 use crate::queue::Attention;
@@ -305,6 +305,9 @@ fn inbound_link_view_is_bound_to_the_connected_alias() {
     });
 }
 
+fn accept(registry: &Mutex<Sessions>, alias: &str, stop: &Stop, line: &[u8]) {
+    super::accept(registry, alias, stop, &mut Held::default(), line).unwrap();
+}
 fn with_peer(check: impl FnOnce(&Mutex<Sessions>, &std::path::Path, &Stop, serde_json::Value)) {
     let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.scratch")
@@ -433,4 +436,129 @@ fn learn_peer_rejects_read_only_host_and_wrong_case_alias() {
         "studio",
         "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     ));
+}
+
+fn asking(id: &str, label: &str, card: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "kind": "claude", "project": "/demo", "cwd": "/demo", "label": label, "state": "running",
+        "agent_session_id": null, "agent_version": null, "untested": false, "pid": null,
+        "pending": [{
+            "id": card, "session_id": id, "scope": "tool", "kind": "permission", "text": "Run ls?", "choices": [],
+            "sources": ["hook"], "observed_at": 1, "actionable": true, "reconciled": false, "hook_event_id": null
+        }]
+    })
+}
+
+// One check is one read of the other core, which may be older than the answer.
+#[test]
+fn an_answered_card_returns_at_the_second_check_and_not_at_the_second_row() {
+    with_peer(|registry, _, stop, _| {
+        let mut held = Held::default();
+        let mut push = |line: serde_json::Value| {
+            let line = line.to_string();
+            super::accept(registry, "studio", stop, &mut held, line.as_bytes()).unwrap();
+        };
+        let cards = || -> Vec<String> {
+            let s = registry.lock().unwrap();
+            let rows = s.remote.cache["studio"].iter();
+            rows.flat_map(|r| r.pending.iter().map(|d| d.id.clone()))
+                .collect()
+        };
+        let row = |seq: u64, more: bool, id: &str, label: &str, card: &str| serde_json::json!({"type":"row","seq":seq,"more":more,"row":asking(id, label, card)});
+        push(
+            serde_json::json!({"type":"sessions","seq":1,"sessions":[asking("a", "1", "card-a"), asking("b", "1", "card-b")]}),
+        );
+        assert_eq!(cards(), ["card-a", "card-b"]);
+        let answered = BTreeMap::from([("card-a".to_string(), Mark::Sent)]);
+        (registry.lock().unwrap().remote.answered).insert("studio".into(), answered);
+        push(row(2, true, "a", "2", "card-a"));
+        assert_eq!(cards(), ["card-a", "card-b"], "half a check is not shown");
+        push(row(3, false, "b", "2", "card-b"));
+        assert_eq!(cards(), ["card-b"]);
+        push(serde_json::json!({"type":"clocks","seq":4,"at":{}}));
+        assert_eq!(cards(), ["card-a", "card-b"], "the other Mac still waits");
+    });
+}
+
+/// The end of the connection and the retry step after it (3 before).
+fn after(registry: &Mutex<Sessions>, stop: &Stop, lines: &[&str]) -> (End, usize) {
+    let hello = r#"{"type":"hello","protocol":3,"version":"0"}"#;
+    let mut child = std::process::Command::new("/usr/bin/printf")
+        .arg("%s\\n")
+        .arg(hello)
+        .args(lines)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut step = 3;
+    let end = stream(&mut child, registry, "studio", stop, &mut step, &mut false);
+    child.wait().unwrap();
+    (end, step)
+}
+
+#[test]
+fn a_gap_ends_the_link_and_only_a_link_that_works_retries_fast() {
+    let old = r#"{"type":"sessions","sessions":[]}"#;
+    let first = r#"{"type":"sessions","seq":1,"sessions":[]}"#;
+    let clocks = r#"{"type":"clocks","seq":2,"at":{}}"#;
+    let late = r#"{"type":"clocks","seq":3,"at":{}}"#;
+    let unreadable = r#"{"type":"row","seq":2,"row":"new form"}"#;
+    let unread_list = r#"{"type":"sessions","seq":1,"sessions":"new form"}"#;
+    let peer = r#"{"type":"peer","machine_id":"peer-id","link":null}"#;
+    let cases: [(&[&str], bool, usize); 8] = [
+        (&[], false, 3),
+        (&[peer], false, 3),
+        (&[old], false, 0),
+        (&[first], false, 3),
+        (&[first, peer, clocks], false, 0),
+        (&[first, late], true, 3),
+        (&[first, unreadable, late], true, 3),
+        (&[unread_list, clocks], true, 3),
+    ];
+    with_peer(|registry, _, stop, _| {
+        for (lines, gap, retry) in cases {
+            let (end, step) = after(registry, stop, lines);
+            let lost = matches!(&end, End::Lost(e) if e.contains("was lost or cannot be read"));
+            assert_eq!((lost, step), (gap, retry), "{lines:?}");
+            assert!(lost || matches!(end, End::Closed(_)), "{lines:?}");
+        }
+    });
+}
+
+#[test]
+fn a_link_without_a_list_or_without_a_byte_ends_but_sleep_does_not_count() {
+    let start = std::time::Instant::now();
+    let none = Held::default();
+    let old = Held {
+        listed: true,
+        ..Held::default()
+    };
+    let numbered = Held {
+        listed: true,
+        seq: 1,
+        ..Held::default()
+    };
+    // The seconds until the link ends, in passes of 250 ms.
+    let ends = |held: &Held, silent: bool| {
+        let mut waits = Waits::default();
+        (0..=4 * 3600).find_map(|pass: u32| {
+            let at = Duration::from_millis(250) * pass;
+            if !silent {
+                waits.silent = Duration::ZERO;
+            }
+            (waits.pass(start + at, held).is_err()).then(|| at.as_secs())
+        })
+    };
+    assert_eq!(ends(&none, true), Some(60));
+    assert_eq!(ends(&none, false), Some(60), "bytes that are no list");
+    assert_eq!(ends(&old, true), None);
+    assert_eq!(ends(&numbered, true), Some(90));
+    assert_eq!(ends(&numbered, false), None);
+    // A clock that counts an hour of sleep.
+    let mut waits = Waits::default();
+    assert!(waits.pass(start, &numbered).is_ok());
+    let hour = start + Duration::from_secs(3600);
+    assert!(waits.pass(hour, &numbered).is_ok());
+    assert!(waits.pass(hour + Duration::from_secs(1), &none).is_ok());
 }

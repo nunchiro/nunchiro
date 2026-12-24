@@ -144,6 +144,13 @@ checked in the status bar, else "Your own"; `--account ""` names "Your own"),
 fixed for the session's life; an unknown name is refused with `unknown account "<label>" for <agent>; see nunchiro
 account list` and no session starts. A resumed conversation keeps the account it ran on. Run from inside a session, the new session takes its place's account, else your default account (the status bar's pick, ticket 1126), else the caller's; `--account` may name the caller's own, the place's or your default (a team lead any registered account when `account leads-any` is on); the owner picks any.
 Everything after `--` goes to the agent unchanged. For `shell`, the first word after `--` is the program.
+Run from inside a session, `session start` and `agent start` never start a Claude or Codex session on the same Mac above
+the permission mode of the calling session (manual, then accept edits, auto and full access; plan and a mode that is not
+known count as manual). An argument above it is refused with `caps_escalation_denied: --permission-mode auto is above your
+own mode, manual. Name manual, or leave the mode out.` Without a mode, the new session starts in the lower of its own
+setting and the caller's mode. After `--` the arguments are a prompt and may name any flag; a prompt without `--` that names a
+bypass flag is refused. A caller that was lowered during the start gets `your own mode went down to manual while
+this start was prepared; try again`. ACP agents and starts on another machine are not held to this rule yet.
 `--env KEY=VALUE` (repeatable, split at the first `=`) sets a variable in the new agent's environment for this start
 only; a restart or switch does not carry it, and it is never stored. The CLI refuses a name given twice. The core
 refuses the whole start when a name is not letters, digits and `_` (not starting with a digit), is not on the allow
@@ -1280,8 +1287,9 @@ route allowed by the project's merge rules. Approval covers only the exact commi
 ### `nunchiro task seats ask|edits|auto`
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's
 seats may do without asking: `ask` asks before each edit and command, `edits` edits files without asking while commands
-still ask, `auto` runs the seats in auto mode. A seat never gets more than the session that starts it, `auto` never
-reaches full access, and no seat below full access starts with a skip or bypass flag. A new place starts at `auto` (existing places keep their stored setting).
+still ask, `auto` runs the seats in auto mode. A seat never gets more than the session that starts it: a Claude or Codex
+seat of a task with a running lead takes the lower of this setting and the lead's mode, also after `task hand --to new`
+and when the policy replaces a writer. There the limit of the old writer holds too. `auto` never reaches full access, and no seat below full access starts with a skip or bypass flag. A new place starts at `auto` (existing places keep their stored setting).
 
 ### `nunchiro task package`
 `nunchiro task package <id> quote "<words, exactly>" --who "<who said it>" --when "<when>" [--image <attached image>]... |

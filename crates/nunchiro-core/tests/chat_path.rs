@@ -77,6 +77,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             turnover: None,
             design_first: false,
             ran_mode: None,
+            start_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,
             schedule: None,

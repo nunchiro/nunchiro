@@ -474,6 +474,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         turnover: None,
         design_first: false,
         ran_mode: Some("auto".into()),
+        start_mode: None,
         mode_state: None,
         parent: None,
         teammate: None,

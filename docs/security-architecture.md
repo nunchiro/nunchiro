@@ -58,6 +58,10 @@ These rules are enforced by code or by the release build, not by instructions to
 - **G15. One writer at a time.** When a work item moves from a running writer to a new agent, Nunchiro stops the old agent
   first. It starts the new agent only after it proves that the old process group ended. An ACP target cannot start with
   a broader permission mode than the source.
+- **G16. No start above the own mode.** A session cannot start a Claude or Codex session on the same Mac in a higher
+  permission mode than its own. A seat that Nunchiro starts for a task takes the lower of the project's seat setting and
+  the lead's mode. Nunchiro checks this again directly before the start. The rule does not cover ACP agents,
+  starts on another machine, or sessions that already run.
 
 ## What Nunchiro trusts (TCB)
 

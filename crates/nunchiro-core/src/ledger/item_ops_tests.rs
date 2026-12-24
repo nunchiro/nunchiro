@@ -1014,6 +1014,32 @@ fn review_prefers_cross_family_even_when_place_toggle_is_off() {
 }
 
 #[test]
+fn a_hand_to_a_new_seat_is_not_above_the_lead() {
+    use crate::api::PermissionChoice;
+    use crate::sessions::launch_plan::tests::{fixture, led_by};
+    let (home, ledger, task) = fixture("own-mode-hand");
+    let (core, task, lead) = led_by(&home, &ledger, &task, "manual");
+    let reg = Mutex::new(core);
+    let item = ItemParams {
+        to: Some("new".into()),
+        ..Default::default()
+    };
+    let req = task_req("hand", Some(&task.id), "", &task.place, Some(item));
+    let handed = first_view(dispatch(&reg, None, req));
+    let seat = handed
+        .task
+        .seats
+        .last()
+        .expect("the seat is started, not refused");
+    let mut core = reg.lock().unwrap();
+    let session = core.session_of(&seat.session).unwrap();
+    assert_eq!(session.parent.as_deref(), Some(lead.as_str()));
+    assert_eq!(session.start_mode, Some(PermissionChoice::Ask));
+    let _ = core.handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
 fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     let home = scratch("hand-ops");
     let proj = home.join("proj");

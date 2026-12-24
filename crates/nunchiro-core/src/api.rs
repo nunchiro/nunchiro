@@ -290,6 +290,10 @@ pub struct Session {
     /// stored choice the owner's start applied (none when the arguments stated the permission, and on older rows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_mode: Option<String>,
+    /// The mode that the words of this run's start state, kept until Claude's footer shows one (Codex has no footer).
+    /// Read only to hold the sessions it starts to its own mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_mode: Option<PermissionChoice>,
     // CHAT-MODELIST (ticket 285): what the mode list may offer this Claude session and how a walk to a picked mode
     // stands; set per snapshot, never stored, omitted when there is nothing to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]

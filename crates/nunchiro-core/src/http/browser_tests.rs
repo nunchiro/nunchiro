@@ -1676,3 +1676,43 @@ fn a_paired_browser_reads_only_its_own_projection() {
         }
     }
 }
+
+#[test]
+fn a_paired_browser_gets_no_week_of_lessons_and_answers_none() {
+    let c = core("lessons");
+    let place = c.home.join("p");
+    std::fs::create_dir_all(&place).unwrap();
+    let notes = serde_json::json!({"version": 1, "next": 3, "notes": [],
+        "waiting": [{"id": "l1", "project": place, "task": "t1", "text": "only for the Mac", "name": "Builder", "role": "builder", "at": 1, "shown": 2}],
+        "weeks": [{"project": place, "made": 1, "items": [{"id": "l1", "no": 2}]}]});
+    std::fs::write(c.home.join("notes.json"), notes.to_string()).unwrap();
+    crate::ledger::lessons::look(&c.home);
+    fn pushed<S: std::io::Read + std::io::Write>(ws: &mut tungstenite::WebSocket<S>) -> String {
+        loop {
+            if let tungstenite::Message::Text(t) = ws.read().unwrap()
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&t)
+                && v["event"] == "snapshot"
+            {
+                return t.to_string();
+            }
+        }
+    }
+    let addr = c.enable();
+    let token = c.pair(addr, "the owner's phone");
+    let mut phone = browser_ws(addr, &token).unwrap();
+    let theirs = pushed(&mut phone);
+    let mut own = crate::http::tests::connect(c.window_port, &c.window_token);
+    assert!(pushed(&mut own).contains("only for the Mac"));
+    let asked = r#"{"id":1,"request":{"op":"snapshot"}}"#;
+    phone
+        .send(tungstenite::Message::Text(asked.into()))
+        .unwrap();
+    for wire in [theirs, reply(&mut phone, 1).to_string()] {
+        assert!(!wire.contains("lesson"), "{wire}");
+    }
+    for (id, ask) in [(2, r#""not_keep","id":"l1""#), (3, r#""hide""#)] {
+        let nay = format!(r#"{{"id":{id},"request":{{"op":"note","operation":{ask},"nos":[2]}}}}"#);
+        phone.send(tungstenite::Message::Text(nay.into())).unwrap();
+        assert_eq!(reply(&mut phone, id)["Err"], "not allowed from the browser");
+    }
+}

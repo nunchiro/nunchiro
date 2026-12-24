@@ -303,7 +303,7 @@ test('notes_empty: the palette opens Notes, and no notes says what a note is', a
   await app.locator('.palette input').fill('Notes');
   await app.locator('#palette-list [data-command="settings.notes.notes"]').click();
   await expect(app.locator('#snav-notes')).toHaveAttribute('aria-current', 'page');
-  await expect(app.locator('.spage > .sbody')).toContainText('A note is a lesson you accepted on a merge card; agents never add one by themselves.');
+  await expect(app.locator('.spage > .sbody')).toContainText('A note is a lesson you accepted on a card; agents never add one by themselves.');
 });
 
 

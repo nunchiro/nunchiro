@@ -1240,8 +1240,9 @@ list is full (200 lessons or 1 MB), when the user answered these words this week
 task closes all the same.
 
 Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user
-to keep or not. Only the Nunchiro window may answer, undo or close them: no command and no session can. The window has no
-screen for it yet.
+to keep or not. They are one card for each project in Decisions. Only the Nunchiro window on this Mac may answer, undo
+or close them: no command, no session and no paired phone can. A lesson without an answer waits. "Not
+now" hides the card until the project's next week is chosen, and answers nothing.
 
 Before the first waiting lesson, the file as it was is copied once to `notes.json.before-waiting`. An older app reads
 the file too, but when it changes a note, it drops the lessons that wait.
@@ -1464,7 +1465,8 @@ again, and the coordinator hears it. The window's design-first line has the same
 
 ### `nunchiro note list`
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes
-are lessons the user accepted; only the user keeps, edits and removes them (the merge card, Settings > Notes).
+are lessons the user accepted; only the user keeps, edits and removes them (the merge card, the week's lessons in
+Decisions, Settings > Notes).
 
 ### `nunchiro role list`
 `nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a

@@ -8,6 +8,7 @@
 use crate::ledger::lessons::{self, Entry, Week};
 use crate::store;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const FILE_MAX: u64 = 4 << 20;
@@ -76,6 +77,18 @@ pub(crate) struct Stored {
 
 /// The order of locks is registry, notes, ledger. Who holds this one only reads `ledger.json`, which takes no lock.
 static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// For each home: moves after each write of its file and each new look at the files that its weeks name, for a window's
+/// snapshot key.
+static REVISIONS: std::sync::Mutex<BTreeMap<PathBuf, u64>> = std::sync::Mutex::new(BTreeMap::new());
+pub(crate) fn revision(home: &Path) -> u64 {
+    let all = REVISIONS.lock().unwrap_or_else(|e| e.into_inner());
+    all.get(home).copied().unwrap_or(0)
+}
+pub(crate) fn moved(home: &Path) {
+    let mut all = REVISIONS.lock().unwrap_or_else(|e| e.into_inner());
+    *all.entry(home.into()).or_default() += 1;
+}
 
 /// The file cannot be read, before or after a write, so nobody can say what stands there.
 pub(crate) const UNKNOWN: &str = "it is not known whether this was saved; look at the notes: ";
@@ -181,7 +194,9 @@ impl Notes {
         }
         let bytes = serde_json::to_vec_pretty(after).map_err(|e| e.to_string())?;
         // Never a file its own reader refuses.
-        let Err(why) = store::write_capped(&self.file, &bytes, FILE_MAX) else {
+        let wrote = store::write_capped(&self.file, &bytes, FILE_MAX);
+        moved(&self.home); // also after an error: the file may be the new one
+        let Err(why) = wrote else {
             return Ok(());
         };
         match self.read() {
@@ -550,7 +565,8 @@ pub(crate) fn serve(
         return Ok(crate::api::Reply::Notes { notes: listed });
     }
     let op = operation.as_str();
-    if !window && (matches!(op, "not_keep" | "undo" | "close") || op == "keep" && id.is_some()) {
+    let of_week = matches!(op, "not_keep" | "undo" | "close" | "hide");
+    if !window && (of_week || op == "keep" && id.is_some()) {
         return Err("a waiting lesson is answered in the Nunchiro window only".into());
     }
     let one = || match (id.as_deref(), &nos[..]) {
@@ -594,6 +610,7 @@ pub(crate) fn serve(
             lessons::undo(&home, id, no)?
         }
         "close" => lessons::close_week(&home, &nos)?,
+        "hide" => lessons::hide_week(&home, &nos)?,
         "edit" => {
             let id = id.as_deref().ok_or("name the note")?;
             notes.edit(id, text.as_deref(), scope, now)?.1

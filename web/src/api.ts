@@ -192,6 +192,7 @@ import type { Answer } from './queue/answer'; // V2-8e
 import type { Layout } from './layout/model';
 import type { AskView, BoardDecision, Decision, Session, TreeEdit, TreeState } from './types';
 import { setAsks } from './ask/asks';
+import { setWeeks, type Week } from './notes/weeks';
 import { on } from './files/api';
 import type { ListedWorktree } from './tree';
 import { makeT, type Language } from './i18n';
@@ -815,7 +816,7 @@ export class CoreClient {
         const l = this.last = {
           s: share(this.last.s, msg.sessions as Session[]),
           b: share(this.last.b, Array.isArray(msg.board_decisions) ? (msg.board_decisions as BoardDecision[]) : []),
-          o: share(this.last.o, Array.isArray(msg.owner_decisions) ? (msg.owner_decisions as Decision[]) : []),
+          o: share(this.last.o, [...(Array.isArray(msg.owner_decisions) ? (msg.owner_decisions as Decision[]) : []), ...setWeeks(Array.isArray(msg.lesson_weeks) ? (msg.lesson_weeks as Week[]) : [])]),
         };
         this.onSnapshot(l.s, l.b, l.o); // v1b-18; v1a-23
         for (const f of this.snaps) f();

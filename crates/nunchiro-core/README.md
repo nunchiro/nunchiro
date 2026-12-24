@@ -178,7 +178,9 @@ last hook time, active background IDs, active/completed turn identities and tran
 file identity/byte cursor. Each item has a generated ID, session/scope, kind, text, numbered
 choices with keys and settings-change flags, evidence sources, observation time, reconciliation
 and actionable flags, and an optional hook event ID. A separate `seen` map deduplicates journal
-event IDs. Store size is capped at 8 MiB, 4096 sessions, 64 items per session and 32768 seen events;
+event IDs: an ID goes once two looks at `hook-journal/`, 10 minutes of awake time apart, found no file for it and
+no hook that still waits, so no later start can apply its event again; a folder that cannot be read drops none.
+Store size is capped at 8 MiB, 4096 sessions, 64 items per session and 32768 seen events;
 question text is bounded at 64 KiB. Limit violations are reported, never silently evicted.
 Writes reuse the fsync/atomic-rename helper (0600 files, 0700 data directory). Malformed shape,
 field types, duplicate item identities and foreign session relations fail without overwriting the

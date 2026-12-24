@@ -15,7 +15,7 @@ import { agentName, HANDOFF_EVENT, REWIND_EVENT, sideContext, type HandoffPick }
 import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
-import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
+import { asks, blocked, forgetHeld, heldIds, holdText, refuseSecond, takeHeld } from './held';
 import { claimSteer, copyOf, dropCopy, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
@@ -71,9 +71,6 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   const [uncertainSend, setUncertainSend] = useState<Record<string, boolean>>({});
   const escBusy = useRef(false); // CHAT-STOP: one Esc per press; a Stop still in flight ignores the next press
   const [drafts, setDrafts] = useState<Record<string, boolean>>({}); // CHROME: which session's composer holds text (Send is disabled when empty)
-  // v25-sendkeys: text a refused send gave back while its box was being mounted again (the empty block's seat goes
-  // when the turn starts), so the next box starts with it.
-  const [givenBack, setGivenBack] = useState<Record<string, string>>({});
   /** The composer was emptied by a send or a stash: its saved draft goes too (A8), before any box mounts again. */
   const noDraft = (id: string) => (clearReviewStashFor(id), setDraft(id, ''), setDrafts((d) => ({ ...d, [id]: false })));
   /** The composer grows with its text up to a cap (claude-feel-2 .cmp textarea max-height 220). `typed`: the change is the
@@ -95,16 +92,6 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     // scrollHeight is a whole number but the box's own height is fractional (14.5px at 1.45): while the text fits, keep
     // the CSS height, or the composer shifts by 0.03px when a send resets it (ticket 599, v25-empty).
     if (el.scrollHeight > el.clientHeight) el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  };
-  // The box draws its own text from here, so a box mounted a frame or two after the refusal starts with it, and no
-  // frame loop races the mount. Never over text the user typed meanwhile.
-  const giveBack = (text: HTMLTextAreaElement, target: Session | null, value: string) => {
-    if (!target || !value) return;
-    text.value = value;
-    grow(text);
-    setGivenBack((b) => ({ ...b, [target.id]: value }));
-    setDrafts((d) => ({ ...d, [target.id]: true }));
-    setDraft(target.id, value);
   };
 
   useEffect(() => {
@@ -181,17 +168,14 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     for (const id of heldIds()) {
       const target = sessions.find((x) => x.id === id);
       if (target && target.state === 'running' && blocked(target)) continue;
-      const text = takeHeld(id);
+      const going = target?.state === 'running';
+      const text = takeHeld(id, going);
       if (!text) continue;
-      if (target && target.state === 'running') {
+      if (going) {
         const el = document.createElement('textarea');
         el.value = text;
         void send(el, target, true);
-      } else {
-        setGivenBack((b) => ({ ...b, [id]: text }));
-        setDrafts((d) => ({ ...d, [id]: true }));
-        setDraft(id, text);
-      }
+      } else rowsToDraft(id, text);
     }
   }, [sessions, anySnap]); // eslint-disable-line react-hooks/exhaustive-deps
   // Ticket 371 item 15: the queued rows. `sessions` is empty until the first snapshot, so a missing session only counts
@@ -264,8 +248,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     return (page?.events ?? []).filter(({ data }) => data?.kind === 'message' && data.role === 'user' && typeof data.text === 'string' && data.text.includes(text.trim())).length;
   };
   /** Words that go back to a session: first in its draft, any draft kept. A box showing that session is the draft's truth.
-   *  A session that runs on under a new id (a model switch, a resume) has its draft there. */
+   *  A session that runs on under a new id (a model switch, a resume) has its draft there. Never the box a send started
+   *  from: all tabs share one box, which may show another session by now. */
   const rowsToDraft = (old: string, text: string) => {
+    if (!text) return;
     const id = latest.current.find((s) => s.state === 'running' && s.resumed_from?.includes(old))?.id ?? old;
     const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-draft-for="${CSS.escape(id)}"]`);
     const kept = box ? boxText(box) : getDraft(id);
@@ -419,8 +405,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         saved.done();
         follow(ho.from, reply.session.id);
       } catch (e) {
-        el.value = typed;
-        grow(el);
+        rowsToDraft(target.id, typed);
         putRefs(target.id, refs);
         setHandoff({ ...ho, error: t('err.note.handoffSent', { error: plainError(t, e) }), details: rawError(e) });
       }
@@ -469,6 +454,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       // The Assistant's folders (folder_grant.rs): only the words typed in this box, no paste, handoff or image path.
       // The message waits until the folders they name are in, as the core holds the seat meanwhile (at most ~35 s).
       if (offerText.includes('/')) await folderWait(core, target.id, offerText, () => latest.current);
+      if (released && !row) forgetHeld(target.id);
       if (!retry || clean) await core.sendText(target.id, outgoing, seen, true, !!ho?.fork);
       acknowledged = true;
       sentTo.current.add(target.id);
@@ -476,9 +462,10 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       await new Promise((r) => setTimeout(r, 120));
       await core.sendKeys(target.id, ['enter'], seen, true);
       setPendingEnter((p) => { const next = { ...p }; delete next[target.id]; return next; });
+      if (!released) setUncertainSend((p) => (p[target.id] ? { ...p, [target.id]: false } : p)); // the user sent again: the note is answered
     } catch (error) {
-      // v25-sendkeys: a write that may have landed partway says `uncertain:`; the core only refuses before writing
-      // on anything else, so only that marks the text as possibly sent (anything else is given back below).
+      // v25-sendkeys: a write that may have landed partway says `uncertain:`; on anything else the core refuses before
+      // writing. A lost answer (socket drop, timeout) proves neither way: given back below, marked as maybe sent.
       const unsure = error instanceof Error && hasRefusalCode(error, 'uncertain');
       const refused = error instanceof CoreRefusal && /; current line (?:not cleared:|could not be cleared:|cleared$)/.test(rawError(error));
       if (acknowledged && (ho?.fork || retry)) {
@@ -487,8 +474,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       }
       // v25-sendkeys: a write that may have landed partway says `uncertain:`; that text is never retyped. Any other
       // refusal wrote nothing, so the box may hold the text again.
-      if (unsure) setUncertainSend((p) => ({ ...p, [target.id]: true }));
-      // A queued row was on a detached box, so the give-back below would write over the draft. After `uncertain:` it is never retyped.
+      if (unsure || !(error instanceof CoreRefusal)) setUncertainSend((p) => ({ ...p, [target.id]: true }));
+      // A queued row goes back to its list, not to the draft. After `uncertain:` it is never retyped.
       if (row) {
         const ended = error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended');
         if (unsure) setPaused(target.id, true);
@@ -501,10 +488,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (!acknowledged && !ho && !retry && (released || !sentTo.current.has(target.id)) && error instanceof CoreRefusal && GATE.test(rawError(error))) return (saved.done(), holdText(target.id, text));
       if (ho?.fork && !acknowledged) setHandoff(ho);
       // An ACK consumes the handoff and draft even when Enter is refused; retry only unsent input.
-      const restored = unsure || (acknowledged && (ho?.fork || retry)) ? el.value : typed;
-      // v25-sendkeys: the box this send started from takes the text back; the state also fills it, for the case where
-      // that box goes mid-send (the empty block's seat) and the composer is mounted again.
-      giveBack(el, target, restored);
+      if (!unsure && !(acknowledged && (ho?.fork || retry))) rowsToDraft(target.id, typed);
       if (!acknowledged) putRefs(target.id, refs);
       // Ticket 286 (card C-20261106-03): the agent ended; the core wrote nothing and the text is back in the box.
       if (error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended')) setPaneNote(t('composer.agentEnded'));
@@ -550,9 +534,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     } catch (e) {
       // A kind with no turn to break refuses before writing: the text goes back in the box (the chips stayed), where Enter queues it.
       if (hasRefusalCode(e, 'no_interrupt')) {
-        el.value = typed;
-        setDrafts((d) => ({ ...d, [target.id]: true }));
-        grow(el);
+        rowsToDraft(target.id, typed);
         putRefs(target.id, refs);
         return setPaneNote(t('composer.steerNoInterrupt'));
       }
@@ -560,7 +542,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       // failure is: a before-writing refusal sent nothing; a lost reply (socket drop, timeout; Q9 tt-J22-1) proves neither
       // way, so its text comes back marked as maybe sent.
       const unsure = hasRefusalCode(e, 'uncertain');
-      if (!unsure) giveBack(el, target, typed), putRefs(target.id, refs);
+      if (!unsure) rowsToDraft(target.id, typed), putRefs(target.id, refs);
       else saved.done(); // maybe sent: its images are not offered again
       if (unsure || !(e instanceof CoreRefusal)) setUncertainSend((p) => ({ ...p, [target.id]: true }));
       setPaneNote(errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
@@ -568,8 +550,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   };
   // v25-sendkeys: Cmd+Enter starts a session with this text in the agent and folder the New Session dialog would
   // prefill (the same `start` request and its checks) and stays on the current view; the tree shows it working.
-  /** `held`: the held start's Start anyway, which sends the words and chips that were held, past the hold. The box is cleared
-   *  only while it still holds those words (they were given back there); words typed since stay. */
+  /** `held`: the held start's Start anyway, which sends the words and chips that were held, past the hold. The box, where
+   *  they were given back, is left as it is. */
   const backgroundSend = async (el: HTMLTextAreaElement, box: Session | null, held?: { typed: string; refs: Ref[] }) => {
     const anyway = held !== undefined;
     const typed = held?.typed ?? boxText(el).trim();
@@ -581,8 +563,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     if (!project) return setPaneNote(t('composer.backgroundFailed', { error: 'no project to start in' }));
     // New Session's own prefill: the agent last used in this folder, else Claude.
     const kind = [...ordered].reverse().find((s) => s.project === project && s.kind !== 'shell')?.kind ?? 'claude';
-    const mine = boxText(el).trim() === typed;
-    if (mine) {
+    if (!anyway) {
       el.value = '';
       el.style.height = '';
       el.closest('.cbox')?.removeAttribute('data-shell'); // ticket 1044: the "!" cue ends with the text
@@ -605,16 +586,16 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       // The session is up but its text is not: the text is not put back in the box, where a second Cmd+Enter would
       // start a second session with it.
       if (!started) {
-        if (!mine) {
-          // The box holds newer words: they stay, and Start anyway still carries the held text.
-        } else if (box) giveBack(el, box, typed), putRefs(box.id, refs);
+        if (anyway) {
+          // Start anyway took nothing out of the box, and pressed again it still carries the held text.
+        } else if (box) rowsToDraft(box.id, typed), putRefs(box.id, refs);
         else (el.value = text), grow(el);
       } else setDraft(started.id, text); // the new session's box holds the text its prompt did not take
       // Held for low memory: the text is back in the box, and Start anyway sends that same text past the hold.
       setPaneNote((!started && heldNote(t, e, agentName(kind), () => void backgroundSend(el, box, { typed, refs }))) || errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
     }
   };
-  return { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, givenBack, setGivenBack, grow, stopAgent, send, steerNow, backgroundSend, rowsToDraft };
+  return { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, grow, stopAgent, send, steerNow, backgroundSend, rowsToDraft };
 }
 
 /** `folder_offer` for the owner's typed words; resolves once every folder it names is in `folders`, or after 35 s. */

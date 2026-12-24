@@ -79,7 +79,7 @@ export const insertQuote = (composer: RefObject<HTMLTextAreaElement | null>) => 
   el.focus();
 };
 
-type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useComposerSend>, 'pressRow' | 'send' | 'uncertainSend' | 'pendingEnter' | 'givenBack' | 'setGivenBack' | 'setDrafts' | 'drafts' | 'grow' | 'steerNow' | 'backgroundSend' | 'stopAgent' | 'rowsToDraft'> &
+type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useComposerSend>, 'pressRow' | 'send' | 'uncertainSend' | 'pendingEnter' | 'setDrafts' | 'drafts' | 'grow' | 'steerNow' | 'backgroundSend' | 'stopAgent' | 'rowsToDraft'> &
   Pick<ReturnType<typeof useSideChats>, 'handoff' | 'setHandoff' | 'sideChats'> & {
     composerHidden: boolean;
     pinned: (pin: string) => Session | null;
@@ -150,7 +150,7 @@ export function ComposerWidget(props: Props) {
   return <ComposerBody {...props} target={target} />;
 }
 
-function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
+function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, rowsToDraft, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner, onOpenAsk }: Props & { target: Session | null }) {
   const name = target ? sessionName(target) : pin;
   // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Edit and Esc put the words back in the box.
   const held = useHeld(target?.id);
@@ -657,12 +657,6 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
                 if (el.value) setDrafts((d) => (d[target.id] ? d : { ...d, [target.id]: true }));
               }
             }
-            const back = el && target ? givenBack[target.id] : '';
-            if (el && back && !el.value) {
-              el.value = back;
-              grow(el);
-              if (target) setDrafts((d) => ({ ...d, [target.id]: true }));
-            }
           }}
           aria-label={first ? undefined : t('composer.label', { name: name ?? t('composer.sessionFallback') })}
           aria-describedby={first && target && agentState(target) !== 'running' ? 'composer-why' : undefined}
@@ -697,7 +691,6 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             if (offer && offer.sid === target?.id && !el.value.includes(offer.line)) setOffer(null); // the pasted line was edited away
             if (!target) return;
             clearReviewStashFor(target.id);
-            if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
             const typed = !!el.value;
             if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id), goalTasks) ? target.id : null); // a new state only when the answer changes
             setDrafts((d) => (!!d[target.id] === typed ? d : { ...d, [target.id]: typed })); // same answer: no new object, no re-render per key

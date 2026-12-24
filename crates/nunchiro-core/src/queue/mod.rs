@@ -418,6 +418,8 @@ pub struct Queue {
     outbox_approved: Vec<Approved>,
     /// Round 2: owner items of a kind this core does not know (a newer core's), shown nowhere and written back as read.
     foreign_owner: Vec<Value>,
+    /// Memory only: what the last look at the journal folder found (`forget_ended`).
+    looked: seen::Looked,
     /// Counts saves: a window loop builds no snapshot while this and the registry's own count stand still.
     revision: std::sync::atomic::AtomicU64,
     /// Shown-only compaction state (`(compacting, event_ms)`), memory only; never persisted.
@@ -1707,6 +1709,7 @@ impl Queue {
         // `change` keeps no copy of the ids to go back to, so the ids this pass drops are kept here until it has held.
         let mut dropped: Vec<(SeenKey, u64)> = vec![];
         let result = self.change(|q| {
+            q.forget_ended(&mut dropped);
             q.disk.seen.drop_where(
                 |at| event.created.saturating_sub(at) > journal::MAX_AGE_MS,
                 &mut dropped,

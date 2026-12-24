@@ -955,4 +955,9 @@ fn acp_raw_input_spaced_command_with_args_and_unpaired_args_taint() {
         call_reads(&inline_py, false, false, None),
         (Some(crate::team::Source::Web), false)
     );
+
+    // A script file by name stays clean; an option behind it is the script's own.
+    let script_py = json!({"kind": "execute", "title": "Run script",
+        "rawInput": {"command": "python3", "args": ["scripts/check.py", "-c", "conf"]}});
+    assert_eq!(call_reads(&script_py, false, false, None), (None, true));
 }

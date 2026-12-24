@@ -86,6 +86,9 @@ const NO_TEXT: &[&str] = &[
     "python3 -um pytest",
     "git commit -m 'use python3 -c here'",
     "git log --grep \"a|node\"",
+    // As a shell reads them: only 0 to 9 name a descriptor, and a control character does not split words.
+    "cat x | python3 ²> out",
+    "cat x |\u{1f}python3",
 ];
 
 fn mark(command: &str) -> Option<Source> {

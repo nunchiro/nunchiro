@@ -1703,8 +1703,9 @@ time only" option (see `agent send-keys`). From inside a session `on` changes no
 window for the owner's click, printing `waiting for the owner in the Nunchiro window`; `off` always applies at once. The
 same switch lets the core allow an ACP seat's safe permission asks itself while the seat has read no outside content. The
 core reads the seat's own tool calls as they arrive: a fetch, a command such as `curl`, or a call that finishes without
-showing it stayed local marks the seat, and from that moment (the same pass included) its asks wait for the owner. A seat
-resumed from a marked run starts marked. After outside content a card also offers no "Allow for this session" rule, and
+showing it stayed local marks the seat, and from that moment (the same pass included) its asks wait for the owner. An ask
+too long to show whole on a card (4096 characters) is refused instead: the owner is not asked, the command does not run,
+and the agent reads why and that it should shorten it. A seat resumed from a marked run starts marked. After outside content a card also offers no "Allow for this session" rule, and
 every card says what was read ("after reading: web") as a plain line.
 
 ## Browser

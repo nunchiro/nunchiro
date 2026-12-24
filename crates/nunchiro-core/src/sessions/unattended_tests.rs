@@ -531,9 +531,10 @@ fn windowless_holds_leave_places_for_others() {
     }
     // With a window all places are open to them; when it goes, only the part for windowless holds stays.
     for id in &ids {
-        assert!(ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH)));
+        asked(&mut core, id, &format!("with-{id}"), PUBLISH);
     }
     core.unattended_denies(queue::now_ms());
+    core.queue.connect(queue::now_ms());
     assert_eq!(waiting(&core, &ids, "with"), 8);
     core.queue.client_until = 0;
     assert_eq!(waiting(&core, &ids, "with"), 4);
@@ -606,10 +607,12 @@ fn eight_requests_with_a_window_fit_beside_four_without() {
     let mut others = late.clone();
     others.extend((0..5).map(|_| seat(&mut core, &place, "interactive")));
     // The window comes back: four of the same profile, then four of another one, and one too many.
-    core.queue.connect(queue::now_ms());
     let got: Vec<bool> = others
         .iter()
-        .map(|id| ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH)))
+        .map(|id| {
+            core.queue.connect(queue::now_ms());
+            ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH))
+        })
         .collect();
     assert_eq!(got, [true, true, true, true, true, true, true, true, false]);
     // A pass changes no hold's count: when the window goes again, the first four are the ones that stay.
@@ -629,16 +632,18 @@ fn holds_that_lost_their_mark_make_no_place_for_a_thirteenth() {
         std::fs::create_dir_all(&place).unwrap();
         place
     };
-    core.queue.connect(queue::now_ms());
     let other = place("other");
     let others: Vec<String> = (0..8)
         .map(|_| seat(&mut core, &other, "interactive"))
         .collect();
     for id in &others {
-        assert!(ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH)));
+        asked(&mut core, id, &format!("with-{id}"), PUBLISH);
     }
-    let twelve = |core: &Sessions| (waiting(core, &ids, "none"), waiting(core, &others, "with"));
-    assert_eq!(twelve(&core), (4, 8));
+    let twelve = |core: &mut Sessions| {
+        core.queue.connect(queue::now_ms());
+        (waiting(core, &ids, "none"), waiting(core, &others, "with"))
+    };
+    assert_eq!(twelve(&mut core), (4, 8));
     // The owner changes the first project's profile, so a pass takes the mark from its four holds.
     crate::ledger::Ledger::open(&home)
         .set_rule(&home, |p| {
@@ -650,6 +655,6 @@ fn holds_that_lost_their_mark_make_no_place_for_a_thirteenth() {
     let new = seat(&mut core, &place("new"), "unattended");
     core.queue.connect(queue::now_ms());
     assert!(!ask(&mut core, &new, "new", bash(PUBLISH)), "a 13th hold");
-    assert_eq!(twelve(&core), (4, 8), "the others stay");
+    assert_eq!(twelve(&mut core), (4, 8), "the others stay");
     done(core, home);
 }

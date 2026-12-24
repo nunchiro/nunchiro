@@ -30,24 +30,33 @@ impl Harness {
         // Codex's config lists the project (this home) as trusted, as a folder the owner works in is: a Codex seat
         // there asks no folder question and takes its first message at once. `unlist` takes the entry away.
         home::codex_lists(&home.join("codex-data"), &home);
+        let core = Self::serve(&home, settle_ms, envs);
+        Self { home, core }
+    }
+    /// The core is gone at once, as in an update or a crash, and a new one takes its sessions over.
+    fn replace_core(&mut self, settle_ms: Option<u64>, envs: &[(&str, &str)]) {
+        self.core.kill().unwrap();
+        self.core.wait().unwrap();
+        self.core = Self::serve(&self.home, settle_ms, envs);
+    }
+    fn serve(home: &std::path::Path, settle_ms: Option<u64>, envs: &[(&str, &str)]) -> Child {
         let mut command = Self::env(
             home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro")),
-            &home,
+            home,
         );
         if let Some(ms) = settle_ms {
             command.env("NUNCHIRO_SETTLE_MS", ms.to_string());
         }
         command.envs(envs.iter().copied());
         let core = command.arg("serve").spawn().unwrap();
-        let h = Self { home, core };
         let until = Instant::now() + Duration::from_secs(30);
-        while !h.home.join("core.token").exists()
-            || UnixStream::connect(h.home.join("core.sock")).is_err()
+        while !home.join("core.token").exists()
+            || UnixStream::connect(home.join("core.sock")).is_err()
         {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(20));
         }
-        h
+        core
     }
     fn env(mut c: Command, home: &std::path::Path) -> Command {
         c.env("NUNCHIRO_HOME", home)
@@ -1163,4 +1172,187 @@ fn a_forged_worktree_pointer_does_not_open_the_codex_start_gate() {
     }
     let (id, send) = h.early_brief(h.slow_codex_in(&real, None, &[]));
     h.until(|| h.row(&id, &send)["status"] == "delivered");
+}
+
+/// A seat of the fixture that draws only what changed, with `typed` in its input box. It has worked for so long that
+/// the output its holder keeps no longer holds the whole screen, and a new core has just taken it over.
+fn taken_over_after_long_work(typed: &str, asks: bool) -> (Harness, String) {
+    taken_over_after(60000, typed, asks) // about 1.8 MB of output
+}
+/// The same after `changes` changed lines; with 100 the kept output still holds the whole screen.
+fn taken_over_after(changes: u32, typed: &str, asks: bool) -> (Harness, String) {
+    let path = format!(
+        "{}/tests/fixtures/changed-lines:{}",
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::var("PATH").unwrap()
+    );
+    let envs = [("PATH", path.as_str())];
+    let mut h = Harness::with_env(Some(300), &envs);
+    let id = h.agent("claude", &[]);
+    h.owner(json!({"op":"resize","id":id,"cols":120,"rows":40}))
+        .unwrap();
+    h.until(|| sizes(&h, &id).last() == Some(&json!([120, 40])));
+    if !typed.is_empty() {
+        h.owner(json!({"op":"send_text","id":id,"text":typed}))
+            .unwrap();
+        h.until(|| h.screen(&id).contains(typed));
+    }
+    if asks {
+        let input =
+            json!({"tool_name":"Bash","tool_input":{"command":"echo A"},"nunchiro_event_id":"a"});
+        h.owner(json!({"op":"hook","id":id,"event":"PermissionRequest","payload":input}))
+            .unwrap();
+    }
+    fs::write(h.home.join("flood"), changes.to_string()).unwrap();
+    home::wait_for("the long work ends", Duration::from_secs(60), || {
+        !h.home.join("flood").exists()
+    });
+    h.replace_core(Some(300), &envs);
+    h.taken(json!({"op":"list"})); // the new core answers
+    (h, id)
+}
+/// Every line the fixture recorded under `name`.
+fn recorded(h: &Harness, name: &str, id: &str) -> Vec<Value> {
+    fs::read_to_string(h.home.join(format!("{name}-{id}.jsonl")))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+fn sizes(h: &Harness, id: &str) -> Vec<Value> {
+    recorded(h, "sizes", id)
+}
+
+/// Claude writes only the lines that changed, so the output kept for a new core can lack its input box: the box was
+/// drawn once, long ago. The core then found no box: a prompt waited for ever, or its Enter was dropped.
+#[test]
+fn a_prompt_goes_in_after_a_new_core_took_a_long_session_over() {
+    let (h, id) = taken_over_after_long_work("", false);
+    let send = h.taken(json!({"op":"agent_prompt","id":id,"text":"go on"}))["send"].clone();
+    home::wait_for("the prompt goes in", Duration::from_secs(8), || {
+        recorded(&h, "submits", &id) == [json!("go on")]
+    });
+    h.until(|| h.row(&id, &send)["status"] == "delivered");
+    let screen = h.screen(&id);
+    assert!(
+        screen.contains("auto mode on (shift+tab to cycle)"),
+        "{screen}"
+    );
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+}
+
+/// The first message after an update is taken at once, not refused for the redraw: it waits in the queue and goes in
+/// once, in order.
+#[test]
+fn a_message_right_after_a_takeover_is_taken_and_goes_in_once() {
+    let (h, id) = taken_over_after_long_work("", false);
+    let sent = h.cli(&["agent", "send", &id, "some words"]);
+    let said = String::from_utf8_lossy(&sent.stderr);
+    assert!(sent.status.success(), "{said}");
+    home::wait_for("the words go in", Duration::from_secs(10), || {
+        !recorded(&h, "submits", &id).is_empty()
+    });
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(recorded(&h, "submits", &id), ["some words"]);
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+
+    let (h, id) = taken_over_after_long_work("", false);
+    for text in ["first", "second"] {
+        // As the window's message box: the text, then its Enter.
+        h.owner(json!({"op":"send_text","id":id,"text":text,"composer":true}))
+            .unwrap();
+        h.owner(json!({"op":"send_keys","id":id,"keys":["enter"],"composer":true}))
+            .unwrap();
+    }
+    // The fixture reports no turn, so the second goes only after the time a silent delivery is given.
+    home::wait_for("both go in", Duration::from_secs(40), || {
+        recorded(&h, "submits", &id).len() >= 2
+    });
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(recorded(&h, "submits", &id), ["first", "second"]);
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+}
+
+/// The kept output still holds the whole input box: nothing is drawn again and the message goes in at once.
+#[test]
+fn a_takeover_with_the_whole_box_draws_nothing_again() {
+    let (h, id) = taken_over_after(100, "", false);
+    h.owner(json!({"op":"agent_prompt","id":id,"text":"go on"}))
+        .unwrap();
+    home::wait_for("the prompt goes in", Duration::from_secs(8), || {
+        recorded(&h, "submits", &id) == ["go on"]
+    });
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(sizes(&h, &id), [json!([160, 50]), json!([120, 40])]);
+}
+
+/// The redraw after a takeover types nothing: words the user left in the box stay there, unsent.
+#[test]
+fn a_takeover_leaves_the_users_words_in_the_box() {
+    let (h, id) = taken_over_after_long_work("my own words", false);
+    home::wait_for("the box is read again", Duration::from_secs(8), || {
+        let screen = h.screen(&id);
+        screen.contains("❯ my own words") && screen.contains("auto mode on")
+    });
+    h.until(|| sizes(&h, &id).last() == Some(&json!([120, 40])));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(h.reads(&id), ["my own words"]);
+    assert_eq!(recorded(&h, "submits", &id), Vec::<Value>::new());
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+}
+
+/// A question that waits when the core is replaced is not drawn again under the user: its card stays as it was, and
+/// the redraw comes once the card is gone.
+#[test]
+fn a_takeover_redraws_a_waiting_question_only_after_its_card() {
+    let (h, id) = taken_over_after_long_work("", true);
+    let pending = |h: &Harness| h.session(&id)["pending"].as_array().unwrap().len();
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(pending(&h), 1);
+    assert_eq!(sizes(&h, &id), [json!([160, 50]), json!([120, 40])]);
+    h.owner(json!({"op":"hook","id":id,"event":"Stop","payload":{}}))
+        .unwrap();
+    home::wait_for("the redraw", Duration::from_secs(8), || {
+        sizes(&h, &id)[2..] == [json!([120, 39]), json!([120, 40])]
+    });
+    assert_eq!(pending(&h), 0);
+}
+
+/// A question on the screen at the takeover is not drawn again either, and an Enter alone does not answer it.
+#[test]
+fn a_takeover_on_a_question_on_the_screen_draws_nothing_again() {
+    let (mut h, id) = taken_over_after(100, "", false);
+    // Drawn while no core runs, so no card was made of it.
+    h.core.kill().unwrap();
+    h.core.wait().unwrap();
+    let question = "Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n";
+    fs::write(h.home.join("shows"), question).unwrap();
+    h.until(|| !h.home.join("shows").exists());
+    let before = sizes(&h, &id);
+    h.replace_core(Some(300), &[]);
+    let enter = json!({"op":"send_keys","id":id,"keys":["enter"],"composer":true});
+    for _ in 0..30 {
+        h.owner(enter.clone()).unwrap_err();
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(h.reads(&id), Vec::<String>::new());
+    assert_eq!(sizes(&h, &id), before);
+}
+
+/// A window gives the terminal another size while a card still holds the redraw back: the agent has drawn everything
+/// for that size, and the size it had at the takeover never comes back.
+#[test]
+fn a_window_size_set_after_a_takeover_stays() {
+    let (h, id) = taken_over_after_long_work("", true);
+    h.owner(json!({"op":"resize","id":id,"cols":100,"rows":30}))
+        .unwrap();
+    let all = [json!([160, 50]), json!([120, 40]), json!([100, 30])];
+    home::wait_for("the new size", Duration::from_secs(8), || {
+        sizes(&h, &id) == all
+    });
+    h.owner(json!({"op":"hook","id":id,"event":"Stop","payload":{}}))
+        .unwrap();
+    h.until(|| h.session(&id)["pending"].as_array().unwrap().is_empty());
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(sizes(&h, &id), all);
 }

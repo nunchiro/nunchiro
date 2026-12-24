@@ -77,7 +77,7 @@ pub struct Local {
 /// The size the PTY opens at (rows, cols).
 const START: (u16, u16) = (50, 160);
 /// The PTY's size (rows, cols) as its master reads it.
-fn winsize(fd: std::os::fd::RawFd) -> Option<(u16, u16)> {
+pub(crate) fn winsize(fd: std::os::fd::RawFd) -> Option<(u16, u16)> {
     let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
     (unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut ws) } == 0).then_some((ws.ws_row, ws.ws_col))
 }

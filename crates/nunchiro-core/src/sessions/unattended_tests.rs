@@ -619,3 +619,37 @@ fn eight_requests_with_a_window_fit_beside_four_without() {
     assert_eq!(waiting(&core, &others, "with"), 0);
     done(core, home);
 }
+
+#[test]
+fn holds_that_lost_their_mark_make_no_place_for_a_thirteenth() {
+    let (home, mut core, ids, held) = crowd();
+    assert_eq!(held, 4);
+    let place = |name: &str| {
+        let place = home.join(name);
+        std::fs::create_dir_all(&place).unwrap();
+        place
+    };
+    core.queue.connect(queue::now_ms());
+    let other = place("other");
+    let others: Vec<String> = (0..8)
+        .map(|_| seat(&mut core, &other, "interactive"))
+        .collect();
+    for id in &others {
+        assert!(ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH)));
+    }
+    let twelve = |core: &Sessions| (waiting(core, &ids, "none"), waiting(core, &others, "with"));
+    assert_eq!(twelve(&core), (4, 8));
+    // The owner changes the first project's profile, so a pass takes the mark from its four holds.
+    crate::ledger::Ledger::open(&home)
+        .set_rule(&home, |p| {
+            p.profile = Some("interactive".into());
+            Ok(())
+        })
+        .unwrap();
+    core.unattended_denies(queue::now_ms());
+    let new = seat(&mut core, &place("new"), "unattended");
+    core.queue.connect(queue::now_ms());
+    assert!(!ask(&mut core, &new, "new", bash(PUBLISH)), "a 13th hold");
+    assert_eq!(twelve(&core), (4, 8), "the others stay");
+    done(core, home);
+}

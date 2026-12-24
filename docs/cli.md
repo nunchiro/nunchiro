@@ -1230,7 +1230,7 @@ revision. The owner can also review directly. The review holds for that revision
 lines, up to 4,000 characters: `task list` shows its first line, `task show <id>` and `--json` the whole note.
 
 ### `nunchiro task learn "<a lesson in one line>"`
-`nunchiro task learn "<a lesson in one line>" [--evidence "<what shows it>"] [--cites <file>] [--task <id>]`. A seat
+`nunchiro task learn "<a lesson in one line>" [--evidence "<what shows it>" [--happened "<the proof>" --if-kept "<what then can change>" --if-not "<what then can happen>"]] [--cites <file>] [--task <id>]`. A seat
 of the task or its lead proposes a lesson. It waits in `notes.json`, beside the notes, with the seat, its model family
 and whether the seat had read outside content. No brief and no `note list` has it. The merge card shows the newest two
 of its task. A lesson becomes a note only if the user keeps it there, and then it no longer waits. It also goes when its
@@ -1239,13 +1239,22 @@ characters each. A proposal is refused, with the reason, when the same words alr
 list is full (200 lessons or 1 MB), when the user answered these words this week, or when the file cannot be read; the
 task closes all the same.
 
+`--happened`, `--if-kept` and `--if-not` explain the lesson to the user on the card, in place of the evidence. Write them
+in plain words for a reader who does not know the code. `--happened` states the concrete proof: what failed, what was
+seen. The other two say "can" where the effect is not sure. Give all three, with `--evidence`, or none; each holds at
+most 160 characters, and a longer or a blank one is refused, not cut. Without them the lesson is stored, and the command
+says how to add them: the same words for the same task, now with the three, from the same seat, fill them in once, until
+a week shows the lesson. When the seat read outside content between the two commands, a lesson without that mark gets it.
+`nunchiro task lessons` prints them after the evidence. No brief and no note has them.
+
 Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user
 to keep or not. They are one card for each project in Decisions. Only the Nunchiro window on this Mac may answer, undo
 or close them: no command, no session and no paired phone can. A lesson without an answer waits. "Not
 now" hides the card until the project's next week is chosen, and answers nothing.
 
 Before the first waiting lesson, the file as it was is copied once to `notes.json.before-waiting`. An older app reads
-the file too, but when it changes a note, it drops the lessons that wait.
+the file too, but when it changes a note, it drops the lessons that wait. An app that knows them but not the three parts
+drops only the parts, and the card shows the evidence.
 
 ### `nunchiro task lessons`
 `nunchiro task lessons [--project DIR]` lists the lessons that wait in this place, oldest first; the user without

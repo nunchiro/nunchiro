@@ -27,7 +27,7 @@ nunchiro task profile interactive|unattended|classic --project DIR (the user's a
 nunchiro task policy list [--project DIR] (the user's alone: each place's profile and the policy rows in force)\n\
 nunchiro task prove <id> (runs the place judge in the sandbox at the current revision and stores a core proof receipt)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
-nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\"] [--cites <file>] [--task <id>]\n\
+nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\" [--happened \"<the proof: what failed, what was seen>\" --if-kept \"<what then can change>\" --if-not \"<what then can happen>\"]] [--cites <file>] [--task <id>] (--happened, --if-kept and --if-not explain it to the user in plain words: all three or none, at most 160 characters each; say \"can\" where the effect is not sure)\n\
 nunchiro task lessons [--project DIR] (the lessons that wait for the user: who proposed each, on which task)\n\
 nunchiro task way auto|always|manual --project DIR (owner only; also accepts team, strict and solo)\n\
 nunchiro task ask-merge <id> (checks the review policy for the current commits)\n\
@@ -96,6 +96,7 @@ const REMOVED: [&str; 4] = [
 ];
 pub const BAD_REQUEST: &str =
     "--request is only supported on task new, task settle, task staff and task review";
+const UNEXPLAINED: &str = "Stored. The user will see no explanation. Run the same command again with --happened, --if-kept and --if-not, in plain words for a reader who does not know the code. They need --evidence too. --happened states the concrete proof: what failed, what was seen. The other two say \"can\" where the effect is not sure.";
 pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|save|one-plan|all-plans|quality-boost> --why <reason>";
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
     if args[0] == "task" {
@@ -164,7 +165,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     };
     let (mut id, mut text, mut accept, mut project, mut path, mut session) =
         (None, String::new(), vec![], None, None, None);
-    let (mut cites, mut evidence) = (None, None);
+    let (mut cites, mut evidence, mut explain) = (None, None, None::<Explain>);
     let (mut prompt, mut level, mut effort) = (None, None, None);
     let (mut who, mut due, mut account) = (None, None, None); // tickets 1003, 1120
     let (mut after, mut none) = (vec![], false);
@@ -190,6 +191,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--task" => id = Some(value()?),
             "--cites" => cites = Some(value()?),
             "--evidence" => evidence = Some(value()?),
+            "--happened" => explain.get_or_insert_default().happened = value()?,
+            "--if-kept" => explain.get_or_insert_default().keep = value()?,
+            "--if-not" => explain.get_or_insert_default().leave = value()?,
             "--prompt" => prompt = Some(value()?),
             "--who" => who = Some(value()?),
             "--due" => due = Some(value()?),
@@ -278,13 +282,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let list = matches!(operation.as_str(), "list" | "list-all");
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
-    if !matches!(operation.as_str(), "new" | "staff") && request_id.is_some() {
-        return Err(BAD_REQUEST.into());
-    }
-    if !matches!(operation.as_str(), "done" | "drop") && receipt.is_some() {
-        return Err("--receipt is only supported on task done and task drop".into());
-    }
-    let item = super::task_m2::new_item_params(parent, reference, request_id, receipt)?;
+    let unexplained = operation == "learn" && explain.is_none();
+    let item = super::task_m2::new_item_params(&operation, parent, reference, request_id, receipt)?;
     super::ensure_core(home)?;
     let reply = super::call(
         home,
@@ -304,11 +303,14 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             effort,
             package,
             why: evidence,
+            explain,
             account,
             after,
             item,
         },
     )?;
+    // Not on stdout: with `--json` that is the record alone.
+    unexplained.then(|| eprintln!("{UNEXPLAINED}"));
     print_task_reply(home, reply, prompt, list, places, show, goal, json)
 }
 

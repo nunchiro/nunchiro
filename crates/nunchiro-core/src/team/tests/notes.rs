@@ -22,6 +22,7 @@ fn ask(operation: &str, text: &str, project: Option<&Path>) -> Request {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

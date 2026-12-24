@@ -23,6 +23,7 @@ const WAITING_MAX: usize = 200;
 const ENTRY_ROOM: usize = 8 << 10;
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const WEEK_MAX: usize = 5;
+const PART_MAX: usize = 160;
 const GONE: &str = "this lesson no longer waits";
 const ANSWERED: &str = "this lesson was already answered";
 const CHANGED: &str = "this lesson was changed since";
@@ -42,6 +43,20 @@ pub(crate) enum Outside {
     NotKnown,
 }
 
+/// The lesson for a user who does not know the code: words of the agent, plain text only. They come whole or not at all,
+/// and go to no brief and no note.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct Explain {
+    /// `--happened`.
+    pub happened: String,
+    /// `--if-kept`.
+    pub keep: String,
+    /// `--if-not`.
+    pub leave: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub id: String,
@@ -54,6 +69,9 @@ pub(crate) struct Entry {
     pub family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
+    /// None: the agent wrote none, and nobody makes one from the evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explain: Option<Explain>,
     #[serde(default)]
     pub outside: Outside,
     /// The number of its last choice for a week, higher for a later one. None: never shown.
@@ -299,7 +317,32 @@ pub(crate) fn sweep(home: &Path) -> Result<(), String> {
     Notes::open(home).change(|_| Ok(())).map(drop)
 }
 
+/// The parts as they are stored. One that is too long is refused, not cut: half a sentence can say the opposite. The
+/// limit counts what the agent wrote, so a masked secret makes no part too long.
+fn explained(mut e: Explain, evidence: bool) -> Result<Explain, String> {
+    let mut missing = if evidence { vec![] } else { vec!["--evidence"] };
+    let parts = [&mut e.happened, &mut e.keep, &mut e.leave];
+    let options = ["--happened", "--if-kept", "--if-not"];
+    for (option, said) in options.into_iter().zip(parts) {
+        ops::shown_as_stored([Some(&*said), None, None])?;
+        if said.chars().count() > PART_MAX {
+            return Err(format!("{option} is longer than {PART_MAX} characters"));
+        }
+        *said = sanitize_line(said, usize::MAX);
+        if said.is_empty() {
+            missing.push(option);
+        }
+    }
+    if missing.is_empty() {
+        return Ok(e);
+    }
+    let missing = missing.join(", ");
+    Err(format!("not stored: the explanation needs {missing} too"))
+}
+
 /// A new proposal for an open task, and its id. The project is the task's as it is stored now, not as the caller saw it.
+/// The same words again, now with the parts, give them to the entry that waits: only from the seat that proposed it, and
+/// only before a week shows it.
 pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
     entry.lesson.text = sanitize_line(&entry.lesson.text, notes::TEXT_MAX);
     if entry.lesson.text.is_empty() {
@@ -310,6 +353,9 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
         .evidence
         .map(|e| sanitize_line(&e, notes::TEXT_MAX))
         .filter(|e| !e.is_empty());
+    if let Some(e) = entry.explain.take() {
+        entry.explain = Some(explained(e, entry.evidence.is_some())?);
+    }
     let notes = Notes::open(home);
     notes.waiting()?; // unreadable: refused with that reason, as nothing was written yet
     let added = notes.change(|s| {
@@ -320,11 +366,22 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
             .ok_or_else(|| format!("no open task {}", entry.task))?;
         entry.project = task.place;
         let same = |e: &Entry| e.task == entry.task && e.lesson.text == entry.lesson.text;
-        if s.waiting.iter().any(same) {
-            return Err("this lesson already waits".into());
+        let mut answers = s.weeks.iter().flat_map(|w| &w.items);
+        if let Some(old) = s.waiting.iter_mut().find(|e| same(e)) {
+            let shown = old.shown.is_some() || answers.any(|i| i.id == old.id);
+            let own = old.lesson.name == entry.lesson.name;
+            if shown || !own || old.explain.is_some() || entry.explain.is_none() {
+                return Err("this lesson already waits".into());
+            }
+            old.explain = entry.explain;
+            old.evidence = old.evidence.take().or(entry.evidence);
+            // The seat may have read outside content since: the mark goes up, never down.
+            if old.outside == Outside::None {
+                old.outside = entry.outside;
+            }
+            return Ok(old.id.clone());
         }
         // An undo would make two of them.
-        let mut answers = s.weeks.iter().flat_map(|w| &w.items);
         if answers.any(|i| i.answer.as_ref().is_some_and(|a| same(&a.entry))) {
             return Err("the user answered this lesson this week".into());
         }
@@ -402,6 +459,7 @@ pub(super) fn propose(
         },
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
+        explain: ask.explain.clone(),
         outside,
         shown: None,
     };
@@ -598,6 +656,8 @@ pub(crate) struct WeekLesson {
     pub agent: Option<&'static str>,
     pub at: u64,
     pub evidence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explain: Option<Explain>,
     pub outside: Outside,
     pub cites: Option<String>,
     /// The cited file was not there at the last look, so no brief has the lesson.
@@ -683,6 +743,7 @@ pub(crate) fn week_cards(home: &Path) -> Vec<WeekCard> {
             agent: agent(e.family.as_deref()),
             at: e.lesson.at,
             evidence: e.evidence.clone(),
+            explain: e.explain.clone(),
             outside: e.outside,
             cites: e.lesson.cites.clone(),
             missing: here && e.lesson.cites.as_ref().is_some_and(|f| gone.contains(f)),
@@ -789,6 +850,12 @@ pub(super) fn list(home: &Path, place: Option<&Path>) -> Result<String, String> 
             if let Some(said) = said {
                 out += &format!("  {label}: {said}\n");
             }
+        }
+        if let Some(x) = &e.explain {
+            out += &format!(
+                "  what happened: {}\n  if kept: {}\n  if not kept: {}\n",
+                x.happened, x.keep, x.leave
+            );
         }
         if place.is_none() {
             out += &format!("  project: {}\n", e.project.display());

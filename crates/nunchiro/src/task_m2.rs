@@ -159,6 +159,7 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
             effort: p.effort,
             package: None,
             why: None,
+            explain: None,
             account: None,
             after: vec![],
             item: Some(Box::new(p.params)),
@@ -219,11 +220,18 @@ pub fn parse_receipt_flag(text: &str) -> Result<nunchiro_core::board::Receipt, S
 /// Validates `--ref` early on `task new` and builds an `ItemParams` when any additive flag
 /// (`--parent`, `--ref`, `--request`, `--receipt`) was passed.
 pub fn new_item_params(
+    operation: &str,
     parent: Option<String>,
     reference: Option<String>,
     request_id: Option<String>,
     receipt: Option<String>,
 ) -> Result<Option<Box<ItemParams>>, String> {
+    if !matches!(operation, "new" | "staff") && request_id.is_some() {
+        return Err(super::task::BAD_REQUEST.into());
+    }
+    if !matches!(operation, "done" | "drop") && receipt.is_some() {
+        return Err("--receipt is only supported on task done and task drop".into());
+    }
     if let Some(r) = reference.as_deref() {
         let _ = parse_ref_link(r)?;
     }

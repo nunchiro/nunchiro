@@ -881,3 +881,47 @@ fn task_cli_o2_08_prove_proof_rule_receipt_and_open_work_show() {
     assert_eq!(dropped["tasks"][0]["receipt"]["sha"], "deadbeef");
     assert_eq!(dropped["tasks"][0]["state"], "dropped");
 }
+
+/// `task learn` sends the three parts, and says how to add them while the agent can still do it.
+#[test]
+fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
+    let (guard, proj) = spawn_core("learnparts");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+    ok_cli(h, &["task", "new", "Tax", "--project", p]);
+    let learn = |more: &[&str]| {
+        let base = ["task", "learn", "Money is cents.", "--task", "t1"];
+        cli(h, &[&base[..], &["--project", p], more].concat())
+    };
+    let waiting = || -> Value {
+        let file = fs::read(h.join("notes.json")).unwrap();
+        serde_json::from_slice::<Value>(&file).unwrap()["waiting"].clone()
+    };
+    let (ok, out, err) = learn(&["--json"]);
+    assert!(ok, "{err}");
+    serde_json::from_str::<Value>(&out).expect("the record alone");
+    for word in ["--happened", "--if-kept", "--if-not", "same command again"] {
+        assert!(err.contains(word), "{err}");
+    }
+    let some = [
+        "--evidence",
+        "test_tax.py failed",
+        "--happened",
+        "It failed.",
+    ];
+    let (ok, _, err) = learn(&some);
+    assert!(!ok && err.contains("--if-kept, --if-not"), "{err}");
+    let rest = [
+        "--if-kept",
+        "Sums are right.",
+        "--if-not",
+        "A sum can be wrong.",
+    ];
+    let (ok, _, err) = learn(&[some, rest].concat());
+    assert!(ok && !err.contains("same command again"), "{err}");
+    assert_eq!(waiting().as_array().unwrap().len(), 1);
+    assert_eq!(
+        waiting()[0]["explain"],
+        serde_json::json!({"happened": "It failed.", "keep": "Sums are right.", "leave": "A sum can be wrong."})
+    );
+}

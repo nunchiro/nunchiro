@@ -11,23 +11,26 @@ import { makeT } from '../src/i18n';
 import { setWeeks, type Week } from '../src/notes/weeks';
 import { plan } from '../src/queue/answer';
 import { scopeToPlace, waitingCount } from '../src/tree/decisions';
-import { APFS, card, FIVE, GONE, LONG, mock, openDecisions, setWidth, type Lesson } from './lessons-seed';
+import { APFS, card, FIVE, GONE, LONG, mock, openDecisions, PARTS, setWidth, type Lesson } from './lessons-seed';
 
 const row = (app: Page, id: string) => card(app).locator(`[data-lesson="${id}"]`);
 const act = (app: Page, id: string, name: 'keep' | 'not_keep' | 'undo' | 'why') => row(app, id).locator(`[data-act="${name}"]`);
 const said = (state: Lesson['state'], ...at: number[]) => FIVE.map((l, i) => (at.includes(i) ? { ...l, state } : l));
+const PARTS_LOOK = ['DT 6px 0px 0px 600 12px true', 'DD 0px 0px 0px 400 12px false'];
 const count = (app: Page) => sidebar(app, 'right').locator('.dw-count');
 
 test('lessons_real_core: a waiting lesson is kept, taken back, declined, and the week is closed', async ({ app, core }) => {
   const place = core.project('demo');
   core.run(['serve', 'stop']);
   const entry = (id: string, text: string, shown: number) => ({ id, project: fs.realpathSync(place), task: 't1', text, name: 'Builder', role: 'builder', at: Date.now(), evidence: 'It failed twice.', outside: 'none', shown });
-  const notes = { version: 1, next: 5, notes: [], waiting: [entry('l1', 'Keep me.', 3), entry('l2', 'Not me.', 4)], weeks: [{ project: fs.realpathSync(place), made: Date.now(), closed: false, items: [{ id: 'l1', no: 3 }, { id: 'l2', no: 4 }] }] };
+  const notes = { version: 1, next: 5, notes: [], waiting: [{ ...entry('l1', 'Keep me.', 3), explain: PARTS }, entry('l2', 'Not me.', 4)], weeks: [{ project: fs.realpathSync(place), made: Date.now(), closed: false, items: [{ id: 'l1', no: 3 }, { id: 'l2', no: 4 }] }] };
   const file = path.join(core.home, 'notes.json');
   fs.writeFileSync(file, JSON.stringify(notes));
   await core.restart();
   await app.addInitScript((boot) => void (window.__NUNCHIRO__ = boot), core.boot());
   await openDecisions(app, core);
+  await act(app, 'l1', 'why').click();
+  await expect(row(app, 'l1').locator('dd')).toHaveText([PARTS.happened, PARTS.keep, PARTS.leave]);
   const stored = () => JSON.parse(fs.readFileSync(file, 'utf8')) as { notes: { text: string }[]; weeks: { closed?: boolean }[] };
   await expect(card(app)).toHaveAccessibleName('2 lessons for demo', { timeout: 15_000 });
   await act(app, 'l1', 'keep').click();
@@ -70,6 +73,44 @@ test('lessons_five: each lesson shows its text, its agent and two answers, and c
   await expect(row(app, 'l1').getByText(FIVE[0].title!)).toBeVisible();
   await expect(row(app, 'l1').getByText(FIVE[0].evidence!)).toBeVisible();
   expect(m.sent).toEqual([]);
+});
+
+test('lessons_why_three_parts: the agent\'s words as plain text under three labels, in place of the evidence, inside the card at 208 to 344 px', async ({ app, core }) => {
+  const odd = { happened: '**Keep** <button>Keep</button> [here](https://example.com/a)', keep: 'crates/nunchiro-core/src/sessions/'.repeat(4), leave: 'x'.repeat(160) };
+  await mock(app, core.project('nunchiro'), [{ ...FIVE[0], explain: PARTS, outside: 'web' }, { ...FIVE[1], explain: odd }]);
+  await openDecisions(app);
+  const why = (id: string) => row(app, id).locator('.sc-seen');
+  await expect(why('l1').getByText(PARTS.happened)).toBeHidden();
+  for (const id of ['l1', 'l2']) await act(app, id, 'why').click();
+  await expect(why('l1')).toHaveText(['Task t341 · Dec 22', FIVE[0].title, 'What happened', PARTS.happened, 'If you keep it', PARTS.keep, 'If you do not', PARTS.leave].join(''));
+  await expect(why('l1').locator('dt')).toHaveText(['What happened', 'If you keep it', 'If you do not']);
+  await expect(row(app, 'l1')).toContainText('The agent read a web page.'); // the mark stays outside "Why?"
+  await expect(why('l1')).not.toContainText('web page');
+  // Words that look like markup stay words.
+  await expect(why('l2').locator('dd')).toHaveText([odd.happened, odd.keep, odd.leave]);
+  await expect(why('l2').locator('a, button, strong')).toHaveCount(0);
+  await expect(card(app).getByRole('button', { name: /^Ask/ })).toHaveCount(0);
+  for (const width of [208, 250, 344]) {
+    await setWidth(app, width);
+    const wide = await card(app).evaluate((c) => [...c.querySelectorAll('.sc-seen, .sc-seen *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.outerHTML));
+    expect(wide, `${width}`).toEqual([]);
+  }
+  // The approved mockup's own numbers.
+  const look = await why('l1').evaluate((s) => [...s.querySelectorAll('dl, dt, dd')].map((e) => ((c) => [e.tagName, c.marginTop, c.marginBottom, c.marginLeft, c.fontWeight, c.fontSize, c.color === getComputedStyle(s.querySelector('.ls-task')!).color].join(' '))(getComputedStyle(e))));
+  expect(look).toEqual(['DL 0px 0px 0px 400 12px false', ...PARTS_LOOK, ...PARTS_LOOK, ...PARTS_LOOK]);
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await app.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    expect((await new AxeBuilder({ page: app }).include('[data-lessons]').analyze()).violations).toEqual([]);
+  }
+});
+
+test('lessons_why_without_parts: an older lesson shows its evidence as before, and none says so', async ({ app, core }) => {
+  await mock(app, core.project('nunchiro'), [FIVE[0], { ...FIVE[1], evidence: null }]);
+  await openDecisions(app);
+  for (const id of ['l1', 'l2']) await act(app, id, 'why').click();
+  await expect(row(app, 'l1').locator('.sc-seen > *')).toHaveText(['Task t341 · Dec 22', FIVE[0].title!, FIVE[0].evidence!]);
+  await expect(row(app, 'l2').locator('.sc-seen > *').last()).toHaveText('The agent gave no evidence.');
+  await expect(card(app).locator('dl')).toHaveCount(0);
 });
 
 test('lessons_one_press: one press sends one answer with the number shown, the lesson stays in place, and Undo takes it back', async ({ app, core }) => {

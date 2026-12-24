@@ -966,6 +966,7 @@ fn the_window_gets_each_week_as_the_file_says_it() {
         agent: Some("claude"),
         at: 7,
         evidence: Some("seen".into()),
+        explain: None,
         outside: Outside::Web,
         cites: Some("shop/tax.py".into()),
         missing: false,

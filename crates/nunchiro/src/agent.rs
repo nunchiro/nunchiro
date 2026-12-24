@@ -900,6 +900,7 @@ pub(crate) fn work_request(
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,
@@ -1559,6 +1560,7 @@ fn resolve_start_item(
                 effort: None,
                 package: None,
                 why: None,
+                explain: None,
                 account: None,
                 after: options.after.clone(),
                 item: Some(Box::new(nunchiro_core::ledger::ItemParams {
@@ -1606,6 +1608,7 @@ fn link_started_seat(
                 effort: None,
                 package: None,
                 why: None,
+                explain: None,
                 account: None,
                 after: vec![],
                 item: None,
@@ -1630,6 +1633,7 @@ fn link_started_seat(
             effort: None,
             package: None,
             why: None,
+            explain: None,
             account: None,
             after: vec![],
             item: Some(Box::new(nunchiro_core::ledger::ItemParams {

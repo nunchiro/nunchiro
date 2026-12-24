@@ -1092,9 +1092,11 @@ fn a_hidden_week_stays_hidden_in_a_move_and_never_stops_one() {
     let home = home("not-now-move");
     let id = task_at(&home, from, "shop");
     add(&home, entry(&id, "A", 2)).unwrap();
-    add(&home, entry(&id, "B", 2)).unwrap();
+    let open = add(&home, entry(&id, "B", 2)).unwrap();
+    let kept = add(&home, entry(&id, "K", 2)).unwrap();
     weekly(&home, 1).unwrap();
     decline(&home, "l1", no(&home, "l1")).unwrap();
+    accept(&home, &kept, Some(no(&home, &kept)), None, Scope::Me, 9).unwrap();
     let nos: Vec<u32> = items(&home).iter().map(|i| i.1).collect();
     hide_week(&home, &nos).unwrap();
     Notes::open(&home).moving().unwrap().go(from, to).unwrap();
@@ -1106,7 +1108,17 @@ fn a_hidden_week_stays_hidden_in_a_move_and_never_stops_one() {
     weekly(&home, 2).unwrap();
     let mut moving = Notes::open(&home).moving().unwrap();
     moving.go(to, Path::new("/w/later")).unwrap();
-    assert_eq!(rows(&home), [("/w/later".into(), 2, vec![later])]);
+    drop(moving);
+    assert_eq!(rows(&home), [("/w/later".into(), 2, vec![later.clone()])]);
+    // Only the undo went. What was kept is a note, what was refused does not wait again, and what had no answer waits.
+    let all = stored(&home);
+    let notes: Vec<_> = all.notes.iter().map(|n| n.text.as_str()).collect();
+    assert_eq!(notes, ["K"]);
+    let waiting: Vec<_> = all.waiting.iter().map(|e| (&e.id, &e.project)).collect();
+    let there = PathBuf::from("/w/later");
+    assert_eq!(waiting, [(&open, &there), (&later, &there)]);
+    weekly(&home, 2 + 7 * DAY).unwrap();
+    assert_eq!(ids(&home), [open, later], "both are chosen again");
 }
 
 #[test]

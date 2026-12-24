@@ -102,8 +102,10 @@ pub fn compose_review_brief(
         .get(&task.id)
         .inspect_err(|e| eprintln!("task {}: the review message has no package: {e}", task.id))
         .map_err(|_| "could not be read, so its words and links are missing here")
-        .and_then(|p| match p.part_of_key() {
-            true => Err("is left out, because a text in the package holds a part of a private key"),
+        .and_then(|p| match p.holds_key_marker() {
+            true => Err(
+                "is left out, because a text in the package holds a private key or a part of one",
+            ),
             false => Ok(p),
         });
     let mut core = String::new();

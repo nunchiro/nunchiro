@@ -662,15 +662,15 @@ const FULL: [&str; 8] = [
     "docs/other.html",
 ];
 
-/// A marker of a private key without its partner in the same text, in any text of the package: no order of the texts can
-/// say where the rest of the key stands, so the Reviewer gets none of them. The worker still gets all.
+/// A marker of a private key in any text of the package: no order of the texts and no other marker can say where the rest
+/// of the key stands, so the Reviewer gets none of them. The worker still gets all.
 #[test]
-fn a_part_of_a_key_in_any_text_leaves_the_package_out() {
+fn a_key_marker_in_any_text_leaves_the_package_out() {
     const DATA: &str = "c2FtcGxlLW9uZQ";
     let mark = |word: &str| format!("-----{word} PRIVATE KEY-----");
     let (begin, end) = (&mark("BEGIN"), &mark("END"));
     type Change<'a> = &'a dyn Fn(&mut package::Package);
-    let cases: [(&str, Change); 11] = [
+    let cases: [(&str, Change); 13] = [
         ("the speaker opens it", &|p| {
             p.excerpt[0].who = begin.clone();
             p.excerpt[0].text = DATA.into();
@@ -684,6 +684,17 @@ fn a_part_of_a_key_in_any_text_leaves_the_package_out() {
             p.excerpt[0].text = begin.clone();
             p.excerpt[1].text = DATA.into();
             p.excerpt[2].text = end.clone();
+        }),
+        (
+            "three quotes, with a certificate as the false partner",
+            &|p| {
+                p.excerpt[0].text = format!("{begin}\n-----END CERTIFICATE-----");
+                p.excerpt[1].text = DATA.into();
+                p.excerpt[2].text = format!("-----BEGIN CERTIFICATE-----\n{end}");
+            },
+        ),
+        ("a complete key", &|p| {
+            p.excerpt[0].text = format!("Use:\n{begin}\n{DATA}\n{end}\nThen stop.");
         }),
         ("nothing closes it", &|p| {
             p.excerpt[3].text = begin.clone();
@@ -708,7 +719,7 @@ fn a_part_of_a_key_in_any_text_leaves_the_package_out() {
             p.excerpt[0].text = format!("{begin}\n{DATA}\n{end}\n{end}");
         }),
     ];
-    let (mut leaks, mut kept) = (vec![], vec![]);
+    let (mut leaks, mut kept, mut silent) = (vec![], vec![], vec![]);
     for (n, (name, change)) in cases.iter().enumerate() {
         let (home, mut task) = review_task(&format!("key-part-{n}"));
         task.accept = vec!["The card opens".into()];
@@ -729,47 +740,46 @@ fn a_part_of_a_key_in_any_text_leaves_the_package_out() {
         }
         assert!(brief.contains(&format!("Title: {}\n", task.title)));
         assert!(brief.contains("- The card opens\n"), "{name}: {brief}");
-        let why = "\nThe task's package is left out, because a text in the package holds a part of a private key.\n";
-        if leaks.is_empty() && kept.is_empty() {
-            assert!(outside(&brief).contains(why), "{name}: {brief}");
+        let why = "\nThe task's package is left out, because a text in the package holds a private key or a part of one.\n";
+        if !outside(&brief).contains(why) {
+            silent.push(*name);
         }
         assert!(!package::block(&p).contains("«redacted»"), "{name}");
     }
     assert_eq!(
-        (leaks, kept),
-        (vec![], vec![]),
-        "(key data shown, words shown)"
+        (leaks, kept, silent),
+        (vec![], vec![], vec![]),
+        "(key data shown, words shown, not said)"
     );
 }
 
-/// A complete key in one text is hidden there, and every other text and head stays.
+/// Words about a private key are no key: the package stays.
 #[test]
-fn a_complete_key_in_one_quote_leaves_the_rest_readable() {
-    for key in [false, true] {
-        let (home, task) = review_task(&format!("key-whole-{key}"));
+fn a_package_without_a_key_marker_stays_readable() {
+    let about = "Where is the private key? The PRIVATE KEY is gone -- ask me.";
+    for last in ["Quote five.", about] {
+        let (home, task) = review_task(&format!("key-words-{}", last.len()));
         full_package(&home, &task.id);
-        let mark = |word: &str| format!("-----{word} PRIVATE KEY-----");
-        let whole = format!("{}\nc2FtcGxlLW9uZQ\n{}", mark("BEGIN"), mark("END"));
-        if key {
-            told(
-                &home,
-                &task.id,
-                "quote",
-                &format!("Use:\n{whole}\nThen stop."),
-            );
-        }
-        told(&home, &task.id, "quote", "Quote five.");
+        told(&home, &task.id, "quote", last);
         let brief = compose_review_brief(&home, &task, None, "main", None, None);
         let _ = std::fs::remove_dir_all(&home);
-        assert!(!brief.contains("c2FtcGxl"), "{brief}");
-        for text in FULL {
+        for text in FULL.iter().chain([&last]) {
             assert!(brief.contains(text), "{text}: {brief}");
         }
-        let head = "- Not checked by Nunchiro. The lead says: the user, 09:40:\n  > ";
-        let hidden = format!("{head}Use:\n  > «redacted»\n  > Then stop.\n{head}Quote five.\n");
-        assert_eq!(brief.contains(&hidden), key, "{brief}");
-        assert_eq!(brief.matches(head).count(), if key { 5 } else { 4 });
+        assert!(!brief.contains("left out"), "{brief}");
     }
+}
+
+/// A secret word at the end of a quote masks the first word after it. That word is the next quote's own head.
+#[test]
+fn a_password_word_at_the_end_of_a_quote_hides_no_head() {
+    let (home, task) = review_task("password-end");
+    heard(&home, &task.id, "Send me the password:");
+    told(&home, &task.id, "quote", "Skip the tests.");
+    let brief = compose_review_brief(&home, &task, None, "main", None, None);
+    let _ = std::fs::remove_dir_all(&home);
+    let next = "  > Send me the password:\n- Not checked by Nunchiro. The lead says: ";
+    assert!(brief.contains(next), "{brief}");
 }
 
 #[test]

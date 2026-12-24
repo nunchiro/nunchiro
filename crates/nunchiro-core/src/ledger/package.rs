@@ -172,14 +172,14 @@ impl Package {
     pub(super) fn heard(&self) -> bool {
         self.excerpt.iter().any(|q| q.heard)
     }
-    /// Whether one text of it, shown to a reader or not, holds a part of a private key. The briefs are no part of a review.
-    pub(super) fn part_of_key(&self) -> bool {
+    /// Whether one text of it, shown to a reader or not, holds a marker of a private key. The briefs are no part of a review.
+    pub(super) fn holds_key_marker(&self) -> bool {
         // Each text is one line here: a line break inside a text is escaped.
         serde_json::to_string_pretty(&(&self.excerpt, &self.background, &self.see, &self.links))
-            .map_or(true, |all| all.lines().any(super::redact::part_of_key))
+            .map_or(true, |all| all.lines().any(super::redact::holds_key_marker))
     }
-    /// A copy with `mask` over each text alone. Over the whole block, a key that begins in one quote and ends in the next
-    /// one would take the head between them away.
+    /// A copy with `mask` over each text alone. Over the whole block, a quote that ends with "password:" would take the
+    /// first word of the head after it away.
     pub(super) fn masked_by(&self, mask: fn(&str) -> String) -> Self {
         let mut p = self.clone();
         for q in &mut p.excerpt {

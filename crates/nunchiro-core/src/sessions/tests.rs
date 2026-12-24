@@ -11652,6 +11652,7 @@ mod stale_save_tests; // a save on an older value of a setting is refused
 mod start_dialog_report_tests; // a terminal report never answers a dialog
 mod suggestions_tests; // which starts turn Claude's prompt suggestions off
 mod taint_tests; // after outside content only the owner says yes
+mod unanswered_tests; // an ACP agent's outward request that nobody answered
 mod worktree_start_tests; // worktree start checkout timeout and rollback cleanup
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it

@@ -34,6 +34,14 @@ fn answer_machine(registry: &Reg, home: &Path, req: MachineReq) -> Response {
     }
 }
 
+/// A ledger, note or role request with the owner's reach. `window`: it came through this Mac's own window.
+pub(super) fn ledger(registry: &Reg, window: bool, request: Request) -> Response {
+    if crate::notes::is_note(&request) {
+        return crate::notes::serve(registry, None, window, request);
+    }
+    crate::ledger::dispatch(registry, None, request)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn answer(
     frame: Frame,

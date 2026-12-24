@@ -6304,314 +6304,6 @@ fn t1094_a_dropped_message_is_not_pasted_again_behind_hand_typed_words() {
         "the message goes once his words are gone"
     );
 }
-/// Ticket 1094 r4 (review r3 MUST 1), r6 (lead): the copy of a dropped message is still in Claude's box with only the
-/// word he typed after it. His own Enter in the terminal sends the box; the row is delivered once his turn starts (the
-/// proof), and the core never pastes it again.
-#[test]
-fn t1094_his_own_enter_sends_the_dropped_copy_once() {
-    let boxed = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} hi\r\n{RULE}\r\n");
-    let dialog = " Pick one\r\n \u{276f} 1. Yes\r\n   2. No\r\n";
-    let typed_box = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} hi x\r\n{RULE}\r\n");
-    let mut f = flood_script(
-        "t1094-own-enter",
-        boxed.as_bytes(),
-        &format!(
-            "printf '{}'\nhead -c 1 >/dev/null\ncat > got <&0 &\ncat burst\nj=0; while [ ! -f more ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\nj=0; while [ ! -f again ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\n",
-            PROMPT.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            dialog.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            typed_box.replace('\x1b', "\\033").replace("\r\n", "\\r\\n")
-        ),
-    );
-    wait_end(&f, PROMPT.len());
-    f.core.observe().unwrap();
-    let Ok(Reply::Delivery { send }) =
-        f.core
-            .handle(Request::Session(crate::api::SessionReq::AgentPrompt {
-                id: f.id.clone(),
-                text: "hi".into(),
-            }))
-    else {
-        panic!("the prompt was not taken")
-    };
-    wait_end(&f, PROMPT.len() + boxed.len());
-    catch_up(&mut f);
-    fs::write(f.home.join("more"), "").unwrap();
-    wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
-    catch_up(&mut f);
-    f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f
-        .core
-        .entries
-        .get_mut(&f.id)
-        .unwrap()
-        .delivery
-        .pending_enter
-        .as_mut()
-        .unwrap();
-    enter.written -= SETTLE;
-    enter.quiet -= SWITCH_SETTLE;
-    f.core.flush_enters().unwrap();
-    let row = send_row(&f, &send.id);
-    assert_eq!(row.status, "queued", "{row:?}");
-    assert_eq!(row.settle.as_deref(), Some("enter_dropped_composer"));
-    let copies = |f: &Flood| got(f).windows(2).filter(|w| w == b"hi").count();
-    let first = copies(&f);
-    let raw = |f: &mut Flood, text: &str| {
-        f.core
-            .handle(Request::Chat(crate::api::ChatReq::SendText {
-                id: f.id.clone(),
-                text: text.into(),
-                seen: vec![],
-                composer: false,
-                unheard: false,
-            }))
-            .unwrap();
-    };
-    // He types in the terminal; the dialog closes and the box shows the copy and his word.
-    raw(&mut f, "x");
-    fs::write(f.home.join("again"), "").unwrap();
-    wait_end(
-        &f,
-        PROMPT.len() + boxed.len() + dialog.len() + typed_box.len(),
-    );
-    catch_up(&mut f);
-    f.core.flush_delivery().unwrap();
-    assert_eq!(copies(&f), first, "not pasted again behind his words");
-    raw(&mut f, "\r");
-    f.core.flush_delivery().unwrap();
-    assert_eq!(
-        send_row(&f, &send.id).status,
-        "queued",
-        "no turn yet: not delivered, and not pasted"
-    );
-    assert_eq!(copies(&f), first);
-    // Claude may have his words already: a cancel now would hand them out a second time.
-    let cancel = f
-        .core
-        .handle(Request::Chat(crate::api::ChatReq::CancelSend {
-            id: f.id.clone(),
-            send: send.id.clone(),
-        }));
-    assert_eq!(
-        cancel.unwrap_err(),
-        "send may already be with the agent; wait a moment, then try again"
-    );
-    assert_eq!(send_row(&f, &send.id).status, "queued");
-    hook(&mut f, "UserPromptSubmit");
-    f.core.flush_delivery().unwrap();
-    assert_eq!(send_row(&f, &send.id).status, "delivered");
-    hook(&mut f, "Stop");
-    for _ in 0..3 {
-        f.core.tick().unwrap();
-    }
-    assert_eq!(copies(&f), first, "one copy: the one his Enter sent");
-    assert_eq!(
-        recorded(&f.home),
-        crate::record::Day {
-            delivered: 1,
-            resent: 0,
-            person: 1
-        },
-        "his Enter sent it: delivered once, needed a person, not resent"
-    );
-}
-/// Ticket 1094 r6 (lead): the box proves the copy, but no turn starts after his Enter (Claude did not take it). The row
-/// is never shown delivered: once the idle agent showed no turn for HAND_PROOF, it goes again.
-#[test]
-fn t1094_a_proven_box_without_a_turn_goes_again() {
-    let boxed = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} hi\r\n{RULE}\r\n");
-    let dialog = " Pick one\r\n \u{276f} 1. Yes\r\n   2. No\r\n";
-    let typed_box = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} hi x\r\n{RULE}\r\n");
-    let empty = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} \r\n{RULE}\r\n");
-    let mut f = flood_script(
-        "t1094-own-enter-no-turn",
-        boxed.as_bytes(),
-        &format!(
-            "printf '{}'\nhead -c 1 >/dev/null\ncat > got <&0 &\ncat burst\nj=0; while [ ! -f more ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\nj=0; while [ ! -f again ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\nj=0; while [ ! -f sent ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\n",
-            PROMPT.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            dialog.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            typed_box.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            empty.replace('\x1b', "\\033").replace("\r\n", "\\r\\n")
-        ),
-    );
-    wait_end(&f, PROMPT.len());
-    f.core.observe().unwrap();
-    let Ok(Reply::Delivery { send }) =
-        f.core
-            .handle(Request::Session(crate::api::SessionReq::AgentPrompt {
-                id: f.id.clone(),
-                text: "hi".into(),
-            }))
-    else {
-        panic!("the prompt was not taken")
-    };
-    wait_end(&f, PROMPT.len() + boxed.len());
-    catch_up(&mut f);
-    fs::write(f.home.join("more"), "").unwrap();
-    wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
-    catch_up(&mut f);
-    f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f
-        .core
-        .entries
-        .get_mut(&f.id)
-        .unwrap()
-        .delivery
-        .pending_enter
-        .as_mut()
-        .unwrap();
-    enter.written -= SETTLE;
-    enter.quiet -= SWITCH_SETTLE;
-    f.core.flush_enters().unwrap();
-    let row = send_row(&f, &send.id);
-    assert_eq!(row.status, "queued", "{row:?}");
-    assert_eq!(row.settle.as_deref(), Some("enter_dropped_composer"));
-    let copies = |f: &Flood| got(f).windows(2).filter(|w| w == b"hi").count();
-    let first = copies(&f);
-    let raw = |f: &mut Flood, text: &str| {
-        f.core
-            .handle(Request::Chat(crate::api::ChatReq::SendText {
-                id: f.id.clone(),
-                text: text.into(),
-                seen: vec![],
-                composer: false,
-                unheard: false,
-            }))
-            .unwrap();
-    };
-    // He types in the terminal; the dialog closes and the box shows the copy and his word.
-    raw(&mut f, "x");
-    fs::write(f.home.join("again"), "").unwrap();
-    wait_end(
-        &f,
-        PROMPT.len() + boxed.len() + dialog.len() + typed_box.len(),
-    );
-    catch_up(&mut f);
-    f.core.flush_delivery().unwrap();
-    assert_eq!(copies(&f), first, "not pasted again behind his words");
-    raw(&mut f, "\r");
-    // The agent drew its box empty after his Enter.
-    fs::write(f.home.join("sent"), "").unwrap();
-    wait_end(
-        &f,
-        PROMPT.len() + boxed.len() + dialog.len() + typed_box.len() + empty.len(),
-    );
-    catch_up(&mut f);
-    f.core.flush_delivery().unwrap();
-    assert_eq!(
-        send_row(&f, &send.id).status,
-        "queued",
-        "no turn yet: not delivered, and not pasted"
-    );
-    assert_eq!(copies(&f), first);
-    f.core
-        .entries
-        .get_mut(&f.id)
-        .unwrap()
-        .delivery
-        .hand_sent
-        .as_mut()
-        .unwrap()
-        .at -= HAND_PROOF;
-    f.core.flush_delivery().unwrap();
-    assert!(
-        f.core.entries[&f.id].delivery.hand_sent.is_none(),
-        "the proof failed"
-    );
-    assert_ne!(send_row(&f, &send.id).status, "delivered");
-    assert_eq!(copies(&f), first + 1, "it goes again");
-}
-/// Ticket 1094 r5 (review r4 MUST 1), r6: his box only looks like it holds the dropped message ("hi" inside "this
-/// works"). His own Enter sends his words, not the message: the row stays queued, is never shown delivered, and goes
-/// again after his turn.
-#[test]
-fn t1094_his_enter_on_words_that_only_look_like_the_message() {
-    let boxed = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} hi\r\n{RULE}\r\n");
-    let dialog = " Pick one\r\n \u{276f} 1. Yes\r\n   2. No\r\n";
-    let own = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} this works\r\n{RULE}\r\n");
-    let empty = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} \r\n{RULE}\r\n");
-    let mut f = flood_script(
-        "t1094-look-alike",
-        boxed.as_bytes(),
-        &format!(
-            "printf '{}'\nhead -c 1 >/dev/null\ncat > got <&0 &\ncat burst\nj=0; while [ ! -f more ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\nj=0; while [ ! -f again ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\nj=0; while [ ! -f sent ] && [ $j -lt 3000 ]; do sleep 0.01; j=$((j+1)); done\nprintf '{}'\n",
-            PROMPT.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            dialog.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            own.replace('\x1b', "\\033").replace("\r\n", "\\r\\n"),
-            empty.replace('\x1b', "\\033").replace("\r\n", "\\r\\n")
-        ),
-    );
-    wait_end(&f, PROMPT.len());
-    f.core.observe().unwrap();
-    let Ok(Reply::Delivery { send }) =
-        f.core
-            .handle(Request::Session(crate::api::SessionReq::AgentPrompt {
-                id: f.id.clone(),
-                text: "hi".into(),
-            }))
-    else {
-        panic!("the prompt was not taken")
-    };
-    wait_end(&f, PROMPT.len() + boxed.len());
-    catch_up(&mut f);
-    fs::write(f.home.join("more"), "").unwrap();
-    wait_end(&f, PROMPT.len() + boxed.len() + dialog.len());
-    catch_up(&mut f);
-    f.core.flush_enters().unwrap(); // the pass that sees the last frame starts its quiet time
-    let enter = f
-        .core
-        .entries
-        .get_mut(&f.id)
-        .unwrap()
-        .delivery
-        .pending_enter
-        .as_mut()
-        .unwrap();
-    enter.written -= SETTLE;
-    enter.quiet -= SWITCH_SETTLE;
-    f.core.flush_enters().unwrap();
-    let row = send_row(&f, &send.id);
-    assert_eq!(row.status, "queued", "{row:?}");
-    assert_eq!(row.settle.as_deref(), Some("enter_dropped_composer"));
-    let copies = |f: &Flood| got(f).windows(2).filter(|w| w == b"hi").count();
-    let first = copies(&f);
-    let raw = |f: &mut Flood, text: &str| {
-        f.core
-            .handle(Request::Chat(crate::api::ChatReq::SendText {
-                id: f.id.clone(),
-                text: text.into(),
-                seen: vec![],
-                composer: false,
-                unheard: false,
-            }))
-            .unwrap();
-    };
-    raw(&mut f, "x");
-    fs::write(f.home.join("again"), "").unwrap();
-    wait_end(&f, PROMPT.len() + boxed.len() + dialog.len() + own.len());
-    catch_up(&mut f);
-    raw(&mut f, "\r");
-    assert!(
-        f.core.entries[&f.id].delivery.hand_sent.is_none(),
-        "no proof from a look-alike box"
-    );
-    // The agent drew its box empty after his Enter.
-    fs::write(f.home.join("sent"), "").unwrap();
-    wait_end(
-        &f,
-        PROMPT.len() + boxed.len() + dialog.len() + own.len() + empty.len(),
-    );
-    catch_up(&mut f);
-    hook(&mut f, "UserPromptSubmit");
-    f.core.flush_delivery().unwrap();
-    assert_eq!(send_row(&f, &send.id).status, "queued");
-    hook(&mut f, "Stop");
-    for _ in 0..3 {
-        f.core.tick().unwrap();
-    }
-    assert_ne!(send_row(&f, &send.id).status, "queued");
-    assert_eq!(copies(&f), first + 1, "it goes again after his turn");
-}
 /// Round 6 (security look): what he types after a drop is kept only up to the largest send row; past it the box is
 /// unprovable (None), so the dropped row goes again (one extra copy at worst, never a loss) and the string stops growing.
 #[test]
@@ -6704,29 +6396,11 @@ fn t1094_inflight_times_of_gone_sessions_are_dropped() {
             .all(|e| e.delivery.inflight.is_none())
     );
 }
-/// Ticket 1094 r6 (lead): what proves a dropped copy in the box, and what does not.
-#[test]
-fn t1094_what_proves_the_copy_in_the_box() {
-    // Proven: the paste alone, with his words after or before it, or as Claude's placeholder for it.
-    assert!(proven_copy("hi", "hi", ""));
-    assert!(proven_copy("hi there now", "hi there", "now"));
-    assert!(proven_copy("now hi there", "hi there", "now"));
-    assert!(proven_copy("[Pasted text #1 +2 lines] ok", "a\nb\nc", "ok"));
-    assert!(proven_copy("[Image #1]", "/tmp/a.png", ""));
-    // Not proven: a look-alike, other words, a glued word, a placeholder of another shape, nothing typed known.
-    assert!(!proven_copy("this works", "hi", "x"));
-    assert!(!proven_copy("hi y", "hi", "x"));
-    assert!(!proven_copy("hix", "hi", "x"));
-    assert!(!proven_copy("hi", "hi", "x"));
-    assert!(!proven_copy("[Pasted text #1 +1 lines]", "a\nb\nc", ""));
-    assert!(!proven_copy("x", "hi", "x"));
-    assert!(!proven_copy("", "hi", ""));
-}
 /// Ticket 1094 r5 (review r4 MUST 1): the window composer's own send clears the box first (Ctrl+U), so the dropped
-/// copy is gone before its Enter. That Enter sends only his new message, even one with the old words in it; the
-/// dropped row stays queued and the core sends it after his turn.
+/// copy is gone before its Enter. That Enter is his hand's as well: the dropped row stays in the queue, stopped, and
+/// the core does not send it again.
 #[test]
-fn t1094_the_window_enter_after_a_cleared_copy_takes_nothing() {
+fn t1094_the_window_enter_after_a_cleared_copy_stops_the_dropped_row() {
     let boxed = format!("\x1b[2J\x1b[H{RULE}\r\n\u{276f} hi\r\n{RULE}\r\n");
     let dialog = " Pick one\r\n \u{276f} 1. Yes\r\n   2. No\r\n";
     let mut f = flood_script(
@@ -6817,9 +6491,11 @@ fn t1094_the_window_enter_after_a_cleared_copy_takes_nothing() {
     }
     assert_eq!(
         copies(&f),
-        first + 2,
-        "the dropped message goes after his turn"
+        first + 1,
+        "the dropped message is not sent again"
     );
+    assert_eq!(send_row(&f, &send.id).status, "queued");
+    assert!(f.core.send_meta.spent.contains(&send.id), "it says so");
 }
 /// Ticket 1094 r4 (review r3 SHOULD 1): a raw key that types nothing into the box (a dialog's digit, an arrow) marks it
 /// edited until an Enter. A dropped message waits only while the box holds words: on an empty box it goes.
@@ -11622,6 +11298,7 @@ mod handoff_one_writer_tests; // stop-first one-writer invariant on live Work It
 mod handoff_pick_tests; // OD28-01i: a hand-off's model and effort, checked and applied at the target's start
 use handoff_pick_tests::handoff_send;
 mod failed_send_tests; // the sender of a failed message is told, and a stopped row clears nothing
+mod hand_enter_tests; // a hand Enter ends the retries of a dropped message
 mod hands_fill_tests; // a saved sign-in goes into a field: the owner's click and the lock first, and no secret in the core
 mod hands_lifecycle_tests;
 mod hands_signin_tests; // the owner signs in by hand: the fence first, then the lock that outlives helper and core
@@ -11652,6 +11329,7 @@ mod stale_save_tests; // a save on an older value of a setting is refused
 mod start_dialog_report_tests; // a terminal report never answers a dialog
 mod suggestions_tests; // which starts turn Claude's prompt suggestions off
 mod taint_tests; // after outside content only the owner says yes
+mod unanswered_tests; // an ACP agent's outward request that nobody answered
 mod worktree_start_tests; // worktree start checkout timeout and rollback cleanup
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
@@ -12515,10 +12193,10 @@ fn pasted_1085(name: &str, sender: &str, text: &str, shown: &str) -> Flood {
     let mut f = unobserved(name, screen.as_bytes());
     f.core.tick().unwrap();
     let id = f.id.clone();
-    let sender = if sender.is_empty() {
-        id.clone()
-    } else {
-        sender.to_string()
+    let sender = match sender {
+        "" => id.clone(),
+        CORE => CORE.into(),
+        _ => failed_send_tests::peer(&mut f), // a live worker
     };
     let row = f
         .core
@@ -12640,9 +12318,9 @@ fn t1085_a_dropped_automatic_line_is_cleared_and_goes_after_the_owner() {
             String::from_utf8_lossy(&typed),
             "{text}: the owner's words alone"
         );
-        // The line goes again after the owner's turn, alone, through every delivery check once more: the room's notice
-        // (the seat is its own sender) is written; the wake line's and the heartbeat's senders are no live worker and no
-        // auto-advance task in this fixture, so those checks cancel them and nothing more is typed.
+        // The line goes again after the owner's turn, alone, through every delivery check once more: the wake line of a
+        // live worker and the room's notice (the seat is its own sender) are written; the heartbeat has no auto-advance
+        // task in this fixture, so that check cancels it and nothing more is typed.
         hook(&mut f, "UserPromptSubmit");
         hook(&mut f, "Stop");
         // Ticket 1121: the agent took his message and drew its box empty; the line goes again only into a box read so.
@@ -12658,7 +12336,7 @@ fn t1085_a_dropped_automatic_line_is_cleared_and_goes_after_the_owner() {
             .feed(empty.as_bytes());
         f.core.deliver().unwrap();
         let auto = |f: &Flood| rows(f).into_iter().find(|s| s.content == text).unwrap();
-        if sender.is_empty() {
+        if sender != CORE {
             enter_1085(&mut f);
             let want = [typed, paste_1085(&text), b"\r".to_vec()].concat();
             assert_eq!(

@@ -289,6 +289,10 @@ pub(crate) fn pass_in_mode(
     now: u64,
 ) {
     if kernel == crate::liveness::shadow::Mode::Off {
+        // No pass refuses now, so a hook that waits without a window would wait on for nothing.
+        if let Ok(mut sessions) = registry.lock() {
+            sessions.queue.windowless.clear();
+        }
         return;
     }
     let quiet_from = WATCHED.lock().unwrap_or_else(|e| e.into_inner()).open(now);

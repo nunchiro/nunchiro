@@ -402,6 +402,95 @@ fn policy_u3_denies_only_a_tool_permission_prompt_after_its_wait() {
     );
 }
 
+/// The refusal of an outward request leaves out what U3 leaves out, also when the item reads as outward.
+#[test]
+fn other_human_gates_unchanged() {
+    let outward = Decision {
+        outward: Some("publish".into()),
+        text: "{\"command\":\"npm publish\"}".into(),
+        ..prompt(0)
+    };
+    assert!(gate::outward_permission(&outward));
+    assert!(!gate::outward_permission(&prompt(0)), "an ordinary prompt");
+    let owner = OwnerAsk::Merge {
+        task: "t1".into(),
+        title: "x".into(),
+        place: PathBuf::from("/p"),
+        revision: "abc".into(),
+        learned: vec![],
+        reason: None,
+    };
+    let like = || outward.clone();
+    for (what, item) in [
+        (
+            "owner card",
+            Decision {
+                owner: Some(owner),
+                ..like()
+            },
+        ),
+        (
+            "question",
+            Decision {
+                kind: Kind::Question,
+                ..like()
+            },
+        ),
+        (
+            "plan",
+            Decision {
+                kind: Kind::Question,
+                text: "{\"plan\":\"npm publish\"}".into(),
+                ..like()
+            },
+        ),
+        (
+            "dialog",
+            Decision {
+                kind: Kind::Dialog,
+                ..like()
+            },
+        ),
+        (
+            "folder trust",
+            Decision {
+                text: "Do you trust the files in this folder?".into(),
+                ..like()
+            },
+        ),
+        (
+            "sign-in",
+            Decision {
+                text: "Sign in to publish".into(),
+                ..like()
+            },
+        ),
+        (
+            "elicitation",
+            Decision {
+                tool: Some(crate::queue::ELICITATION.into()),
+                ..like()
+            },
+        ),
+        (
+            "not actionable",
+            Decision {
+                actionable: false,
+                ..like()
+            },
+        ),
+        (
+            "after a restart",
+            Decision {
+                reconciled: true,
+                ..like()
+            },
+        ),
+    ] {
+        assert!(!gate::outward_permission(&item), "refused: {what}");
+    }
+}
+
 #[test]
 fn policy_u3_never_denies_outbox_outward_plans_questions_dialogs_trust_sign_in_or_merge() {
     let after = deny_after_ms(&place(Some("unattended")));

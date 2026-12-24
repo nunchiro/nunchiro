@@ -3,7 +3,7 @@ use super::*;
 use crate::room::{By, Log, Message};
 use std::time::Instant;
 
-fn frame(kind: AgentKind, rows: &[&str]) -> String {
+pub(super) fn frame(kind: AgentKind, rows: &[&str]) -> String {
     let text = rows.join("\r\n  ");
     match kind {
         AgentKind::Codex => format!(
@@ -14,17 +14,17 @@ fn frame(kind: AgentKind, rows: &[&str]) -> String {
         ),
     }
 }
-fn draw(f: &mut Flood, kind: AgentKind, rows: &[&str]) {
+pub(super) fn draw(f: &mut Flood, kind: AgentKind, rows: &[&str]) {
     let observer = &mut f.core.entries.get_mut(&f.id).unwrap().observer;
     observer.screen.feed(frame(kind, rows).as_bytes());
 }
-fn seat(name: &str, kind: AgentKind) -> Flood {
+pub(super) fn seat(name: &str, kind: AgentKind) -> Flood {
     let mut f = unobserved(name, frame(kind, &[""]).as_bytes());
     f.core.entries.get_mut(&f.id).unwrap().meta.kind = kind;
     f.core.tick().unwrap();
     f
 }
-fn peer(f: &mut Flood) -> String {
+pub(super) fn peer(f: &mut Flood) -> String {
     let script = f.home.join("peer.sh");
     fs::write(f.home.join("peer"), frame(AgentKind::Claude, &[""])).unwrap();
     let body = "#!/bin/sh\nstty raw -echo\ncat > peer-got <&0 &\ncat peer\nwait\n";
@@ -58,7 +58,7 @@ fn peer(f: &mut Flood) -> String {
     id
 }
 /// `text` of `sender` pasted into the box, its Enter due; the box shows `rows`.
-fn pasted(f: &mut Flood, sender: &str, text: &str, rows: &[&str]) -> String {
+pub(super) fn pasted(f: &mut Flood, sender: &str, text: &str, rows: &[&str]) -> String {
     let id = f.id.clone();
     let row = f
         .core
@@ -70,13 +70,13 @@ fn pasted(f: &mut Flood, sender: &str, text: &str, rows: &[&str]) -> String {
     row.id
 }
 /// As `pasted`, then a permission request drops the Enter and goes away.
-fn dropped(f: &mut Flood, sender: &str, text: &str) -> String {
+pub(super) fn dropped(f: &mut Flood, sender: &str, text: &str) -> String {
     let row = pasted(f, sender, text, &[text]);
     drop_enter(f);
     assert_eq!(send_row(f, &row).status, "queued");
     row
 }
-fn drop_enter(f: &mut Flood) {
+pub(super) fn drop_enter(f: &mut Flood) {
     let (id, now) = (&f.id.clone(), queue::now_ms());
     let tool = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
     let queue = &mut f.core.queue;
@@ -112,18 +112,18 @@ fn much_later(f: &mut Flood) {
         }
     }
 }
-fn stopped(f: &Flood) -> Vec<String> {
+pub(super) fn stopped(f: &Flood) -> Vec<String> {
     f.core
         .snapshot_session(&f.core.entries[&f.id].meta)
         .stopped_sends
 }
-fn shown(bytes: &[u8]) -> String {
+pub(super) fn shown(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 fn assert_got(f: &Flood, parts: &[&[u8]], why: &str) {
     assert_eq!(shown(&got(f)), shown(&parts.concat()), "{why}");
 }
-fn told(f: &mut Flood, sender: &str) -> Vec<Message> {
+pub(super) fn told(f: &mut Flood, sender: &str) -> Vec<Message> {
     f.core.tick().unwrap();
     let log = Log::open(&f.home, &f.core.room_project(sender).unwrap());
     let all = log.read().unwrap();
@@ -132,8 +132,8 @@ fn told(f: &mut Flood, sender: &str) -> Vec<Message> {
         .collect()
 }
 
-const UNSURE: &str = "not certain that it was taken";
-fn assert_told(f: &mut Flood, sender: &str, row: &str, fate: &str, why: &str) {
+pub(super) const UNSURE: &str = "not certain that it was taken";
+pub(super) fn assert_told(f: &mut Flood, sender: &str, row: &str, fate: &str, why: &str) {
     let all = told(f, sender);
     assert_eq!(all.len(), 1, "{all:?}");
     let ends = (all[0].from.as_str(), all[0].to.as_str());
@@ -145,7 +145,7 @@ fn assert_told(f: &mut Flood, sender: &str, row: &str, fate: &str, why: &str) {
     assert_eq!(all[0].body, want);
 }
 /// A seat whose agent reads nothing until `more` is there: a long write breaks off at the terminal's small queue.
-fn deaf(name: &str) -> Flood {
+pub(super) fn deaf(name: &str) -> Flood {
     let first = frame(AgentKind::Claude, &[""]);
     let body = "cat burst\nwhile [ ! -f more ]; do sleep 0.01; done\ncat > got <&0 &\n";
     let mut f = flood_script(name, first.as_bytes(), body);
@@ -161,7 +161,7 @@ fn queued(f: &mut Flood, sender: &str, text: &str) -> String {
     row.unwrap().id
 }
 /// Row `joined` of `sender` went into the box with `head`.
-fn join(f: &mut Flood, sender: &str, head: &str) -> String {
+pub(super) fn join(f: &mut Flood, sender: &str, head: &str) -> String {
     let id = f.id.clone();
     let row = f
         .core

@@ -343,6 +343,10 @@ fn send_raw_with_user(
 ) -> Result<Reply, SendError> {
     valid_alias(alias).map_err(SendError::Local)?;
     read_only::check_read_only_send(home, alias, &request).map_err(SendError::Local)?;
+    #[cfg(test)]
+    if let Some(send) = compatibility_tests::TRANSPORT.take() {
+        return Ok(send(&request));
+    }
     let limit = ssh_limit(&request);
     let path = home.join(format!(
         "remote-{}.tmp",

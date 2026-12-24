@@ -2689,6 +2689,49 @@ fn gone_prompt_old_id_is_refused_without_a_key() {
     assert_eq!(typed(&core), b"");
 }
 
+/// With no window, a held permission hook returns at once, except for an outward request in an unattended place: its
+/// hook stays, so the core can refuse it later and Claude's own dialog never stops the session.
+#[test]
+fn a_held_outward_hook_stays_without_a_window_in_an_unattended_place_only() {
+    let core = Core::new();
+    let s = core.start();
+    let held = |event: &'static str, command: &'static str| {
+        let (home, id) = (core.home.clone(), s.id.clone());
+        thread::spawn(move || {
+            let payload = serde_json::json!({"tool_name":"Bash","tool_input":{"command":command},"nunchiro_event_id":event,"nunchiro_hold":true});
+            let event = "PermissionRequest".into();
+            call(
+                &home,
+                Request::Session(SessionReq::Hook { id, event, payload }),
+            )
+        })
+    };
+    let unanswered = |hook: thread::JoinHandle<Result<Reply, String>>| {
+        let reply = hook.join().unwrap().unwrap();
+        assert!(matches!(reply, Reply::HookDecision { decision: None }));
+    };
+    unanswered(held("other-profile", "npm publish"));
+    nunchiro_core::ledger::Ledger::open(&core.home)
+        .set_rule(&s.project, |p| {
+            p.profile = Some("unattended".into());
+            Ok(())
+        })
+        .unwrap();
+    unanswered(held("not-outward", "touch a"));
+    let hook = held("outward", "npm publish");
+    thread::sleep(Duration::from_secs(4)); // past the window's lease and any other hook's wait
+    assert!(!hook.is_finished(), "the hook returned with no answer");
+    let item = core.pending(&s.id);
+    core.request(Request::Approval(ApprovalReq::Answer {
+        item: item.id,
+        answer: nunchiro_core::queue::Answer::Deny,
+        confirmed: true,
+    }))
+    .unwrap();
+    let reply = hook.join().unwrap().unwrap();
+    assert!(matches!(reply, Reply::HookDecision { decision: Some(_) }));
+}
+
 /// Ticket 991 B3: a hook that can wait (`nunchiro hook --hold`) is held past the 1.4 s of any other hook, so the card
 /// answers through it with no prompt on the screen; a key typed in the terminal ends the hold and is not typed.
 #[test]

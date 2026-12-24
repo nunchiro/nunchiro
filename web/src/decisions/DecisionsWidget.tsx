@@ -17,7 +17,9 @@ import './decisions.css';
 import { ErrorLine, rawError } from '../errors';
 import { NightTidyCard } from '../bots/NightTidyCard';
 import type { CoreClient } from '../api';
+import { LessonWeeks } from '../notes/LessonsCard';
 import { MergeCard } from '../notes/MergeCard';
+import { useWeeks } from '../notes/weeks';
 import { DesignAsk } from '../projectnotes/NotesCards'; // lead structure F5
 import { ReplyAsk } from '../ask/ReplyAsk';
 import { takesWords, useAsks } from '../ask/asks';
@@ -62,6 +64,8 @@ interface Props {
   home?: string;
   /** Ticket 1030: the session in front; what it still lists here is also on the card above its composer. */
   front?: string | null;
+  /** The one project the widget is about (`scopeToPlace`); none: all. */
+  place?: string;
 }
 
 const oldest = (s: Session) => Math.min(...asks(s.pending).map((d) => d.observed_at));
@@ -285,8 +289,9 @@ function UnknownResultCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
   );
 }
 
-export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front }: Props) {
+export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front, place }: Props) {
   const root = useRef<HTMLDivElement>(null);
+  const finished = useWeeks().some((w) => !place || w.project === place); // a week that waits is in `count`
   const projected = useAsks();
   // A jump is used up whatever happens: the card of its session (if one is on screen) moves focus in its own timer,
   // which runs first (a child's effects run before its parent's); a session with nothing waiting has no card, and an
@@ -330,7 +335,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   return (
     <div ref={root} className="dw" data-widget-body="decisions">
       {core && <DigestCards core={core} t={t} />}
-      {count === 0 && !setups.length ? (
+      {count === 0 && !setups.length && !finished ? (
         <p className="dw-empty">{t('decisions.none')}</p>
       ) : (
         <>
@@ -465,6 +470,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           ))}
         </>
       )}
+      <LessonWeeks core={core} t={t} place={place} />
     </div>
   );
 }

@@ -51,11 +51,54 @@ declare module '../index' {
     'notes.merge.whyPh': true;
     'notes.merge.nothingSaved': true;
     'notes.err.gone': true;
+    'notes.err.answered': true;
+    'notes.err.twoWeeks': true;
     'notes.err.waits': true;
     'notes.err.unknown': true;
     'notes.merge.noJudge': true;
     'notes.merge.hostGone': true;
     'notes.merge.onCard': true;
+    'lessons.title.one': true;
+    'lessons.title.other': true;
+    'lessons.nth': true;
+    'lessons.thisWeek': true;
+    'lessons.done': true;
+    'lessons.allAnswered': true;
+    'lessons.more.one': true;
+    'lessons.more.other': true;
+    'lessons.note.open': true;
+    'lessons.note.settled': true;
+    'lessons.note.remove': true;
+    'lessons.source': true;
+    'lessons.why': true;
+    'lessons.whyOf': true;
+    'lessons.noEvidence': true;
+    'lessons.outside.web': true;
+    'lessons.outside.mail': true;
+    'lessons.outside.tool': true;
+    'lessons.outside.not_known': true;
+    'lessons.gone': true;
+    'lessons.full': true;
+    'lessons.room': true;
+    'lessons.keep': true;
+    'lessons.keepOf': true;
+    'lessons.notKeep': true;
+    'lessons.notKeepOf': true;
+    'lessons.kept': true;
+    'lessons.notKept': true;
+    'lessons.undo': true;
+    'lessons.undoOf': true;
+    'lessons.noteStays': true;
+    'lessons.seeNotes': true;
+    'lessons.close': true;
+    'lessons.said.kept': true;
+    'lessons.said.notKept': true;
+    'lessons.said.left': true;
+    'lessons.said.all': true;
+    'lessons.said.undone': true;
+    'lessons.said.closed': true;
+    'notes.err.changed': true;
+    'notes.err.open': true;
   }
 }
 
@@ -63,10 +106,10 @@ export const en = {
   "field.notes": "Notes",
   "searchWords.notes": "notes, lessons, learned, memory, merge card",
   "notes.title": "Notes",
-  "notes.desc": "Lessons your agents read: the ones you kept on a merge card and the ones you wrote.",
+  "notes.desc": "Lessons your agents read: the ones you kept on a card and the ones you wrote.",
   "notes.section": "Notes your agents read",
   "notes.lede": "You can edit or remove each line. A bot reads three kinds of notes: for its project, for its role, and about you.",
-  "notes.none": "No notes yet. A note is a lesson you accepted on a merge card; agents never add one by themselves.",
+  "notes.none": "No notes yet. A note is a lesson you accepted on a card; agents never add one by themselves.",
   "notes.add": "Add a note",
   "notes.form": "Note",
   "notes.words": "Note text",
@@ -110,21 +153,64 @@ export const en = {
   "notes.merge.whyPh": "Why not yet? (optional, Enter sends)",
   "notes.merge.nothingSaved": "Nothing is saved from a branch you drop",
   "notes.err.gone": "This lesson no longer waits.",
+  "notes.err.answered": "This lesson was already answered.",
+  "notes.err.twoWeeks": "Both folders have lessons of a week, and the older ones have answers that can still be undone. Close them first.",
   "notes.err.waits": "Not kept, the lesson still waits: {reason}.",
   "notes.err.unknown": "It is not known whether this was saved. Look at the notes.",
   "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Staffing > How this place works (Judge).",
   "notes.merge.hostGone": "\"Into main: ask me\" is off, but this project's remote on a host is gone, so this merge asks you: its way into main was a pull request.",
   "notes.merge.onCard": "Merge from its card in Decisions",
+  "lessons.title.one": "{n} lesson for {project}",
+  "lessons.title.other": "{n} lessons for {project}",
+  "lessons.nth": "Lesson {n}, task {task}",
+  "lessons.thisWeek": "This week",
+  "lessons.done": "{n} of {total} done",
+  "lessons.allAnswered": "All answered",
+  "lessons.more.one": "{n} more waits",
+  "lessons.more.other": "{n} more wait",
+  "lessons.note.open": "Agents may use kept lessons in later tasks. Unanswered lessons wait and are not used.",
+  "lessons.note.settled": "Undo works until you close this card.",
+  "lessons.note.remove": "Later, remove a kept lesson in Notes.",
+  "lessons.source": "Task {task} · {date}",
+  "lessons.why": "Why?",
+  "lessons.whyOf": "Why? Lesson {n}, task {task}",
+  "lessons.noEvidence": "The agent gave no evidence.",
+  "lessons.outside.web": "The agent read a web page.",
+  "lessons.outside.mail": "The agent read an email.",
+  "lessons.outside.tool": "The agent read content from an outside tool.",
+  "lessons.outside.not_known": "It is not known if the agent read outside content.",
+  "lessons.gone": "This file is gone: {file}. Agents do not get the lesson while it is gone.",
+  "lessons.full": "The list is full. Agents cannot add a new lesson until you answer more.",
+  "lessons.room": "The list has room again.",
+  "lessons.keep": "Keep",
+  "lessons.keepOf": "Keep lesson {n}, task {task}",
+  "lessons.notKeep": "Do not keep",
+  "lessons.notKeepOf": "Do not keep lesson {n}, task {task}",
+  "lessons.kept": "Kept",
+  "lessons.notKept": "Not kept",
+  "lessons.undo": "Undo",
+  "lessons.undoOf": "Undo lesson {n}, task {task}",
+  "lessons.noteStays": "Undo leaves the note in Notes: it was there before, or it was used or changed since.",
+  "lessons.seeNotes": "See kept lessons",
+  "lessons.close": "Close",
+  "lessons.said.kept": "Kept.",
+  "lessons.said.notKept": "Not kept.",
+  "lessons.said.left": "{n} left.",
+  "lessons.said.all": "All answered.",
+  "lessons.said.undone": "Undone. The lesson waits again.",
+  "lessons.said.closed": "Card closed.",
+  "notes.err.changed": "This changed since it was shown. Look at it again.",
+  "notes.err.open": "A lesson still waits for its answer.",
 };
 
 export const ko = {
   "field.notes": "노트",
   "searchWords.notes": "노트, 교훈, 배운 것, 기억, 병합 카드",
   "notes.title": "노트",
-  "notes.desc": "에이전트가 읽는 교훈: 병합 카드에서 남긴 것과 직접 쓴 것입니다.",
+  "notes.desc": "에이전트가 읽는 교훈: 카드에서 남긴 것과 직접 쓴 것입니다.",
   "notes.section": "에이전트가 읽는 노트",
   "notes.lede": "줄마다 편집하거나 제거할 수 있습니다. 팀원(설정 > 배정)은 자기 프로젝트, 자기 역할, 나에 대한 노트를 읽습니다.",
-  "notes.none": "아직 노트가 없습니다. 노트는 병합 카드에서 받아들인 교훈이며, 에이전트가 스스로 추가하지 않습니다.",
+  "notes.none": "아직 노트가 없습니다. 노트는 카드에서 받아들인 교훈이며, 에이전트가 스스로 추가하지 않습니다.",
   "notes.add": "노트 추가",
   "notes.form": "노트",
   "notes.words": "내용",
@@ -179,10 +265,10 @@ export const ja = {
   "field.notes": "ノート",
   "searchWords.notes": "ノート, 教訓, 学んだこと, 記憶, マージカード",
   "notes.title": "ノート",
-  "notes.desc": "エージェントが読む教訓：マージカードで残したものと自分で書いたものです。",
+  "notes.desc": "エージェントが読む教訓：カードで残したものと自分で書いたものです。",
   "notes.section": "エージェントが読むノート",
   "notes.lede": "各行は編集・削除できます。チームメイト（設定 > 割り当て）は、自分のプロジェクト、自分のロール、あなたについての 3 種類のノートを読みます。",
-  "notes.none": "まだノートはありません。ノートはマージカードで受け入れた教訓で、エージェントが自分で追加することはありません。",
+  "notes.none": "まだノートはありません。ノートはカードで受け入れた教訓で、エージェントが自分で追加することはありません。",
   "notes.add": "ノートを追加",
   "notes.form": "ノート",
   "notes.words": "内容",
@@ -237,10 +323,10 @@ export const zhHans = {
   "field.notes": "笔记",
   "searchWords.notes": "笔记, 经验, 学到的, 记忆, 合并卡片",
   "notes.title": "笔记",
-  "notes.desc": "代理读取的经验：你在合并卡片上保留的和你自己写的。",
+  "notes.desc": "代理读取的经验：你在卡片上保留的和你自己写的。",
   "notes.section": "代理读取的笔记",
   "notes.lede": "每一行都可以编辑或移除。队友（设置 > 分配）会读取其项目、其角色以及关于你的笔记。",
-  "notes.none": "还没有笔记。笔记是你在合并卡片上接受的经验；代理从不自行添加。",
+  "notes.none": "还没有笔记。笔记是你在卡片上接受的经验；代理从不自行添加。",
   "notes.add": "添加笔记",
   "notes.form": "笔记",
   "notes.words": "笔记内容",
@@ -295,10 +381,10 @@ export const zhHant = {
   "field.notes": "筆記",
   "searchWords.notes": "筆記, 經驗, 學到的, 記憶, 合併卡片",
   "notes.title": "筆記",
-  "notes.desc": "代理讀取的經驗：你在合併卡片上保留的和你自己寫的。",
+  "notes.desc": "代理讀取的經驗：你在卡片上保留的和你自己寫的。",
   "notes.section": "代理讀取的筆記",
   "notes.lede": "每一行都可以編輯或移除。隊友（設定 > 分派）會讀取其專案、其角色以及關於你的筆記。",
-  "notes.none": "還沒有筆記。筆記是你在合併卡片上接受的經驗；代理從不自行新增。",
+  "notes.none": "還沒有筆記。筆記是你在卡片上接受的經驗；代理從不自行新增。",
   "notes.add": "新增筆記",
   "notes.form": "筆記",
   "notes.words": "筆記內容",
@@ -353,10 +439,10 @@ export const es = {
   "field.notes": "Notas",
   "searchWords.notes": "notas, lecciones, aprendido, memoria, tarjeta de fusión",
   "notes.title": "Notas",
-  "notes.desc": "Lecciones que leen tus agentes: las que guardaste en una tarjeta de fusión y las que escribiste.",
+  "notes.desc": "Lecciones que leen tus agentes: las que guardaste en una tarjeta y las que escribiste.",
   "notes.section": "Notas que leen tus agentes",
   "notes.lede": "Puedes editar o quitar cada línea. Un compañero (Ajustes > Asignación) lee tres tipos de notas: las de su proyecto, las de su rol y las que tratan de ti.",
-  "notes.none": "Aún no hay notas. Una nota es una lección que aceptaste en una tarjeta de fusión; los agentes nunca añaden una por su cuenta.",
+  "notes.none": "Aún no hay notas. Una nota es una lección que aceptaste en una tarjeta; los agentes nunca añaden una por su cuenta.",
   "notes.add": "Añadir una nota",
   "notes.form": "Nota",
   "notes.words": "Texto",
@@ -411,10 +497,10 @@ export const fr = {
   "field.notes": "Notes",
   "searchWords.notes": "notes, leçons, appris, mémoire, carte de fusion",
   "notes.title": "Notes",
-  "notes.desc": "Les leçons que lisent vos agents : celles gardées sur une carte de fusion et celles que vous avez écrites.",
+  "notes.desc": "Les leçons que lisent vos agents : celles gardées sur une carte et celles que vous avez écrites.",
   "notes.section": "Notes lues par vos agents",
   "notes.lede": "Chaque ligne peut être modifiée ou retirée. Un coéquipier (Réglages > Affectation) lit trois sortes de notes : celles de son projet, celles de son rôle et celles qui vous concernent.",
-  "notes.none": "Aucune note pour l’instant. Une note est une leçon acceptée sur une carte de fusion ; les agents n’en ajoutent jamais d’eux-mêmes.",
+  "notes.none": "Aucune note pour l’instant. Une note est une leçon acceptée sur une carte ; les agents n’en ajoutent jamais d’eux-mêmes.",
   "notes.add": "Ajouter une note",
   "notes.form": "Note",
   "notes.words": "Texte de la note",
@@ -469,10 +555,10 @@ export const pt = {
   "field.notes": "Notas",
   "searchWords.notes": "notas, lições, aprendido, memória, cartão de mesclagem",
   "notes.title": "Notas",
-  "notes.desc": "Lições que seus agentes leem: as que você guardou em um cartão de mesclagem e as que escreveu.",
+  "notes.desc": "Lições que seus agentes leem: as que você guardou em um cartão e as que escreveu.",
   "notes.section": "Notas que seus agentes leem",
   "notes.lede": "Você pode editar ou remover cada linha. Um colega (Configurações > Alocação) lê três tipos de notas: as do projeto dele, as do papel dele e as que falam de você.",
-  "notes.none": "Ainda não há notas. Uma nota é uma lição que você aceitou em um cartão de mesclagem; os agentes nunca adicionam uma por conta própria.",
+  "notes.none": "Ainda não há notas. Uma nota é uma lição que você aceitou em um cartão; os agentes nunca adicionam uma por conta própria.",
   "notes.add": "Adicionar uma nota",
   "notes.form": "Nota",
   "notes.words": "Texto da nota",

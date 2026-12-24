@@ -660,11 +660,14 @@ impl Sessions {
     /// A start that waited for memory tells its asker how it ended (`pressure::wait`): a line as `CORE` through the
     /// normal send path, queued behind the user's rows as a wake line is. Unlike `core_line` it needs no task.
     pub(crate) fn memory_line(&mut self, id: &str, text: String) -> Result<(), String> {
-        if let Reply::Delivery { send } = self.send_line(CORE, id, text)?
-            && send.status == "queued"
-        {
-            self.wake_rows.insert(send.id.clone());
-            self.memory_rows.insert(send.id);
+        if let Reply::Delivery { send } = self.send_line(CORE, id, text)? {
+            if send.status == "queued" {
+                self.wake_rows.insert(send.id.clone());
+            }
+            // Also when written at once: its Enter may be dropped, and the row then waits in the queue.
+            if matches!(send.status.as_str(), "queued" | "attempting") {
+                self.memory_rows.insert(send.id);
+            }
         }
         Ok(())
     }
@@ -757,6 +760,12 @@ impl Sessions {
         let family = crate::team::track::family(m.kind, m.acp_agent.as_deref());
         Some((m.teammate.clone(), family))
     }
+
+    #[cfg(test)]
+    pub(crate) fn shell_exit_code(&self, id: &str) -> Option<i32> {
+        self.entries.get(id)?.pty.as_ref()?.exit_code()
+    }
+
     pub(crate) fn seat_now(&self, id: &str) -> crate::ledger::SeatNow {
         // R2-MF-3: a seat whose run is being resumed over ACP is that live run until its load ends (`settle_acp_loads`
         // moves the seat then), so neither K4 nor K9 reads it as stopped in between.

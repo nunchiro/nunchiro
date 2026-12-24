@@ -68,7 +68,7 @@ text): `days` maps each local date to `delivered` (queued prompts that reached t
 other senders' lines, and composer sends the core queued; keys, text without Enter, card answers and model switches are
 no prompt, and the window's own composer writes that go straight to the terminal have no queue row and are not
 counted), `resent` (of those, prompts the core sent again by itself after a dropped Enter) and `person` (prompts that
-needed a person, once each: his own Enter in the terminal sent one, he canceled one after a dropped Enter, or the core
+needed a person, once each: his own Enter in the terminal may have sent one, he canceled one after a dropped Enter, or the core
 gave one up); `restarts` lists each core start that found agents the last core ran, with `at_ms`, `before` (those
 agents) and `after` (those that came back), and `lost` names the agents a restart counted lost (by process id and start
 time) so a later start does not count them again. A missing record reads as empty; an unreadable one is moved to
@@ -1210,9 +1210,14 @@ A profile is a bundle of policy rows (`on` one of `turn_end_clean`, `settled`, `
 1 to 10). `interactive` has none. `classic` is what auto-advance does today. `unattended` runs `turn_end_clean →
 review (max 3)`, `verdict_changes → forward (max 3)`, `settled → close_seat`, `stalled → replace (max 1)`, `quota →
 failover (max 2)`, requires core proof, and denies a tool permission prompt no one answered for 10 minutes ("No one
-is here to approve this. Use another way, or settle as blocked."); it never denies an Outbox card, an outward
-request, a plan, a question, a dialog, folder trust, a sign-in or a merge card. A place with auto-advance off runs
-no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
+is here to approve this. Use another way, or settle as blocked."). An outward request (Publish, Send mail and the like)
+that no one answered in the same time is refused too: first the project's room gets a line with the kind of action, the
+program when it is known, and the task's number, never a session's name; then the agent hears that the action is still
+not allowed and goes on with other work. Without that line nothing is refused, a prompt that is only on the agent's
+screen stays, and nothing is ever allowed by time. Such a request of a Claude session waits for you also while no window
+is open, at most four at once; they take none of the places in which requests with an open window wait. The profile
+never denies an Outbox card, a plan, a change of an ACP agent's mode, a question, a dialog, folder trust, a sign-in, a merge card or a request of a
+task that you took. A place with auto-advance off runs no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
 card. When a row reaches its `max`, the item reads `needs_you` with the reason. Policy actions use the lead's
 request path as `policy:<place>`, within the coordinator's limits.
 
@@ -1236,7 +1241,13 @@ and whether the seat had read outside content. No brief and no `note list` has i
 of its task. A lesson becomes a note only if the user keeps it there, and then it no longer waits. It also goes when its
 task is dropped; a merged or closed task keeps its lessons waiting. The text and the evidence hold at most 300
 characters each. A proposal is refused, with the reason, when the same words already wait for the same task, when the
-list is full (200 lessons or 1 MB) or when the file cannot be read; the task closes all the same.
+list is full (200 lessons or 1 MB), when the user answered these words this week, or when the file cannot be read; the
+task closes all the same.
+
+Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user
+to keep or not. They are one card for each project in Decisions. Only the Nunchiro window on this Mac may answer, undo
+or close them: no command, no session and no paired phone can. A lesson without an answer waits. "Not
+now" hides the card until the project's next week is chosen, and answers nothing.
 
 Before the first waiting lesson, the file as it was is copied once to `notes.json.before-waiting`. An older app reads
 the file too, but when it changes a note, it drops the lessons that wait.
@@ -1464,7 +1475,8 @@ again, and the coordinator hears it. The window's design-first line has the same
 
 ### `nunchiro note list`
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes
-are lessons the user accepted; only the user keeps, edits and removes them (the merge card, Settings > Notes).
+are lessons the user accepted; only the user keeps, edits and removes them (the merge card, the week's lessons in
+Decisions, Settings > Notes).
 
 ### `nunchiro role list`
 `nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a

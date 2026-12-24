@@ -311,7 +311,7 @@ pub(crate) fn dispatch(
             }
             r
         }
-        note @ Request::Note { .. } => crate::notes::serve(registry, caller, note),
+        note @ Request::Note { .. } => crate::notes::serve(registry, caller, false, note),
         Request::Role {
             operation,
             role,

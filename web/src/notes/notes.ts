@@ -22,7 +22,7 @@ export const noteOp = async (core: CoreClient, op: Record<string, unknown>) => (
 
 /** The folder of a cited file, the area a project note narrows to (null for a file at the project's root). */
 export const areaOf = (cites?: string) => (cites?.includes('/') ? cites.slice(0, cites.lastIndexOf('/')) : null);
-const titled = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
+export const titled = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
 
 /** The words of a scope choice: "This project · shop/", "Reviewer everywhere", "About me". */
 export function scopeWords(t: T, s: Scope, withProject = false): string {

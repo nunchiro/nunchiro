@@ -2,18 +2,23 @@
 //! once, not retried every second (SF-6).
 use super::*;
 
-/// A registry with one live writer seat (`/bin/sleep`, read as Claude) on an open task of the home's own place, set to
-/// `profile`.
-fn seated(profile: &str) -> (PathBuf, Sessions, String, String) {
+/// A registry with one live session (`/bin/sleep`, read as Claude) named Lead and on no task, in the home's own place,
+/// set to `profile`.
+fn lead(profile: &str) -> (PathBuf, Sessions, String) {
     let home = std::env::temp_dir().join(format!("ns-u3-{}", crate::store::new_id().unwrap()));
     std::fs::create_dir_all(&home).unwrap();
     let home = std::fs::canonicalize(home).unwrap();
     let mut core = Sessions::open(&home).unwrap();
+    let id = seat(&mut core, &home, profile);
+    (home, core, id)
+}
+/// One more such session, in the place `project`.
+fn seat(core: &mut Sessions, project: &Path, profile: &str) -> String {
     let mut launch = core
         .launch(crate::api::StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: project.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/sleep".into(), "300".into()],
@@ -26,14 +31,21 @@ fn seated(profile: &str) -> (PathBuf, Sessions, String, String) {
         .unwrap();
     let id = core.start(&launch).unwrap().id;
     launch.committed = true;
-    core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Claude;
-    let ledger = crate::ledger::Ledger::open(&home);
-    ledger
-        .set_rule(&home, |p| {
+    let meta = &mut core.entries.get_mut(&id).unwrap().meta;
+    (meta.kind, meta.label) = (AgentKind::Claude, "Lead".into());
+    crate::ledger::Ledger::open(&core.home)
+        .set_rule(project, |p| {
             p.profile = Some(profile.into());
             Ok(())
         })
         .unwrap();
+    id
+}
+
+/// `lead`, as the writer seat of an open task.
+fn seated(profile: &str) -> (PathBuf, Sessions, String, String) {
+    let (home, core, id) = lead(profile);
+    let ledger = crate::ledger::Ledger::open(&home);
     let (task, _) = ledger.make(&home, None, "x", &[], true, 1).unwrap();
     ledger
         .seat_on(&task.id, &id, "Builder", None, 1, &|_| true)
@@ -187,4 +199,462 @@ fn policy_mf4_a_stored_pending_replacement_is_followed_up_after_a_restart() {
         }
         done(registry.into_inner().unwrap(), home);
     }
+}
+
+const MIN: u64 = 60_000;
+const PUBLISH: &str = "npm publish --otp 123456 ./secret-dir";
+const REFUSED: &str = "This outward action was refused because nobody answered within 10 minutes. It is still not \
+     allowed. Do not try it another way. Go on with other work; the owner can allow it when you ask again later.";
+
+/// The session's permission hook asks for one tool call and is held as the server holds it. False: it was not held.
+fn ask(core: &mut Sessions, id: &str, event: &str, call: (&str, serde_json::Value)) -> bool {
+    core.handle(crate::api::Request::Session(crate::api::SessionReq::Hook {
+        id: id.into(),
+        event: "PermissionRequest".into(),
+        payload: serde_json::json!({
+            "tool_name": call.0,
+            "tool_input": call.1,
+            "nunchiro_event_id": event,
+            "nunchiro_hold": true,
+        }),
+    }))
+    .unwrap();
+    let now = queue::now_ms();
+    core.queue.begin_hook(event, now) && core.queue.hold_hook_for(Some(id), event, now)
+}
+fn bash(command: &str) -> (&'static str, serde_json::Value) {
+    ("Bash", serde_json::json!({ "command": command }))
+}
+/// `ask` for a shell command, with a window connected.
+fn asked(core: &mut Sessions, id: &str, event: &str, command: &str) -> queue::Decision {
+    core.queue.connect(queue::now_ms());
+    assert!(ask(core, id, event, bash(command)));
+    let mut items = core.queue.items_of(id);
+    items.retain(|i| i.hook_event_id.as_deref() == Some(event));
+    items.remove(0)
+}
+fn room(home: &Path) -> Vec<String> {
+    let lines = crate::room::Log::open(home, home).read().unwrap();
+    assert!(lines.iter().all(|m| m.to == crate::room::PERSON));
+    lines.into_iter().map(|m| m.body).collect()
+}
+fn custody(home: &Path, task: &str, holder: CustodyHolder) {
+    crate::ledger::Ledger::open(home)
+        .change_task_with_wakes(task, |t, _| {
+            t.custody.holder = holder;
+            Ok(true)
+        })
+        .unwrap();
+}
+
+#[test]
+fn lead_continues_after_unanswered_outward() {
+    let (home, mut core, id) = lead("unattended");
+    let item = asked(&mut core, &id, "ev", PUBLISH);
+    core.unattended_denies(item.observed_at + 10 * MIN - 1);
+    assert!(core.queue.hook_response("ev").is_none(), "before the wait");
+    assert!(room(&home).is_empty());
+    let raised = core.unattended_denies(item.observed_at + 10 * MIN);
+    assert!(raised.is_empty(), "no item is held up: {raised:?}");
+    let answer = core.queue.hook_response("ev").expect("refused");
+    let decision = &answer["hookSpecificOutput"]["decision"];
+    assert_eq!(
+        *decision,
+        serde_json::json!({"behavior": "deny", "message": REFUSED}),
+        "no interrupt: the turn goes on"
+    );
+    assert_eq!(room(&home), ["Timed out without approval: Publish, npm."]);
+    assert!(core.queue.items_of(&id).is_empty());
+    done(core, home);
+}
+
+#[test]
+fn the_refusal_names_the_wait_of_the_place() {
+    let (home, mut core, id) = lead("unattended");
+    crate::ledger::Ledger::open(&home)
+        .set_rule(&home, |p| {
+            p.deny_after_min = Some(15);
+            Ok(())
+        })
+        .unwrap();
+    let item = asked(&mut core, &id, "ev", PUBLISH);
+    core.unattended_denies(item.observed_at + 14 * MIN);
+    assert!(core.queue.hook_response("ev").is_none());
+    core.unattended_denies(item.observed_at + 15 * MIN);
+    let answer = core.queue.hook_response("ev").expect("refused");
+    let text = answer["hookSpecificOutput"]["decision"]["message"].to_string();
+    assert!(text.contains("within 15 minutes"), "{text}");
+    done(core, home);
+}
+
+#[test]
+fn outward_refused_only_through_its_live_channel() {
+    let (home, mut core, id) = lead("unattended");
+    // Its hook has returned: the prompt is only on the agent's screen.
+    let gone = asked(&mut core, &id, "ev", PUBLISH);
+    core.queue.end_hook("ev");
+    core.unattended_denies(gone.observed_at + 11 * MIN);
+    assert_eq!(core.queue.items_of(&id).len(), 1);
+    core.queue.remove(&gone.id).unwrap();
+    // An ACP request with no client behind it.
+    core.queue
+        .acp_ask(&id, queue::Kind::Permission, PUBLISH.into())
+        .unwrap();
+    core.unattended_denies(queue::now_ms() + 11 * MIN);
+    assert_eq!(core.queue.items_of(&id).len(), 1);
+    assert!(room(&home).is_empty(), "nothing was refused");
+    done(core, home);
+}
+
+#[test]
+fn outward_line_holds_no_arguments() {
+    let mail = serde_json::json!({"to": "someone@example.org", "body": "hunter2"});
+    let cases = [
+        (bash(PUBLISH), "Publish, npm"),
+        (
+            bash("cd hunter2 && gh release create hunter2 --notes hunter2"),
+            "Publish, gh",
+        ),
+        // A program that is not on the list, and a command that cannot be read word by word: the kind only.
+        (bash("./hunter2 publish"), "Publish"),
+        (bash("npm publish \"$(cat hunter2)\""), "Publish"),
+        (
+            ("mcp__claude_ai_Gmail__send_message", mail),
+            "Send mail, claude_ai_Gmail",
+        ),
+    ];
+    for (call, said) in cases {
+        let (home, mut core, id) = lead("unattended");
+        core.queue.connect(queue::now_ms());
+        assert!(ask(&mut core, &id, "ev", call));
+        core.unattended_denies(queue::now_ms() + 11 * MIN);
+        assert_eq!(
+            room(&home),
+            [format!("Timed out without approval: {said}.")]
+        );
+        done(core, home);
+    }
+}
+
+#[test]
+fn no_room_line_no_refusal() {
+    let (home, mut core, id) = lead("unattended");
+    let dir = crate::room::Log::open(&home, &home).dir().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = "x".repeat(1023) + "\n";
+    let full = line.repeat(crate::room::LOG_MAX_BYTES as usize / line.len());
+    std::fs::write(dir.join("log.jsonl"), full).unwrap();
+    let item = asked(&mut core, &id, "ev", PUBLISH);
+    core.unattended_denies(item.observed_at + 11 * MIN);
+    assert!(core.queue.hook_response("ev").is_none(), "a full Room");
+    assert_eq!(core.queue.items_of(&id).len(), 1);
+    std::fs::remove_file(dir.join("log.jsonl")).unwrap();
+    core.unattended_denies(item.observed_at + 12 * MIN);
+    assert!(core.queue.hook_response("ev").is_some(), "tried again");
+    assert_eq!(room(&home).len(), 1);
+    done(core, home);
+}
+
+#[test]
+fn refusal_and_allow_at_the_same_moment_have_one_winner() {
+    let (home, core, id) = lead("unattended");
+    let core = std::sync::Mutex::new(core);
+    let mut refused = 0;
+    for n in 0..20 {
+        let event = format!("ev{n}");
+        let item = asked(&mut core.lock().unwrap(), &id, &event, PUBLISH);
+        let start = std::sync::Barrier::new(2);
+        let allowed = std::thread::scope(|s| {
+            let press = s.spawn(|| {
+                start.wait();
+                let mut core = core.lock().unwrap();
+                core.answer(&item.id, queue::Answer::AllowOnce, true)
+                    .is_ok()
+            });
+            start.wait();
+            core.lock()
+                .unwrap()
+                .unattended_denies(item.observed_at + 10 * MIN);
+            press.join().unwrap()
+        });
+        let answer = core.lock().unwrap().queue.hook_response(&event).unwrap();
+        let behavior = &answer["hookSpecificOutput"]["decision"]["behavior"];
+        assert_eq!(behavior, if allowed { "allow" } else { "deny" });
+        refused += usize::from(!allowed);
+        assert_eq!(room(&home).len(), refused, "a line for each refusal only");
+    }
+    // Both orders, whatever the threads did.
+    let mut core = core.into_inner().unwrap();
+    let item = asked(&mut core, &id, "first", PUBLISH);
+    core.unattended_denies(item.observed_at + 10 * MIN);
+    assert!(
+        core.answer(&item.id, queue::Answer::AllowOnce, true)
+            .is_err()
+    );
+    let item = asked(&mut core, &id, "last", PUBLISH);
+    core.answer(&item.id, queue::Answer::AllowOnce, true)
+        .unwrap();
+    core.unattended_denies(item.observed_at + 10 * MIN);
+    assert_eq!(room(&home).len(), refused + 1);
+    done(core, home);
+}
+
+#[test]
+fn without_a_window_the_claude_hold_stays_for_a_covered_request_only() {
+    let cases = [
+        ("unattended", AgentKind::Claude, PUBLISH, true),
+        ("unattended", AgentKind::Claude, "rm -r build", false),
+        ("unattended", AgentKind::Codex, PUBLISH, false),
+        ("interactive", AgentKind::Claude, PUBLISH, false),
+        ("classic", AgentKind::Claude, PUBLISH, false),
+    ];
+    for (profile, kind, command, stays) in cases {
+        let what = format!("{profile} {kind:?} {command}");
+        let (home, mut core, id) = lead(profile);
+        core.entries.get_mut(&id).unwrap().meta.kind = kind;
+        // The window goes while the hook waits.
+        core.queue.connect(queue::now_ms());
+        assert!(ask(&mut core, &id, "with", bash(command)), "{what}");
+        core.queue.client_until = 0;
+        let now = queue::now_ms();
+        assert_eq!(core.queue.hook_waits("with", now), stays, "{what}");
+        core.unattended_denies(now + 9 * MIN);
+        let later = now + 9 * MIN;
+        assert_eq!(core.queue.hook_waits("with", later), stays, "{what}");
+        core.queue.end_hook("with");
+        // No window at all.
+        assert_eq!(ask(&mut core, &id, "none", bash(command)), stays, "{what}");
+        if stays {
+            core.unattended_denies(now + 11 * MIN);
+            assert!(core.queue.hook_response("none").is_some(), "{what}");
+        }
+        done(core, home);
+    }
+}
+
+#[test]
+fn a_task_that_the_owner_took_is_left_alone() {
+    let (home, mut core, id, task) = seated("unattended");
+    let item = asked(&mut core, &id, "ev", PUBLISH);
+    core.queue.client_until = 0;
+    assert!(core.queue.hook_waits("ev", queue::now_ms()));
+    custody(&home, &task, CustodyHolder::Owner);
+    core.unattended_denies(item.observed_at + 11 * MIN);
+    assert!(core.queue.hook_response("ev").is_none());
+    assert!(room(&home).is_empty());
+    assert!(!core.queue.hook_waits("ev", queue::now_ms()), "as today");
+    custody(&home, &task, CustodyHolder::default());
+    core.unattended_denies(item.observed_at + 12 * MIN);
+    assert!(core.queue.hook_response("ev").is_some());
+    let tasks = crate::ledger::Ledger::open(&home).list().unwrap();
+    assert!(tasks.iter().all(|t| t.ask.is_none()), "no needs_you");
+    done(core, home);
+}
+
+#[test]
+fn the_same_request_again_starts_its_own_wait() {
+    let (home, mut core, id) = lead("unattended");
+    let first = asked(&mut core, &id, "one", PUBLISH);
+    let at = first.observed_at + 10 * MIN;
+    core.unattended_denies(at);
+    assert!(core.queue.hook_response("one").is_some());
+    let again = asked(&mut core, &id, "two", PUBLISH);
+    assert_ne!(first.id, again.id);
+    core.unattended_denies(again.observed_at + 10 * MIN - 1);
+    assert!(core.queue.hook_response("two").is_none());
+    core.unattended_denies(again.observed_at + 10 * MIN);
+    assert!(core.queue.hook_response("two").is_some());
+    assert_eq!(room(&home).len(), 2, "a line for each refusal");
+    done(core, home);
+}
+
+#[test]
+fn other_profiles_unchanged() {
+    for profile in ["interactive", "classic"] {
+        let (home, mut core, id) = lead(profile);
+        let item = asked(&mut core, &id, "ev", PUBLISH);
+        core.unattended_denies(item.observed_at + 600 * MIN);
+        assert_eq!(core.queue.items_of(&id).len(), 1, "{profile}");
+        assert!(room(&home).is_empty());
+        done(core, home);
+    }
+    // In the unattended profile an ordinary tool prompt keeps its own text and raises its item.
+    let (home, mut core, id) = lead("unattended");
+    let item = asked(&mut core, &id, "ev", "rm -r build");
+    let raised = core.unattended_denies(item.observed_at + 10 * MIN);
+    assert_eq!(raised, [(id, DENIED)]);
+    let answer = core.queue.hook_response("ev").unwrap();
+    assert_eq!(
+        answer["hookSpecificOutput"]["decision"]["message"],
+        crate::policy::gate::DENY_TEXT
+    );
+    assert!(room(&home).is_empty());
+    done(core, home);
+}
+
+/// Eight unattended sessions, their requests held without a window as far as the core holds them, and the count held.
+fn crowd() -> (PathBuf, Sessions, Vec<String>, usize) {
+    let (home, mut core, id) = lead("unattended");
+    let mut ids = vec![id];
+    ids.extend((1..8).map(|_| seat(&mut core, &home, "unattended")));
+    let held = ids
+        .iter()
+        .filter(|id| ask(&mut core, id, &format!("none-{id}"), bash(PUBLISH)))
+        .count();
+    (home, core, ids, held)
+}
+fn waiting(core: &Sessions, ids: &[String], event: &str) -> usize {
+    let now = queue::now_ms();
+    ids.iter()
+        .filter(|id| core.queue.hook_waits(&format!("{event}-{id}"), now))
+        .count()
+}
+
+#[test]
+fn windowless_holds_leave_places_for_others() {
+    let (home, mut core, ids, held) = crowd();
+    // Another profile, with its window open.
+    let place = home.join("other");
+    std::fs::create_dir_all(&place).unwrap();
+    let other = seat(&mut core, &place, "interactive");
+    core.entries.get_mut(&other).unwrap().meta.kind = AgentKind::Codex;
+    core.queue.connect(queue::now_ms());
+    let got = ask(&mut core, &other, "other", bash(PUBLISH));
+    assert_eq!(
+        (held, got),
+        (4, true),
+        "held without a window, and the other"
+    );
+    core.queue.end_hook("other");
+    for id in &ids {
+        core.queue.end_hook(&format!("none-{id}"));
+    }
+    // With a window all places are open to them; when it goes, only the part for windowless holds stays.
+    for id in &ids {
+        asked(&mut core, id, &format!("with-{id}"), PUBLISH);
+    }
+    core.unattended_denies(queue::now_ms());
+    core.queue.connect(queue::now_ms());
+    assert_eq!(waiting(&core, &ids, "with"), 8);
+    core.queue.client_until = 0;
+    assert_eq!(waiting(&core, &ids, "with"), 4);
+    // A refused request gives its place back at once.
+    core.unattended_denies(queue::now_ms() + 11 * MIN);
+    assert!(ask(&mut core, &ids[0], "next", bash(PUBLISH)));
+    done(core, home);
+}
+
+#[test]
+fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
+    use crate::liveness::shadow::{FEATURE, Mode};
+    let (home, mut core, ids, _) = crowd();
+    assert!(waiting(&core, &ids, "none") > 0);
+    core.settings
+        .features
+        .insert(FEATURE.into(), serde_json::json!("off"));
+    let registry = Mutex::new(core);
+    crate::policy::run::pass_in_mode(&registry, &home, Mode::Off, queue::now_ms());
+    let core = registry.into_inner().unwrap();
+    assert_eq!(waiting(&core, &ids, "none"), 0);
+    assert!(room(&home).is_empty(), "nothing was refused");
+    done(core, home);
+}
+
+#[test]
+fn the_shadow_kernel_refuses_too() {
+    use crate::liveness::shadow::{FEATURE, Mode};
+    let (home, mut core, id) = lead("unattended");
+    let shadow = serde_json::json!("shadow");
+    core.settings.features.insert(FEATURE.into(), shadow);
+    assert!(ask(&mut core, &id, "ev", bash(PUBLISH)), "held");
+    let registry = Mutex::new(core);
+    let late = queue::now_ms() + 11 * MIN;
+    crate::policy::run::pass_in_mode(&registry, &home, Mode::Shadow, late);
+    let mut core = registry.into_inner().unwrap();
+    assert!(core.queue.hook_response("ev").is_some(), "refused");
+    assert_eq!(room(&home).len(), 1);
+    done(core, home);
+}
+
+#[test]
+fn no_name_of_a_session_is_in_the_room_line() {
+    let (home, mut core, id, task) = seated("unattended");
+    let other = seat(&mut core, &home, "unattended");
+    let made = &mut core.entries.get_mut(&id).unwrap().meta;
+    (made.label, made.auto_label) = ("hunter2".into(), true);
+    for (n, id) in [&id, &other].into_iter().enumerate() {
+        let item = asked(&mut core, id, &format!("ev{n}"), PUBLISH);
+        core.unattended_denies(item.observed_at + 10 * MIN);
+    }
+    let line = "Timed out without approval: Publish, npm.";
+    assert_eq!(room(&home), [format!("{line} Task {task}."), line.into()]);
+    let log = crate::room::Log::open(&home, &home).dir().join("log.jsonl");
+    let stored = std::fs::read_to_string(log).unwrap();
+    assert!(!stored.contains("hunter2") && !stored.contains("Lead"));
+    done(core, home);
+}
+
+#[test]
+fn eight_requests_with_a_window_fit_beside_four_without() {
+    let (home, mut core, ids, held) = crowd();
+    assert_eq!(held, 4);
+    let (first, late): (Vec<String>, Vec<String>) = ids.into_iter().partition(|id| {
+        core.queue
+            .hook_waits(&format!("none-{id}"), queue::now_ms())
+    });
+    let place = home.join("other");
+    std::fs::create_dir_all(&place).unwrap();
+    let mut others = late.clone();
+    others.extend((0..5).map(|_| seat(&mut core, &place, "interactive")));
+    // The window comes back: four of the same profile, then four of another one, and one too many.
+    let got: Vec<bool> = others
+        .iter()
+        .map(|id| {
+            core.queue.connect(queue::now_ms());
+            ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH))
+        })
+        .collect();
+    assert_eq!(got, [true, true, true, true, true, true, true, true, false]);
+    // A pass changes no hold's count: when the window goes again, the first four are the ones that stay.
+    core.unattended_denies(queue::now_ms());
+    core.queue.client_until = 0;
+    assert_eq!(waiting(&core, &first, "none"), 4);
+    assert_eq!(waiting(&core, &others, "with"), 0);
+    done(core, home);
+}
+
+#[test]
+fn holds_that_lost_their_mark_make_no_place_for_a_thirteenth() {
+    let (home, mut core, ids, held) = crowd();
+    assert_eq!(held, 4);
+    let place = |name: &str| {
+        let place = home.join(name);
+        std::fs::create_dir_all(&place).unwrap();
+        place
+    };
+    let other = place("other");
+    let others: Vec<String> = (0..8)
+        .map(|_| seat(&mut core, &other, "interactive"))
+        .collect();
+    for id in &others {
+        asked(&mut core, id, &format!("with-{id}"), PUBLISH);
+    }
+    let twelve = |core: &mut Sessions| {
+        core.queue.connect(queue::now_ms());
+        (waiting(core, &ids, "none"), waiting(core, &others, "with"))
+    };
+    assert_eq!(twelve(&mut core), (4, 8));
+    // The owner changes the first project's profile, so a pass takes the mark from its four holds.
+    crate::ledger::Ledger::open(&home)
+        .set_rule(&home, |p| {
+            p.profile = Some("interactive".into());
+            Ok(())
+        })
+        .unwrap();
+    core.unattended_denies(queue::now_ms());
+    let new = seat(&mut core, &place("new"), "unattended");
+    core.queue.connect(queue::now_ms());
+    assert!(!ask(&mut core, &new, "new", bash(PUBLISH)), "a 13th hold");
+    assert_eq!(twelve(&mut core), (4, 8), "the others stay");
+    done(core, home);
 }

@@ -121,6 +121,7 @@ impl Sessions {
         let home = self.home.clone();
         // From before the first copy to the end, the way back too: a proposal or an answer waits for the whole move.
         let mut notes = crate::notes::Notes::open(&home).moving()?;
+        notes.check(old, new)?;
         let mut before = Before(vec![]);
         let icons = [old, new].map(|p| crate::projects::icon_files(&home, p));
         for file in STORES

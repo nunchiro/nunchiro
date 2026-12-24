@@ -1646,6 +1646,7 @@ pub(crate) fn spawn(
     std::thread::Builder::new()
         .name("schedule".into())
         .spawn(move || {
+            let mut passes = 0u32;
             while !stopping.load(Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(1000));
                 if let Ok(mut sessions) = registry.lock() {
@@ -1661,6 +1662,20 @@ pub(crate) fn spawn(
                     crate::queue::now_ms(),
                     &crate::usage::local_offset,
                 );
+                // A notes.json that cannot be read or written says so where the user looks at it, not here each second.
+                let home = registry.lock().map(|s| s.home().to_path_buf());
+                let _ = home.map(|home| {
+                    crate::ledger::lessons::weekly(
+                        &home,
+                        crate::queue::now_ms(),
+                        crate::tree::folder_opens,
+                    )?;
+                    if passes.is_multiple_of(5) {
+                        crate::ledger::lessons::look(&home);
+                    }
+                    Ok::<_, String>(())
+                });
+                passes = passes.wrapping_add(1);
             }
         })
 }

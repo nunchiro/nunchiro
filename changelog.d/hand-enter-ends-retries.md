@@ -1,0 +1,1 @@
+- When you press Enter in an agent's terminal yourself, a message that Nunchiro could not submit before is not sent a second time. It stays in the list with Edit and Delete, and a message from another agent ends and its sender is told.

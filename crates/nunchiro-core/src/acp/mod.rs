@@ -1346,6 +1346,10 @@ impl Acp {
         queue.acp_turn(&meta.id, true)
     }
 
+    /// While the request behind `item` waits: whether it asks to change the agent's mode.
+    pub(crate) fn asks_mode(&self, item: &str) -> Option<bool> {
+        self.asks.get(item).map(|ask| ask.switch_mode)
+    }
     /// Answers the agent's request behind queue item `item`: allow once or reject once only, never an always.
     pub fn answer(
         &mut self,

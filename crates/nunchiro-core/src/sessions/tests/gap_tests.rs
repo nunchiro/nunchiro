@@ -714,7 +714,7 @@ fn deliver_idle_fast_path_returns_false_cleanly() {
     assert!(f.core.next_deadline().is_none(), "no timers on idle seat");
 }
 
-/// L6-3: every internal timer (`unredrawn`, `question_held`, `queue.hide_over`, `closing`, `hand_sent`,
+/// L6-3: every internal timer (`unredrawn`, `question_held`, `queue.hide_over`, `closing`,
 /// `typing_until`, `direct_until`, `retry_at`, `card_due`, `homing`, `at_box`, `own_folder_since`,
 /// `pending_enter`, `submitted`, and open L6-2 `CONTRACTS`) surfaces a tight `next_deadline()` and fires on time.
 #[test]
@@ -828,36 +828,6 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
         "closing",
         f.core.next_deadline().expect("closing deadline"),
         Duration::from_millis(CLOSE_UNDO_MS),
-    );
-
-    // 5. `hand_sent` (HAND_PROOF = 15s)
-    let mut f = seat("dl-hand", AgentKind::Claude, &claude_box(""));
-    f.core.tick().unwrap();
-    f.core.entries.get_mut(&f.id).unwrap().delivery.hand_sent = Some(HandSent {
-        send_id: "s1".into(),
-        completion_seq: 0,
-        working: false,
-        at_ms: queue::now_ms(),
-        at: Instant::now(),
-    });
-    in_band(
-        "hand_sent",
-        f.core.next_deadline().expect("hand_sent deadline"),
-        HAND_PROOF,
-    );
-    f.core
-        .entries
-        .get_mut(&f.id)
-        .unwrap()
-        .delivery
-        .hand_sent
-        .as_mut()
-        .unwrap()
-        .at -= HAND_PROOF + Duration::from_millis(10);
-    f.core.deliver().unwrap();
-    assert!(
-        f.core.entries[&f.id].delivery.hand_sent.is_none(),
-        "expired hand_sent settled"
     );
 
     // 6. `typing_until` (5s), `direct_until` (60s), and `retry_at` (12s) with queued send

@@ -1092,7 +1092,8 @@ pub enum Request {
     /// is gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`
     /// becomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place
     /// `lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`
-    /// (`id`).
+    /// (`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the
+    /// window showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` and `hide` (the number of each).
     Note {
         operation: String,
         #[serde(default)]
@@ -1107,6 +1108,8 @@ pub enum Request {
         card: Option<String>,
         #[serde(default)]
         lesson: Option<usize>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        nos: Vec<u32>,
     },
     /// Ticket 571: the project's message room. The sender is the calling session (the person outside every session),
     /// stamped by the core; no field names it. `project` is read for the person only; a session's room is its own.

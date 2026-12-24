@@ -9,6 +9,8 @@ use crate::queue::{OwnerAsk, view::Device};
 use crate::sessions::Sessions;
 use std::sync::Mutex;
 
+mod week_tests;
+
 const PLACE: &str = "/proj";
 const WAITS: &str = "not kept, the lesson still waits: ";
 const GONE: &str = "this lesson no longer waits";
@@ -51,6 +53,7 @@ fn entry(task: &str, text: &str, at: u64) -> Entry {
         family: Some("claude".into()),
         evidence: None,
         outside: Outside::None,
+        shown: None,
     }
 }
 
@@ -96,7 +99,7 @@ fn the_task(home: &Path, id: &str) -> Task {
 }
 
 fn yes(home: &Path, id: &str) -> Result<Vec<Note>, String> {
-    accept(home, id, None, Scope::Me, 9)
+    accept(home, id, None, None, Scope::Me, 9)
 }
 
 fn here(project: &str) -> Scope {
@@ -127,7 +130,13 @@ fn keep(card: Option<&str>, task: &str, id: Option<&str>, lesson: Option<usize>)
         task: Some(task.into()),
         card: card.map(Into::into),
         lesson,
+        nos: vec![],
     }
+}
+
+/// The request, as this Mac's window sends it.
+fn in_window(reg: &Mutex<Sessions>, request: Request) -> crate::api::Response {
+    crate::notes::serve(reg, None, true, request)
 }
 
 /// The lessons on the card `id`, as the window gets it now.
@@ -193,7 +202,7 @@ fn a_yes_makes_the_note_and_takes_the_entry_in_one_write() {
         project: "/an/old/path".into(),
         area: Some("shop".into()),
     };
-    let all = accept(&home, "l1", Some("the owner's own words"), card, 9).unwrap();
+    let all = accept(&home, "l1", None, Some("the owner's own words"), card, 9).unwrap();
     assert_eq!(all, notes(&home), "the list as it was written");
     let note = &all[0];
     assert_eq!(note.text, "the owner's own words");
@@ -209,11 +218,27 @@ fn a_yes_makes_the_note_and_takes_the_entry_in_one_write() {
     assert_eq!(waiting(&home), ["B"]);
     // The same words in the same scope are one note; a merged task's lesson can still be kept.
     Ledger::open(&home).close(&id, "merged", 3).unwrap();
-    accept(&home, "l2", Some("the owner's own words"), here("/x"), 9).unwrap();
+    accept(
+        &home,
+        "l2",
+        None,
+        Some("the owner's own words"),
+        here("/x"),
+        9,
+    )
+    .unwrap();
     assert_eq!(texts(&home).len(), 2, "another area is another scope");
     let other = task(&home, "Other");
     let third = add(&home, entry(&other, "C", 2)).unwrap();
-    accept(&home, &third, Some("the owner's own words"), here("/x"), 9).unwrap();
+    accept(
+        &home,
+        &third,
+        None,
+        Some("the owner's own words"),
+        here("/x"),
+        9,
+    )
+    .unwrap();
     assert_eq!(texts(&home).len(), 2);
     assert!(waiting(&home).is_empty());
 }
@@ -246,11 +271,11 @@ fn a_refused_note_changes_nothing_and_a_note_there_is_reused_before_the_limit() 
             "the list holds at most 1000 notes; remove some first",
         ),
     ] {
-        let refused = accept(&home, &lesson, text, scope, 9).unwrap_err();
+        let refused = accept(&home, &lesson, None, text, scope, 9).unwrap_err();
         assert_eq!(refused, format!("{WAITS}{why}"));
         assert_eq!(bytes(&home), before);
     }
-    accept(&home, &lesson, Some("note 7"), Scope::Me, 9).unwrap();
+    accept(&home, &lesson, None, Some("note 7"), Scope::Me, 9).unwrap();
     assert_eq!(notes(&home).len(), 1000);
     assert!(waiting(&home).is_empty());
 }
@@ -477,7 +502,7 @@ fn a_queued_card_shows_what_waits_now_and_an_old_one_answers_nothing_else() {
         on_card(&reg, &card),
         [pair(Some("l1"), "A"), pair(Some("l2"), "B")]
     );
-    let press = || dispatch(&reg, None, keep(Some(&card), &id, Some("l1"), None));
+    let press = || in_window(&reg, keep(Some(&card), &id, Some("l1"), None));
     // The reply of this one is lost: the user presses again. No second note, and the window hears what is true.
     press().unwrap();
     assert_eq!(press().unwrap_err(), GONE);
@@ -694,7 +719,7 @@ fn no_brief_has_a_waiting_lesson() {
     seat.unwrap();
     let kept = add(&home, entry(&id, "ACCEPTED-LESSON", 2)).unwrap();
     add(&home, entry(&id, "WAITING-LESSON", 2)).unwrap();
-    accept(&home, &kept, None, here("/any"), 9).unwrap();
+    accept(&home, &kept, None, None, here("/any"), 9).unwrap();
     let team = crate::team::Team::open(&home);
     let mate = |name: &str, lead: bool| -> crate::team::Teammate {
         let mate = serde_json::json!({"id": "", "name": name, "job": "works", "kind": "claude",
@@ -849,7 +874,7 @@ fn a_proposal_and_a_yes_wait_for_the_whole_move_and_its_way_back() {
     let mut moving = Notes::open(&home).moving().unwrap();
     std::thread::scope(|s| {
         let new = s.spawn(|| add(&home, entry(&id, "B", 3)).unwrap());
-        let yes = s.spawn(|| accept(&home, &lesson, None, here("/card"), 9).unwrap());
+        let yes = s.spawn(|| accept(&home, &lesson, None, None, here("/card"), 9).unwrap());
         Ledger::open(&home).locate(from, to).unwrap();
         moving.go(from, to).unwrap();
         // Both would be done long ago if nothing held them.
@@ -934,7 +959,9 @@ impl World {
         match add(&self.home, entry(&task, text, 1)) {
             Ok(id) => self.proposed.lock().unwrap().push((id, task, text)),
             Err(e) => assert!(
-                e == "this lesson already waits" || e.starts_with("no open task"),
+                e == "this lesson already waits"
+                    || e == "the user answered this lesson this week"
+                    || e.starts_with("no open task"),
                 "{e}"
             ),
         }
@@ -954,7 +981,7 @@ impl World {
             _ => Scope::Role { role: " ".into() },
         };
         let refused = scope == Scope::Role { role: " ".into() };
-        match accept(&self.home, &id, None, scope.clone(), 1) {
+        match accept(&self.home, &id, None, None, scope.clone(), 1) {
             Ok(all) => {
                 assert!(!refused);
                 let made = |n: &&Note| match (&n.scope, &scope) {

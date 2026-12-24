@@ -422,10 +422,13 @@ fn waiting_lessons_go_out_and_come_in_with_their_ids() {
         json!({"id": id, "project": "/p", "task": "t1", "text": text, "name": "Builder", "role": "builder",
             "at": 1, "evidence": evidence, "outside": outside})
     };
-    let mut stored = json!({"version": 1, "next": 4,
+    let answered = entry("l4", "Declined.", &format!("API_KEY={PLANTED}"), "web");
+    let mut stored = json!({"version": 1, "next": 8,
         "notes": [{"id": "n1", "text": "Kept.", "scope": {"kind": "me"}, "source": "the user", "at": 1}],
         "waiting": [entry("l2", "Tests first.", "test_tax.py failed", "web"),
-            entry("l3", "No keys.", &format!("API_KEY={PLANTED}"), "not_known")]});
+            entry("l3", "No keys.", &format!("API_KEY={PLANTED}"), "not_known")],
+        "weeks": [{"project": "/p", "made": 1, "closed": false, "items": [{"id": "l2", "no": 5},
+            {"id": "l4", "no": 7, "answer": {"entry": answered, "dropped": false}}]}]});
     fs::write(from.join("notes.json"), stored.to_string()).unwrap();
     let file = from.join("out.json");
     export(&from, &file).unwrap();
@@ -438,11 +441,21 @@ fn waiting_lessons_go_out_and_come_in_with_their_ids() {
     let masked = come["waiting"][1]["evidence"].take();
     assert!(!masked.as_str().unwrap().contains("PLANTED"), "{masked}");
     stored["waiting"][1]["evidence"].take();
+    let copy = "/weeks/0/items/1/answer/entry/evidence";
+    let masked = come.pointer_mut(copy).unwrap().take();
+    assert!(!masked.as_str().unwrap().contains("PLANTED"), "{masked}");
+    stored.pointer_mut(copy).unwrap().take();
     assert_eq!(come, stored);
-    // The core of the new home reads them, and the id still answers.
-    let none = crate::notes::Scope::Me;
-    let kept = crate::ledger::lessons::accept(&to, "l2", None, none, 2).unwrap();
+    // The core of the new home reads them, and the numbers of the week still answer.
+    let me = crate::notes::Scope::Me;
+    let kept = crate::ledger::lessons::accept(&to, "l2", Some(5), None, me, 2).unwrap();
     assert_eq!(kept.len(), 2);
+    crate::ledger::lessons::undo(&to, "l4", 7).unwrap();
+    let waits = crate::notes::Notes::open(&to).waiting().unwrap();
+    assert_eq!(
+        waits.iter().map(|e| &e.id[..]).collect::<Vec<_>>(),
+        ["l3", "l4"]
+    );
     for home in [from, to] {
         fs::remove_dir_all(home).unwrap();
     }

@@ -64,8 +64,10 @@ installs, enables and restarts nothing there.
   is left as it is; fix it yourself. A leftover socket in it is removed before a new master binds.
 - **Pushed rows.** The master's session runs `nunchiro machine relay --stream`. It sends a hello line, then the remote
   core's session rows (with their waiting items) each time they change. The remote side reads its own core over the
-  local socket every 200 ms; nothing crosses SSH unless the rows changed. The local core replaces that alias' rows
-  with each line, so an item appears once however often it is sent. Snapshots no longer start SSH requests.
+  local socket every 200 ms; nothing crosses SSH unless the rows changed. A change of `last_activity`
+  alone (terminal output moves it) goes about every 10 s; any other change goes at once, with the present times.
+  The local core replaces that alias' rows with each line, so an item appears once however often it is sent.
+  Snapshots no longer start SSH requests.
 - **Requests.** `--machine` requests and answers ride the master (`-o ControlMaster=no -o ControlPath=…`) while it is
   up, and open their own connection otherwise. An answer leaves only for an item in the pushed rows and is taken out
   of them as it is sent, so a repeated answer is refused locally; a failed send puts it back. A push built before the

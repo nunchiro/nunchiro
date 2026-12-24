@@ -1,0 +1,1 @@
+- Two linked Macs send each other far less data: output in a terminal alone no longer sends the whole session list several times a second. A session's "last active" time from the other Mac now comes about every 10 seconds; new states, permission cards and questions still arrive at once.

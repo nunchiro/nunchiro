@@ -15,7 +15,7 @@ import { agentName, HANDOFF_EVENT, REWIND_EVENT, sideContext, type HandoffPick }
 import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
-import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
+import { asks, blocked, dropStored, heldIds, holdText, refuseSecond, takeHeld } from './held';
 import { claimSteer, copyOf, dropCopy, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
@@ -168,12 +168,13 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
     for (const id of heldIds()) {
       const target = sessions.find((x) => x.id === id);
       if (target && target.state === 'running' && blocked(target)) continue;
-      const text = takeHeld(id);
+      const going = target?.state === 'running';
+      const text = takeHeld(id, going);
       if (!text) continue;
-      if (target && target.state === 'running') {
+      if (going) {
         const el = document.createElement('textarea');
         el.value = text;
-        void send(el, target, true);
+        void send(el, target, true).finally(() => dropStored(id));
       } else rowsToDraft(id, text);
     }
   }, [sessions, anySnap]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -9,7 +9,7 @@ const sessionOf = (core: { cli: (...a: string[]) => any }, id: string) => (core.
 /** Proxies the window's socket: `pend(id)` is the dialog the snapshot shows for that session (null = none). Requests are
  *  recorded. `refresh()` re-sends the last snapshot with the current pending list, as the core does when state changes. */
 async function proxy(page: Page, sessionId: string, kind: 'dialog' | 'permission', text: string, completionSeq = 0) {
-  const state = { on: true, working: false, starting: false, refuse: '', sent: [] as { op: string; [k: string]: unknown }[], last: null as string | null, socks: new Set<(raw: string) => void>() };
+  const state = { on: true, working: false, starting: false, refuse: '', mute: false, sent: [] as { op: string; [k: string]: unknown }[], last: null as string | null, socks: new Set<(raw: string) => void>() };
   const patch = (raw: string) => {
     const msg = JSON.parse(raw);
     for (const s of msg.sessions ?? [])
@@ -31,6 +31,7 @@ async function proxy(page: Page, sessionId: string, kind: 'dialog' | 'permission
       if (m?.request) state.sent.push(m.request);
       // `refuse`: the core's answer to every send_text while it is set (a gate refusal written before any byte).
       if (m?.request?.op === 'send_text' && state.refuse) return void ws.send(JSON.stringify({ id: m.id, response: { Err: state.refuse } }));
+      if (m?.request?.op === 'send_text' && state.mute) return; // its answer never comes
       server.send(msg);
     });
     server.onMessage((raw) => {
@@ -261,6 +262,83 @@ test('held_message_of_an_ended_session_keeps_the_draft: the held words come back
   await expect.poll(draft).toContain('one');
   expect(await draft()).toBe('one\ntwo');
 });
+
+/** Reloads the window and opens the session's tab again. */
+async function reload(page: Page, id: string) {
+  await page.reload();
+  await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await page.locator(`.tab[data-tab="${id}"]`).click();
+}
+
+test('held_message_survives_a_reload: it comes back as words in the box, and only the user sends it', async ({ page, chatCore }) => {
+  const s = chatCore.chat('reloads', false);
+  const p = await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
+  await openChat(page, s.id);
+  const box = page.locator('.composer textarea');
+  await box.fill('the first message');
+  await page.locator('.composer .send').click();
+  await expect(page.locator('.composer .held')).toContainText('the first message');
+  await box.fill('typed since');
+  await reload(page, s.id);
+  await expect(box).toHaveValue('the first message\ntyped since');
+  await expect(page.locator('.composer .held')).toHaveCount(0);
+  p.state.on = false; // the question is answered: nothing goes in by itself
+  p.refresh();
+  await page.waitForTimeout(800);
+  const sends = () => p.state.sent.filter((r) => r.op === 'send_text');
+  expect(sends()).toHaveLength(0);
+  await box.press('Enter');
+  await expect.poll(() => sends().length).toBe(1);
+  await reload(page, s.id);
+  await expect(box).toHaveValue('');
+  expect(sends()).toHaveLength(1);
+});
+
+test('held_message_on_its_way_at_a_reload: it comes back as words and never goes in a second time by itself', async ({ page, chatCore }) => {
+  const s = chatCore.chat('midway', false);
+  const p = await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
+  await openChat(page, s.id);
+  const box = page.locator('.composer textarea');
+  await box.fill('perhaps there');
+  await page.locator('.composer .send').click();
+  await expect(page.locator('.composer .held')).toContainText('perhaps there');
+  p.state.mute = true;
+  p.state.on = false;
+  p.refresh();
+  const sends = () => p.state.sent.filter((r) => r.op === 'send_text');
+  await expect.poll(() => sends().length).toBe(1);
+  p.state.mute = false;
+  await reload(page, s.id);
+  await expect(box).toHaveValue('perhaps there');
+  await page.waitForTimeout(800);
+  expect(sends()).toHaveLength(1);
+});
+
+for (const end of ['delivered', 'edited', 'deleted'] as const)
+  test(`held_message_is_gone_after_a_reload (${end})`, async ({ page, chatCore }) => {
+    const s = chatCore.chat('gone', false);
+    const p = await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
+    await openChat(page, s.id);
+    const box = page.locator('.composer textarea');
+    await box.fill('only once');
+    await page.locator('.composer .send').click();
+    const held = page.locator('.composer .held');
+    await expect(held).toContainText('only once');
+    await page.waitForTimeout(400); // stored by now (the drafts' write waits 300 ms)
+    if (end === 'delivered') {
+      p.state.on = false;
+      p.refresh();
+      await expect.poll(() => p.state.sent.filter((r) => r.op === 'send_keys').length).toBe(1);
+      await page.waitForTimeout(300); // the answer to its Enter
+    } else await held.getByRole('button', { name: end === 'edited' ? 'Edit' : 'Delete' }).click();
+    await expect(held).toHaveCount(0);
+    if (end === 'edited') await box.fill('');
+    await reload(page, s.id);
+    await page.waitForTimeout(500);
+    await expect(box).toHaveValue('');
+    await expect(held).toHaveCount(0);
+    expect(p.state.sent.filter((r) => r.op === 'send_text')).toHaveLength(end === 'delivered' ? 1 : 0);
+  });
 
 test('quiet_chat_should_4: while a message is held the composer offers no Stop, so Esc only gives the words back and sends no key', async ({ page, chatCore }) => {
   // Review SHOULD 4 feared that Esc, spent on the held message, could never interrupt a working agent. A held message means a dialog is

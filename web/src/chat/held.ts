@@ -1,8 +1,9 @@
 // v25-quiet-chat (ticket 294 item 2, needs 213): a message sent while the agent still asks a startup question (trust,
 // imports) is held here, not typed into the dialog. useComposerSend delivers it once the session has nothing pending;
-// the composer shows it with Edit (gives the words back) and Delete. Window memory only: a reload shows the box empty and
-// the words are gone with it, as with any send in flight (ponytail: persist like composer-drafts if that bites).
+// the composer shows it with Edit (gives the words back) and Delete. A copy is stored with the drafts (composer-drafts.ts)
+// until the message is delivered or taken back: after a reload its words are in the box, and only the user sends them.
 import { useSyncExternalStore } from 'react';
+import { HELD, setDraft } from '../composer-drafts';
 import type { Session } from '../types';
 import { userView } from './conversation';
 
@@ -25,13 +26,16 @@ const refused = new Set<string>();
 export const refuseSecond = (id: string) => (refused.add(id), emit());
 export const useRefused = (id: string | undefined) => useSyncExternalStore(subscribe, () => !!id && refused.has(id));
 
-export const holdText = (id: string, text: string) => (held.set(id, text), emit());
+export const holdText = (id: string, text: string) => (held.set(id, text), setDraft(HELD + id, text), emit());
 export const heldIds = () => [...held.keys()];
-/** Takes the held text out (delivery, Edit or Delete). */
-export function takeHeld(id: string): string | undefined {
+/** The stored copy goes, unless the message is held again (the core's gate refused it). */
+export const dropStored = (id: string) => void (held.has(id) || setDraft(HELD + id, ''));
+/** Takes the held text out (delivery, Edit or Delete). A delivery keeps the stored copy until its answer (`dropStored`). */
+export function takeHeld(id: string, delivery = false): string | undefined {
   const text = held.get(id);
   const had = held.delete(id);
   refused.delete(id);
+  if (!delivery) dropStored(id);
   if (had) emit();
   return text;
 }

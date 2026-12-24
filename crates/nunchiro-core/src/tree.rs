@@ -111,6 +111,12 @@ pub const MAX_FOLDER_CHECKS: usize = 4;
 /// The folders whose check thread still runs: the per-path dedupe and the `MAX_FOLDER_CHECKS` count in one set.
 static RUNNING: std::sync::Mutex<BTreeSet<std::path::PathBuf>> =
     std::sync::Mutex::new(BTreeSet::new());
+/// The looks at cited files have places of their own, so a disk that hangs under them leaves the folder checks all theirs.
+pub(crate) static CITED: std::sync::Mutex<BTreeSet<std::path::PathBuf>> =
+    std::sync::Mutex::new(BTreeSet::new());
+const MAX_CITED_LOOKS: usize = 2;
+type Places = (&'static Mutex<BTreeSet<PathBuf>>, usize);
+static FOLDERS: Places = (&RUNNING, MAX_FOLDER_CHECKS);
 /// Test only: the folder-state tests share `RUNNING`, so they take turns.
 #[cfg(test)]
 pub(crate) static CHECKS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -118,12 +124,12 @@ pub(crate) static CHECKS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// whose check still runs is not checked again, and with `MAX_FOLDER_CHECKS` checks running none starts: either reads as
 /// offline at once and is tried again on the next read, so a hung mount holds at most that many threads.
 pub fn folder_state_within(project: &Path, bound: std::time::Duration) -> FolderState {
-    bounded(project, bound, FolderState::Offline, folder_state)
+    bounded(FOLDERS, project, bound, FolderState::Offline, folder_state)
 }
 /// Whether the folder can be listed now, within the same bound. One read decides, so a disk that goes away in the middle,
 /// a hang and every error are no.
 pub(crate) fn folder_opens(project: &Path) -> bool {
-    bounded(project, FOLDER_CHECK_BOUND, false, |p| {
+    bounded(FOLDERS, project, FOLDER_CHECK_BOUND, false, |p| {
         #[cfg(test)]
         stall(p);
         fs::read_dir(p).is_ok()
@@ -134,32 +140,31 @@ pub(crate) const DISK_SILENT: &str = "That folder's disk did not answer. Try aga
 /// Lane w96: Locate's disk check (`located`) on the same bounded checks; a disk that does not answer refuses the Locate.
 pub fn located_within(to: &str) -> Result<String, String> {
     let busy = Err(DISK_SILENT.to_string());
-    bounded(Path::new(to), FOLDER_CHECK_BOUND, busy, |p| {
+    bounded(FOLDERS, Path::new(to), FOLDER_CHECK_BOUND, busy, |p| {
         located(p.to_str().unwrap_or_default())
     })
 }
 /// The ones of `files` that are not in `project`, on the same bounded checks; `None`: the folder itself is not there. A
-/// disk that does not answer tells nothing, so no file counts as gone. The check has a place of its own: the folder's
-/// check in Settings never reads as offline because this one runs.
+/// disk that does not answer tells nothing, so no file counts as gone.
 pub(crate) fn gone_within(project: &Path, files: Vec<String>) -> Option<BTreeSet<String>> {
-    let root = project.to_path_buf();
-    let place = project.join("cited files");
     bounded(
-        &place,
+        (&CITED, MAX_CITED_LOOKS),
+        project,
         FOLDER_CHECK_BOUND,
         Some(BTreeSet::new()),
-        move |_| {
+        move |root| {
             #[cfg(test)]
-            stall(&root);
+            stall(root);
             use std::io::ErrorKind::{NotADirectory, NotFound};
             let gone = |p: &Path| matches!(p.symlink_metadata(), Err(e) if matches!(e.kind(), NotFound | NotADirectory));
-            (!gone(&root)).then(|| files.into_iter().filter(|f| gone(&root.join(f))).collect())
+            (!gone(root)).then(|| files.into_iter().filter(|f| gone(&root.join(f))).collect())
         },
     )
 }
-/// `check` of `project` on its own thread in a `RUNNING` place, waited on for at most `bound`; `busy` when it is not
+/// `check` of `project` on its own thread in one of `places`, waited on for at most `bound`; `busy` when it is not
 /// started or not done in time.
 fn bounded<T: Clone + Send + 'static>(
+    places: Places,
     project: &Path,
     bound: std::time::Duration,
     busy: T,
@@ -170,10 +175,10 @@ fn bounded<T: Clone + Send + 'static>(
     if let Some(hook) = IN_DISK_CHECK.take() {
         hook();
     }
-    let running = || RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let running = move || places.0.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut set = running();
-        if set.len() >= MAX_FOLDER_CHECKS || !set.insert(project.into()) {
+        if set.len() >= places.1 || !set.insert(project.into()) {
             return busy;
         }
     }

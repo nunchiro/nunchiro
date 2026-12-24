@@ -710,18 +710,31 @@ pub(crate) fn week_cards(home: &Path) -> Vec<WeekCard> {
 /// `week_cards` for the window's loop, which asks many times a second: read again when the notes moved, and every two
 /// seconds for the titles in the ledger.
 pub(crate) fn for_window(home: &Path) -> Vec<WeekCard> {
-    type Last = (PathBuf, u64, Instant, Vec<WeekCard>);
+    latest(home, || week_cards(home))
+}
+
+/// Reads off the lock, so a slow disk holds only the window that asks. Two may read at once: the reading that began later
+/// stays.
+pub(super) fn latest(home: &Path, read: impl FnOnce() -> Vec<WeekCard>) -> Vec<WeekCard> {
+    type Last = (PathBuf, (u64, Instant), Instant, Vec<WeekCard>);
     static LAST: Mutex<Option<Last>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let now = notes::revision(home); // before the reading: a write during it is read again
-    if let Some((of, at, when, cards)) = &*last
-        && (of.as_path(), *at) == (home, now)
+    let last = || LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let began = (notes::revision(home), Instant::now()); // a write during the reading is read again
+    if let Some((of, at, when, cards)) = &*last()
+        && (of.as_path(), at.0) == (home, began.0)
         && when.elapsed() < Duration::from_secs(2)
     {
         return cards.clone();
     }
-    let cards = week_cards(home);
-    *last = Some((home.into(), now, Instant::now(), cards.clone()));
+    let cards = read();
+    let mut last = last();
+    if let Some((of, at, _, newer)) = &*last
+        && of == home
+        && *at > began
+    {
+        return newer.clone();
+    }
+    *last = Some((home.into(), began, Instant::now(), cards.clone()));
     cards
 }
 

@@ -1197,6 +1197,71 @@ fn a_cited_file_is_gone_only_when_the_last_look_saw_it() {
 }
 
 #[test]
+fn a_slow_reading_holds_no_other_window_and_never_replaces_a_newer_one() {
+    use crate::ledger::lessons::{WeekCard, latest};
+    let home = home("slow-reading");
+    let read = |made| {
+        vec![WeekCard {
+            project: home.clone(),
+            made,
+            lessons: vec![],
+            waiting: 0,
+            full: false,
+        }]
+    };
+    // During the slow reading the notes move, or only a title in the ledger does.
+    for moves in [true, false] {
+        crate::notes::moved(&home);
+        let shown = latest(&home, || {
+            if moves {
+                crate::notes::moved(&home);
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (at, new) = (home.clone(), read(2));
+            std::thread::spawn(move || tx.send(latest(&at, || new)));
+            let other = rx.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(other.expect("the other window waits"), read(2));
+            read(1)
+        });
+        assert_eq!(shown, read(2));
+        assert_eq!(latest(&home, || read(3)), read(2), "the newer one stayed");
+    }
+}
+
+#[test]
+fn looks_at_cited_files_that_hang_leave_a_healthy_project_its_next_week() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let home = home("cited-hang");
+    let project = |name: &str| {
+        let place = home.join(name);
+        std::fs::create_dir_all(&place).unwrap();
+        let id = task_at(&home, &place, "a");
+        add(&home, entry(&id, "A", 1)).unwrap();
+        place
+    };
+    let healthy = project("healthy");
+    weekly(&home, 1).unwrap();
+    hide_week(&home, &[no(&home, "l1")]).unwrap();
+    // These four have a later week, so only the look at their cited files asks their disk.
+    let hung: Vec<_> = (0..4).map(|n| project(&format!("hung-{n}"))).collect();
+    weekly(&home, DAY).unwrap();
+    crate::tree::STALLED.lock().unwrap().extend(hung.clone());
+    look(&home);
+    let next = 1 + 7 * DAY;
+    let chosen = crate::ledger::lessons::weekly(&home, next, crate::tree::folder_opens);
+    crate::tree::STALLED.lock().unwrap().clear();
+    chosen.unwrap();
+    let all = stored(&home).weeks;
+    let week = all.iter().find(|w| w.project == healthy).unwrap();
+    assert_eq!((week.made, week.hidden), (next, false));
+    // The looks that hung end before the next test asks for a place.
+    assert!((0..400).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        crate::tree::CITED.lock().unwrap().is_empty()
+    }));
+}
+
+#[test]
 fn an_older_app_that_drops_the_lists_loses_no_note() {
     let (home, _) = week("older-week", &["A", "B"]);
     keep_it(&home, "l1");

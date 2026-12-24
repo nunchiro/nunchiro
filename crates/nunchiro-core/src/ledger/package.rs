@@ -172,28 +172,29 @@ impl Package {
     pub(super) fn heard(&self) -> bool {
         self.excerpt.iter().any(|q| q.heard)
     }
+    /// Whether one text of it, shown to a reader or not, holds a part of a private key. The briefs are no part of a review.
+    pub(super) fn part_of_key(&self) -> bool {
+        // Each text is one line here: a line break inside a text is escaped.
+        serde_json::to_string_pretty(&(&self.excerpt, &self.background, &self.see, &self.links))
+            .map_or(true, |all| all.lines().any(super::redact::part_of_key))
+    }
     /// A copy with `mask` over each text alone. Over the whole block, a key that begins in one quote and ends in the next
-    /// one would take the head between them away. So a key that a text leaves open goes on in the texts after it, up to
-    /// the one that closes it. A link is not masked here: its reader masks it as an address.
+    /// one would take the head between them away.
     pub(super) fn masked_by(&self, mask: fn(&str) -> String) -> Self {
-        let (mut p, mut open) = (self.clone(), false);
-        let mut next = |text: &str| super::redact::carry_key(text, &mut open);
+        let mut p = self.clone();
         for q in &mut p.excerpt {
             for text in [&mut q.text, &mut q.who, &mut q.when] {
-                *text = mask(&next(text));
+                *text = mask(text);
             }
             for i in &mut q.images {
-                *i = mask(&next(&i.display().to_string())).into();
+                *i = mask(&i.display().to_string()).into();
             }
         }
         if let Some(b) = &mut p.background {
-            (b.text, b.by) = (mask(&next(&b.text)), mask(&next(&b.by)));
+            (b.text, b.by) = (mask(&b.text), mask(&b.by));
         }
         for s in &mut p.see {
-            s.text = mask(&next(&s.text));
-        }
-        for l in &mut p.links {
-            l.target = next(&l.target);
+            s.text = mask(&s.text);
         }
         p
     }

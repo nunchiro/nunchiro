@@ -1297,7 +1297,8 @@ reads "Added by the user, said by" and its `--who`. Only the user marks a
 you-will-see line (`approve`) or a mockup link (`--approved`) as approved; a lead is refused and asks the user.
 The package reaches a seat's first prompt through `task staff --prompt`. A line of the core separates it from the prompt's own
 text, also when the package is empty. The review message of a Reviewer that the core
-starts or replaces carries the same quotes, lines and links with the same marks. Each you-will-see line and each link says
+starts or replaces carries the same quotes, lines and links with the same marks. When one text of the package holds only a
+part of a private key, that message leaves the whole package out and says so; the seat's first prompt still carries it. Each you-will-see line and each link says
 whether the user approved it; for a mockup the message also asks the Reviewer to compare the result with it. When that message is over 65,536 bytes, the longer of the author's
 note and the review instructions is cut first; the links stay.
 

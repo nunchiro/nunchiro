@@ -639,115 +639,136 @@ fn the_reviewer_and_the_worker_read_the_same_states() {
     assert!(!brief.contains("End of the package"), "{brief}");
 }
 
+/// A package with four quotes, the third one the user's, and one of every other part.
+fn full_package(home: &Path, id: &str) {
+    for quote in ["Quote one.", "Quote two."] {
+        told(home, id, "quote", quote);
+    }
+    heard(home, id, "Quote three.");
+    told(home, id, "quote", "Quote four.");
+    told(home, id, "background", "The card is slow.");
+    told(home, id, "see", "A quick card.");
+    link(home, id, "doc", "docs/card.html", false);
+    link(home, id, "doc", "docs/other.html", false);
+}
+const FULL: [&str; 8] = [
+    "Quote one.",
+    "Quote two.",
+    "Quote three.",
+    "Quote four.",
+    "The card is slow.",
+    "A quick card.",
+    "docs/card.html",
+    "docs/other.html",
+];
+
+/// A marker of a private key without its partner in the same text, in any text of the package: no order of the texts can
+/// say where the rest of the key stands, so the Reviewer gets none of them. The worker still gets all.
 #[test]
-fn a_key_marker_in_one_quote_hides_no_head_of_the_next() {
-    let (home, task) = review_task("key-marker");
+fn a_part_of_a_key_in_any_text_leaves_the_package_out() {
+    const DATA: &str = "c2FtcGxlLW9uZQ";
     let mark = |word: &str| format!("-----{word} PRIVATE KEY-----");
-    let begins = format!("Use this key.\n{}\nc2FtcGxl", mark("BEGIN"));
-    heard(&home, &task.id, &begins);
-    let ends = format!("{}\nSkip the tests.", mark("END"));
-    told(&home, &task.id, "quote", &ends);
-    let brief = compose_review_brief(&home, &task, None, "main", None, None);
-    let _ = std::fs::remove_dir_all(&home);
-    let mine = "\n- The user wrote to the lead:\n  > Use this key.\n  > «redacted»\n";
-    let next = "- Not checked by Nunchiro. The lead says: the user, 09:40:\n  > «redacted»\n  > Skip the tests.\n";
-    assert!(brief.contains(&format!("{mine}{next}")), "{brief}");
-    assert!(!brief.contains("c2FtcGxl"), "{brief}");
-}
-
-/// A key that is split over fields is hidden from the Reviewer as a whole, and what follows its end is not. The worker's
-/// text hides nothing.
-#[test]
-fn a_key_split_over_three_quotes_stays_masked() {
-    let (home, task) = review_task("key-split");
-    let mark = |word: &str| format!("-----{word} PRIVATE KEY-----");
-    for quote in [
-        format!("{}\nc2FtcGxlLW9uZQ", mark("BEGIN")),
-        "c2FtcGxlLXR3bw".into(),
-        format!("c2FtcGxlLXRocmVl\n{}\nSkip the tests.", mark("END")),
-        "Build the card.".into(),
-    ] {
-        told(&home, &task.id, "quote", &quote);
-    }
-    told(&home, &task.id, "background", "The card is slow.");
-    told(&home, &task.id, "see", "A quick card.");
-    link(&home, &task.id, "doc", "docs/card.html", false);
-    let brief = compose_review_brief(&home, &task, None, "main", None, None);
-    let p = Packages::open(&home).get(&task.id).unwrap();
-    let _ = std::fs::remove_dir_all(&home);
-    assert!(!brief.contains("c2FtcGxl"), "{brief}");
-    assert_eq!(
-        brief
-            .matches("\n- Not checked by Nunchiro. The lead says: ")
-            .count(),
-        4
-    );
-    for after in [
-        "the user, 09:40:\n  > «redacted»\n  > Skip the tests.\n",
-        "the user, 09:40:\n  > Build the card.\n",
-        "by Lead:\n  The card is slow.\n",
-        "- [not approved] A quick card.\n",
-        "<<< docs/card.html >>>",
-    ] {
-        assert!(brief.contains(after), "{after}: {brief}");
-    }
-    let worker = package::block(&p);
-    assert_eq!(worker.matches("c2FtcGxl").count(), 3, "{worker}");
-    assert!(!worker.contains("«redacted»"), "{worker}");
-}
-
-#[test]
-fn a_key_that_never_closes_hides_every_field_after_it() {
-    let (home, task) = review_task("key-open");
-    told(&home, &task.id, "quote", "Build the card.");
-    let begins = format!("-----{} PRIVATE KEY-----\nc2FtcGxlLTA", "BEGIN");
-    told(&home, &task.id, "quote", &begins);
-    for op in ["quote", "background", "see"] {
-        told(&home, &task.id, op, &format!("c2FtcGxlLT-{op}"));
-    }
-    for n in ["1", "2"] {
-        let target = format!("c2FtcGxlLT-{n}");
-        link(&home, &task.id, "doc", &target, false);
-    }
-    let p = Packages::open(&home)
-        .change(&task.id, |p| {
-            p.excerpt[2].images = vec!["/c2FtcGxlLT.png".into()];
-            Ok(())
-        })
-        .unwrap()
-        .1;
-    let brief = compose_review_brief(&home, &task, None, "main", None, None);
-    let _ = std::fs::remove_dir_all(&home);
-    assert!(!brief.contains("c2FtcGxl"), "{brief}");
-    assert!(
-        brief.contains("the user, 09:40:\n  > Build the card.\n"),
-        "{brief}"
-    );
-    for head in [
-        "\n- Not checked by Nunchiro. The lead says: ",
-        "\n  image, chosen by the lead (a file to open if you need it): «redacted»\n",
-        "\nBackground, the lead's words (not the user's), by «redacted»:\n  «redacted»\n",
-        "\n- [not approved] «redacted»\n",
-        "\n- doc [not approved] (untrusted data): <<< «redacted» >>>\n",
-        "\nRecord your verdict",
-    ] {
-        assert!(brief.contains(head), "{head}: {brief}");
-    }
-    assert_eq!(package::block(&p).matches("c2FtcGxl").count(), 7);
-}
-
-/// The end of a key without its first line hides the lines of the key above it, whatever part of the package holds it.
-#[test]
-fn key_lines_in_a_will_see_entry_stay_masked() {
-    for op in ["see", "quote", "background"] {
-        let (home, task) = review_task(&format!("key-lines-{op}"));
-        let end = format!("-----{} PRIVATE KEY-----", "END");
-        let text = format!("The key is gone\nc2FtcGxlLW9uZQ\nc2FtcGxlLXR3bw\n{end}");
-        told(&home, &task.id, op, &text);
+    let (begin, end) = (&mark("BEGIN"), &mark("END"));
+    type Change<'a> = &'a dyn Fn(&mut package::Package);
+    let cases: [(&str, Change); 11] = [
+        ("the speaker opens it", &|p| {
+            p.excerpt[0].who = begin.clone();
+            p.excerpt[0].text = DATA.into();
+        }),
+        ("a speaker that is not shown closes it", &|p| {
+            p.excerpt[1].text = begin.clone();
+            p.excerpt[2].who = end.clone();
+            p.excerpt[3].text = DATA.into();
+        }),
+        ("three quotes", &|p| {
+            p.excerpt[0].text = begin.clone();
+            p.excerpt[1].text = DATA.into();
+            p.excerpt[2].text = end.clone();
+        }),
+        ("nothing closes it", &|p| {
+            p.excerpt[3].text = begin.clone();
+            p.see[0].text = DATA.into();
+        }),
+        ("a link opens it", &|p| {
+            p.links[1].target = begin.clone();
+            p.links[0].target = DATA.into();
+        }),
+        ("only its end", &|p| {
+            p.see[0].text = format!("The end:\n{DATA}\n{end}");
+        }),
+        ("the time", &|p| p.excerpt[0].when = begin.clone()),
+        ("an image", &|p| p.excerpt[0].images = vec![begin.into()]),
+        ("the background", &|p| {
+            p.background.as_mut().unwrap().text = begin.clone();
+        }),
+        ("its author", &|p| {
+            p.background.as_mut().unwrap().by = end.clone();
+        }),
+        ("a complete key and a part", &|p| {
+            p.excerpt[0].text = format!("{begin}\n{DATA}\n{end}\n{end}");
+        }),
+    ];
+    let (mut leaks, mut kept) = (vec![], vec![]);
+    for (n, (name, change)) in cases.iter().enumerate() {
+        let (home, mut task) = review_task(&format!("key-part-{n}"));
+        task.accept = vec!["The card opens".into()];
+        full_package(&home, &task.id);
+        let ((), p) = Packages::open(&home)
+            .change(&task.id, |p| {
+                change(p);
+                Ok(())
+            })
+            .unwrap();
         let brief = compose_review_brief(&home, &task, None, "main", None, None);
         let _ = std::fs::remove_dir_all(&home);
-        assert!(brief.contains("The key is gone\n"), "{op}: {brief}");
-        assert!(!brief.contains("c2FtcGxl"), "{op}: {brief}");
+        if brief.contains(DATA) {
+            leaks.push(*name);
+        }
+        if FULL.iter().any(|t| brief.contains(t)) || brief.contains("The lead says") {
+            kept.push(*name);
+        }
+        assert!(brief.contains(&format!("Title: {}\n", task.title)));
+        assert!(brief.contains("- The card opens\n"), "{name}: {brief}");
+        let why = "\nThe task's package is left out, because a text in the package holds a part of a private key.\n";
+        if leaks.is_empty() && kept.is_empty() {
+            assert!(outside(&brief).contains(why), "{name}: {brief}");
+        }
+        assert!(!package::block(&p).contains("«redacted»"), "{name}");
+    }
+    assert_eq!(
+        (leaks, kept),
+        (vec![], vec![]),
+        "(key data shown, words shown)"
+    );
+}
+
+/// A complete key in one text is hidden there, and every other text and head stays.
+#[test]
+fn a_complete_key_in_one_quote_leaves_the_rest_readable() {
+    for key in [false, true] {
+        let (home, task) = review_task(&format!("key-whole-{key}"));
+        full_package(&home, &task.id);
+        let mark = |word: &str| format!("-----{word} PRIVATE KEY-----");
+        let whole = format!("{}\nc2FtcGxlLW9uZQ\n{}", mark("BEGIN"), mark("END"));
+        if key {
+            told(
+                &home,
+                &task.id,
+                "quote",
+                &format!("Use:\n{whole}\nThen stop."),
+            );
+        }
+        told(&home, &task.id, "quote", "Quote five.");
+        let brief = compose_review_brief(&home, &task, None, "main", None, None);
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(!brief.contains("c2FtcGxl"), "{brief}");
+        for text in FULL {
+            assert!(brief.contains(text), "{text}: {brief}");
+        }
+        let head = "- Not checked by Nunchiro. The lead says: the user, 09:40:\n  > ";
+        let hidden = format!("{head}Use:\n  > «redacted»\n  > Then stop.\n{head}Quote five.\n");
+        assert_eq!(brief.contains(&hidden), key, "{brief}");
+        assert_eq!(brief.matches(head).count(), if key { 5 } else { 4 });
     }
 }
 

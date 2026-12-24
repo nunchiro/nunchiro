@@ -158,16 +158,15 @@ fn normalize_log_markers(input: &str) -> String {
 }
 
 const BEGIN: &str = "-----BEGIN ";
+const END: &str = "-----END ";
 
-/// `text` ready to be masked alone, as the next one of several texts. `open` says that a text before it left a private key
-/// block open: `text` then gets an opening marker of its own. After it, `open` says so for the next text.
-pub(super) fn carry_key(text: &str, open: &mut bool) -> String {
-    let text = match *open {
-        true => format!("{BEGIN}PRIVATE KEY\n{text}"),
-        false => text.into(),
-    };
-    *open = !redact_pem_blocks(&format!("{text}\n.")).ends_with('.');
-    text
+/// True when `text` holds a marker of a private key without its partner: the rest of that key may stand in another text,
+/// where nothing marks it. Each opening marker needs exactly one closing marker after it.
+pub(super) fn part_of_key(text: &str) -> bool {
+    let ends = |part: &str| part.matches(END).count();
+    let mut parts = text.split(BEGIN);
+    let before = parts.next().map_or(0, ends);
+    text.contains("PRIVATE KEY") && (before > 0 || parts.any(|p| ends(p) != 1))
 }
 
 /// Replaces PEM/OpenSSH/PGP private key blocks (`-----BEGIN … PRIVATE KEY…-----` to `-----END …-----`,
@@ -185,7 +184,7 @@ fn redact_pem_blocks(input: &str) -> String {
         }
         out.push_str(&rest[..at]);
         out.push_str(REDACTED);
-        rest = match rest[head_end..].find("-----END ") {
+        rest = match rest[head_end..].find(END) {
             Some(e) => {
                 let end = head_end + e;
                 let close = rest[end + 9..]
@@ -201,11 +200,11 @@ fn redact_pem_blocks(input: &str) -> String {
 }
 
 fn redact_headless_pem(text: &str) -> String {
-    let Some(end) = text.find("-----END ") else {
+    let Some(end) = text.find(END) else {
         return text.to_string();
     };
     let line_end = text[end..].find('\n').map_or(text.len(), |n| end + n);
-    if text[..end].contains("-----BEGIN ") || !text[end..line_end].contains("PRIVATE KEY") {
+    if text[..end].contains(BEGIN) || !text[end..line_end].contains("PRIVATE KEY") {
         return text.to_string();
     }
     let mut start = end;

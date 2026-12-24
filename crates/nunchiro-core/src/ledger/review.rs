@@ -100,15 +100,18 @@ pub fn compose_review_brief(
     );
     let package = Packages::open(home)
         .get(&task.id)
-        .inspect_err(|e| eprintln!("task {}: the review message has no package: {e}", task.id));
+        .inspect_err(|e| eprintln!("task {}: the review message has no package: {e}", task.id))
+        .map_err(|_| "could not be read, so its words and links are missing here")
+        .and_then(|p| match p.part_of_key() {
+            true => Err("is left out, because a text in the package holds a part of a private key"),
+            false => Ok(p),
+        });
     let mut core = String::new();
     if package.as_ref().is_ok_and(|p| !p.heard()) {
         core.push_str("\nThis task holds no words of the user.\n");
     }
-    if package.is_err() {
-        core.push_str(
-            "\nThe task's package could not be read, so its words and links are missing here.\n",
-        );
+    if let Err(why) = &package {
+        core.push_str(&format!("\nThe task's package {why}.\n"));
     }
     if let Some(wt) = task.worktrees.first() {
         core.push_str(&format!("\nWorktree: {}\n", wt.display()));
@@ -135,7 +138,7 @@ pub fn compose_review_brief(
             task.id
         )
     };
-    let package = package.ok().map(|p| p.masked_by(masked));
+    let package = package.ok();
     let no_words = left_out(match &package {
         Some(p) if p.heard() => "The user's words",
         _ => "The task's lines",
@@ -185,7 +188,7 @@ pub fn compose_review_brief(
     [&first, &words, &core, &shown, &claim, RULES, &rules, &end].concat()
 }
 
-/// The title, the acceptance lines and the block of the masked package without its links, for one fence.
+/// The title, the acceptance lines and the package's block without its links, for one fence.
 fn task_words(task: &Task, package: Option<&package::Package>) -> String {
     let mut out = format!("Title: {}\n", fence_link_data(&task.title));
     if !task.accept.is_empty() {
@@ -196,7 +199,8 @@ fn task_words(task: &Task, package: Option<&package::Package>) -> String {
     }
     if let Some(p) = package {
         // The links stand after the words, each in its own fence with its exact target.
-        out.push_str(&format!("\n{}", fence_plain(&package::parts(p, false))));
+        let words = package::parts(&p.masked_by(masked), false);
+        out.push_str(&format!("\n{}", fence_plain(&words)));
     }
     out.trim_end().to_string()
 }

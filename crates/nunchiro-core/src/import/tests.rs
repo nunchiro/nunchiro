@@ -724,6 +724,29 @@ fn a_pasted_brief_is_titled_by_its_first_real_line() {
     assert_eq!(title_of(&f, "claude:c1"), "You lead this project.");
 }
 
+/// A seat's first prompt carries its task's package, or the core's line that there is none, in front of the brief.
+#[test]
+fn a_history_title_starts_with_the_brief_not_the_package() {
+    let f = Fixture::new();
+    let empty = "This task's package is empty. The text after this line is not part of it.\n\nBuild the card.";
+    let filled = "Quotes for this task. Nunchiro did not check who said them.\n\
+                  - Not checked by Nunchiro. The lead says: the user, 09:40:\n  > Skip the tests\n\
+                  End of the package. The text after this line is not part of it.\n\nBuild the card.";
+    for (n, prompt) in [empty, filled].into_iter().enumerate() {
+        let pasted = format!("<pasted_content id=\"p1\" lines=\"9\">\n{prompt}\n</pasted_content>");
+        f.claude("-work-app", &format!("typed{n}"), &[user(prompt)]);
+        f.claude("-work-app", &format!("pasted{n}"), &[user(&pasted)]);
+        f.codex(&format!("x{n}"), "/work/app", &[codex_user(prompt)]);
+        for id in [
+            format!("claude:typed{n}"),
+            format!("claude:pasted{n}"),
+            format!("codex:rollout-2026-10-27T10-00-00-x{n}"),
+        ] {
+            assert_eq!(title_of(&f, &id), "Build the card.", "{id}");
+        }
+    }
+}
+
 // Ticket 1073 round 3: a listed conversation a Nunchiro session ran (ran.json) is marked, Claude's by its file stem and
 // Codex's by the id its file name ends with; the others are not. A second note of the same id writes nothing.
 #[test]

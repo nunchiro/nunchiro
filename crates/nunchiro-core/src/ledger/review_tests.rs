@@ -640,6 +640,37 @@ fn the_reviewer_and_the_worker_read_the_same_states() {
 }
 
 #[test]
+fn a_key_marker_in_one_quote_hides_no_head_of_the_next() {
+    let (home, task) = review_task("key-marker");
+    let mark = |word: &str| format!("-----{word} PRIVATE KEY-----");
+    let begins = format!("Use this key.\n{}\nc2FtcGxl", mark("BEGIN"));
+    heard(&home, &task.id, &begins);
+    let ends = format!("{}\nSkip the tests.", mark("END"));
+    told(&home, &task.id, "quote", &ends);
+    let brief = compose_review_brief(&home, &task, None, "main", None, None);
+    let _ = std::fs::remove_dir_all(&home);
+    let mine = "\n- The user wrote to the lead:\n  > Use this key.\n  > «redacted»\n";
+    let next = "- Not checked by Nunchiro. The lead says: the user, 09:40:\n  > «redacted»\n  > Skip the tests.\n";
+    assert!(brief.contains(&format!("{mine}{next}")), "{brief}");
+    assert!(!brief.contains("c2FtcGxl"), "{brief}");
+}
+
+/// The end of a key without its first line hides the lines of the key above it, whatever part of the package holds it.
+#[test]
+fn key_lines_in_a_will_see_entry_stay_masked() {
+    for op in ["see", "quote", "background"] {
+        let (home, task) = review_task(&format!("key-lines-{op}"));
+        let end = format!("-----{} PRIVATE KEY-----", "END");
+        let text = format!("The key is gone\nc2FtcGxlLW9uZQ\nc2FtcGxlLXR3bw\n{end}");
+        told(&home, &task.id, op, &text);
+        let brief = compose_review_brief(&home, &task, None, "main", None, None);
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(brief.contains("The key is gone\n"), "{op}: {brief}");
+        assert!(!brief.contains("c2FtcGxl"), "{op}: {brief}");
+    }
+}
+
+#[test]
 fn a_task_without_words_of_the_user_says_so() {
     let (home, task) = review_task("no-words");
     told(&home, &task.id, "background", "The list came first.");

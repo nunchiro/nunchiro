@@ -1284,7 +1284,8 @@ to this lead in the window; whitespace and case do not count. Every other quote 
 Nunchiro", also one that is added after a restart of the core or that is a part of a message. A quote that the user adds
 reads "Added by the user, said by" and its `--who`. Only the user marks a
 you-will-see line (`approve`) or a mockup link (`--approved`) as approved; a lead is refused and asks the user.
-The package reaches a seat's first prompt through `task staff --prompt`. The review message of a Reviewer that the core
+The package reaches a seat's first prompt through `task staff --prompt`. A line of the core separates it from the prompt's own
+text, also when the package is empty. The review message of a Reviewer that the core
 starts or replaces carries the same quotes, lines and links with the same marks. Each you-will-see line and each link says
 whether the user approved it; for a mockup the message also asks the Reviewer to compare the result with it. When that message is over 65,536 bytes, the longer of the author's
 note and the review instructions is cut first; the links stay.

@@ -196,7 +196,8 @@ fn task_words(task: &Task, package: Option<&package::Package>) -> String {
     }
     if let Some(p) = package {
         // The links stand after the words, each in its own fence with its exact target.
-        out.push_str(&format!("\n{}", fence_text(&package::parts(p, false))));
+        let words = package::parts(&p.masked_by(masked), false);
+        out.push_str(&format!("\n{}", fence_plain(&words)));
     }
     out.trim_end().to_string()
 }
@@ -229,7 +230,7 @@ fn package_links(package: &package::Package) -> Vec<ReviewLink> {
         format!(
             "- {} (untrusted data): <<< {} >>>\n{compare}",
             package::link_head(link),
-            exact_link(&redact::redact_url(&link.target))
+            exact(&redact::redact_secrets(&redact::redact_url(&link.target)))
         )
     };
     let links = package.links.iter();
@@ -633,7 +634,12 @@ fn masked(raw: &str) -> String {
 /// Text of several lines for the inside of a fence. SF-3: hidden characters (bidi, zero-width, line separators, tags)
 /// become spaces; `\n` and `\t` stay.
 fn fence_text(raw: &str) -> String {
-    let plain: String = masked(raw)
+    fence_plain(&masked(raw))
+}
+
+/// `fence_text` for a text whose secrets are masked already.
+fn fence_plain(text: &str) -> String {
+    let plain: String = text
         .chars()
         .map(|c| {
             let hidden = c.is_control() && c != '\n' && c != '\t';
@@ -662,12 +668,12 @@ fn fence_link_data(raw: &str) -> String {
     break_fences(&plain)
 }
 
-/// A link target inside its fence, where two different targets must not read the same: what would leave the fence or
-/// hide is written as its `\u{..}` code, not as a space.
-fn exact_link(raw: &str) -> String {
+/// A link target or a path for a reader: two different ones must not read the same. What would leave a fence, end the
+/// line or hide is written as its `\u{..}` code, not as a space.
+pub(super) fn exact(text: &str) -> String {
     let mut out = String::new();
     let mut last = None;
-    for c in redact::redact_secrets(raw).chars() {
+    for c in text.chars() {
         let repeats = matches!(c, '<' | '>') && last == Some(c);
         if repeats || c == '\\' || c.is_control() || crate::board::rights::hidden(c) {
             out.extend(c.escape_unicode());

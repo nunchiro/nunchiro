@@ -4,6 +4,7 @@
 //! One file per task, `<home>/packages/<task id>.json` (0600, in a 0700 folder), never in the worktree and never in
 //! `ledger.json`: that file drops its oldest closed tasks to stay under its cap, and a package outlives its task's
 //! close. Nothing here reads a file: image paths are stored, never opened.
+use super::review::exact;
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -76,7 +77,7 @@ impl Quote {
         let by = if self.by == BY_USER { "user" } else { "lead" };
         let head = format!("{indent}image, chosen by the {by} (a file to open if you need it): ");
         let paths = self.images.iter().map(|i| i.display().to_string());
-        paths.map(|i| format!("{head}{}\n", one_line(&i))).collect()
+        paths.map(|i| format!("{head}{}\n", exact(&i))).collect()
     }
 }
 
@@ -170,6 +171,26 @@ impl Package {
     /// Whether the core found the user's own words in a quote.
     pub(super) fn heard(&self) -> bool {
         self.excerpt.iter().any(|q| q.heard)
+    }
+    /// A copy with `mask` over each text alone. Over the whole block, a key that begins in one quote and ends in the next
+    /// one would take the head between them away.
+    pub(super) fn masked_by(&self, mask: fn(&str) -> String) -> Self {
+        let mut p = self.clone();
+        for q in &mut p.excerpt {
+            for text in [&mut q.text, &mut q.who, &mut q.when] {
+                *text = mask(text);
+            }
+            for i in &mut q.images {
+                *i = mask(&i.display().to_string()).into();
+            }
+        }
+        if let Some(b) = &mut p.background {
+            (b.text, b.by) = (mask(&b.text), mask(&b.by));
+        }
+        for s in &mut p.see {
+            s.text = mask(&s.text);
+        }
+        p
     }
     /// What the seat reads: the parts besides the briefs.
     fn told(&self) -> bool {
@@ -413,7 +434,7 @@ pub fn too_long(text: &str) -> String {
     )
 }
 
-/// `text` on one line, so no field can start a line that looks like the core's.
+/// `text` on one line, so no field can start a line that looks like the core's. For a path or a target see `exact`.
 fn one_line(text: &str) -> String {
     let hidden = |c: char| c.is_control() || crate::board::rights::hidden(c);
     text.replace(hidden, " ")
@@ -440,14 +461,40 @@ pub(super) fn link_head(l: &Link) -> String {
     format!("{} [{state}]", l.kind)
 }
 
+/// The core's own line in front of a seat's prompt: the end of a package, or that there is none. `own_words` finds it.
+const END: &str = "End of the package. The text after this line is not part of it.";
+const EMPTY: &str = "This task's package is empty. The text after this line is not part of it.";
+
+/// A seat's first prompt: the package's block or the line that it is empty, then `text`.
+pub(super) fn prompt(p: &Package, text: &str) -> String {
+    let block = block(p);
+    if block.is_empty() {
+        return format!("{EMPTY}\n\n{text}");
+    }
+    format!("{block}\n{text}")
+}
+
+/// What the sender of a prompt wrote: the text after the core's line, all of it when there is none. Only the first such
+/// line counts: every field in a package is indented or on the core's own line, and the text may hold the line itself.
+pub(crate) fn own_words(prompt: &str) -> &str {
+    let mut rest = prompt;
+    while let Some((line, after)) = rest.split_once('\n') {
+        if line == END || line == EMPTY {
+            return after.strip_prefix('\n').unwrap_or(after);
+        }
+        rest = after;
+    }
+    prompt
+}
+
 /// The package as the seat's first prompt carries it, in full (outside the notes' cap). Empty when nothing but
-/// briefs is in it, so the prompt reads as before.
+/// briefs is in it.
 pub fn block(p: &Package) -> String {
     if !p.told() {
         return String::new();
     }
-    // The lead's own prompt follows: it must not read as more of the list.
-    parts(p, true) + "End of the package. Text after this line is from the lead.\n"
+    // The seat's own prompt follows: it must not read as more of the list.
+    parts(p, true) + END + "\n"
 }
 
 /// What the user's own words are for the worker.
@@ -473,7 +520,7 @@ pub(super) fn parts(p: &Package, worker: bool) -> String {
     if let Some(b) = &p.background {
         out += &format!(
             "Background, the lead's words (not the user's), by {}:\n",
-            b.by
+            one_line(&b.by)
         );
         out += &rows(&b.text, "  ");
     }
@@ -491,7 +538,7 @@ pub(super) fn parts(p: &Package, worker: bool) -> String {
     if worker && !p.links.is_empty() {
         out += "Links:\n";
         for l in &p.links {
-            out += &format!("- {}: {}\n", link_head(l), one_line(&l.target));
+            out += &format!("- {}: {}\n", link_head(l), exact(&l.target));
         }
     }
     out
@@ -514,7 +561,7 @@ pub fn lines(p: &Package, id: &str) -> String {
     if let Some(b) = &p.background {
         out += &format!(
             "    background by {} (the lead's text): {}\n",
-            b.by,
+            one_line(&b.by),
             rest(&b.text)
         );
     }
@@ -531,7 +578,7 @@ pub fn lines(p: &Package, id: &str) -> String {
         );
     }
     for (n, l) in p.links.iter().enumerate() {
-        let (head, target) = (link_head(l), one_line(&l.target));
+        let (head, target) = (link_head(l), exact(&l.target));
         out += &format!("    link {} {head}: {target}\n", n + 1);
     }
     for b in &p.briefs {

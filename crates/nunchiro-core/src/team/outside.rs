@@ -12,6 +12,9 @@
 //! web tools, and browsers marked `Source::Web`.
 use super::memory::Source;
 
+#[cfg(test)]
+mod tests;
+
 /// Nunchiro's own MCP server, as docs/cli.md names it.
 const OWN_SERVER: &str = "nunchiro";
 const MAX_SHELL_DEPTH: usize = 4;

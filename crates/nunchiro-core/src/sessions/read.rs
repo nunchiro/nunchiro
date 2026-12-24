@@ -445,6 +445,11 @@ impl Sessions {
             if let Some(queue::OwnerAsk::Lease { hands: Some(t), .. }) = &mut i.owner {
                 t.wants_read = t.wants_read && super::memory::hands_may_read(self, &i.session_id);
             }
+            // So are the lessons that wait: one that was kept or dropped since then is not on it.
+            // ponytail: reads notes.json at each look while a merge card is open; keep it by mtime if that shows.
+            if let Some(queue::OwnerAsk::Merge { task, learned, .. }) = &mut i.owner {
+                learned.extend(crate::ledger::lessons::for_card(&self.home, task));
+            }
         }
         items
     }

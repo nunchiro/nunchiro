@@ -613,7 +613,7 @@ fn single_word_publishes(norm: &str, command: &str) -> bool {
 
 /// Whether a shell command may publish packages, releases, gists, or public repositories.
 pub fn publishes(command: &str) -> bool {
-    if pure_cat_heredoc_write(command) {
+    if local_note_write(command) {
         return false;
     }
     match quiet_statements(command) {
@@ -741,6 +741,61 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
     Some((statements, has_pipe))
 }
 
+/// Whether the whole command only writes its own text to one plain file: the plain `cat` form, that form after lines
+/// that only turn on noclobber, or that form inside `sh -c`. Both others are reduced to the plain form and pass its
+/// check; a command that does not reduce exactly is not a note, so it asks.
+fn local_note_write(command: &str) -> bool {
+    let mut cat = command;
+    while let Some(rest) = ["set -C\n", "set -o noclobber\n"]
+        .iter()
+        .find_map(|line| cat.strip_prefix(line))
+    {
+        cat = rest;
+    }
+    pure_cat_heredoc_write(cat)
+        || shell_c_as_plain_cat(command).is_some_and(|plain| pure_cat_heredoc_write(&plain))
+}
+
+/// `sh -c 'cat > "$0" <<'\''EOF'\'' …' path` as the plain `cat > path <<'EOF' …`, or `None` for any other form.
+fn shell_c_as_plain_cat(command: &str) -> Option<String> {
+    let mut rest = ["sh -c '", "bash -c '", "zsh -c '"]
+        .iter()
+        .find_map(|start| command.strip_prefix(start))?;
+    let mut script = String::new();
+    let arg = loop {
+        let (text, after) = rest.split_once('\'')?;
+        script.push_str(text);
+        let Some(more) = after.strip_prefix("\\''") else {
+            break after.strip_prefix(' ')?;
+        };
+        script.push('\'');
+        rest = more;
+    };
+    let path = arg
+        .strip_prefix('\'')
+        .and_then(|a| a.strip_suffix('\''))
+        .unwrap_or(arg);
+    let (header, body) = script.split_once('\n')?;
+    // The path is checked before it goes into the header: an argument such as `<<'EOF'` would else become syntax there.
+    // `"$0"` must be the word after the redirection, and nowhere else, so that the path replaces the target only.
+    let is_target = format!("{header} ").contains("> \"$0\" ");
+    if !is_plain_note_path(path) || !is_target || header.matches("\"$0\"").count() != 1 {
+        return None;
+    }
+    Some(format!("{}\n{body}", header.replace("\"$0\"", path)))
+}
+
+fn is_plain_note_path(path: &str) -> bool {
+    let lower_path = path.to_ascii_lowercase();
+    !(path.is_empty()
+        || path.starts_with('-')
+        || lower_path.starts_with("/dev/")
+        || lower_path.contains(".git/hooks")
+        || !path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-@+".contains(c)))
+}
+
 fn pure_cat_heredoc_write(command: &str) -> bool {
     if command.contains('\r') {
         return false;
@@ -772,15 +827,7 @@ fn pure_cat_heredoc_write(command: &str) -> bool {
     {
         return false;
     }
-    let lower_path = path.to_ascii_lowercase();
-    if path.is_empty()
-        || path.starts_with('-')
-        || lower_path.starts_with("/dev/")
-        || lower_path.contains(".git/hooks")
-        || !path
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-@+".contains(c))
-    {
+    if !is_plain_note_path(path) {
         return false;
     }
     let mut lines = rest.lines();

@@ -452,6 +452,7 @@ impl Sessions {
             self.leave()?;
             return Ok(Reply::Ack);
         }
+        let marked = memory::note_report(self, &request); // before every step that can fail
         // Idle CPU: the window's once-a-second heartbeat only stamps the queue's clock; no pass over the sessions.
         if !matches!(
             request,
@@ -760,13 +761,8 @@ impl Sessions {
             Request::Approval(ApprovalReq::OutboxStage { .. } | ApprovalReq::OutboxSpend { .. }) => {
                 Err("an Outbox card is staged and sent from the Home lead's session".into())
             }
-            // Ticket 1036: the status line's `rate_limits` (hook.rs `statusline`), kept for the session's account only;
-            // not an event of the session's state, so the queue never sees it.
-            Request::Session(SessionReq::Hook { id, event, payload }) if event == "StatusLine" => self.status_line(&id, &payload),
-            // The Mac's line for heavy work (`nunchiro hook mac`, sessions/mac.rs).
-            Request::Session(SessionReq::Hook { id, event, payload }) if event.starts_with("Mac") => self.mac_hook(&id, &event, &payload),
             Request::Session(SessionReq::MacRunNow { id }) => Ok(self.mac_run_now(&id)),
-            Request::Session(SessionReq::Hook { id, event, payload }) => self.handle_hook(id, event, payload),
+            Request::Session(SessionReq::Hook { id, event, payload }) => self.handle_hook(id, event, payload, marked),
             Request::Approval(req @ (ApprovalReq::QueueConnect | ApprovalReq::Answer { .. }
                 | ApprovalReq::Library { .. } | ApprovalReq::ConfigPropose { .. })) => library::owner(self, req),
             Request::Stop => {

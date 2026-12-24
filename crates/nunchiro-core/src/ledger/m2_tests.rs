@@ -41,6 +41,28 @@ fn seat(session: &str, at: u64, follows: Option<&str>) -> Seat {
     }
 }
 
+/// One proposed lesson, as it is stored.
+fn learn(home: &Path, task: &str, text: &str, at: u64) -> Lesson {
+    let entry = lessons::Entry {
+        id: String::new(),
+        project: "/p".into(),
+        task: task.into(),
+        lesson: Lesson {
+            id: None,
+            text: text.into(),
+            name: "Builder · check".into(),
+            role: "builder".into(),
+            cites: None,
+            at,
+        },
+        family: None,
+        evidence: None,
+        outside: Default::default(),
+    };
+    lessons::add(home, entry).unwrap();
+    lessons::for_card(home, task).pop().unwrap()
+}
+
 fn bare_task(id: &str) -> Task {
     serde_json::from_value(serde_json::json!({
         "id": id,
@@ -912,26 +934,12 @@ fn ledger_learn_and_item_setters_redact_secrets_before_persisting() {
         .unwrap();
 
     let secret = format!("{}{}", "sk-ant-", "api03-SecretValue1234567890");
-    let learned = ledger
-        .learn(
-            &task.id,
-            Lesson {
-                text: format!("Never log {secret} in stderr"),
-                name: "Builder · check".into(),
-                role: "builder".into(),
-                cites: None,
-                at: 2,
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        learned.learned[0].text,
-        format!("Never log {REDACTED} in stderr")
-    );
-    let on_disk = std::fs::read_to_string(home.join("ledger.json")).unwrap();
+    let learned = learn(&home, &task.id, &format!("Never log {secret} in stderr"), 2);
+    assert_eq!(learned.text, format!("Never log {REDACTED} in stderr"));
+    let on_disk = std::fs::read_to_string(home.join("notes.json")).unwrap();
     assert!(
         !on_disk.contains(&secret),
-        "raw secret landed in ledger.json"
+        "raw secret landed in notes.json"
     );
     assert!(on_disk.contains(REDACTED));
 
@@ -1076,19 +1084,7 @@ fn learn_and_item_fields_inherit_logs_mask_and_registered_live_tokens() {
         ),
     ];
     for (idx, (label, text, needle)) in cases.iter().enumerate() {
-        let updated = ledger
-            .learn(
-                &task.id,
-                Lesson {
-                    text: text.clone(),
-                    name: "Builder · check".into(),
-                    role: "builder".into(),
-                    cites: None,
-                    at: 10 + idx as u64,
-                },
-            )
-            .unwrap();
-        let stored = updated.learned.last().unwrap();
+        let stored = learn(&home, &task.id, text, 10 + idx as u64);
         assert!(
             !stored.text.contains(needle),
             "{label}: leaked in {:?}",

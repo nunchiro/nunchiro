@@ -391,8 +391,13 @@ pub(crate) fn views(
         })
         .collect();
     enrich_views(&mut out, &now);
-    populate_open_work(&mut out, &all);
-    Ok(out)
+    Ok(finish_views(home, out, &all))
+}
+
+fn finish_views(home: &Path, mut out: Vec<View>, all: &[Task]) -> Vec<View> {
+    lessons::show(home, &mut out);
+    populate_open_work(&mut out, all);
+    out
 }
 
 /// Populates `View.open_work` off-lock for open items so `task show <id> --json` exposes blockers (§3.5, §3.7).

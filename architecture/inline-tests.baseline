@@ -73,12 +73,12 @@
 178 crates/nunchiro-core/src/machines/meta.rs
 378 crates/nunchiro-core/src/machines/settings.rs
 299 crates/nunchiro-core/src/machines/share.rs
-158 crates/nunchiro-core/src/notes.rs
+148 crates/nunchiro-core/src/notes.rs
 78 crates/nunchiro-core/src/opener.rs
 420 crates/nunchiro-core/src/outbox.rs
 864 crates/nunchiro-core/src/outbox/effect.rs
 624 crates/nunchiro-core/src/outward.rs
-278 crates/nunchiro-core/src/peer.rs
+206 crates/nunchiro-core/src/peer.rs
 135 crates/nunchiro-core/src/playbook.rs
 112 crates/nunchiro-core/src/plugins/skills.rs
 59 crates/nunchiro-core/src/policy/fence.rs

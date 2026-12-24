@@ -151,7 +151,8 @@ test('errors_plain_known_all_languages: each KNOWN line has its own words and it
   const library = await import('../src/i18n/areas/library');
   const autoAccounts = await import('../src/i18n/areas/auto-accounts'); // autoUse.*: refusals of the list "Auto may use"
   const botSkills = await import('../src/i18n/areas/bot-skills'); // bots.skills.err.*: per-bot local skill refusals
-  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards, digest, botSkills, library, autoAccounts }) as unknown as Record<string, Record<string, string>>;
+  const notes = await import('../src/i18n/areas/notes'); // notes.err.*: a refused change of a note or of a lesson that waits
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards, digest, notes, botSkills, library, autoAccounts }) as unknown as Record<string, Record<string, string>>;
   expect(KNOWN.length).toBeGreaterThan(30);
   const missing: string[] = [];
   for (const lang of ALL_LANGS) {

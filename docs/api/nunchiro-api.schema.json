@@ -8018,7 +8018,7 @@
           ]
         },
         "learned": {
-          "description": "Slice h: lessons its seats proposed, at most `LEARNED_KEPT`. They are no notes: the user's yes on the merge\ncard copies one to `notes.json`; a dropped task's lessons go with it.",
+          "description": "In `ledger.json`: what an older core's `task learn` left here, never changed.\nIn a reply: those, then the task's lessons that wait for the user (`notes.json`), oldest first.",
           "items": {
             "$ref": "#/$defs/Lesson"
           },
@@ -8364,6 +8364,13 @@
           "type": "integer"
         },
         "cites": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Of a lesson that waits (`lessons::Entry`), on a card or in a view. One that stands on its task has none.",
           "type": [
             "string",
             "null"
@@ -10729,7 +10736,7 @@
           "type": "object"
         },
         {
-          "description": "A lead asks the owner to merge the exact commits in `revision`. The owner can keep up to two\nproposed lessons (`learned`) as notes before approving. Older cards may omit `reason`.\nOn an ordinary card, `reviewed` means a reviewer passed the revision, `proved` means the core\nverified it with the judge, and `manual` means it was neither reviewed nor verified.\nA fallback card asks because the destination has no judge (`no_judge` after review or\n`proved_no_judge` after core proof) or the hosted remote is gone (`host_gone` after review or\n`proved_host_gone` after core proof).",
+          "description": "A lead asks the owner to merge the exact commits in `revision`. The owner can keep up to two\nproposed lessons (`learned`) as notes before approving. Stored with those that stand on the task; the snapshot\nadds the newest two that wait, each with its `id`. Older cards may omit `reason`.\nOn an ordinary card, `reviewed` means a reviewer passed the revision, `proved` means the core\nverified it with the judge, and `manual` means it was neither reviewed nor verified.\nA fallback card asks because the destination has no judge (`no_judge` after review or\n`proved_no_judge` after core proof) or the hosted remote is gone (`host_gone` after review or\n`proved_host_gone` after core proof).",
           "properties": {
             "learned": {
               "default": [],
@@ -23356,7 +23363,7 @@
           "x-stability": "window"
         },
         {
-          "description": "Ticket 990 slice g: the job ledger (`ledger.rs`). `operation`: `new` (`text` is the outcome, `accept` its\nconditions), `list`, `show`, `attach` (a worktree at `path` to task `id`), `assign` (`session` sits on a task\nthat uses no worktree), `pass` / `changes` (a review of what the worktrees hold now, `text` its note), `learn`\n(a seat's lesson, `text`, for the merge card), `staff` (`text` is a role's name: what to\nstart for that seat), `way` / `grant` (the owner's choice for the place, `text`), `merge` (the lead asks the user to merge an approved task: a\ncard), `done`, `drop`, `package-<part>` and `brief` (ticket 1095). The owner and a place's lead make and close tasks; only a seat that does not write, or the owner,\nreviews. `project` is read for the owner only; a session's place is its lead's.",
+          "description": "Ticket 990 slice g: the job ledger (`ledger.rs`). `operation`: `new` (`text` is the outcome, `accept` its\nconditions), `list`, `show`, `attach` (a worktree at `path` to task `id`), `assign` (`session` sits on a task\nthat uses no worktree), `pass` / `changes` (a review of what the worktrees hold now, `text` its note), `learn`\n(a seat's lesson, `text`, which waits for the user), `lessons` (every waiting one of the place, as text), `staff` (`text` is a role's name: what to\nstart for that seat), `way` / `grant` (the owner's choice for the place, `text`), `merge` (the lead asks the user to merge an approved task: a\ncard), `done`, `drop`, `package-<part>` and `brief` (ticket 1095). The owner and a place's lead make and close tasks; only a seat that does not write, or the owner,\nreviews. `project` is read for the owner only; a session's place is its lead's.",
           "properties": {
             "accept": {
               "default": [],
@@ -23484,7 +23491,7 @@
               ]
             },
             "why": {
-              "description": "`direction-start` from the window: the judge the user picked on the Direction card.",
+              "description": "`direction-start` from the window: the judge the user picked on the Direction card. `learn`: what backs the\nlesson (`--evidence`).",
               "type": [
                 "string",
                 "null"
@@ -23542,8 +23549,15 @@
           "x-stability": "window"
         },
         {
-          "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (lesson `lesson` of task\n`task` becomes a note in `scope`, or `text` with no task is the user's own note), `edit` (`id`, `text` and/or\n`scope`), `remove` (`id`).",
+          "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`).",
           "properties": {
+            "card": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "id": {
               "default": null,
               "type": [

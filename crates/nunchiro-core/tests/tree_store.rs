@@ -966,6 +966,15 @@ fn project_folders_origin_drops_a_password_with_an_at_sign() {
     assert!(!r.to_string().contains("ss@"), "{r}");
 }
 
+/// A note and a waiting lesson of `project`, as the core stores them.
+fn lessons_of(project: &str) -> Value {
+    json!({"version": 1, "next": 3,
+        "notes": [{"id": "n1", "text": "Money is cents.", "scope": {"kind": "project", "project": project},
+            "source": "the user", "at": 1}],
+        "waiting": [{"id": "l2", "project": project, "task": "t1", "text": "x", "name": "Builder",
+            "role": "builder", "at": 1, "outside": "not_known"}]})
+}
+
 #[test]
 fn locate_moves_everything_and_a_restart_keeps_it() {
     let mut core = Core::new();
@@ -991,6 +1000,8 @@ fn locate_moves_everything_and_a_restart_keeps_it() {
     assert_eq!(state(&core, &old), "missing");
     assert_eq!(state(&core, &other), "ok");
 
+    let notes = core.home.join("notes.json");
+    fs::write(&notes, lessons_of(&old).to_string()).unwrap();
     let r = locate(&core, &old, &moved);
     let new = fs::canonicalize(&moved)
         .unwrap()
@@ -1031,6 +1042,8 @@ fn locate_moves_everything_and_a_restart_keeps_it() {
         assert!(sessions_of(&core, &old).is_empty(), "{round}");
         assert_eq!(state(&core, &new), "ok", "{round}");
         assert_eq!(state(&core, &old), Value::Null, "{round}");
+        let now: Value = serde_json::from_slice(&bytes(&notes)).unwrap();
+        assert_eq!(now, lessons_of(&new), "{round}");
         for file in ["tree.toml", "sessions.json", "settings.json"] {
             let text = String::from_utf8_lossy(&bytes(&core.home.join(file))).into_owned();
             assert!(
@@ -1051,6 +1064,8 @@ fn locate_is_all_or_nothing() {
     close_sessions(&core, &old);
     let moved = core.home.join("blog-2024");
     fs::rename(&old, &moved).unwrap();
+    let notes = core.home.join("notes.json");
+    fs::write(&notes, lessons_of(&old).to_string()).unwrap();
     let (before, tree) = (stores(&core), core.tree(core.get()));
     let icons = core.home.join("project-icons");
     assert!(
@@ -1062,6 +1077,9 @@ fn locate_is_all_or_nothing() {
     fs::set_permissions(&icons, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(r["Err"].is_string(), "{r}");
     assert_eq!(stores(&core), before);
+    // notes.json comes back by id, not as the old bytes: the same content.
+    let back: Value = serde_json::from_slice(&bytes(&notes)).unwrap();
+    assert_eq!(back, lessons_of(&old));
     assert_eq!(core.tree(core.get()), tree);
     assert_eq!(sessions_of(&core, &old).len(), 1);
     let icon = core.owner(json!({"op":"project_icon_get","project":old}));

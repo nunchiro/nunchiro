@@ -748,7 +748,7 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
     )
     .unwrap();
 
-    // 8. learn redacts secrets before persisting to ledger.json.
+    // 8. learn redacts secrets before persisting to notes.json.
     let learned = first_view(dispatch(
         &reg,
         Some(&Caller {
@@ -765,6 +765,22 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
     ));
     assert!(learned.task.learned[0].text.contains(REDACTED));
     assert!(!learned.task.learned[0].text.contains(&secret));
+    // The core does not see this seat's tool calls: that is "not known", never "none". A mark it has is said.
+    crate::team::mark_outside(&home, &s2, crate::team::Source::Web).unwrap();
+    let again = Caller {
+        id: s2.clone(),
+        project: proj.clone(),
+    };
+    dispatch(
+        &reg,
+        Some(&again),
+        task_req("learn", Some(&tid), "After the web.", &proj, None),
+    )
+    .unwrap();
+    let waiting = std::fs::read(home.join("notes.json")).unwrap();
+    let waiting: serde_json::Value = serde_json::from_slice(&waiting).unwrap();
+    assert_eq!(waiting["waiting"][0]["outside"], "not_known");
+    assert_eq!(waiting["waiting"][1]["outside"], "web");
 
     // Verify raw ledger.json on disk contains ZERO raw secrets!
     let raw_disk = std::fs::read_to_string(home.join("ledger.json")).unwrap();

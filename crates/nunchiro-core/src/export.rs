@@ -1,8 +1,8 @@
 //! The user's data out and back in (rubric DS5). `nunchiro export <file>` writes the home's own data to one JSON file:
-//! the sessions and their names, the tree of projects, schedules, the rules in force (the ledger), accepted notes, the
-//! bots' souls and memory, and the decisions record. `nunchiro import <file>` writes it into a fresh home. Only the
-//! files named here are carried; secrets never are (tokens, accounts and their folders, keys, webhook secrets), and
-//! the file names each one it left out. Words shaped like a secret in the carried text are masked, and counted.
+//! the sessions and their names, the tree of projects, schedules, the rules in force (the ledger), accepted notes and
+//! the lessons that wait (`notes.json`), the bots' souls and memory, and the decisions record. `nunchiro import <file>`
+//! writes it into a fresh home. Only the files named here are carried; secrets never are (tokens, accounts and their
+//! folders, keys, webhook secrets), and the file names each one it left out. Words shaped like a secret in the carried text are masked, and counted.
 //! Past conversations themselves come in through the first-run import (`import`), from the agents' own folders.
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,8 @@ const FILES: [&str; 8] = [
     "sessions.json",
     "tree.toml",
     "layout.toml",
+    "notes.json", // before the ledger, so its `next` is above every task that a waiting lesson names, also in a running home
     "ledger.json",
-    "notes.json",
     "schedules.json",
     "project-notes.json",
     "import.json",
@@ -117,6 +117,8 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         let Some(text) = read_text(&home.join(&rel), &rel, &mut left)? else {
             continue;
         };
+        #[cfg(test)]
+        tests::after_read(&rel);
         let (text, n) = clean(&rel, text).map_err(|e| format!("{rel}: {e}"))?;
         total += text.len();
         if total > TOTAL_MAX {

@@ -378,35 +378,7 @@ fn run() -> Result<(), String> {
     }
     // Ticket 990 slice h: the notes this session reads (the owner's shell: every note).
     if args.first().map(String::as_str) == Some("note") {
-        if args.get(1).map(String::as_str) != Some("list") || args.len() > 3 {
-            return Err("usage: nunchiro note list [--json]".into());
-        }
-        ensure_core(&home)?;
-        let reply = call(
-            &home,
-            Request::Note {
-                operation: "list".into(),
-                id: None,
-                text: None,
-                scope: None,
-                task: None,
-                lesson: None,
-            },
-        )?;
-        match reply {
-            Reply::Notes { notes } if args.get(2).map(String::as_str) != Some("--json") => {
-                let plain: Vec<_> = notes.into_iter().map(|l| l.note).collect();
-                match nunchiro_core::notes::quote(&plain) {
-                    block if block.is_empty() => println!("No note yet."),
-                    block => print!("{block}"),
-                }
-            }
-            reply => println!(
-                "{}",
-                serde_json::to_string(&reply).map_err(|e| e.to_string())?
-            ),
-        }
-        return Ok(());
+        return note_list(&home, &args);
     }
     // V2.5-35
     if args.first().map(String::as_str) == Some("board") {
@@ -1613,6 +1585,40 @@ fn parse(args: &[String]) -> Result<Request, String> {
         ["session", "start", tail @ ..] => parse_session_start(tail),
         _ => Err("unknown command; use --help".into()),
     }
+}
+
+/// `nunchiro note list [--json]`.
+fn note_list(home: &Path, args: &[String]) -> Result<(), String> {
+    if args.get(1).map(String::as_str) != Some("list") || args.len() > 3 {
+        return Err("usage: nunchiro note list [--json]".into());
+    }
+    ensure_core(home)?;
+    let reply = call(
+        home,
+        Request::Note {
+            operation: "list".into(),
+            id: None,
+            text: None,
+            scope: None,
+            task: None,
+            card: None,
+            lesson: None,
+        },
+    )?;
+    match reply {
+        Reply::Notes { notes } if args.get(2).map(String::as_str) != Some("--json") => {
+            let plain: Vec<_> = notes.into_iter().map(|l| l.note).collect();
+            match nunchiro_core::notes::quote(&plain) {
+                block if block.is_empty() => println!("No note yet."),
+                block => print!("{block}"),
+            }
+        }
+        reply => println!(
+            "{}",
+            serde_json::to_string(&reply).map_err(|e| e.to_string())?
+        ),
+    }
+    Ok(())
 }
 
 fn parse_session_start(tail: &[&str]) -> Result<Request, String> {

@@ -1,6 +1,6 @@
 // Keep the selected lessons as notes before approving the exact revision on the card.
 import { PLAIN } from '../plainText';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
 import { ErrorLine, rawError } from '../errors';
@@ -9,7 +9,7 @@ import { StrokeIcon } from '../settings/shell/NavIcon';
 import { DENY_NOTE_MAX, type Answer } from '../queue/answer';
 import { Select } from '../settings/shell/Row';
 import type { OnAnswer, T } from '../tree/DecisionLine';
-import type { Decision } from '../types';
+import type { Decision, Lesson } from '../types';
 import { areaOf, noteOp, scopeWords, type Scope, type ScopeKind } from './notes';
 import { Avatar, hue } from '../lead/LeadHead';
 import type { Seat } from '../lead/tasks';
@@ -20,15 +20,22 @@ type Review = { revision: string; pass: boolean; lead?: boolean; name: string };
 /** `who`: the name of the lead that asks (look v15 B: the card named only the task's seats). */
 export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T; who?: string }) {
   const ask = d.owner?.type === 'merge' ? d.owner : null;
-  const learned = ask?.learned ?? [];
-  const [kinds, setKinds] = useState<ScopeKind[]>(() => learned.map(() => 'project'));
-  const [dropped, setDropped] = useState<boolean[]>(() => learned.map(() => false));
+  // What the user chose, by the lesson's id: the list is what waits now. One on the task has its place, which stays.
+  const [kinds, setKinds] = useState<Record<string, ScopeKind>>({});
+  const [dropped, setDropped] = useState<Record<string, boolean>>({});
   // A yes refused after its notes were kept is tried again without keeping them twice.
-  const [kept, setKept] = useState<Set<number>>(new Set());
+  const [kept, setKept] = useState<Set<string>>(new Set());
   const [review, setReview] = useState<Review | null>(null);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [why, setWhy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // While the notes are kept one by one, the card stays as the user pressed it.
+  const shown = useRef<Lesson[]>([]);
+  if (!busy) shown.current = ask?.learned ?? [];
+  const learned = shown.current.map((l, at) => ({ ...l, at, key: l.id ?? `${at}`, kind: kinds[l.id ?? at] ?? 'project' }));
+  // The key of the buttons that answer for this list: another list makes new buttons, so a press that began on the old
+  // one does nothing.
+  const list = learned.map((l) => l.key).join(' ');
   const [err, setErr] = useState('');
   useEffect(() => {
     if (!ask) return;
@@ -43,20 +50,20 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
   }, [core, ask?.task, ask?.place]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!ask) return null;
 
-  const scopeOf = (i: number): Scope => {
-    const l = learned[i];
-    if (kinds[i] === 'me') return { kind: 'me' };
-    if (kinds[i] === 'role') return { kind: 'role', role: l.role };
+  const scopeOf = (l: (typeof learned)[number]): Scope => {
+    if (l.kind === 'me') return { kind: 'me' };
+    if (l.kind === 'role') return { kind: 'role', role: l.role };
     return { kind: 'project', project: ask.place, area: areaOf(l.cites) };
   };
-  const keeping = learned.map((_, i) => i).filter((i) => !dropped[i]);
-  const send = async (a: Answer, notes: number[]) => {
+  const keeping = learned.filter((l) => !dropped[l.key]);
+  const send = async (a: Answer, notes: typeof learned) => {
     setErr('');
     setBusy(true);
     try {
-      for (const i of notes.filter((i) => !kept.has(i))) {
-        await noteOp(core, { operation: 'keep', task: ask.task, lesson: i, scope: scopeOf(i) });
-        setKept((k) => new Set(k).add(i));
+      for (const l of notes.filter((l) => !kept.has(l.key))) {
+        const which = l.id ? { id: l.id } : { task: ask.task, card: d.id, lesson: l.at };
+        await noteOp(core, { operation: 'keep', ...which, scope: scopeOf(l) });
+        setKept((k) => new Set(k).add(l.key));
       }
       await onAnswer(d, a, a.type === 'allow_once');
     } catch (e) {
@@ -95,10 +102,10 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
       {learned.length > 0 && (
         <div className="mc-learned">
           <h4>{t('notes.merge.learned', { count: learned.length })}</h4>
-          {learned.map((l, i) => {
+          {learned.map((l) => {
             const area = areaOf(l.cites);
             return (
-              <div key={i} className="mc-lesson" data-dropped={dropped[i] || undefined}>
+              <div key={l.key} className="mc-lesson" data-dropped={dropped[l.key] || undefined}>
                 <div className="mc-words">
                   <p>{plain(l.text)}</p>
                   <small>
@@ -107,13 +114,13 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
                   </small>
                 </div>
                 {/* Look 1117 v11 B N11-S3-4: a closed choice; the three scopes stacked in the narrow sidebar read as an open menu. */}
-                <Select label={t('notes.scope.label')} value={kinds[i]} onChange={(v) => setKinds((k) => k.map((x, j) => (j === i ? (v as ScopeKind) : x)))}>
+                <Select label={t('notes.scope.label')} value={l.kind} onChange={(v) => setKinds((k) => ({ ...k, [l.key]: v as ScopeKind }))}>
                   <option value="project">{area ? t('notes.scope.projectArea', { project: t('notes.scope.project'), area: `${area}/` }) : t('notes.scope.project')}</option>
                   <option value="role">{scopeWords(t, { kind: 'role', role: l.role })}</option>
                   <option value="me">{t('notes.scope.me')}</option>
                 </Select>
-                <button type="button" className="btn mc-drop" aria-pressed={dropped[i]} aria-label={t(dropped[i] ? 'notes.merge.undrop' : 'notes.merge.drop', { text: plain(l.text) })} disabled={busy || kept.has(i)} onClick={() => setDropped((x) => x.map((v, j) => (j === i ? !v : v)))}>
-                  {dropped[i] ? <StrokeIcon name="undo" size={14} /> : <Icon name="x" size={14} />}
+                <button type="button" className="btn mc-drop" aria-pressed={!!dropped[l.key]} aria-label={t(dropped[l.key] ? 'notes.merge.undrop' : 'notes.merge.drop', { text: plain(l.text) })} disabled={busy || kept.has(l.key)} onClick={() => setDropped((x) => ({ ...x, [l.key]: !x[l.key] }))}>
+                  {dropped[l.key] ? <StrokeIcon name="undo" size={14} /> : <Icon name="x" size={14} />}
                 </button>
               </div>
             );
@@ -139,11 +146,11 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
         />
       )}
       <div className="dc-btns mc-btns">
-        <button type="button" className="b y" data-act="merge" disabled={busy} onClick={() => void send({ type: 'allow_once' }, keeping)}>
+        <button key={`merge ${list}`} type="button" className="b y" data-act="merge" disabled={busy} onClick={() => void send({ type: 'allow_once' }, keeping)}>
           {yes}
         </button>
         {learned.length > 0 && keeping.length > 0 && (
-          <button type="button" className="b" data-act="merge-only" disabled={busy} onClick={() => void send({ type: 'allow_once' }, [])}>
+          <button key={`only ${list}`} type="button" className="b" data-act="merge-only" disabled={busy} onClick={() => void send({ type: 'allow_once' }, [])}>
             {t('notes.merge.only')}
           </button>
         )}

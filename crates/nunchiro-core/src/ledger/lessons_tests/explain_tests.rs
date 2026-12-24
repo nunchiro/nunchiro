@@ -3,6 +3,7 @@ use super::*;
 use serde_json::json;
 
 const WAITS: &str = "this lesson already waits";
+const SESSION: &str = "session-of-the-builder";
 
 fn parts() -> Explain {
     Explain {
@@ -16,6 +17,7 @@ fn told(task: &str, text: &str, explain: Option<Explain>) -> Entry {
     Entry {
         evidence: Some("test_tax.py failed".into()),
         explain,
+        session: Some(SESSION.into()),
         ..entry(task, text, 2)
     }
 }
@@ -93,7 +95,7 @@ fn one_or_two_parts_are_refused_and_named() {
     assert_eq!(only("x", "y", ""), needs("--if-not"));
     assert_eq!(only("", "y", "z"), needs("--happened"));
     // An older window and an older core show the evidence, so the parts never come without it.
-    for evidence in [None, Some(" ".into())] {
+    for evidence in [None, Some(" ".into()), Some(" \u{FE0F}".into())] {
         let bare = Entry {
             evidence,
             ..told(&id, "A", Some(parts()))
@@ -107,15 +109,19 @@ fn one_or_two_parts_are_refused_and_named() {
 fn blank_parts_are_refused() {
     let home = home("parts-blank");
     let id = task(&home, "Tax");
-    let blank = Explain {
-        happened: " ".into(),
-        keep: "\n\t".into(),
-        leave: String::new(),
-    };
-    assert_eq!(
-        refused(&home, told(&id, "A", Some(blank))),
-        "not stored: the explanation needs --happened, --if-kept, --if-not too"
-    );
+    // U+FE0F is allowed after a space, and when the space is gone nothing of the part draws.
+    for nothing in [" ", "\n\t", "", " \u{FE0F}"] {
+        let blank = Explain {
+            happened: nothing.into(),
+            keep: nothing.into(),
+            leave: nothing.into(),
+        };
+        assert_eq!(
+            refused(&home, told(&id, "A", Some(blank))),
+            "not stored: the explanation needs --happened, --if-kept, --if-not too",
+            "{nothing:?}"
+        );
+    }
 }
 
 #[test]
@@ -181,6 +187,10 @@ fn an_older_lesson_shows_its_evidence() {
     assert_eq!(new["explain"], json!(parts()));
     // An agent reads both in `task lessons`.
     let said = list(&home, None).unwrap();
+    let merge = serde_json::to_string(&for_card(&home, &id)).unwrap();
+    for shown in [&card.to_string(), &said, &merge] {
+        assert!(shown.contains("new") && !shown.contains(SESSION), "{shown}");
+    }
     assert_eq!(said.matches("evidence: test_tax.py failed").count(), 2);
     assert_eq!(said.matches("what happened: ").count(), 1, "{said}");
     for part in [parts().happened, parts().keep, parts().leave] {
@@ -202,7 +212,11 @@ fn no_brief_and_no_note_has_a_part() {
 fn the_same_words_with_parts_fill_an_empty_entry_once() {
     let home = home("parts-fill");
     let id = task(&home, "Tax");
-    add(&home, entry(&id, "A", 2)).unwrap();
+    let bare = Entry {
+        evidence: None,
+        ..told(&id, "A", None)
+    };
+    add(&home, bare).unwrap();
     let before = one(&home);
     assert_eq!(refused(&home, told(&id, "A", None)), WAITS);
     let mut again = told(&id, " A ", Some(parts()));
@@ -275,12 +289,164 @@ fn a_lesson_of_a_week_takes_no_parts_later() {
 }
 
 #[test]
-fn another_seat_cannot_fill_the_parts() {
+fn another_session_of_the_same_name_cannot_fill_the_parts() {
     let home = home("parts-seat");
     let id = task(&home, "Tax");
-    add(&home, told(&id, "A", None)).unwrap();
-    let mut other = told(&id, "A", Some(parts()));
-    other.lesson.name = "Reviewer · tax".into();
-    assert_eq!(refused(&home, other), WAITS);
-    add(&home, told(&id, "A", Some(parts()))).unwrap();
+    let by = |session: Option<&str>, text: &str, explain| Entry {
+        session: session.map(Into::into),
+        ..told(&id, text, explain)
+    };
+    add(&home, by(Some("s1"), "A", None)).unwrap();
+    for other in [Some("s2"), None] {
+        assert_eq!(refused(&home, by(other, "A", Some(parts()))), WAITS);
+    }
+    // An entry of an older app says no session, so nobody can show that it is theirs.
+    add(&home, by(None, "B", None)).unwrap();
+    assert!(file(&home)["waiting"][1].get("session").is_none());
+    for any in [Some("s1"), None] {
+        assert_eq!(refused(&home, by(any, "B", Some(parts()))), WAITS);
+    }
+    assert_eq!(
+        add(&home, by(Some("s1"), "A", Some(parts()))).unwrap(),
+        "l1"
+    );
+}
+
+#[test]
+fn a_broken_explanation_reads_as_none_and_loses_nothing_else() {
+    let home = home("parts-broken");
+    let id = task(&home, "Tax");
+    for text in ["answered", "broken", "whole"] {
+        add(&home, told(&id, text, Some(parts()))).unwrap();
+    }
+    weekly(&home, 1, |_| true).unwrap();
+    decline(&home, "l1", no(&home, "l1")).unwrap();
+    let good = file(&home);
+    for broken in [
+        json!({"keep": 42}),
+        json!("bad"),
+        json!(null),
+        json!([]),
+        json!({"happened": "x", "keep": "y"}),
+        json!({"happened": "x", "keep": " ", "leave": "z"}),
+        json!({"happened": "x", "keep": "\u{FE0F}", "leave": "z"}),
+    ] {
+        let mut now = good.clone();
+        now["waiting"][0]["explain"] = broken.clone();
+        now["weeks"][0]["items"][0]["answer"]["entry"]["explain"] = broken.clone();
+        std::fs::write(home.join("notes.json"), now.to_string()).unwrap();
+        // The answer is still there to undo, and each lesson has its evidence.
+        undo(&home, "l1", no(&home, "l1")).unwrap_or_else(|e| panic!("{broken}: {e}"));
+        let mut all = Notes::open(&home).waiting().unwrap();
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        let got: Vec<_> = all
+            .iter()
+            .map(|e| (e.lesson.text.as_str(), e.explain.clone()))
+            .collect();
+        let want = [
+            ("answered", None),
+            ("broken", None),
+            ("whole", Some(parts())),
+        ];
+        assert_eq!(got, want, "{broken}");
+        assert!(
+            all.iter()
+                .all(|e| e.evidence.as_deref() == Some("test_tax.py failed"))
+        );
+    }
+}
+
+#[test]
+fn a_password_in_an_address_is_masked() {
+    let home = home("parts-address");
+    let id = task(&home, "Tax");
+    let e = Explain {
+        happened: "See (https://alice:demo123@example.org/a?b=1&c=2).".into(),
+        keep: "ssh://alice:demo123@example.org,https://bob:demo123@example.org fails.".into(),
+        leave: "https://example.org/@team and ann@example.org stay.".into(),
+    };
+    let long = Entry {
+        // The cut at 300 characters is inside the password.
+        evidence: Some(format!(
+            "{} https://alice:demo123@example.org",
+            "x".repeat(280)
+        )),
+        ..told(&id, "A", Some(e))
+    };
+    add(&home, long).unwrap();
+    let raw = String::from_utf8(bytes(&home)).unwrap();
+    assert!(!raw.contains("demo"), "{raw}");
+    let stored = one(&home).explain.unwrap();
+    let want = Explain {
+        happened: format!("See (https://alice:{REDACTED}@example.org/a?b=1&c=2)."),
+        keep: format!("{REDACTED} fails."),
+        leave: "https://example.org/@team and ann@example.org stay.".into(),
+    };
+    assert_eq!(stored, want);
+}
+
+#[test]
+fn of_two_fills_at_the_same_moment_one_wins() {
+    let home = home("parts-race");
+    let id = task(&home, "Tax");
+    let text = |n: usize| format!("lesson {n}");
+    for n in 0..20 {
+        add(&home, told(&id, &text(n), None)).unwrap();
+    }
+    let start = std::sync::Barrier::new(2);
+    let fill = |who: &str| -> Vec<bool> {
+        start.wait();
+        let one = |n| {
+            let mine = Explain {
+                happened: who.into(),
+                ..parts()
+            };
+            let done = add(&home, told(&id, &text(n), Some(mine)));
+            assert!(done == Ok(format!("l{}", n + 1)) || done == Err(WAITS.into()));
+            done.is_ok()
+        };
+        (0..20).map(one).collect()
+    };
+    let [first, second] = std::thread::scope(|s| {
+        let fill = &fill;
+        let both = ["first", "second"].map(|who| s.spawn(move || fill(who)));
+        both.map(|t| t.join().unwrap())
+    });
+    let all = Notes::open(&home).waiting().unwrap();
+    assert_eq!(all.len(), 20, "nothing doubled");
+    for (n, e) in all.iter().enumerate() {
+        assert_ne!(first[n], second[n], "{n}");
+        let winner = if first[n] { "first" } else { "second" };
+        assert_eq!(e.explain.as_ref().unwrap().happened, winner, "{n}");
+    }
+}
+
+#[test]
+fn a_fill_and_the_weekly_choice_at_the_same_moment_agree() {
+    for _ in 0..10 {
+        let home = home("parts-choice");
+        let id = task(&home, "Tax");
+        add(&home, told(&id, "A", None)).unwrap();
+        let start = std::sync::Barrier::new(2);
+        let filled = std::thread::scope(|s| {
+            let fill = s.spawn(|| {
+                start.wait();
+                add(&home, told(&id, "A", Some(parts())))
+            });
+            start.wait();
+            weekly(&home, 1, |_| true).unwrap();
+            fill.join().unwrap()
+        });
+        // The fill came first and the week shows it, or the week came first and the fill was refused.
+        let after = one(&home);
+        assert!(after.shown.is_some());
+        assert_eq!(
+            file(&home)["weeks"][0]["items"].as_array().unwrap().len(),
+            1
+        );
+        match filled {
+            Ok(_) => assert_eq!(after.explain, Some(parts())),
+            Err(why) => assert_eq!((why.as_str(), after.explain), (WAITS, None)),
+        }
+    }
 }

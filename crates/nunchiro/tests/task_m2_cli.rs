@@ -889,10 +889,11 @@ fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
     let h = &guard.home;
     let p = proj.to_str().unwrap();
     ok_cli(h, &["task", "new", "Tax", "--project", p]);
-    let learn = |more: &[&str]| {
-        let base = ["task", "learn", "Money is cents.", "--task", "t1"];
+    let learn_as = |text: &str, more: &[&str]| {
+        let base = ["task", "learn", text, "--task", "t1"];
         cli(h, &[&base[..], &["--project", p], more].concat())
     };
+    let learn = |more: &[&str]| learn_as("Money is cents.", more);
     let waiting = || -> Value {
         let file = fs::read(h.join("notes.json")).unwrap();
         serde_json::from_slice::<Value>(&file).unwrap()["waiting"].clone()
@@ -917,11 +918,21 @@ fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
         "--if-not",
         "A sum can be wrong.",
     ];
+    // This shell is no session, so it cannot show that the first lesson is its own.
     let (ok, _, err) = learn(&[some, rest].concat());
+    assert!(!ok && err.contains("this lesson already waits"), "{err}");
+    let (ok, _, err) = learn_as("Sums are cents.", &[some, rest].concat());
     assert!(ok && !err.contains("same command again"), "{err}");
-    assert_eq!(waiting().as_array().unwrap().len(), 1);
+    assert_eq!(waiting().as_array().unwrap().len(), 2);
+    // Only `learn` knows the three.
+    for option in ["--happened", "--if-kept", "--if-not"] {
+        let (ok, _, err) = cli(h, &["task", "drop", "t1", option, "typo", "--project", p]);
+        let unknown = format!("unknown task option {option}");
+        assert!(!ok && err.contains(&unknown), "{err}");
+    }
+    assert_eq!(waiting().as_array().unwrap().len(), 2, "t1 is still open");
     assert_eq!(
-        waiting()[0]["explain"],
+        waiting()[1]["explain"],
         serde_json::json!({"happened": "It failed.", "keep": "Sums are right.", "leave": "A sum can be wrong."})
     );
 }

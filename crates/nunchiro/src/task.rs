@@ -96,7 +96,7 @@ const REMOVED: [&str; 4] = [
 ];
 pub const BAD_REQUEST: &str =
     "--request is only supported on task new, task settle, task staff and task review";
-const UNEXPLAINED: &str = "Stored. The user will see no explanation. Run the same command again with --happened, --if-kept and --if-not, in plain words for a reader who does not know the code. They need --evidence too. --happened states the concrete proof: what failed, what was seen. The other two say \"can\" where the effect is not sure.";
+const UNEXPLAINED: &str = "Stored. The user will see no explanation. Run the same command again from this session with --happened, --if-kept and --if-not, in plain words for a reader who does not know the code. They need --evidence too. --happened states the concrete proof: what failed, what was seen. The other two say \"can\" where the effect is not sure.";
 pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|save|one-plan|all-plans|quality-boost> --why <reason>";
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
     if args[0] == "task" {
@@ -165,10 +165,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     };
     let (mut id, mut text, mut accept, mut project, mut path, mut session) =
         (None, String::new(), vec![], None, None, None);
-    let (mut cites, mut evidence, mut explain) = (None, None, None::<Box<Explain>>);
+    let (mut cites, mut evidence, learn) = (None, None, operation == "learn");
     let (mut prompt, mut level, mut effort) = (None, None, None);
     let (mut who, mut due, mut account) = (None, None, None); // tickets 1003, 1120
-    let (mut after, mut none) = (vec![], false);
+    let (mut after, mut none, mut explain) = (vec![], false, None::<Box<Explain>>);
     let (mut parent, mut reference, mut request_id, mut receipt) = (None, None, None, None);
     // Ticket 1095: `task package`.
     let (mut when, mut images, mut kind, mut approved) = (None, vec![], None, false);
@@ -191,9 +191,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--task" => id = Some(value()?),
             "--cites" => cites = Some(value()?),
             "--evidence" => evidence = Some(value()?),
-            "--happened" => explain.get_or_insert_default().happened = value()?,
-            "--if-kept" => explain.get_or_insert_default().keep = value()?,
-            "--if-not" => explain.get_or_insert_default().leave = value()?,
+            "--happened" if learn => explain.get_or_insert_default().happened = value()?,
+            "--if-kept" if learn => explain.get_or_insert_default().keep = value()?,
+            "--if-not" if learn => explain.get_or_insert_default().leave = value()?,
             "--prompt" => prompt = Some(value()?),
             "--who" => who = Some(value()?),
             "--due" => due = Some(value()?),
@@ -282,7 +282,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let list = matches!(operation.as_str(), "list" | "list-all");
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
-    let unexplained = operation == "learn" && explain.is_none();
+    let unexplained = learn && explain.is_none();
     let item = super::task_m2::new_item_params(&operation, parent, reference, request_id, receipt)?;
     super::ensure_core(home)?;
     let reply = super::call(

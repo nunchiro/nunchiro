@@ -8,7 +8,7 @@
 //!
 //! An older core wrote lessons on the task (`Task.learned`). They stay there as long as the ledger keeps the task, and
 //! are kept from its merge card (`notes::serve`).
-use super::redact::sanitize_line;
+use super::redact::{REDACTED, redact_url, sanitize_line};
 use super::{Ledger, Lesson, Task, TaskAsk, View, Who, ops};
 use crate::notes::{self, Note, Notes, Scope, Stored};
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,6 @@ pub(crate) enum Outside {
 /// and go to no brief and no note.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(default)]
 pub struct Explain {
     /// `--happened`.
     pub happened: String,
@@ -70,8 +69,15 @@ pub(crate) struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
     /// None: the agent wrote none, and nobody makes one from the evidence.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "whole"
+    )]
     pub explain: Option<Explain>,
+    /// The session that proposed it: two of them can have the same name. It goes to no card and no list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     #[serde(default)]
     pub outside: Outside,
     /// The number of its last choice for a week, higher for a later one. None: never shown.
@@ -317,6 +323,32 @@ pub(crate) fn sweep(home: &Path) -> Result<(), String> {
     Notes::open(home).change(|_| Ok(())).map(drop)
 }
 
+/// Whether a reader sees anything of it.
+fn visible(said: &str) -> bool {
+    said.chars()
+        .any(|c| !c.is_whitespace() && crate::delivery::shown(c))
+}
+
+/// Three parts that say something, or none: a broken one in the file makes no other lesson unreadable.
+fn whole<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<Option<Explain>, D::Error> {
+    let stored = serde_json::Value::deserialize(stored)?;
+    let read = serde_json::from_value::<Explain>(stored).ok();
+    Ok(read.filter(|e| [&e.happened, &e.keep, &e.leave].iter().all(|p| visible(p))))
+}
+
+/// `sanitize_line`, and no password in an address (`https://user:password@host`). Cut last: half a password would stay.
+fn cleaned(said: &str, max: usize) -> String {
+    let line = sanitize_line(said, usize::MAX);
+    let word = |w: &str| match w.matches("://").count() {
+        0 => w.to_string(),
+        // Nobody can tell where a password ends between two addresses, so nothing of the word stays.
+        n if n > 1 && w.contains('@') => REDACTED.to_string(),
+        _ => redact_url(w),
+    };
+    let words: Vec<String> = line.split(' ').map(word).collect();
+    words.join(" ").chars().take(max).collect()
+}
+
 /// The parts as they are stored. One that is too long is refused, not cut: half a sentence can say the opposite. The
 /// limit counts what the agent wrote, so a masked secret makes no part too long.
 fn explained(mut e: Explain, evidence: bool) -> Result<Explain, String> {
@@ -328,8 +360,8 @@ fn explained(mut e: Explain, evidence: bool) -> Result<Explain, String> {
         if said.chars().count() > PART_MAX {
             return Err(format!("{option} is longer than {PART_MAX} characters"));
         }
-        *said = sanitize_line(said, usize::MAX);
-        if said.is_empty() {
+        *said = cleaned(said, usize::MAX);
+        if !visible(said) {
             missing.push(option);
         }
     }
@@ -341,8 +373,8 @@ fn explained(mut e: Explain, evidence: bool) -> Result<Explain, String> {
 }
 
 /// A new proposal for an open task, and its id. The project is the task's as it is stored now, not as the caller saw it.
-/// The same words again, now with the parts, give them to the entry that waits: only from the seat that proposed it, and
-/// only before a week shows it.
+/// The same words again, now with the parts, give them to the entry that waits: only from the session that proposed it,
+/// and only before a week shows it.
 pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
     entry.lesson.text = sanitize_line(&entry.lesson.text, notes::TEXT_MAX);
     if entry.lesson.text.is_empty() {
@@ -351,8 +383,8 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
     entry.lesson.cites = entry.lesson.cites.as_deref().and_then(notes::inside);
     entry.evidence = entry
         .evidence
-        .map(|e| sanitize_line(&e, notes::TEXT_MAX))
-        .filter(|e| !e.is_empty());
+        .map(|e| cleaned(&e, notes::TEXT_MAX))
+        .filter(|e| visible(e));
     if let Some(e) = entry.explain.take() {
         entry.explain = Some(explained(e, entry.evidence.is_some())?);
     }
@@ -369,7 +401,7 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
         let mut answers = s.weeks.iter().flat_map(|w| &w.items);
         if let Some(old) = s.waiting.iter_mut().find(|e| same(e)) {
             let shown = old.shown.is_some() || answers.any(|i| i.id == old.id);
-            let own = old.lesson.name == entry.lesson.name;
+            let own = entry.session.is_some() && old.session == entry.session;
             if shown || !own || old.explain.is_some() || entry.explain.is_none() {
                 return Err("this lesson already waits".into());
             }
@@ -460,6 +492,7 @@ pub(super) fn propose(
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
         explain: ask.explain.as_deref().cloned(),
+        session: who.session.clone(),
         outside,
         shown: None,
     };

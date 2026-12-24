@@ -5348,21 +5348,23 @@
       "description": "The lesson for a user who does not know the code: words of the agent, plain text only. They come whole or not at all,\nand go to no brief and no note.",
       "properties": {
         "happened": {
-          "default": "",
           "description": "`--happened`.",
           "type": "string"
         },
         "keep": {
-          "default": "",
           "description": "`--if-kept`.",
           "type": "string"
         },
         "leave": {
-          "default": "",
           "description": "`--if-not`.",
           "type": "string"
         }
       },
+      "required": [
+        "happened",
+        "keep",
+        "leave"
+      ],
       "type": "object"
     },
     "ExplainResult": {

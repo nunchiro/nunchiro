@@ -54,6 +54,7 @@ fn entry(task: &str, text: &str, at: u64) -> Entry {
         family: Some("claude".into()),
         evidence: None,
         explain: None,
+        session: None,
         outside: Outside::None,
         shown: None,
     }

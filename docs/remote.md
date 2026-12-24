@@ -55,9 +55,11 @@ installs, enables and restarts nothing there.
 - **ControlMaster.** The first owner snapshot (the window, or `nunchiro snapshot` outside every session) starts one
   OpenSSH ControlMaster per alias, owned by the local core. Its options go on the command line with `-o` only
   (`ControlMaster=yes`, `ControlPersist=no`, `ServerAliveInterval=15`, `ServerAliveCountMax=2`, `ControlPath=…`) next
-  to the three above; your ssh config is read as always and never written, and no `-F` is passed. A session token's
-  snapshot never starts one. The master and its process group end with the core; when the core dies its stdin
-  closes and the remote relay exits.
+  to the three above; your ssh config is read as always and never written. The master has read it, so a request that
+  rides the master skips it (`-F none`) and never connects by itself (`ProxyCommand=/usr/bin/false`): when the master
+  has just died, that request fails. With no control socket, a request opens its own connection with your settings. A
+  session token's snapshot never starts one. The master and its process group end with the core; when the core dies
+  its stdin closes and the remote relay exits.
 - **ControlPath.** `NUNCHIRO_HOME/mux/<n>`, where `<n>` counts this core's channels (no two aliases share a socket,
   and the path stays under the macOS 103-byte socket limit). The `mux` folder is created with mode 0700. If it exists
   as a symlink, is owned by another user, or has any other mode, the channel is refused (state `down`) and the folder

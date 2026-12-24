@@ -30,24 +30,33 @@ impl Harness {
         // Codex's config lists the project (this home) as trusted, as a folder the owner works in is: a Codex seat
         // there asks no folder question and takes its first message at once. `unlist` takes the entry away.
         home::codex_lists(&home.join("codex-data"), &home);
+        let core = Self::serve(&home, settle_ms, envs);
+        Self { home, core }
+    }
+    /// The core is gone at once, as in an update or a crash, and a new one takes its sessions over.
+    fn replace_core(&mut self, settle_ms: Option<u64>, envs: &[(&str, &str)]) {
+        self.core.kill().unwrap();
+        self.core.wait().unwrap();
+        self.core = Self::serve(&self.home, settle_ms, envs);
+    }
+    fn serve(home: &std::path::Path, settle_ms: Option<u64>, envs: &[(&str, &str)]) -> Child {
         let mut command = Self::env(
             home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro")),
-            &home,
+            home,
         );
         if let Some(ms) = settle_ms {
             command.env("NUNCHIRO_SETTLE_MS", ms.to_string());
         }
         command.envs(envs.iter().copied());
         let core = command.arg("serve").spawn().unwrap();
-        let h = Self { home, core };
         let until = Instant::now() + Duration::from_secs(30);
-        while !h.home.join("core.token").exists()
-            || UnixStream::connect(h.home.join("core.sock")).is_err()
+        while !home.join("core.token").exists()
+            || UnixStream::connect(home.join("core.sock")).is_err()
         {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(20));
         }
-        h
+        core
     }
     fn env(mut c: Command, home: &std::path::Path) -> Command {
         c.env("NUNCHIRO_HOME", home)
@@ -1163,4 +1172,75 @@ fn a_forged_worktree_pointer_does_not_open_the_codex_start_gate() {
     }
     let (id, send) = h.early_brief(h.slow_codex_in(&real, None, &[]));
     h.until(|| h.row(&id, &send)["status"] == "delivered");
+}
+
+/// A seat of the fixture that draws only what changed, with `typed` in its input box. It has worked for so long that
+/// the output its holder keeps no longer holds the whole screen, and a new core has just taken it over.
+fn taken_over_after_long_work(typed: &str) -> (Harness, String) {
+    let path = format!(
+        "{}/tests/fixtures/changed-lines:{}",
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::var("PATH").unwrap()
+    );
+    let envs = [("PATH", path.as_str())];
+    let mut h = Harness::with_env(Some(300), &envs);
+    let id = h.agent("claude", &[]);
+    h.owner(json!({"op":"resize","id":id,"cols":120,"rows":40}))
+        .unwrap();
+    h.until(|| sizes(&h, &id).last() == Some(&json!([120, 40])));
+    if !typed.is_empty() {
+        h.owner(json!({"op":"send_text","id":id,"text":typed}))
+            .unwrap();
+        h.until(|| h.screen(&id).contains(typed));
+    }
+    fs::write(h.home.join("flood"), "60000").unwrap(); // about 1.8 MB of output; with 100 nothing is lost
+    home::wait_for("the long work ends", Duration::from_secs(60), || {
+        !h.home.join("flood").exists()
+    });
+    h.replace_core(Some(300), &envs);
+    (h, id)
+}
+/// Every line the fixture recorded under `name`.
+fn recorded(h: &Harness, name: &str, id: &str) -> Vec<Value> {
+    fs::read_to_string(h.home.join(format!("{name}-{id}.jsonl")))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+fn sizes(h: &Harness, id: &str) -> Vec<Value> {
+    recorded(h, "sizes", id)
+}
+
+/// Claude writes only the lines that changed, so the output kept for a new core can lack its input box: the box was
+/// drawn once, long ago. The core then found no box: a prompt waited for ever, or its Enter was dropped.
+#[test]
+fn a_prompt_goes_in_after_a_new_core_took_a_long_session_over() {
+    let (h, id) = taken_over_after_long_work("");
+    let send = h.taken(json!({"op":"agent_prompt","id":id,"text":"go on"}))["send"].clone();
+    home::wait_for("the prompt goes in", Duration::from_secs(8), || {
+        recorded(&h, "submits", &id) == [json!("go on")]
+    });
+    h.until(|| h.row(&id, &send)["status"] == "delivered");
+    let screen = h.screen(&id);
+    assert!(
+        screen.contains("auto mode on (shift+tab to cycle)"),
+        "{screen}"
+    );
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+}
+
+/// The redraw after a takeover types nothing: words the user left in the box stay there, unsent.
+#[test]
+fn a_takeover_leaves_the_users_words_in_the_box() {
+    let (h, id) = taken_over_after_long_work("my own words");
+    home::wait_for("the box is read again", Duration::from_secs(8), || {
+        let screen = h.screen(&id);
+        screen.contains("❯ my own words") && screen.contains("auto mode on")
+    });
+    h.until(|| sizes(&h, &id).last() == Some(&json!([120, 40])));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(h.reads(&id), ["my own words"]);
+    assert_eq!(recorded(&h, "submits", &id), Vec::<Value>::new());
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
 }

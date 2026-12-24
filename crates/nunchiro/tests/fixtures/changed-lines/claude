@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Claude fixture that draws as Claude does: the whole screen at its start and when its terminal has another size than
+it drew for, and only what changed in between. A `flood` file holds a number: it changes its status line that
+often. It records every stdin read, every submit and every size it drew for."""
+import json, os, select, signal, sys, tty
+
+if '--version' in sys.argv:
+    print('2.1.357 (Claude Code)')
+    raise SystemExit
+home, session = os.environ['NUNCHIRO_HOME'], os.environ['NUNCHIRO_SESSION']
+flood = os.path.join(home, 'flood')
+typed, drawn = '', None
+
+
+def record(name, value):
+    with open(os.path.join(home, f'{name}-{session}.jsonl'), 'a') as f:
+        f.write(json.dumps(value) + '\n')
+
+
+def write(text):
+    data = text.encode()
+    while data:
+        data = data[os.write(1, data):]
+
+
+def draw_all():
+    global drawn
+    size = os.get_terminal_size(0)
+    if size == drawn:  # as Node's tty: a signal without a new size is no resize
+        return
+    drawn = size
+    record('sizes', [size.columns, size.lines])
+    rule = '─' * size.columns
+    write(f'\x1b[?2004h\x1b[2J\x1b[HWelcome back\x1b[{size.lines - 4};1H{rule}\r\n❯ {typed}\r\n{rule}\r\n'
+          '  ⏵⏵ auto mode on (shift+tab to cycle)')
+
+
+def draw_box():
+    write(f'\x1b[{drawn.lines - 3};3H{typed}\x1b[K')
+
+
+tty.setraw(0)
+wake, woken = os.pipe()
+os.set_blocking(woken, False)
+signal.set_wakeup_fd(woken)
+signal.signal(signal.SIGWINCH, lambda *_: None)
+draw_all()
+while True:
+    ready, _, _ = select.select([0, wake], [], [], 0.05)
+    if wake in ready:
+        os.read(wake, 1024)
+        draw_all()
+    if 0 in ready:
+        data = os.read(0, 65536)
+        if not data:
+            break
+        record('reads', data.decode())
+        if data == b'\r':
+            record('submits', typed)
+            typed = ''
+        else:
+            typed += data.decode().replace('\x1b[200~', '').replace('\x1b[201~', '')
+        draw_box()
+    if os.path.exists(flood):
+        with open(flood) as f:
+            changes = int(f.read())
+        for n in range(changes):
+            write(f'\x1b[3;1H✻ Working {n:06}\x1b[K')
+        write('\x1b[3;1H\x1b[K')
+        os.remove(flood)

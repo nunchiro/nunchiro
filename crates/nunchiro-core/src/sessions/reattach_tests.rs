@@ -1381,7 +1381,7 @@ fn a_nearly_full_queue_file_leaves_its_room_to_the_writes_a_start_needs() {
 }
 
 /// A holder at `socket` that answers the attach for `agent` and nothing after it; it tells each request it gets.
-fn silent_holder(socket: &Path, agent: u32) -> std::sync::mpsc::Receiver<u8> {
+pub(super) fn silent_holder(socket: &Path, agent: u32) -> std::sync::mpsc::Receiver<u8> {
     use crate::holder::frame;
     let _ = fs::remove_file(socket);
     let listener = UnixListener::bind(socket).unwrap();

@@ -38,6 +38,8 @@ pub struct Observer {
     /// An agent that draws nothing after the resize (no SIGWINCH reached it, or it saw no change) leaves the terminal
     /// showing this: `Sessions::tick` puts it back once the redraw's time is over.
     pub unredrawn: Option<(screen::Screen, Instant)>,
+    /// Set when a core took this running session over, until the agent has drawn its whole screen again.
+    pub redraw: Option<Redraw>,
     /// Look 11-17 v5 item 1: when the tick last looked for a question on an unchanged screen with no card for it.
     pub reread: Option<Instant>,
     /// L6-3: last `(pty_end, checked_at)` when the ended-agent marker file was probed without seeing a marker.
@@ -82,6 +84,42 @@ pub struct Observer {
     /// Idle CPU: set once the agent itself told its session id, which ends the Codex identity watch (`identity::watch`).
     pub identified: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
+/// The full redraw a new core asks of a session it took over. An agent writes only the lines that change and its holder
+/// keeps the newest `REPLAY_BYTES` of output, so the screen read from those can lack the input box. Only another size
+/// makes the agent draw everything: one row less, then its own size again (`send::redraw_taken_over`).
+pub struct Redraw {
+    /// The size (cols, rows) the terminal gets back: its own, or one a window asked for and the holder left unanswered.
+    pub size: (u16, u16),
+    /// When the last resize was made; `None` before the first.
+    pub asked: Option<Instant>,
+    /// The resizes made so far, also those that failed.
+    pub tries: u8,
+    /// The terminal has its own size again.
+    pub back: bool,
+    /// A card waits on this session: its question stays as it is, and the redraw comes after it.
+    pub card: bool,
+    /// The last look left output unread.
+    pub unread: bool,
+}
+impl Redraw {
+    /// `None` for a kind whose input box the core does not read, or a size it cannot read or `Pty::resize` refuses.
+    pub(crate) fn of(kind: crate::api::AgentKind, size: Option<(u16, u16)>) -> Option<Self> {
+        use crate::api::AgentKind::{Claude, Codex};
+        let size = size.filter(|s| matches!(s, (1..=500, 2..=300)))?;
+        matches!(kind, Claude | Codex).then_some(Self {
+            size,
+            asked: None,
+            tries: 0,
+            back: false,
+            card: false,
+            unread: false,
+        })
+    }
+}
+/// How long an agent may take to draw its input box after one of these resizes.
+pub(crate) const REDRAW_WAIT: Duration = Duration::from_secs(5);
+/// The redraw is given up after this many resizes, so 20 s after the first at the latest.
+pub(crate) const REDRAW_TRIES: u8 = 4;
 /// An interrupt key the core wrote: the screen may end the turn it stopped, and no other.
 pub struct Interrupt {
     until: Instant,
@@ -138,6 +176,7 @@ impl Default for Observer {
             trusted: None,
             recheck: false,
             unredrawn: None,
+            redraw: None,
             reread: None,
             marker_check: None,
             interrupted: None,
@@ -155,6 +194,17 @@ impl Default for Observer {
     }
 }
 impl Observer {
+    /// `screen` is not what the terminal shows while output is `unread` or the redraw after a takeover is not done.
+    pub(crate) fn read_to(&mut self, unread: bool) {
+        self.behind = unread || self.redraw.as_ref().is_some_and(|r| !r.card);
+        if let Some(redraw) = &mut self.redraw {
+            redraw.unread = unread;
+        }
+    }
+    /// Whether that redraw is the only reason why the screen is not current.
+    pub(crate) fn only_redraws(&self) -> bool {
+        self.redraw.as_ref().is_some_and(|r| !r.unread)
+    }
     /// CHAT-PERMCHIP: a new Claude start whose input box has not shown yet, until the quiet or the silent time ends it.
     pub(crate) fn starting(&self) -> bool {
         self.before_box

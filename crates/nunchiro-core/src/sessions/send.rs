@@ -92,17 +92,32 @@ impl Sessions {
     }
     pub(super) fn resize_pty(&mut self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
         // A same-size resize raises no SIGWINCH, so the agent never redraws: blanking the screen would leave it blank.
-        let same = self.entry(id)?.pty_size == Some((cols, rows));
+        let entry = self.entry(id)?;
+        let same = entry.pty_size == Some((cols, rows));
+        let unread = entry.observer.behind && !entry.observer.only_redraws();
         let live = self.live(id)?;
-        if same {
-            return Ok(());
-        }
-        if let Err(e) = live.resize(cols, rows) {
+        if !same && let Err(e) = live.resize(cols, rows) {
             // A holder reply timeout can leave the real size changed or not: unknown, so the next resize is a real one.
-            self.entry(id)?.pty_size = None;
+            let entry = self.entry(id)?;
+            entry.pty_size = None;
+            // So the redraw after a takeover must not set the old size again: its way back goes to this size, and one
+            // that has made no step ends.
+            if let Some(to) = waiting::Redraw::of(entry.meta.kind, Some((cols, rows))) {
+                let stepped = entry.observer.redraw.take().filter(|r| r.asked.is_some());
+                entry.observer.redraw = stepped.map(|r| waiting::Redraw { size: to.size, ..r });
+                entry.observer.read_to(unread);
+            }
             return Err(e);
         }
         let entry = self.entry(id)?;
+        // A window's size ends the redraw after a takeover, which would set the old size again (its own resizes come
+        // with `redraw` taken out). The size the terminal had already makes no agent draw, so it ends nothing.
+        let had = |r: &waiting::Redraw| r.size == (cols, rows) && (r.asked.is_none() || r.back);
+        entry.observer.redraw = entry.observer.redraw.take().filter(had);
+        entry.observer.read_to(unread); // current at once when it ends here
+        if same {
+            return Ok(());
+        }
         entry.pty_size = Some((cols, rows));
         let old = std::mem::replace(
             &mut entry.observer.screen,
@@ -145,7 +160,7 @@ impl Sessions {
         if e.meta.kind == AgentKind::Shell || e.acp.is_some() || e.agent_ended {
             return Ok(());
         }
-        self.current(id)?;
+        all_read(self, id)?;
         for p in self.queue.items() {
             if p.session_id != id
                 || !matches!(
@@ -179,7 +194,7 @@ impl Sessions {
         if entry.acp.is_some() || !matches!(entry.meta.kind, AgentKind::Claude | AgentKind::Codex) {
             return Ok(false);
         }
-        self.current(id)?;
+        all_read(self, id)?;
         let entry = self.entry(id)?;
         let on_screen = entry
             .observer
@@ -441,9 +456,12 @@ impl Sessions {
         }
         let snapshot = self.snapshot_session(&meta);
         let interrupt = interrupt_key(&keys);
-        if !interrupt {
-            self.current(id)?; // v1a-19 r2
+        if mode_key {
+            self.current(id)?;
+        } else if !interrupt {
+            all_read(self, id)?; // v1a-19 r2
         }
+        let redrawing = self.entry(id)?.observer.only_redraws();
         if !interrupt && crate::delivery::blocked(&snapshot.pending) {
             return Err("agent_blocked".into());
         }
@@ -475,6 +493,7 @@ impl Sessions {
                 && !waiting
                 && !unread
                 && !behind
+                && !redrawing
                 && !gap;
         if mode_key && !ready {
             return Err("agent is not at its composer (busy); shift+tab not queued".into());
@@ -588,7 +607,7 @@ impl Sessions {
             return acp_steer::acp_steer(self, sender, id, text);
         }
         crate::delivery::check_text(meta.kind, &text)?;
-        self.current(id)?;
+        all_read(self, id)?;
         // Nothing to interrupt: the queue already goes in now.
         let snapshot = self.snapshot_session(&meta);
         if !snapshot.attention.working {
@@ -810,7 +829,7 @@ impl Sessions {
         if self.entry(id)?.acp.is_some() {
             return self.send(sender, id, String::new(), keys, false);
         }
-        self.current(id)?; // v1a-19 r2
+        all_read(self, id)?; // v1a-19 r2
         let decision = self
             .queue
             .items()
@@ -873,6 +892,14 @@ impl Sessions {
     }
 }
 
+/// `Sessions::current` for a message, an answer or a key: the redraw after a takeover alone refuses none of them. A
+/// message waits for its end in the queue.
+pub(super) fn all_read(sessions: &mut Sessions, id: &str) -> Result<(), String> {
+    if sessions.entry(id)?.observer.only_redraws() {
+        return Ok(());
+    }
+    sessions.current(id)
+}
 pub(super) fn interrupt_key(keys: &[String]) -> bool {
     matches!(keys, [k] if matches!(k.to_ascii_lowercase().as_str(), "esc" | "escape" | "ctrl+c"))
 }
@@ -1168,8 +1195,15 @@ fn composer_send_text(
         sessions.entry(id)?.delivery.held_enter = true;
         return Ok(Some(Reply::Ack));
     }
-    // UX-MID-01 §5.3: hold composer text before raw paste while a model switch is due or applying.
-    if next_switch::input_held(sessions, id) {
+    // The user's messages go in in order, but newer ones pass one that was stopped or had its Enter dropped.
+    let (queue, sends) = (&sessions.entries[id].meta.send_queue, &sessions.send_meta);
+    let row = queue.iter().any(|s| {
+        let passed = sends.spent.contains(&s.id) || sends.drops.contains_key(&s.id);
+        s.sender == "user" && s.status == "queued" && !passed
+    });
+    // UX-MID-01 §5.3: hold composer text before raw paste while a model switch is due or applying, or while the agent
+    // draws its screen again after a takeover.
+    if row || next_switch::input_held(sessions, id) || sessions.entry(id)?.observer.only_redraws() {
         let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
         let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
         if !words.trim().is_empty() {
@@ -1180,6 +1214,7 @@ fn composer_send_text(
             }
             return Ok(Some(Reply::Ack));
         }
+        sessions.current(id)?; // an Enter alone, as in `composer_enter_gate`
     }
     // Gap rule: nothing is typed behind text in the agent's box, and a prompt with attached
     // messages is joined with them by the delivery walk.
@@ -1365,6 +1400,10 @@ fn composer_enter_gate(
     // The Enter of a text the core queued goes with it; never let it answer a question.
     if std::mem::take(&mut sessions.entry(id)?.delivery.held_enter) {
         return Ok(true);
+    }
+    // An Enter alone does not wait for the redraw after a takeover: the screen may lack the question it would answer.
+    if sessions.entry(id)?.observer.only_redraws() {
+        sessions.current(id)?;
     }
     if let Err(reason) = sessions.key_gate(id, seen) {
         let entry = sessions.entry(id)?;
@@ -1629,4 +1668,60 @@ pub(super) fn cancel_own_queue(sessions: &mut Sessions, id: &str) -> Result<(), 
         );
     }
     Ok(())
+}
+
+/// The next step of each full redraw after a takeover (`waiting::Redraw`). Until it is done the screen counts as
+/// not current (`Observer::read_to`), so nothing is typed on a screen that lacks the input box: messages wait in the queue.
+pub(super) fn redraw_taken_over(sessions: &mut Sessions) {
+    let due = sessions
+        .entries
+        .iter()
+        .filter(|(_, e)| e.observer.redraw.is_some());
+    for id in due.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
+        let card = crate::delivery::blocked(&sessions.queue.items_of(&id));
+        let taken = |e: &mut Entry| {
+            let seen = &mut e.observer;
+            seen.redraw.take().inspect(|r| seen.read_to(r.unread))
+        };
+        let Some(mut redraw) = sessions.entries.get_mut(&id).and_then(taken) else {
+            continue;
+        };
+        let entry = &sessions.entries[&id];
+        // Also a question without a card: the resize would blank it, and an Enter would answer it unseen.
+        let card = card || entry.observer.screen.has_non_bg_dialog(entry.meta.kind);
+        let (cols, rows) = redraw.size;
+        // An agent that ended draws nothing; the shell it left still gets the terminal's own size back.
+        let over = !entry.agent_live() && (redraw.asked.is_none() || redraw.back);
+        if over || entry.meta.state != SessionState::Running {
+            continue;
+        }
+        redraw.card = card;
+        // Once a card is gone the whole box can be there again: then there is nothing to draw.
+        if redraw.asked.is_none() && whole_box(&entry.observer.screen.text(), entry.meta.kind) {
+            continue;
+        }
+        // `pty_size` is unknown after a resize that failed: it is tried again after the wait, not at every tick.
+        let drawn = entry.pty_size.is_some()
+            && (card
+                || !entry.agent_live()
+                || composer(&entry.observer.screen.text(), entry.meta.kind).is_some());
+        let wait = redraw
+            .asked
+            .is_some_and(|at| !drawn && at.elapsed() < waiting::REDRAW_WAIT);
+        if !wait && !(card && redraw.asked.is_none()) {
+            if redraw.back || redraw.tries == waiting::REDRAW_TRIES {
+                continue;
+            }
+            let first = redraw.asked.is_none();
+            let asked = sessions.resize_pty(&id, cols, rows - u16::from(first));
+            sessions.queue.resized(&id, queue::now_ms()); // a question that came in between keeps its card
+            redraw.back = !first && asked.is_ok();
+            redraw.asked = Some(std::time::Instant::now());
+            redraw.tries += 1;
+        }
+        if let Some(entry) = sessions.entries.get_mut(&id) {
+            entry.observer.behind |= !redraw.card;
+            entry.observer.redraw = Some(redraw);
+        }
+    }
 }

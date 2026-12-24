@@ -105,6 +105,12 @@ fn restart_over(f: &mut Fix, files: impl FnOnce(&Path)) {
     drop(core);
     files(&f.home);
     f.core = Sessions::open(&f.home).unwrap();
+    // These seats never draw an input box, so the redraw after a takeover would only take its whole time.
+    f.core
+        .entries
+        .values_mut()
+        .for_each(|e| e.observer.redraw = None);
+    f.core.observe().unwrap();
 }
 /// The running core's own clock goes on by `ms`.
 fn older(f: &mut Fix, ms: i64) {
@@ -537,9 +543,18 @@ fn after_a_restart_the_lead_is_asked_again() {
     let ask = asks(&mut f, &worker);
     pass(&mut f);
     restart(&mut f);
+    // While the new core lets the Lead's terminal draw again, the line waits in its queue.
+    let redraw = crate::waiting::Redraw::of(AgentKind::Claude, Some((160, 50)));
+    f.core.entries.get_mut(&lead).unwrap().observer.redraw = redraw;
+    f.core.observe().unwrap();
     pass(&mut f);
     let again = first(&f).clone();
     assert_eq!((f.core.room.lead.list.len(), again.asked.delivery), (1, 2));
+    pass(&mut f);
+    let mut held = lines(&f, &lead);
+    held.sort();
+    assert_eq!(held, ["delivered", "queued"], "during the redraw");
+    f.core.entries.get_mut(&lead).unwrap().observer.redraw = None;
     pass(&mut f);
     assert_eq!(
         lines(&f, &lead),

@@ -597,3 +597,30 @@ fn a_generated_name_is_not_in_the_room_line() {
     assert_eq!(room(&home), [line, line]);
     done(core, home);
 }
+
+#[test]
+fn eight_requests_with_a_window_fit_beside_four_without() {
+    let (home, mut core, ids, held) = crowd();
+    assert_eq!(held, 4);
+    let (first, late): (Vec<String>, Vec<String>) = ids.into_iter().partition(|id| {
+        core.queue
+            .hook_waits(&format!("none-{id}"), queue::now_ms())
+    });
+    let place = home.join("other");
+    std::fs::create_dir_all(&place).unwrap();
+    let mut others = late.clone();
+    others.extend((0..5).map(|_| seat(&mut core, &place, "interactive")));
+    // The window comes back: four of the same profile, then four of another one, and one too many.
+    core.queue.connect(queue::now_ms());
+    let got: Vec<bool> = others
+        .iter()
+        .map(|id| ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH)))
+        .collect();
+    assert_eq!(got, [true, true, true, true, true, true, true, true, false]);
+    // A pass changes no hold's count: when the window goes again, the first four are the ones that stay.
+    core.unattended_denies(queue::now_ms());
+    core.queue.client_until = 0;
+    assert_eq!(waiting(&core, &first, "none"), 4);
+    assert_eq!(waiting(&core, &others, "with"), 0);
+    done(core, home);
+}

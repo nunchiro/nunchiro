@@ -146,6 +146,30 @@ test('steer_lost_reply_gives_text_back: a steer whose reply never comes (socket 
   await expect(app.locator('.composer')).toContainText('Message may have been sent');
 });
 
+test('send_lost_reply_gives_text_back: a send whose answer never comes (socket drop) gives the text back, marked maybe sent', async ({ app, core }) => {
+  fakeClaude(core);
+  const s = core.agent(core.project('p'), 'alpha', 'x');
+  // The socket drops while send_text is in flight; nothing says whether it went in.
+  let dropped = false;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === 'send_text' && !dropped) return ((dropped = true), ws.close());
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openWindow(app);
+  await tab(app, s.id).click();
+  const ta = app.locator('.composer textarea');
+  await ta.fill('keep me');
+  await ta.press('Enter');
+  await expect.poll(() => dropped).toBe(true);
+  await expect(ta).toHaveValue('keep me');
+  await expect(app.locator('.composer')).toContainText('Message may have been sent');
+});
+
 /** Keeps the window waiting for the answer to `op` until the returned call, a refusal before any byte was written. */
 async function refusedLater(app: Page, op: string, err: string) {
   const waiting: (() => void)[] = [];

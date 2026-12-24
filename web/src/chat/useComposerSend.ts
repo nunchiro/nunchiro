@@ -461,8 +461,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       await core.sendKeys(target.id, ['enter'], seen, true);
       setPendingEnter((p) => { const next = { ...p }; delete next[target.id]; return next; });
     } catch (error) {
-      // v25-sendkeys: a write that may have landed partway says `uncertain:`; the core only refuses before writing
-      // on anything else, so only that marks the text as possibly sent (anything else is given back below).
+      // v25-sendkeys: a write that may have landed partway says `uncertain:`; on anything else the core refuses before
+      // writing. A lost answer (socket drop, timeout) proves neither way: given back below, marked as maybe sent.
       const unsure = error instanceof Error && hasRefusalCode(error, 'uncertain');
       const refused = error instanceof CoreRefusal && /; current line (?:not cleared:|could not be cleared:|cleared$)/.test(rawError(error));
       if (acknowledged && (ho?.fork || retry)) {
@@ -471,7 +471,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       }
       // v25-sendkeys: a write that may have landed partway says `uncertain:`; that text is never retyped. Any other
       // refusal wrote nothing, so the box may hold the text again.
-      if (unsure) setUncertainSend((p) => ({ ...p, [target.id]: true }));
+      if (unsure || !(error instanceof CoreRefusal)) setUncertainSend((p) => ({ ...p, [target.id]: true }));
       // A queued row goes back to its list, not to the draft. After `uncertain:` it is never retyped.
       if (row) {
         const ended = error instanceof CoreRefusal && hasRefusalCode(error, 'agent_ended');

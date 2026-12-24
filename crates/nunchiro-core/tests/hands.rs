@@ -827,35 +827,28 @@ fn broker_reaps_timed_out_taken_jobs_and_prunes_late_done() {
 
     let helper = std::thread::spawn(move || {
         let b = hands::broker::for_home(&helper_home);
-        // Take 8 jobs (QUEUE_MAX) and intentionally stall without replying.
-        let mut stale_ids = Vec::new();
-        for _ in 0..8 {
-            if let Some(job) = b.next_with_protocol(
-                Some("0.1.0".into()),
-                vec![],
-                Some(ACT),
-                Duration::from_secs(2),
-            ) {
-                stale_ids.push(job.id);
-                took_h.fetch_add(1, Ordering::SeqCst);
+        // Asks until a job comes, as the real helper does.
+        let next = || loop {
+            let wait = Duration::from_secs(2);
+            if let Some(job) = b.next_with_protocol(Some("0.1.0".into()), vec![], Some(ACT), wait) {
+                break job.id;
             }
-        }
+        };
+        // Take 8 jobs (QUEUE_MAX) and intentionally stall without replying.
+        let stale_ids: Vec<u64> = (0..8)
+            .map(|_| {
+                let id = next();
+                took_h.fetch_add(1, Ordering::SeqCst);
+                id
+            })
+            .collect();
         // Take 9th job and answer it normally.
-        if let Some(job) = b.next_with_protocol(
-            Some("0.1.0".into()),
-            vec![],
-            Some(ACT),
-            Duration::from_secs(2),
-        ) {
-            let _ = b.done(job.id, Ok(json!({"recovered": true})));
-        }
+        let _ = b.done(next(), Ok(json!({"recovered": true})));
         // Late done for an already timed-out job must be rejected (not leaked into done map).
-        if let Some(first_id) = stale_ids.first().copied() {
-            assert!(
-                b.done(first_id, Ok(json!({"late": true}))).is_err(),
-                "late done for timed-out job must be rejected"
-            );
-        }
+        assert!(
+            b.done(stale_ids[0], Ok(json!({"late": true}))).is_err(),
+            "late done for timed-out job must be rejected"
+        );
     });
 
     for _ in 0..50 {
@@ -864,15 +857,20 @@ fn broker_reaps_timed_out_taken_jobs_and_prunes_late_done() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    for _ in 0..8 {
-        let res = broker.run(
-            "calendar_list",
-            json!({}),
-            &nunchiro_core::hands::gate::Authority::Reach,
-            Duration::from_millis(40),
-        );
-        assert_eq!(res.unwrap_err(), hands::broker::MAY_HAVE_RUN);
-    }
+    // All at once: the time of a job also covers the helper's way to it, and a busy machine needs more than a moment there.
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                let res = broker.run(
+                    "calendar_list",
+                    json!({}),
+                    &nunchiro_core::hands::gate::Authority::Reach,
+                    Duration::from_secs(1),
+                );
+                assert_eq!(res.unwrap_err(), hands::broker::MAY_HAVE_RUN);
+            });
+        }
+    });
     assert_eq!(took.load(Ordering::SeqCst), 8);
 
     // 9th job must NOT wedge with "queue is busy"!

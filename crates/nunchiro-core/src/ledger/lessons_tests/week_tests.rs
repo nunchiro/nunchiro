@@ -948,6 +948,7 @@ fn the_window_gets_each_week_as_the_file_says_it() {
         task: task.clone(),
         title: Some("Tax".into()),
         role: "builder".into(),
+        agent: Some("claude"),
         at: 7,
         evidence: Some("seen".into()),
         outside: Outside::Web,
@@ -989,6 +990,41 @@ fn the_window_gets_each_week_as_the_file_says_it() {
     assert!(week_cards(&home).is_empty());
     std::fs::write(home.join("notes.json"), "{ not json").unwrap();
     assert!(week_cards(&home).is_empty());
+}
+
+#[test]
+fn the_window_is_told_the_kind_of_agent_only_when_it_is_known() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let home = home("agents");
+    let id = task_at(&home, &home, "Tax");
+    // A shell is no agent. An ACP agent without a name is one, but not which.
+    let families = [
+        ("codex", Some("codex")),
+        ("antigravity", Some("antigravity")),
+        ("grok", Some("other")),
+        ("acp", Some("other")),
+        ("shell", None),
+    ];
+    for (family, _) in families {
+        let mut e = entry(&id, family, 7);
+        (e.family, e.lesson.cites) = (Some(family.into()), None);
+        add(&home, e).unwrap();
+    }
+    weekly(&home, 40).unwrap();
+    look(&home);
+    let told = |of: &str| {
+        let all = week_cards(&home).remove(0).lessons;
+        all.into_iter().find(|l| l.text == of).unwrap().agent
+    };
+    for (family, agent) in families {
+        assert_eq!(told(family), agent, "{family}");
+    }
+    let forget = Notes::open(&home).change(|s| {
+        s.waiting.iter_mut().for_each(|e| e.family = None);
+        Ok(())
+    });
+    forget.unwrap();
+    assert_eq!(told("codex"), None, "not known: nothing is said");
 }
 
 #[test]

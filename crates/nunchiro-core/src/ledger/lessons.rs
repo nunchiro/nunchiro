@@ -600,6 +600,8 @@ pub(crate) struct WeekLesson {
     /// None: the ledger has the task no more.
     pub title: Option<String>,
     pub role: String,
+    /// The kind of agent that proposed it: `claude`, `codex`, `antigravity` or `other`. None: not known, or no agent.
+    pub agent: Option<&'static str>,
     pub at: u64,
     pub evidence: Option<String>,
     pub outside: Outside,
@@ -644,6 +646,17 @@ pub(crate) fn look(home: &Path) {
     }
 }
 
+/// The stored model family (`team::track::family`) in the few words that the window knows.
+fn agent(family: Option<&str>) -> Option<&'static str> {
+    match family? {
+        "claude" => Some("claude"),
+        "codex" => Some("codex"),
+        "antigravity" => Some("antigravity"),
+        "shell" => None,
+        _ => Some("other"),
+    }
+}
+
 /// The week of each project that still shows something, from one reading of the file and the last `look`.
 pub(crate) fn week_cards(home: &Path) -> Vec<WeekCard> {
     let Ok(s) = Notes::open(home).read() else {
@@ -673,6 +686,7 @@ pub(crate) fn week_cards(home: &Path) -> Vec<WeekCard> {
             task: e.task.clone(),
             title: title.map(|t| t.title.clone()),
             role: e.lesson.role.clone(),
+            agent: agent(e.family.as_deref()),
             at: e.lesson.at,
             evidence: e.evidence.clone(),
             outside: e.outside,

@@ -244,6 +244,24 @@ test('second_send_while_held_says_why: a second message while one is held stays 
   await expect(page.locator('.composer .held-why')).toHaveCount(0);
 });
 
+test('held_message_of_an_ended_session_keeps_the_draft: the held words come back before the words typed since', async ({ page, chatCore }) => {
+  const s = chatCore.chat('ends', false, false, 'ends');
+  const other = chatCore.chat('stays', false, false, 'ends');
+  await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
+  await openChat(page, s.id);
+  const box = page.locator('.composer textarea');
+  await box.fill('one');
+  await page.locator('.composer .send').click();
+  await expect(page.locator('.composer .held')).toContainText('one');
+  await box.fill('two');
+  await page.locator(`.tab[data-tab="${other.id}"]`).click();
+  await expect(box).toHaveValue('');
+  chatCore.cli('session', 'close', s.id);
+  const draft = () => page.evaluate((id) => (JSON.parse(localStorage.getItem('nunchiro.composer.drafts.v1') ?? '{}') as Record<string, string>)[id], s.id);
+  await expect.poll(draft).toContain('one');
+  expect(await draft()).toBe('one\ntwo');
+});
+
 test('quiet_chat_should_4: while a message is held the composer offers no Stop, so Esc only gives the words back and sends no key', async ({ page, chatCore }) => {
   // Review SHOULD 4 feared that Esc, spent on the held message, could never interrupt a working agent. A held message means a dialog is
   // pending, and a session with a pending dialog reads "waiting", never "working" (types.ts status), so there is nothing to stop:

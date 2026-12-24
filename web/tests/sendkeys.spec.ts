@@ -146,6 +146,53 @@ test('steer_lost_reply_gives_text_back: a steer whose reply never comes (socket 
   await expect(app.locator('.composer')).toContainText('Message may have been sent');
 });
 
+/** Keeps the window waiting for the answer to `op` until the returned call, a refusal before any byte was written. */
+async function refusedLater(app: Page, op: string, err: string) {
+  const waiting: (() => void)[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === op) return void waiting.push(() => ws.send(JSON.stringify({ id: msg.id, response: { Err: err } })));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  return async () => {
+    await expect.poll(() => waiting.length).toBe(1);
+    waiting[0]();
+  };
+}
+
+for (const [name, key, op, err] of [
+  ['send', 'Enter', 'send_text', 'the core took nothing'],
+  ['steer', 'Control+Enter', 'steer_now', 'the core took nothing'],
+  ['steer_no_turn', 'Control+Enter', 'steer_now', 'no_interrupt: this agent has no turn to break'],
+])
+  test(`refused_words_go_to_their_own_session (${name}): the words of another tab and words typed since are kept`, async ({ app, core }) => {
+    fakeClaude(core);
+    const project = core.project('p');
+    const a = core.agent(project, 'alpha', 'x');
+    const b = core.agent(project, 'beta', 'x');
+    const refuse = await refusedLater(app, op, err);
+    await openWindow(app);
+    const ta = app.locator('.composer textarea');
+    await tab(app, a.id).click();
+    await ta.fill('words for alpha');
+    await ta.press(key);
+    await expect(ta).toHaveValue('');
+    await ta.fill('typed since');
+    await tab(app, b.id).click();
+    await ta.fill('draft for beta');
+    await refuse();
+    await app.waitForTimeout(500);
+    await expect(ta).toHaveValue('draft for beta');
+    await tab(app, a.id).click();
+    await expect(ta).toHaveValue('words for alpha\ntyped since');
+    await tab(app, b.id).click();
+    await expect(ta).toHaveValue('draft for beta');
+  });
+
 test('chord_reaches_no_terminal: with the terminal focused, neither key becomes a raw byte to the agent', async ({ app, core }) => {
   // v25-sendkeys preflight: the composer's exemption must not widen to xterm's hidden input, whose Enter xterm turns
   // into a bare CR for every modifier but Alt. The window's own handler may still run its command; nothing may be

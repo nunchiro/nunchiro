@@ -1400,11 +1400,12 @@ fn output_with_nothing_in_flight_holds_the_window_loop_only_briefly() {
     let (made, quiet) = loop {
         rounds += 1;
         read_for(Duration::from_millis(2500)); // past the loop's hold after connecting or after earlier output
+        // Other tests can ring every window without producing PTY output.
+        let rings = crate::pty::RINGS.load(Ordering::SeqCst);
         let before = passes();
         crate::pty::notify_output();
-        let seq = crate::pty::output_seq();
         read_for(Duration::from_millis(1800));
-        let quiet = crate::pty::output_seq() == seq;
+        let quiet = crate::pty::RINGS.load(Ordering::SeqCst) == rings + 1;
         if quiet || rounds == 4 {
             break (passes() - before, quiet);
         }

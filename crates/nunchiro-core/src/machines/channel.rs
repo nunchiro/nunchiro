@@ -276,6 +276,7 @@ pub(crate) fn ssh_args(master: Option<(&Path, bool)>) -> Vec<OsString> {
                 "ControlPersist=no",
                 "ServerAliveInterval=15",
                 "ServerAliveCountMax=2",
+                "Compression=yes",
             ]
         } else {
             &["ControlMaster=no"]
@@ -1070,7 +1071,7 @@ mod tests {
         assert_eq!(
             text(Some((Path::new("/m/0"), true))).join(" "),
             format!(
-                r#"{head} -o ControlMaster=yes -o ControlPersist=no -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -o ControlPath=/m/0 -- box exec sh -c 'exec "${{SHELL:-/bin/sh}}" -lc "exec nunchiro machine relay --stream"'"#
+                r#"{head} -o ControlMaster=yes -o ControlPersist=no -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -o Compression=yes -o ControlPath=/m/0 -- box exec sh -c 'exec "${{SHELL:-/bin/sh}}" -lc "exec nunchiro machine relay --stream"'"#
             )
         );
         // The command is one argument, the last one, and the alias is the only thing after `--` before it.

@@ -48,6 +48,8 @@ mod plugins_cli;
 mod plugins_review;
 #[path = "prompt_enter.rs"]
 mod prompt_enter;
+#[path = "relay_stream.rs"]
+mod relay_stream;
 #[path = "skill_get.rs"]
 mod skill_get;
 #[path = "skill_library.rs"]

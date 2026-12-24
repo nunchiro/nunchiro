@@ -240,6 +240,8 @@ fn format_meta_confirmation(
         .map_or(String::new(), |r| format!("  {r}"));
     format!("{label}  workers:{cap}{role}")
 }
+/// Terminal output moves them.
+const CLOCKS_ALONE_EVERY: Duration = Duration::from_secs(10);
 // V2-12m-a: the long-lived relay on the ControlMaster. It says hello first, then pushes this core's rows whenever
 // they change. The optional first input line names the only reverse link to report.
 // An old master sends nothing. Its open stdin still controls the relay lifetime.
@@ -268,26 +270,42 @@ fn stream(home: &Path) -> Result<(), String> {
         std::process::exit(0);
     });
     super::ensure_core(home)?;
-    let mut last = String::new();
+    let (mut last, mut last_clocks) = (String::new(), Vec::new());
+    let mut clocks_due = std::time::Instant::now();
     let mut peer = None;
     let mut last_link = String::new();
     let mut next_check = std::time::Instant::now();
     loop {
         // shortcut: the core has no push API, so this reads it over the local socket every 200 ms (never an SSH
         // request); upgrade to a core event stream when one exists.
-        let Reply::Snapshot { sessions, .. } =
+        let Reply::Snapshot { mut sessions, .. } =
             super::call(home, Request::Session(SessionReq::List))?
         else {
             return Err("unexpected list reply".into());
         };
-        // `ssh_login`: this core cannot read the login keychain; the other side tells the owner (it is read each
-        // time, since a restart may have moved the core into the login session).
-        let line = serde_json::json!({"type":"sessions","sessions":sessions,"ssh_login":machines::core_in_ssh_login(home)}).to_string();
-        if line != last {
-            writeln!(out, "{line}")
+        let clocks: Vec<u64> = sessions
+            .iter_mut()
+            .map(|s| std::mem::take(&mut s.attention.last_activity))
+            .collect();
+        // `ssh_login`: this core cannot read the login keychain; the other side tells the owner (read each
+        // time: a restart may move the core there).
+        let ssh_login = machines::core_in_ssh_login(home);
+        let line = |sessions: &[Session]| {
+            serde_json::json!({"type":"sessions","sessions":sessions,"ssh_login":ssh_login})
+                .to_string()
+        };
+        let without_clocks = line(&sessions);
+        if without_clocks != last
+            || clocks != last_clocks && std::time::Instant::now() >= clocks_due
+        {
+            for (s, at) in sessions.iter_mut().zip(&clocks) {
+                s.attention.last_activity = *at;
+            }
+            writeln!(out, "{}", line(&sessions))
                 .and_then(|()| out.flush())
                 .map_err(|e| e.to_string())?;
-            last = line;
+            (last, last_clocks) = (without_clocks, clocks);
+            clocks_due = std::time::Instant::now() + CLOCKS_ALONE_EVERY;
         }
         if let Ok(id) = rx.try_recv() {
             peer = Some(id);

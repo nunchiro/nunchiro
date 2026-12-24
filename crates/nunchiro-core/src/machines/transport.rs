@@ -6,13 +6,19 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+
 pub fn output(mut command: Command, timeout: Duration) -> Result<Output, String> {
-    let mut child = command
+    let child = command
         .process_group(0)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    capture(child, timeout)
+}
+
+fn capture(mut child: std::process::Child, timeout: Duration) -> Result<Output, String> {
     let mut stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
     for fd in [stdout.as_raw_fd(), stderr.as_raw_fd()] {
@@ -34,6 +40,7 @@ pub fn output(mut command: Command, timeout: Duration) -> Result<Output, String>
     let mut err_done = false;
     let result = loop {
         let mut progress = false;
+        let was_running = status.is_none();
         for (reader, bytes, done) in [
             (&mut stdout as &mut dyn Read, &mut out, &mut out_done),
             (&mut stderr as &mut dyn Read, &mut err, &mut err_done),
@@ -46,7 +53,7 @@ pub fn output(mut command: Command, timeout: Duration) -> Result<Output, String>
                 Ok(0) => *done = true,
                 Ok(n) => {
                     progress = true;
-                    let keep = n.min(8 * 1024 * 1024 + 1 - bytes.len());
+                    let keep = n.min(MAX_OUTPUT + 1 - bytes.len());
                     bytes.extend_from_slice(&buf[..keep]);
                 }
                 Err(e)
@@ -84,6 +91,14 @@ pub fn output(mut command: Command, timeout: Duration) -> Result<Output, String>
             break Ok(());
         }
         if Instant::now() >= deadline {
+            // Exit can race the reads above. Drain buffered bytes through EOF without
+            // sleeping, bounded even if a descendant keeps writing outside the group.
+            if status.is_some() && (was_running || progress) {
+                if out.len() > MAX_OUTPUT || err.len() > MAX_OUTPUT {
+                    break Ok(());
+                }
+                continue;
+            }
             break Err(format!(
                 "command timed out after {} ms",
                 timeout.as_millis()
@@ -97,7 +112,7 @@ pub fn output(mut command: Command, timeout: Duration) -> Result<Output, String>
         stop_command(&mut child);
     }
     result?;
-    if out.len() > 8 * 1024 * 1024 || err.len() > 8 * 1024 * 1024 {
+    if out.len() > MAX_OUTPUT || err.len() > MAX_OUTPUT {
         return Err("remote reply exceeds 8 MiB limit".into());
     }
     Ok(Output {
@@ -113,4 +128,23 @@ fn stop_command(child: &mut std::process::Child) {
         }
         let _ = child.wait();
     }
+}
+
+#[test]
+fn exited_child_drains_buffered_output_at_deadline() {
+    let child = Command::new("/bin/sh")
+        .args(["-c", "printf reply; printf diagnostic >&2"])
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Observe exit without reaping, leaving both pipes unread for the first capture pass.
+    while !crate::process::exited(child.id()).unwrap() {
+        thread::yield_now();
+    }
+    let output = capture(child, Duration::ZERO).unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"reply");
+    assert_eq!(output.stderr, b"diagnostic");
 }

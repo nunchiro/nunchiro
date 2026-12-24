@@ -54,9 +54,8 @@ installs, enables and restarts nothing there.
 
 - **ControlMaster.** The first owner snapshot (the window, or `nunchiro snapshot` outside every session) starts one
   OpenSSH ControlMaster per alias, owned by the local core. Its options go on the command line with `-o` only
-  (`ControlMaster=yes`, `ControlPersist=no`, `ServerAliveInterval=15`, `ServerAliveCountMax=2`, `Compression=yes`,
-  `ControlPath=…`) next to the three above; your ssh config is read as always and never written, and no `-F` is passed.
-  These options win over your config, so a `Compression no` there has no effect on this connection. A session token's
+  (`ControlMaster=yes`, `ControlPersist=no`, `ServerAliveInterval=15`, `ServerAliveCountMax=2`, `ControlPath=…`) next
+  to the three above; your ssh config is read as always and never written, and no `-F` is passed. A session token's
   snapshot never starts one. The master and its process group end with the core; when the core dies its stdin
   closes and the remote relay exits.
 - **ControlPath.** `NUNCHIRO_HOME/mux/<n>`, where `<n>` counts this core's channels (no two aliases share a socket,
@@ -66,7 +65,7 @@ installs, enables and restarts nothing there.
 - **Pushed rows.** The master's session runs `nunchiro machine relay --stream`. It sends a hello line, then the remote
   core's session rows (with their waiting items) each time they change. The remote side reads its own core over the
   local socket every 200 ms; nothing crosses SSH unless the rows changed. A change of `last_activity`
-  alone (terminal output moves it) goes at most every 10 s; any other change goes at once, with the present times.
+  alone (terminal output moves it) goes about every 10 s; any other change goes at once, with the present times.
   The local core replaces that alias' rows with each line, so an item appears once however often it is sent.
   Snapshots no longer start SSH requests.
 - **Requests.** `--machine` requests and answers ride the master (`-o ControlMaster=no -o ControlPath=…`) while it is

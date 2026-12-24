@@ -5,7 +5,7 @@ set -eu
 if [ "$#" -ge 9 ] && [ "$1 $2 $3 $4 $5 $6" = '-o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=yes' ]; then
     case "$7 $8" in
     '-o ControlMaster=yes')
-        [ "$#" = 21 ] && [ "${21}" = "exec sh -c 'exec \"\${SHELL:-/bin/sh}\" -lc \"exec nunchiro machine relay --stream\"'" ] || {
+        [ "$#" = 19 ] && [ "${19}" = "exec sh -c 'exec \"\${SHELL:-/bin/sh}\" -lc \"exec nunchiro machine relay --stream\"'" ] || {
             echo 'unexpected master arguments' >&2; exit 2;
         }
         : "${NUNCHIRO_FAKE_REMOTE_HOME:?fake remote home required}"

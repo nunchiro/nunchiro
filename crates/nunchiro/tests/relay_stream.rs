@@ -158,9 +158,16 @@ impl Rows {
         if line["type"] == "hello" {
             return;
         }
-        if let Some(seq) = line["seq"].as_u64() {
-            assert_eq!(seq, self.seq + 1, "{line}");
-            self.seq = seq;
+        match line["seq"].as_u64() {
+            Some(seq) => {
+                assert_eq!(seq, self.seq + 1, "{line}");
+                self.seq = seq;
+            }
+            // The relay of an older version: the test then fails with the bytes of its lists.
+            None => assert!(
+                self.seq == 0 && line["type"] == "sessions",
+                "no number: {line}"
+            ),
         }
         self.whole = line["more"] != true;
         if line["type"] == "sessions" {
@@ -178,11 +185,7 @@ impl Rows {
                 }
                 match old {
                     Some(old) => *old = new,
-                    None => {
-                        let after = rows.iter().position(|r| r["id"] == line["after"]);
-                        assert_eq!(after.is_none(), line["after"].is_null(), "{line}");
-                        rows.insert(after.map_or(0, |at| at + 1), new);
-                    }
+                    None => rows.push(new),
                 }
             }
             "gone" => rows.retain(|r| r["id"] != line["id"]),
@@ -345,7 +348,6 @@ fn single_rows_build_the_same_list_at_once_after_every_change() {
         thread::spawn(move || call(&at, serde_json::from_value(request).unwrap()));
         link.until(what, AT_ONCE, |l| shown(row(l, id)) && same(l));
     }
-    // The list is sorted by the random ids, so nearly none of these is the last one.
     for _ in 0..8 {
         let late = start(&home, "shell", &["/bin/cat"]);
         link.until("a new session", AT_ONCE, |l| {

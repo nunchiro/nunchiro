@@ -1,4 +1,4 @@
-use super::{CLOCKS_EVERY, Held, Line, Sent, What};
+use super::{CLOCKS_EVERY, Check, Held, Line, Sent, What};
 use crate::api::Session;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -66,8 +66,8 @@ impl Link {
         let lines = self.lines(rows);
         let mut types = vec![];
         for (i, line) in lines.iter().enumerate() {
-            let whole = self.held.apply("box", read(line)).unwrap();
-            assert_eq!(whole, i + 1 == lines.len(), "{line}");
+            let check = self.held.apply("box", read(line)).unwrap();
+            assert_eq!(check != Check::Open, i + 1 == lines.len(), "{line}");
             let value: Value = serde_json::from_str(line).unwrap();
             types.push(value["type"].as_str().unwrap().to_string());
         }
@@ -88,7 +88,7 @@ fn the_receiver_holds_the_same_rows_after_every_kind_of_change() {
     );
     let grown = session("a", 2, &["one", "more"]);
     let named = labelled(session("b", 5, &[]), "second");
-    let steps: [(&str, Vec<Session>, &[&str]); 9] = [
+    let steps: [(&str, Vec<Session>, &[&str]); 7] = [
         ("start", vec![a.clone(), b.clone()], &["sessions"]),
         ("nothing", vec![a.clone(), b.clone()], &[]),
         ("a row's state", vec![a, named.clone()], &["row"]),
@@ -101,29 +101,7 @@ fn the_receiver_holds_the_same_rows_after_every_kind_of_change() {
         (
             "a new row before the others",
             vec![grown.clone(), named.clone(), c.clone()],
-            &["row"],
-        ),
-        (
-            "two new rows side by side",
-            vec![
-                grown.clone(),
-                session("d", 1, &[]),
-                session("e", 1, &[]),
-                named.clone(),
-                c.clone(),
-            ],
-            &["row", "row"],
-        ),
-        (
-            "a new row in the place of a closed one",
-            vec![
-                grown.clone(),
-                session("d", 1, &[]),
-                session("f", 1, &[]),
-                named.clone(),
-                c.clone(),
-            ],
-            &["gone", "row"],
+            &["sessions"],
         ),
         ("another order", vec![c, named, grown], &["sessions"]),
     ];
@@ -140,7 +118,8 @@ fn a_log_goes_only_when_it_changed() {
     link.check(std::slice::from_ref(&row));
     let lines = link.lines(&[labelled(row, "second")]);
     assert!(!lines[0].contains("a long text"), "{lines:?}");
-    assert!(link.held.apply("box", read(&lines[0])).unwrap());
+    let check = link.held.apply("box", read(&lines[0])).unwrap();
+    assert_eq!(check, Check::Rows);
     assert_eq!(link.held.rows[0].send_log[0].content, "a long text");
     // A session that comes back brings its own log.
     link.check(&[]);
@@ -166,7 +145,8 @@ fn clocks_go_together_every_ten_seconds_and_also_when_none_moved() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     let line: Value = serde_json::from_str(&lines[0]).unwrap();
     assert_eq!(line["at"], json!({"b": 2}));
-    assert!(link.held.apply("box", read(&lines[0])).unwrap());
+    let check = link.held.apply("box", read(&lines[0])).unwrap();
+    assert_eq!(check, Check::Clocks);
     assert_eq!(shown(&link.held.rows), shown(&changed));
     assert!(link.lines(&changed).is_empty());
     link.later(CLOCKS_EVERY);
@@ -220,8 +200,6 @@ fn a_lost_repeated_or_early_line_is_a_gap() {
     let clocks = |seq: u64| json!({"type":"clocks","seq":seq,"at":{}});
     let row = |seq: u64, keep_log: bool| json!({"type":"row","seq":seq,"keep_log":keep_log,"row":session("a", 1, &[])});
     let bare = json!({"type":"sessions","sessions":[]});
-    let mut lost_place = row(2, false);
-    lost_place["after"] = "b".into();
     let cases = [
         ("a lost line", vec![list(1.into()), clocks(3)]),
         (
@@ -244,7 +222,6 @@ fn a_lost_repeated_or_early_line_is_a_gap() {
             vec![bare.clone(), json!({"type":"gone","id":"a"})],
         ),
         ("a log that is not here", vec![list(1.into()), row(2, true)]),
-        ("a place that is not here", vec![list(1.into()), lost_place]),
     ];
     for (what, lines) in cases {
         let mut held = Held::default();
@@ -259,10 +236,8 @@ fn a_lost_repeated_or_early_line_is_a_gap() {
     }
     let mut held = Held::default();
     for line in [bare.clone(), bare, list(1.into()), row(2, false), clocks(3)] {
-        assert!(
-            held.apply("box", read(&line.to_string())).unwrap(),
-            "{line}"
-        );
+        let check = held.apply("box", read(&line.to_string())).unwrap();
+        assert_ne!(check, Check::Open, "{line}");
     }
 }
 
@@ -289,29 +264,11 @@ fn one_new_session_among_many_costs_one_row() {
         .map(|n| session(&format!("s{n:02}"), 1, &[&text]))
         .collect();
     assert_eq!(link.check(&rows), ["sessions"]);
-    rows.insert(33, session("new", 1, &[]));
+    rows.push(session("new", 1, &[]));
     let lines = link.lines(&rows);
     let bytes: usize = lines.iter().map(|l| l.len() + 1).sum();
-    println!("{bytes} bytes for one new session");
     assert!(bytes < 4_000, "{bytes} bytes");
-    assert!(link.held.apply("box", read(&lines[0])).unwrap());
+    let check = link.held.apply("box", read(&lines[0])).unwrap();
+    assert_eq!(check, Check::Rows);
     assert_eq!(shown(&link.held.rows), shown(&rows));
-}
-
-#[test]
-fn a_new_row_behind_a_refused_one_names_the_last_good_one() {
-    let mut link = Link::new();
-    let (good, bad) = (session("a", 1, &[]), session("../b", 1, &[]));
-    let end = session("d", 1, &[]);
-    link.check(&[good.clone(), bad.clone(), end.clone()]);
-    let new = session("c", 1, &[]);
-    let rows = [good.clone(), bad.clone(), new.clone(), end.clone()];
-    assert_eq!(link.check(&rows), ["row"]);
-    assert_eq!(shown(&link.held.rows), shown(&[good, new, end.clone()]));
-    // Nothing good before it: it is the first.
-    let mut link = Link::new();
-    link.check(&[bad.clone(), end.clone()]);
-    let first = session("a", 1, &[]);
-    assert_eq!(link.check(&[bad, first.clone(), end.clone()]), ["row"]);
-    assert_eq!(shown(&link.held.rows), shown(&[first, end]));
 }

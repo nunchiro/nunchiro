@@ -2,7 +2,7 @@
 //! `nunchiro machine relay --stream`, which pushes the remote core's rows whenever they change; one-shot
 //! requests ride the same master through `ControlPath`. Every relay line is untrusted data: it can only
 //! replace the cached rows of its own alias, never answer or approve anything here.
-use super::rows::{Held, Line, What};
+use super::rows::{Check, Held, Line, What};
 use crate::{
     api::{Request, Session},
     sessions::Sessions,
@@ -632,11 +632,14 @@ struct Waits {
 impl Waits {
     /// After each read. `Instant` stands still while a Mac sleeps; for any other long stop a pass counts 1 s at most,
     /// so the bytes that came meanwhile are read first.
-    fn pass(&mut self, now: Instant, held: &Held) -> Result<(), String> {
+    fn pass(&mut self, now: Instant, heard: bool, held: &Held) -> Result<(), String> {
         let passed = self.passed.replace(now).unwrap_or(now);
         let took = now.saturating_duration_since(passed).min(PASS_MAX);
         self.up += took;
-        self.silent += took;
+        self.silent = match heard {
+            true => Duration::ZERO,
+            false => self.silent + took,
+        };
         if !held.listed && self.up > FIRST_LIST_WAIT {
             return Err(format!(
                 "no session list that can be read within {} s",
@@ -682,7 +685,7 @@ fn stream(
         if hello && stopping.idle_expired() {
             return End::Idle;
         }
-        let mut progress = false;
+        let (mut progress, mut heard) = (false, false);
         match err.read(&mut buf) {
             // A closed stderr stays readable (EOF) and would make the poll below spin.
             Ok(0) => err_open = false,
@@ -705,8 +708,7 @@ fn stream(
                 return End::Closed(clean_text(&stderr));
             }
             Ok(n) => {
-                progress = true;
-                waits.silent = Duration::ZERO;
+                (progress, heard) = (true, true);
                 for &byte in &buf[..n] {
                     if byte != b'\n' {
                         line.push(byte);
@@ -752,7 +754,7 @@ fn stream(
                 .contains(&e.kind()) => {}
             Err(e) => return End::Lost(e.to_string()),
         }
-        if hello && let Err(e) = waits.pass(Instant::now(), &held) {
+        if hello && let Err(e) = waits.pass(Instant::now(), heard, &held) {
             return End::Lost(format!("machine {alias}: {e}"));
         }
         if !hello && started.elapsed() > HELLO_WAIT {
@@ -977,7 +979,22 @@ fn apply_pushed_rows(
     (wake, routes_to_save)
 }
 
-// A malformed, unknown or repeated-hello line is dropped; the end of a check replaces this alias' rows.
+/// Marks and cards stay as they are.
+fn show_clocks(s: &mut Sessions, alias: &str, held: &[Session]) -> bool {
+    let mut moved = false;
+    for row in s.remote.cache.get_mut(alias).into_iter().flatten() {
+        if let Some(held) = held.iter().find(|r| r.id == row.id) {
+            let at = held.attention.last_activity;
+            moved |= std::mem::replace(&mut row.attention.last_activity, at) != at;
+        }
+    }
+    if moved {
+        s.changed();
+    }
+    moved
+}
+// A repeated hello is dropped, and a line that cannot be read while no numbers are in force. The end of a check
+// replaces this alias' rows.
 fn accept(
     registry: &Mutex<Sessions>,
     alias: &str,
@@ -986,7 +1003,10 @@ fn accept(
     line: &[u8],
 ) -> Result<(), String> {
     let Ok(line) = serde_json::from_slice::<Line>(line) else {
-        return Ok(());
+        return match held.seq {
+            0 => Ok(()),
+            _ => Err(held.gap()),
+        };
     };
     match line.what {
         What::Hello { .. } => return Ok(()),
@@ -999,11 +1019,19 @@ fn accept(
             }
             return Ok(());
         }
-        _ => {
-            if !held.apply(alias, line)? {
+        _ => match held.apply(alias, line)? {
+            Check::Open => return Ok(()),
+            Check::Clocks => {
+                let moved = registry.lock().is_ok_and(|mut s| {
+                    !stopping.stopped() && show_clocks(&mut s, alias, &held.rows)
+                });
+                if moved {
+                    crate::pty::wake_windows();
+                }
                 return Ok(());
             }
-        }
+            Check::Rows => {}
+        },
     }
     let home = {
         let Ok(s) = registry.lock() else {

@@ -451,7 +451,7 @@ fn asking(id: &str, label: &str, card: &str) -> serde_json::Value {
 
 // One check is one read of the other core, which may be older than the answer.
 #[test]
-fn an_answered_card_returns_at_the_second_check_and_not_at_the_second_row() {
+fn an_answered_card_returns_at_the_second_real_change_and_never_for_clocks() {
     with_peer(|registry, _, stop, _| {
         let mut held = Held::default();
         let mut push = |line: serde_json::Value| {
@@ -469,13 +469,27 @@ fn an_answered_card_returns_at_the_second_check_and_not_at_the_second_row() {
             serde_json::json!({"type":"sessions","seq":1,"sessions":[asking("a", "1", "card-a"), asking("b", "1", "card-b")]}),
         );
         assert_eq!(cards(), ["card-a", "card-b"]);
-        let answered = BTreeMap::from([("card-a".to_string(), Mark::Sent)]);
-        (registry.lock().unwrap().remote.answered).insert("studio".into(), answered);
-        push(row(2, true, "a", "2", "card-a"));
-        assert_eq!(cards(), ["card-a", "card-b"], "half a check is not shown");
-        push(row(3, false, "b", "2", "card-b"));
-        assert_eq!(cards(), ["card-b"]);
-        push(serde_json::json!({"type":"clocks","seq":4,"at":{}}));
+        {
+            let mut s = registry.lock().unwrap();
+            let answered = BTreeMap::from([("card-a".to_string(), Mark::Sent)]);
+            s.remote.answered.insert("studio".into(), answered);
+            s.remote.cache.get_mut("studio").unwrap()[0].pending.clear();
+        }
+        let clocks = |at: u64| {
+            let s = registry.lock().unwrap();
+            assert_eq!(s.remote.cache["studio"][0].attention.last_activity, at);
+            s.remote.answered["studio"]["card-a"]
+        };
+        // Two clock messages waited in the pipe while the answer went out.
+        push(serde_json::json!({"type":"clocks","seq":2,"at":{"a":5}}));
+        push(serde_json::json!({"type":"clocks","seq":3,"at":{"a":6}}));
+        assert_eq!((cards(), clocks(6)), (vec!["card-b".into()], Mark::Sent));
+        push(row(4, true, "a", "2", "card-a"));
+        assert_eq!(clocks(6), Mark::Sent, "half a check is not shown");
+        push(row(5, false, "b", "2", "card-b"));
+        push(serde_json::json!({"type":"clocks","seq":6,"at":{"a":7}}));
+        assert_eq!((cards(), clocks(7)), (vec!["card-b".into()], Mark::Seen));
+        push(row(7, false, "b", "3", "card-b"));
         assert_eq!(cards(), ["card-a", "card-b"], "the other Mac still waits");
     });
 }
@@ -506,14 +520,15 @@ fn a_gap_ends_the_link_and_only_a_link_that_works_retries_fast() {
     let unreadable = r#"{"type":"row","seq":2,"row":"new form"}"#;
     let unread_list = r#"{"type":"sessions","seq":1,"sessions":"new form"}"#;
     let peer = r#"{"type":"peer","machine_id":"peer-id","link":null}"#;
-    let cases: [(&[&str], bool, usize); 8] = [
+    let cases: [(&[&str], bool, usize); 9] = [
         (&[], false, 3),
         (&[peer], false, 3),
         (&[old], false, 0),
         (&[first], false, 3),
         (&[first, peer, clocks], false, 0),
         (&[first, late], true, 3),
-        (&[first, unreadable, late], true, 3),
+        (&[first, unreadable], true, 3),
+        (&[first, "junk"], true, 3),
         (&[unread_list, clocks], true, 3),
     ];
     with_peer(|registry, _, stop, _| {
@@ -539,26 +554,30 @@ fn a_link_without_a_list_or_without_a_byte_ends_but_sleep_does_not_count() {
         seq: 1,
         ..Held::default()
     };
-    // The seconds until the link ends, in passes of 250 ms.
-    let ends = |held: &Held, silent: bool| {
+    // The milliseconds until the link ends, in passes of 250; `heard` names the passes that read a byte.
+    let ends = |held: &Held, heard: fn(u32) -> bool| {
         let mut waits = Waits::default();
         (0..=4 * 3600).find_map(|pass: u32| {
             let at = Duration::from_millis(250) * pass;
-            if !silent {
-                waits.silent = Duration::ZERO;
-            }
-            (waits.pass(start + at, held).is_err()).then(|| at.as_secs())
+            let ended = waits.pass(start + at, heard(pass), held).is_err();
+            ended.then(|| at.as_millis())
         })
     };
-    assert_eq!(ends(&none, true), Some(60));
-    assert_eq!(ends(&none, false), Some(60), "bytes that are no list");
-    assert_eq!(ends(&old, true), None);
-    assert_eq!(ends(&numbered, true), Some(90));
-    assert_eq!(ends(&numbered, false), None);
+    assert_eq!(ends(&none, |_| false), Some(60_250));
+    assert_eq!(ends(&none, |_| true), Some(60_250), "bytes, but no list");
+    assert_eq!(ends(&old, |_| false), None);
+    assert_eq!(ends(&numbered, |_| false), Some(90_250));
+    assert_eq!(ends(&numbered, |_| true), None);
+    // A byte in the last moment: the 90 s start again from it.
+    assert_eq!(ends(&numbered, |pass| pass == 361), Some(180_500));
     // A clock that counts an hour of sleep.
     let mut waits = Waits::default();
-    assert!(waits.pass(start, &numbered).is_ok());
+    assert!(waits.pass(start, false, &numbered).is_ok());
     let hour = start + Duration::from_secs(3600);
-    assert!(waits.pass(hour, &numbered).is_ok());
-    assert!(waits.pass(hour + Duration::from_secs(1), &none).is_ok());
+    assert!(waits.pass(hour, false, &numbered).is_ok());
+    assert!(
+        waits
+            .pass(hour + Duration::from_secs(1), false, &none)
+            .is_ok()
+    );
 }

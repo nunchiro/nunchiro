@@ -1,0 +1,2 @@
+- A task's package now says who really said a quote. Words that you typed to the lead as one whole message are marked as yours; every other quote is sent with "Not checked by Nunchiro". Before, the lead alone wrote who said it.
+- The worker and the Reviewer now read for each line you will see and each link whether you approved it. An approved mockup also shows the date of your approval.

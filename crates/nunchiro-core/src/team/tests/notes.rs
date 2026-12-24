@@ -847,10 +847,12 @@ fn only_the_users_composer_send_is_heard() {
             "nothing but the composer is heard"
         );
         assert!(!notes::user_said(&coord, phrase));
+        assert!(!notes::user_sent(&coord, phrase));
         assert!(!notes::exists(&proj));
         say(&reg, &coord, phrase);
         assert!(notes::designing(&home, &proj));
         assert!(notes::user_said(&coord, phrase));
+        assert!(notes::user_sent(&coord, phrase));
     });
     notes::forget(&home);
     cleanup(reg, home, proj);

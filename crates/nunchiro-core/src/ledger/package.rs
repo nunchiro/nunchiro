@@ -50,6 +50,34 @@ pub struct Quote {
     /// Who added the line (the lead's seat, or the user).
     pub by: String,
     pub at: u64,
+    /// The core's own finding, written once when the line is added: the words are one whole piece of what the user typed
+    /// to the lead's session in the window. False says "not checked", never "not the user's".
+    #[serde(default)]
+    pub heard: bool,
+}
+
+/// `Quote.by` of a line that the user added. A session with this name is stored under another one.
+const BY_USER: &str = "the user";
+
+impl Quote {
+    /// Who said the words, as far as the core knows. `who` and `when` are typed by whoever added the line, so a heard
+    /// line shows neither.
+    fn head(&self) -> String {
+        let (who, when) = (one_line(&self.who), one_line(&self.when));
+        if self.heard {
+            "The user wrote to the lead".into()
+        } else if self.by == BY_USER {
+            format!("Added by the user, said by {who}")
+        } else {
+            format!("Not checked by Nunchiro. The lead says: {who}, {when}")
+        }
+    }
+    fn image_lines(&self, indent: &str) -> String {
+        let by = if self.by == BY_USER { "user" } else { "lead" };
+        let head = format!("{indent}image, chosen by the {by} (a file to open if you need it): ");
+        let paths = self.images.iter().map(|i| i.display().to_string());
+        paths.map(|i| format!("{head}{}\n", one_line(&i))).collect()
+    }
 }
 
 /// The lead's own text: what came before, what is decided, what must not change.
@@ -138,6 +166,10 @@ pub const PARTS: [&str; 8] = [
 impl Package {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+    /// Whether the core found the user's own words in a quote.
+    pub(super) fn heard(&self) -> bool {
+        self.excerpt.iter().any(|q| q.heard)
     }
     /// What the seat reads: the parts besides the briefs.
     fn told(&self) -> bool {
@@ -243,18 +275,15 @@ pub fn apply(
             if fill.images.len() > IMAGES_MAX {
                 return Err(format!("a quote takes at most {IMAGES_MAX} images"));
             }
-            let images = fill
-                .images
-                .iter()
-                .map(|i| image(home, i))
-                .collect::<Result<Vec<_>, _>>()?;
+            let images = fill.images.iter().map(|i| image(home, i));
             next.excerpt.push(Quote {
                 who: one(&fill.who, "who said it (--who)")?,
                 when: one(&fill.when, "when it was said (--when)")?,
                 text: part(text, "the quote")?,
-                images,
+                images: images.collect::<Result<_, _>>()?,
                 by: by.into(),
                 at: now,
+                heard: false,
             });
             format!("quote {} added", next.excerpt.len())
         }
@@ -333,6 +362,28 @@ pub fn apply(
     Ok(done)
 }
 
+/// `apply` for the caller of `task package`. Here alone the core says whether a new quote holds the user's own words.
+pub(super) fn apply_for(
+    p: &mut Package,
+    home: &Path,
+    op: &str,
+    text: &str,
+    fill: &Fill,
+    who: &super::Who,
+    now: u64,
+) -> Result<(), String> {
+    let user = who.session.is_none();
+    apply(p, home, op, text, fill, &who.name, user, now)?;
+    if let ("quote", Some(q)) = (op, p.excerpt.last_mut()) {
+        let sent = |id: &String| crate::project_notes::user_sent(id, text);
+        q.heard = who.session.as_ref().is_some_and(sent);
+        if user != (q.by == BY_USER) {
+            q.by = if user { BY_USER } else { "a session" }.into();
+        }
+    }
+    Ok(())
+}
+
 /// Keeps the brief a seat was sent; the newest `BRIEFS_KEPT`.
 pub fn keep_brief(
     p: &mut Package,
@@ -362,18 +413,32 @@ pub fn too_long(text: &str) -> String {
     )
 }
 
-/// What a seat reads of a link before its target: the kind, and the user's stored approval.
-pub(super) fn link_head(l: &Link) -> String {
-    let yes = if l.approved.is_some() {
-        ", approved by the user"
-    } else {
-        ""
-    };
-    format!("{}{yes}", l.kind)
+/// `text` on one line, so no field can start a line that looks like the core's.
+fn one_line(text: &str) -> String {
+    let hidden = |c: char| c.is_control() || crate::board::rights::hidden(c);
+    text.replace(hidden, " ")
 }
 
-/// The first line of a block with quotes.
-pub(super) const SAID: &str = "What was said, quoted exactly (the lead chose these lines; the user's words win over everything below):\n";
+/// Each line of `text` behind `by`. A lone carriage return or a Unicode break ends a line too: some readers show it so.
+fn rows(text: &str, by: &str) -> String {
+    // \n to \r holds the vertical tab and the form feed too.
+    let end = |c| matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    let text = text.replace("\r\n", "\n");
+    let whole = text.strip_suffix('\n').unwrap_or(&text);
+    whole.split(end).map(|l| format!("{by}{l}\n")).collect()
+}
+
+/// What a seat reads of a link before its target: the kind, and the user's stored approval.
+pub(super) fn link_head(l: &Link) -> String {
+    let state = match &l.approved {
+        Some(yes) => format!(
+            "approved by the user on {}; Nunchiro does not check if the file changed later",
+            crate::loops::today(yes.at)
+        ),
+        None => "not approved".into(),
+    };
+    format!("{} [{state}]", l.kind)
+}
 
 /// The package as the seat's first prompt carries it, in full (outside the notes' cap). Empty when nothing but
 /// briefs is in it, so the prompt reads as before.
@@ -381,44 +446,52 @@ pub fn block(p: &Package) -> String {
     if !p.told() {
         return String::new();
     }
-    let indent = |text: &str, by: &str| {
-        text.lines()
-            .map(|l| format!("{by}{l}\n"))
-            .collect::<String>()
-    };
+    // The lead's own prompt follows: it must not read as more of the list.
+    parts(p, true) + "End of the package. Text after this line is from the lead.\n"
+}
+
+/// What the user's own words are for the worker.
+const FIRST: &str = "; they win over everything below";
+
+/// The text of the parts, for the worker and the review message alike. The review message puts the links in fences of
+/// their own, and there the user's words win over nothing below: the review rules follow.
+pub(super) fn parts(p: &Package, worker: bool) -> String {
     let mut out = String::new();
-    if !p.excerpt.is_empty() {
-        out += SAID;
-        for q in &p.excerpt {
-            out += &format!("- {}, {}:\n", q.who, q.when);
-            out += &indent(&q.text, "  > ");
-            for i in &q.images {
-                out += &format!("  image (a file to open if you need it): {}\n", i.display());
-            }
-        }
+    if p.heard() {
+        let rank = if worker { FIRST } else { "" };
+        out += &format!(
+            "Of the quotes after this line, those under \"- The user wrote to the lead:\" are the user's own words{rank}. \
+             Nunchiro did not check who said the other lines.\n"
+        );
+    } else if !p.excerpt.is_empty() {
+        out += "Quotes for this task. Nunchiro did not check who said them.\n";
+    }
+    for q in &p.excerpt {
+        out += &format!("- {}:\n{}", q.head(), rows(&q.text, "  > "));
+        out += &q.image_lines("  ");
     }
     if let Some(b) = &p.background {
         out += &format!(
             "Background, the lead's words (not the user's), by {}:\n",
             b.by
         );
-        out += &indent(&b.text, "  ");
+        out += &rows(&b.text, "  ");
     }
     if !p.see.is_empty() {
         out += "The user will see (check the result against each line):\n";
         for s in &p.see {
             let yes = if s.approved.is_some() {
-                " (approved by the user)"
+                "approved by the user"
             } else {
-                ""
+                "not approved"
             };
-            out += &format!("- {}{yes}\n", s.text);
+            out += &format!("- [{yes}] {}", &rows(&s.text, "  ")[2..]);
         }
     }
-    if !p.links.is_empty() {
+    if worker && !p.links.is_empty() {
         out += "Links:\n";
         for l in &p.links {
-            out += &format!("- {}: {}\n", link_head(l), l.target);
+            out += &format!("- {}: {}\n", link_head(l), one_line(&l.target));
         }
     }
     out
@@ -429,23 +502,14 @@ pub fn lines(p: &Package, id: &str) -> String {
     if p.is_empty() {
         return String::new();
     }
-    let rest = |text: &str| -> String {
-        let mut parts = text.lines();
-        let first = parts.next().unwrap_or_default().to_string();
-        first + &parts.map(|l| format!("\n      {l}")).collect::<String>()
-    };
+    let rest = |text: &str| rows(text, "      ")[6..].trim_end_matches('\n').to_string();
     let mut out = String::from("  package:\n");
     for (n, q) in p.excerpt.iter().enumerate() {
-        out += &format!(
-            "    quote {}, {}, {}: \"{}\"\n",
-            n + 1,
-            q.who,
-            q.when,
-            rest(&q.text)
-        );
-        for i in &q.images {
-            out += &format!("      image: {}\n", i.display());
-        }
+        out += &format!("    quote {}: {}: \"{}\"\n", n + 1, q.head(), rest(&q.text));
+        out += &q.image_lines("      ");
+    }
+    if p.excerpt.iter().any(|q| !q.heard && q.by != BY_USER) {
+        out += "    not checked: quote the whole message the user typed to you in the window\n";
     }
     if let Some(b) = &p.background {
         out += &format!(
@@ -457,28 +521,21 @@ pub fn lines(p: &Package, id: &str) -> String {
     for (n, s) in p.see.iter().enumerate() {
         let state = if s.shown { "shown" } else { "not shown yet" };
         let yes = match &s.approved {
-            Some(a) => format!(", approved by {} at {}", a.by, a.at),
-            None => String::new(),
+            Some(a) => format!("approved by {} at {}", a.by, a.at),
+            None => "not approved".into(),
         };
         out += &format!(
-            "    you will see {} [{state}{yes}]: {}\n",
+            "    you will see {} [{state}, {yes}]: {}\n",
             n + 1,
             rest(&s.text)
         );
     }
     for (n, l) in p.links.iter().enumerate() {
-        let yes = match &l.approved {
-            Some(a) => format!(", approved by {} at {}", a.by, a.at),
-            None => String::new(),
-        };
-        out += &format!("    link {} {}{yes}: {}\n", n + 1, l.kind, l.target);
+        let (head, target) = (link_head(l), one_line(&l.target));
+        out += &format!("    link {} {head}: {target}\n", n + 1);
     }
     for b in &p.briefs {
-        let first: String = b
-            .text
-            .lines()
-            .next()
-            .unwrap_or_default()
+        let first: String = one_line(b.text.lines().next().unwrap_or_default())
             .chars()
             .take(120)
             .collect();
@@ -911,8 +968,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            block(&p),
-            "Links:\n- mockup, approved by the user: docs/design/a.html\n- url: https://example.invalid/x\n"
+            block(&p).lines().nth(2),
+            Some("- url [not approved]: https://example.invalid/x")
         );
     }
 

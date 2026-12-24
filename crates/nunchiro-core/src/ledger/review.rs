@@ -102,7 +102,7 @@ pub fn compose_review_brief(
         .get(&task.id)
         .inspect_err(|e| eprintln!("task {}: the review message has no package: {e}", task.id));
     let mut core = String::new();
-    if package.as_ref().is_ok_and(|p| p.excerpt.is_empty()) {
+    if package.as_ref().is_ok_and(|p| !p.heard()) {
         core.push_str("\nThis task holds no words of the user.\n");
     }
     if package.is_err() {
@@ -137,7 +137,7 @@ pub fn compose_review_brief(
     };
     let package = package.ok();
     let no_words = left_out(match &package {
-        Some(p) if !p.excerpt.is_empty() => "The user's words",
+        Some(p) if p.heard() => "The user's words",
         _ => "The task's lines",
     });
     let mut words = task_words(task, package.as_ref());
@@ -196,18 +196,7 @@ fn task_words(task: &Task, package: Option<&package::Package>) -> String {
     }
     if let Some(p) = package {
         // The links stand after the words, each in its own fence with its exact target.
-        let block = package::block(&package::Package {
-            links: vec![],
-            ..p.clone()
-        });
-        // The worker's first line puts the user's words over all that follows; here the review rules follow.
-        let block = match block.strip_prefix(package::SAID) {
-            Some(rest) => {
-                format!("What was said, quoted exactly (the lead chose these lines):\n{rest}")
-            }
-            None => block,
-        };
-        out.push_str(&format!("\n{}", fence_text(&block)));
+        out.push_str(&format!("\n{}", fence_text(&package::parts(p, false))));
     }
     out.trim_end().to_string()
 }
@@ -228,23 +217,17 @@ fn review_links(task: &Task) -> Vec<ReviewLink> {
     task.links.iter().map(|l| ("\nLinks:\n", line(l))).collect()
 }
 
-/// The links of the task's package, as its worker gets them, each target inside the fence. A mockup's state is the
+/// The links of the task's package, as its worker gets them, each target inside the fence. A link's state is the
 /// stored approval, which only the user sets.
 fn package_links(package: &package::Package) -> Vec<ReviewLink> {
     let line = |link: &package::Link| {
-        let mockup = link.kind == "mockup";
-        let no = if mockup && link.approved.is_none() {
-            ", not approved by the user"
-        } else {
-            ""
-        };
-        let compare = if mockup {
+        let compare = if link.kind == "mockup" {
             "  Compare the result with this mockup and name each difference.\n"
         } else {
             ""
         };
         format!(
-            "- {}{no} (untrusted data): <<< {} >>>\n{compare}",
+            "- {} (untrusted data): <<< {} >>>\n{compare}",
             package::link_head(link),
             exact_link(&redact::redact_url(&link.target))
         )

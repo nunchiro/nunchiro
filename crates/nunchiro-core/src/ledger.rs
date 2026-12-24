@@ -1808,6 +1808,8 @@ mod o2_08_tests;
 #[cfg(test)]
 mod observe_tests;
 #[cfg(test)]
+mod package_tests;
+#[cfg(test)]
 mod standing_tests;
 #[cfg(test)]
 mod tests;

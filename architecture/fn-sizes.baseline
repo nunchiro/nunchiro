@@ -36,7 +36,7 @@
 158 crates/nunchiro/src/task.rs::run
 156 crates/nunchiro-core/src/plugins.rs::handle
 155 app/src-tauri/src/browser/agent.rs::handle
-141 crates/nunchiro-core/src/ledger/view.rs::views
+140 crates/nunchiro-core/src/ledger/view.rs::views
 136 crates/nunchiro-core/src/widgets/act.rs::handle
 140 crates/nunchiro-core/src/queue/screen.rs::own_request
 139 crates/nunchiro-core/src/holder/mod.rs::serve

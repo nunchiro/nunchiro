@@ -96,7 +96,7 @@ pub fn lines(v: &View, whole: bool) -> String {
         if let Some(p) = &v.package {
             out += &package::lines(p, &t.id);
         }
-        append_item_lines(&mut out, t, &v.open_work);
+        append_item_lines(&mut out, t, v.open_work.as_deref().unwrap_or_default());
     }
     out
 }

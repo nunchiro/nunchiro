@@ -474,7 +474,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "sessions/handoff_acp/writer.rs",
-        r#"return Ok(sessions.launch(start).managed(true));"#,
+        r#"let mut launch = sessions.launch(start).managed(true);"#,
         In(StaffedSeat {
             writes: true,
             edits: false,

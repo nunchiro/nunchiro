@@ -493,8 +493,175 @@ fn drop_recall_is_not_cleared() {
     }
 }
 
+/// An open task with auto-advance that the seat is on, so that the core may type its own lines there.
+fn on_task(f: &Flood) {
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (task, _) = ledger.make(&f.home, None, "t", &[], false, 1).unwrap();
+    ledger
+        .seat_on(&task.id, &f.id, "coord", None, 1, &|_| true)
+        .unwrap();
+    ledger.set_place(&f.home, None, None, Some(true)).unwrap();
+}
+/// Worker `child` of the seat ends a turn: the core tells the seat, its lead.
+fn finish_turn(f: &mut Flood, child: &str) {
+    let lead = f.id.clone();
+    f.core.grants.parents.insert(child.into(), lead);
+    for event in ["UserPromptSubmit", "Stop"] {
+        let hook = SessionReq::Hook {
+            id: child.into(),
+            event: event.into(),
+            payload: serde_json::json!({}),
+        };
+        f.core.handle(Request::Session(hook)).unwrap();
+    }
+    f.core.wake_parents();
+}
+/// The seat's task waits for a review by the seat; the core's brief for it is row `send`.
+fn review_of(f: &Flood, send: &crate::delivery::Send) -> crate::ledger::Task {
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let task = ledger.of_seat(&f.id).unwrap();
+    let brief = serde_json::json!({"revision": "pin", "acked": false});
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats[0].writes = false;
+            t.seats[0].brief_delivery = Some(serde_json::from_value(brief.clone()).unwrap());
+            Ok(true)
+        })
+        .unwrap();
+    crate::ledger::round::record(&ledger, &task.id, &f.id, send).unwrap();
+    ledger.of_seat(&f.id).unwrap()
+}
+/// A line that the core wrote itself has no sender to tell: a hand Enter leaves it its retry.
+#[test]
+fn drop_wake_line_kept() {
+    for (n, kind) in KINDS.into_iter().enumerate() {
+        for line in ["wake", "wakes", "core", "memory", "brief", "notice"] {
+            for case in 0..6 {
+                let (way, busy) = (case % 3, case < 3);
+                if line == "wakes" && !busy {
+                    continue; // lines are joined in the queue only
+                }
+                let why = format!("{kind:?} {line} way={way} busy={busy}");
+                let mut f = seat(&format!("he-kept-{n}-{line}-{case}"), kind);
+                let id = f.id.clone();
+                let workers = [peer(&mut f), peer(&mut f)];
+                on_task(&f);
+                if busy {
+                    hook(&mut f, "UserPromptSubmit");
+                    f.core.tick().unwrap();
+                }
+                let mut brief = None;
+                match line {
+                    "wake" => finish_turn(&mut f, &workers[0]),
+                    "wakes" => workers.iter().for_each(|w| finish_turn(&mut f, w)),
+                    "core" => drop(f.core.core_line(&id, "a nudge".into()).unwrap()),
+                    "memory" => f.core.memory_line(&id, "a start".into()).unwrap(),
+                    "brief" => brief = f.core.core_line(&id, "review it".into()).unwrap(),
+                    _ => drop(f.core.send_line(&id, &id, crate::room::notice(3)).unwrap()),
+                }
+                if let Some(send) = &brief {
+                    review_of(&f, send);
+                }
+                if busy {
+                    assert!(f.core.entries[&id].delivery.pending_enter.is_none());
+                    hook(&mut f, "Stop");
+                    f.core.deliver().unwrap();
+                }
+                let enter = f.core.entries[&id].delivery.pending_enter.as_ref();
+                let row = enter.expect(&why).send.clone();
+                let text = send_row(&f, &row).content;
+                assert_eq!(text.lines().count(), 1 + usize::from(line == "wakes"));
+                draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
+                drop_enter(&mut f);
+                let ids: Vec<String> = rows(&f).into_iter().map(|r| r.id).collect();
+                match way {
+                    0 => key(&mut f, "enter", true),
+                    1 => key(&mut f, "enter", false),
+                    _ => {
+                        let item = card(&mut f, PROCEED, Some("enter"));
+                        answer(&mut f, item).unwrap();
+                    }
+                }
+                assert_waits(&f, &row, &why);
+                turn(&mut f);
+                rest(&mut f);
+                assert_eq!(pastes(&f, &text), 2, "{why}: goes once more");
+                draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
+                echoed_paste(&mut f);
+                enter_1085(&mut f);
+                for row in &ids {
+                    assert_eq!(send_row(&f, row).status, "delivered", "{why}");
+                }
+                assert_eq!(gave_up(&f), 0, "{why}");
+                for worker in &workers {
+                    let heard = told(&mut f, worker);
+                    let false_notice = heard.iter().any(|m| m.body.starts_with("Message "));
+                    assert!(!false_notice, "{why}: {heard:?}");
+                }
+                if brief.is_some() {
+                    let task = crate::ledger::Ledger::open(&f.home).of_seat(&id).unwrap();
+                    assert_eq!(task.seats[0].verdict, None, "{why}");
+                    assert!(task.seats[0].briefed, "{why}");
+                }
+            }
+        }
+    }
+}
+/// A line of the core that the owner attached to his prompt: his row stops in sight, the line goes again on its own.
+#[test]
+fn drop_attached_core_line_kept() {
+    for (n, kind) in KINDS.into_iter().enumerate() {
+        for enter in [true, false] {
+            let why = format!("{kind:?} enter={enter}");
+            let mut f = seat(&format!("he-attached-{n}-{enter}"), kind);
+            let (id, worker) = (f.id.clone(), peer(&mut f));
+            hook(&mut f, "UserPromptSubmit");
+            f.core.tick().unwrap();
+            finish_turn(&mut f, &worker);
+            let line = rows(&f)[0].clone();
+            assert_eq!(line.status, "queued", "{why}");
+            f.core.knock_choice(&id, &line.id, Knock::Attach).unwrap();
+            hook(&mut f, "Stop");
+            f.core.prompt_as_user(&id, HI.into()).unwrap();
+            f.core.deliver().unwrap();
+            assert_eq!(send_row(&f, &line.id).status, "attempting", "{why}");
+            let enter_due = f.core.entries[&id].delivery.pending_enter.as_ref();
+            let head = enter_due.expect(&why).send.clone();
+            let text = send_row(&f, &head).content;
+            draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
+            drop_enter(&mut f);
+            if enter {
+                key(&mut f, "enter", true);
+            } else {
+                f.core.send_meta.drops.insert(head.clone(), REPASTES + 1);
+                draw(&mut f, kind, &[""]);
+                f.core.deliver().unwrap();
+            }
+            assert_stopped(&f, &head, &why);
+            assert_waits(&f, &line.id, &why);
+            turn(&mut f);
+            rest(&mut f);
+            assert_eq!(pastes(&f, &text), 1, "{why}");
+            assert_eq!(pastes(&f, &line.content), 1, "{why}: on its own");
+        }
+    }
+}
+/// The holder still owes a reply, so it is sent nothing more: the Enter is refused and stops nothing.
+#[test]
+fn drop_submit_bytes_silent_holder() {
+    let mut f = seat("he-silent", AgentKind::Claude);
+    let row = dropped(&mut f, "user", HI);
+    let id = f.id.clone();
+    f.core.live(&id).unwrap().owe(1);
+    let refused = send_text(&mut f, "\r");
+    f.core.live(&id).unwrap().owe(0);
+    refused.unwrap_err();
+    assert_waits(&f, &row, "silent");
+    assert_eq!(gave_up(&f), 0);
+}
+
 /// Ctrl+U bytes that the core wrote in each run of `drop_orders` before a hand Enter stopped anything.
-const CLEARS: [[usize; 8]; 2] = [[6, 3, 42, 60, 57, 0, 45, 33], [6, 3, 3, 3, 6, 0, 0, 3]];
+const CLEARS: [[usize; 8]; 2] = [[33, 27, 3, 3, 3, 3, 3, 210], [0, 6, 3, 3, 3, 3, 3, 3]];
 
 /// A small fixed generator: a seed names its whole run.
 struct Rng(u64);
@@ -506,14 +673,17 @@ impl Rng {
         self.0 % n
     }
 }
+/// Whether `row` of `drop_orders` is a line that the core wrote itself: a hand Enter never ends it.
+fn own_line(row: &crate::delivery::Send) -> bool {
+    !row.content.starts_with("row ") && row.content != "attached"
+}
 #[derive(Default)]
 struct Seen {
     /// Rows that a hand Enter stopped.
     stopped: BTreeSet<String>,
     joined: BTreeMap<String, String>,
-    /// How often each row was pasted, and its words.
+    /// How often each text was pasted.
     pasted: BTreeMap<String, usize>,
-    words: BTreeMap<String, String>,
 }
 impl Seen {
     /// A paste whose Enter is due ends in the same step: dropped, or written.
@@ -523,11 +693,10 @@ impl Seen {
         };
         let row = enter.send.clone();
         assert!(!self.stopped.contains(&row), "{why}: pasted again");
-        *self.pasted.entry(row.clone()).or_default() += 1;
         let text = send_row(f, &row).content;
-        self.words.insert(row, text.clone());
+        *self.pasted.entry(text.clone()).or_default() += 1;
         let kind = f.core.entries[&f.id].meta.kind;
-        draw(f, kind, &[&text]);
+        draw(f, kind, &text.lines().collect::<Vec<_>>());
         if lose {
             drop_enter(f);
         } else {
@@ -560,10 +729,11 @@ fn drop_order(kind: AgentKind, seed: usize) -> usize {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed as u64 + 1));
     let mut f = seat(&format!("he-orders-{kind:?}-{seed}"), kind);
     let (sender, id) = (peer(&mut f), f.id.clone());
+    on_task(&f);
     let mut seen = Seen::default();
     for step in 0..36 {
         // Drawn first, so that a run takes the same steps whatever the core does.
-        let (act, a, lose) = (rng.below(12), rng.below(8), rng.below(4) > 0);
+        let (act, a, lose) = (rng.below(15), rng.below(8), rng.below(4) > 0);
         let why = format!("{kind:?} seed={seed} step={step} act={act} a={a}");
         match act {
             0..=2 => {
@@ -574,11 +744,23 @@ fn drop_order(kind: AgentKind, seed: usize) -> usize {
                 let meta = &f.core.send_meta;
                 let head = rows(&f).into_iter().find(|r| {
                     let gone = meta.drops.contains_key(&r.id) || meta.retried.contains(&r.id);
-                    r.status == "queued" && gone && !meta.spent.contains(&r.id)
+                    r.status == "queued" && gone && !meta.spent.contains(&r.id) && !own_line(r)
                 });
                 if let Some(head) = head.filter(|h| !f.core.joined_rows.contains_key(&h.id)) {
-                    let joined = join(&mut f, &sender, &head.id);
-                    seen.joined.insert(joined, head.id);
+                    if a < 4 {
+                        let joined = join(&mut f, &sender, &head.id);
+                        seen.joined.insert(joined, head.id);
+                    } else {
+                        // A line of the core that the owner attached.
+                        let line = format!("memory {step}");
+                        let core = &mut f.core;
+                        let row = core
+                            .begin_send(CORE, &id, line, vec![], true, "attempting")
+                            .unwrap();
+                        core.memory_rows.insert(row.id.clone());
+                        core.wake_rows.insert(row.id.clone());
+                        core.joined_rows.insert(head.id, vec![row.id]);
+                    }
                 }
             }
             4 => {
@@ -591,8 +773,13 @@ fn drop_order(kind: AgentKind, seed: usize) -> usize {
             )),
             6 | 7 => {
                 let meta = &f.core.send_meta;
+                let own: Vec<String> = (rows(&f).into_iter())
+                    .filter(|r| own_line(r) && ["queued", "attempting"].contains(&&*r.status))
+                    .map(|r| r.id)
+                    .collect();
                 let due: Vec<String> = (rows(&f).into_iter())
                     .filter(|r| r.status == "queued" && !meta.spent.contains(&r.id))
+                    .filter(|r| !own_line(r))
                     .map(|r| r.id)
                     .filter(|r| meta.drops.contains_key(r) || meta.retried.contains(r))
                     .collect();
@@ -607,6 +794,12 @@ fn drop_order(kind: AgentKind, seed: usize) -> usize {
                 if wrote.is_ok() {
                     seen.stopped.extend(due);
                 }
+                for row in own {
+                    let now = send_row(&f, &row);
+                    let waits = ["queued", "attempting"].contains(&&*now.status);
+                    assert!(waits, "{why}: ended with nobody told: {now:?}");
+                    assert!(!stopped(&f).contains(&row), "{why}");
+                }
                 if lose {
                     draw(&mut f, kind, &[""]);
                 }
@@ -617,6 +810,15 @@ fn drop_order(kind: AgentKind, seed: usize) -> usize {
                 &[["", "hi x", "row 1", "his words"][a as usize % 4]],
             ),
             9 => turn(&mut f),
+            12..=14 => match a % 4 {
+                0 => finish_turn(&mut f, &sender),
+                1 => drop(f.core.core_line(&id, format!("core {step}"))),
+                2 => drop(f.core.memory_line(&id, format!("memory {step}"))),
+                _ => {
+                    let notice = crate::room::notice(step + 2);
+                    let _ = f.core.send_line(&id, &id, notice);
+                }
+            },
             _ => {
                 quiet(&mut f);
                 f.core.send_meta.retry_at.clear();
@@ -640,15 +842,18 @@ fn drop_order(kind: AgentKind, seed: usize) -> usize {
             .count()
     };
     for row in rows(&f).iter().filter(|r| r.sender == sender) {
+        if own_line(row) {
+            assert_eq!(bodies(&row.id), 0, "{why}: told of a line it did not write");
+            continue;
+        }
         let head = seen.joined.get(&row.id).unwrap_or(&row.id);
         let due = seen.stopped.contains(head);
         assert!(bodies(&row.id) <= 1, "{why}: told twice");
         assert!(!due || bodies(&row.id) == 1, "{why}: {} not told", row.id);
     }
     let sent = got(&f);
-    for (row, times) in &seen.pasted {
-        let paste = paste_1085(&seen.words[row]);
-        assert_eq!(count(&sent, &paste), *times, "{why}: {}", seen.words[row]);
+    for (text, times) in &seen.pasted {
+        assert_eq!(count(&sent, &paste_1085(text)), *times, "{why}: {text}");
     }
     // A restart ends every row that waits: none comes back.
     f.core.save().unwrap();

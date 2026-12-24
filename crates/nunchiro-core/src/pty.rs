@@ -148,6 +148,8 @@ pub struct Pty {
     /// v19-Q9-cx: the last write was refused because the agent does not read its terminal; the next whole write clears it.
     input_blocked: bool,
 }
+#[cfg(test)]
+mod owed;
 struct Link {
     stream: UnixStream,
     replies: mpsc::Receiver<(u8, Vec<u8>)>,

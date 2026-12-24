@@ -12192,10 +12192,10 @@ fn pasted_1085(name: &str, sender: &str, text: &str, shown: &str) -> Flood {
     let mut f = unobserved(name, screen.as_bytes());
     f.core.tick().unwrap();
     let id = f.id.clone();
-    let sender = if sender.is_empty() {
-        id.clone()
-    } else {
-        sender.to_string()
+    let sender = match sender {
+        "" => id.clone(),
+        CORE => CORE.into(),
+        _ => failed_send_tests::peer(&mut f), // a live worker
     };
     let row = f
         .core
@@ -12280,7 +12280,7 @@ fn t1085_owner_words_wait_behind_a_pasted_automatic_line() {
     }
 }
 #[test]
-fn t1085_a_dropped_automatic_line_is_cleared_and_ends_with_the_owners_enter() {
+fn t1085_a_dropped_automatic_line_is_cleared_and_goes_after_the_owner() {
     for (i, (sender, text)) in automatic_1085().into_iter().enumerate() {
         let mut f = pasted_1085(&format!("t1085-dropped-{i}"), sender, &text, &text);
         let id = f.id.clone();
@@ -12317,9 +12317,12 @@ fn t1085_a_dropped_automatic_line_is_cleared_and_ends_with_the_owners_enter() {
             String::from_utf8_lossy(&typed),
             "{text}: the owner's words alone"
         );
-        // His Enter ended the line's retries: it failed, and the empty box after his turn takes it no more.
+        // The line goes again after the owner's turn, alone, through every delivery check once more: the wake line of a
+        // live worker and the room's notice (the seat is its own sender) are written; the heartbeat has no auto-advance
+        // task in this fixture, so that check cancels it and nothing more is typed.
         hook(&mut f, "UserPromptSubmit");
         hook(&mut f, "Stop");
+        // Ticket 1121: the agent took his message and drew its box empty; the line goes again only into a box read so.
         let empty = format!(
             "\x1b[2J\x1b[H{RULE}{RULE}{RULE}\r\n\u{276f} \r\n{RULE}{RULE}{RULE}\r\n  footer\r\n"
         );
@@ -12332,13 +12335,32 @@ fn t1085_a_dropped_automatic_line_is_cleared_and_ends_with_the_owners_enter() {
             .feed(empty.as_bytes());
         f.core.deliver().unwrap();
         let auto = |f: &Flood| rows(f).into_iter().find(|s| s.content == text).unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&got(&f)),
-            String::from_utf8_lossy(&typed),
-            "{text}: not sent again"
-        );
-        assert_eq!(auto(&f).status, "failed", "{text}");
-        assert_eq!(recorded(&f.home).person, 1, "{text}");
+        if sender != CORE {
+            enter_1085(&mut f);
+            let want = [typed, paste_1085(&text), b"\r".to_vec()].concat();
+            assert_eq!(
+                String::from_utf8_lossy(&got(&f)),
+                String::from_utf8_lossy(&want),
+                "{text}"
+            );
+            assert_eq!(auto(&f).status, "delivered", "{text}");
+            assert_eq!(
+                recorded(&f.home),
+                crate::record::Day {
+                    delivered: 1,
+                    resent: 1,
+                    person: 0
+                },
+                "{text}: the dropped line the core sent again (his words went as keys, not a queued row)"
+            );
+        } else {
+            assert_eq!(
+                String::from_utf8_lossy(&got(&f)),
+                String::from_utf8_lossy(&typed),
+                "{text}"
+            );
+            assert_eq!(auto(&f).status, "canceled", "{text}");
+        }
     }
 }
 /// Ticket 1085: words typed by hand after the dropped line make the box the owner's: nothing in it is cleared.

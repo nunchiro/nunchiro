@@ -1667,7 +1667,7 @@ pub(crate) fn spawn(
                     crate::ledger::lessons::weekly(
                         &home,
                         crate::queue::now_ms(),
-                        crate::ledger::lessons::folder_is_there,
+                        crate::tree::folder_opens,
                     )
                 });
             }

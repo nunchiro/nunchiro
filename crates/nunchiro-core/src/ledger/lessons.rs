@@ -487,12 +487,6 @@ pub(crate) fn close_week(home: &Path, nos: &[u32]) -> Result<Vec<Note>, String> 
     done.map(|(_, all)| all)
 }
 
-/// Whether the project's folder answers now. A disk that hangs costs one bounded wait, and unknown is no.
-pub(crate) fn folder_is_there(project: &Path) -> bool {
-    use crate::tree::{FOLDER_CHECK_BOUND, FolderState, folder_state_within};
-    folder_state_within(project, FOLDER_CHECK_BOUND) == FolderState::Ok
-}
-
 /// The core's regular pass, off the registry lock. The choice is tried on a copy first, so that the lock and the ledger
 /// are used only when a week is due, and `look` asks the disk about a folder that is due before any lock. A write that
 /// fails is tried again by the next pass.

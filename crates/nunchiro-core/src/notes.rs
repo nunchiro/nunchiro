@@ -158,10 +158,15 @@ impl Notes {
         let mut after = before.clone();
         lessons::leave_dropped(&self.home, &mut after);
         let left = after.clone();
-        let out = f(&mut after).inspect_err(|_| {
-            // What the look at the dropped tasks changed stays, or a new number would never be shown to anybody.
-            let _ = self.write(&before, &left);
-        })?;
+        let out = match f(&mut after) {
+            Ok(out) => out,
+            Err(refused) => {
+                // What the look at the dropped tasks changed stays, or a new number would never be shown to anybody. When
+                // it cannot be written, the refusal may rest on it and be untrue, so the caller hears the write's error.
+                self.write(&before, &left)?;
+                return Err(refused);
+            }
+        };
         self.write(&before, &after)?;
         Ok((out, after.notes))
     }

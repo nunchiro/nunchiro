@@ -1067,6 +1067,7 @@ fn an_older_end_brings_no_words_to_the_next_turn() {
     let codex = json!({"type": "event_msg", "timestamp": ENDED, "payload": {"type": "task_complete",
         "turn_id": "t1", "last_agent_message": "First answer"}});
     let claude = end_record(Some("m1"), Some("First answer"));
+    let mut got = vec![];
     for (n, (kind, end, prompt)) in [
         (AgentKind::Claude, claude.clone(), None),
         (AgentKind::Claude, claude, Some(prompt_record())),
@@ -1082,8 +1083,9 @@ fn an_older_end_brings_no_words_to_the_next_turn() {
         hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
         read(&mut f, &child, vec![end]);
         assert_eq!(f.core.queue.attention(&child).completion_seq, 2);
-        assert_eq!(f.core.queue.said(&child, 2), None, "{n}");
+        got.push(f.core.queue.said(&child, 2).map(String::from));
     }
+    assert_eq!(got, [None, None, None]);
 }
 
 /// A core that started again in the middle of turn 2 knows its start from the store.

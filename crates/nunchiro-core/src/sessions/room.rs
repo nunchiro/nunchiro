@@ -62,12 +62,23 @@ fn is_notice(content: &str) -> bool {
         .is_some_and(|n| n.trim_end().parse::<u32>().is_ok())
 }
 
+/// Whether the sender of `row`, queued for session `id`, hears that it ended (`tell_failure`). Nobody does for a line
+/// that the core wrote itself, so a hand Enter must not end one (`write_input`).
+pub(super) fn hears(s: &Sessions, id: &str, row: &crate::delivery::Send) -> bool {
+    let own = [&s.wake_rows, &s.core_rows, &s.memory_rows];
+    row.sender != id
+        && row.remote != Some(true)
+        && !is_notice(&row.content)
+        && (s.entries.get(&row.sender)).is_some_and(|e| e.meta.machine.is_none())
+        && !own.iter().any(|rows| rows.contains(&row.id))
+        && s.locked_reach(id, &row.sender).is_ok()
+}
+
 /// The senders of row `head` and of the rows joined to it hear that it ended or was stopped: ids and a fixed reason, no
 /// names or words. Call it before the row leaves the queue. `pasted`: the words may be in the box, where anyone can
 /// press Enter, so it is not certain that they did not go in.
 pub(super) fn tell_failure(s: &mut Sessions, id: &str, head: &str, why: &str, pasted: bool) {
     let joined = s.joined_rows.get(head);
-    let own = [&s.wake_rows, &s.core_rows, &s.memory_rows];
     let meta = &s.send_meta;
     let fate = if pasted || meta.retried.contains(head) || meta.drops.contains_key(head) {
         "not certain that it was taken"
@@ -75,11 +86,9 @@ pub(super) fn tell_failure(s: &mut Sessions, id: &str, head: &str, why: &str, pa
         "did not go in"
     };
     let queue = s.entries.get(id).map(|e| e.meta.send_queue.iter());
-    let told = (queue.into_iter().flatten())
+    let told: Vec<_> = (queue.into_iter().flatten())
         .filter(|row| row.id == head || joined.is_some_and(|j| j.contains(&row.id)))
-        .filter(|row| row.sender != id && row.remote != Some(true) && !is_notice(&row.content))
-        .filter(|row| (s.entries.get(&row.sender)).is_some_and(|e| e.meta.machine.is_none()))
-        .filter(|row| !own.iter().any(|rows| rows.contains(&row.id)))
+        .filter(|row| hears(s, id, row))
         .map(|row| {
             let draft = Draft {
                 kind: Kind::Message,
@@ -95,7 +104,8 @@ pub(super) fn tell_failure(s: &mut Sessions, id: &str, head: &str, why: &str, pa
                 peers: false,
             };
             (row.id.clone(), (head.to_string(), draft))
-        });
+        })
+        .collect();
     s.room.failed.extend(told);
 }
 

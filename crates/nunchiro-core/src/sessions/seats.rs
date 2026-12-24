@@ -660,11 +660,14 @@ impl Sessions {
     /// A start that waited for memory tells its asker how it ended (`pressure::wait`): a line as `CORE` through the
     /// normal send path, queued behind the user's rows as a wake line is. Unlike `core_line` it needs no task.
     pub(crate) fn memory_line(&mut self, id: &str, text: String) -> Result<(), String> {
-        if let Reply::Delivery { send } = self.send_line(CORE, id, text)?
-            && send.status == "queued"
-        {
-            self.wake_rows.insert(send.id.clone());
-            self.memory_rows.insert(send.id);
+        if let Reply::Delivery { send } = self.send_line(CORE, id, text)? {
+            if send.status == "queued" {
+                self.wake_rows.insert(send.id.clone());
+            }
+            // Also when written at once: its Enter may be dropped, and the row then waits in the queue.
+            if matches!(send.status.as_str(), "queued" | "attempting") {
+                self.memory_rows.insert(send.id);
+            }
         }
         Ok(())
     }

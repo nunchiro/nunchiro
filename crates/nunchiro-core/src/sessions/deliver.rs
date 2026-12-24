@@ -284,49 +284,54 @@ impl Sessions {
     /// Writes `data` to session `id`. `hand`: it comes from a hand or a card, not from the queue's own prompt. Then a CR
     /// or LF anywhere in it may submit the copy of a dropped message that the core left in the box, so each such row
     /// still queued ends first (`stop_row`), and it stays ended when the write breaks off: a part may have arrived. A
-    /// write that will be refused stops nothing.
+    /// write that will be refused stops nothing, and a row whose end nobody would see (`room::hears`) goes again.
     pub(super) fn write_input(&mut self, id: &str, data: &[u8], hand: bool) -> Result<(), String> {
-        let submits = hand && data.iter().any(|b| matches!(b, b'\r' | b'\n'));
-        let meta = &self.send_meta;
-        let waits = |s: &crate::delivery::Send| {
-            s.status == "queued"
-                && !meta.spent.contains(&s.id)
-                && (meta.drops.contains_key(&s.id) || meta.retried.contains(&s.id))
-        };
-        let rows = self.entries.get(id).map(|e| e.meta.send_queue.iter());
-        let dropped: Vec<String> = (rows.into_iter().flatten())
-            .filter(|s| submits && waits(s))
-            .map(|s| s.id.clone())
-            .collect();
-        if !dropped.is_empty() && self.live(id)?.admits(data) {
-            for send in dropped {
-                self.stop_row(id, &send, "hand", true)?;
+        if hand && data.iter().any(|b| matches!(b, b'\r' | b'\n')) {
+            let meta = &self.send_meta;
+            let ends = |s: &crate::delivery::Send| {
+                s.status == "queued"
+                    && !meta.spent.contains(&s.id)
+                    && (meta.drops.contains_key(&s.id) || meta.retried.contains(&s.id))
+                    && (s.sender == "user" || room::hears(self, id, s))
+            };
+            let rows = self.entries.get(id).map(|e| e.meta.send_queue.iter());
+            let dropped: Vec<String> = (rows.into_iter().flatten())
+                .filter(|s| ends(s))
+                .map(|s| s.id.clone())
+                .collect();
+            if !dropped.is_empty() && self.live(id)?.admits(data) {
+                for send in dropped {
+                    self.stop_row(id, &send, "hand", true)?;
+                }
             }
         }
         crate::pty::write_seat_text(self.live(id)?, id, data)
     }
     /// The core will not send queued row `send` again: its senders hear why, once. The owner's row stays in the queue
-    /// and says so (`Session::stopped_sends`), an agent's fails, and the rows joined to either fail with it.
+    /// and says so (`Session::stopped_sends`), an agent's fails, and the rows joined to either fail with it. A line of
+    /// the core that the owner attached to his message has nobody to tell, so it goes again on its own.
     fn stop_row(&mut self, id: &str, send: &str, why: &str, pasted: bool) -> Result<(), String> {
-        let rows = &self.entry(id)?.meta.send_queue;
+        let rows = &self.entries[id].meta.send_queue;
         let Some(row) = rows.iter().find(|s| s.id == send && s.status == "queued") else {
             return Ok(()); // it ended with an earlier one
         };
         let automatic = row.sender != "user";
+        let seen = !automatic || room::hears(self, id, row);
         // The delivery record: it needs a person, once.
         if self.send_meta.spent.insert(send.into()) {
             self.gave_up(id, send);
             room::tell_failure(self, id, send, why, pasted);
         }
+        for joined in self.joined_rows.remove(send).unwrap_or_default() {
+            let rows = &self.entries[id].meta.send_queue;
+            if let Some(row) = rows.iter().find(|s| s.id == joined) {
+                let again = seen && !room::hears(self, id, row);
+                let status = if again { "queued" } else { "failed" };
+                send::mark_send(self, id, &joined, status)?;
+            }
+        }
         if automatic {
             send::mark_send(self, id, send, "failed")?;
-        } else {
-            for joined in self.joined_rows.remove(send).unwrap_or_default() {
-                let rows = &self.entry(id)?.meta.send_queue;
-                if rows.iter().any(|s| s.id == joined) {
-                    send::mark_send(self, id, &joined, "failed")?;
-                }
-            }
         }
         self.unsaved
             .store(true, std::sync::atomic::Ordering::SeqCst);

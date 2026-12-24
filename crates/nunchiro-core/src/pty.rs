@@ -620,7 +620,15 @@ impl Pty {
     }
     /// Whether `write` would start on `data`: false only when it surely refuses it before any byte goes.
     pub(crate) fn admits(&mut self, data: &[u8]) -> bool {
-        data.len() <= INPUT_BYTES && !matches!(self.alive(), Ok(false))
+        if data.len() > INPUT_BYTES || matches!(self.alive(), Ok(false)) {
+            return false;
+        }
+        // As `request`: a holder that still owes a reply is sent nothing.
+        let link = self.link.get_mut().unwrap_or_else(|e| e.into_inner());
+        while link.late > 0 && link.replies.try_recv().is_ok() {
+            link.late -= 1;
+        }
+        !link.gone && !link.cut && link.late == 0
     }
     fn write(&mut self, data: &[u8]) -> Result<(), String> {
         if data.len() > INPUT_BYTES {

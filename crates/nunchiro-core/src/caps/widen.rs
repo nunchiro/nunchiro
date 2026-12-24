@@ -4,7 +4,9 @@
 //! override can set Codex's, and a mode flag above the resolved permission would start the agent above it.
 use super::bypass::{unquote, value};
 use super::{Reach, rank};
-use crate::agent_permission::{CODEX_PERMISSION_KEYS, names_codex_key};
+use crate::agent_permission::{
+    CODEX_BYPASS, CODEX_PERMISSION_KEYS, START_IN_SKIP, names_codex_key,
+};
 use crate::api::{AgentKind, PermissionChoice};
 
 /// Claude flags that set its mode, load external agents/plugins/MCP servers, or pre-approve tools some other way.
@@ -187,6 +189,44 @@ fn claude_mode(mode: &str) -> PermissionChoice {
         "auto" => PermissionChoice::Auto,
         _ => PermissionChoice::FullAccess,
     }
+}
+
+/// The mode the words an agent starts with put it in. Words that contradict each other count as Ask, so that a session
+/// never counts as higher than it runs. None when they name no mode, and its own configuration decides.
+pub(crate) fn stated_mode(kind: AgentKind, parts: &[&[String]]) -> Option<PermissionChoice> {
+    use AgentKind::{Claude, Codex};
+    use PermissionChoice::*;
+    let mut args = parts.concat();
+    // After `--` comes a prompt, which states nothing.
+    args.truncate(args.iter().position(|a| a == "--").unwrap_or(args.len()));
+    let at = |i: usize| (unquote(&args[i]), args.get(i + 1).map(|n| unquote(n)));
+    let only = |long, short, want: &str| {
+        let all = (0..args.len()).filter_map(|i| value(at(i).0, at(i).1, long, Some(short)));
+        all.map(|(v, _)| v).eq([want])
+    };
+    let key = |a: &String| CODEX_PERMISSION_KEYS.iter().any(|key| a.contains(key));
+    // Codex's bypass in its two long halves, as a person may type it: only when nothing else sets either of them.
+    let full = only("--ask-for-approval", "-a", "never")
+        && only("--sandbox", "-s", "danger-full-access")
+        && !args.iter().any(key);
+    let stated = |i: usize| {
+        let (t, next) = at(i);
+        match (kind, t) {
+            (Claude, START_IN_SKIP) | (Codex, CODEX_BYPASS | "--yolo") => Some(FullAccess),
+            (Codex, "--approve-for-me") => Some(Auto),
+            (Codex, _) => value(t, next, "--ask-for-approval", Some("-a"))
+                .or_else(|| value(t, next, "--sandbox", Some("-s")))
+                .map(|_| if full { FullAccess } else { Ask }),
+            // `claude_mode` reads an unknown mode as Full access: the safe side for a limit, not for this.
+            (Claude, _) => match value(t, next, "--permission-mode", None)?.0 {
+                m if m.eq_ignore_ascii_case("bypassPermissions") => Some(FullAccess),
+                m => Some(claude_mode(m)).map(|p| if p == FullAccess { Ask } else { p }),
+            },
+            _ => None,
+        }
+    };
+    let same = |a, b| if a == b { a } else { Ask };
+    (0..args.len()).filter_map(stated).reduce(same)
 }
 
 /// A Codex `-c` override below full access: any permission key but the reviewer is refused, whatever its value (as on

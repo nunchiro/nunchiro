@@ -610,6 +610,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             turnover: None,
             design_first: false,
             ran_mode: None,
+            start_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,
             schedule: None,

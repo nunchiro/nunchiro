@@ -59,7 +59,7 @@ const KEPT: [(&str, &str); 12] = [
     ),
 ];
 /// Fields of a session row that stay home: its account folder and label, and what only a running session has.
-const SESSION_KEPT: [&str; 11] = [
+const SESSION_KEPT: [&str; 12] = [
     "config_dir",
     "account",
     "pending",
@@ -68,6 +68,7 @@ const SESSION_KEPT: [&str; 11] = [
     "attention",
     // The mode a run had (a bypass one too) is chosen again at its next start, never carried.
     "ran_mode",
+    "start_mode",
     "home_mode",
     "permission_mode",
     "account_tab",

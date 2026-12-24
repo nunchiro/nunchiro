@@ -642,9 +642,7 @@ impl Sessions {
             account: account.filter(|_| config_dir.is_some()),         // v2-2b
             config_dir,                                                // v2-2b
             // v2-3b: a resumed run stays in its conversation (a Codex model switch, a handoff back).
-            conversation: prior_ids
-                .iter()
-                .find_map(|id| self.entries[id].meta.conversation.clone()),
+            conversation: prior_meta(&self.entries, &prior_ids, |m| m.conversation.clone()),
             problem: None, // v2-5b
             // v2-5b; a start with hook injection off has no hooks either (bot memory reads this to fail closed).
             without_hooks: (without_hooks || self.settings.disable_hook_injection)
@@ -675,6 +673,7 @@ impl Sessions {
             turnover: None,
             design_first: false,
             ran_mode: None,
+            start_mode: crate::caps::stated_mode(start.kind, &[permission, approved, &start.args]),
             mode_state: None, // CHAT-MODELIST
             // V2.5-30: a resumed run keeps the session that started the run it continues.
             parent: prior_meta(&self.entries, &prior_ids, |m| m.parent.clone()),

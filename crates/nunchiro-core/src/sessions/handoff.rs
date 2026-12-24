@@ -470,7 +470,7 @@ pub(super) fn source_permission_ceiling(
     Ok(cap)
 }
 
-fn apply_handoff_clamped_permission(
+pub(super) fn apply_handoff_clamped_permission(
     sessions: &Sessions,
     launch: &mut Launch,
     source_ro: bool,

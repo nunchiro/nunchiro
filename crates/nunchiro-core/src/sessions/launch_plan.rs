@@ -731,7 +731,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
     start.model = stamp.model.clone();
     start.effort = stamp.effort.clone();
     start.account = account;
-    start.args = crate::ledger::staff_args(home, &ledger, task, &role);
+    start.args = super::writer::staffed_args(&s, &ledger, task, &role, req.caller);
     if stamp.pool.as_str() == meter::POOL {
         metered::model(&start)?;
     } else if req.effort.is_some() && role.kind != AgentKind::Acp {

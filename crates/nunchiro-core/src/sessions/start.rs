@@ -30,7 +30,69 @@ pub(super) fn lineage_vaulted(sessions: &Sessions, id: &str) -> bool {
     false
 }
 
+/// The running lead `key` (a session or a teammate) and its mode, for a seat that the core starts under it. None for the
+/// user's own Shell tab, as in `Sessions::set_starter`.
+pub(super) fn lead_mode(
+    sessions: &Sessions,
+    key: Option<&str>,
+) -> Option<(String, PermissionChoice)> {
+    let id = sessions.seat_of(key?)?;
+    let id = sessions.resolve_lineage_meta(&id)?.id.clone();
+    let mode = sessions.own_mode(&id).unwrap_or(PermissionChoice::Ask);
+    Some((id, mode))
+}
+
+/// Under the lock, before a start counts or runs: its starter may have been lowered while it was prepared. A launch
+/// that states no mode counts as Full access, which only a starter in Full access gives.
+pub(super) fn check_starter(sessions: &Sessions, launch: &Launch) -> Result<(), String> {
+    let Some((id, _)) = &launch.starter else {
+        return Ok(());
+    };
+    let cap = sessions.own_mode(id).unwrap_or(PermissionChoice::Ask);
+    let mode = launch.stated_mode().unwrap_or(PermissionChoice::FullAccess);
+    if crate::caps::rank(mode) <= crate::caps::rank(cap) && launch.names_above(cap).is_none() {
+        return Ok(());
+    }
+    Err(format!(
+        "your own mode went down to {} while this start was prepared; try again",
+        mode_word(cap)
+    ))
+}
+
+/// `mode` as Claude's `--permission-mode` takes it.
+fn mode_word(mode: PermissionChoice) -> &'static str {
+    crate::caps::canonical::from_choice(mode)
+        .and_then(|mode| crate::caps::canonical::to_native(AgentKind::Claude, mode))
+        .unwrap_or("manual")
+}
+
 impl Launch {
+    /// The first of the caller's arguments that would run this start above `cap`.
+    fn names_above(&self, cap: PermissionChoice) -> Option<String> {
+        if cap == PermissionChoice::FullAccess {
+            return None;
+        }
+        let mut args = super::launch::before_prompt(self.start.kind, &self.start.args).to_vec();
+        // `names_widening` refuses Codex's approval and sandbox flags in any value, also in the core's own words for Ask
+        // and an `on-request` that no writable sandbox stands beside.
+        if self.start.kind == AgentKind::Codex {
+            let ask = crate::agent_permission::internal_codex_mode(&[]);
+            if let Some(at) = args.windows(ask.len()).position(|words| words == ask) {
+                args.drain(at..at + ask.len());
+            }
+            let asks = ["-a=on-request", "--ask-for-approval=on-request"];
+            for n in [1, 2] {
+                let at = args
+                    .windows(n)
+                    .position(|w| asks.contains(&w.join("=").as_str()));
+                if let Some(at) = at.filter(|_| crate::caps::codex_sandbox_stays_read_only(&args)) {
+                    args.drain(at..at + n);
+                }
+            }
+        }
+        crate::caps::names_bypass(&args)
+            .or_else(|| super::launch::widens_above(self.start.kind, cap, &args))
+    }
     fn restrict_to_vault(&mut self) {
         self.runtime.vaulted = true;
         self.read_only = true;
@@ -50,6 +112,7 @@ impl Launch {
         if let Some(caller) = caller {
             sessions.check_depth(&caller.id)?;
         }
+        check_starter(sessions, self)?;
         sessions.charge_worker(self, caller.map(|c| c.id.as_str()), true)
     }
 
@@ -179,6 +242,7 @@ impl Sessions {
             runtime,
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
+            starter: None,
         }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
@@ -297,8 +361,42 @@ impl Sessions {
             if let Some(caller_grants) = parent_effective_grants(self, &caller.id) {
                 merge_parent_grants(&mut launch.parent_grants, caller_grants);
             }
+            self.set_starter(&mut launch, &caller.id, remote)?;
         }
         Ok(launch)
+    }
+    /// Holds a Claude or Codex child to the mode of the session on this Mac that starts it, and refuses an argument
+    /// above that mode. The user's own Shell tab, a token and a session on another Mac have no mode here: they start as
+    /// before.
+    fn set_starter(&self, launch: &mut Launch, caller: &str, remote: bool) -> Result<(), String> {
+        let held = !remote && matches!(launch.start.kind, AgentKind::Claude | AgentKind::Codex);
+        let Some(meta) = self.resolve_lineage_meta(caller).filter(|_| held) else {
+            return Ok(());
+        };
+        let id = meta.id.clone();
+        let mode = self.own_mode(&id);
+        let cap = mode.unwrap_or(PermissionChoice::Ask);
+        if let Some(flag) = launch.names_above(cap) {
+            let own = mode_word(cap);
+            let mut refusal = format!(
+                "caps_escalation_denied: {flag} is above your own mode, {own}. Name {own}, or leave the mode out."
+            );
+            if mode.is_none() {
+                refusal += " Your own mode is not known, so it counts as manual.";
+            }
+            return Err(refusal);
+        }
+        launch.starter = Some((id, cap));
+        Ok(())
+    }
+    /// The mode session `id` runs in: what its start words state until its footer shows one, else the last one
+    /// seen. None when it is not known.
+    fn own_mode(&self, id: &str) -> Option<PermissionChoice> {
+        let meta = self.entry_meta(id)?;
+        meta.start_mode.or_else(|| {
+            crate::caps::canonical::from_native(meta.kind, meta.ran_mode.as_deref()?)
+                .map(crate::caps::canonical::to_choice)
+        })
     }
     fn check_side_resume(&self, start: &StartSession) -> Result<(), String> {
         if let Some(resume) = &start.resume
@@ -385,6 +483,7 @@ impl Sessions {
         if self.stopped() {
             return Err("core is stopping; nothing starts".into());
         }
+        check_starter(self, launch)?;
         self.check_side_resume(&launch.start)?;
         let (command, account) = self.start_checks(launch)?; // claude_modes.rs, also a restart's before it stops
         self.refresh()?;

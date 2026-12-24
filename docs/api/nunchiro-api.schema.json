@@ -25610,6 +25610,17 @@
           "description": "A new Codex session in a folder that Codex's config does not list as trusted: Codex may still ask its folder\nquestion, so a queued message waits until the start is over. Set per snapshot.",
           "type": "boolean"
         },
+        "start_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionChoice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode that the words of this run's start state, kept until Claude's footer shows one (Codex has no footer).\nRead only to hold the sessions it starts to its own mode."
+        },
         "start_receipt": {
           "type": [
             "string",

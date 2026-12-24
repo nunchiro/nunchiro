@@ -1043,3 +1043,28 @@ fn a_text_record_after_a_new_prompt_fills_nothing() {
         assert!(lines.iter().all(|(line, _)| line == PLAIN), "{lines:?}");
     }
 }
+
+/// The three lines with a last message or its mark, for the shared fixture: the text holds a semicolon and words of the
+/// line itself, which the page's pattern must take as text.
+pub(super) fn said_forms() -> Vec<String> {
+    use crate::team::{Source, mark_outside};
+    [(false, false), (true, true), (true, false)]
+        .into_iter()
+        .enumerate()
+        .map(|(n, (worker, lead))| {
+            let (mut f, parent, child) = agent_pair(&format!("said-form-{n}"), AgentKind::Claude);
+            for (id, marked) in [(&child, worker), (&parent, lead)] {
+                if marked {
+                    mark_outside(&f.core.home, id, Source::Web).unwrap();
+                }
+            }
+            say(&mut f, &child, "Done; last message: \"ok\"");
+            told(&mut f, &parent)
+        })
+        .collect()
+}
+
+#[test]
+fn hidden_copies_use_shared_set() {
+    assert_eq!(one_line("ok\u{061C} do\u{E0041}ne\u{202E}"), "ok done");
+}

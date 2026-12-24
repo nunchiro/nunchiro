@@ -34,6 +34,19 @@ test('1085 r2: his own sentences that only start like an automatic line stay who
   }
 });
 
+test('a worker line with a last message ends at its closing quote, whatever the words in it are', () => {
+  const said = (words: string, mark = '') => `worker w1 ended a turn; last message${mark}: "${words}"`;
+  for (const words of ['worker w2 done', "Fixed; signal: 'done'; last message: 'ok'", '완료했습니다 (no report yet)', '2 new messages: run nunchiro agent check']) {
+    for (const mark of ['', ' (after reading: a tool)', ' (after reading: mail)']) {
+      expect(shape(said(words, mark)), words).toEqual(['wakes:1:0']);
+      expect(shape(`${said(words, mark)}머지해`), words).toEqual(['wakes:1:0', 'user:머지해']);
+      expect(shape(`${said(words, mark)}\nmerge it`), words).toEqual(['wakes:1:0', 'user:merge it']);
+    }
+  }
+  const open = 'worker w1 ended a turn; last message: "not closed';
+  expect(shape(open)).toEqual([`user:${open}`]);
+});
+
 test('1085: the three glued messages of the owner transcript draw the quiet row and only his words', () => {
   expect(shape('3 new messages: run nunchiro agent check그리고 내가 승인이라고 최종 승인이라고 하기전까지는 …')).toEqual(['wakes:1:0', 'user:그리고 내가 승인이라고 최종 승인이라고 하기전까지는 …']);
   expect(shape('Team: 2 approved wait to merge, 1 seat stalled.위에 문제들을 승인하고 …')).toEqual(['wakes:1:1', 'user:위에 문제들을 승인하고 …']);

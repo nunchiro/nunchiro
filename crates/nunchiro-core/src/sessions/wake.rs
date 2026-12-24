@@ -1257,6 +1257,9 @@ mod tests {
                 ),
             );
         }
+        for text in super::wake_tests::said_forms() {
+            add("wake", text);
+        }
         add("notice", crate::room::notice(1));
         add("notice", crate::room::notice(2));
         // Task dependencies: what a landing freed, and a dropped task's waiters.
@@ -1288,13 +1291,6 @@ mod tests {
             serde_json::Value::Array(made.clone()),
             "the fixture must list exactly these forms:\n{}",
             serde_json::to_string_pretty(&serde_json::json!({"lines": made})).unwrap()
-        );
-    }
-    #[test]
-    fn hidden_copies_use_shared_set() {
-        assert_eq!(
-            super::one_line("ok\u{061C} do\u{E0041}ne\u{202E}"),
-            "ok done"
         );
     }
 }

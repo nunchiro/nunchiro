@@ -882,23 +882,44 @@ fn task_cli_o2_08_prove_proof_rule_receipt_and_open_work_show() {
     assert_eq!(dropped["tasks"][0]["state"], "dropped");
 }
 
-/// `task learn` sends the three parts, and says how to add them while the agent can still do it.
+/// `task learn` sends the three parts, and tells a session how to add them while it can still do it.
 #[test]
 fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
     let (guard, proj) = spawn_core("learnparts");
     let h = &guard.home;
     let p = proj.to_str().unwrap();
     ok_cli(h, &["task", "new", "Tax", "--project", p]);
-    let learn_as = |text: &str, more: &[&str]| {
-        let base = ["task", "learn", text, "--task", "t1"];
-        cli(h, &[&base[..], &["--project", p], more].concat())
+    let script = "echo $NUNCHIRO_TOKEN > token.new; mv token.new token; exec sleep 60";
+    let start = ["agent", "start", "tax", "--kind", "shell", "--project", p];
+    let shell = ["--receipt", "learn-1", "--", "/bin/sh", "-c", script];
+    let started = ok_cli(h, &[&start[..], &shell].concat());
+    let started: Value = serde_json::from_str(&started).unwrap();
+    let seat = started["session"]["id"].as_str().unwrap();
+    ok_cli(h, &["task", "assign", "t1", seat, "--project", p]);
+    home::wait_for(
+        "the token of the session",
+        std::time::Duration::from_secs(10),
+        || proj.join("token").exists(),
+    );
+    let token = fs::read_to_string(proj.join("token")).unwrap();
+    let learn = |token: Option<&str>, text: &str, more: &[&str]| {
+        let mut run = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
+        run.args(["task", "learn", text, "--task", "t1"]).args(more);
+        run.env("NUNCHIRO_HOME", h).env_remove("NUNCHIRO_TOKEN");
+        match token {
+            Some(token) => run.env("NUNCHIRO_TOKEN", token.trim()),
+            None => run.args(["--project", p]),
+        };
+        let out = run.output().unwrap();
+        let said = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.success(), said(&out.stdout), said(&out.stderr))
     };
-    let learn = |more: &[&str]| learn_as("Money is cents.", more);
+    let agent = Some(token.as_str());
     let waiting = || -> Value {
         let file = fs::read(h.join("notes.json")).unwrap();
         serde_json::from_slice::<Value>(&file).unwrap()["waiting"].clone()
     };
-    let (ok, out, err) = learn(&["--json"]);
+    let (ok, out, err) = learn(agent, "Money is cents.", &["--json"]);
     assert!(ok, "{err}");
     serde_json::from_str::<Value>(&out).expect("the record alone");
     for word in [
@@ -910,13 +931,16 @@ fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
     ] {
         assert!(err.contains(word), "{err}");
     }
+    // A shell that is no session could not add them later, so nobody tells it to.
+    let (ok, _, err) = learn(None, "Sums are cents.", &[]);
+    assert!(ok && !err.contains("same command again"), "{err}");
     let some = [
         "--evidence",
         "test_tax.py failed",
         "--happened",
         "It failed.",
     ];
-    let (ok, _, err) = learn(&some);
+    let (ok, _, err) = learn(agent, "Money is cents.", &some);
     assert!(!ok && err.contains("--if-kept, --if-not"), "{err}");
     let rest = [
         "--if-kept",
@@ -924,12 +948,11 @@ fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
         "--if-not",
         "A sum can be wrong.",
     ];
-    // This shell is no session, so it cannot show that the first lesson is its own.
-    let (ok, _, err) = learn(&[some, rest].concat());
+    let all = [some, rest].concat();
+    let (ok, _, err) = learn(None, "Sums are cents.", &all);
     assert!(!ok && err.contains("this lesson already waits"), "{err}");
-    let (ok, _, err) = learn_as("Sums are cents.", &[some, rest].concat());
+    let (ok, _, err) = learn(agent, "Money is cents.", &all);
     assert!(ok && !err.contains("same command again"), "{err}");
-    assert_eq!(waiting().as_array().unwrap().len(), 2);
     // Only `learn` knows the three.
     for option in ["--happened", "--if-kept", "--if-not"] {
         let (ok, _, err) = cli(h, &["task", "drop", "t1", option, "typo", "--project", p]);
@@ -938,7 +961,8 @@ fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
     }
     assert_eq!(waiting().as_array().unwrap().len(), 2, "t1 is still open");
     assert_eq!(
-        waiting()[1]["explain"],
+        waiting()[0]["explain"],
         serde_json::json!({"happened": "It failed.", "keep": "Sums are right.", "leave": "A sum can be wrong."})
     );
+    ok_cli(h, &["session", "close", seat]);
 }

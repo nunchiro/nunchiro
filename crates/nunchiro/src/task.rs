@@ -282,7 +282,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let list = matches!(operation.as_str(), "list" | "list-all");
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
-    let unexplained = learn && explain.is_none();
+    let unexplained = learn && explain.is_none() && std::env::var_os("NUNCHIRO_TOKEN").is_some();
     let item = super::task_m2::new_item_params(&operation, parent, reference, request_id, receipt)?;
     super::ensure_core(home)?;
     let reply = super::call(
@@ -309,7 +309,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             item,
         },
     )?;
-    // Not on stdout: with `--json` that is the record alone.
+    // Only to a session: no other caller can add them later. Not on stdout: with `--json` that is the record alone.
     unexplained.then(|| eprintln!("{UNEXPLAINED}"));
     print_task_reply(home, reply, prompt, list, places, show, goal, json)
 }

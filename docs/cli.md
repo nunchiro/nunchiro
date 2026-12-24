@@ -1243,8 +1243,9 @@ task closes all the same.
 in plain words for a reader who does not know the code. `--happened` states the concrete proof: what failed, what was
 seen. The other two say "can" where the effect is not sure. Give all three, with `--evidence`, or none; each holds at
 most 160 characters, and a longer or a blank one is refused, not cut. Without them the lesson is stored, and the command
-says how to add them: the same words for the same task, now with the three, from the same session, fill them in once, until
-the user has answered the lesson, also when a week already shows it. When the seat read outside content between the two commands, a lesson without that mark gets it.
+tells a session how to add them: the same words for the same task, now with the three, from the same session, fill them
+in once, until the user has answered the lesson, also when a week already shows it. When the seat read outside content
+between the two commands, a lesson without that mark gets it.
 `nunchiro task lessons` prints them after the evidence. No brief and no note has them.
 
 Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user

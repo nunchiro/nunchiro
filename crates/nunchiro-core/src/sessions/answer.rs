@@ -974,7 +974,7 @@ impl Sessions {
             }
             return Ok(Reply::Ack);
         }
-        self.all_read(&item.session_id)?; // v1a-19 r2
+        all_read(self, &item.session_id)?; // v1a-19 r2
         // v1b-30: an item the screen never proved (its hook has returned) is never typed; the card shows this.
         if item.screen_text.is_none() {
             return Err("the screen cannot prove this request; answer in the terminal".into());

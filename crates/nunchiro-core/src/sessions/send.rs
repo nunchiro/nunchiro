@@ -156,7 +156,7 @@ impl Sessions {
         if e.meta.kind == AgentKind::Shell || e.acp.is_some() || e.agent_ended {
             return Ok(());
         }
-        self.all_read(id)?;
+        all_read(self, id)?;
         for p in self.queue.items() {
             if p.session_id != id
                 || !matches!(
@@ -190,7 +190,7 @@ impl Sessions {
         if entry.acp.is_some() || !matches!(entry.meta.kind, AgentKind::Claude | AgentKind::Codex) {
             return Ok(false);
         }
-        self.all_read(id)?;
+        all_read(self, id)?;
         let entry = self.entry(id)?;
         let on_screen = entry
             .observer
@@ -335,14 +335,6 @@ impl Sessions {
         }
         Ok(())
     }
-    /// `current` for a message, an answer or a key: the redraw after a takeover alone refuses none of them. A message
-    /// waits for its end in the queue.
-    pub(super) fn all_read(&mut self, id: &str) -> Result<(), String> {
-        if self.entry(id)?.observer.only_redraws() {
-            return Ok(());
-        }
-        self.current(id)
-    }
     pub(super) fn send(
         &mut self,
         sender: &str,
@@ -463,7 +455,7 @@ impl Sessions {
         if mode_key {
             self.current(id)?;
         } else if !interrupt {
-            self.all_read(id)?; // v1a-19 r2
+            all_read(self, id)?; // v1a-19 r2
         }
         let redrawing = self.entry(id)?.observer.only_redraws();
         if !interrupt && crate::delivery::blocked(&snapshot.pending) {
@@ -611,7 +603,7 @@ impl Sessions {
             return acp_steer::acp_steer(self, sender, id, text);
         }
         crate::delivery::check_text(meta.kind, &text)?;
-        self.all_read(id)?;
+        all_read(self, id)?;
         // Nothing to interrupt: the queue already goes in now.
         let snapshot = self.snapshot_session(&meta);
         if !snapshot.attention.working {
@@ -833,7 +825,7 @@ impl Sessions {
         if self.entry(id)?.acp.is_some() {
             return self.send(sender, id, String::new(), keys, false);
         }
-        self.all_read(id)?; // v1a-19 r2
+        all_read(self, id)?; // v1a-19 r2
         let decision = self
             .queue
             .items()
@@ -896,6 +888,14 @@ impl Sessions {
     }
 }
 
+/// `Sessions::current` for a message, an answer or a key: the redraw after a takeover alone refuses none of them. A
+/// message waits for its end in the queue.
+pub(super) fn all_read(sessions: &mut Sessions, id: &str) -> Result<(), String> {
+    if sessions.entry(id)?.observer.only_redraws() {
+        return Ok(());
+    }
+    sessions.current(id)
+}
 pub(super) fn interrupt_key(keys: &[String]) -> bool {
     matches!(keys, [k] if matches!(k.to_ascii_lowercase().as_str(), "esc" | "escape" | "ctrl+c"))
 }

@@ -73,9 +73,8 @@ installs, enables and restarts nothing there.
   The local core keeps the rows as received and shows them again as a whole after each check that changed one, so an item
   appears once however often it is sent. A message with clocks alone changes only the times shown: it is no push for
   the cards below. Snapshots no longer start SSH requests.
-- **Numbers.** Full lists and changes are numbered from 1 on each connection. Any other number than the next one, or
-  a line that cannot be read, means that a change was lost: the connection ends, and the next one starts with a full
-  list.
+- **Numbers.** Full lists and changes are numbered from 1 on each connection. Any other number than the next one means
+  that a change was lost: the connection ends, and the next one starts with a full list.
 - **An older Nunchiro on one side.** The local core asks for single rows with the line `rows 1` after its machine id.
   An older relay ignores that line and sends full lists without numbers. An older local core does not ask, and gets a
   full list for each change.
@@ -98,8 +97,8 @@ installs, enables and restarts nothing there.
   within 60 s after the hello, or, with a relay that numbers its lines, when no byte came for 90 s. On each reconnect
   the relay sends the full current rows, so items raised during the gap arrive. While it is not up, the last rows stay
   with a problem card saying why.
-- **Untrusted lines.** Each relay line is data: a repeated-hello line is dropped, and so is a malformed or unknown line
-  before the first numbered list; after it, such a line ends the connection. Rows with an invalid or repeated id, and
+- **Untrusted lines.** Each relay line is data: a malformed, unknown or repeated-hello line is dropped (when it was a
+  change, the next number shows the gap, after about 10 s at most). Rows with an invalid or repeated id, and
   items of another session, are dropped; a line over 8 MiB drops the master. No relay line answers or approves
   anything locally. ssh's stderr reaches only the status text, without control characters and cut to 512 characters.
 - **State.** `nunchiro machine status` reports, for an alias with a channel, `channel`: `state` (`connecting`, `up`,

@@ -186,11 +186,10 @@ impl Sent {
     }
 }
 
-/// What one line completes.
 #[derive(Debug, PartialEq)]
 pub(super) enum Check {
     Open,
-    /// It says nothing about cards: it may be older than an answer given here.
+    /// May be older than an answer given here.
     Clocks,
     Rows,
 }
@@ -247,7 +246,7 @@ impl Held {
             false => Check::Clocks,
         })
     }
-    pub fn gap(&self) -> String {
+    fn gap(&self) -> String {
         format!(
             "a change of its sessions was lost or cannot be read (after number {})",
             self.seq

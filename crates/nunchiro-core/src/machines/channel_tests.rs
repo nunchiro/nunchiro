@@ -520,6 +520,7 @@ fn a_gap_ends_the_link_and_only_a_link_that_works_retries_fast() {
     let unreadable = r#"{"type":"row","seq":2,"row":"new form"}"#;
     let unread_list = r#"{"type":"sessions","seq":1,"sessions":"new form"}"#;
     let peer = r#"{"type":"peer","machine_id":"peer-id","link":null}"#;
+    let unread_peer = r#"{"type":"peer","machine_id":"peer-id","link":"new form"}"#;
     let cases: [(&[&str], bool, usize); 9] = [
         (&[], false, 3),
         (&[peer], false, 3),
@@ -527,8 +528,8 @@ fn a_gap_ends_the_link_and_only_a_link_that_works_retries_fast() {
         (&[first], false, 3),
         (&[first, peer, clocks], false, 0),
         (&[first, late], true, 3),
-        (&[first, unreadable], true, 3),
-        (&[first, "junk"], true, 3),
+        (&[first, unreadable, late], true, 3),
+        (&[first, unread_peer, clocks], false, 0),
         (&[unread_list, clocks], true, 3),
     ];
     with_peer(|registry, _, stop, _| {
@@ -554,7 +555,7 @@ fn a_link_without_a_list_or_without_a_byte_ends_but_sleep_does_not_count() {
         seq: 1,
         ..Held::default()
     };
-    // The milliseconds until the link ends, in passes of 250; `heard` names the passes that read a byte.
+    // The milliseconds until the link ends, in passes of 250.
     let ends = |held: &Held, heard: fn(u32) -> bool| {
         let mut waits = Waits::default();
         (0..=4 * 3600).find_map(|pass: u32| {
@@ -568,7 +569,6 @@ fn a_link_without_a_list_or_without_a_byte_ends_but_sleep_does_not_count() {
     assert_eq!(ends(&old, |_| false), None);
     assert_eq!(ends(&numbered, |_| false), Some(90_250));
     assert_eq!(ends(&numbered, |_| true), None);
-    // A byte in the last moment: the 90 s start again from it.
     assert_eq!(ends(&numbered, |pass| pass == 361), Some(180_500));
     // A clock that counts an hour of sleep.
     let mut waits = Waits::default();

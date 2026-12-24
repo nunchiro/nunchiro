@@ -630,8 +630,7 @@ struct Waits {
     silent: Duration,
 }
 impl Waits {
-    /// After each read. `Instant` stands still while a Mac sleeps; for any other long stop a pass counts 1 s at most,
-    /// so the bytes that came meanwhile are read first.
+    /// `Instant` stands still while a Mac sleeps. After any other long stop, the bytes that wait are read first.
     fn pass(&mut self, now: Instant, heard: bool, held: &Held) -> Result<(), String> {
         let passed = self.passed.replace(now).unwrap_or(now);
         let took = now.saturating_duration_since(passed).min(PASS_MAX);
@@ -993,8 +992,7 @@ fn show_clocks(s: &mut Sessions, alias: &str, held: &[Session]) -> bool {
     }
     moved
 }
-// A repeated hello is dropped, and a line that cannot be read while no numbers are in force. The end of a check
-// replaces this alias' rows.
+// A malformed, unknown or repeated-hello line is dropped; a lost change shows at the next number.
 fn accept(
     registry: &Mutex<Sessions>,
     alias: &str,
@@ -1003,10 +1001,7 @@ fn accept(
     line: &[u8],
 ) -> Result<(), String> {
     let Ok(line) = serde_json::from_slice::<Line>(line) else {
-        return match held.seq {
-            0 => Ok(()),
-            _ => Err(held.gap()),
-        };
+        return Ok(());
     };
     match line.what {
         What::Hello { .. } => return Ok(()),

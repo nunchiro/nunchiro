@@ -135,7 +135,7 @@ struct Rows {
 impl Rows {
     fn open(home: &Path) -> Self {
         let mut relay = Relay::open(home);
-        // Not a valid machine id: the request must not depend on it.
+        // Not a valid machine id: the request does not depend on it.
         let input = relay.child.stdin.as_mut().unwrap();
         input.write_all(b"unknown\nrows 1\n").unwrap();
         Self {
@@ -163,7 +163,7 @@ impl Rows {
                 assert_eq!(seq, self.seq + 1, "{line}");
                 self.seq = seq;
             }
-            // The relay of an older version: the test then fails with the bytes of its lists.
+            // An older relay: the test then fails with its bytes.
             None => assert!(
                 self.seq == 0 && line["type"] == "sessions",
                 "no number: {line}"
@@ -260,7 +260,7 @@ fn a_busy_session_with_a_long_log_sends_neither_the_log_nor_the_other_sessions()
             json!({"op":"label","id":busy,"label":format!("step {second}")}),
         );
     });
-    // A change is about 1.1 KB, with the log 19 KB.
+    // A change is 1.1 KB, with the log 19 KB.
     let budget = 3_000 * took.as_secs() as usize;
     let said = format!("{bytes} bytes in {took:?}, budget {budget}");
     println!("{said}");

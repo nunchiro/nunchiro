@@ -383,6 +383,23 @@ fn prompt(at: u64) -> Decision {
 }
 
 #[test]
+fn a_value_starts_no_other_row_and_no_core_proof() {
+    for profile in [None, Some("interactive"), Some("classic")] {
+        let plain = place(profile);
+        let valued = Place {
+            deny_after_min: Some(15),
+            ..plain.clone()
+        };
+        assert_eq!(deny_after_ms(&plain), None, "{profile:?}");
+        assert_eq!(deny_after_ms(&valued), Some(15 * 60_000), "{profile:?}");
+        assert_eq!(rules(&valued), rules(&plain), "{profile:?}");
+        assert_eq!(drives(&valued), drives(&plain), "{profile:?}");
+        assert!(!drives_in_shadow(&valued), "{profile:?}");
+        assert!(!core_proof(&valued), "{profile:?}");
+    }
+}
+
+#[test]
 fn policy_u3_denies_only_a_tool_permission_prompt_after_its_wait() {
     let after = deny_after_ms(&place(Some("unattended")));
     let ten = 600_000;
@@ -391,7 +408,7 @@ fn policy_u3_denies_only_a_tool_permission_prompt_after_its_wait() {
         !gate::u3_denies(&prompt(1_000), after, 1_000 + ten - 1),
         "before the wait"
     );
-    // Only an unattended place denies at all.
+    // Without a value only an unattended place denies at all.
     for profile in [None, Some("classic")] {
         let after = deny_after_ms(&place(profile));
         assert!(!gate::u3_denies(&prompt(0), after, u64::MAX / 2));
@@ -750,7 +767,7 @@ fn policy_list_names_profile_rows_and_who_acts() {
     ]);
     assert!(text.contains("/a: profile unattended (bundle)"), "{text}");
     assert!(text.contains("  stalled → replace (max 1)"), "{text}");
-    assert!(text.contains("denied after 10 min"), "{text}");
+    assert!(text.contains("refused after 10 min"), "{text}");
     assert!(
         text.contains("/b: profile classic (bundle)\n  turn_end_clean → review (max 3)"),
         "{text}"
@@ -760,6 +777,22 @@ fn policy_list_names_profile_rows_and_who_acts() {
         "{text}"
     );
     assert!(listing(&[]).contains("interactive"));
+}
+
+#[test]
+fn the_list_names_the_refusal_where_a_value_starts_it() {
+    let one = |auto| {
+        let valued = Place {
+            auto,
+            deny_after_min: Some(15),
+            ..place(None)
+        };
+        listing(&[(PathBuf::from("/a"), valued)])
+    };
+    let line = "a waiting permission or outward request is refused after 15 min, never allowed";
+    assert!(one(true).contains(line), "{}", one(true));
+    assert!(!one(false).contains(line), "{}", one(false));
+    assert!(one(false).contains("nothing is refused by time"));
 }
 
 fn home(name: &str) -> PathBuf {

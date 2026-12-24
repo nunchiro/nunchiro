@@ -544,6 +544,123 @@ fn windowless_holds_leave_places_for_others() {
     done(core, home);
 }
 
+/// `lead`, in a place whose `deny_after_min` is 15.
+fn timed(profile: &str, auto: bool) -> (PathBuf, Sessions, String) {
+    let made = lead(profile);
+    crate::ledger::Ledger::open(&made.0)
+        .set_rule(&made.0, |p| {
+            (p.deny_after_min, p.auto) = (Some(15), auto);
+            Ok(())
+        })
+        .unwrap();
+    made
+}
+
+#[test]
+fn a_value_refuses_in_an_interactive_place() {
+    for profile in ["interactive", "classic"] {
+        let (home, mut core, id) = timed(profile, true);
+        let item = asked(&mut core, &id, "ev", "rm -r build");
+        core.unattended_denies(item.observed_at + 15 * MIN - 1);
+        assert!(core.queue.hook_response("ev").is_none(), "{profile}");
+        let raised = core.unattended_denies(item.observed_at + 15 * MIN);
+        assert_eq!(raised, [(id, DENIED)], "{profile}");
+        let answer = core.queue.hook_response("ev").expect("refused");
+        let decision = &answer["hookSpecificOutput"]["decision"];
+        assert_eq!(decision["behavior"], "deny", "{profile}");
+        assert_eq!(decision["message"], crate::policy::gate::DENY_TEXT);
+        done(core, home);
+    }
+}
+
+#[test]
+fn a_value_refuses_an_outward_request_in_an_interactive_place() {
+    let (home, mut core, id) = timed("interactive", true);
+    // No window is open: the hook waits on, as in an unattended place.
+    assert!(ask(&mut core, &id, "ev", bash(PUBLISH)), "held");
+    let asked_at = core.queue.items_of(&id).remove(0).observed_at;
+    core.unattended_denies(asked_at + 15 * MIN - 1);
+    assert!(core.queue.hook_response("ev").is_none(), "before the wait");
+    core.unattended_denies(asked_at + 15 * MIN);
+    let answer = core.queue.hook_response("ev").expect("refused");
+    let decision = &answer["hookSpecificOutput"]["decision"];
+    assert_eq!(decision["behavior"], "deny");
+    let text = decision["message"].to_string();
+    assert!(text.contains("within 15 minutes"), "{text}");
+    assert_eq!(room(&home), ["Timed out without approval: Publish, npm."]);
+    done(core, home);
+}
+
+#[test]
+fn without_a_value_an_interactive_place_never_refuses() {
+    for command in ["rm -r build", PUBLISH] {
+        let (home, mut core, id) = lead("interactive");
+        let item = asked(&mut core, &id, "ev", command);
+        let raised = core.unattended_denies(item.observed_at + 600 * MIN);
+        assert!(raised.is_empty(), "{command}");
+        assert_eq!(core.queue.items_of(&id).len(), 1, "{command}");
+        done(core, home);
+    }
+}
+
+#[test]
+fn with_auto_advance_off_a_value_refuses_nothing() {
+    for profile in ["interactive", "unattended"] {
+        for command in ["rm -r build", PUBLISH] {
+            let (home, mut core, id) = timed(profile, false);
+            let item = asked(&mut core, &id, "ev", command);
+            let raised = core.unattended_denies(item.observed_at + 600 * MIN);
+            assert!(raised.is_empty(), "{profile} {command}");
+            assert_eq!(core.queue.items_of(&id).len(), 1, "{profile} {command}");
+            done(core, home);
+        }
+    }
+}
+
+#[test]
+fn the_card_says_what_the_yes_does() {
+    let (home, mut core, _) = lead("interactive");
+    let ledger = crate::ledger::Ledger::open(&home);
+    let file = crate::playbook::path(&home);
+    let says = |mins: u32| {
+        format!(
+            "after {mins} min without an answer, a waiting permission or outward request of any session in this \
+             project is refused, also in a session that you work in by hand; it is never allowed; this needs \
+             auto_advance = true"
+        )
+    };
+    // The longest value too: nothing of the sentence is cut from the card's line.
+    for mins in [15, 1440] {
+        crate::playbook::written(&home, &ledger.place(&home));
+        let text = std::fs::read_to_string(&file).unwrap();
+        let edit = format!("{text}\n[unattended]\ndeny_after_min = {mins}\n");
+        std::fs::write(&file, edit).unwrap();
+        core.playbook_check(&home).unwrap();
+        let card = core.queue.owner_items().remove(0);
+        assert!(card.text.contains(&says(mins)), "{}", card.text);
+        let Some(queue::OwnerAsk::Playbook { cut, .. }) = card.owner else {
+            panic!("the playbook card");
+        };
+        assert!(!cut, "{mins}");
+    }
+    let id = core.queue.owner_items().remove(0).id;
+    core.answer(&id, queue::Answer::AllowOnce, true).unwrap();
+    let now = ledger.place(&home);
+    assert_eq!(crate::policy::deny_after_ms(&now), Some(1440 * MIN));
+    // A yes that only turns auto-advance on starts the stored value: that card says it too. Another change does not.
+    let off = crate::ledger::Place {
+        auto: false,
+        ..now.clone()
+    };
+    let other = crate::ledger::Place {
+        small_fixes: !now.small_fixes,
+        ..now.clone()
+    };
+    assert!(crate::playbook::changes(&off, &now).0.contains(&says(1440)));
+    assert_eq!(crate::playbook::change_list(&now, &other).len(), 1);
+    done(core, home);
+}
+
 #[test]
 fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
     use crate::liveness::shadow::{FEATURE, Mode};

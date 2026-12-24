@@ -72,14 +72,14 @@ pub fn listing(places: &[(PathBuf, Place)]) -> String {
         ));
         let rows = rules(p);
         if !p.auto {
-            out.push("  auto-advance is off: no policy runs".into());
+            out.push("  auto-advance is off: no policy runs, nothing is refused by time".into());
         } else if rows.is_empty() {
             out.push("  no policy runs".into());
         }
         out.extend(rows.iter().map(|r| format!("  {}", r.line())));
         if let Some(ms) = deny_after_ms(p) {
             out.push(format!(
-                "  tool permission prompts are denied after {} min",
+                "  a waiting permission or outward request is refused after {} min, never allowed",
                 ms / 60_000
             ));
         }

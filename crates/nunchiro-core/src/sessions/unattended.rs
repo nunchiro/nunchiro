@@ -1,5 +1,5 @@
-//! ORCH-2 §4.2 (`policy.rs`): what the policy pass reads from the registry, and U3's deny of a tool permission
-//! prompt no one answered in an unattended place, and the refusal of an outward request no one answered there.
+//! ORCH-2 §4.2 (`policy.rs`): what the policy pass reads from the registry, U3's deny of a tool permission prompt no
+//! one answered in the place's time (`policy::deny_after_ms`), and the refusal of an outward request after that time.
 use super::*;
 use crate::ledger::CustodyHolder;
 use std::path::PathBuf;

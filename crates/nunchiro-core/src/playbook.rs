@@ -270,6 +270,19 @@ pub(crate) fn change_list(current: &Place, next: &Place) -> Vec<String> {
             None => format!("{k}: {v}"),
         })
         .collect();
+    // First, so the bounded line keeps it. Turning auto-advance on starts a stored value too.
+    if let Some(mins) = next.deny_after_min
+        && (current.deny_after_min != Some(mins) || (next.auto && !current.auto))
+    {
+        let says = [
+            format!(
+                "after {mins} min without an answer, a waiting permission or outward request of any session in this \
+                 project is refused"
+            ),
+            "also in a session that you work in by hand; it is never allowed; this needs auto_advance = true".into(),
+        ];
+        out.splice(0..0, says);
+    }
     // A rule the file drops (no `[[policy]]` row, no `[unattended]` table) goes back to its default: the card names it,
     // or a deletion would pass unseen behind one harmless change (K2).
     out.extend(

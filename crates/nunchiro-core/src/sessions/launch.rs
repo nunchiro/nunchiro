@@ -8,15 +8,6 @@ use std::time::{Duration, Instant};
 /// bounded and fails closed on exhaustion rather than skipping unread worktree keys.
 pub(crate) const CHECKOUT_KEYS_BUDGET: Duration = Duration::from_secs(10);
 
-/// Codex options that take no value.
-pub(super) const CODEX_SWITCHES: [&str; 5] = [
-    "--search",
-    "--no-alt-screen",
-    "--approve-for-me",
-    "--dangerously-bypass-approvals-and-sandbox",
-    "--no-daemon",
-];
-
 /// The launch args a Codex restart may pass again: Codex 0.161.0 `resume` options that neither name a model
 /// or effort nor carry a prompt. Anything else (`--`, a positional, an unknown flag) refuses the switch.
 pub(super) fn carried_codex_args(args: Option<&[String]>) -> Result<Vec<String>, String> {
@@ -37,7 +28,14 @@ pub(super) fn carried_codex_args(args: Option<&[String]>) -> Result<Vec<String>,
             Some((name, value)) if name.starts_with("--") => (name, Some(value)),
             _ => (arg.as_str(), None),
         };
-        if CODEX_SWITCHES.contains(&name) && inline.is_none() {
+        let flag = [
+            "--search",
+            "--no-alt-screen",
+            "--approve-for-me",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--no-daemon",
+        ];
+        if flag.contains(&name) && inline.is_none() {
             continue;
         }
         let value = match name {
@@ -732,7 +730,7 @@ impl Launch {
         };
         let (kind, config) = (self.start.kind, self.own_config());
         let codex = kind == AgentKind::Codex;
-        let args = before_prompt(&self.start.args);
+        let args = before_prompt(kind, &self.start.args);
         let core = [&self.permission[..], &self.approved_args[..]].concat();
         let all = [&core[..], args].concat();
         let read_only =
@@ -750,7 +748,8 @@ impl Launch {
             let left = |words: &&[String]| match words[0].as_str() {
                 "-a" => !has("-a") && !has("--ask-for-approval"),
                 "-s" => !has("-s") && !has("--sandbox"),
-                _ => !has("--approve-for-me"),
+                "--approve-for-me" => !has("--approve-for-me"),
+                _ => true,
             };
             words = words.chunks(2).filter(left).flatten().cloned().collect();
             if read_only && let Some(at) = words.iter().position(|w| w == "workspace-write") {

@@ -346,10 +346,12 @@ fn words_after_the_prompt_mark_state_no_mode() {
     }
     // An option that takes no value has no `--` as its value.
     let spoken = |kind, switch| own.child(kind, &[switch, "--", "explain --yolo", "--yolo"]);
-    assert!(spoken(AgentKind::Codex, "--search").is_ok());
     let bypass = ["--verbose", "--", "--dangerously-skip-permissions"];
     assert!(own.child(AgentKind::Claude, &bypass).is_ok());
-    assert!(spoken(AgentKind::Codex, "--unknown").is_err());
+    // For Codex the first `--` always ends the options.
+    for option in ["--search", "--unknown", "-m"] {
+        assert!(spoken(AgentKind::Codex, option).is_ok(), "{option}");
+    }
     let trusted = format!(
         "[projects.{:?}]\ntrust_level = \"trusted\"\n",
         own.project.to_str().unwrap()
@@ -359,6 +361,52 @@ fn words_after_the_prompt_mark_state_no_mode() {
     let words = &child.permission;
     assert!(words.iter().any(|a| a == "on-request"), "{words:?}");
     assert!(words.iter().any(|a| a == "workspace-write"), "{words:?}");
+}
+
+#[test]
+fn a_codex_prompt_leaves_no_permission_to_the_configuration() {
+    let own = own(AgentKind::Claude, Some(Ask), None);
+    let config = own.user.join(".codex/config.toml");
+    // What the core states, when that is not its own approval and `sandbox`.
+    let wrong = |args: &[&str], sandbox: &str| {
+        let words = match own.child(AgentKind::Codex, args) {
+            Ok(child) => child.prepare().unwrap().permission.clone(),
+            Err(e) => vec![e],
+        };
+        let states = |pair: [&str; 2]| words.windows(2).any(|w| w == pair);
+        let right = states(["-a", "on-request"]) && states(["-s", sandbox]);
+        (!right).then(|| format!("{args:?}: {words:?}"))
+    };
+    let configure = |sandbox: &str| {
+        let text = format!("approval_policy = \"never\"\nsandbox_mode = \"{sandbox}\"\n");
+        fs::write(&config, text).unwrap();
+    };
+    configure("danger-full-access");
+    let prompts = [
+        ["--oss", "--", "-sread-only"],
+        ["--strict-config", "--", "--sandbox=read-only"],
+        ["--strict-config", "--", "--ask-for-approval=on-request"],
+        ["--oss", "--", "-aon-request"],
+        ["-m", "--", "-sread-only"],
+    ];
+    let all = prompts
+        .iter()
+        .filter_map(|args| wrong(args, "workspace-write"));
+    assert_eq!(all.collect::<Vec<_>>(), Vec::<String>::new());
+    configure("read-only");
+    let prompt = ["--oss", "--", "-sworkspace-write"];
+    assert_eq!(wrong(&prompt, "read-only"), None);
+}
+
+#[test]
+fn the_reviewer_of_the_core_stays_beside_the_callers_preset() {
+    let own = own(AgentKind::Claude, Some(Auto), None);
+    let mut child = own.child(AgentKind::Codex, &["--approve-for-me"]).unwrap();
+    child.permission = crate::agent_permission::internal_codex_mode(&[]);
+    let child = child.prepare().unwrap();
+    let words = &child.permission;
+    let reviewer = ["-c", "approvals_reviewer=user"];
+    assert!(words.windows(2).any(|w| w == reviewer), "{words:?}");
 }
 
 #[test]

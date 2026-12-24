@@ -1,7 +1,6 @@
 //! Launch environment, permission flags and folder grants.
 use super::{
     ALLOW_SKIP, AgentKind, BTreeMap, Path, PathBuf, PermissionChoice, START_IN_SKIP, Settings,
-    launch::CODEX_SWITCHES,
 };
 
 pub(super) fn codex_source_home_for(account_dir: Option<&Path>) -> Option<PathBuf> {
@@ -351,12 +350,12 @@ pub(super) fn without_mode_words(kind: AgentKind, args: &[String]) -> Vec<String
     left
 }
 
-/// `args` up to a prompt behind `--`. Right behind an option that may take a value, `--` may be that value: then all of
+/// `args` up to a prompt behind `--`. Codex never takes `--` as a value; Claude may, right behind an option: then all of
 /// them.
-pub(super) fn before_prompt(args: &[String]) -> &[String] {
-    let switch = |a: &str| !a.starts_with('-') || CODEX_SWITCHES.contains(&a) || a == "--verbose";
+pub(super) fn before_prompt(kind: AgentKind, args: &[String]) -> &[String] {
+    let ends = |a: &String| kind == AgentKind::Codex || !a.starts_with('-') || a == "--verbose";
     match args.iter().position(|a| a == "--") {
-        Some(at) if args[..at].last().is_none_or(|a| switch(a)) => &args[..at],
+        Some(at) if args[..at].last().is_none_or(ends) => &args[..at],
         _ => args,
     }
 }

@@ -72,7 +72,7 @@ impl Launch {
         if cap == PermissionChoice::FullAccess {
             return None;
         }
-        let mut args = super::launch::before_prompt(&self.start.args).to_vec();
+        let mut args = super::launch::before_prompt(self.start.kind, &self.start.args).to_vec();
         // `names_widening` refuses Codex's approval and sandbox flags in any value, also in the core's own words for Ask
         // and an `on-request` that no writable sandbox stands beside.
         if self.start.kind == AgentKind::Codex {

@@ -9,11 +9,16 @@ fn lead(profile: &str) -> (PathBuf, Sessions, String) {
     std::fs::create_dir_all(&home).unwrap();
     let home = std::fs::canonicalize(home).unwrap();
     let mut core = Sessions::open(&home).unwrap();
+    let id = seat(&mut core, &home, profile);
+    (home, core, id)
+}
+/// One more such session, in the place `project`.
+fn seat(core: &mut Sessions, project: &Path, profile: &str) -> String {
     let mut launch = core
         .launch(crate::api::StartSession {
             account: None,
             kind: AgentKind::Shell,
-            project: home.clone(),
+            project: project.to_path_buf(),
             worktree: false,
             label: String::new(),
             args: vec!["/bin/sleep".into(), "300".into()],
@@ -28,13 +33,13 @@ fn lead(profile: &str) -> (PathBuf, Sessions, String) {
     launch.committed = true;
     let meta = &mut core.entries.get_mut(&id).unwrap().meta;
     (meta.kind, meta.label) = (AgentKind::Claude, "Lead".into());
-    crate::ledger::Ledger::open(&home)
-        .set_rule(&home, |p| {
+    crate::ledger::Ledger::open(&core.home)
+        .set_rule(project, |p| {
             p.profile = Some(profile.into());
             Ok(())
         })
         .unwrap();
-    (home, core, id)
+    id
 }
 
 /// `lead`, as the writer seat of an open task.
@@ -489,5 +494,106 @@ fn other_profiles_unchanged() {
         crate::policy::gate::DENY_TEXT
     );
     assert!(room(&home).is_empty());
+    done(core, home);
+}
+
+/// Eight unattended sessions, their requests held without a window as far as the core holds them, and the count held.
+fn crowd() -> (PathBuf, Sessions, Vec<String>, usize) {
+    let (home, mut core, id) = lead("unattended");
+    let mut ids = vec![id];
+    ids.extend((1..8).map(|_| seat(&mut core, &home, "unattended")));
+    let held = ids
+        .iter()
+        .filter(|id| ask(&mut core, id, &format!("none-{id}"), bash(PUBLISH)))
+        .count();
+    (home, core, ids, held)
+}
+fn waiting(core: &Sessions, ids: &[String], event: &str) -> usize {
+    let now = queue::now_ms();
+    ids.iter()
+        .filter(|id| core.queue.hook_waits(&format!("{event}-{id}"), now))
+        .count()
+}
+
+#[test]
+fn windowless_holds_leave_places_for_others() {
+    let (home, mut core, ids, held) = crowd();
+    // Another profile, with its window open.
+    let place = home.join("other");
+    std::fs::create_dir_all(&place).unwrap();
+    let other = seat(&mut core, &place, "interactive");
+    core.entries.get_mut(&other).unwrap().meta.kind = AgentKind::Codex;
+    core.queue.connect(queue::now_ms());
+    let got = ask(&mut core, &other, "other", bash(PUBLISH));
+    assert_eq!(
+        (held, got),
+        (4, true),
+        "held without a window, and the other"
+    );
+    core.queue.end_hook("other");
+    for id in &ids {
+        core.queue.end_hook(&format!("none-{id}"));
+    }
+    // With a window all places are open to them, as before; when it goes, only the part for windowless holds stays.
+    for id in &ids {
+        assert!(ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH)));
+    }
+    core.unattended_denies(queue::now_ms());
+    assert_eq!(waiting(&core, &ids, "with"), 8);
+    core.queue.client_until = 0;
+    assert_eq!(waiting(&core, &ids, "with"), 4);
+    // A refused request gives its place back at once.
+    core.unattended_denies(queue::now_ms() + 11 * MIN);
+    assert!(ask(&mut core, &ids[0], "next", bash(PUBLISH)));
+    done(core, home);
+}
+
+#[test]
+fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
+    use crate::liveness::shadow::{FEATURE, Mode};
+    let (home, mut core, ids, _) = crowd();
+    assert!(waiting(&core, &ids, "none") > 0);
+    core.settings
+        .features
+        .insert(FEATURE.into(), serde_json::json!("off"));
+    let registry = Mutex::new(core);
+    crate::policy::run::pass_in_mode(&registry, &home, Mode::Off, queue::now_ms());
+    let core = registry.into_inner().unwrap();
+    assert_eq!(waiting(&core, &ids, "none"), 0);
+    assert!(room(&home).is_empty(), "nothing was refused");
+    done(core, home);
+}
+
+#[test]
+fn the_shadow_kernel_refuses_too() {
+    use crate::liveness::shadow::{FEATURE, Mode};
+    let (home, mut core, id) = lead("unattended");
+    let shadow = serde_json::json!("shadow");
+    core.settings.features.insert(FEATURE.into(), shadow);
+    assert!(ask(&mut core, &id, "ev", bash(PUBLISH)), "held");
+    let registry = Mutex::new(core);
+    let late = queue::now_ms() + 11 * MIN;
+    crate::policy::run::pass_in_mode(&registry, &home, Mode::Shadow, late);
+    let mut core = registry.into_inner().unwrap();
+    assert!(core.queue.hook_response("ev").is_some(), "refused");
+    assert_eq!(room(&home).len(), 1);
+    done(core, home);
+}
+
+#[test]
+fn a_generated_name_is_not_in_the_room_line() {
+    let (home, mut core, id) = lead("unattended");
+    // The same name on another session, as a hand-off copies it without the mark.
+    let copy = seat(&mut core, &home, "unattended");
+    let own = &mut core.entries.get_mut(&id).unwrap().meta;
+    (own.label, own.auto_label) = ("hunter2".into(), true);
+    core.entries.get_mut(&copy).unwrap().meta.label = "hunter2".into();
+    for (n, id) in [&id, &copy].into_iter().enumerate() {
+        let item = asked(&mut core, id, &format!("ev{n}"), PUBLISH);
+        core.unattended_denies(item.observed_at + 10 * MIN);
+        assert_eq!(room(&home).len(), n + 1);
+    }
+    let line = "Timed out without approval: Publish, npm. Asked by a session with no name.";
+    assert_eq!(room(&home), [line, line]);
     done(core, home);
 }

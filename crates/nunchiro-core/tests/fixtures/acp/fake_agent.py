@@ -46,6 +46,7 @@ A prompt's first text block picks the behaviour:
   forge:PATH     answers ids the client never asked for (1, the next prompt id, a string); ends the turn once PATH exists
   hostile        a broken JSON line, a non-JSON line, an unknown method, a permission for another session, end turn
   longline       one 17 MiB line
+  untitled:KIND  ask permission for a tool call of KIND with no title, end the turn once it is answered
 """
 import json
 import os
@@ -492,6 +493,11 @@ def on_prompt(message):
                  "toolCall": {"toolCallId": "leave-%d" % (next_id[0] + 1), "title": "Ready to code?",
                               "kind": "switch_mode"}},
                 answered_unused)
+    elif text.startswith("untitled:"):
+        request("session/request_permission",
+                {"sessionId": session, "options": ALL_OPTIONS,
+                 "toolCall": {"toolCallId": "untitled-%d" % (next_id[0] + 1), "kind": text[9:]}},
+                lambda m: end_turn())
     elif text.startswith("spoof-mode:"):
         update(session, {"sessionUpdate": "current_mode_update", "currentModeId": text[11:]})
         end_turn()

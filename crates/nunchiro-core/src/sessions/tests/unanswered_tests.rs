@@ -49,3 +49,64 @@ fn an_acp_agent_goes_on_after_its_outward_request_was_refused() {
     assert!(!sent.exists(), "nothing ran");
     let _ = core.handle(Request::Stop);
 }
+
+#[test]
+fn an_acp_mode_switch_is_never_refused() {
+    let home = scratch("unanswered-mode");
+    let mut core = Sessions::open(&home).unwrap();
+    let project = fs::canonicalize(&home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    ledger
+        .set_rule(&project, |p| {
+            p.profile = Some("unattended".into());
+            Ok(())
+        })
+        .unwrap();
+    let (id, log) = next_switch_tests::start_fake_acp(&home, &project, &mut core, &[]);
+    // On an open task, so the core may write to the session.
+    let (task, _) = ledger.make(&project, None, "x", &[], true, 1).unwrap();
+    ledger
+        .seat_on(&task.id, &id, "Builder", None, 1, &|_| true)
+        .unwrap();
+    let until = |core: &mut Sessions, what: &str, done: &dyn Fn(&Sessions) -> bool| {
+        for _ in 0..500 {
+            core.tick().unwrap();
+            if done(core) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("{what}");
+    };
+    let room = || crate::room::Log::open(&home, &project).read().unwrap();
+    let text = "This outward action was refused because nobody answered within 10 minutes.";
+    let heard = || fs::read_to_string(&log).unwrap().contains(text);
+    for (prompt, stays) in [
+        ("untitled:switch_mode", true),
+        ("leave-plan:auto", true),
+        ("untitled:execute", false),
+    ] {
+        core.handle(Request::Session(SessionReq::AgentSend {
+            id: id.clone(),
+            text: prompt.into(),
+        }))
+        .unwrap();
+        until(&mut core, prompt, &|c| !c.queue.items_of(&id).is_empty());
+        let item = core.queue.items_of(&id).remove(0);
+        let raised = core.unattended_denies(item.observed_at + 11 * 60_000);
+        assert!(raised.is_empty(), "{prompt}");
+        assert_eq!(
+            core.queue.items_of(&id).len(),
+            usize::from(stays),
+            "{prompt}"
+        );
+        assert_eq!(room().len(), usize::from(!stays), "{prompt}");
+        if stays {
+            core.answer(&item.id, queue::Answer::Deny, true).unwrap();
+            until(&mut core, prompt, &|c| !c.queue.attention(&id).working);
+            assert!(!heard(), "{prompt}");
+        }
+    }
+    until(&mut core, "the agent got the text", &|_| heard());
+    let _ = core.handle(Request::Stop);
+}

@@ -896,3 +896,45 @@ fn the_first_line_with_words_is_quoted() {
         assert_eq!(line_for(&format!("said-words-none-{n}"), text), PLAIN);
     }
 }
+
+/// A resumed run takes over the turn count of the run it continues, but not its words.
+#[test]
+fn a_resumed_run_has_no_old_text() {
+    let (mut f, _, child) = agent_pair("said-resume", AgentKind::Claude);
+    say(&mut f, &child, "old answer");
+    assert_eq!(f.core.queue.said(&child, 1), Some("old answer"));
+    f.core.queue.prepare_resume(&child, "resumed1").unwrap();
+    assert_eq!(f.core.queue.attention("resumed1").completion_seq, 1);
+    assert_eq!(f.core.queue.said("resumed1", 1), None);
+}
+
+/// A signal of the turn is told instead of the last message.
+#[test]
+fn a_signal_wins_over_the_last_message() {
+    let (mut f, parent, child) = agent_pair("said-signal", AgentKind::Claude);
+    let ledger = crate::ledger::Ledger::open(&f.home);
+    let (task, _) = ledger
+        .make(&f.home, Some("lead"), "tax", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_with_write(&task.id, &child, "w1", None, 1, &|_| true, true, None)
+        .unwrap();
+    let at = queue::now_ms() + 60_000;
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.set_signal(crate::ledger::Signal::new(
+                &child,
+                crate::ledger::SignalOutcome::Done,
+                None,
+                "all green",
+                at,
+            ));
+            Ok(true)
+        })
+        .unwrap();
+    say(&mut f, &child, "Other words.");
+    assert_eq!(
+        told(&mut f, &parent),
+        "worker w1 done; signal: \"done: all green\""
+    );
+}

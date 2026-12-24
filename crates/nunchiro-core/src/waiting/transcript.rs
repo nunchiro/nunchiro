@@ -105,7 +105,9 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
             .iter()
             .any(|r| message["stop_reason"] == *r)
     {
-        out.push(("Stop".into(), json!({})));
+        // As the Stop hook names it: the words that this record brings itself.
+        let said = record::claude_text(v);
+        out.push(("Stop".into(), json!({"last_assistant_message":said})));
     }
     out
 }
@@ -122,7 +124,9 @@ fn codex_events(v: &Value) -> Vec<(String, Value)> {
         }
     };
     if let Some(event) = event {
-        out.push((event.into(), json!({"turn_id":p["turn_id"]})));
+        let said = &p["last_agent_message"];
+        let payload = json!({"turn_id":p["turn_id"],"last_assistant_message":said});
+        out.push((event.into(), payload));
     }
     if v["type"] == "response_item"
         && p["type"] == "function_call"

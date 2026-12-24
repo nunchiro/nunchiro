@@ -303,6 +303,9 @@ struct State {
     /// and in its transcript (`<local-command-stdout>`) with no model turn and no Stop, which then ends it.
     #[serde(default)]
     local_command: bool,
+    /// The first words of the message that ended turn `.0`, for the wake line. Memory only.
+    #[serde(skip)]
+    said: Option<(u64, String)>,
 }
 /// A setup ask whose worktree is gone: only a gone folder whose parent is there counts, so a worktree on an unmounted
 /// volume keeps its ask; a lookup that fails (permission, I/O) proves nothing either.
@@ -862,6 +865,7 @@ impl Queue {
                     stop_at: 0,
                     registered: now,
                     local_command: false,
+                    said: None,
                 },
             );
             Ok(())
@@ -900,6 +904,7 @@ impl Queue {
         state.last_event_at = 0;
         state.tasks.clear();
         state.stop_pending = false;
+        state.said = None;
         // shortcut: old mappings count toward store limits; prune them with a coordinated metadata/queue retention operation.
         self.change(|q| {
             q.disk.sessions.insert(new.into(), state);
@@ -1313,7 +1318,7 @@ impl Queue {
                         },
                     )?;
                 } else {
-                    Self::finish(s);
+                    Self::finish_said(s, p);
                 }
             }
             "BackgroundStarted" => {

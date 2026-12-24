@@ -224,7 +224,10 @@ impl Sessions {
             let signal = (reached == Reached::Done)
                 .then(|| self.seat_signal(child, working_since))
                 .flatten();
-            let text = line(&entry.meta.label, child, reached, signal.as_deref());
+            let text = match &signal {
+                None if reached == Reached::Done => self.ended_line(child, parent, seq),
+                _ => line(&entry.meta.label, child, reached, signal.as_deref()),
+            };
             due.push((
                 child.clone(),
                 parent.clone(),
@@ -349,6 +352,23 @@ impl Sessions {
                 }
             }
             self.wakes.entry(child).or_default().insert(key);
+        }
+    }
+    /// The line of turn `turn` with no signal: the worker's last words, when that very turn brought them. A lead whose
+    /// mark is lower than the worker's gets only the mark: this line must not bring it outside content by itself.
+    fn ended_line(&self, child: &str, parent: &str, turn: u64) -> String {
+        let plain = line(&self.entries[child].meta.label, child, Reached::Done, None);
+        let Some(said) = self.queue.said(child, turn) else {
+            return plain;
+        };
+        let ended = plain.trim_end_matches(" (no report yet)");
+        let read = super::memory::passes_on(self, child);
+        match read.map(crate::team::Source::words) {
+            None => format!("{ended}; last message: \"{said}\""),
+            Some(mark) if read > super::memory::passes_on(self, parent) => {
+                format!("{ended} (no report yet; after reading: {mark})")
+            }
+            Some(mark) => format!("{ended}; last message (after reading: {mark}): \"{said}\""),
         }
     }
     /// Reads the item `Signal` recorded by `seat` at or after `since` (ms), if any, for the parent wake line.

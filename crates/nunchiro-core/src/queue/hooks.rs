@@ -222,6 +222,22 @@ impl Queue {
         }
         Ok(())
     }
+    /// Ends the turn at the main agent's Stop. Only the record that moves the turn number brings the turn's words: a late
+    /// or repeated Stop moves nothing, so it cannot bring an old answer back.
+    pub(super) fn finish_said(s: &mut State, stop: &Value) {
+        let turn = s.attention.completion_seq;
+        Self::finish(s);
+        if s.attention.completion_seq > turn {
+            let said = stop["last_assistant_message"].as_str();
+            let said = said.and_then(crate::ledger::redact::first_words);
+            s.said = said.map(|t| (turn + 1, t));
+        }
+    }
+    /// The words that ended turn `turn`, while no other turn's took their place.
+    pub(crate) fn said(&self, id: &str, turn: u64) -> Option<&str> {
+        let (of, text) = self.disk.sessions.get(id)?.said.as_ref()?;
+        (*of == turn).then_some(text.as_str())
+    }
     /// Expires stale `compacting` flags after `REPLAY_PROMPT_STALE_MS` so a dropped `PostCompact` never pins it.
     pub(super) fn expire_compacting(&mut self, now: u64) {
         let stamp = now.min(now_ms());

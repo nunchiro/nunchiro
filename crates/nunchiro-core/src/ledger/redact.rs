@@ -56,6 +56,29 @@ pub fn sanitize_line(input: &str, max_chars: usize) -> String {
     flat.chars().take(max_chars).collect()
 }
 
+/// The first line with words of an agent's message, at most 200 characters, for a quote: no secret, no hidden or control
+/// character, no double quote. Masked before each cut (half a secret is not known as one), and again without the hidden
+/// characters, which can split a secret or stand before one.
+pub fn first_words(text: &str) -> Option<String> {
+    let whole = match text.char_indices().nth(4096) {
+        Some((cut, _)) => &text[..text[..cut].rfind(['\n', '\r'])?],
+        None => text,
+    };
+    let shown = |c: &char| *c == '\n' || !(c.is_control() || crate::board::rights::hidden(*c));
+    let clean = redact_secrets(whole).replace('\r', "\n");
+    let clean = redact_secrets(&clean.chars().filter(shown).collect::<String>());
+    let line = clean
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim_start())
+        .filter(|l| !l.starts_with("```") && !l.starts_with("~~~"))
+        .find(|l| l.contains(char::is_alphanumeric))?;
+    let line: String = line.chars().take(200).collect();
+    Some(line.replace(
+        |c: char| "\"\u{201c}\u{201d}\u{201e}\u{201f}\u{ff02}".contains(c),
+        "'",
+    ))
+}
+
 /// Redacts embedded userinfo credentials (`scheme://user:pass@host` and known/registered tokens
 /// in `scheme://token@host`), secret query/fragment parameters (`?access_token=...`, `?api_key=...`),
 /// and raw/registered secrets inside a URL without corrupting normal GitHub/GitLab URLs. Idempotent.

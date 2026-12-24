@@ -16,6 +16,8 @@ export interface WeekLesson {
   agent: 'claude' | 'codex' | 'antigravity' | 'other' | null;
   at: number;
   evidence: string | null;
+  /** The agent's own words for the user, whole or not there; then "Why?" shows them and not the evidence. */
+  explain?: { happened: string; keep: string; leave: string };
   outside: 'none' | 'tool' | 'web' | 'mail' | 'not_known';
   cites: string | null;
   /** The cited file was not there at the core's last look. */

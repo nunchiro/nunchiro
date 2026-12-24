@@ -397,7 +397,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     return () => window.removeEventListener(NEW_EVENT, onNew);
   }, [overlay, setStarting]);
   const agentSheet = useAgentsSheet({ setSettings, openSettings, setSettingsFocus }); // V2-4b
-  const { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, givenBack, setGivenBack, grow, stopAgent, send, steerNow, backgroundSend, rowsToDraft } = useComposerSend({ core, sessions, current, ordered, images, handoff, setHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped });
+  const { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, grow, stopAgent, send, steerNow, backgroundSend, rowsToDraft } = useComposerSend({ core, sessions, current, ordered, images, handoff, setHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped });
   const centerPreviews = useCenterPreviews();
   const activeCenterFile = current ? centerPreviews[current.id] ?? null : null;
   /* layout-b */ const filesTree = (action?: ReactNode, only?: Session | null) => ( /* end layout-b */
@@ -575,7 +575,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     );
 
   const treeItems = withMerges(board, ownerList, t); // N25: a merge card's line in its project's rows
-  const composerView = (first: boolean, pin?: string) => <ComposerWidget {...{ first, pin, composerHidden: composerHidden || isViewTab(active) /* the Room has its own composer; Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, rowsToDraft, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft: restoreDraft, owner: ownerList, onOpenAsk: openFromTray, landing: { active, ready: firstSnapshot !== null, projects: localPaths.filter((p) => p !== team.home), selected: pj.selected, ordered, open: openStarted, close: closeTabs, onWorktree: wt.made } }} />;
+  const composerView = (first: boolean, pin?: string) => <ComposerWidget {...{ first, pin, composerHidden: composerHidden || isViewTab(active) /* the Room has its own composer; Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, setDrafts, drafts, grow, steerNow, backgroundSend, rowsToDraft, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft: restoreDraft, owner: ownerList, onOpenAsk: openFromTray, landing: { active, ready: firstSnapshot !== null, projects: localPaths.filter((p) => p !== team.home), selected: pj.selected, ordered, open: openStarted, close: closeTabs, onWorktree: wt.made } }} />;
 
   const widget = (item: Item, ctx: WidgetCtx) => renderWidget(item, ctx.first, windowCtx(), ctx.zone.id, () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 }), host.zone === ctx.zone.id && host.tab === ctx.tab); // V2.5-38: the board's view is per zone
   // end v1b-28

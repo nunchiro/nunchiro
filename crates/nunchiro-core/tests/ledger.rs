@@ -1236,6 +1236,17 @@ exec cat
     // The Reviewer had no transcript to tell by, and a Lead may have started from another one's handoff.
     assert_eq!(marks, ["not_known", "none", "not_known"]);
     assert_eq!(waiting()[2]["name"], "Lead · Main");
+    // The three parts come later only from the session that proposed the lesson, and it alone is written down.
+    let explained = json!({"operation":"learn","text":"Money is integer cents.","why":"x",
+        "explain":{"happened":"A sum was wrong.","keep":"Sums can be right.","leave":"A sum can be wrong."}});
+    let other = task(&reviewer_token, explained.clone());
+    assert_eq!(other["Err"], "this lesson already waits", "{other}");
+    let own = task(&builder_token, explained.clone());
+    assert!(own["Err"].is_null(), "{own}");
+    assert_eq!(waiting()[1]["explain"], explained["explain"]);
+    assert_eq!(waiting()[1]["evidence"], second["evidence"]);
+    let by = |n: usize| waiting()[n]["session"].as_str().map(String::from);
+    assert!(by(0).is_some() && by(1).is_some() && by(0) != by(1));
     assert!(
         !fs::read_to_string(home.join("ledger.json"))
             .unwrap()

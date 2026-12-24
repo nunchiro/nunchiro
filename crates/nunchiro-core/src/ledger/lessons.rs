@@ -8,7 +8,7 @@
 //!
 //! An older core wrote lessons on the task (`Task.learned`). They stay there as long as the ledger keeps the task, and
 //! are kept from its merge card (`notes::serve`).
-use super::redact::sanitize_line;
+use super::redact::{REDACTED, redact_url, sanitize_line};
 use super::{Ledger, Lesson, Task, TaskAsk, View, Who, ops};
 use crate::notes::{self, Note, Notes, Scope, Stored};
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,7 @@ const WAITING_MAX: usize = 200;
 const ENTRY_ROOM: usize = 8 << 10;
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const WEEK_MAX: usize = 5;
+const PART_MAX: usize = 160;
 const GONE: &str = "this lesson no longer waits";
 const ANSWERED: &str = "this lesson was already answered";
 const CHANGED: &str = "this lesson was changed since";
@@ -42,6 +43,19 @@ pub(crate) enum Outside {
     NotKnown,
 }
 
+/// The lesson for a user who does not know the code: words of the agent, plain text only. They come whole or not at all,
+/// and go to no brief and no note.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Explain {
+    /// `--happened`.
+    pub happened: String,
+    /// `--if-kept`.
+    pub keep: String,
+    /// `--if-not`.
+    pub leave: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub id: String,
@@ -54,6 +68,20 @@ pub(crate) struct Entry {
     pub family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
+    /// None: the agent wrote none, and nobody makes one from the evidence.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "whole"
+    )]
+    pub explain: Option<Explain>,
+    /// The session that proposed it: two of them can have the same name. It goes to no card and no list.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "or_none"
+    )]
+    pub session: Option<String>,
     #[serde(default)]
     pub outside: Outside,
     /// The number of its last choice for a week, higher for a later one. None: never shown.
@@ -299,7 +327,66 @@ pub(crate) fn sweep(home: &Path) -> Result<(), String> {
     Notes::open(home).change(|_| Ok(())).map(drop)
 }
 
+/// Whether a reader sees anything of it.
+fn visible(said: &str) -> bool {
+    said.chars()
+        .any(|c| !c.is_whitespace() && crate::delivery::shown(c))
+}
+
+/// None for what is no `T`: one broken field in the file makes no other lesson unreadable.
+fn or_none<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    stored: D,
+) -> Result<Option<T>, D::Error> {
+    let stored = serde_json::Value::deserialize(stored)?;
+    Ok(serde_json::from_value(stored).ok())
+}
+
+/// Three parts that say something, or none.
+fn whole<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<Option<Explain>, D::Error> {
+    let read: Option<Explain> = or_none(stored)?;
+    Ok(read.filter(|e| [&e.happened, &e.keep, &e.leave].iter().all(|p| visible(p))))
+}
+
+/// `sanitize_line`, and no password in an address (`https://user:password@host`). Cut last: half a password would stay.
+fn cleaned(said: &str, max: usize) -> String {
+    let line = sanitize_line(said, usize::MAX);
+    let word = |w: &str| match w.matches("://").count() {
+        0 => w.to_string(),
+        // Nobody can tell where a password ends between two addresses, so nothing of the word stays.
+        n if n > 1 && w.contains('@') => REDACTED.to_string(),
+        _ => redact_url(w),
+    };
+    let words: Vec<String> = line.split(' ').map(word).collect();
+    words.join(" ").chars().take(max).collect()
+}
+
+/// The parts as they are stored. One that is too long is refused, not cut: half a sentence can say the opposite. The
+/// limit counts what the agent wrote, so a masked secret makes no part too long.
+fn explained(mut e: Explain, evidence: bool) -> Result<Explain, String> {
+    let mut missing = if evidence { vec![] } else { vec!["--evidence"] };
+    let parts = [&mut e.happened, &mut e.keep, &mut e.leave];
+    let options = ["--happened", "--if-kept", "--if-not"];
+    for (option, said) in options.into_iter().zip(parts) {
+        ops::shown_as_stored([Some(&*said), None, None])?;
+        if said.chars().count() > PART_MAX {
+            return Err(format!("{option} is longer than {PART_MAX} characters"));
+        }
+        *said = cleaned(said, usize::MAX);
+        if !visible(said) {
+            missing.push(option);
+        }
+    }
+    if missing.is_empty() {
+        return Ok(e);
+    }
+    let missing = missing.join(", ");
+    Err(format!("not stored: the explanation needs {missing} too"))
+}
+
 /// A new proposal for an open task, and its id. The project is the task's as it is stored now, not as the caller saw it.
+/// The same words again, now with the parts, give them to the entry that waits: only from the session that proposed it,
+/// once, and until the user has answered: an answered lesson waits no more. In a week it keeps its number, so a press on
+/// the card as it was before still counts.
 pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
     entry.lesson.text = sanitize_line(&entry.lesson.text, notes::TEXT_MAX);
     if entry.lesson.text.is_empty() {
@@ -308,8 +395,11 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
     entry.lesson.cites = entry.lesson.cites.as_deref().and_then(notes::inside);
     entry.evidence = entry
         .evidence
-        .map(|e| sanitize_line(&e, notes::TEXT_MAX))
-        .filter(|e| !e.is_empty());
+        .map(|e| cleaned(&e, notes::TEXT_MAX))
+        .filter(|e| visible(e));
+    if let Some(e) = entry.explain.take() {
+        entry.explain = Some(explained(e, entry.evidence.is_some())?);
+    }
     let notes = Notes::open(home);
     notes.waiting()?; // unreadable: refused with that reason, as nothing was written yet
     let added = notes.change(|s| {
@@ -320,8 +410,18 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
             .ok_or_else(|| format!("no open task {}", entry.task))?;
         entry.project = task.place;
         let same = |e: &Entry| e.task == entry.task && e.lesson.text == entry.lesson.text;
-        if s.waiting.iter().any(same) {
-            return Err("this lesson already waits".into());
+        if let Some(old) = s.waiting.iter_mut().find(|e| same(e)) {
+            let own = entry.session.is_some() && old.session == entry.session;
+            if !own || old.explain.is_some() || entry.explain.is_none() {
+                return Err("this lesson already waits".into());
+            }
+            old.explain = entry.explain;
+            old.evidence = old.evidence.take().or(entry.evidence);
+            // The seat may have read outside content since: the mark goes up, never down.
+            if old.outside == Outside::None {
+                old.outside = entry.outside;
+            }
+            return Ok(old.id.clone());
         }
         // An undo would make two of them.
         let mut answers = s.weeks.iter().flat_map(|w| &w.items);
@@ -402,6 +502,8 @@ pub(super) fn propose(
         },
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
+        explain: ask.explain.as_deref().cloned(),
+        session: who.session.clone(),
         outside,
         shown: None,
     };
@@ -598,6 +700,8 @@ pub(crate) struct WeekLesson {
     pub agent: Option<&'static str>,
     pub at: u64,
     pub evidence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explain: Option<Explain>,
     pub outside: Outside,
     pub cites: Option<String>,
     /// The cited file was not there at the last look, so no brief has the lesson.
@@ -683,6 +787,7 @@ pub(crate) fn week_cards(home: &Path) -> Vec<WeekCard> {
             agent: agent(e.family.as_deref()),
             at: e.lesson.at,
             evidence: e.evidence.clone(),
+            explain: e.explain.clone(),
             outside: e.outside,
             cites: e.lesson.cites.clone(),
             missing: here && e.lesson.cites.as_ref().is_some_and(|f| gone.contains(f)),
@@ -789,6 +894,12 @@ pub(super) fn list(home: &Path, place: Option<&Path>) -> Result<String, String> 
             if let Some(said) = said {
                 out += &format!("  {label}: {said}\n");
             }
+        }
+        if let Some(x) = &e.explain {
+            out += &format!(
+                "  what happened: {}\n  if kept: {}\n  if not kept: {}\n",
+                x.happened, x.keep, x.leave
+            );
         }
         if place.is_none() {
             out += &format!("  project: {}\n", e.project.display());

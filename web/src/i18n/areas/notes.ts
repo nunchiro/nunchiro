@@ -73,6 +73,9 @@ declare module '../index' {
     'lessons.why': true;
     'lessons.whyOf': true;
     'lessons.noEvidence': true;
+    'lessons.happened': true;
+    'lessons.ifKept': true;
+    'lessons.ifNot': true;
     'lessons.outside.web': true;
     'lessons.outside.mail': true;
     'lessons.outside.tool': true;
@@ -175,6 +178,9 @@ export const en = {
   "lessons.why": "Why?",
   "lessons.whyOf": "Why? Lesson {n}, task {task}",
   "lessons.noEvidence": "The agent gave no evidence.",
+  "lessons.happened": "What happened",
+  "lessons.ifKept": "If you keep it",
+  "lessons.ifNot": "If you do not",
   "lessons.outside.web": "The agent read a web page.",
   "lessons.outside.mail": "The agent read an email.",
   "lessons.outside.tool": "The agent read content from an outside tool.",

@@ -138,7 +138,13 @@ function LessonsCard({ w, core, t, say, onClosing }: Props & { w: Week; onClosin
         <div className="sc-seen" id={why} hidden={!shown}>
           <p className="ls-task">{t('lessons.source', { task: l.task, date: day(l.at) })}</p>
           {l.title && <p><b>{plain(l.title)}</b></p>}
-          <p>{l.evidence ? plain(l.evidence) : t('lessons.noEvidence')}</p>
+          {l.explain ? (
+            <dl>
+              <dt>{t('lessons.happened')}</dt><dd>{plain(l.explain.happened)}</dd>
+              <dt>{t('lessons.ifKept')}</dt><dd>{plain(l.explain.keep)}</dd>
+              <dt>{t('lessons.ifNot')}</dt><dd>{plain(l.explain.leave)}</dd>
+            </dl>
+          ) : <p>{l.evidence ? plain(l.evidence) : t('lessons.noEvidence')}</p>}
         </div>
         {l.outside !== 'none' && (
           <span className="ls-meta">

@@ -625,6 +625,7 @@ fn o2_08_task_prove_and_proof_core_rule_enforce_sandbox_receipt_at_current_revis
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

@@ -96,6 +96,35 @@ test('handoff-chip: counts from the preview, Esc and ✕ cancel, nothing typed b
   expect(sessions(core)).toHaveLength(1);
 });
 
+test('handoff-chip: a refused handoff keeps the words typed since', async ({ app, core }) => {
+  fakeAgents(core);
+  const s = start(core, 'claude');
+  const waiting: (() => void)[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === 'handoff_send') return void waiting.push(() => ws.send(JSON.stringify({ id: msg.id, response: { Err: 'the core took nothing' } })));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openWindow(app);
+  await expect.poll(() => core.read(s.id)).toContain('❯');
+  await pick(app, 'codex');
+  const chip = app.locator('[data-handoff-chip]');
+  await expect(chip).toContainText('prompts');
+  const box = app.locator('#composer');
+  await box.fill('go on there');
+  await box.press('Enter');
+  await expect(chip).toHaveCount(0);
+  await box.fill('typed since');
+  await expect.poll(() => waiting.length).toBe(1);
+  waiting[0]();
+  await expect(chip).toBeVisible();
+  await expect(box).toHaveValue('go on there\ntyped since');
+});
+
 test('handoff-chip: editable, Hangul composes, Enter while composing does not send, Enter sends one message', { tag: '@chromium' }, async ({ app, core }) => {
   fakeAgents(core);
   const s = start(core, 'claude');

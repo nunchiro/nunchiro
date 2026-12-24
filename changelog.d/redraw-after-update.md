@@ -1,0 +1,1 @@
+- After an update or a restart of the core, the next message to a Claude or Codex session that has worked for a long time goes in by itself. Before, it could wait for ever, or its text could stay in the input box.

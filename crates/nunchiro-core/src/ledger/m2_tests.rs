@@ -57,6 +57,8 @@ fn learn(home: &Path, task: &str, text: &str, at: u64) -> Lesson {
         },
         family: None,
         evidence: None,
+        explain: None,
+        session: None,
         outside: Default::default(),
         shown: None,
     };

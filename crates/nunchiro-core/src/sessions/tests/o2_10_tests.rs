@@ -406,6 +406,7 @@ fn o2_10_breaker_crash_sync_opens_card_and_owner_resume_resets_it() {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

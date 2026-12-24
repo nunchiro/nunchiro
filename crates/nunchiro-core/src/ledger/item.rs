@@ -1038,9 +1038,10 @@ pub struct View {
     /// Seats collapsed by `follows` retry/failover lineage (`links::workers`; §3.1, §3.7).
     #[serde(default)]
     pub workers: Vec<links::Worker>,
-    /// Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`).
-    #[serde(default)]
-    pub open_work: Vec<close::OpenWork>,
+    /// Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`). Empty: none.
+    /// Absent: not looked for, as in every list, because it runs git in each of the item's worktrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_work: Option<Vec<close::OpenWork>>,
     /// One-line confirmation note when the owner closes an item with open work (§3.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_warning: Option<String>,

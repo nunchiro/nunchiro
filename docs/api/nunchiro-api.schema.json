@@ -5344,6 +5344,29 @@
       ],
       "type": "object"
     },
+    "Explain": {
+      "description": "The lesson for a user who does not know the code: words of the agent, plain text only. They come whole or not at all,\nand go to no brief and no note.",
+      "properties": {
+        "happened": {
+          "description": "`--happened`.",
+          "type": "string"
+        },
+        "keep": {
+          "description": "`--if-kept`.",
+          "type": "string"
+        },
+        "leave": {
+          "description": "`--if-not`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "happened",
+        "keep",
+        "leave"
+      ],
+      "type": "object"
+    },
     "ExplainResult": {
       "description": "Dry-run explanation payload for `Reply::PlaceExplain`.",
       "properties": {
@@ -8057,12 +8080,14 @@
           ]
         },
         "open_work": {
-          "default": [],
-          "description": "Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`).",
+          "description": "Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`). Empty: none.\nAbsent: not looked for, as in every list, because it runs git in each of the item's worktrees.",
           "items": {
             "$ref": "#/$defs/OpenWork"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "ordered": {
           "anyOf": [
@@ -23416,6 +23441,17 @@
                 "string",
                 "null"
               ]
+            },
+            "explain": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Explain"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`learn`: the lesson in three short parts for the user; all of them, with `why`, or none."
             },
             "id": {
               "default": null,

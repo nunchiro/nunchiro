@@ -21,6 +21,9 @@ pub(super) const SNAPSHOT_EVERY: Duration = Duration::from_millis(100);
 pub(super) const IDLE_EVERY: Duration = Duration::from_millis(2000);
 /// The longest a window goes without building a snapshot while nothing it counts changed (matches `IDLE_EVERY`).
 pub(super) const SNAPSHOT_FORCE: Duration = Duration::from_secs(2);
+/// Agent output moves the sessions' `last_activity` at almost every check. Alone it is sent this seldom; any other change
+/// goes at once and takes the present clocks with it. `SNAPSHOT_FORCE` brings the last one after the output ends.
+pub(super) const CLOCKS_ALONE_EVERY: Duration = Duration::from_secs(10);
 pub(super) const LAYOUT_EVERY: Duration = Duration::from_millis(250);
 
 /// `NUNCHIRO_WINDOW_TICK_MS`: a fixed idle wait. A test makes it far longer than any echo it waits for, so a return to

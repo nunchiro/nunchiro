@@ -560,7 +560,7 @@ fn reply_task(
 ) -> crate::api::Response {
     crate::events::tasks(&task.place);
     Ok(crate::api::Reply::Tasks {
-        tasks: views(registry, home, vec![task])?,
+        tasks: views(registry, home, vec![task], true)?,
         place: None,
     })
 }

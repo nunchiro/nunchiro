@@ -1475,6 +1475,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 effort: None,
                 package: None,
                 why: None,
+                explain: None,
                 account: None,
                 after: vec![],
                 item: None,

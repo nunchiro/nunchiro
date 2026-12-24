@@ -9,6 +9,7 @@ use crate::queue::{OwnerAsk, view::Device};
 use crate::sessions::Sessions;
 use std::sync::Mutex;
 
+mod explain_tests;
 mod week_tests;
 
 const PLACE: &str = "/proj";
@@ -52,6 +53,8 @@ fn entry(task: &str, text: &str, at: u64) -> Entry {
         lesson: said(text, at),
         family: Some("claude".into()),
         evidence: None,
+        explain: None,
+        session: None,
         outside: Outside::None,
         shown: None,
     }
@@ -708,17 +711,22 @@ fn an_older_app_that_changes_a_note_loses_no_note_and_ids_are_not_used_again() {
     assert_eq!(yes(&home, "l2").unwrap_err(), GONE);
 }
 
-#[test]
-fn no_brief_has_a_waiting_lesson() {
-    let home = home("briefs");
+/// Each text that an agent or Settings gets, in a home where one lesson was kept and one waits, both with `parts`.
+fn briefs(name: &str, parts: Option<Explain>) -> Vec<(&'static str, String)> {
+    let home = home(name);
     let place = home.join("shop");
     std::fs::create_dir_all(place.join("shop")).unwrap();
     std::fs::write(place.join("shop/tax.py"), "").unwrap(); // a note whose cited file is gone is in no brief
     let id = task_at(&home, &place, "Tax");
     let seat = Ledger::open(&home).seat_on(&id, "s1", "Builder · tax", None, 2, &|_| true);
     seat.unwrap();
-    let kept = add(&home, entry(&id, "ACCEPTED-LESSON", 2)).unwrap();
-    add(&home, entry(&id, "WAITING-LESSON", 2)).unwrap();
+    let lesson = |text| Entry {
+        evidence: Some("seen".into()),
+        explain: parts.clone(),
+        ..entry(&id, text, 2)
+    };
+    let kept = add(&home, lesson("ACCEPTED-LESSON")).unwrap();
+    add(&home, lesson("WAITING-LESSON")).unwrap();
     accept(&home, &kept, None, None, here("/any"), 9).unwrap();
     let team = crate::team::Team::open(&home);
     let mate = |name: &str, lead: bool| -> crate::team::Teammate {
@@ -731,14 +739,19 @@ fn no_brief_has_a_waiting_lesson() {
     let sessions = Sessions::open(&home).unwrap();
     let listed = Notes::open(&home).for_seat(Some(&place), Some("builder"));
     let first_prompt = sessions.with_notes("s1", "go".into());
-    for (name, brief) in [
+    vec![
         ("a Lead", team.brief(&lead, None).unwrap().2),
         ("a bot", team.brief(&bot, None).unwrap().2),
         ("a bot's task", team.brief(&bot, Some("sort")).unwrap().2),
         ("a seat's first prompt", first_prompt),
         ("note list", crate::notes::quote(&listed)),
         ("Settings", format!("{:?}", notes(&home))),
-    ] {
+    ]
+}
+
+#[test]
+fn no_brief_has_a_waiting_lesson() {
+    for (name, brief) in briefs("briefs", None) {
         assert!(brief.contains("ACCEPTED-LESSON"), "{name}: {brief}");
         assert!(!brief.contains("WAITING-LESSON"), "{name}: {brief}");
     }

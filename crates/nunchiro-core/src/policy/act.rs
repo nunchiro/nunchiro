@@ -130,6 +130,7 @@ fn ask_for(operation: &str, task: &Task, text: String) -> TaskAsk {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

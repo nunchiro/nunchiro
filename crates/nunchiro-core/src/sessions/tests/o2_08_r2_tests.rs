@@ -154,6 +154,7 @@ fn advance_start_tests_task(operation: &str, project: &Path) -> Request {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

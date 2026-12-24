@@ -130,6 +130,7 @@ fn board_claim_rejects_read_only_caller_and_blocks_other_assignee() {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

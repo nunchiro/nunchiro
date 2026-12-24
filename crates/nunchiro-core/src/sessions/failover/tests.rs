@@ -229,6 +229,7 @@ fn a_replaced_run_the_owner_started_from_another_mac_stays_remote() {
             effort: None,
             package: None,
             why: None,
+            explain: None,
             account: None,
             after: vec![],
             item: None,

@@ -1,2 +1,2 @@
-- Decisions has a card with up to five lessons of the week for each project. Each lesson shows its text, its source and why the agent proposes it, and you keep it or not with one click. Undo works until you close the card, and a lesson that you do not answer waits. "Not now" hides the card until the next week.
+- Decisions has a card with up to five lessons of the week for each project. Each lesson shows its text, the agent that proposed it and why, and you keep it or not with one click. Undo works until you close the card, and a lesson that you do not answer waits. "Not now" hides the card until the next week.
 - Settings > Notes breaks a long file path instead of cutting it.

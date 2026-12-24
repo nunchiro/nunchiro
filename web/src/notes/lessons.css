@@ -1,14 +1,107 @@
-/* The weekly lessons card. It sits on .deccard.hosted + .nt (night tidy's card); only what those two do not have is here. */
+/* The weekly lessons card. It sits on .deccard.hosted + .nt (night tidy's card); only what those two do not have is here.
+   The agents' colours are those of the Usage page (usage/usage-v4.css). */
+.ls [data-agent='claude'] {
+  --p: var(--tool-skill);
+}
+.ls [data-agent='codex'] {
+  --p: var(--tool-plugin);
+}
+.ls [data-agent='antigravity'] {
+  --p: var(--nav-tone-purple);
+}
+.ls [data-said='not_kept'],
+.ls [data-said='not_kept'] [data-agent] {
+  --p: var(--muted);
+}
+.ls-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--p, var(--muted));
+}
+.ls .ls-mark svg {
+  color: inherit;
+}
+.deccard.hosted.ls {
+  gap: var(--sp-8);
+  padding: 12px 8px 8px 12px;
+  background: var(--tint-1);
+}
+.ls .nt-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text);
+}
+.ls .nt-head svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--light-you);
+}
+.ls[data-settled] .nt-head svg {
+  color: var(--light-done);
+}
+.ls .nt-head b {
+  min-width: 0;
+  font: 600 var(--fs-15) / 20px var(--font-ui);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+/* One part for each lesson; the line under it says the same in words. */
+.ls-bar {
+  display: flex;
+  gap: 3px;
+  overflow: hidden;
+  border-radius: var(--r-pill);
+}
+.ls-bar i {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--r-2);
+  background: color-mix(in srgb, var(--light-you) 42%, var(--panel));
+}
+.ls-bar i[data-said='kept'] {
+  background: var(--light-done);
+}
+.ls-bar i[data-said='not_kept'] {
+  background: color-mix(in srgb, var(--text) 45%, var(--panel));
+}
+.ls .ls-sum {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+.ls-sum b {
+  color: var(--text);
+  font-weight: 600;
+}
 .ls .ls-list {
   display: flex;
   flex-direction: column;
+  gap: 6px;
+}
+.ls-row,
+.ls-tile {
+  padding: 8px 10px 10px;
+  border-radius: var(--r-8);
+  background: var(--panel);
+  box-shadow: var(--ring-line);
 }
 .ls-row {
-  padding: var(--sp-8) 0;
-  border-top: 1px solid var(--line);
+  container: lesson / inline-size;
 }
 .ls-row .nt-text {
   display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  line-height: 19px;
+}
+.ls-row .nt-text b {
+  color: var(--text);
+  font-weight: 600;
 }
 .ls .ls-meta {
   display: block;
@@ -22,11 +115,21 @@
 .ls-from {
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font-size: var(--fs-12);
+}
+.ls-from > b {
+  font-weight: 600;
 }
 .ls-from .ls-meta {
   flex: 1;
   min-width: 0;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .ls .ls-gone {
   margin: 4px 0 0;
@@ -52,11 +155,30 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 4px;
+  margin-top: 8px;
 }
-.deccard.ls .b,
-.ls-said {
+.deccard.ls .b {
   min-height: 24px;
+}
+.deccard.ls .ls-acts .b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.deccard.ls .ls-acts .b,
+.ls-said {
+  min-height: 26px;
+}
+.ls .ls-acts .b[data-act='keep'] {
+  background: color-mix(in srgb, var(--light-done) 16%, transparent);
+  color: var(--ok-text);
+}
+.ls .ls-acts .b[data-act='keep']:hover {
+  background: color-mix(in srgb, var(--light-done) 26%, transparent);
+}
+.ls-acts .b[data-act='not_keep'] svg {
+  color: var(--muted);
 }
 .ls-said {
   display: inline-flex;
@@ -88,6 +210,10 @@
   transform: rotate(90deg);
 }
 .ls .sc-seen {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--r-6);
+  background: var(--tint-1);
   font-size: var(--fs-12);
   overflow-wrap: anywhere;
 }
@@ -97,27 +223,58 @@
 .ls .sc-seen p:last-child {
   margin: 0;
 }
-.ls-row[data-said] .nt-text {
+.ls .ls-task {
+  margin: 0;
   color: var(--muted);
+}
+.ls-row[data-said='kept'] {
+  background: color-mix(in srgb, var(--light-done) 9%, var(--panel));
+  box-shadow: none;
+  outline: 1px solid color-mix(in srgb, var(--light-done) 38%, transparent);
+  outline-offset: -1px;
+}
+.ls-row[data-said='not_kept'] {
+  background: transparent;
 }
 .ls-row[data-said='not_kept'] .nt-text {
   text-decoration: line-through;
 }
-/* Every lesson answered: nothing waits for the owner, so the card drops the your-turn wash and edge (like the setup card's quiet place). */
+.ls-row[data-said='not_kept'] .nt-text b {
+  color: var(--muted);
+}
+/* Every lesson answered: nothing waits for the owner, so the card drops the your-turn edge (like the setup card's quiet place). */
 .deccard.hosted.ls[data-settled] {
-  background: var(--tint-1);
+  padding-left: 8px;
 }
 .deccard.hosted.ls[data-settled]::before {
   content: none;
 }
-.ls h4 {
-  margin: 4px 0 0;
+.ls-tile h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: var(--muted);
+  font: 600 var(--fs-12) / 24px var(--font-ui);
+}
+.ls-tile h4 b {
+  margin-left: auto;
+  color: var(--text);
+  font: 600 var(--fs-18) / 24px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.ls-tile[data-said='kept'] h4 {
+  color: var(--ok-text);
 }
 .ls-done {
   display: flex;
   align-items: flex-start;
   gap: var(--sp-8);
-  padding: 4px 0;
+  padding: 5px 0 6px;
+  border-top: 1px solid var(--line);
+}
+.ls-done .ls-mark {
+  margin-top: 2px;
 }
 .ls-done > div {
   flex: 1;
@@ -136,6 +293,18 @@
 .ls .dc-link {
   min-height: 24px;
   padding-left: 0;
+}
+/* At the narrowest panel both answers stay on one line, so an answer never changes the height of its card. */
+@container lesson (max-width: 175px) {
+  .ls-from .ls-meta {
+    visibility: hidden;
+  }
+  .ls-acts .b svg {
+    display: none;
+  }
+  .deccard.ls .ls-acts .b {
+    padding-inline: 7px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .ls-why svg {

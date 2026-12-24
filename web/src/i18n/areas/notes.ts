@@ -171,7 +171,7 @@ export const en = {
   "lessons.note.open": "Agents may use kept lessons in later tasks. Unanswered lessons wait and are not used.",
   "lessons.note.settled": "Undo works until you close this card.",
   "lessons.note.remove": "Later, remove a kept lesson in Notes.",
-  "lessons.source": "Task {task} · {role} · {date}",
+  "lessons.source": "Task {task} · {date}",
   "lessons.why": "Why?",
   "lessons.whyOf": "Why? Lesson {n}, task {task}",
   "lessons.noEvidence": "The agent gave no evidence.",

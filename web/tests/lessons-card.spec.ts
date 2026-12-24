@@ -45,25 +45,28 @@ test('lessons_real_core: a waiting lesson is kept, taken back, declined, and the
   expect(stored().notes.map((n) => n.text)).toEqual(['Keep me.']);
 });
 
-test('lessons_five: each lesson shows its text, source and two answers of the same weight, and counts as one item that waits', async ({ app, core }) => {
+test('lessons_five: each lesson shows its text, its agent and two answers, and counts as one item that waits', async ({ app, core }) => {
   const m = await mock(app, core.project('nunchiro'), FIVE, { more: 7 });
   await openDecisions(app);
   await expect(card(app)).toHaveAccessibleName('5 lessons for nunchiro');
-  await expect(card(app).locator('.nt-head')).toHaveText(/5 lessons for nunchiro\s*This week · 7 more wait/);
+  await expect(card(app).locator('.ls-sum')).toHaveText(/^This week\s*7 more wait$/);
+  await expect(card(app).locator('.ls-bar i')).toHaveCount(5);
   await expect(card(app)).toContainText('Agents may use kept lessons in later tasks. Unanswered lessons wait and are not used.');
   await expect(row(app, 'l1')).toContainText(FIVE[0].text);
-  await expect(row(app, 'l1')).toContainText('Task t341 · Builder · Dec 22');
+  await expect(row(app, 'l1').locator('.ls-from')).toHaveText(/^Builder\s*Dec 22\s*Why\?$/);
+  await expect(row(app, 'l1').locator('.nt-text b')).toHaveText('WebKit does not focus a button when you click it.');
   await expect(card(app).getByRole('button', { name: 'Not now' })).toBeVisible();
   await expect(card(app).getByRole('button', { name: /^Close/ })).toHaveCount(0);
   await expect(count(app)).toHaveText('1 waiting');
   await expect(icon(app, 'right', 'Decisions').locator('.wdot')).toHaveCount(1);
   await expect(icon(app, 'right', 'Board').locator('.wdot')).toHaveCount(0);
-  const look = (name: 'keep' | 'not_keep') => act(app, 'l1', name).evaluate((b) => ((s) => [s.color, s.backgroundColor, s.fontWeight])(getComputedStyle(b)));
-  expect(await look('keep')).toEqual(await look('not_keep'));
-  // Why? opens the task's title and the evidence.
+  const [yes, no] = [(await act(app, 'l1', 'keep').boundingBox())!, (await act(app, 'l1', 'not_keep').boundingBox())!];
+  expect([yes.y, yes.height]).toEqual([no.y, no.height]);
+  // Why? opens the task, its title and the evidence.
   await expect(row(app, 'l1').getByText(FIVE[0].title!)).toBeHidden();
   await act(app, 'l1', 'why').click();
   await expect(act(app, 'l1', 'why')).toHaveAttribute('aria-expanded', 'true');
+  await expect(row(app, 'l1').getByText('Task t341 · Dec 22')).toBeVisible();
   await expect(row(app, 'l1').getByText(FIVE[0].title!)).toBeVisible();
   await expect(row(app, 'l1').getByText(FIVE[0].evidence!)).toBeVisible();
   expect(m.sent).toEqual([]);
@@ -77,7 +80,8 @@ test('lessons_one_press: one press sends one answer with the number shown, the l
   const next = await y('l3');
   await act(app, 'l2', 'keep').dblclick();
   await expect(row(app, 'l2')).toContainText('Kept');
-  await expect(card(app).locator('.nt-head')).toContainText('1 of 5 done');
+  await expect(card(app).locator('.ls-sum')).toContainText('1 of 5 done');
+  await expect(card(app).locator('.ls-bar [data-said="kept"]')).toHaveCount(1);
   await expect(card(app).getByRole('button', { name: 'See kept lessons' })).toBeVisible();
   expect(m.sent).toEqual([{ op: 'note', operation: 'keep', id: 'l2', nos: [2], scope: { kind: 'project', project: place, area: 'crates/nunchiro-core/src' } }]);
   expect(await y('l3')).toBe(next);
@@ -93,13 +97,14 @@ test('lessons_double_click: a second click that comes after the answer does not 
   const m = await mock(app, core.project('nunchiro'), FIVE);
   await openDecisions(app);
   const at = (await act(app, 'l4', 'not_keep').boundingBox())!;
-  await app.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  const x = at.x + at.width / 3;
+  await app.mouse.move(x, at.y + at.height / 2);
   await app.mouse.down({ clickCount: 1 });
   await app.mouse.up({ clickCount: 1 });
   await expect(row(app, 'l4')).toContainText('Not kept');
   const undo = (await act(app, 'l4', 'undo').boundingBox())!;
-  expect(at.x + at.width / 2).toBeGreaterThan(undo.x); // Undo came under the pointer
-  expect(at.x + at.width / 2).toBeLessThan(undo.x + undo.width);
+  expect(x).toBeGreaterThan(undo.x); // Undo came under the pointer
+  expect(x).toBeLessThan(undo.x + undo.width);
   await app.mouse.down({ clickCount: 2 });
   await app.mouse.up({ clickCount: 2 });
   await app.waitForTimeout(300);
@@ -112,9 +117,9 @@ test('lessons_all_answered: the short quiet card waits for nobody, keeps Undo, t
   await openDecisions(app);
   await expect(card(app)).toHaveAttribute('data-settled', '');
   await expect(card(app).getByRole('button', { name: 'Not now' })).toHaveCount(0);
-  await expect(card(app).locator('.nt-head')).toContainText('All answered · 7 more wait');
-  await expect(card(app).getByRole('group', { name: 'Kept', exact: true })).toContainText('Kept · 3');
-  await expect(card(app).getByRole('group', { name: 'Not kept' })).toContainText('Not kept · 2');
+  await expect(card(app).locator('.ls-sum')).toHaveText(/^All answered\s*7 more wait$/);
+  await expect(card(app).getByRole('group', { name: 'Kept', exact: true })).toContainText(/^Kept\s*3/);
+  await expect(card(app).getByRole('group', { name: 'Not kept' })).toContainText(/^Not kept\s*2/);
   // Nothing waits: no count, no dot, no line above the chat.
   await expect(count(app)).toHaveCount(0);
   await expect(icon(app, 'right', 'Decisions').locator('.wdot')).toHaveCount(0);
@@ -148,6 +153,29 @@ test('lessons_marks: outside content, a file that is gone, a note that stays, an
   await act(app, 'l7', 'keep').click();
   await expect(row(app, 'l7')).toContainText('Kept');
   expect(m.sent).toHaveLength(1);
+});
+
+test('lessons_agent: the mark and its colour are those of the agent that the core named; else a plain note', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), [...FIVE.slice(0, 3), { ...FIVE[3], agent: 'other' }, { ...FIVE[4], agent: null }]);
+  await openDecisions(app);
+  const mark = (id: string) => row(app, id).locator('.ls-mark');
+  const ink = (id: string) => mark(id).locator('svg').evaluate((s) => getComputedStyle(s).color);
+  const token = (name: string) => card(app).evaluate((c, n) => { const i = c.appendChild(document.createElement('i')); i.style.color = `var(${n})`; const v = getComputedStyle(i).color; i.remove(); return v; }, name);
+  for (const [id, name, color] of [['l1', 'Claude', '--tool-skill'], ['l2', 'Codex', '--tool-plugin'], ['l3', 'Antigravity', '--nav-tone-purple']]) {
+    await expect(mark(id)).toHaveAccessibleName(name);
+    expect(await ink(id), name).toBe(await token(color));
+  }
+  for (const id of ['l4', 'l5']) {
+    await expect(mark(id).locator('.agent-logo')).toHaveCount(0);
+    await expect(mark(id).locator('svg')).toHaveCount(1);
+    await expect(mark(id)).not.toHaveAttribute('aria-label', /./);
+    expect(await ink(id), id).toBe(await token('--muted'));
+  }
+  // One lesson has no bar.
+  m.lessons = [FIVE[0]];
+  m.push();
+  await expect(row(app, 'l2')).toHaveCount(0);
+  await expect(card(app).locator('.ls-bar')).toHaveCount(0);
 });
 
 test('lessons_full: "room again" stands only when the core says so, never from an answer', async ({ app, core }) => {
@@ -304,8 +332,9 @@ for (const scheme of ['dark', 'light'] as const)
     const check = async (width: number) => {
       await setWidth(app, width);
       expect((await sidebar(app, 'right').boundingBox())!.width).toBe(width);
+      // The date in a lesson's first line may be cut or go: "Why?" has it too.
       const bad = await card(app).evaluate((c) => ({
-        wide: [c, ...c.querySelectorAll('*')].filter((e) => !e.classList.contains('sr') && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.className),
+        wide: [c, ...c.querySelectorAll('*')].filter((e) => !e.classList.contains('sr') && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' && !e.matches('.ls-from .ls-meta')).map((e) => e.className),
         low: [...c.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 24).map((b) => b.textContent),
       }));
       expect(bad, `${width}`).toEqual({ wide: [], low: [] });

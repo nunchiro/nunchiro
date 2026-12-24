@@ -12,6 +12,8 @@ export interface WeekLesson {
   task: string;
   title: string | null;
   role: string;
+  /** The kind of agent that proposed it. None: not known, or no agent. */
+  agent: 'claude' | 'codex' | 'antigravity' | 'other' | null;
   at: number;
   evidence: string | null;
   outside: 'none' | 'tool' | 'web' | 'mail' | 'not_known';

@@ -1318,6 +1318,27 @@ fn a_takeover_redraws_a_waiting_question_only_after_its_card() {
     assert_eq!(pending(&h), 0);
 }
 
+/// A question on the screen at the takeover is not drawn again either, and an Enter alone does not answer it.
+#[test]
+fn a_takeover_on_a_question_on_the_screen_draws_nothing_again() {
+    let (mut h, id) = taken_over_after(100, "", false);
+    // Drawn while no core runs, so no card was made of it.
+    h.core.kill().unwrap();
+    h.core.wait().unwrap();
+    let question = "Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n";
+    fs::write(h.home.join("shows"), question).unwrap();
+    h.until(|| !h.home.join("shows").exists());
+    let before = sizes(&h, &id);
+    h.replace_core(Some(300), &[]);
+    let enter = json!({"op":"send_keys","id":id,"keys":["enter"],"composer":true});
+    for _ in 0..30 {
+        h.owner(enter.clone()).unwrap_err();
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(h.reads(&id), Vec::<String>::new());
+    assert_eq!(sizes(&h, &id), before);
+}
+
 /// A window gives the terminal another size while a card still holds the redraw back: the agent has drawn everything
 /// for that size, and the size it had at the takeover never comes back.
 #[test]

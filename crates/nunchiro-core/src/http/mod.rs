@@ -1102,11 +1102,9 @@ fn serve(
                             )
                         ) =>
                     {
-                        let registry = registry.clone();
+                        let (registry, local) = (registry.clone(), window.is_some());
                         let request = frame.request.unwrap();
-                        jobs.spawn(frame.id, move || {
-                            crate::ledger::dispatch(&registry, None, request)
-                        })
+                        jobs.spawn(frame.id, move || answer::ledger(&registry, local, request))
                     }
                     // Ticket 993: Run now starts a session (a seat's brief, a launch check): off this loop, with the
                     // owner's reach as on the socket.

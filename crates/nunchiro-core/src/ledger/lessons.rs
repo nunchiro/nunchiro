@@ -2,17 +2,28 @@
 //! waits if and only if it stands there. `task learn` adds one under a new id; the user's yes or the drop of its task
 //! takes it away. Each of the three is one write of that file, under the lock of `Notes::change`.
 //!
+//! Each week the core chooses up to five of a project (`weeks` in the same file), and the user answers them one by one in
+//! the window. Until the week is closed or a new one is made, each answer can be undone. An item that has no answer is
+//! only a pointer to its waiting lesson; one that has an answer holds the whole lesson.
+//!
 //! An older core wrote lessons on the task (`Task.learned`). They stay there as long as the ledger keeps the task, and
 //! are kept from its merge card (`notes::serve`).
 use super::redact::sanitize_line;
 use super::{Ledger, Lesson, Task, TaskAsk, View, Who, ops};
-use crate::notes::{self, Note, Notes, Scope};
+use crate::notes::{self, Note, Notes, Scope, Stored};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const BYTES_MAX: usize = 1 << 20;
 const WAITING_MAX: usize = 200;
+/// More than one entry takes in the file. The list is full when there is no such room left.
+const ENTRY_ROOM: usize = 8 << 10;
+const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+const WEEK_MAX: usize = 5;
+const GONE: &str = "this lesson no longer waits";
+const ANSWERED: &str = "this lesson was already answered";
+const CHANGED: &str = "this lesson was changed since";
 /// The merge card shows the newest two of its task.
 const CARD_MAX: usize = 2;
 
@@ -43,6 +54,205 @@ pub(crate) struct Entry {
     pub evidence: Option<String>,
     #[serde(default)]
     pub outside: Outside,
+    /// The number of its last choice for a week, higher for a later one. None: never shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Week {
+    pub project: PathBuf,
+    /// When it was chosen: the next one is due seven days later.
+    pub made: u64,
+    /// It has no items any more, and nothing of it can be undone.
+    #[serde(default)]
+    pub closed: bool,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Item {
+    /// Of the lesson.
+    pub id: String,
+    /// New after every change of the item. Every press names it, so a late or a second one does nothing.
+    pub no: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Answer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Answer {
+    /// The lesson as it waited.
+    pub entry: Entry,
+    /// Its task was dropped since: an undo does not bring it back.
+    #[serde(default)]
+    pub dropped: bool,
+    /// None: the user did not keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Kept>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Kept {
+    pub note: String,
+    /// This yes made the note and nobody used it since: only then an undo takes it away.
+    pub own: bool,
+}
+
+/// The number in an id (`l12`): the order in which the lessons came.
+fn number(id: &str) -> u32 {
+    id.get(1..).and_then(|n| n.parse().ok()).unwrap_or(u32::MAX)
+}
+
+fn bytes(waiting: &[Entry]) -> usize {
+    serde_json::to_vec(waiting).map_or(usize::MAX, |b| b.len())
+}
+
+/// Whether the next proposal is refused for want of room.
+pub(super) fn full(waiting: &[Entry]) -> bool {
+    waiting.len() >= WAITING_MAX || bytes(waiting).saturating_add(ENTRY_ROOM) > BYTES_MAX
+}
+
+impl Stored {
+    fn item(&mut self, id: &str) -> Option<&mut Item> {
+        let mut items = self.weeks.iter_mut().flat_map(|w| &mut w.items);
+        items.find(|i| i.id == id)
+    }
+
+    /// The note `id` was used again or edited: it is the user's own now, and no undo takes it away.
+    pub(crate) fn used(&mut self, id: &str) {
+        for item in self.weeks.iter_mut().flat_map(|w| &mut w.items) {
+            let kept = item.answer.as_mut().and_then(|a| a.kept.as_mut());
+            if let Some(kept) = kept.filter(|k| k.own && k.note == id) {
+                kept.own = false;
+                item.no = self.next;
+                self.next += 1;
+            }
+        }
+    }
+
+    /// Takes the lesson `id` from the list to answer it. `no`: what the window showed. A merge card shows none: its yes
+    /// counts only while the item is as the week chose it, so while nobody answered it since.
+    fn take(&mut self, id: &str, no: Option<u32>) -> Result<Entry, String> {
+        let item = self.item(id).map(|i| (i.no, i.answer.is_some()));
+        if item.is_some_and(|(_, answered)| answered) {
+            return Err(ANSWERED.into());
+        }
+        let at = self.waiting.iter().position(|e| e.id == id).ok_or(GONE)?;
+        let shown = match item {
+            Some(_) => no.or(self.waiting[at].shown),
+            None => no,
+        };
+        if shown != item.map(|(no, _)| no) {
+            return Err(CHANGED.into());
+        }
+        Ok(self.waiting.remove(at))
+    }
+
+    /// Writes the answer into the week that shows the lesson, if one does.
+    fn answer(&mut self, entry: Entry, kept: Option<Kept>) {
+        let no = self.next;
+        if let Some(item) = self.item(&entry.id) {
+            item.no = no;
+            item.answer = Some(Answer {
+                entry,
+                dropped: false,
+                kept,
+            });
+            self.next += 1;
+        }
+    }
+
+    /// The lessons of dropped tasks go. What the user answered stays, with a mark.
+    fn take_dropped(&mut self, gone: impl Fn(&str) -> bool) {
+        self.waiting.retain(|e| !gone(&e.task));
+        let waiting = &self.waiting;
+        for week in &mut self.weeks {
+            week.items.retain_mut(|i| match &mut i.answer {
+                Some(a) => {
+                    if !a.dropped && gone(&a.entry.task) {
+                        a.dropped = true;
+                        i.no = self.next;
+                        self.next += 1;
+                    }
+                    true
+                }
+                None => waiting.iter().any(|e| e.id == i.id),
+            });
+        }
+    }
+
+    /// A new week for each project where one is due, a lesson waits and the folder is `there`: answers of a project that
+    /// is away can still be undone when it comes back. Whether anything changed.
+    fn new_weeks(&mut self, now: u64, mut there: impl FnMut(&Path) -> bool) -> bool {
+        let projects: BTreeSet<PathBuf> = self.waiting.iter().map(|e| e.project.clone()).collect();
+        let mut changed = false;
+        for project in projects {
+            match self.weeks.iter_mut().find(|w| w.project == project) {
+                // The clock was wrong.
+                Some(w) if w.made > now => {
+                    (w.made, changed) = (now, true);
+                    continue;
+                }
+                Some(w) if now - w.made < WEEK_MS => continue,
+                _ => {}
+            }
+            if !there(&project) {
+                continue;
+            }
+            let here = self.waiting.iter_mut().filter(|e| e.project == project);
+            let mut next: Vec<&mut Entry> = here.collect();
+            next.sort_by_key(|e| (e.shown, number(&e.id))); // None, never shown, is the lowest
+            let mut items = vec![];
+            for e in next.into_iter().take(WEEK_MAX) {
+                e.shown = Some(self.next);
+                items.push(Item {
+                    id: e.id.clone(),
+                    no: self.next,
+                    answer: None,
+                });
+                self.next += 1;
+            }
+            self.weeks.retain(|w| w.project != project);
+            self.weeks.push(Week {
+                project,
+                made: now,
+                closed: false,
+                items,
+            });
+            changed = true;
+        }
+        changed
+    }
+
+    /// The weeks of a project that moves. Where the new folder has one already, the later one stays.
+    pub(crate) fn move_weeks(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let mut moved = false;
+        for w in &mut self.weeks {
+            let answers = w.items.iter_mut().filter_map(|i| i.answer.as_mut());
+            for p in answers
+                .map(|a| &mut a.entry.project)
+                .chain([&mut w.project])
+            {
+                if let Some(next) = crate::tree::moved_path(p, from, to) {
+                    (*p, moved) = (next, true);
+                }
+            }
+        }
+        if !moved {
+            return Ok(());
+        }
+        let last = |w: &Week| (w.made, w.items.iter().map(|i| i.no).max());
+        self.weeks.sort_by_key(|w| std::cmp::Reverse(last(w)));
+        for w in std::mem::take(&mut self.weeks) {
+            if self.weeks.iter().all(|k| k.project != w.project) {
+                self.weeks.push(w);
+            } else if w.items.iter().any(|i| i.answer.is_some()) {
+                return Err("both folders have lessons of a week, and the older ones have answers that can still be undone: close them first".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 fn is_dropped(task: &Task) -> bool {
@@ -51,12 +261,11 @@ fn is_dropped(task: &Task) -> bool {
 
 /// Under the notes lock, before each change: an entry goes when its task is stored as dropped. A ledger that cannot be
 /// read tells nothing, so every entry stays.
-pub(crate) fn leave_dropped(home: &Path, waiting: &mut Vec<Entry>) {
-    if !waiting.is_empty()
+pub(crate) fn leave_dropped(home: &Path, s: &mut Stored) {
+    if (!s.waiting.is_empty() || !s.weeks.is_empty())
         && let Ok(tasks) = Ledger::open(home).list()
     {
-        let gone = |e: &Entry| tasks.iter().any(|t| t.id == e.task && is_dropped(t));
-        waiting.retain(|e| !gone(e));
+        s.take_dropped(|task| tasks.iter().any(|t| t.id == task && is_dropped(t)));
     }
 }
 
@@ -89,12 +298,18 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
         if s.waiting.iter().any(same) {
             return Err("this lesson already waits".into());
         }
+        // An undo would make two of them.
+        let mut answers = s.weeks.iter().flat_map(|w| &w.items);
+        if answers.any(|i| i.answer.as_ref().is_some_and(|a| same(&a.entry))) {
+            return Err("the user answered this lesson this week".into());
+        }
+        let is_full = full(&s.waiting);
         let id = format!("l{}", s.next);
         entry.id = id.clone();
         s.next += 1;
         s.waiting.push(entry);
-        let bytes = serde_json::to_vec(&s.waiting).map_err(|e| e.to_string())?;
-        if s.waiting.len() > WAITING_MAX || bytes.len() > BYTES_MAX {
+        // The second look: not every field has a limit of its own.
+        if is_full || bytes(&s.waiting) > BYTES_MAX {
             return Err("the list of waiting lessons is full (200 lessons or 1 MB): this lesson was not stored, and no other was removed".into());
         }
         Ok(id)
@@ -163,27 +378,28 @@ pub(super) fn propose(
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
         outside,
+        shown: None,
     };
     add(ctx.home, entry)?;
     Ok(task)
 }
 
 /// The user's yes to the waiting lesson `id`, with their own words when they rewrote it: in one write it leaves the
-/// list and its note is there. The notes as they were just written.
+/// list and its note is there, and the week that shows it has the answer. `no`: its number there, None from a merge card.
+/// The notes as they were just written.
 pub(crate) fn accept(
     home: &Path,
     id: &str,
+    no: Option<u32>,
     text: Option<&str>,
     scope: Scope,
     now: u64,
 ) -> Result<Vec<Note>, String> {
     let mut waits = false;
     let kept = Notes::open(home).change(|s| {
-        let at = s.waiting.iter().position(|e| e.id == id);
-        let at = at.ok_or("this lesson no longer waits")?;
-        waits = true;
+        waits = s.waiting.iter().any(|e| e.id == id);
+        let e = s.take(id, no)?;
         let tasks = Ledger::open(home).list()?;
-        let e = s.waiting.remove(at);
         let title = tasks.iter().find(|t| t.id == e.task).map(|t| &t.title);
         let source = match title {
             Some(title) => format!("{}, task {}: {title}", e.lesson.name, e.task),
@@ -192,13 +408,17 @@ pub(crate) fn accept(
         let scope = match scope {
             // The project may have moved since the card was made.
             Scope::Project { area, .. } => Scope::Project {
-                project: e.project,
+                project: e.project.clone(),
                 area,
             },
             scope => scope,
         };
         let text = text.unwrap_or(&e.lesson.text);
-        s.keep(text, scope, &source, e.lesson.cites.as_deref(), now)
+        let before = s.notes.len();
+        let note = s.keep(text, scope, &source, e.lesson.cites.as_deref(), now)?;
+        let own = s.notes.len() > before;
+        s.answer(e, Some(Kept { note: note.id, own }));
+        Ok(())
     });
     match kept {
         Ok((_, all)) => Ok(all),
@@ -207,6 +427,83 @@ pub(crate) fn accept(
         }
         Err(e) => Err(e),
     }
+}
+
+/// The user's no to the lesson `id` of this week: it leaves the list, and no note is made.
+pub(crate) fn decline(home: &Path, id: &str, no: u32) -> Result<Vec<Note>, String> {
+    let done = Notes::open(home).change(|s| {
+        let entry = s.take(id, Some(no))?;
+        s.answer(entry, None);
+        Ok(())
+    });
+    done.map(|(_, all)| all)
+}
+
+/// Takes the answer `no` back: the lesson waits again under its own id, also when the list is full. The note goes too
+/// when this answer made it and nobody used it since.
+pub(crate) fn undo(home: &Path, id: &str, no: u32) -> Result<Vec<Note>, String> {
+    let done = Notes::open(home).change(|s| {
+        let next = s.next;
+        let item = s.item(id).filter(|i| i.no == no).ok_or(CHANGED)?;
+        let answer = item.answer.take().ok_or(CHANGED)?;
+        item.no = next;
+        s.next += 1;
+        if let Some(kept) = answer.kept.filter(|k| k.own) {
+            s.notes.retain(|n| n.id != kept.note);
+        }
+        if answer.dropped {
+            s.weeks
+                .iter_mut()
+                .for_each(|w| w.items.retain(|i| i.id != id));
+            return Ok(());
+        }
+        // In its old place: the list is oldest first.
+        let after = |e: &Entry| number(&e.id) > number(id);
+        let at = s.waiting.iter().position(after);
+        s.waiting
+            .insert(at.unwrap_or(s.waiting.len()), answer.entry);
+        Ok(())
+    });
+    done.map(|(_, all)| all)
+}
+
+/// Closes the week whose items have exactly these numbers, when each has its answer. No answer of it can be undone now.
+pub(crate) fn close_week(home: &Path, nos: &[u32]) -> Result<Vec<Note>, String> {
+    let nos: BTreeSet<u32> = nos.iter().copied().collect();
+    let done = Notes::open(home).change(|s| {
+        let shown = |w: &&mut Week| w.items.iter().map(|i| i.no).collect::<BTreeSet<_>>() == nos;
+        let week = s.weeks.iter_mut().filter(|w| !w.items.is_empty());
+        let week = week
+            .into_iter()
+            .find(shown)
+            .ok_or("these lessons were changed since")?;
+        if week.items.iter().any(|i| i.answer.is_none()) {
+            return Err("a lesson still waits for its answer".into());
+        }
+        week.items.clear();
+        week.closed = true;
+        Ok(())
+    });
+    done.map(|(_, all)| all)
+}
+
+/// The core's regular pass, off the registry lock. The choice is tried on a copy first, so that the lock and the ledger
+/// are used only when a week is due, and `look` asks the disk about a folder that is due before any lock. A write that
+/// fails is tried again by the next pass.
+pub(crate) fn weekly(home: &Path, now: u64, look: impl Fn(&Path) -> bool) -> Result<(), String> {
+    let notes = Notes::open(home);
+    let mut there = BTreeSet::new();
+    if !notes
+        .read()?
+        .new_weeks(now, |p| look(p) && there.insert(p.to_path_buf()))
+    {
+        return Ok(());
+    }
+    let made = notes.change(|s| {
+        s.new_weeks(now, |p| there.contains(p));
+        Ok(())
+    });
+    made.map(drop)
 }
 
 /// The open tasks that a ledger change dropped or took away unused. Asked before old closed tasks are cut, so one that
@@ -236,8 +533,7 @@ pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
         // A drop can fail, or a failed move undo it: a task that stands there as anything but dropped keeps its lessons.
         let now = Ledger::open(home).list()?;
         let stands = |id: &str| now.iter().any(|t| t.id == id && !is_dropped(t));
-        s.waiting
-            .retain(|e| !tasks.contains(&e.task) || stands(&e.task));
+        s.take_dropped(|task| tasks.iter().any(|t| t == task) && !stands(task));
         Ok(())
     });
     if let Err(e) = left {

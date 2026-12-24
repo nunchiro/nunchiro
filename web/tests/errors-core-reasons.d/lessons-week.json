@@ -1,0 +1,7 @@
+{
+ "a lesson still waits for its answer": "internal: only the close of a week gets it, and the window sends none until the week has a screen",
+ "a waiting lesson is answered in the Nunchiro window only": "cli: only a request on the core's own socket gets it, from a shell or from a session; the window's own socket is the one place that may answer",
+ "name the lesson and its number": "guard: a dispatch or request-shape guard: a request of the week names one lesson and the one number the window was shown",
+ "the user answered this lesson this week": "cli: only `nunchiro task learn` typed by a seat, a lead or the user gets it; the window proposes no lessons",
+ "these lessons were changed since": "internal: only the close of a week gets it, and the window sends none until the week has a screen"
+}

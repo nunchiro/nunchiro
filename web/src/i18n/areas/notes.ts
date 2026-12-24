@@ -51,6 +51,8 @@ declare module '../index' {
     'notes.merge.whyPh': true;
     'notes.merge.nothingSaved': true;
     'notes.err.gone': true;
+    'notes.err.answered': true;
+    'notes.err.twoWeeks': true;
     'notes.err.waits': true;
     'notes.err.unknown': true;
     'notes.merge.noJudge': true;
@@ -110,6 +112,8 @@ export const en = {
   "notes.merge.whyPh": "Why not yet? (optional, Enter sends)",
   "notes.merge.nothingSaved": "Nothing is saved from a branch you drop",
   "notes.err.gone": "This lesson no longer waits.",
+  "notes.err.answered": "This lesson was already answered.",
+  "notes.err.twoWeeks": "Both folders have lessons of a week, and the older ones have answers that can still be undone. Close them first.",
   "notes.err.waits": "Not kept, the lesson still waits: {reason}.",
   "notes.err.unknown": "It is not known whether this was saved. Look at the notes.",
   "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Staffing > How this place works (Judge).",

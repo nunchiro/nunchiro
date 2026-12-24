@@ -1236,7 +1236,12 @@ and whether the seat had read outside content. No brief and no `note list` has i
 of its task. A lesson becomes a note only if the user keeps it there, and then it no longer waits. It also goes when its
 task is dropped; a merged or closed task keeps its lessons waiting. The text and the evidence hold at most 300
 characters each. A proposal is refused, with the reason, when the same words already wait for the same task, when the
-list is full (200 lessons or 1 MB) or when the file cannot be read; the task closes all the same.
+list is full (200 lessons or 1 MB), when the user answered these words this week, or when the file cannot be read; the
+task closes all the same.
+
+Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user
+to keep or not. Only the Nunchiro window may answer, undo or close them: no command and no session can. The window has no
+screen for it yet.
 
 Before the first waiting lesson, the file as it was is copied once to `notes.json.before-waiting`. An older app reads
 the file too, but when it changes a note, it drops the lessons that wait.

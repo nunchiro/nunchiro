@@ -1603,6 +1603,7 @@ fn note_list(home: &Path, args: &[String]) -> Result<(), String> {
             task: None,
             card: None,
             lesson: None,
+            nos: vec![],
         },
     )?;
     match reply {

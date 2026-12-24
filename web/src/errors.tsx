@@ -62,6 +62,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   // ledger/lessons.rs and notes.rs: the user's yes to a lesson, and every change of a note. Early, as the OS's reason at the
   // end ("No space left on device") has a line of its own.
   [/^this lesson no longer waits$/, 'notes.err.gone'],
+  [/^this lesson was already answered$/, 'notes.err.answered'],
+  [/^both folders have lessons of a week, /, 'notes.err.twoWeeks'],
   [/^not kept, the lesson still waits: (?<reason>[\s\S]+?)\.?$/, 'notes.err.waits'],
   [/^it is not known whether this was saved; look at the notes: /, 'notes.err.unknown'],
   // Lead structure: the playbook card's Apply when the file changed after the card was shown (a new card shows it).

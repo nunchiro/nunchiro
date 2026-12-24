@@ -120,6 +120,15 @@ pub(crate) static CHECKS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub fn folder_state_within(project: &Path, bound: std::time::Duration) -> FolderState {
     bounded(project, bound, FolderState::Offline, folder_state)
 }
+/// Whether the folder can be listed now, within the same bound. One read decides, so a disk that goes away in the middle,
+/// a hang and every error are no.
+pub(crate) fn folder_opens(project: &Path) -> bool {
+    bounded(project, FOLDER_CHECK_BOUND, false, |p| {
+        #[cfg(test)]
+        stall(p);
+        fs::read_dir(p).is_ok()
+    })
+}
 /// Lane w96: a Locate whose picked folder's disk did not answer in `FOLDER_CHECK_BOUND` (shown as written, projects.tsx).
 pub(crate) const DISK_SILENT: &str = "That folder's disk did not answer. Try again.";
 /// Lane w96: Locate's disk check (`located`) on the same bounded checks; a disk that does not answer refuses the Locate.

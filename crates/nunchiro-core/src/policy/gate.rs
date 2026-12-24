@@ -5,8 +5,9 @@
 //! no blocking hook gets the same line as one queued message (`run.rs`).
 //!
 //! U3 (K1): only a tool permission prompt, the request class `grants::check_answer` governs, that waited the place's
-//! `deny_after_min` is denied with `DENY_TEXT`. Never an Outbox card, an outward request, a plan, a question, a
-//! dialog, folder trust, a sign-in or a merge card: those wait for the owner with no time limit.
+//! `deny_after_min` is denied with `DENY_TEXT`. An outward request is refused after the same wait with its own text,
+//! once the Room has its line (`outward_permission`). Never an Outbox card, a plan, a question, a dialog, folder
+//! trust, a sign-in or a merge card: those wait for the owner with no time limit.
 use super::{Rule, Trigger};
 use crate::queue::{self, Answer, Decision, Kind};
 use std::collections::BTreeMap;
@@ -20,6 +21,47 @@ pub const SETTLE_PER_REVISION: u8 = 2;
 /// U3's deny message.
 pub const DENY_TEXT: &str =
     "No one is here to approve this. Use another way, or settle as blocked.";
+/// The programs a Room line may name. Any other first word can be the agent's own text, so it is left out.
+const PROGRAMS: &[&str] = &["bun", "cargo", "gh", "npm", "pnpm", "twine", "uv", "yarn"];
+
+/// What the agent reads when an outward request got no answer in `minutes`.
+pub fn outward_refusal(minutes: u64) -> String {
+    let s = if minutes == 1 { "" } else { "s" };
+    format!(
+        "This outward action was refused because nobody answered within {minutes} minute{s}. It is still not \
+         allowed. Do not try it another way. Go on with other work; the owner can allow it when you ask again later."
+    )
+}
+
+/// The Room's line for that refusal: the kind, the program and the task's number. The Room is stored: no arguments,
+/// and no session name, which can be the agent's own text.
+pub fn outward_line(item: &Decision, task: Option<String>) -> String {
+    let kind = match item.outward.as_deref() {
+        Some("publish") => "Publish",
+        Some("mail") => "Send mail",
+        Some("calendar") => "Create a calendar event",
+        Some("post") => "Send or post",
+        _ => "an outward action",
+    };
+    let program = program(item).map_or(String::new(), |p| format!(", {p}"));
+    let task = task.map_or(String::new(), |t| format!(" Task {t}."));
+    format!("Timed out without approval: {kind}{program}.{task}")
+}
+
+/// The MCP server of the call, or the listed program that publishes.
+fn program(item: &Decision) -> Option<String> {
+    if let Some(tool) = item.tool.as_deref() {
+        return tool.split("__").nth(1).map(str::to_string);
+    }
+    let input = serde_json::from_str::<serde_json::Value>(&item.text).unwrap_or_default();
+    let command = input["command"].as_str().unwrap_or(&item.text);
+    let (statements, _) = crate::outward::tokenize_statements(command)?;
+    let calls = statements.into_iter().flatten();
+    calls
+        .filter(|words| crate::outward::publishes(&words.join(" ")))
+        .filter_map(|words| words.into_iter().next())
+        .find(|word| PROGRAMS.contains(&word.as_str()))
+}
 
 /// U2, pure: the gate holds a writer's turn end when its place runs `turn_end_clean`, a tracked file changed, and
 /// this revision has not used up its blocks.
@@ -212,16 +254,25 @@ fn names_outward_mcp(text: &str) -> bool {
     })
 }
 
-/// U3, pure: `item` (as `Queue::annotate` marked it) is a tool permission prompt the core may deny: an actionable
-/// permission request of an agent, not an ACP elicitation, not an owner card, not an outward call, not a plan, not
-/// folder trust or sign-in, and one `grants::check_answer` lets a deny answer.
+/// U3, pure: `item` (as `Queue::annotate` marked it) is a tool permission prompt the core may deny: `permission`,
+/// and not an outward call.
 pub fn tool_permission(item: &Decision) -> bool {
+    permission(item) && !is_outward_permission(item)
+}
+
+/// Pure: `item` is an outward request the core may refuse after the same wait: `permission`, and an outward call.
+pub fn outward_permission(item: &Decision) -> bool {
+    permission(item) && is_outward_permission(item)
+}
+
+/// An actionable permission request of an agent, not an ACP elicitation, not an owner card, not a plan, not folder
+/// trust or sign-in, and one `grants::check_answer` lets a deny answer.
+fn permission(item: &Decision) -> bool {
     item.kind == Kind::Permission
         && item.tool.as_deref() != Some(queue::ELICITATION)
         && item.owner.is_none()
         && item.actionable
         && !item.reconciled
-        && !is_outward_permission(item)
         && !queue::is_plan(item)
         && !is_trust_or_signin(item)
         && crate::grants::check_answer(item, &Answer::Deny, true).is_ok()

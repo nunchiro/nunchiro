@@ -1,6 +1,6 @@
 //! What a machine link says after its hello. `Sent` is the relay's record, `Held` the receiver's, for one connection.
 use super::{clean, policy::LinkView};
-use crate::api::Session;
+use crate::{api::Session, store};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -46,6 +46,9 @@ pub(super) enum What {
         /// `send_log` did not change and is left out.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_log: bool,
+        /// The row before a new one; absent when it is the first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
         row: Box<Session>,
     },
     Gone {
@@ -87,6 +90,9 @@ impl SentRow {
     fn same(&self, other: &Self) -> bool {
         self.body == other.body && self.log == other.log
     }
+}
+fn ids(rows: &[SentRow]) -> BTreeSet<&str> {
+    rows.iter().map(|r| r.id.as_str()).collect()
 }
 impl Sent {
     /// The record is to be kept only once the lines are written.
@@ -141,13 +147,13 @@ impl Sent {
             },
         )))
     }
-    /// The tabs read the order, and single rows can only put new ones at the end.
+    /// The tabs read the order. A new row names its place; an old one cannot move.
     fn keeps_order(&self, rows: &[SentRow]) -> bool {
-        let now: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        let old = self.rows.iter().map(|r| r.id.as_str());
-        let kept: Vec<&str> = old.filter(|id| now.contains(id)).collect();
-        let first = rows.iter().map(|r| r.id.as_str()).take(kept.len());
-        first.eq(kept.iter().copied())
+        let (old, now) = (ids(&self.rows), ids(rows));
+        let kept = self.rows.iter().map(|r| r.id.as_str());
+        let here = rows.iter().map(|r| r.id.as_str());
+        here.filter(|id| old.contains(id))
+            .eq(kept.filter(|id| now.contains(id)))
     }
     fn differs(&self, rows: &[SentRow], due: bool) -> bool {
         self.rows.len() != rows.len()
@@ -155,11 +161,12 @@ impl Sent {
                 .any(|(old, new)| !old.same(new) || due && old.clock != new.clock)
     }
     fn changes(&self, sessions: Vec<Session>, rows: &mut [SentRow], due: bool) -> Vec<What> {
-        let now: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        let now = ids(rows);
         let gone = self.rows.iter().filter(|r| !now.contains(r.id.as_str()));
         let mut said: Vec<What> = gone.map(|r| What::Gone { id: r.id.clone() }).collect();
         let sent: BTreeMap<&str, &SentRow> = self.rows.iter().map(|r| (r.id.as_str(), r)).collect();
         let mut at = BTreeMap::new();
+        let mut before = None;
         for (mut row, new) in sessions.into_iter().zip(rows) {
             let old = sent.get(new.id.as_str());
             match old.filter(|old| old.same(new)) {
@@ -174,9 +181,14 @@ impl Sent {
                     }
                     said.push(What::Row {
                         keep_log,
+                        after: before.filter(|_| old.is_none()).map(String::from),
                         row: Box::new(row),
                     });
                 }
+            }
+            // `clean` refuses any other id there, so naming it would be a gap.
+            if store::valid_id(&new.id) {
+                before = Some(new.id.as_str());
             }
         }
         if due {
@@ -216,7 +228,11 @@ impl Held {
                 self.listed = true;
                 self.steady |= self.seq == 0;
             }
-            What::Row { keep_log, row } => self.put(alias, keep_log, *row)?,
+            What::Row {
+                keep_log,
+                after,
+                row,
+            } => self.put(alias, keep_log, after, *row)?,
             What::Gone { id } => self.rows.retain(|r| r.id != id),
             What::Clocks { at } => {
                 for row in &mut self.rows {
@@ -236,7 +252,13 @@ impl Held {
             self.seq
         )
     }
-    fn put(&mut self, alias: &str, keep_log: bool, row: Session) -> Result<(), String> {
+    fn put(
+        &mut self,
+        alias: &str,
+        keep_log: bool,
+        after: Option<String>,
+        row: Session,
+    ) -> Result<(), String> {
         // `clean` refused it in the full list too: no gap.
         let Some(mut row) = clean(alias, vec![row]).pop() else {
             return Ok(());
@@ -249,7 +271,15 @@ impl Held {
                 *held = row;
             }
             None if keep_log => return Err(self.gap()),
-            None => self.rows.push(row),
+            None => {
+                let before = after.map(|id| self.rows.iter().position(|r| r.id == id));
+                let at = match before {
+                    Some(None) => return Err(self.gap()),
+                    Some(Some(at)) => at + 1,
+                    None => 0,
+                };
+                self.rows.insert(at, row);
+            }
         }
         Ok(())
     }

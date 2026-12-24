@@ -67,12 +67,13 @@ installs, enables and restarts nothing there.
   reads its own core over the local socket every 200 ms and compares each row with what it sent last. A changed or new
   row goes at once and whole, but without its log of sent messages when that did not change; a removed row goes as its
   id. Changes of `last_activity` alone (terminal output moves it) go together about every 10 s. That message goes also
-  when it is empty, as a sign of life. A new `ssh_login` value, or an order of rows that is not "the old ones, then
-  the new ones", sends the full list again.
+  when it is empty, as a sign of life. A new row names the row before it (`after`; absent for the first), because the
+  tabs read the order. A new `ssh_login` value, or old rows that change places, sends the full list again.
   The local core keeps the rows as received and shows them again as a whole after each check, so an item appears once
   however often it is sent. Snapshots no longer start SSH requests.
-- **Numbers.** Full lists and changes are numbered from 1 on each connection. Any other number than the next one means
-  that a line was lost: the connection ends, and the next one starts with a full list.
+- **Numbers.** Full lists and changes are numbered from 1 on each connection. Any other number than the next one, or an
+  `after` row that is not there, means that a line was lost: the connection ends, and the next one starts
+  with a full list.
 - **An older Nunchiro on one side.** The local core asks for single rows with the line `rows 1` after its machine id.
   An older relay ignores that line and sends full lists without numbers. An older local core does not ask, and gets a
   full list for each change.

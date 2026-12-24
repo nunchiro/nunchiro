@@ -88,7 +88,7 @@ fn the_receiver_holds_the_same_rows_after_every_kind_of_change() {
     );
     let grown = session("a", 2, &["one", "more"]);
     let named = labelled(session("b", 5, &[]), "second");
-    let steps: [(&str, Vec<Session>, &[&str]); 7] = [
+    let steps: [(&str, Vec<Session>, &[&str]); 9] = [
         ("start", vec![a.clone(), b.clone()], &["sessions"]),
         ("nothing", vec![a.clone(), b.clone()], &[]),
         ("a row's state", vec![a, named.clone()], &["row"]),
@@ -101,7 +101,29 @@ fn the_receiver_holds_the_same_rows_after_every_kind_of_change() {
         (
             "a new row before the others",
             vec![grown.clone(), named.clone(), c.clone()],
-            &["sessions"],
+            &["row"],
+        ),
+        (
+            "two new rows side by side",
+            vec![
+                grown.clone(),
+                session("d", 1, &[]),
+                session("e", 1, &[]),
+                named.clone(),
+                c.clone(),
+            ],
+            &["row", "row"],
+        ),
+        (
+            "a new row in the place of a closed one",
+            vec![
+                grown.clone(),
+                session("d", 1, &[]),
+                session("f", 1, &[]),
+                named.clone(),
+                c.clone(),
+            ],
+            &["gone", "row"],
         ),
         ("another order", vec![c, named, grown], &["sessions"]),
     ];
@@ -198,6 +220,8 @@ fn a_lost_repeated_or_early_line_is_a_gap() {
     let clocks = |seq: u64| json!({"type":"clocks","seq":seq,"at":{}});
     let row = |seq: u64, keep_log: bool| json!({"type":"row","seq":seq,"keep_log":keep_log,"row":session("a", 1, &[])});
     let bare = json!({"type":"sessions","sessions":[]});
+    let mut lost_place = row(2, false);
+    lost_place["after"] = "b".into();
     let cases = [
         ("a lost line", vec![list(1.into()), clocks(3)]),
         (
@@ -220,6 +244,7 @@ fn a_lost_repeated_or_early_line_is_a_gap() {
             vec![bare.clone(), json!({"type":"gone","id":"a"})],
         ),
         ("a log that is not here", vec![list(1.into()), row(2, true)]),
+        ("a place that is not here", vec![list(1.into()), lost_place]),
     ];
     for (what, lines) in cases {
         let mut held = Held::default();
@@ -254,4 +279,39 @@ fn a_row_that_the_list_refused_is_no_gap() {
     assert_eq!(link.check(&[good.clone(), bad]), ["clocks"]);
     assert_eq!(link.check(std::slice::from_ref(&good)), ["gone"]);
     assert_eq!(shown(&link.held.rows), shown(&[good]));
+}
+
+#[test]
+fn one_new_session_among_many_costs_one_row() {
+    let mut link = Link::new();
+    let text = "x".repeat(20_000);
+    let mut rows: Vec<Session> = (0..67)
+        .map(|n| session(&format!("s{n:02}"), 1, &[&text]))
+        .collect();
+    assert_eq!(link.check(&rows), ["sessions"]);
+    rows.insert(33, session("new", 1, &[]));
+    let lines = link.lines(&rows);
+    let bytes: usize = lines.iter().map(|l| l.len() + 1).sum();
+    println!("{bytes} bytes for one new session");
+    assert!(bytes < 4_000, "{bytes} bytes");
+    assert!(link.held.apply("box", read(&lines[0])).unwrap());
+    assert_eq!(shown(&link.held.rows), shown(&rows));
+}
+
+#[test]
+fn a_new_row_behind_a_refused_one_names_the_last_good_one() {
+    let mut link = Link::new();
+    let (good, bad) = (session("a", 1, &[]), session("../b", 1, &[]));
+    let end = session("d", 1, &[]);
+    link.check(&[good.clone(), bad.clone(), end.clone()]);
+    let new = session("c", 1, &[]);
+    let rows = [good.clone(), bad.clone(), new.clone(), end.clone()];
+    assert_eq!(link.check(&rows), ["row"]);
+    assert_eq!(shown(&link.held.rows), shown(&[good, new, end.clone()]));
+    // Nothing good before it: it is the first.
+    let mut link = Link::new();
+    link.check(&[bad.clone(), end.clone()]);
+    let first = session("a", 1, &[]);
+    assert_eq!(link.check(&[bad, first.clone(), end.clone()]), ["row"]);
+    assert_eq!(shown(&link.held.rows), shown(&[first, end]));
 }

@@ -178,7 +178,11 @@ impl Rows {
                 }
                 match old {
                     Some(old) => *old = new,
-                    None => rows.push(new),
+                    None => {
+                        let after = rows.iter().position(|r| r["id"] == line["after"]);
+                        assert_eq!(after.is_none(), line["after"].is_null(), "{line}");
+                        rows.insert(after.map_or(0, |at| at + 1), new);
+                    }
                 }
             }
             "gone" => rows.retain(|r| r["id"] != line["id"]),
@@ -341,12 +345,14 @@ fn single_rows_build_the_same_list_at_once_after_every_change() {
         thread::spawn(move || call(&at, serde_json::from_value(request).unwrap()));
         link.until(what, AT_ONCE, |l| shown(row(l, id)) && same(l));
     }
+    // The list is sorted by the random ids, so nearly none of these is the last one.
+    for _ in 0..8 {
+        let late = start(&home, "shell", &["/bin/cat"]);
+        link.until("a new session", AT_ONCE, |l| {
+            !row(l, &late).is_null() && same(l)
+        });
+    }
     assert_eq!(link.lists, 0, "a change sent the full list");
-    // Its id may sort before the others: then a full list goes.
-    let late = start(&home, "shell", &["/bin/cat"]);
-    link.until("a new session", AT_ONCE, |l| {
-        !row(l, &late).is_null() && same(l)
-    });
     fs::remove_file(print).unwrap();
     link.until("the last clocks", SLOW, |l| {
         l["sessions"] == core_list(&home)["sessions"]

@@ -534,7 +534,7 @@ fn windowless_holds_leave_places_for_others() {
     for id in &ids {
         core.queue.end_hook(&format!("none-{id}"));
     }
-    // With a window all places are open to them, as before; when it goes, only the part for windowless holds stays.
+    // With a window all places are open to them; when it goes, only the part for windowless holds stays.
     for id in &ids {
         assert!(ask(&mut core, id, &format!("with-{id}"), bash(PUBLISH)));
     }

@@ -76,7 +76,11 @@ pub(crate) struct Entry {
     )]
     pub explain: Option<Explain>,
     /// The session that proposed it: two of them can have the same name. It goes to no card and no list.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "or_none"
+    )]
     pub session: Option<String>,
     #[serde(default)]
     pub outside: Outside,
@@ -329,10 +333,17 @@ fn visible(said: &str) -> bool {
         .any(|c| !c.is_whitespace() && crate::delivery::shown(c))
 }
 
-/// Three parts that say something, or none: a broken one in the file makes no other lesson unreadable.
-fn whole<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<Option<Explain>, D::Error> {
+/// None for what is no `T`: one broken field in the file makes no other lesson unreadable.
+fn or_none<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    stored: D,
+) -> Result<Option<T>, D::Error> {
     let stored = serde_json::Value::deserialize(stored)?;
-    let read = serde_json::from_value::<Explain>(stored).ok();
+    Ok(serde_json::from_value(stored).ok())
+}
+
+/// Three parts that say something, or none.
+fn whole<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<Option<Explain>, D::Error> {
+    let read: Option<Explain> = or_none(stored)?;
     Ok(read.filter(|e| [&e.happened, &e.keep, &e.leave].iter().all(|p| visible(p))))
 }
 

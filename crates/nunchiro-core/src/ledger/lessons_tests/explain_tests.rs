@@ -381,6 +381,33 @@ fn a_broken_explanation_reads_as_none_and_loses_nothing_else() {
 }
 
 #[test]
+fn a_broken_session_reads_as_none_and_loses_nothing_else() {
+    let home = home("parts-broken-session");
+    let id = task(&home, "Tax");
+    for text in ["answered", "broken", "good"] {
+        add(&home, told(&id, text, None)).unwrap();
+    }
+    weekly(&home, 1, |_| true).unwrap();
+    decline(&home, "l1", no(&home, "l1")).unwrap();
+    let good = file(&home);
+    for broken in [json!(42), json!(["s1"]), json!({"id": "s1"}), json!(null)] {
+        let mut now = good.clone();
+        now["waiting"][0]["session"] = broken.clone();
+        now["weeks"][0]["items"][0]["answer"]["entry"]["session"] = broken.clone();
+        std::fs::write(home.join("notes.json"), now.to_string()).unwrap();
+        assert_eq!(waiting(&home), ["broken", "good"], "{broken}");
+        // Nobody can show that it is theirs.
+        let parts_for = |text| told(&id, text, Some(parts()));
+        assert_eq!(refused(&home, parts_for("broken")), WAITS, "{broken}");
+        // Later writes keep all of them, the answer too.
+        add(&home, parts_for("good")).unwrap();
+        undo(&home, "l1", no(&home, "l1")).unwrap();
+        assert_eq!(waiting(&home), ["answered", "broken", "good"], "{broken}");
+        assert_eq!(refused(&home, parts_for("answered")), WAITS, "{broken}");
+    }
+}
+
+#[test]
 fn a_password_in_an_address_is_masked() {
     let home = home("parts-address");
     let id = task(&home, "Tax");

@@ -1,7 +1,9 @@
 //! Answering a waiting item: a permission, question, dialog or card, from the owner or a session.
 use super::*;
+use crate::playbook;
 pub(super) const ON_ITS_CARD: &str =
     "answer it on its card: the card shows all of what the yes applies";
+const CARD_CHANGED: &str = "playbook.toml changed after this card was shown, or the rules here did: a new card shows it now";
 pub(super) fn merge_recipient(
     sessions: &Sessions,
     current: Option<&crate::ledger::Task>,
@@ -446,6 +448,7 @@ impl Sessions {
                 place,
                 text,
                 hash,
+                full,
                 unreadable,
                 ..
             }) = &item.owner
@@ -456,27 +459,24 @@ impl Sessions {
                     _ => return Err("a playbook card takes allow_once or deny".into()),
                 };
                 let ledger = crate::ledger::Ledger::open(&self.home);
-                // The file changed after the card read it: nothing is applied, and a new card shows what it says now.
-                if yes
-                    && !unreadable
-                    && crate::playbook::read_text(place)
-                        .map(|t| crate::playbook::hash(&t))
-                        .as_deref()
-                        != Some(hash.as_str())
-                {
+                // The file or the rules changed after the card read them: nothing is applied, and a new card shows what
+                // a yes changes now.
+                let applied = (yes && !unreadable).then(|| {
+                    ledger.set_rule(place, |p| {
+                        let file = playbook::read_text(place).map(|t| playbook::hash(&t));
+                        let same = |next: &_| {
+                            file.as_ref() == Some(hash) && playbook::change_list(p, next) == *full
+                        };
+                        let next = playbook::approved(p, text).ok().filter(same);
+                        *p = next.ok_or(CARD_CHANGED)?;
+                        Ok(())
+                    })
+                });
+                if matches!(&applied, Some(Err(e)) if e == CARD_CHANGED) {
                     self.queue.answer_owner(|i| i.id == id)?;
                     self.playbook_check(place)?;
-                    return Err(
-                        "playbook.toml changed after this card was shown: a new card shows it now"
-                            .into(),
-                    );
                 }
-                let now = if yes && !unreadable {
-                    let text = text.clone();
-                    let applied = ledger.set_rule(place, |p| {
-                        *p = crate::playbook::approved(p, &text)?;
-                        Ok(())
-                    })?;
+                let now = if let Some(applied) = applied.transpose()? {
                     // The user's rules were set, as by any rule command: the core looks at the remotes now and
                     // remembers one on a host (this file can turn "Into main: ask me" off).
                     crate::ledger::seen_remotes(&ledger, place);
@@ -484,7 +484,7 @@ impl Sessions {
                 } else {
                     ledger.place(place)
                 };
-                crate::playbook::written(place, &now);
+                playbook::written(place, &now);
                 crate::events::tasks(place);
                 self.queue.answer_owner(|i| i.id == id)?;
                 if let Some(lead) = self.coordinator_key(place) {

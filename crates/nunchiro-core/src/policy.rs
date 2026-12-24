@@ -132,7 +132,7 @@ impl Rule {
 /// The largest `max` a row may set, and the most rows a place may hold.
 pub const MAX_LIMIT: u8 = 10;
 pub const ROWS_MAX: usize = 12;
-/// U3: a tool permission prompt in an unattended place waits this long before the core denies it.
+/// U3: the wait of an unattended place with no value of its own.
 pub const DENY_AFTER_MIN: u64 = 10;
 
 /// The profile the owner selected for a place (`task profile`). Absent: `interactive`.
@@ -232,16 +232,16 @@ pub fn core_proof(place: &Place) -> bool {
     place.proof == "core" || Profile::of(place) == Profile::Unattended
 }
 
-/// U3: how long a tool permission prompt waits before the core denies it; `None`: never (every other profile).
+/// U3: how long an unanswered permission or outward request waits for its refusal; `None`: never. The owner's value
+/// starts this alone, in every profile.
 pub fn deny_after_ms(place: &Place) -> Option<u64> {
-    (place.auto && Profile::of(place) == Profile::Unattended).then(|| {
-        let mins = place
-            .deny_after_min
-            .map(u64::from)
-            .filter(|&m| m > 0)
-            .unwrap_or(DENY_AFTER_MIN);
-        mins.saturating_mul(60_000)
-    })
+    let unattended = Profile::of(place) == Profile::Unattended;
+    let mins = place
+        .deny_after_min
+        .map(u64::from)
+        .filter(|&m| m > 0)
+        .or(unattended.then_some(DENY_AFTER_MIN))?;
+    place.auto.then(|| mins.saturating_mul(60_000))
 }
 
 /// The identity a policy action runs as.

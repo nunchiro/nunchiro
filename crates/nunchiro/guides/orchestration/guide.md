@@ -35,8 +35,9 @@ Nunchiro's core is a referee, not a dispatcher. It enforces safety gates, record
 ## Profiles: `interactive` vs `unattended`
 
 - **`interactive` (default):** no automatic policy runs; you decide when to review, forward changes, or close seats.
-- **`unattended` (owner sets via `nunchiro task profile`):** core policies automatically trigger `task review` on clean committed turn ends, forward requested changes to the writer (up to 3 rounds), close settled seats, fail over on quota, and replace stalled seats after verified stop. Tool permission prompts auto-deny after the owner's timeout; outward cards, plans, questions, and merges always wait for the owner.
+- **`unattended` (owner sets via `nunchiro task profile`):** core policies automatically trigger `task review` on clean committed turn ends, forward requested changes to the writer (up to 3 rounds), close settled seats, fail over on quota, and replace stalled seats after verified stop. Tool permission prompts and outward requests that nobody answers are refused after 10 minutes or the owner's time, never allowed; Outbox cards, plans, questions, and merges always wait for the owner.
 - **`classic`:** opt-in legacy policy bundle. Optional legacy templates live under `nunchiro skill get classic`.
+- **The refusal alone, in every profile:** the owner's `deny_after_min` (table `[unattended]` of `.nunchiro/playbook.toml`) refuses a permission or outward request that nobody answered in that time, in any session of the project. It needs `auto_advance = true` and starts nothing else.
 
 ## A blocked worker
 

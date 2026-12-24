@@ -12495,7 +12495,7 @@
           ]
         },
         "deny_after_min": {
-          "description": "Optional U3 tool-permission timeout override in minutes for the `unattended` profile (`[unattended]`; §4.2).",
+          "description": "U3: minutes until an unanswered request is refused, in every profile; absent: 10 in `unattended`, else none (§4.2).",
           "format": "uint32",
           "minimum": 0,
           "type": [

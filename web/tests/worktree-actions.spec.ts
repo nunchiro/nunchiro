@@ -372,8 +372,14 @@ test('a hidden window does not read the worktree list on its timer, and reads it
       document.dispatchEvent(new Event('visibilitychange'));
     }, state);
   await expect(app.getByText('main-shell').first()).toBeVisible();
-  await expect.poll(() => lists).toBeGreaterThan(0);
-  const before = lists;
+  // The start reads it up to three times (connect, the first sessions, a busy core asked again): counted from the last.
+  let before = 0;
+  await expect(async () => {
+    before = lists;
+    await app.waitForTimeout(1_000);
+    expect(lists).toBe(before);
+    expect(lists).toBeGreaterThan(0);
+  }).toPass({ timeout: 30_000 });
   await app.clock.fastForward(31_000);
   await expect.poll(() => lists).toBe(before + 1); // visible: the timer reads it
   await turn('hidden');

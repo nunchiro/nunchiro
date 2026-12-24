@@ -73,6 +73,10 @@ pub struct Observer {
     /// shortcut: false after a core restart, so a send queued for a Codex that the core restarted under in its first
     /// seconds is not held; save the mark with the row if that case is seen.
     pub unlisted: bool,
+    /// The turns finished before this start (a resume keeps the count): only later ones say that the start is over
+    /// (`send_ready`).
+    /// shortcut: 0 after a core restart, as `unlisted`.
+    pub start_seq: u64,
     /// Look 11-17 v3 P3: the core interrupted this Claude; the next submit clears its input box first (an early Stop puts
     /// the stopped prompt back there, and the follow-up was glued after it).
     pub clear_box: bool,
@@ -186,6 +190,7 @@ impl Default for Observer {
             quiet_since: None,
             silent_since: None,
             unlisted: false,
+            start_seq: 0,
             clear_box: false,
             footer_seen: false,
             fast_notice: None,

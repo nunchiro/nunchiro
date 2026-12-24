@@ -883,15 +883,9 @@ impl Queue {
             .get(old)
             .cloned()
             .ok_or("prior queue session missing")?;
-        for item in &mut state.items {
-            item.id = store::new_id()?;
-            item.session_id = new.into();
-            item.actionable = false;
-            item.reconciled = true;
-            item.hook_event_id = None;
-            item.screen_text = None;
-            item.choices.clear();
-        }
+        // A card belongs to the screen or a hook of one process, and a resume starts a new one: a copy could not be
+        // answered and would refuse every prompt. The owner's cards are not here (`Disk::owner`).
+        state.items.clear();
         state.attention.failed = false;
         state.attention.observer_error = None;
         state.attention.working = false;

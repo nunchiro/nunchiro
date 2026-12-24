@@ -294,7 +294,7 @@ test('held_message_survives_a_reload: it comes back as words in the box, and onl
   expect(sends()).toHaveLength(1);
 });
 
-test('held_message_on_its_way_at_a_reload: it comes back as words and never goes in a second time by itself', async ({ page, chatCore }) => {
+test('held_message_on_its_way_at_a_reload: the agent may have it, so it does not come back', async ({ page, chatCore }) => {
   const s = chatCore.chat('midway', false);
   const p = await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
   await openChat(page, s.id);
@@ -309,9 +309,38 @@ test('held_message_on_its_way_at_a_reload: it comes back as words and never goes
   await expect.poll(() => sends().length).toBe(1);
   p.state.mute = false;
   await reload(page, s.id);
-  await expect(box).toHaveValue('perhaps there');
   await page.waitForTimeout(800);
+  await expect(box).toHaveValue('');
   expect(sends()).toHaveLength(1);
+});
+
+test('held_message_belongs_to_one_window: a second window on the session never shows or keeps its words', async ({ page, chatCore }) => {
+  const s = chatCore.chat('shared', false);
+  const p = await proxy(page, s.id, 'dialog', 'Do you trust the files in this folder?');
+  await openChat(page, s.id);
+  await page.locator('.composer textarea').fill('from window A');
+  await page.locator('.composer .send').click();
+  await expect(page.locator('.composer .held')).toContainText('from window A');
+  await page.waitForTimeout(400); // the drafts are saved by now (300 ms)
+  const second = await page.context().newPage();
+  await second.addInitScript((boot) => {
+    window.__NUNCHIRO__ = boot;
+  }, chatCore.boot());
+  await proxy(second, s.id, 'dialog', 'Do you trust the files in this folder?');
+  await openChat(second, s.id);
+  const box = second.locator('.composer textarea');
+  await expect(box).toHaveValue('');
+  await expect(second.locator('.composer .held')).toHaveCount(0);
+  await box.fill('x'); // window B saves all its drafts
+  await box.fill('');
+  p.state.on = false;
+  p.refresh();
+  await expect.poll(() => p.state.sent.filter((r) => r.op === 'send_keys').length).toBe(1);
+  await reload(second, s.id);
+  await reload(page, s.id);
+  await page.waitForTimeout(500);
+  await expect(box).toHaveValue('');
+  await expect(page.locator('.composer textarea')).toHaveValue('');
 });
 
 for (const end of ['delivered', 'edited', 'deleted'] as const)
@@ -324,7 +353,7 @@ for (const end of ['delivered', 'edited', 'deleted'] as const)
     await page.locator('.composer .send').click();
     const held = page.locator('.composer .held');
     await expect(held).toContainText('only once');
-    await page.waitForTimeout(400); // stored by now (the drafts' write waits 300 ms)
+    expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toContain('only once'); // there is a copy to clean up
     if (end === 'delivered') {
       p.state.on = false;
       p.refresh();

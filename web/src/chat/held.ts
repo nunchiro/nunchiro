@@ -1,9 +1,11 @@
 // v25-quiet-chat (ticket 294 item 2, needs 213): a message sent while the agent still asks a startup question (trust,
 // imports) is held here, not typed into the dialog. useComposerSend delivers it once the session has nothing pending;
-// the composer shows it with Edit (gives the words back) and Delete. A copy is stored with the drafts (composer-drafts.ts)
-// until the message is delivered or taken back: after a reload its words are in the box, and only the user sends them.
+// the composer shows it with Edit (gives the words back) and Delete. A copy stays in sessionStorage until the send
+// starts or the message is taken back: after a reload its words are in the box, and only the user sends them. Not with the
+// drafts (composer-drafts.ts): all windows share those, and another window would take a message that still waits here.
 import { useSyncExternalStore } from 'react';
-import { HELD, setDraft } from '../composer-drafts';
+import { flushDrafts, getDraft, setDraft } from '../composer-drafts';
+import { withoutEnvValues } from '../features/pasted-server';
 import type { Session } from '../types';
 import { userView } from './conversation';
 
@@ -26,16 +28,37 @@ const refused = new Set<string>();
 export const refuseSecond = (id: string) => (refused.add(id), emit());
 export const useRefused = (id: string | undefined) => useSyncExternalStore(subscribe, () => !!id && refused.has(id));
 
-export const holdText = (id: string, text: string) => (held.set(id, text), setDraft(HELD + id, text), emit());
+const KEY = 'nunchiro.composer.held.v1';
+const stored = () => JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Record<string, string>;
+const store = (id: string, text?: string) => {
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify({ ...stored(), [id]: text && withoutEnvValues(text) })); // no text: no entry
+  } catch {
+    /* blocked or full: the words live in memory */
+  }
+};
+/** The window was reloaded: its held words are words again, in front of their session's draft, never a send. */
+export function restoreHeld() {
+  try {
+    for (const [id, text] of Object.entries(stored())) setDraft(id, getDraft(id) ? `${text}\n${getDraft(id)}` : text);
+    flushDrafts();
+    sessionStorage.removeItem(KEY);
+  } catch {
+    /* no storage */
+  }
+}
+restoreHeld();
+
+export const holdText = (id: string, text: string) => (held.set(id, text), store(id, text), emit());
 export const heldIds = () => [...held.keys()];
-/** The stored copy goes, unless the message is held again (the core's gate refused it). */
-export const dropStored = (id: string) => void (held.has(id) || setDraft(HELD + id, ''));
-/** Takes the held text out (delivery, Edit or Delete). A delivery keeps the stored copy until its answer (`dropStored`). */
+/** Right before the core gets the words: from here a reload must not bring back a message that the agent may have. */
+export const forgetHeld = (id: string) => store(id);
+/** Takes the held text out (delivery, Edit or Delete). A delivery keeps the copy until its send starts (`forgetHeld`). */
 export function takeHeld(id: string, delivery = false): string | undefined {
   const text = held.get(id);
   const had = held.delete(id);
   refused.delete(id);
-  if (!delivery) dropStored(id);
+  if (!delivery) forgetHeld(id);
   if (had) emit();
   return text;
 }

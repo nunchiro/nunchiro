@@ -15,7 +15,7 @@ import { agentName, HANDOFF_EVENT, REWIND_EVENT, sideContext, type HandoffPick }
 import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
-import { asks, blocked, dropStored, heldIds, holdText, refuseSecond, takeHeld } from './held';
+import { asks, blocked, forgetHeld, heldIds, holdText, refuseSecond, takeHeld } from './held';
 import { claimSteer, copyOf, dropCopy, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, taking, unclaimSteer, unsend, useQueues, waits, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
@@ -174,7 +174,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       if (going) {
         const el = document.createElement('textarea');
         el.value = text;
-        void send(el, target, true).finally(() => dropStored(id));
+        void send(el, target, true);
       } else rowsToDraft(id, text);
     }
   }, [sessions, anySnap]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -454,6 +454,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       // The Assistant's folders (folder_grant.rs): only the words typed in this box, no paste, handoff or image path.
       // The message waits until the folders they name are in, as the core holds the seat meanwhile (at most ~35 s).
       if (offerText.includes('/')) await folderWait(core, target.id, offerText, () => latest.current);
+      if (released && !row) forgetHeld(target.id);
       if (!retry || clean) await core.sendText(target.id, outgoing, seen, true, !!ho?.fork);
       acknowledged = true;
       sentTo.current.add(target.id);

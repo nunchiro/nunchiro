@@ -17,9 +17,6 @@ const MAX_DRAFTS = 50;
 const KEY = 'nunchiro.composer.drafts.v1';
 const WAIT_MS = 300;
 
-/** In front of a session's id: its held first message (chat/held.ts), stored as a draft beside the session's own. */
-export const HELD = '@held:';
-
 const mem = new Map<string, string>();
 let loaded = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -39,14 +36,6 @@ function load() {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as unknown;
     // A store of another shape (hand edit, older build) is ignored, not trusted.
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) for (const [id, text] of Object.entries(raw)) if (typeof text === 'string' && text) keep(id, text);
-    // One that was held, or on its way to the agent, when the page went away is words again, in front of its session's
-    // draft. Never a send: nothing here says whether the agent already has it.
-    for (const [key, text] of [...mem]) {
-      if (!key.startsWith(HELD)) continue;
-      const id = key.slice(HELD.length);
-      mem.delete(key);
-      keep(id, mem.has(id) ? `${text}\n${mem.get(id)}` : text);
-    }
   } catch {
     /* no storage, or not JSON: start empty */
   }

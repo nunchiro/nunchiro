@@ -266,25 +266,49 @@ fn parts_added_after_a_web_page_carry_its_mark() {
 }
 
 #[test]
-fn a_lesson_of_a_week_takes_no_parts_later() {
+fn a_lesson_that_a_week_shows_takes_the_parts() {
     let home = home("parts-week");
-    let id = task(&home, "Tax");
+    let place = home.join("p");
+    std::fs::create_dir_all(place.join("shop")).unwrap();
+    let id = task_at(&home, &place, "Tax");
     add(&home, told(&id, "A", None)).unwrap();
     weekly(&home, 1, |_| true).unwrap();
+    let shown = no(&home, "l1");
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    look(&home);
+    let card = || week_cards(&home).remove(0).lessons.remove(0);
+    assert_eq!(card().explain, None);
+    assert_eq!(add(&home, told(&id, "A", Some(parts()))).unwrap(), "l1");
+    assert_eq!((card().no, card().explain), (shown, Some(parts())));
     assert_eq!(refused(&home, told(&id, "A", Some(parts()))), WAITS);
-    // Also when only the item says so, and when only the lesson does.
-    for (shown, weeks) in [(false, true), (true, false)] {
-        let mut now = file(&home);
-        if !shown {
-            now["waiting"][0].as_object_mut().unwrap().remove("shown");
-        }
-        if !weeks {
-            now.as_object_mut().unwrap().remove("weeks");
-        }
-        let was = bytes(&home);
-        std::fs::write(home.join("notes.json"), now.to_string()).unwrap();
-        assert_eq!(refused(&home, told(&id, "A", Some(parts()))), WAITS);
-        std::fs::write(home.join("notes.json"), was).unwrap();
+    // The user's press on the card as it was before the parts counts.
+    decline(&home, "l1", shown).unwrap();
+    let state = serde_json::to_value(card().state).unwrap();
+    assert_eq!(state, "not_kept");
+}
+
+#[test]
+fn an_answered_lesson_takes_no_parts_later() {
+    type Answer = fn(&Path, u32) -> Result<Vec<Note>, String>;
+    let answers: [Answer; 3] = [
+        |home, no| decline(home, "l1", no),
+        |home, no| accept(home, "l1", Some(no), None, Scope::Me, 9),
+        |home, _| accept(home, "l1", None, None, Scope::Me, 9), // on the merge card
+    ];
+    for answer in answers {
+        let home = home("parts-answered");
+        let id = task(&home, "Tax");
+        add(&home, told(&id, "A", None)).unwrap();
+        weekly(&home, 1, |_| true).unwrap();
+        answer(&home, no(&home, "l1")).unwrap();
+        assert_eq!(
+            refused(&home, told(&id, "A", Some(parts()))),
+            "the user answered this lesson this week"
+        );
+        // After an undo it waits again.
+        undo(&home, "l1", no(&home, "l1")).unwrap();
+        assert_eq!(add(&home, told(&id, "A", Some(parts()))).unwrap(), "l1");
+        assert_eq!(one(&home).explain, Some(parts()));
     }
 }
 
@@ -421,32 +445,67 @@ fn of_two_fills_at_the_same_moment_one_wins() {
     }
 }
 
+/// Does `other` in the same moment as the parts come to the only lesson, and tells what the parts were told.
+fn at_once(home: &Path, task: &str, other: impl FnOnce()) -> Result<String, String> {
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|s| {
+        let fill = s.spawn(|| {
+            start.wait();
+            add(home, told(task, "A", Some(parts())))
+        });
+        start.wait();
+        other();
+        fill.join().unwrap()
+    })
+}
+
 #[test]
-fn a_fill_and_the_weekly_choice_at_the_same_moment_agree() {
+fn a_fill_and_the_weekly_choice_at_the_same_moment_both_count() {
     for _ in 0..10 {
         let home = home("parts-choice");
         let id = task(&home, "Tax");
         add(&home, told(&id, "A", None)).unwrap();
-        let start = std::sync::Barrier::new(2);
-        let filled = std::thread::scope(|s| {
-            let fill = s.spawn(|| {
-                start.wait();
-                add(&home, told(&id, "A", Some(parts())))
-            });
-            start.wait();
-            weekly(&home, 1, |_| true).unwrap();
-            fill.join().unwrap()
-        });
-        // The fill came first and the week shows it, or the week came first and the fill was refused.
+        let filled = at_once(&home, &id, || weekly(&home, 1, |_| true).unwrap());
+        assert_eq!(filled.unwrap(), "l1");
         let after = one(&home);
         assert!(after.shown.is_some());
-        assert_eq!(
-            file(&home)["weeks"][0]["items"].as_array().unwrap().len(),
-            1
-        );
+        assert_eq!(after.explain, Some(parts()));
+        let items = file(&home)["weeks"][0]["items"].clone();
+        assert_eq!(items.as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_fill_and_an_answer_at_the_same_moment_lose_and_double_nothing() {
+    for n in 0..20 {
+        let home = home("parts-press");
+        let id = task(&home, "Tax");
+        add(&home, told(&id, "A", None)).unwrap();
+        weekly(&home, 1, |_| true).unwrap();
+        let shown = no(&home, "l1");
+        let keep = n % 2 == 0;
+        let filled = at_once(&home, &id, || {
+            // Later each time, so that each of the two comes first in some of the rounds.
+            std::thread::sleep(std::time::Duration::from_millis(n));
+            // The answer always counts, whether the parts came before it or not.
+            let done = if keep {
+                accept(&home, "l1", Some(shown), None, Scope::Me, 9)
+            } else {
+                decline(&home, "l1", shown)
+            };
+            done.unwrap();
+        });
+        assert!(waiting(&home).is_empty());
+        assert_eq!(texts(&home), if keep { vec!["A"] } else { vec![] });
+        let items = file(&home)["weeks"][0]["items"].clone();
+        assert_eq!(items.as_array().unwrap().len(), 1);
+        let stored = &items[0]["answer"]["entry"]["explain"];
         match filled {
-            Ok(_) => assert_eq!(after.explain, Some(parts())),
-            Err(why) => assert_eq!((why.as_str(), after.explain), (WAITS, None)),
+            Ok(_) => assert_eq!(*stored, json!(parts())),
+            Err(why) => {
+                assert_eq!(why, "the user answered this lesson this week");
+                assert!(stored.is_null());
+            }
         }
     }
 }

@@ -27,7 +27,7 @@ nunchiro task profile interactive|unattended|classic --project DIR (the user's a
 nunchiro task policy list [--project DIR] (the user's alone: each place's profile and the policy rows in force)\n\
 nunchiro task prove <id> (runs the place judge in the sandbox at the current revision and stores a core proof receipt)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
-nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\" [--happened \"<the proof: what failed, what was seen>\" --if-kept \"<what then can change>\" --if-not \"<what then can happen>\"]] [--cites <file>] [--task <id>] (--happened, --if-kept and --if-not explain it to the user in plain words: all three or none, at most 160 characters each; say \"can\" where the effect is not sure)\n\
+nunchiro task learn \"<a lesson in one line>\" [--evidence \"<what shows it>\" [--happened \"<the proof: what failed, what was seen>\" --if-kept \"<what then can change>\" --if-not \"<what then can happen>\"]] [--cites <file>] [--task <id>] (--happened, --if-kept and --if-not explain it to the user in plain words: all three or none, at most 160 characters each; say \"can\" where the effect is not sure; the same session can add them later with the same command, until the user has answered)\n\
 nunchiro task lessons [--project DIR] (the lessons that wait for the user: who proposed each, on which task)\n\
 nunchiro task way auto|always|manual --project DIR (owner only; also accepts team, strict and solo)\n\
 nunchiro task ask-merge <id> (checks the review policy for the current commits)\n\
@@ -96,7 +96,7 @@ const REMOVED: [&str; 4] = [
 ];
 pub const BAD_REQUEST: &str =
     "--request is only supported on task new, task settle, task staff and task review";
-const UNEXPLAINED: &str = "Stored. The user will see no explanation. Run the same command again from this session with --happened, --if-kept and --if-not, in plain words for a reader who does not know the code. They need --evidence too. --happened states the concrete proof: what failed, what was seen. The other two say \"can\" where the effect is not sure.";
+const UNEXPLAINED: &str = "Stored. The user will see no explanation. Until the user has answered, run the same command again from this session with --happened, --if-kept and --if-not, in plain words for a reader who does not know the code. They need --evidence too. --happened states the concrete proof: what failed, what was seen. The other two say \"can\" where the effect is not sure.";
 pub const LEAD: &str = "nunchiro lead explain --role NAME --task ID [--simulate] [--json]\nnunchiro lead propose-style <balanced|save|one-plan|all-plans|quality-boost> --why <reason>";
 pub fn dispatch(home: &Path, args: &[String]) -> Result<(), String> {
     if args[0] == "task" {

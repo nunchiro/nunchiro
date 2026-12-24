@@ -1173,10 +1173,6 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         "Reviewer · review-tax",
         "{learned}"
     );
-    // The timer of the core puts this lesson into the project's first week. The next ones come after it and only wait.
-    wait("the first week", || {
-        fs::read_to_string(home.join("notes.json")).is_ok_and(|n| n.contains("\"weeks\""))
-    });
     // From here on each Claude seat has a transcript that began in its run; the fake `claude` writes none.
     let rows: Value =
         serde_json::from_slice(&fs::read(home.join("sessions.json")).unwrap()).unwrap();

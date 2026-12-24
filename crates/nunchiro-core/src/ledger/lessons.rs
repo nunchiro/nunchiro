@@ -374,7 +374,8 @@ fn explained(mut e: Explain, evidence: bool) -> Result<Explain, String> {
 
 /// A new proposal for an open task, and its id. The project is the task's as it is stored now, not as the caller saw it.
 /// The same words again, now with the parts, give them to the entry that waits: only from the session that proposed it,
-/// and only before a week shows it.
+/// once, and until the user has answered: an answered lesson waits no more. In a week it keeps its number, so a press on
+/// the card as it was before still counts.
 pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
     entry.lesson.text = sanitize_line(&entry.lesson.text, notes::TEXT_MAX);
     if entry.lesson.text.is_empty() {
@@ -398,11 +399,9 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
             .ok_or_else(|| format!("no open task {}", entry.task))?;
         entry.project = task.place;
         let same = |e: &Entry| e.task == entry.task && e.lesson.text == entry.lesson.text;
-        let mut answers = s.weeks.iter().flat_map(|w| &w.items);
         if let Some(old) = s.waiting.iter_mut().find(|e| same(e)) {
-            let shown = old.shown.is_some() || answers.any(|i| i.id == old.id);
             let own = entry.session.is_some() && old.session == entry.session;
-            if shown || !own || old.explain.is_some() || entry.explain.is_none() {
+            if !own || old.explain.is_some() || entry.explain.is_none() {
                 return Err("this lesson already waits".into());
             }
             old.explain = entry.explain;
@@ -414,6 +413,7 @@ pub(super) fn add(home: &Path, mut entry: Entry) -> Result<String, String> {
             return Ok(old.id.clone());
         }
         // An undo would make two of them.
+        let mut answers = s.weeks.iter().flat_map(|w| &w.items);
         if answers.any(|i| i.answer.as_ref().is_some_and(|a| same(&a.entry))) {
             return Err("the user answered this lesson this week".into());
         }

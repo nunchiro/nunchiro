@@ -901,7 +901,13 @@ fn task_learn_sends_the_three_parts_and_says_when_they_are_missing() {
     let (ok, out, err) = learn(&["--json"]);
     assert!(ok, "{err}");
     serde_json::from_str::<Value>(&out).expect("the record alone");
-    for word in ["--happened", "--if-kept", "--if-not", "same command again"] {
+    for word in [
+        "--happened",
+        "--if-kept",
+        "--if-not",
+        "same command again",
+        "Until the user has answered",
+    ] {
         assert!(err.contains(word), "{err}");
     }
     let some = [

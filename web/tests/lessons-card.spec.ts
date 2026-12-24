@@ -113,6 +113,18 @@ test('lessons_why_without_parts: an older lesson shows its evidence as before, a
   await expect(card(app).locator('dl')).toHaveCount(0);
 });
 
+test('lessons_why_parts_arrive: the parts that come while "Why?" is open take the place of the evidence, and it stays open', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), FIVE);
+  await openDecisions(app);
+  await act(app, 'l1', 'why').click();
+  await expect(row(app, 'l1').getByText(FIVE[0].evidence!)).toBeVisible();
+  m.lessons[0].explain = PARTS;
+  await m.push();
+  await expect(row(app, 'l1').locator('dd')).toHaveText([PARTS.happened, PARTS.keep, PARTS.leave]);
+  await expect(row(app, 'l1').getByText(FIVE[0].evidence!)).toHaveCount(0);
+  await expect(act(app, 'l1', 'why')).toHaveAttribute('aria-expanded', 'true');
+});
+
 test('lessons_one_press: one press sends one answer with the number shown, the lesson stays in place, and Undo takes it back', async ({ app, core }) => {
   const place = core.project('nunchiro');
   const m = await mock(app, place, FIVE);

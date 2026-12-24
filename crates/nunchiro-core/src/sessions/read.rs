@@ -811,7 +811,7 @@ impl Sessions {
 
 fn send_waits_of(sessions: &Sessions, meta: &Session, blocked: bool) -> BTreeMap<String, String> {
     (meta.send_queue.iter())
-        .filter(|s| s.status == "queued")
+        .filter(|s| s.status == "queued" && !meta.stopped_sends.contains(&s.id))
         .filter_map(|s| {
             let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row
                 .or_else(|| acp_steer::send_wait(sessions, &meta.id, &s.id))

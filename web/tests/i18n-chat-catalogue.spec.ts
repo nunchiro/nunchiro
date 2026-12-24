@@ -286,8 +286,8 @@ const BEFORE: Record<string, string> = {
   // Ticket 1094 (English only until ticket 1035).
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:',
   // Ticket 1121 (English only until ticket 1035).
-  'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Edit puts it back in the box:',
-  'chat.held.stoppedAway': 'The agent did not take it and it will not be pasted again:',
+  'chat.held.stopped': 'It is not certain that the agent got this message. It will not be sent again by itself. Edit puts it back in the box:',
+  'chat.held.stoppedAway': 'It is not certain that the agent got this message. It will not be sent again by itself:',
   // Ticket 1191: a message held for a stuck agent, in areas/chat.ts.
   'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Edit puts it back in the box:',
   'composer.steerNowTitleClaude': "Send now. The message goes in at the agent's next step; the turn goes on.",

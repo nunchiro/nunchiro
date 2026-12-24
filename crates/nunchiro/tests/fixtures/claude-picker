@@ -57,6 +57,11 @@ def fast_notice():
     return open(path).read().strip() if os.path.exists(path) else ''
 
 
+def footer_mode():
+    path = os.path.join(home, 'mode-' + os.environ['NUNCHIRO_SESSION'])
+    return open(path).read().strip() if os.path.exists(path) else None
+
+
 def draw():
     out = ['\x1b[2J\x1b[H', f'MODEL:{model} EFFORT:{effort}\r\n']
     if picker is None:
@@ -71,9 +76,9 @@ def draw():
         if fast and (paused or not notice.startswith('Fast mode')):
             out.append('  Opus 5.5 ' + ('\x1b[2m\u21af\x1b[22m' if paused else '\u21af') + '\r\n')
         # W35: the footer's permission mode, as a test set it in mode-<session> (Claude draws it under its box).
-        mode_file = os.path.join(home, 'mode-' + os.environ['NUNCHIRO_SESSION'])
-        if os.path.exists(mode_file) or '--fixture-footer' in args:
-            out.append('  \u23f8 ' + (open(mode_file).read().strip() if os.path.exists(mode_file) else start_mode) + ' mode on (shift+tab to cycle)'
+        mode = footer_mode()
+        if mode is not None or '--fixture-footer' in args:
+            out.append('  \u23f8 ' + (mode if mode is not None else start_mode) + ' mode on (shift+tab to cycle)'
                        + ('      ' + notice if notice else '') + '\r\n')
         elif notice:
             out.append('  ' + notice + '\r\n')
@@ -97,14 +102,15 @@ def draw():
 
 tty.setraw(0)
 signal.signal(signal.SIGWINCH, lambda *_: draw())  # like Claude: a resize redraws the screen
-# Ticket 1010: Claude draws a notice by itself, with no key pressed: a changed fast-<session> file redraws.
-drawn_notice = fast_notice()
+# Both footer files can change without a key press or resize.
+drawn_footer = fast_notice(), footer_mode()
 
 
 def notice_tick(*_):
-    global drawn_notice
-    if fast_notice() != drawn_notice:
-        drawn_notice = fast_notice()
+    global drawn_footer
+    footer = fast_notice(), footer_mode()
+    if footer != drawn_footer:
+        drawn_footer = footer
         draw()
 
 

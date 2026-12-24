@@ -1079,8 +1079,8 @@ pub(super) fn handle_agent_prompt(sessions: &mut Sessions, id: &str, text: Strin
         }
         sent => sent?,
     };
-    // A sub-bot's lead learns what the user said to it.
-    sessions.told(id, &text);
+    // A sub-bot's lead learns what the user said to it, without the package the core put in front.
+    sessions.told(id, crate::ledger::package::own_words(&text));
     Ok(reply)
 }
 

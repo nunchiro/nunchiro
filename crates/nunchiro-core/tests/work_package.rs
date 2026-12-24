@@ -291,7 +291,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
         ],
     ));
     assert!(
-        shown.contains("  package:\n    quote 1, the user, 2026-11-24 09:40: \""),
+        shown.contains("  package:\n    quote 1: Not checked by Nunchiro. The lead says: the user, 2026-11-24 09:40: \""),
         "{shown}"
     );
     ok(cli(
@@ -350,6 +350,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
         task(token, json!({"operation":"show","id":"t1"}))["Ok"]["tasks"][0]["package"].clone()
     };
     assert_eq!(package(&lead)["excerpt"][0]["text"], q1.as_str());
+    assert_eq!(package(&lead)["excerpt"][0]["heard"], false);
     assert_eq!(package(&lead)["excerpt"][0]["images"], json!([shot]));
 
     // The Builder, staffed by the lead through the CLI: its first prompt carries every word of the excerpt and the
@@ -397,14 +398,14 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     }
     assert!(first.contains(&bg) && first.contains("Background, the lead's words (not the user's)"));
     assert!(first.contains(&format!(
-        "  image (a file to open if you need it): {}",
+        "  image, chosen by the lead (a file to open if you need it): {}",
         shot.display()
     )));
     assert!(
         !first.contains("IMAGE-BYTES"),
         "an image is a path, never its bytes"
     );
-    assert!(first.contains("- The card says Shown 0 of 1 (approved by the user)"));
+    assert!(first.contains("- [approved by the user] The card says Shown 0 of 1"));
     assert!(
         first.ends_with("\nRead BRIEF.md in your folder."),
         "{first}"
@@ -483,7 +484,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
         "{shown}"
     );
     assert!(
-        shown.contains("    link 1 mockup, approved by the user at "),
+        shown.contains("    link 1 mockup [approved by the user on "),
         "{shown}"
     );
     assert!(

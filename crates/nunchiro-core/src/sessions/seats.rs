@@ -760,6 +760,12 @@ impl Sessions {
         let family = crate::team::track::family(m.kind, m.acp_agent.as_deref());
         Some((m.teammate.clone(), family))
     }
+
+    #[cfg(test)]
+    pub(crate) fn shell_exit_code(&self, id: &str) -> Option<i32> {
+        self.entries.get(id)?.pty.as_ref()?.exit_code()
+    }
+
     pub(crate) fn seat_now(&self, id: &str) -> crate::ledger::SeatNow {
         // R2-MF-3: a seat whose run is being resumed over ACP is that live run until its load ends (`settle_acp_loads`
         // moves the seat then), so neither K4 nor K9 reads it as stopped in between.

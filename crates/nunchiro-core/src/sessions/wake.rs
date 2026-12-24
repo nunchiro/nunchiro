@@ -273,6 +273,12 @@ impl Sessions {
                         Reply::Delivery { send } => Some(send.id.clone()),
                         _ => None,
                     };
+                    // Written at once, and its Enter may still be dropped: the line stays the core's then as well.
+                    if let Reply::Delivery { send } = &reply
+                        && send.status == "attempting"
+                    {
+                        self.wake_rows.insert(send.id.clone());
+                    }
                     if let Reply::Delivery { send } = reply
                         && send.status == "queued"
                     {

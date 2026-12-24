@@ -39,7 +39,7 @@ mod close;
 mod codex_config;
 mod deliver;
 mod delivery;
-use delivery::{EntryDelivery, HandSent, PendingEnter, Submitted};
+use delivery::{EntryDelivery, PendingEnter, Submitted};
 mod digest; // lead structure m5 F3: the Digest's inputs and switches
 pub(crate) mod face;
 pub(crate) mod failover; // ORCH-2 §2.6: agent failover (account carry / model switch)

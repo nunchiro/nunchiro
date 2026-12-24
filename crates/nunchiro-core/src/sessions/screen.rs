@@ -206,25 +206,6 @@ fn decision(lines: &[&str]) -> Option<waiting::screen::Detection> {
 /// newline counts as collapsible, since a short terminal collapses even one.
 /// v1a-24: Codex 0.161.0 collapses a paste over 1000 chars into `[Pasted Content C chars]` (C = its chars,
 /// newlines included); that exact row holds it.
-/// Ticket 1094 r6: the box `row` is the dropped `paste` with exactly the words he typed since (`typed`) after or
-/// before it, or alone. The paste shows as its own words or as Claude's placeholder for it ("[Pasted text #n +k
-/// lines]", "[Pasted Content n chars]", "[Image #n]"). Words are whole: "hi" is not in "this", and a word he typed
-/// glued to the paste ("hix") proves nothing.
-pub(super) fn proven_copy(row: &str, paste: &str, typed: &str) -> bool {
-    let box_words: Vec<&str> = row.split_whitespace().collect();
-    let typed: Vec<&str> = typed.split_whitespace().collect();
-    let paste_words = paste.split_whitespace().collect::<Vec<_>>().join(" ");
-    let n = typed.len();
-    let rest = |r: &[&str]| {
-        let r = r.join(" ");
-        !r.is_empty()
-            && (r == paste_words
-                || r.starts_with('[') && r.ends_with(']') && holds_paste(&r, paste))
-    };
-    box_words.len() > n
-        && (box_words.ends_with(&typed) && rest(&box_words[..box_words.len() - n])
-            || box_words.starts_with(&typed) && rest(&box_words[n..]))
-}
 pub(super) fn holds_paste(row: &str, paste: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     if let Some(chars) = row

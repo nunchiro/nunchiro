@@ -616,6 +616,10 @@ impl Pty {
         let r = self.replay.lock().unwrap_or_else(|e| e.into_inner());
         r.parts().0
     }
+    /// Whether `write` would start on `data`: false only when it surely refuses it before any byte goes.
+    pub(crate) fn admits(&mut self, data: &[u8]) -> bool {
+        data.len() <= INPUT_BYTES && !matches!(self.alive(), Ok(false))
+    }
     fn write(&mut self, data: &[u8]) -> Result<(), String> {
         if data.len() > INPUT_BYTES {
             return Err("terminal input exceeds 64 KiB".into());

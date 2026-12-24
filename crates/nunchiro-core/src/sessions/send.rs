@@ -759,7 +759,8 @@ impl Sessions {
         }
         // Read before the write, whose echo is output too.
         let waiting = self.live(id)?.end() == 0;
-        if let Err(error) = crate::pty::write_seat_text(self.live(id)?, id, &bytes) {
+        // Loose words or keys are a hand's (`send-keys`); a prompt is the core's own write.
+        if let Err(error) = self.write_input(id, &bytes, !send.submit) {
             self.entry(id)?.delivery.input.mark_uncertain();
             return Err(error);
         }
@@ -1095,10 +1096,6 @@ pub(super) fn handle_cancel_send(sessions: &mut Sessions, id: &str, send: &str) 
     if row.status != "queued" {
         return Err("send is not queued".into());
     }
-    // The owner's own Enter may have sent it: canceled now, its words could go in twice (`settle_hand_sent`).
-    if (sessions.entries[id].delivery.hand_sent.as_ref()).is_some_and(|h| h.send_id == send) {
-        return Err("send may already be with the agent; wait a moment, then try again".into());
-    }
     // A prompt canceled after a dropped Enter needed human intervention (counted once).
     if (sessions.send_meta.drops.contains_key(send) || sessions.send_meta.retried.contains(send))
         && !sessions.send_meta.spent.contains(send)
@@ -1328,15 +1325,10 @@ pub(super) fn handle_send_text(
         // text exceeding `SEND_LIMIT` makes the box unprovable.
         delivery.record_hand_typed(&text);
     }
-    // Read before the owner's Enter goes, while the box still shows what it sends.
-    let taken = if text.ends_with('\r') {
-        sessions.taken_by_hand(&id)
-    } else {
-        vec![]
-    };
-    let before = sessions.queue.attention(&id);
     // If the write fails after marking uncertain, bytes may have landed partway so the window must not re-type.
-    crate::pty::write_seat_text(sessions.live(&id)?, &id, text.as_bytes())
+    sessions.live(&id)?;
+    sessions
+        .write_input(&id, text.as_bytes(), true)
         .map_err(|error| typed_error(error, uncertain))?;
     if text.ends_with('\r') {
         let entry = sessions.entry(&id)?;
@@ -1345,16 +1337,6 @@ pub(super) fn handle_send_text(
         }
         // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
-    }
-    // Not delivered yet: only a turn that starts after this Enter proves it went (`settle_hand_sent`).
-    for send in taken {
-        sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
-            send_id: send,
-            completion_seq: before.completion_seq,
-            working: before.working,
-            at_ms: queue::now_ms(),
-            at: std::time::Instant::now(),
-        });
     }
     if !report {
         sessions.touch_input(&id);
@@ -1460,14 +1442,9 @@ pub(super) fn handle_send_keys(
     if data != b"\r" {
         sessions.entry(&id)?.delivery.invalidate_hand_typed();
     }
-    // Read before the owner's Enter goes, while the box still shows what it sends.
-    let taken = if data.ends_with(b"\r") {
-        sessions.taken_by_hand(&id)
-    } else {
-        vec![]
-    };
-    let before = sessions.queue.attention(&id);
-    crate::pty::write_seat_text(sessions.live(&id)?, &id, &data)
+    sessions.live(&id)?;
+    sessions
+        .write_input(&id, &data, true)
         .map_err(|error| typed_error(error, uncertain))?;
     if interrupt_key(&keys) {
         sessions.interrupted(&id)?;
@@ -1479,16 +1456,6 @@ pub(super) fn handle_send_keys(
         }
         // His Enter sent the box, including any dropped copy that was there.
         entry.delivery.clear_dropped_copy();
-    }
-    // Not delivered yet: only a turn that starts after this Enter proves it went.
-    for send in taken {
-        sessions.entry(&id)?.delivery.hand_sent = Some(HandSent {
-            send_id: send,
-            completion_seq: before.completion_seq,
-            working: before.working,
-            at_ms: queue::now_ms(),
-            at: std::time::Instant::now(),
-        });
     }
     if data.ends_with(b"\r") {
         // Owner's Enter releases a queued Later after its turn.

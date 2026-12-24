@@ -119,56 +119,6 @@ impl Sessions {
         entry.observer.unredrawn = last.map(|screen| (screen, std::time::Instant::now()));
         Ok(())
     }
-    /// The next step of each full redraw after a takeover (`waiting::Redraw`). Until it is done the screen counts as
-    /// not current (`Observer::stale`), so nothing is typed on a screen that lacks the input box.
-    pub(super) fn redraw_taken_over(&mut self) {
-        let due = self
-            .entries
-            .iter()
-            .filter(|(_, e)| e.observer.redraw.is_some());
-        for id in due.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
-            let card = !self.queue.items_of(&id).is_empty();
-            let Some(entry) = self.entries.get_mut(&id) else {
-                continue;
-            };
-            let Some(mut redraw) = entry.observer.redraw.take() else {
-                continue;
-            };
-            let (cols, rows) = redraw.size;
-            let small = (cols, rows - 1);
-            let now_at = if redraw.back { redraw.size } else { small };
-            // A window or an agent that gave the terminal another size made the agent draw everything already.
-            let resized = redraw.asked.is_some() && entry.pty_size.is_some_and(|s| s != now_at);
-            // An agent that ended draws nothing; the shell it left still gets the terminal's own size back.
-            let over = !entry.agent_live() && (redraw.asked.is_none() || redraw.back);
-            if resized || over || entry.meta.state != SessionState::Running {
-                continue;
-            }
-            redraw.card = card;
-            // `pty_size` is unknown after a resize that failed: it is tried again after the wait, not at every tick.
-            let drawn = entry.pty_size.is_some()
-                && (card
-                    || !entry.agent_live()
-                    || composer(&entry.observer.screen.text(), entry.meta.kind).is_some());
-            let wait = redraw
-                .asked
-                .is_some_and(|at| !drawn && at.elapsed() < waiting::REDRAW_WAIT);
-            if !wait && !(card && redraw.asked.is_none()) {
-                if redraw.back {
-                    continue;
-                }
-                let first = redraw.asked.is_none();
-                let asked = self.resize_pty(&id, cols, if first { small.1 } else { rows });
-                self.queue.resized(&id, queue::now_ms()); // a question that came in between keeps its card
-                redraw.back = !first && asked.is_ok();
-                redraw.asked = Some(std::time::Instant::now());
-            }
-            if let Some(entry) = self.entries.get_mut(&id) {
-                entry.observer.redraw = Some(redraw);
-                entry.observer.behind |= entry.observer.stale(false);
-            }
-        }
-    }
     pub(super) fn begin_send(
         &mut self,
         sender: &str,
@@ -1679,4 +1629,55 @@ pub(super) fn cancel_own_queue(sessions: &mut Sessions, id: &str) -> Result<(), 
         );
     }
     Ok(())
+}
+
+/// The next step of each full redraw after a takeover (`waiting::Redraw`). Until it is done the screen counts as
+/// not current (`Observer::stale`), so nothing is typed on a screen that lacks the input box.
+pub(super) fn redraw_taken_over(sessions: &mut Sessions) {
+    let due = sessions
+        .entries
+        .iter()
+        .filter(|(_, e)| e.observer.redraw.is_some());
+    for id in due.map(|(id, _)| id.clone()).collect::<Vec<_>>() {
+        let card = !sessions.queue.items_of(&id).is_empty();
+        let Some(entry) = sessions.entries.get_mut(&id) else {
+            continue;
+        };
+        let Some(mut redraw) = entry.observer.redraw.take() else {
+            continue;
+        };
+        let (cols, rows) = redraw.size;
+        let small = (cols, rows - 1);
+        let now_at = if redraw.back { redraw.size } else { small };
+        // A window or an agent that gave the terminal another size made the agent draw everything already.
+        let resized = redraw.asked.is_some() && entry.pty_size.is_some_and(|s| s != now_at);
+        // An agent that ended draws nothing; the shell it left still gets the terminal's own size back.
+        let over = !entry.agent_live() && (redraw.asked.is_none() || redraw.back);
+        if resized || over || entry.meta.state != SessionState::Running {
+            continue;
+        }
+        redraw.card = card;
+        // `pty_size` is unknown after a resize that failed: it is tried again after the wait, not at every tick.
+        let drawn = entry.pty_size.is_some()
+            && (card
+                || !entry.agent_live()
+                || composer(&entry.observer.screen.text(), entry.meta.kind).is_some());
+        let wait = redraw
+            .asked
+            .is_some_and(|at| !drawn && at.elapsed() < waiting::REDRAW_WAIT);
+        if !wait && !(card && redraw.asked.is_none()) {
+            if redraw.back {
+                continue;
+            }
+            let first = redraw.asked.is_none();
+            let asked = sessions.resize_pty(&id, cols, if first { small.1 } else { rows });
+            sessions.queue.resized(&id, queue::now_ms()); // a question that came in between keeps its card
+            redraw.back = !first && asked.is_ok();
+            redraw.asked = Some(std::time::Instant::now());
+        }
+        if let Some(entry) = sessions.entries.get_mut(&id) {
+            entry.observer.redraw = Some(redraw);
+            entry.observer.behind |= entry.observer.stale(false);
+        }
+    }
 }

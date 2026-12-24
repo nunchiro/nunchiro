@@ -926,7 +926,7 @@ impl Sessions {
                 entry.observer.recheck = true;
             }
         }
-        self.redraw_taken_over();
+        send::redraw_taken_over(self);
         self.settle_idle()?;
         settings::tick_agent_auto_update(self);
         // Ticket 999: one save for the whole pass, made before the tick goes on, also when the pass failed half way (its

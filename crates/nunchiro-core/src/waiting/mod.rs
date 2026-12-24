@@ -86,7 +86,7 @@ pub struct Observer {
 }
 /// The full redraw a new core asks of a session it took over. An agent writes only the lines that change and its holder
 /// keeps the newest `REPLAY_BYTES` of output, so the screen read from those can lack the input box. Only another size
-/// makes the agent draw everything: one row less, then its own size again (`Sessions::redraw_taken_over`).
+/// makes the agent draw everything: one row less, then its own size again (`send::redraw_taken_over`).
 pub struct Redraw {
     /// The terminal's own size (cols, rows).
     pub size: (u16, u16),
@@ -96,6 +96,19 @@ pub struct Redraw {
     pub back: bool,
     /// A card waits on this session: its question stays as it is, and the redraw comes after it.
     pub card: bool,
+}
+impl Redraw {
+    /// `None` for a kind whose input box the core does not read, or a terminal whose size it cannot read.
+    pub(crate) fn of(kind: crate::api::AgentKind, pid: u32) -> Option<Self> {
+        use crate::api::AgentKind::{Claude, Codex};
+        let size = crate::peer::terminal_size(pid).filter(|(_, rows)| *rows > 1)?;
+        matches!(kind, Claude | Codex).then_some(Self {
+            size,
+            asked: None,
+            back: false,
+            card: false,
+        })
+    }
 }
 /// How long an agent may take to draw its input box after one of these resizes.
 pub(crate) const REDRAW_WAIT: Duration = Duration::from_secs(5);

@@ -132,7 +132,7 @@ fn stop_command(child: &mut std::process::Child) {
 
 #[test]
 fn exited_child_drains_buffered_output_at_deadline() {
-    let child = Command::new("/bin/sh")
+    let child = crate::process::command("/bin/sh")
         .args(["-c", "printf reply; printf diagnostic >&2"])
         .process_group(0)
         .stdout(Stdio::piped())

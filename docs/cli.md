@@ -1173,7 +1173,7 @@ account ("on Opus · high · official", "seat: … (…, running, on official)")
 Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Passing `--request <id>` makes retries idempotent (returning the existing item without bumping `seq` or emitting a duplicate owed wake). Also exposed as the `task_settle` MCP tool in `nunchiro mcp` (with optional `request` parameter).
 
 ### `nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note "<author claim>"]`
-Any session in the place (including the writer) or the owner may request an independent review. Starts one read-only seat with `briefed_by = core`, composes the brief from the item record and `~/.nunchiro/skills/orchestration/review.md` (before the built-in copy), quotes the words of the task's package as the worker gets them, or says that the task holds none, fences the title, the acceptance lines, these words and any writer note inside `<<< >>>` as data, enforces level floor >= writer's level, and prefers another model family with pre-flight without blocking. A skill that stops the start is named with its reason (`skill_scope_invalid: the skill "<name>" cannot be used here: <reason>`).
+Any session in the place (including the writer) or the owner may request an independent review. Starts one read-only seat with `briefed_by = core`, composes the brief from the item record and `~/.nunchiro/skills/orchestration/review.md` (before the built-in copy), quotes the words of the task's package as the worker gets them, or says that the task holds none of the user that the core checked, fences the title, the acceptance lines, these words and any writer note inside `<<< >>>` as data, enforces level floor >= writer's level, and prefers another model family with pre-flight without blocking. A skill that stops the start is named with its reason (`skill_scope_invalid: the skill "<name>" cannot be used here: <reason>`).
 
 ### `nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note "<1..200 chars>"`
 Records an open external wait on the item with a required 1..=200 char note (redacted before write).
@@ -1210,15 +1210,26 @@ A profile is a bundle of policy rows (`on` one of `turn_end_clean`, `settled`, `
 1 to 10). `interactive` has none. `classic` is what auto-advance does today. `unattended` runs `turn_end_clean →
 review (max 3)`, `verdict_changes → forward (max 3)`, `settled → close_seat`, `stalled → replace (max 1)`, `quota →
 failover (max 2)`, requires core proof, and denies a tool permission prompt no one answered for 10 minutes ("No one
-is here to approve this. Use another way, or settle as blocked."); it never denies an Outbox card, an outward
-request, a plan, a question, a dialog, folder trust, a sign-in or a merge card. A place with auto-advance off runs
-no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
+is here to approve this. Use another way, or settle as blocked."). An outward request (Publish, Send mail and the like)
+that no one answered in the same time is refused too: first the project's room gets a line with the kind of action, the
+program when it is known, and the task's number, never a session's name; then the agent hears that the action is still
+not allowed and goes on with other work. Without that line nothing is refused, a prompt that is only on the agent's
+screen stays, and nothing is ever allowed by time. Such a request of a Claude session waits for you also while no window
+is open, at most four at once; they take none of the places in which requests with an open window wait.
+
+This refusal is also a setting of its own: `deny_after_min = N` (1 to 1440) in the table `[unattended]` of
+`.nunchiro/playbook.toml` starts it in every profile, once you say yes on the Decisions card, and starts nothing else of
+the `unattended` profile. After N minutes without an answer, a waiting permission or outward request of any session in
+the project is refused, also in a session that you work in by hand. Without a value `unattended` refuses after 10
+minutes and the other profiles never refuse. It needs `auto_advance = true`, as every policy does. The refusal
+never denies an Outbox card, a plan, a change of an ACP agent's mode, a question, a dialog, folder trust, a sign-in, a merge card or a request of a
+task that you took. A place with auto-advance off runs no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
 card. When a row reaches its `max`, the item reads `needs_you` with the reason. Policy actions use the lead's
 request path as `policy:<place>`, within the coordinator's limits.
 
 ### `nunchiro task policy list [--project DIR]`
-Owner-only. Prints each place's profile, the policy rows in force (bundle or playbook), who runs them, and the
-unattended deny time.
+Owner-only. Prints each place's profile, the policy rows in force (bundle or playbook), who runs them, and, in every
+profile where one is in force, the time after which a waiting permission or outward request is refused.
 
 ### `nunchiro task prove <id>`
 Runs the place's configured judge in the `judge.rs` sandbox at the item's current clean revision (off the ledger lock) and atomically stores `Receipt { by: Core }` on the item. Required before agent closes when the place rule `proof` is set to `core`.
@@ -1294,11 +1305,17 @@ unquote <n> | background "<your text>" | see "<what the user will see>" | shown 
 link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n>` (ticket 1095) fills the task's work package:
 the quoted lines of the conversation, the lead's background, the lines the user will see, and the linked mockups,
 documents, code and URLs. Only the place's lead seat and the user fill a package; a closed task's package is kept as it is.
-A quote is never edited: a wrong line is removed with `unquote` and the right one added. Only the user marks a
+A quote is never edited: a wrong line is removed with `unquote` and the right one added. The core marks a quote as the
+user's own words only when it is one whole message (or the whole text between two quoted blocks of it) that the user typed
+to this lead in the window; whitespace and case do not count. Every other quote of a lead is kept and sent with "Not checked by
+Nunchiro", also one that is added after a restart of the core or that is a part of a message. A quote that the user adds
+reads "Added by the user, said by" and its `--who`. Only the user marks a
 you-will-see line (`approve`) or a mockup link (`--approved`) as approved; a lead is refused and asks the user.
-The package reaches a seat's first prompt through `task staff --prompt`. The review message of a Reviewer that the core
-starts or replaces names the package's links, not its other parts. For a mockup it also says whether the user approved it,
-and asks the Reviewer to compare the result with it. When that message is over 65,536 bytes, the longer of the author's
+The package reaches a seat's first prompt through `task staff --prompt`. A line of the core separates it from the prompt's own
+text, also when the package is empty. The review message of a Reviewer that the core
+starts or replaces carries the same quotes, lines and links with the same marks. When one text of the package holds a
+private key or a part of one, that message leaves the whole package out and says so; the seat's first prompt still carries it. Each you-will-see line and each link says
+whether the user approved it; for a mockup the message also asks the Reviewer to compare the result with it. When that message is over 65,536 bytes, the longer of the author's
 note and the review instructions is cut first; the links stay.
 
 ### `nunchiro task auto on|off`

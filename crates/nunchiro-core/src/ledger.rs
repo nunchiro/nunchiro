@@ -1424,7 +1424,7 @@ impl Ledger {
     }
 
     /// Ticket 1095: keeps `text` as the brief of seat `session` of open task `id`. What the seat is sent: the package's
-    /// block (in full), then `text`; `text` alone when the package holds no quote, background, line or link.
+    /// block (in full) or the line that it is empty, then `text`, so `text` cannot pass for a package.
     pub fn brief(&self, id: &str, session: &str, text: &str, now: u64) -> Result<String, String> {
         let task = self
             .list()?
@@ -1440,12 +1440,7 @@ impl Ledger {
         let home = self.file.parent().unwrap_or(Path::new(""));
         let ((), p) = Packages::open(home)
             .change(id, |p| package::keep_brief(p, session, &name, text, now))?;
-        let block = package::block(&p);
-        Ok(if block.is_empty() {
-            text.to_string()
-        } else {
-            format!("{block}\n{text}")
-        })
+        Ok(package::prompt(&p, text))
     }
 
     /// One-time cleanup of stale legacy `advance.stalled` markers left in pre-M2 ledgers.
@@ -1807,6 +1802,8 @@ mod o2_08_r2_tests;
 mod o2_08_tests;
 #[cfg(test)]
 mod observe_tests;
+#[cfg(test)]
+mod package_tests;
 #[cfg(test)]
 mod standing_tests;
 #[cfg(test)]

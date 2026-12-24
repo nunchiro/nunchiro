@@ -1470,8 +1470,26 @@ fn merged_worktree_releases_the_waiter_only_after_the_writer_ends() {
         worktree_removed(&reg, &home, &path, Some(true), None, &removed, 6).unwrap();
         let all = ledger.list().unwrap();
         let waiter = all.iter().find(|t| t.id == next.id).unwrap();
-        assert_eq!(!blockers(waiter, &all).is_empty(), blocked);
-        assert_eq!(waiter.released.contains(&first.id), !blocked);
+        let diagnostic = || {
+            let sessions = reg.lock().unwrap();
+            format!(
+                "seat {seat}: seat_now={:?}, shell exit code={:?}",
+                sessions.seat_now(seat),
+                sessions.shell_exit_code(&writer)
+            )
+        };
+        assert_eq!(
+            !blockers(waiter, &all).is_empty(),
+            blocked,
+            "{}",
+            diagnostic()
+        );
+        assert_eq!(
+            waiter.released.contains(&first.id),
+            !blocked,
+            "{}",
+            diagnostic()
+        );
     }
     let _ = reg.lock().unwrap().handle(Request::Stop);
     std::fs::remove_dir_all(home).unwrap();

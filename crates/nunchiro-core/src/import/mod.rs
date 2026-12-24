@@ -380,10 +380,13 @@ pub(crate) fn head(agent: Agent, path: &Path) -> Option<(String, String)> {
             // Look 11-17 (area A): a paste (a lead's brief) is titled by its first real line, never by its mark.
             let words = |t: &str| {
                 let bare = without_paste_marks(t);
+                // A staffed seat's first prompt: its title is the brief, not the package in front.
+                let brief = crate::ledger::package::own_words(&bare);
                 let t = if bare == t {
-                    t
+                    brief
                 } else {
-                    bare.lines()
+                    brief
+                        .lines()
                         .find(|l| !l.trim().is_empty())
                         .unwrap_or_default()
                 };

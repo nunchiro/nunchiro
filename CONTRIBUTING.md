@@ -25,8 +25,9 @@ review time is the limit: a small pull request with a clear reason gets in faste
   toolchain, the nextest config, `scripts/test.sh`, a `build.rs`, `lib.rs` or `main.rs`, the shared test helpers) or a
   module most test files name (`api`, `server`). Its blind spots: a test that reaches a changed module only through
   another module, items a macro makes, and core behaviour a CLI test sees over the socket (only `src/api` changes
-  choose the CLI tests). When your change sits in one of those, run the whole set: `sh scripts/test.sh cargo nextest
-  run --config-file scripts/nextest.toml`.
+  choose the CLI tests). Tests that read whole source folders are always chosen, from a table in
+  `scripts/changed-tests.py`; a new one goes there. When your change sits in a blind spot, run the whole set:
+  `sh scripts/test.sh cargo nextest run --config-file scripts/nextest.toml`.
 - **Write for users** in the pull request text: what changes for someone using Nunchiro. When users can see the
   change, add its line as a new file `changelog.d/<short-slug>.md` (see [changelog.d/README.md](changelog.d/README.md));
   do not edit CHANGELOG.md, which changes only at a version bump.

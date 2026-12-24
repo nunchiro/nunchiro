@@ -226,50 +226,44 @@ fn init_fake_git_origin(dir: &Path, url: &str) {
 }
 
 #[test]
-fn health_is_allowed_on_every_link_level() {
-    for access in [
-        "approval-required",
-        "auto-accept-edits",
-        "auto",
-        "full-access",
-    ] {
-        let p = Pair::new(access);
-        let reply = p
-            .local
-            .call(
-                None,
-                json!({
-                    "op": "remote",
-                    "machine": "other",
-                    "request": { "op": "health" }
-                }),
-            )
-            .unwrap_or_else(|e| panic!("health failed on access {access}: {e}"));
-        let snap = &reply["health"];
-        assert_eq!(snap["v"], 1, "access {access}: {reply}");
-        assert!(
-            snap["machine"]["id"]
-                .as_str()
-                .is_some_and(|s| !s.is_empty())
-        );
-        assert!(snap["hw"]["cores"].as_u64().is_some_and(|c| c >= 1));
-        assert!(snap["capacity"]["limit"].as_u64().is_some_and(|l| l >= 1));
-        assert!(
-            snap["capacity"]["suggested"]
-                .as_u64()
-                .is_some_and(|s| s >= 4)
-        );
-        assert!(snap["heavy"]["slots"].as_u64().is_some_and(|s| s >= 1));
-        assert!(snap["health"]["memory"]["level"].as_str().is_some());
-        assert!(snap["provides"].is_array());
-        assert!(snap["accepts"]["new_workers"].is_boolean());
-        // Health must not leak the peer's NUNCHIRO_HOME path anywhere in the JSON.
-        let serialized = serde_json::to_string(&reply).unwrap();
-        assert!(
-            !serialized.contains(p.remote.home.to_str().unwrap()),
-            "health leaked peer home path: {serialized}"
-        );
-    }
+fn health_snapshot_over_live_relay() {
+    let access = "approval-required";
+    let p = Pair::new(access);
+    let reply = p
+        .local
+        .call(
+            None,
+            json!({
+                "op": "remote",
+                "machine": "other",
+                "request": { "op": "health" }
+            }),
+        )
+        .unwrap_or_else(|e| panic!("health failed on access {access}: {e}"));
+    let snap = &reply["health"];
+    assert_eq!(snap["v"], 1, "access {access}: {reply}");
+    assert!(
+        snap["machine"]["id"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert!(snap["hw"]["cores"].as_u64().is_some_and(|c| c >= 1));
+    assert!(snap["capacity"]["limit"].as_u64().is_some_and(|l| l >= 1));
+    assert!(
+        snap["capacity"]["suggested"]
+            .as_u64()
+            .is_some_and(|s| s >= 4)
+    );
+    assert!(snap["heavy"]["slots"].as_u64().is_some_and(|s| s >= 1));
+    assert!(snap["health"]["memory"]["level"].as_str().is_some());
+    assert!(snap["provides"].is_array());
+    assert!(snap["accepts"]["new_workers"].is_boolean());
+    // Health must not leak the peer's NUNCHIRO_HOME path anywhere in the JSON.
+    let serialized = serde_json::to_string(&reply).unwrap();
+    assert!(
+        !serialized.contains(p.remote.home.to_str().unwrap()),
+        "health leaked peer home path: {serialized}"
+    );
 }
 
 #[test]

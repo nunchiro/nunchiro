@@ -1773,13 +1773,10 @@ fn picker_fast_restart_is_never_wider_than_the_mode_it_is_in() {
         args.push("--fixture-footer");
         let s = core.start(AgentKind::Claude, Some("opus"), None, &args);
         core.prompt(&s.id);
-        fs::write(core.home.join(format!("mode-{}", s.id)), now).unwrap();
-        core.request(Request::Session(SessionReq::Resize {
-            id: s.id.clone(),
-            cols: 150,
-            rows: 40,
-        }))
-        .unwrap();
+        let mode = core.home.join(format!("mode-{}", s.id));
+        let pending = mode.with_extension("tmp");
+        fs::write(&pending, now).unwrap();
+        fs::rename(pending, mode).unwrap();
         core.wait("the footer read", || {
             core.session(&s.id)
                 .and_then(|s| s.permission_mode)

@@ -1,0 +1,4 @@
+- A task's package now says who really said a quote. Words that you typed to the lead as one whole message are marked as yours; every other quote is sent with "Not checked by Nunchiro". Before, the lead alone wrote who said it.
+- The worker and the Reviewer now read for each line you will see and each link whether you approved it. An approved mockup also shows the date of your approval.
+- When you start a worker with `nunchiro task staff --prompt`, the task's record of what you told it and its title in History now hold your own prompt, not the text of the task's package.
+- When a text of a task's package holds a private key or a part of one, the Reviewer now gets no words and no links of that package, and the review message says why.

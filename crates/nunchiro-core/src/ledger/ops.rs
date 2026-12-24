@@ -670,16 +670,7 @@ pub(crate) fn serve(
             let fill = ask.package.clone().unwrap_or_default();
             let part = &op["package-".len()..];
             let (_, package) = Packages::open(&home).change(&task.id, |p| {
-                package::apply(
-                    p,
-                    &home,
-                    part,
-                    &ask.text,
-                    &fill,
-                    &who.name,
-                    who.session.is_none(),
-                    now,
-                )
+                package::apply_for(p, &home, part, &ask.text, &fill, &who, now)
             })?;
             crate::events::tasks(&task.place);
             let mut tasks = views(registry, &home, vec![task])?;

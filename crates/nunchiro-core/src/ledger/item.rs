@@ -940,7 +940,7 @@ pub struct Place {
     /// a playbook edit the owner said yes to (K2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policy: Vec<crate::policy::Rule>,
-    /// Optional U3 tool-permission timeout override in minutes for the `unattended` profile (`[unattended]`; §4.2).
+    /// U3: minutes until an unanswered request is refused, in every profile; absent: 10 in `unattended`, else none (§4.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deny_after_min: Option<u32>,
 }

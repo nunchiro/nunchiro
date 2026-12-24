@@ -1,0 +1,4 @@
+{
+  "could not be read, so its words and links are missing here": "agent: a part of the review message that the core sends to the Reviewer's session (compose_review_brief); never a refusal, so no window request returns it",
+  "is left out, because a text in the package holds a private key or a part of one": "agent: a part of the review message that the core sends to the Reviewer's session (compose_review_brief); never a refusal, so no window request returns it"
+}

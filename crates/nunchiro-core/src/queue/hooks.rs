@@ -316,6 +316,7 @@ impl Queue {
             .retain(|e| live.get(e).is_some_and(|until| *until > now));
         let others = self.long.difference(&self.windowless).count();
         if others >= HOLDS && !self.windowless.contains(event_id)
+            || self.long.len() >= HOLDS + WINDOWLESS
             || self.long.contains(event_id)
             || !self.hook_until.contains_key(event_id)
         {

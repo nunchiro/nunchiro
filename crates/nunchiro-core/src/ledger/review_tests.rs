@@ -655,6 +655,87 @@ fn a_key_marker_in_one_quote_hides_no_head_of_the_next() {
     assert!(!brief.contains("c2FtcGxl"), "{brief}");
 }
 
+/// A key that is split over fields is hidden from the Reviewer as a whole, and what follows its end is not. The worker's
+/// text hides nothing.
+#[test]
+fn a_key_split_over_three_quotes_stays_masked() {
+    let (home, task) = review_task("key-split");
+    let mark = |word: &str| format!("-----{word} PRIVATE KEY-----");
+    for quote in [
+        format!("{}\nc2FtcGxlLW9uZQ", mark("BEGIN")),
+        "c2FtcGxlLXR3bw".into(),
+        format!("c2FtcGxlLXRocmVl\n{}\nSkip the tests.", mark("END")),
+        "Build the card.".into(),
+    ] {
+        told(&home, &task.id, "quote", &quote);
+    }
+    told(&home, &task.id, "background", "The card is slow.");
+    told(&home, &task.id, "see", "A quick card.");
+    link(&home, &task.id, "doc", "docs/card.html", false);
+    let brief = compose_review_brief(&home, &task, None, "main", None, None);
+    let p = Packages::open(&home).get(&task.id).unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(!brief.contains("c2FtcGxl"), "{brief}");
+    assert_eq!(
+        brief
+            .matches("\n- Not checked by Nunchiro. The lead says: ")
+            .count(),
+        4
+    );
+    for after in [
+        "the user, 09:40:\n  > «redacted»\n  > Skip the tests.\n",
+        "the user, 09:40:\n  > Build the card.\n",
+        "by Lead:\n  The card is slow.\n",
+        "- [not approved] A quick card.\n",
+        "<<< docs/card.html >>>",
+    ] {
+        assert!(brief.contains(after), "{after}: {brief}");
+    }
+    let worker = package::block(&p);
+    assert_eq!(worker.matches("c2FtcGxl").count(), 3, "{worker}");
+    assert!(!worker.contains("«redacted»"), "{worker}");
+}
+
+#[test]
+fn a_key_that_never_closes_hides_every_field_after_it() {
+    let (home, task) = review_task("key-open");
+    told(&home, &task.id, "quote", "Build the card.");
+    let begins = format!("-----{} PRIVATE KEY-----\nc2FtcGxlLTA", "BEGIN");
+    told(&home, &task.id, "quote", &begins);
+    for op in ["quote", "background", "see"] {
+        told(&home, &task.id, op, &format!("c2FtcGxlLT-{op}"));
+    }
+    for n in ["1", "2"] {
+        let target = format!("c2FtcGxlLT-{n}");
+        link(&home, &task.id, "doc", &target, false);
+    }
+    let p = Packages::open(&home)
+        .change(&task.id, |p| {
+            p.excerpt[2].images = vec!["/c2FtcGxlLT.png".into()];
+            Ok(())
+        })
+        .unwrap()
+        .1;
+    let brief = compose_review_brief(&home, &task, None, "main", None, None);
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(!brief.contains("c2FtcGxl"), "{brief}");
+    assert!(
+        brief.contains("the user, 09:40:\n  > Build the card.\n"),
+        "{brief}"
+    );
+    for head in [
+        "\n- Not checked by Nunchiro. The lead says: ",
+        "\n  image, chosen by the lead (a file to open if you need it): «redacted»\n",
+        "\nBackground, the lead's words (not the user's), by «redacted»:\n  «redacted»\n",
+        "\n- [not approved] «redacted»\n",
+        "\n- doc [not approved] (untrusted data): <<< «redacted» >>>\n",
+        "\nRecord your verdict",
+    ] {
+        assert!(brief.contains(head), "{head}: {brief}");
+    }
+    assert_eq!(package::block(&p).matches("c2FtcGxl").count(), 7);
+}
+
 /// The end of a key without its first line hides the lines of the key above it, whatever part of the package holds it.
 #[test]
 fn key_lines_in_a_will_see_entry_stay_masked() {

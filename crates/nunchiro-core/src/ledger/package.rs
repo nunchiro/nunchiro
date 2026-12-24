@@ -173,22 +173,27 @@ impl Package {
         self.excerpt.iter().any(|q| q.heard)
     }
     /// A copy with `mask` over each text alone. Over the whole block, a key that begins in one quote and ends in the next
-    /// one would take the head between them away.
+    /// one would take the head between them away. So a key that a text leaves open goes on in the texts after it, up to
+    /// the one that closes it. A link is not masked here: its reader masks it as an address.
     pub(super) fn masked_by(&self, mask: fn(&str) -> String) -> Self {
-        let mut p = self.clone();
+        let (mut p, mut open) = (self.clone(), false);
+        let mut next = |text: &str| super::redact::carry_key(text, &mut open);
         for q in &mut p.excerpt {
             for text in [&mut q.text, &mut q.who, &mut q.when] {
-                *text = mask(text);
+                *text = mask(&next(text));
             }
             for i in &mut q.images {
-                *i = mask(&i.display().to_string()).into();
+                *i = mask(&next(&i.display().to_string())).into();
             }
         }
         if let Some(b) = &mut p.background {
-            (b.text, b.by) = (mask(&b.text), mask(&b.by));
+            (b.text, b.by) = (mask(&next(&b.text)), mask(&next(&b.by)));
         }
         for s in &mut p.see {
-            s.text = mask(&s.text);
+            s.text = mask(&next(&s.text));
+        }
+        for l in &mut p.links {
+            l.target = next(&l.target);
         }
         p
     }

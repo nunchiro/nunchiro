@@ -135,7 +135,7 @@ pub fn compose_review_brief(
             task.id
         )
     };
-    let package = package.ok();
+    let package = package.ok().map(|p| p.masked_by(masked));
     let no_words = left_out(match &package {
         Some(p) if p.heard() => "The user's words",
         _ => "The task's lines",
@@ -185,7 +185,7 @@ pub fn compose_review_brief(
     [&first, &words, &core, &shown, &claim, RULES, &rules, &end].concat()
 }
 
-/// The title, the acceptance lines and the package's block without its links, for one fence.
+/// The title, the acceptance lines and the block of the masked package without its links, for one fence.
 fn task_words(task: &Task, package: Option<&package::Package>) -> String {
     let mut out = format!("Title: {}\n", fence_link_data(&task.title));
     if !task.accept.is_empty() {
@@ -196,8 +196,7 @@ fn task_words(task: &Task, package: Option<&package::Package>) -> String {
     }
     if let Some(p) = package {
         // The links stand after the words, each in its own fence with its exact target.
-        let words = package::parts(&p.masked_by(masked), false);
-        out.push_str(&format!("\n{}", fence_plain(&words)));
+        out.push_str(&format!("\n{}", fence_plain(&package::parts(p, false))));
     }
     out.trim_end().to_string()
 }

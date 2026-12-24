@@ -157,11 +157,23 @@ fn normalize_log_markers(input: &str) -> String {
     out
 }
 
+const BEGIN: &str = "-----BEGIN ";
+
+/// `text` ready to be masked alone, as the next one of several texts. `open` says that a text before it left a private key
+/// block open: `text` then gets an opening marker of its own. After it, `open` says so for the next text.
+pub(super) fn carry_key(text: &str, open: &mut bool) -> String {
+    let text = match *open {
+        true => format!("{BEGIN}PRIVATE KEY\n{text}"),
+        false => text.into(),
+    };
+    *open = !redact_pem_blocks(&format!("{text}\n.")).ends_with('.');
+    text
+}
+
 /// Replaces PEM/OpenSSH/PGP private key blocks (`-----BEGIN … PRIVATE KEY…-----` to `-----END …-----`,
 /// or to end-of-input if truncated, as well as headless `-----END … PRIVATE KEY…-----` tails).
 fn redact_pem_blocks(input: &str) -> String {
     let text = redact_headless_pem(input);
-    const BEGIN: &str = "-----BEGIN ";
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(at) = rest.find(BEGIN) {

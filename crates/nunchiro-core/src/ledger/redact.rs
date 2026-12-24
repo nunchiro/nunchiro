@@ -69,14 +69,16 @@ pub fn first_words(text: &str) -> Option<String> {
     let clean = redact_secrets(&clean.chars().filter(shown).collect::<String>());
     let line = clean
         .lines()
-        .map(|l| l.trim().trim_start_matches('#').trim_start())
+        .map(str::trim)
+        .map(|l| match l.trim_start_matches('#').strip_prefix(' ') {
+            Some(heading) => heading.trim_start(),
+            None => l, // "#12" is no heading
+        })
         .filter(|l| !l.starts_with("```") && !l.starts_with("~~~"))
         .find(|l| l.contains(char::is_alphanumeric))?;
     let line: String = line.chars().take(200).collect();
-    Some(line.replace(
-        |c: char| "\"\u{201c}\u{201d}\u{201e}\u{201f}\u{ff02}".contains(c),
-        "'",
-    ))
+    let quote = |c: char| "\"\u{201c}\u{201d}\u{201e}\u{201f}\u{ff02}".contains(c);
+    Some(line.replace(quote, "'"))
 }
 
 /// Redacts embedded userinfo credentials (`scheme://user:pass@host` and known/registered tokens

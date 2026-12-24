@@ -303,9 +303,10 @@ struct State {
     /// and in its transcript (`<local-command-stdout>`) with no model turn and no Stop, which then ends it.
     #[serde(default)]
     local_command: bool,
-    /// The first words of the message that ended turn `.0`, for the wake line. Memory only.
+    /// The last turn that a Stop ended, for the wake line: its number, the id of the transcript message that ended it, and
+    /// that message's first words. Memory only.
     #[serde(skip)]
-    said: Option<(u64, String)>,
+    said: Option<(u64, Option<String>, Option<String>)>,
 }
 /// A setup ask whose worktree is gone: only a gone folder whose parent is there counts, so a worktree on an unmounted
 /// volume keeps its ask; a lookup that fails (permission, I/O) proves nothing either.
@@ -1318,7 +1319,7 @@ impl Queue {
                         },
                     )?;
                 } else {
-                    Self::finish_said(s, p);
+                    Self::finish_said(s, p, source);
                 }
             }
             "BackgroundStarted" => {

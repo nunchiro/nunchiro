@@ -363,11 +363,10 @@ impl Sessions {
         };
         let ended = plain.trim_end_matches(" (no report yet)");
         let read = super::memory::passes_on(self, child);
+        let lead = super::memory::passes_on(self, parent);
         match read.map(crate::team::Source::words) {
             None => format!("{ended}; last message: \"{said}\""),
-            Some(mark) if read > super::memory::passes_on(self, parent) => {
-                format!("{ended} (no report yet; after reading: {mark})")
-            }
+            Some(mark) if read > lead => format!("{ended} (no report yet; after reading: {mark})"),
             Some(mark) => format!("{ended}; last message (after reading: {mark}): \"{said}\""),
         }
     }

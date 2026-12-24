@@ -107,7 +107,8 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
     {
         // As the Stop hook names it: the words that this record brings itself.
         let said = record::claude_text(v);
-        out.push(("Stop".into(), json!({"last_assistant_message":said})));
+        let payload = json!({"last_assistant_message":said,"message_id":message["id"]});
+        out.push(("Stop".into(), payload));
     }
     out
 }

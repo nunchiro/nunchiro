@@ -223,20 +223,30 @@ impl Queue {
         Ok(())
     }
     /// Ends the turn at the main agent's Stop. Only the record that moves the turn number brings the turn's words: a late
-    /// or repeated Stop moves nothing, so it cannot bring an old answer back.
-    pub(super) fn finish_said(s: &mut State, stop: &Value) {
+    /// or repeated Stop moves nothing, so it cannot bring an old answer back. One exception: Claude writes a message as
+    /// several records, and its thinking, which comes first, already ends the turn; a later transcript record with the
+    /// same message id may fill in that turn's missing words. It never gives them to the next turn.
+    pub(super) fn finish_said(s: &mut State, stop: &Value, source: &str) {
         let turn = s.attention.completion_seq;
         Self::finish(s);
-        if s.attention.completion_seq > turn {
-            let said = stop["last_assistant_message"].as_str();
-            let said = said.and_then(crate::ledger::redact::first_words);
-            s.said = said.map(|t| (turn + 1, t));
+        let moved = s.attention.completion_seq > turn;
+        let id = stop["message_id"].as_str();
+        let id = id.filter(|_| source == "transcript");
+        let words = || crate::ledger::redact::first_words(stop["last_assistant_message"].as_str()?);
+        match &mut s.said {
+            Some((of, by, text)) if id.is_some() && by.as_deref() == id => {
+                if !moved && *of == turn && text.is_none() {
+                    *text = words();
+                }
+            }
+            said if moved => *said = Some((turn + 1, id.map(str::to_string), words())),
+            _ => {}
         }
     }
     /// The words that ended turn `turn`, while no other turn's took their place.
     pub(crate) fn said(&self, id: &str, turn: u64) -> Option<&str> {
-        let (of, text) = self.disk.sessions.get(id)?.said.as_ref()?;
-        (*of == turn).then_some(text.as_str())
+        let (of, _, text) = self.disk.sessions.get(id)?.said.as_ref()?;
+        text.as_deref().filter(|_| *of == turn)
     }
     /// Expires stale `compacting` flags after `REPLAY_PROMPT_STALE_MS` so a dropped `PostCompact` never pins it.
     pub(super) fn expire_compacting(&mut self, now: u64) {

@@ -1,0 +1,1 @@
+- Nunchiro writes much less to the disk while agents work: the file of open questions no longer carries a long list of finished events.

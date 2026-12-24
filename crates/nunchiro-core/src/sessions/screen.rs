@@ -101,6 +101,15 @@ pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
     Some(if placeholder { "" } else { line }.into())
 }
 
+/// The screen shows the agent's whole input box: also the rule under Claude's, which `composer` can do without.
+pub(super) fn whole_box(screen: &str, kind: AgentKind) -> bool {
+    let rows: Vec<&str> = screen.trim_end().lines().collect();
+    let rule = |r: &&str| !r.is_empty() && r.chars().all(|c| c == '─');
+    composer(screen, kind).is_some()
+        && (kind != AgentKind::Claude
+            || prompt_row(&rows, kind).is_some_and(|at| rows[at + 1..].iter().any(rule)))
+}
+
 /// N1: every row of the text in the agent's input box, joined by spaces; `None` when `composer` reads no box.
 pub(super) fn box_text(screen: &str, kind: AgentKind) -> Option<String> {
     let first = composer(screen, kind)?;

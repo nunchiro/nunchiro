@@ -103,6 +103,7 @@ impl Queue {
             effects_seen: None,
             outbox_approved: vec![],
             foreign_owner,
+            looked: None,
             revision: Default::default(),
             compacting: BTreeMap::new(),
             live_activity: BTreeMap::new(),

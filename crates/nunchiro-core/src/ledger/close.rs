@@ -1107,7 +1107,7 @@ pub(crate) fn op_prove(
     })?;
     crate::events::tasks(&updated.place);
     Ok(crate::api::Reply::Tasks {
-        tasks: views(registry, home, vec![updated])?,
+        tasks: views(registry, home, vec![updated], true)?,
         place: None,
     })
 }

@@ -354,3 +354,42 @@ test('finished_row_keeps_worktree_actions: a worktree whose shell was stopped st
   // The finished row goes with its worktree (ticket 991 A2): no row is left that looks like a worktree with no actions.
   await expect(app.locator('.row.wt2').filter({ hasText: 'feat-x' })).toHaveCount(0);
 });
+
+test('a hidden window does not read the worktree list on its timer, and reads it once when it is shown', async ({ app, core }) => {
+  const p = repo(core);
+  let lists = 0;
+  app.on('websocket', (ws) =>
+    ws.on('framesent', (f) => {
+      const r = typeof f.payload === 'string' ? JSON.parse(f.payload).request : null;
+      if (r?.op === 'worktree' && r.operation === 'list') lists++;
+    }),
+  );
+  await app.clock.install();
+  await start(app, core, p);
+  const turn = (state: string) =>
+    app.evaluate((s) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  await expect(app.getByText('main-shell').first()).toBeVisible();
+  // The start reads it up to three times (connect, the first sessions, a busy core asked again): counted from the last.
+  let before = 0;
+  await expect(async () => {
+    before = lists;
+    await app.waitForTimeout(1_000);
+    expect(lists).toBe(before);
+    expect(lists).toBeGreaterThan(0);
+  }).toPass({ timeout: 30_000 });
+  await app.clock.fastForward(31_000);
+  await expect.poll(() => lists).toBe(before + 1); // visible: the timer reads it
+  await turn('hidden');
+  for (let i = 0; i < 3; i++) await app.clock.fastForward(31_000);
+  await app.clock.fastForward(20_000);
+  expect(lists).toBe(before + 1);
+  await turn('visible');
+  await expect.poll(() => lists).toBe(before + 2);
+  await app.clock.fastForward(20_000);
+  expect(lists).toBe(before + 2); // the 30 s start again at that read
+  await app.clock.fastForward(11_000);
+  await expect.poll(() => lists).toBe(before + 3);
+});

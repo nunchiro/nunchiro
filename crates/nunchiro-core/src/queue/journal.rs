@@ -169,6 +169,26 @@ pub fn read(home: &Path, now: u64) -> Result<Vec<(PathBuf, Event)>, String> {
     Ok(out)
 }
 
+/// The event ids that have a journal file now, by the file names alone. No folder: none has one. Every doubt is an
+/// error, never a shorter list: the caller then forgets no id.
+pub(super) fn waiting(home: &Path) -> Result<Vec<String>, String> {
+    let files = match fs::read_dir(home.join("hook-journal")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        files => files.map_err(|e| e.to_string())?,
+    };
+    let mut ids = vec![];
+    for (n, file) in files.enumerate() {
+        let path = file.map_err(|e| e.to_string())?.path();
+        if n >= 4 * MAX_EVENTS {
+            return Err("hook journal count limit exceeded".into());
+        }
+        if path.extension().is_some_and(|e| e == "json") {
+            ids.extend(path.file_stem().and_then(|s| s.to_str()).map(String::from));
+        }
+    }
+    Ok(ids)
+}
+
 fn read_event(path: &Path, now: u64) -> Result<Option<Event>, String> {
     let mut file = fs::OpenOptions::new()
         .read(true)

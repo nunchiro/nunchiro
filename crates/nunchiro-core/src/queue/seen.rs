@@ -1,6 +1,52 @@
 //! Compact in-memory storage for canonical UUID keys in `queue.json`'s `seen` set.
+use super::{Queue, journal};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
+
+/// The awake time between two looks at the journal folder (`Instant` stands still while the Mac sleeps, for the hook
+/// too): far past the life of a hook that is not held, so one that wrote no file until the second look never will.
+const LOOK_EVERY: Duration = Duration::from_secs(600);
+const _: () = assert!(LOOK_EVERY.as_millis() > 100 * super::HOOK_BOUND_MS as u128);
+/// When the next look is due, and the ids the last one found free.
+pub(super) type Looked = Option<(Instant, BTreeSet<SeenKey>)>;
+
+impl Queue {
+    /// Drops the ids whose event nothing can bring back: two looks in a row found no journal file and no waiting hook.
+    /// One look is not enough: a hook just before its end, or one the last core held, may still write its file.
+    pub(super) fn forget_ended(&mut self, dropped: &mut Vec<(SeenKey, u64)>) {
+        let now = Instant::now();
+        if self.looked.as_ref().is_some_and(|(due, _)| now < *due) {
+            return;
+        }
+        let before = self.looked.take().map(|l| l.1).unwrap_or_default();
+        let mut free = BTreeSet::new();
+        match journal::waiting(&self.home) {
+            Ok(files) => {
+                let held: BTreeSet<SeenKey> = files
+                    .iter()
+                    .chain(self.hook_until.keys())
+                    .map(|id| SeenKey::new(id))
+                    .collect();
+                self.disk.seen.0.retain(|id, at| {
+                    if held.contains(id) {
+                        return true;
+                    }
+                    if before.contains(id) {
+                        dropped.push((id.clone(), *at));
+                        return false;
+                    }
+                    free.insert(id.clone());
+                    true
+                });
+            }
+            Err(e) => eprintln!("hook journal not read, every event id is kept: {e}"),
+        }
+        self.looked = Some((now + LOOK_EVERY, free));
+    }
+}
 
 /// Either a canonical lowercase hyphenated UUID stored inline in 16 bytes, or a non-UUID id on the heap.
 #[derive(Debug, Clone, PartialEq, Eq)]

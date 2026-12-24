@@ -790,7 +790,6 @@ fn serve(
     let mut tails: BTreeMap<String, crate::pty::Tail> = BTreeMap::new();
     let mut synced_at = Instant::now();
     let mut chat_watches: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new(); // v1b-02
-    let mut last_snapshot = String::new();
     let mut snapshot_at = Instant::now() - SNAPSHOT_EVERY;
     let mut question_due: Option<Instant> = None;
     let mut queue_beat_at: Option<Instant> = None;
@@ -1576,19 +1575,16 @@ fn serve(
             {
                 // The snapshot was built for this connection's device (`Sessions::snapshot`).
                 question_due = hide_held_questions(&mut sessions, &mut asks);
-                let event = snapshot_event(
-                    &sessions,
-                    &board_decisions,
-                    &owner_decisions,
-                    &asks,
-                    keep_awake_held,
-                    window.is_some().then_some(home),
-                )?;
-                if event != last_snapshot {
-                    ws.send(Message::Text(event.clone().into()))
-                        .map_err(|e| e.to_string())?;
-                    last_snapshot = event;
-                }
+                push.flush_snapshot(&mut ws, &mut sessions, |sessions| {
+                    snapshot_event(
+                        sessions,
+                        &board_decisions,
+                        &owner_decisions,
+                        &asks,
+                        keep_awake_held,
+                        window.is_some().then_some(home),
+                    )
+                })?;
             }
         }
     }

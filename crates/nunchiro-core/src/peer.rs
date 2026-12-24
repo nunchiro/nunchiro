@@ -555,6 +555,21 @@ pub(crate) fn foreground_job(pid: u32) -> bool {
     pidinfo::<libc::proc_bsdinfo>(pid as i32, libc::PROC_PIDTBSDINFO)
         .is_ok_and(|info| info.e_tpgid != 0 && info.e_tpgid != info.pbi_pgid)
 }
+/// The size (cols, rows) of the terminal `pid` runs on, read from the terminal itself: a holder tells it to no core.
+pub(crate) fn terminal_size(pid: u32) -> Option<(u16, u16)> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let info: libc::proc_bsdinfo = pidinfo(pid as i32, libc::PROC_PIDTBSDINFO).ok()?;
+    let tty = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open(format!("/dev/ttys{:03}", info.e_tdev & 0xff_ffff))
+        .ok()?;
+    // The name comes from the minor number; the device behind it must be the terminal the kernel named.
+    if tty.metadata().ok()?.rdev() as u32 != info.e_tdev {
+        return None;
+    }
+    crate::holder::local::winsize(tty.as_raw_fd()).map(|(rows, cols)| (cols, rows))
+}
 /// V2-1a: when `pid` started (microseconds since the epoch); with the pid it names one process, not a reused pid.
 pub(crate) fn started(pid: u32) -> io::Result<u64> {
     let info: libc::proc_bsdinfo = pidinfo(pid as i32, libc::PROC_PIDTBSDINFO)?;

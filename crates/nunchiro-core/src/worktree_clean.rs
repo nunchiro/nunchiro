@@ -2,12 +2,14 @@
 //! merged worktrees. Every `git` and `gh` call is a fixed argv with no shell; branch and URL pieces are single args.
 mod blockers;
 mod linked;
+mod looks;
 
 pub(crate) use blockers::RESERVE_LIVE;
 pub use blockers::{
     blocker_reason_for, clear_blocker_for, clear_home_blockers, describe_loss_blocker,
 };
 pub use linked::linked_git_worktree;
+use looks::TICK;
 
 use crate::api::{BranchRef, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 use crate::sessions::{Sessions, WorktreePlan};
@@ -24,7 +26,6 @@ use std::{
 
 /// A merge must be seen this long, with the tree clean and idle the whole time, before the folder is removed.
 pub const DELAY_MS: u64 = 10 * 60 * 1000;
-const EVERY: Duration = Duration::from_secs(30);
 const GIT: Duration = Duration::from_secs(10);
 /// Lines kept of a loss list; both the shown list and the confirm are cut the same way.
 const LIST_MAX: usize = 200;
@@ -897,6 +898,7 @@ pub struct Candidate {
 pub struct Cleaner {
     seen: BTreeMap<PathBuf, u64>,
     deferred: BTreeMap<PathBuf, String>,
+    next_look: Option<Instant>,
 }
 impl Cleaner {
     /// Latest human-readable blocker reasons for merged worktrees deferred by auto-clean.
@@ -1026,7 +1028,8 @@ fn note(done: Vec<WorktreeCleaned>) {
     }
 }
 
-/// The core's one auto-clean task: a look every 30 s while the setting is on, nothing while off; ends with the core.
+/// The core's one auto-clean task: a look every `LOOK_EVERY` while the setting is on, nothing while off; ends with the
+/// core.
 pub(crate) fn spawn(
     home: PathBuf,
     registry: Arc<Mutex<Sessions>>,
@@ -1036,14 +1039,13 @@ pub(crate) fn spawn(
         .name("worktree-clean".into())
         .spawn(move || {
             let mut cleaner = Cleaner::default();
-            let mut next = Instant::now() + EVERY;
+            let mut next = Instant::now() + TICK;
             while !stopping.load(Ordering::SeqCst) {
                 // Asleep until the next look or the core's stop, which wakes it at once.
                 crate::stop::wait_stop(&stopping, next.saturating_duration_since(Instant::now()));
                 if stopping.load(Ordering::SeqCst) || Instant::now() < next {
                     continue;
                 }
-                next = Instant::now() + EVERY;
                 let Ok((on, root, running)) = registry.lock().map(|mut s| {
                     // A worktree gone since the last look (this task's removal, git, rm) takes its setup ask with it.
                     if let Err(e) = s.queue.drop_gone_setups() {
@@ -1053,9 +1055,15 @@ pub(crate) fn spawn(
                 }) else {
                     return;
                 };
+                // Both clocks after the lock: a wait for it is not time that the folder was seen idle.
+                let at = Instant::now();
                 let now = SystemTime::now()
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as u64);
+                next = at + TICK;
+                if !cleaner.looks(on, at, &running) {
+                    continue;
+                }
                 let done = pass(
                     &home,
                     &root,

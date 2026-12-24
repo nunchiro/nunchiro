@@ -847,7 +847,9 @@ fn over_the_socket_only_the_window_has_the_week_and_answers_it() {
     let place = home.join("p");
     std::fs::create_dir_all(&place).unwrap();
     let task = task_at(&home, &place, "a");
-    add(&home, entry(&task, "A", 1)).unwrap();
+    let mut lesson = entry(&task, "A", 1);
+    lesson.session = Some("s1".into());
+    add(&home, lesson.clone()).unwrap();
     weekly(&home, 1).unwrap();
     let registry = std::sync::Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -907,6 +909,13 @@ fn over_the_socket_only_the_window_has_the_week_and_answers_it() {
     assert_eq!(week["lessons"][0]["state"], "waits");
     // What an older window reads: no item, so it counts nothing and shows no line that nobody can answer.
     assert!(own.get("owner_decisions").is_none() && own.get("asks").is_none());
+    // The parts come while the card is open: the same window gets them, and the number that it shows still answers.
+    let parts = serde_json::json!({"happened": "a", "keep": "b", "leave": "c"});
+    lesson.evidence = Some("seen".into());
+    lesson.explain = serde_json::from_value(parts.clone()).unwrap();
+    add(&home, lesson).unwrap();
+    let told = pushed(&|v| v["lesson_weeks"][0]["lessons"][0]["explain"] == parts);
+    assert_eq!(told["lesson_weeks"][0]["lessons"][0]["no"], shown);
     let done = send(&mut window, serde_json::json!({"id": 3, "request": nay}));
     assert!(done.get("Ok").is_some(), "{done}");
     assert!(waiting(&home).is_empty());
@@ -966,6 +975,7 @@ fn the_window_gets_each_week_as_the_file_says_it() {
         agent: Some("claude"),
         at: 7,
         evidence: Some("seen".into()),
+        explain: None,
         outside: Outside::Web,
         cites: Some("shop/tax.py".into()),
         missing: false,

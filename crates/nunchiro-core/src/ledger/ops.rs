@@ -72,6 +72,7 @@ pub(crate) struct Ask {
     pub effort: Option<String>,
     pub package: Option<package::Fill>,
     pub why: Option<String>,
+    pub explain: Option<Box<crate::api::Explain>>,
     pub account: Option<String>,
     pub after: Vec<String>,
     pub item: Option<Box<ItemParams>>,
@@ -255,6 +256,7 @@ pub(crate) fn dispatch(
             effort,
             package,
             why,
+            explain,
             account,
             after,
             item,
@@ -275,6 +277,7 @@ pub(crate) fn dispatch(
                 effort,
                 package,
                 why,
+                explain,
                 account,
                 after,
                 item,
@@ -436,7 +439,7 @@ pub(crate) fn serve(
                 .collect();
             tasks.sort_by(|a, b| a.place.cmp(&b.place));
             return Ok(crate::api::Reply::Tasks {
-                tasks: views(registry, &home, tasks)?,
+                tasks: views(registry, &home, tasks, false)?,
                 place: None,
             });
         }
@@ -592,7 +595,7 @@ pub(crate) fn serve(
                 .filter(|t| Some(&t.place) == other.as_ref() && (ask.all || t.closed.is_none()))
                 .collect();
             return Ok(crate::api::Reply::Tasks {
-                tasks: views(registry, &home, tasks)?,
+                tasks: views(registry, &home, tasks, false)?,
                 place: None,
             });
         }
@@ -625,7 +628,7 @@ pub(crate) fn serve(
                 .filter(|t| mine(t) && (ask.all || t.closed.is_none()))
                 .collect();
             return Ok(crate::api::Reply::Tasks {
-                tasks: views(registry, &home, tasks)?,
+                tasks: views(registry, &home, tasks, false)?,
                 place: who.place.as_deref().map(|p| Place {
                     judge_found: judge_default(p),
                     ..ledger.place(p)
@@ -643,7 +646,7 @@ pub(crate) fn serve(
                 None => named(&ask.id)?,
             };
             let package = Packages::open(&home).get(&task.id)?;
-            let mut tasks = views(registry, &home, vec![task])?;
+            let mut tasks = views(registry, &home, vec![task], true)?;
             tasks[0].package = Some(package);
             return Ok(crate::api::Reply::Tasks {
                 tasks,
@@ -670,7 +673,7 @@ pub(crate) fn serve(
                 package::apply_for(p, &home, part, &ask.text, &fill, &who, now)
             })?;
             crate::events::tasks(&task.place);
-            let mut tasks = views(registry, &home, vec![task])?;
+            let mut tasks = views(registry, &home, vec![task], true)?;
             tasks[0].package = Some(package);
             return Ok(crate::api::Reply::Tasks { tasks, place: None });
         }
@@ -1498,7 +1501,7 @@ pub(crate) fn serve(
         crate::events::tasks(&task.place);
     }
     Ok(crate::api::Reply::Tasks {
-        tasks: views(registry, &home, changed)?,
+        tasks: views(registry, &home, changed, true)?,
         place: None,
     })
 }
@@ -1587,7 +1590,7 @@ fn close_task_op(
     crate::team::skills::check_all_regressions_off_lock(registry, home);
     super::after::release(registry, home);
     crate::events::tasks(&closed.place);
-    let mut out = views(registry, home, vec![closed])?;
+    let mut out = views(registry, home, vec![closed], true)?;
     if !blockers.is_empty()
         && let Some(v) = out.first_mut()
     {
@@ -1596,7 +1599,7 @@ fn close_task_op(
         } else {
             Some(super::close::format_warn_note(&v.task.id, &blockers))
         };
-        v.open_work = blockers;
+        v.open_work = Some(blockers);
     }
     Ok(crate::api::Reply::Tasks {
         tasks: out,
@@ -1887,7 +1890,7 @@ fn merge_view(
     } else {
         None
     };
-    let mut view = views(registry, home, vec![task])?.remove(0);
+    let mut view = views(registry, home, vec![task], true)?.remove(0);
     if pending.is_some() {
         view.task.closed = pending;
     }

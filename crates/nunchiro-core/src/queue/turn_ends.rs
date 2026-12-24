@@ -255,6 +255,194 @@ fn replayed_ids_alone_do_not_rewrite_the_store() {
     fs::remove_dir_all(home).ok();
 }
 
+/// Test only: the next hook looks at the journal folder, as if the time between two looks had passed.
+#[cfg(test)]
+impl Queue {
+    fn look_due(&mut self) {
+        if let Some((due, _)) = &mut self.looked {
+            *due = std::time::Instant::now();
+        }
+    }
+}
+/// One hook event, as the hook process makes it.
+fn hook_event(name: &str, created: u64) -> journal::Event {
+    let mut event = journal::Event::new("s".into(), name.into(), json!({})).unwrap();
+    event.created = created;
+    event
+}
+/// A look at the journal folder now: a hook that carries no turn state makes it.
+fn look(q: &mut Queue) {
+    q.look_due();
+    q.replay(&hook_event("Notification", now_ms())).unwrap();
+}
+fn seen(q: &Queue, id: &str) -> bool {
+    q.disk.seen.contains_key(id)
+}
+
+/// The ids of old events were 96 % of queue.json, written again with each piece of a transcript. An id goes once two
+/// looks found no journal file for it; a file counts by its name alone, whatever it holds.
+#[test]
+fn ids_no_file_can_bring_back_leave_the_store() {
+    let (home, mut q) = open("ids-leave");
+    let kept = store::new_id().unwrap();
+    fs::create_dir_all(home.join("hook-journal")).unwrap();
+    fs::write(home.join(format!("hook-journal/{kept}.json")), "").unwrap();
+    q.change(|q| {
+        q.disk.seen.insert(&kept, now_ms());
+        for _ in 0..30_000 {
+            q.disk.seen.insert(store::new_id()?, now_ms());
+        }
+        Ok(())
+    })
+    .unwrap();
+    look(&mut q);
+    assert!(q.disk.seen.len() > 30_000, "one look drops nothing");
+    look(&mut q);
+    q.transcript("s", "fixture".into(), 1, &[], now_ms())
+        .unwrap();
+    let bytes = fs::metadata(home.join("queue.json")).unwrap().len();
+    assert!(bytes < 100_000, "queue.json has {bytes} bytes");
+    assert!(seen(&Queue::open(&home).unwrap(), &kept));
+    fs::remove_dir_all(home).ok();
+}
+
+/// What an old id is for: a Stop the core applied and could not answer waits as a file for the next core start. The
+/// turn Claude started by itself since then (its transcript tells it, no hook) must not end by that old Stop.
+#[test]
+fn an_id_whose_journal_file_waits_is_kept() {
+    let (home, mut q) = open("ids-file");
+    let at = now_ms() - 23 * 3_600_000;
+    q.observe("s", "UserPromptSubmit", &json!({}), "hook", at - 1)
+        .unwrap();
+    let stop = hook_event("Stop", at);
+    q.replay(&stop).unwrap();
+    journal::write(&home, &stop).unwrap();
+    for _ in 0..3 {
+        look(&mut q);
+    }
+    q.observe("s", "UserPromptSubmit", &json!({}), "transcript", now_ms())
+        .unwrap();
+    drop(q);
+    let mut q = Queue::open(&home).unwrap();
+    for (_, event) in journal::recover(&home, now_ms()).unwrap().0 {
+        q.replay(&event).unwrap();
+    }
+    let a = q.attention("s");
+    assert_eq!((a.completion_seq, a.working), (1, true));
+    fs::remove_dir_all(home).ok();
+}
+
+/// The Mac sleeps between the core's save and the hook's own end. After the wake the event is old by the clock on the
+/// wall, and the hook writes its file only then: no awake time passed, so its id is still there and stays.
+#[test]
+fn a_hook_that_writes_its_file_after_a_sleep_keeps_its_id() {
+    let (home, mut q) = open("ids-sleep");
+    let at = now_ms() - 15 * 60_000;
+    q.observe("s", "UserPromptSubmit", &json!({}), "hook", at - 1)
+        .unwrap();
+    let stop = hook_event("Stop", at);
+    q.replay(&stop).unwrap();
+    look(&mut q); // before the sleep: no file yet
+    q.replay(&hook_event("Notification", now_ms())).unwrap(); // the first hook after the wake
+    assert!(seen(&q, &stop.event_id));
+    journal::write(&home, &stop).unwrap();
+    for _ in 0..3 {
+        look(&mut q);
+    }
+    assert!(seen(&q, &stop.event_id), "its file waits");
+    fs::remove_dir_all(home).ok();
+}
+
+/// A held permission hook whose first journal write failed has no file for hours, and may still write one when its
+/// wait ends badly: its id stays while it waits, and two whole looks after that. A core that starts meanwhile knows
+/// nothing of the wait: its first look drops nothing, and the file the hook wrote at the old core's end is there.
+#[test]
+fn a_waiting_hook_keeps_its_id_without_a_file() {
+    let (home, mut q) = open("ids-hold");
+    let mut asked = hook_event("PermissionRequest", now_ms());
+    asked.payload["tool_name"] = json!("Bash");
+    let id = asked.event_id.clone();
+    q.replay(&asked).unwrap();
+    q.connect(now_ms());
+    assert!(q.begin_hook(&id, now_ms()) && q.hold_hook(&id, now_ms()));
+    for _ in 0..3 {
+        look(&mut q);
+    }
+    assert!(seen(&q, &id), "the hook still waits");
+    q.flush().unwrap();
+
+    let mut next = Queue::open(&home).unwrap();
+    look(&mut next);
+    let path = journal::write(&home, &asked).unwrap();
+    look(&mut next);
+    let card = next.items_of("s");
+    next.replay(&asked).unwrap();
+    assert_eq!(next.items_of("s"), card, "the old card did not come back");
+    drop(next);
+    fs::remove_file(path).unwrap();
+
+    q.end_hook(&id);
+    look(&mut q);
+    assert!(seen(&q, &id), "one look after the wait drops nothing");
+    look(&mut q);
+    assert!(!seen(&q, &id));
+    fs::remove_dir_all(home).ok();
+}
+
+/// What a look found is in memory only: an id the last core found free has its whole time again in the next one.
+#[test]
+fn the_first_look_after_a_start_drops_nothing() {
+    let (home, mut q) = open("ids-start");
+    let old = hook_event("Notification", now_ms());
+    q.replay(&old).unwrap();
+    look(&mut q);
+    q.flush().unwrap();
+    let mut q = Queue::open(&home).unwrap();
+    look(&mut q);
+    assert!(seen(&q, &old.event_id));
+    look(&mut q);
+    assert!(!seen(&q, &old.event_id));
+    fs::remove_dir_all(home).ok();
+}
+
+/// A journal folder that cannot be read says nothing about any id: the hook is taken, no id goes, and what the look
+/// before it found does not count any more.
+#[test]
+fn a_folder_that_cannot_be_read_empties_the_set() {
+    let (home, mut q) = open("ids-unread");
+    let old = hook_event("Notification", now_ms());
+    q.replay(&old).unwrap();
+    look(&mut q);
+    fs::write(home.join("hook-journal"), "").unwrap(); // a file where the folder goes
+    look(&mut q);
+    assert!(seen(&q, &old.event_id), "no answer drops nothing");
+    fs::remove_file(home.join("hook-journal")).unwrap();
+    look(&mut q);
+    assert!(seen(&q, &old.event_id), "this look is a first one again");
+    look(&mut q);
+    assert!(!seen(&q, &old.event_id));
+    fs::remove_dir_all(home).ok();
+}
+
+/// An id that a hook's look dropped is back when that hook's save fails.
+#[test]
+fn a_dropped_id_is_back_when_the_save_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, mut q) = open("ids-undo");
+    let old = hook_event("Notification", now_ms());
+    q.replay(&old).unwrap();
+    look(&mut q);
+    q.look_due();
+    let prompt = hook_event("UserPromptSubmit", now_ms());
+    // No file can be made in the home, so the save of the turn's start fails.
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o500)).unwrap();
+    let refused = q.replay(&prompt);
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(refused.is_err(), "the save was to fail: {refused:?}");
+    assert!(seen(&q, &old.event_id));
+    fs::remove_dir_all(home).ok();
+}
+
 /// A hook whose save fails is not counted as seen. The store goes back, and so do the replayed ids, which no copy
 /// is kept of: the id is unseen and an old id this pass dropped is there again. The hook was not acknowledged, so its
 /// journal file stays, and its replay is taken then.

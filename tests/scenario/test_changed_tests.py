@@ -88,7 +88,7 @@ class ModulePath(unittest.TestCase):
 
 
 RUST_ITEM = re.compile(r"( *)(?:pub(?:\([a-z]+\))? )?(?:(?:async|const|unsafe) )*(fn|mod) (\w+)(?!\w*;)")
-TEST_ATTR = re.compile(r"#\[(?:\w+::)*test\s*[\](]")  # #[test], #[tokio::test], #[tokio::test(...)]
+TEST_ATTR = re.compile(r"^ *#\[(?:\w+::)*test\s*[\](]", re.M)  # #[test], #[tokio::test], #[tokio::test(...)]
 FOLDER = re.compile(r'"(?:[\w./-]*/)?(?:src|Sources)(?:/[\w/-]*)?"')  # a path literal of a folder, not of a file
 
 
@@ -139,7 +139,8 @@ class SourceScans(unittest.TestCase):
             else:
                 crate, segs = mod.module_of(f)
             for name, mods, reads in rust_tests(f, tree.text[f]):
-                tests[crate, "::".join([*segs, *mods, name])] = reads
+                key = crate, "::".join([*segs, *mods, name])
+                tests[key] = tests.get(key, False) or reads  # a second test of the same name hides no scan
         table = {(crate, name) for _, crate, name in mod.SCANS}
         self.assertEqual({t for t, reads in tests.items() if reads} - table, set(),
                          "SCANS in scripts/changed-tests.py must list each Rust test that reads a source folder")
@@ -186,7 +187,8 @@ class Guard(unittest.TestCase):
             with self.subTest(attr=attr):
                 self.assertEqual(self.found(attr + "\n" + SCAN_BODY.replace("fn", "async fn")), ["scans"])
         self.assertEqual(self.found("#[test]\n" + SCAN_BODY.replace('"src"', '"src/"')), ["scans"])
-        self.assertEqual(self.found("#[cfg(test)]\n" + SCAN_BODY), [])
+        for no_test in ("#[cfg(test)]\n", "/// Helper for #[test] scans.\n"):
+            self.assertEqual(self.found(no_test + SCAN_BODY), [])
 
     def test_a_test_in_a_module_gets_its_nextest_name(self):
         test = "#[test]\n" + SCAN_BODY

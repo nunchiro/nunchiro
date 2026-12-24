@@ -69,6 +69,11 @@
   padding: 1px 8px;
   white-space: nowrap;
 }
+/* A long path in a note must break; the card here cuts what is wider. */
+.notes-list :is(.snm, .sds) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .notes-list .notes-missing {
   color: var(--warn-text);
 }

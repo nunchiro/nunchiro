@@ -1,0 +1,2 @@
+- Decisions has a card with up to five lessons of the week for each project. Each lesson shows its text, its source and why the agent proposes it, and you keep it or not with one click. Undo works until you close the card, and a lesson that you do not answer waits.
+- Settings > Notes breaks a long file path instead of cutting it.

@@ -31,6 +31,7 @@ const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 export function trayWho(s: Session | undefined, d: Decision, byId: ReadonlyMap<string, Session>): string {
   if (d.board) return boardWho(d.board); // v1b-18: board
   if (d.owner?.type === 'effect_unknown') return words()('outbox.card.kindHelper'); // the core's own card: no session asked
+  if (d.owner?.type === 'lessons') return words()('notes.title'); // the core's own week: no session asked
   if (d.owner?.type === 'install') return d.owner.name; // a bot template's card: no session asked
   if (!s) return words()('decisions.someSession');
   const child = sessionName(s);

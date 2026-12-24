@@ -1,0 +1,144 @@
+/* The weekly lessons card. It sits on .deccard.hosted + .nt (night tidy's card); only what those two do not have is here. */
+.ls .ls-list {
+  display: flex;
+  flex-direction: column;
+}
+.ls-row {
+  padding: var(--sp-8) 0;
+  border-top: 1px solid var(--line);
+}
+.ls-row .nt-text {
+  display: block;
+}
+.ls .ls-meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--fs-11);
+}
+.ls .ls-meta .nt-src {
+  font-size: inherit;
+}
+.ls-from {
+  display: flex;
+  align-items: center;
+}
+.ls-from .ls-meta {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.ls .ls-gone {
+  margin: 4px 0 0;
+  color: var(--warn-text);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+/* The list has room again after an answer: the line changes, its height does not, so no button moves under the pointer. */
+.ls-full {
+  display: grid;
+}
+.ls-full > p {
+  grid-area: 1 / 1;
+  margin: 0;
+  font-size: var(--fs-12);
+}
+.ls-full > [aria-hidden] {
+  visibility: hidden;
+}
+/* The answers and the result share one height: an answered lesson never moves the next lesson's buttons under the pointer. */
+.ls-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.deccard.ls .b,
+.ls-said {
+  min-height: 24px;
+}
+.ls-said {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--muted);
+}
+.ls-said[data-kept] {
+  color: var(--ok-text);
+}
+.deccard.hosted.ls .b.ls-why {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 3px 0 3px 2px;
+  background: none;
+  color: var(--muted);
+}
+.deccard.hosted.ls .b.ls-why:hover {
+  background: var(--tint-1);
+}
+.ls-why svg {
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+.ls-why[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.ls .sc-seen {
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.ls .sc-seen b {
+  font-weight: 600;
+}
+.ls .sc-seen p:last-child {
+  margin: 0;
+}
+.ls-row[data-said] .nt-text {
+  color: var(--muted);
+}
+.ls-row[data-said='not_kept'] .nt-text {
+  text-decoration: line-through;
+}
+/* Every lesson answered: nothing waits for the owner, so the card drops the your-turn wash and edge (like the setup card's quiet place). */
+.deccard.hosted.ls[data-settled] {
+  background: var(--tint-1);
+}
+.deccard.hosted.ls[data-settled]::before {
+  content: none;
+}
+.ls h4 {
+  margin: 4px 0 0;
+}
+.ls-done {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: 4px 0;
+}
+.ls-done > div {
+  flex: 1;
+  min-width: 0;
+}
+.ls-done .nt-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--fs-12);
+}
+.ls .nt-foot {
+  flex-wrap: wrap;
+}
+.ls .dc-link {
+  min-height: 24px;
+  padding-left: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ls-why svg {
+    transition: none;
+  }
+}

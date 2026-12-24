@@ -1,0 +1,299 @@
+// The weekly lessons card in Decisions (approved mockup): one card for each project, at most five lessons, each answered
+// by one press and taken back by Undo; what the core refuses stands under its lesson. The first test uses a real core,
+// the others the proxy of lessons-seed.ts.
+import fs from 'node:fs';
+import path from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { icon, sidebar } from './d5b';
+import { expect, openWindow, test } from './fixtures';
+import { makeT } from '../src/i18n';
+import { setWeeks, type Week } from '../src/notes/weeks';
+import { plan } from '../src/queue/answer';
+import { scopeToPlace, waitingCount } from '../src/tree/decisions';
+import { APFS, card, FIVE, GONE, LONG, mock, openDecisions, setWidth, type Lesson } from './lessons-seed';
+
+const row = (app: Page, id: string) => card(app).locator(`[data-lesson="${id}"]`);
+const act = (app: Page, id: string, name: 'keep' | 'not_keep' | 'undo' | 'why') => row(app, id).locator(`[data-act="${name}"]`);
+const said = (state: Lesson['state'], ...at: number[]) => FIVE.map((l, i) => (at.includes(i) ? { ...l, state } : l));
+const count = (app: Page) => sidebar(app, 'right').locator('.dw-count');
+
+test('lessons_real_core: a waiting lesson is kept, taken back, declined, and the week is closed', async ({ app, core }) => {
+  const place = core.project('demo');
+  core.run(['serve', 'stop']);
+  const entry = (id: string, text: string, shown: number) => ({ id, project: fs.realpathSync(place), task: 't1', text, name: 'Builder', role: 'builder', at: Date.now(), evidence: 'It failed twice.', outside: 'none', shown });
+  const notes = { version: 1, next: 5, notes: [], waiting: [entry('l1', 'Keep me.', 3), entry('l2', 'Not me.', 4)], weeks: [{ project: fs.realpathSync(place), made: Date.now(), closed: false, items: [{ id: 'l1', no: 3 }, { id: 'l2', no: 4 }] }] };
+  const file = path.join(core.home, 'notes.json');
+  fs.writeFileSync(file, JSON.stringify(notes));
+  await core.restart();
+  await app.addInitScript((boot) => void (window.__NUNCHIRO__ = boot), core.boot());
+  await openDecisions(app, core);
+  const stored = () => JSON.parse(fs.readFileSync(file, 'utf8')) as { notes: { text: string }[]; weeks: { closed?: boolean }[] };
+  await expect(card(app)).toHaveAccessibleName('2 lessons for demo', { timeout: 15_000 });
+  await act(app, 'l1', 'keep').click();
+  await expect(row(app, 'l1')).toContainText('Kept');
+  expect(stored().notes.map((n) => n.text)).toEqual(['Keep me.']);
+  await act(app, 'l1', 'undo').click();
+  await expect(act(app, 'l1', 'keep')).toBeVisible();
+  expect(stored().notes).toEqual([]);
+  await act(app, 'l1', 'keep').click();
+  await act(app, 'l2', 'not_keep').click();
+  await expect(card(app)).toContainText('All answered');
+  await card(app).getByRole('button', { name: 'Close' }).click();
+  await expect(card(app)).toHaveCount(0);
+  expect(stored().weeks[0].closed).toBe(true);
+  expect(stored().notes.map((n) => n.text)).toEqual(['Keep me.']);
+});
+
+test('lessons_five: each lesson shows its text, source and two answers of the same weight, and counts as one item that waits', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), FIVE, { more: 7 });
+  await openDecisions(app);
+  await expect(card(app)).toHaveAccessibleName('5 lessons for nunchiro');
+  await expect(card(app).locator('.nt-head')).toHaveText(/5 lessons for nunchiro\s*This week · 7 more wait/);
+  await expect(card(app)).toContainText('Agents may use kept lessons in later tasks. Unanswered lessons wait and are not used.');
+  await expect(row(app, 'l1')).toContainText(FIVE[0].text);
+  await expect(row(app, 'l1')).toContainText('Task t341 · Builder · Dec 22');
+  await expect(card(app).getByRole('button', { name: 'Not now' })).toHaveCount(0);
+  await expect(card(app).getByRole('button', { name: /^Close/ })).toHaveCount(0);
+  await expect(count(app)).toHaveText('1 waiting');
+  await expect(icon(app, 'right', 'Decisions').locator('.wdot')).toHaveCount(1);
+  await expect(icon(app, 'right', 'Board').locator('.wdot')).toHaveCount(0);
+  const look = (name: 'keep' | 'not_keep') => act(app, 'l1', name).evaluate((b) => ((s) => [s.color, s.backgroundColor, s.fontWeight])(getComputedStyle(b)));
+  expect(await look('keep')).toEqual(await look('not_keep'));
+  // Why? opens the task's title and the evidence.
+  await expect(row(app, 'l1').getByText(FIVE[0].title!)).toBeHidden();
+  await act(app, 'l1', 'why').click();
+  await expect(act(app, 'l1', 'why')).toHaveAttribute('aria-expanded', 'true');
+  await expect(row(app, 'l1').getByText(FIVE[0].title!)).toBeVisible();
+  await expect(row(app, 'l1').getByText(FIVE[0].evidence!)).toBeVisible();
+  expect(m.sent).toEqual([]);
+});
+
+test('lessons_one_press: one press sends one answer with the number shown, the lesson stays in place, and Undo takes it back', async ({ app, core }) => {
+  const place = core.project('nunchiro');
+  const m = await mock(app, place, FIVE);
+  await openDecisions(app);
+  const y = async (id: string) => (await row(app, id).boundingBox())!.y;
+  const next = await y('l3');
+  await act(app, 'l2', 'keep').dblclick();
+  await expect(row(app, 'l2')).toContainText('Kept');
+  await expect(card(app).locator('.nt-head')).toContainText('1 of 5 done');
+  await expect(card(app).getByRole('button', { name: 'See kept lessons' })).toBeVisible();
+  expect(m.sent).toEqual([{ op: 'note', operation: 'keep', id: 'l2', nos: [2], scope: { kind: 'project', project: place, area: 'crates/nunchiro-core/src' } }]);
+  expect(await y('l3')).toBe(next);
+  await act(app, 'l3', 'not_keep').click();
+  await expect(row(app, 'l3')).toContainText('Not kept');
+  await act(app, 'l2', 'undo').click();
+  await expect(act(app, 'l2', 'keep')).toBeVisible();
+  expect(m.sent.slice(1)).toEqual([{ op: 'note', operation: 'not_keep', id: 'l3', nos: [3] }, { op: 'note', operation: 'undo', id: 'l2', nos: [100] }]);
+  await expect(count(app)).toHaveText('1 waiting');
+});
+
+test('lessons_double_click: a second click that comes after the answer does not take it back', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), FIVE);
+  await openDecisions(app);
+  const at = (await act(app, 'l4', 'not_keep').boundingBox())!;
+  await app.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await app.mouse.down({ clickCount: 1 });
+  await app.mouse.up({ clickCount: 1 });
+  await expect(row(app, 'l4')).toContainText('Not kept');
+  const undo = (await act(app, 'l4', 'undo').boundingBox())!;
+  expect(at.x + at.width / 2).toBeGreaterThan(undo.x); // Undo came under the pointer
+  expect(at.x + at.width / 2).toBeLessThan(undo.x + undo.width);
+  await app.mouse.down({ clickCount: 2 });
+  await app.mouse.up({ clickCount: 2 });
+  await app.waitForTimeout(300);
+  await expect(row(app, 'l4')).toContainText('Not kept');
+  expect(m.sent.map((r) => r.operation)).toEqual(['not_keep']);
+});
+
+test('lessons_all_answered: the short quiet card waits for nobody, keeps Undo, the way to Notes and Close', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), said('kept', 0, 1, 3).map((l, i) => (i === 2 || i === 4 ? { ...l, state: 'not_kept' as const } : l)), { more: 7 });
+  await openDecisions(app);
+  await expect(card(app)).toHaveAttribute('data-settled', '');
+  await expect(card(app).locator('.nt-head')).toContainText('All answered · 7 more wait');
+  await expect(card(app).getByRole('group', { name: 'Kept', exact: true })).toContainText('Kept · 3');
+  await expect(card(app).getByRole('group', { name: 'Not kept' })).toContainText('Not kept · 2');
+  // Nothing waits: no count, no dot, no line above the chat.
+  await expect(count(app)).toHaveCount(0);
+  await expect(icon(app, 'right', 'Decisions').locator('.wdot')).toHaveCount(0);
+  await expect(app.locator('[data-item^="lessons:"]:not([data-lessons])')).toHaveCount(0);
+  await act(app, 'l3', 'undo').click();
+  await expect(act(app, 'l3', 'keep')).toBeFocused();
+  await expect(count(app)).toHaveText('1 waiting');
+  await act(app, 'l3', 'not_keep').click();
+  await expect(act(app, 'l3', 'undo')).toBeFocused();
+  await card(app).getByRole('button', { name: 'See kept lessons' }).click();
+  await expect(app.getByRole('heading', { name: 'Notes your agents read' })).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(app.getByRole('heading', { name: 'Notes your agents read' })).toBeHidden();
+  await expect(card(app).getByRole('button', { name: 'See kept lessons' })).toBeVisible();
+  await card(app).getByRole('button', { name: 'Close' }).press('Enter');
+  await expect(card(app)).toHaveCount(0);
+  await expect(sidebar(app, 'right').getByRole('status').filter({ hasText: 'Card closed.' })).toBeFocused(); // not lost to the page
+  await expect(sidebar(app, 'right').locator('.dw-empty')).toBeVisible();
+  expect(m.sent.at(-1)).toEqual({ op: 'note', operation: 'close', nos: [1, 2, 101, 4, 5] });
+});
+
+test('lessons_marks: outside content, a file that is gone, a note that stays, and no mark that the core did not give', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), [APFS, GONE, { ...FIVE[0], outside: 'not_known' }, { ...FIVE[1], state: 'kept', note_stays: true }, FIVE[2]]);
+  await openDecisions(app);
+  await expect(row(app, 'l6')).toContainText('The agent read a web page.');
+  await expect(row(app, 'l7')).toContainText(`This file is gone: ${GONE.cites}. Agents do not get the lesson while it is gone.`);
+  await expect(row(app, 'l1')).toContainText('It is not known if the agent read outside content.');
+  await expect(row(app, 'l2')).toContainText('Undo leaves the note');
+  await expect(row(app, 'l3')).not.toContainText(/agent read|gone|leaves/);
+  // Keep still works while the file is gone.
+  await act(app, 'l7', 'keep').click();
+  await expect(row(app, 'l7')).toContainText('Kept');
+  expect(m.sent).toHaveLength(1);
+});
+
+test('lessons_full: "room again" stands only when the core says so, never from an answer', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), FIVE, { more: 195, full: true });
+  await openDecisions(app);
+  const full = card(app).getByText('The list is full. Agents cannot add a new lesson until you answer more.');
+  const room = card(app).getByText('The list has room again.');
+  await expect(full).toBeVisible();
+  for (const id of ['l1', 'l2']) {
+    await act(app, id, 'keep').click();
+    await expect(row(app, id)).toContainText('Kept');
+    await expect(full).toBeVisible();
+    await expect(room).toHaveCount(0);
+  }
+  const before = (await row(app, 'l3').boundingBox())!.y;
+  m.full = false;
+  m.push();
+  await expect(room).toBeVisible();
+  await expect(full).toBeHidden();
+  expect((await row(app, 'l3').boundingBox())!.y).toBe(before);
+  m.full = true;
+  m.push();
+  await expect(full).toBeVisible();
+  await expect(room).toHaveCount(0);
+});
+
+test('lessons_never_full: a list that was not full says nothing of room', async ({ app, core }) => {
+  await mock(app, core.project('nunchiro'), FIVE);
+  await openDecisions(app);
+  await expect(row(app, 'l5')).toBeVisible();
+  await expect(card(app)).not.toContainText(/list (is full|has room)/);
+});
+
+test('lessons_item: a week that waits is one item of its project, answered on its card only; a finished week is none', () => {
+  const week = (project: string, state: Lesson['state']) => ({ project, made: 1, lessons: [{ ...FIVE[0], state }], waiting: 1, full: false }) as Week;
+  const items = setWeeks([week('/w/shop', 'waits'), week('/w/site', 'kept')]);
+  setWeeks([]);
+  expect(items.map((d) => [d.id, d.text])).toEqual([['lessons:/w/shop', '1 lesson waits for shop']]);
+  expect(waitingCount([], items)).toBe(1);
+  expect(scopeToPlace('/w/shop', [], items).owner).toEqual(items);
+  expect(scopeToPlace('/w/site', [], items).owner).toEqual([]);
+  const t = makeT('en', 'en');
+  expect(plan(items[0], undefined, t)).toEqual({ acts: [], terminal: [], note: t('decisions.openCard') });
+});
+
+test('lessons_none: no week, no card', async ({ app, core }) => {
+  await mock(app, core.project('nunchiro'), []);
+  await openDecisions(app);
+  await expect(sidebar(app, 'right').locator('.dw-empty')).toBeVisible();
+  await expect(card(app)).toHaveCount(0);
+});
+
+test('lessons_notes_page: the long path of a kept lesson breaks in Settings > Notes', async ({ app, core }) => {
+  const file = path.join(core.home, 'notes.json');
+  const place = core.project('demo');
+  core.run(['serve', 'stop']);
+  const cites = `crates/${'a_very_long_folder_name_'.repeat(5)}/${'and_a_long_file_name_'.repeat(5)}.rs`;
+  fs.writeFileSync(file, JSON.stringify({ version: 1, next: 2, notes: [{ id: 'n1', text: `See ${cites}`, scope: { kind: 'project', project: fs.realpathSync(place) }, source: 'Builder', cites, at: Date.now() }], waiting: [], weeks: [] }));
+  await core.restart();
+  await app.addInitScript((boot) => void (window.__NUNCHIRO__ = boot), core.boot());
+  await openWindow(app, {}, core);
+  await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:settings.field', { detail: { page: 'notes', key: 'notes' } })));
+  const list = app.locator('.notes-list');
+  await expect(list).toContainText('and_a_long_file_name_');
+  for (const part of ['.snm', '.sds']) expect(await list.locator(part).first().evaluate((e, own) => ((c) => e.getBoundingClientRect().right <= c.getBoundingClientRect().right && e.scrollWidth <= e.clientWidth + own)(e.closest('.scard')!), 1), part).toBe(true);
+});
+
+test('lessons_refused: what the core refuses stands under its lesson, which can be answered again', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), FIVE);
+  await openDecisions(app);
+  m.refuse = 'this lesson was changed since';
+  await act(app, 'l2', 'keep').click();
+  await expect(row(app, 'l2').getByRole('alert')).toContainText('This changed since it was shown. Look at it again.');
+  await expect(row(app, 'l1').getByRole('alert')).toHaveCount(0);
+  await expect(act(app, 'l2', 'keep')).not.toHaveAttribute('aria-disabled', 'true');
+  m.refuse = undefined;
+  await act(app, 'l2', 'keep').click();
+  await expect(row(app, 'l2')).toContainText('Kept');
+  await expect(row(app, 'l2').getByRole('alert')).toHaveCount(0);
+});
+
+test('lessons_close_refused: a close that the core refuses says so, and the card stays', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), [{ ...FIVE[0], state: 'kept' }]);
+  await openDecisions(app);
+  m.refuse = 'these lessons were changed since';
+  await card(app).getByRole('button', { name: 'Close' }).click();
+  await expect(card(app).getByRole('alert')).toContainText('This changed since it was shown.');
+  m.refuse = undefined;
+  await card(app).getByRole('button', { name: 'Close' }).click();
+  await expect(card(app)).toHaveCount(0);
+});
+
+test('lessons_keyboard: Why comes before the answers, the focus stays on the lesson, a held Enter counts once', async ({ app, core, browserName }) => {
+  const m = await mock(app, core.project('nunchiro'), FIVE);
+  await openDecisions(app);
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'; // WebKit's Tab skips buttons, as Safari's does
+  await act(app, 'l1', 'why').focus();
+  await app.keyboard.press(tab);
+  await expect(act(app, 'l1', 'keep')).toBeFocused();
+  await app.keyboard.press(tab);
+  await expect(act(app, 'l1', 'not_keep')).toBeFocused();
+  await app.keyboard.down('Enter');
+  await expect(act(app, 'l1', 'undo')).toBeFocused();
+  for (let i = 0; i < 5; i++) await app.keyboard.down('Enter'); // the key is still held: repeats
+  await app.keyboard.up('Enter');
+  await expect(row(app, 'l1')).toContainText('Not kept');
+  expect(m.sent.map((r) => r.operation)).toEqual(['not_keep']);
+  await expect(sidebar(app, 'right').getByRole('status').filter({ hasText: '4 left.' })).toHaveText('Not kept. 4 left.');
+  await app.keyboard.press('Enter');
+  await expect(act(app, 'l1', 'keep')).toBeFocused();
+  expect(m.sent.map((r) => r.operation)).toEqual(['not_keep', 'undo']);
+  // While the core has not answered, the button keeps the focus and a second press sends nothing.
+  let go = () => {};
+  m.hold = new Promise<void>((r) => (go = r));
+  await app.keyboard.press('Enter');
+  await expect(act(app, 'l1', 'keep')).toHaveAttribute('aria-disabled', 'true');
+  await expect(act(app, 'l1', 'keep')).toBeFocused();
+  await app.keyboard.press('Enter');
+  // A user who went on to another lesson is not pulled back.
+  await act(app, 'l2', 'keep').focus();
+  go();
+  await expect(row(app, 'l1')).toContainText('Kept');
+  await expect(act(app, 'l2', 'keep')).toBeFocused();
+  expect(m.sent).toHaveLength(3);
+});
+
+for (const scheme of ['dark', 'light'] as const)
+  test(`lessons_look_${scheme}: nothing runs out at 208 to 344 px, each button is 24 px high, the text has its contrast`, async ({ app, core }) => {
+    await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    const m = await mock(app, core.project('nunchiro'), [LONG, GONE, APFS, { ...FIVE[0], state: 'kept', note_stays: true }, { ...FIVE[1], state: 'not_kept' }], { full: true });
+    await openDecisions(app);
+    await act(app, 'l8', 'why').click();
+    const check = async (width: number) => {
+      await setWidth(app, width);
+      expect((await sidebar(app, 'right').boundingBox())!.width).toBe(width);
+      const bad = await card(app).evaluate((c) => ({
+        wide: [c, ...c.querySelectorAll('*')].filter((e) => !e.classList.contains('sr') && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.className),
+        low: [...c.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 24).map((b) => b.textContent),
+      }));
+      expect(bad, `${width}`).toEqual({ wide: [], low: [] });
+    };
+    for (const width of [208, 250, 344]) await check(width);
+    const axe = () => new AxeBuilder({ page: app }).include('[data-lessons]').analyze().then((r) => r.violations.map((v) => [v.id, v.nodes.map((n) => n.html)]));
+    expect(await axe()).toEqual([]);
+    m.lessons = m.lessons.map((l) => ({ ...l, state: l.state === 'waits' ? 'kept' : l.state }));
+    m.push();
+    await expect(card(app)).toHaveAttribute('data-settled', '');
+    for (const width of [208, 250, 344]) await check(width);
+    expect(await axe()).toEqual([]);
+  });

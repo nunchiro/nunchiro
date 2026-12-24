@@ -63,6 +63,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   // end ("No space left on device") has a line of its own.
   [/^this lesson no longer waits$/, 'notes.err.gone'],
   [/^this lesson was already answered$/, 'notes.err.answered'],
+  [/^th(?:is lesson was|ese lessons were) changed since$/, 'notes.err.changed'],
+  [/^a lesson still waits for its answer$/, 'notes.err.open'],
   [/^both folders have lessons of a week, /, 'notes.err.twoWeeks'],
   [/^not kept, the lesson still waits: (?<reason>[\s\S]+?)\.?$/, 'notes.err.waits'],
   [/^it is not known whether this was saved; look at the notes: /, 'notes.err.unknown'],

@@ -72,7 +72,7 @@ export const hasCard = (d: Decision) => {
   if (o.type === 'loop' || o.type === 'roadmap' || o.type === 'tidy' || o.type === 'stall') return false;
   if (o.type === 'schedule' && o.change === 'failed') return false;
   return (
-    ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'design', 'seal_agent_browser', 'skill_install', 'config_change', 'skill_diff', 'step', 'lease', 'handoff', 'hands_handoff', 'hands_fill', 'machine_policy', 'effect_unknown'].includes(o.type) ||
+    ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'design', 'seal_agent_browser', 'skill_install', 'config_change', 'skill_diff', 'step', 'lease', 'handoff', 'hands_handoff', 'hands_fill', 'machine_policy', 'effect_unknown', 'lessons'].includes(o.type) ||
     isReply(d) ||
     isUnknownOwnerAsk(d)
   );
@@ -244,5 +244,5 @@ export function optionRows(d: Item, p: RowPlan): Opt[] {
 /** Look 1117 v11 S3-7: in a project lead's tab the Decisions pane is about its place, as its chip and Team view
  *  (teamWaiting): its sessions and the owner cards of that place only; elsewhere (`place` undefined) everything. */
 export function scopeToPlace(place: string | null | undefined, sessions: Session[], owner: Decision[]) {
-  return place ? { sessions: sessions.filter((s) => s.project === place), owner: owner.filter((d) => placeOfCard(d) === place) } : { sessions, owner };
+  return place ? { place, sessions: sessions.filter((s) => s.project === place), owner: owner.filter((d) => placeOfCard(d) === place) } : { sessions, owner };
 }

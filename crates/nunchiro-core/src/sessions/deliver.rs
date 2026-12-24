@@ -327,6 +327,9 @@ impl Sessions {
             if let Some(row) = rows.iter().find(|s| s.id == joined) {
                 let again = seen && !room::hears(self, id, row);
                 let status = if again { "queued" } else { "failed" };
+                if again {
+                    self.send_meta.retried.insert(joined.clone()); // it went in once, with the head
+                }
                 send::mark_send(self, id, &joined, status)?;
             }
         }
@@ -936,6 +939,8 @@ impl Sessions {
                             s.id != row.id
                                 && s.status == "queued"
                                 && self.wake_rows.contains(&s.id)
+                                // A line dropped before goes alone: its next drop would end every line with it.
+                                && ![&row.id, &s.id].iter().any(|r| self.send_meta.retried.contains(*r))
                                 && !self.send_refused(&id, s)
                                 // Gap rule: a line the owner holds (Later, attached, typing) is not carried along.
                                 && self.gap_hold(&id, &s.id, &s.sender, s.submit, &s.content).is_none()

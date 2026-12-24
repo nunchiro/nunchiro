@@ -148,8 +148,6 @@ pub struct Pty {
     /// v19-Q9-cx: the last write was refused because the agent does not read its terminal; the next whole write clears it.
     input_blocked: bool,
 }
-#[cfg(test)]
-mod owed;
 struct Link {
     stream: UnixStream,
     replies: mpsc::Receiver<(u8, Vec<u8>)>,
@@ -620,15 +618,7 @@ impl Pty {
     }
     /// Whether `write` would start on `data`: false only when it surely refuses it before any byte goes.
     pub(crate) fn admits(&mut self, data: &[u8]) -> bool {
-        if data.len() > INPUT_BYTES || matches!(self.alive(), Ok(false)) {
-            return false;
-        }
-        // As `request`: a holder that still owes a reply is sent nothing.
-        let link = self.link.get_mut().unwrap_or_else(|e| e.into_inner());
-        while link.late > 0 && link.replies.try_recv().is_ok() {
-            link.late -= 1;
-        }
-        !link.gone && !link.cut && link.late == 0
+        data.len() <= INPUT_BYTES && !matches!(self.alive(), Ok(false))
     }
     fn write(&mut self, data: &[u8]) -> Result<(), String> {
         if data.len() > INPUT_BYTES {

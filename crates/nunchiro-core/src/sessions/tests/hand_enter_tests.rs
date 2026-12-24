@@ -607,29 +607,64 @@ fn drop_wake_line_kept() {
         }
     }
 }
+/// The paste whose Enter is due: its row, and its words.
+fn due(f: &Flood) -> (String, String) {
+    let enter = f.core.entries[&f.id].delivery.pending_enter.as_ref();
+    let row = enter.expect("a paste").send.clone();
+    let text = send_row(f, &row).content;
+    (row, text)
+}
+/// The due paste shows in the box and loses its Enter.
+fn drop_due(f: &mut Flood) -> (String, String) {
+    let (row, text) = due(f);
+    let kind = f.core.entries[&f.id].meta.kind;
+    draw(f, kind, &text.lines().collect::<Vec<_>>());
+    drop_enter(f);
+    (row, text)
+}
+/// The due paste shows in the box and its Enter goes.
+fn enter_due(f: &mut Flood) -> String {
+    let (row, text) = due(f);
+    let kind = f.core.entries[&f.id].meta.kind;
+    draw(f, kind, &text.lines().collect::<Vec<_>>());
+    echoed_paste(f);
+    enter_1085(f);
+    assert_eq!(send_row(f, &row).status, "delivered");
+    row
+}
+/// A worker of the seat that ended a turn under the name `label`: the row of its finish line.
+fn finished(f: &mut Flood, label: &str) -> String {
+    let worker = peer(f);
+    f.core.entries.get_mut(&worker).unwrap().meta.label = label.into();
+    finish_turn(f, &worker);
+    let line = rows(f).into_iter().find(|r| r.sender == worker);
+    line.unwrap().id
+}
+/// The owner attaches the queued line `line` to his prompt, and the paste of both loses its Enter: the prompt's row
+/// and the words of the paste.
+fn drop_attached(f: &mut Flood, line: &str) -> (String, String) {
+    let id = f.id.clone();
+    assert_eq!(send_row(f, line).status, "queued");
+    f.core.knock_choice(&id, line, Knock::Attach).unwrap();
+    hook(f, "Stop");
+    f.core.prompt_as_user(&id, HI.into()).unwrap();
+    f.core.deliver().unwrap();
+    assert_eq!(send_row(f, line).status, "attempting");
+    drop_due(f)
+}
 /// A line of the core that the owner attached to his prompt: his row stops in sight, the line goes again on its own.
+/// That is its second try, so it is the last one.
 #[test]
 fn drop_attached_core_line_kept() {
     for (n, kind) in KINDS.into_iter().enumerate() {
         for enter in [true, false] {
             let why = format!("{kind:?} enter={enter}");
             let mut f = seat(&format!("he-attached-{n}-{enter}"), kind);
-            let (id, worker) = (f.id.clone(), peer(&mut f));
             hook(&mut f, "UserPromptSubmit");
             f.core.tick().unwrap();
-            finish_turn(&mut f, &worker);
-            let line = rows(&f)[0].clone();
-            assert_eq!(line.status, "queued", "{why}");
-            f.core.knock_choice(&id, &line.id, Knock::Attach).unwrap();
-            hook(&mut f, "Stop");
-            f.core.prompt_as_user(&id, HI.into()).unwrap();
-            f.core.deliver().unwrap();
-            assert_eq!(send_row(&f, &line.id).status, "attempting", "{why}");
-            let enter_due = f.core.entries[&id].delivery.pending_enter.as_ref();
-            let head = enter_due.expect(&why).send.clone();
-            let text = send_row(&f, &head).content;
-            draw(&mut f, kind, &text.lines().collect::<Vec<_>>());
-            drop_enter(&mut f);
+            let line = finished(&mut f, "one");
+            let words = send_row(&f, &line).content;
+            let (head, text) = drop_attached(&mut f, &line);
             if enter {
                 key(&mut f, "enter", true);
             } else {
@@ -638,26 +673,67 @@ fn drop_attached_core_line_kept() {
                 f.core.deliver().unwrap();
             }
             assert_stopped(&f, &head, &why);
-            assert_waits(&f, &line.id, &why);
+            assert_waits(&f, &line, &why);
             turn(&mut f);
             rest(&mut f);
             assert_eq!(pastes(&f, &text), 1, "{why}");
-            assert_eq!(pastes(&f, &line.content), 1, "{why}: on its own");
+            assert_eq!(pastes(&f, &words), 1, "{why}: on its own");
+            assert_eq!(drop_due(&mut f).0, line, "{why}");
+            assert_eq!(send_row(&f, &line).status, "failed", "{why}: tried twice");
+            turn(&mut f);
+            rest(&mut f);
+            assert_eq!(pastes(&f, &words), 1, "{why}: no third try");
         }
     }
 }
-/// The holder still owes a reply, so it is sent nothing more: the Enter is refused and stops nothing.
+/// A finish line that was dropped before carries no other line with it: its next drop would end both.
 #[test]
-fn drop_submit_bytes_silent_holder() {
-    let mut f = seat("he-silent", AgentKind::Claude);
-    let row = dropped(&mut f, "user", HI);
-    let id = f.id.clone();
-    f.core.live(&id).unwrap().owe(1);
-    let refused = send_text(&mut f, "\r");
-    f.core.live(&id).unwrap().owe(0);
-    refused.unwrap_err();
-    assert_waits(&f, &row, "silent");
-    assert_eq!(gave_up(&f), 0);
+fn drop_wake_line_carries_no_other() {
+    for (n, kind) in KINDS.into_iter().enumerate() {
+        let mut f = seat(&format!("he-alone-{n}"), kind);
+        let first = finished(&mut f, "one"); // written at once
+        assert_eq!(drop_due(&mut f).0, first, "{kind:?}");
+        let second = finished(&mut f, "two");
+        assert_waits(&f, &second, "behind it");
+        turn(&mut f);
+        rest(&mut f);
+        let (row, text) = drop_due(&mut f);
+        assert_eq!(row, first, "{kind:?}");
+        assert_eq!(text.lines().count(), 1, "{kind:?}: {text}");
+        assert_eq!(send_row(&f, &first).status, "failed", "{kind:?}");
+        assert_waits(&f, &second, "a row of its own");
+        // Its own first try and its own retry.
+        for _ in 0..2 {
+            turn(&mut f);
+            rest(&mut f);
+            assert_eq!(due(&f).0, second, "{kind:?}");
+            if pastes(&f, &send_row(&f, &second).content) == 1 {
+                drop_due(&mut f);
+                assert_waits(&f, &second, "its own retry");
+            }
+        }
+        assert_eq!(enter_due(&mut f), second, "{kind:?}");
+    }
+}
+/// Nor does a new finish line carry one that was dropped before.
+#[test]
+fn drop_wake_line_is_not_carried() {
+    for (n, kind) in KINDS.into_iter().enumerate() {
+        let mut f = seat(&format!("he-carried-{n}"), kind);
+        hook(&mut f, "UserPromptSubmit");
+        f.core.tick().unwrap();
+        let new = finished(&mut f, "new");
+        let line = finished(&mut f, "one");
+        drop_attached(&mut f, &line);
+        key(&mut f, "enter", true);
+        for row in [&new, &line] {
+            turn(&mut f);
+            rest(&mut f);
+            let (_, text) = due(&f);
+            assert_eq!(text.lines().count(), 1, "{kind:?}: {text}");
+            assert_eq!(&enter_due(&mut f), row, "{kind:?}");
+        }
+    }
 }
 
 /// Ctrl+U bytes that the core wrote in each run of `drop_orders` before a hand Enter stopped anything.

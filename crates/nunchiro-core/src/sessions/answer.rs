@@ -464,11 +464,11 @@ impl Sessions {
                 let applied = (yes && !unreadable).then(|| {
                     ledger.set_rule(place, |p| {
                         let file = playbook::read_text(place).map(|t| playbook::hash(&t));
-                        let next = playbook::approved(p, text)?;
-                        if file.as_ref() != Some(hash) || playbook::change_list(p, &next) != *full {
-                            return Err(CARD_CHANGED.into());
-                        }
-                        *p = next;
+                        let same = |next: &_| {
+                            file.as_ref() == Some(hash) && playbook::change_list(p, next) == *full
+                        };
+                        let next = playbook::approved(p, text).ok().filter(same);
+                        *p = next.ok_or(CARD_CHANGED)?;
                         Ok(())
                     })
                 });

@@ -731,6 +731,52 @@ fn a_card_from_before_a_change_of_the_rules_applies_nothing() {
     }
 }
 
+/// The user's own judge may hold a character that no card may bring in: once it is not in force, the old card's text
+/// fails that check, and the card must still end.
+#[test]
+fn an_old_card_whose_text_is_refused_now_can_still_be_answered() {
+    let (home, mut core, _) = timed("interactive", true);
+    let ledger = crate::ledger::Ledger::open(&home);
+    let judge = |text: &str| {
+        ledger
+            .set_rule(&home, |p| {
+                p.judge = Some(text.into());
+                Ok(())
+            })
+            .unwrap()
+    };
+    crate::playbook::written(&home, &judge("make\u{200B} check"));
+    let file = crate::playbook::path(&home);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("small_fixes = true", "small_fixes = false"),
+    )
+    .unwrap();
+    core.playbook_check(&home).unwrap();
+    let old = core.queue.owner_items().remove(0);
+    let rules = judge("make test");
+    let refused = core
+        .answer(&old.id, queue::Answer::AllowOnce, true)
+        .unwrap_err();
+    assert!(refused.contains("changed after this card"), "{refused}");
+    assert_eq!(ledger.place(&home), rules, "nothing applied");
+    let cards = core.queue.owner_items();
+    assert_eq!(cards.len(), 1);
+    assert_ne!(cards[0].id, old.id, "the old card went");
+    // The new one shows a file that cannot be used: its answer writes the file back from the rules in force.
+    core.answer(&cards[0].id, queue::Answer::AllowOnce, true)
+        .unwrap();
+    assert!(core.queue.owner_items().is_empty());
+    assert_eq!(ledger.place(&home), rules);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("make test")
+    );
+    done(core, home);
+}
+
 #[test]
 fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
     use crate::liveness::shadow::{FEATURE, Mode};

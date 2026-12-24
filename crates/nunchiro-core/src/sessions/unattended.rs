@@ -114,7 +114,9 @@ impl Sessions {
             return false; // a change of the agent's mode, as to leave a plan, is the owner's
         }
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let task = ledger.of_seat(&item.session_id);
+        let Ok(task) = ledger.standing(&item.session_id) else {
+            return false; // a ledger that does not read is not "no task": the next pass looks again
+        };
         if task
             .as_ref()
             .is_some_and(|t| t.custody.holder == CustodyHolder::Owner)

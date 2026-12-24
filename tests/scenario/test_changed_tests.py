@@ -3,6 +3,7 @@
 spaces, and the replay of the merge-queue Rust failures that led to the script (run against this checkout's tests)."""
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -84,6 +85,79 @@ class ModulePath(unittest.TestCase):
                 crate = "nunchiro" if path.startswith("crates/nunchiro/") else "nunchiro-core"
                 self.assertTrue(e == "all()" or f"package({crate}) & test(/^{top}::/)" in e, r.stdout)
                 self.assertNotIn("turnover::/", e)
+
+
+RUST_FN = re.compile(r"( *)(?:pub(?:\([a-z]+\))? )?(?:(?:async|const|unsafe) )*fn (\w+)")
+FOLDER = r'"(?:[\w./-]*/)?(?:src|Sources)(?:/[\w/-]+)?"'  # a path literal that ends in a folder, not in a file name
+
+
+def folder_scans(text):
+    """[(line index, indent, name)] of the #[test] functions that read a folder of the checkout's own source: the body, or a
+    function of the same file it calls, starts at CARGO_MANIFEST_DIR and walks a source folder or names one of another
+    crate or language. A helper in another file is not followed; rustfmt's layout gives where a function ends."""
+    lines, fns = text.splitlines(), []
+    for i, line in enumerate(lines):
+        m = RUST_FN.match(line)
+        if m:
+            end = i if line.endswith("}") else next((j for j in range(i, len(lines)) if lines[j] == m[1] + "}"), i)
+            head = i
+            while head and lines[head - 1].strip() and not lines[head - 1].endswith(("{", "}", ";")):
+                head -= 1
+            code = "\n".join(l for l in lines[i:end + 1] if not l.lstrip().startswith("//"))
+            fns.append((i, m[1], m[2], m[1] + "#[test]" in lines[head:i], code))
+    out = []
+    for i, indent, name, is_test, code in fns:
+        seen, more = {name}, is_test
+        while more:
+            called = set(re.findall(r"\b(\w+)\(", code)) - seen
+            more = [f[4] for f in fns if f[2] in called]
+            seen |= called
+            code = "\n".join([code, *more])
+        if is_test and "CARGO_MANIFEST_DIR" in code and (
+                "read_dir(" in code and re.search(FOLDER, code) or re.search(FOLDER.replace('"', r'"\.\./\.\./', 1), code)):
+            out.append((i, indent, name))
+    return out
+
+
+class SourceScans(unittest.TestCase):
+    """The tests that read whole source folders: no changed file names them, so a table holds them."""
+
+    def test_the_table_holds_every_rust_test_that_reads_a_source_folder(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(ROOT)
+        mod = load()
+        tree, found = mod.Tree(), set()
+        for f in tree.tests + tree.srcs:
+            for i, indent, name in folder_scans(tree.text[f]):
+                if f in tree.tests:
+                    crate, segs = f.split("/")[1], [mod.stem(f)] if f in tree.joined else []
+                else:
+                    crate, segs = mod.module_of(f)
+                if indent:  # inside `mod tests {`
+                    segs = segs + [re.findall(r"^mod (\w+) \{", "\n".join(tree.text[f].splitlines()[:i]), re.M)[-1]]
+                found.add((crate, "::".join([*segs, name])))
+        self.assertEqual({(crate, name) for _, crate, name in mod.SCANS}, found,
+                         "SCANS in scripts/changed-tests.py must list each Rust test that reads a source folder")
+        for paths, _, name in mod.SCANS:
+            for p in paths:
+                self.assertTrue(os.path.exists(p), f"{name}: {p} moved")
+        for s in mod.SCENARIO_SCANS:
+            self.assertTrue(os.path.isfile(s), s)
+
+    def test_a_file_in_a_scanned_folder_chooses_the_scan(self):
+        tmp = tempfile.mkdtemp(prefix="changed-tests-scans-")
+        self.addCleanup(shutil.rmtree, tmp)
+        listing = os.path.join(tmp, "files.txt")
+        for path, name in ((f"{CORE}/src/machines/transport.rs", "process::tests::core_commands_are_made_by_command"),
+                           ("crates/nunchiro/src/hook.rs", "gate_memory_tests::no_gate_reads_bot_memory"),
+                           ("helper/Sources/New.swift", "hands::gate_tests::every_write_call_of_the_helper_asks_its_gate"),
+                           ("web/src/widgets/api.ts", "widgets_run::widgets_api_enumeration")):
+            with self.subTest(path=path):
+                with open(listing, "w") as f:
+                    f.write(path + "\n")
+                out = run(ROOT, "--print", "--files-from", listing, "--diff-from", os.devnull).stdout
+                self.assertIn(f"(package(nunchiro-core) & test(={name}))", expression(out))
+                self.assertIn("tests/scenario/test_outbound_hosts.py", out)
 
 
 class Fixture(unittest.TestCase):
@@ -274,11 +348,29 @@ class Fixture(unittest.TestCase):
         self.change(f"{CORE}/tests/other.rs")
         self.assertIn("blind spots:", self.choose())
         self.git("reset", "-q", "--hard", "main")
-        self.change("web/src/widgets/api.ts")  # no Rust file names it, yet a Rust test may walk its folder
+        self.change("web/src/other/api.ts")  # no Rust file names it
         out = self.choose()
         self.assertEqual(expression(out), "none", out)
         self.assertIn("blind spots:", out)
         self.assertIn("no Rust test chosen; the merge queue runs all", out)
+
+    def test_pre_pr_runs_the_source_scans_when_the_whole_set_is_chosen(self):
+        scripts = ("pre-pr.sh", "changed-tests.py", "test.sh", "check-messages.sh", "check-app.sh")
+        stubs = {".github/scripts/ratchets.py": "", ".github/scripts/web-core.sh": ""}
+        for name in scripts:
+            with open(os.path.join(ROOT, "scripts", name)) as f:
+                stubs["scripts/" + name] = f.read()
+        self.on_main(stubs)
+        self.change("Cargo.toml")
+        env, log = self.fakes()
+        base = {k: v for k, v in os.environ.items() if not k.startswith("NUNCHIRO_")}
+        r = subprocess.run(["sh", "scripts/pre-pr.sh", "main"], cwd=self.dir, capture_output=True, text=True,
+                           env={**base, **env})
+        with open(log) as f:
+            runs = [l for l in f if "nextest run" in l]
+        self.assertEqual(len(runs), 1, r.stdout + r.stderr)
+        self.assertIn("test(=process::tests::core_commands_are_made_by_command)", runs[0])
+        self.assertIn("the merge queue runs it", r.stdout)
 
     def test_uncommitted_changes_skip_the_short_cuts(self):
         self.change("web/src/chat/Card.tsx")  # web-only when committed alone

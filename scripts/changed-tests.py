@@ -22,6 +22,8 @@ Window code: scripts/web-only.sh and scripts/docs-only.sh exit 0 means no Rust t
 quoted labels match a changed web/src folder or nearby i18n key (and the changed specs) are printed with the core-set entries among them, run with --web.
 scripts/check-app.sh --needed says when the app crate check applies; printed, run with --app.
 Scenario tests: the tests/scenario/test_*.py that name a changed path or file name (or import a changed helper).
+Tests that read whole source folders, which no changed file names: SCANS (Rust, by the folders each reads; all of them
+on a `scans:` line when the choice is the whole set) and SCENARIO_SCANS (scenario tests, with every change).
 Blind spots: printed with every choice (BLIND below).
 """
 import argparse, json, os, re, subprocess, sys, time
@@ -37,8 +39,27 @@ MOD_DECL = re.compile(r'(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([a-z]+\))?\s
 BLIND = ("not chosen: a test that reaches a changed module only through another module (no call graph); items a macro "
          "makes; behaviour that crosses the socket beyond src/api (a core change that breaks a CLI test in the other "
          "crate); window specs that reach a changed file through another one unless they hold a label the change sits "
-         "next to; a Rust test that walks a folder (no file name to match, e.g. web/src/widgets). The merge queue runs "
-         "everything.")
+         "next to; a Rust test that reads one named source file of another module. The merge queue runs everything.")
+CORE_SRC = "crates/nunchiro-core/src/"
+# (paths a test reads, crate, test name). tests/scenario/test_changed_tests.py fails when a Rust test that reads a source
+# folder is missing here.
+SCANS = (
+    ((CORE_SRC,), "nunchiro-core", "process::tests::core_commands_are_made_by_command"),
+    ((CORE_SRC,), "nunchiro-core", "sessions::tests::internal_launch_tests::every_start_site_is_listed"),
+    ((CORE_SRC, "crates/nunchiro/src/hook.rs", "crates/nunchiro-safety/src/"), "nunchiro-core",
+     "gate_memory_tests::no_gate_reads_bot_memory"),
+    ((CORE_SRC,), "nunchiro-core", "libs::core_makes_no_other_network_call"),
+    ((CORE_SRC,), "nunchiro-core", "pr_live::core_makes_no_other_network_call"),
+    ((CORE_SRC + "http/",), "nunchiro-core", "http_auth::server_never_binds_beyond_loopback"),
+    (("helper/Sources/",), "nunchiro-core", "hands::gate_tests::every_job_of_the_helper_is_in_the_table"),
+    (("helper/Sources/",), "nunchiro-core", "hands::gate_tests::every_write_call_of_the_helper_asks_its_gate"),
+    (("web/src/widgets/", "web/src/webwidgets/", "web/src/approval/PermissionSheet.tsx"), "nunchiro-core",
+     "widgets_run::widgets_api_enumeration"),
+    (("crates/nunchiro-safety/src/", "crates/nunchiro-vocab/src/"), "nunchiro-safety",
+     "purity_proof_bans_unsafe_and_io"),
+)
+SCENARIO_SCANS = tuple(f"tests/scenario/test_{n}.py" for n in (
+    "no_inline_skips", "outbound_hosts", "rust_no_ignored", "rust_test_files"))
 LABEL_USE = re.compile(r"""\bt\(\s*['"]([\w.-]+)['"]""")
 LABEL_TEXT = re.compile(r"""^\s*['"]([\w.-]+)['"]\s*:\s*(['"])(.+?)\2\s*,?\s*$""")
 COMMON = 15  # a label more specs than this hold cannot tell them apart
@@ -209,6 +230,12 @@ def choose_rust(files, diffs, tree, say):
     return " | ".join(f"({t})" if "&" in t else t for t in terms) or "none"
 
 
+def scans(files=None):
+    """The terms of the SCANS that read one of `files`; of all SCANS without `files`."""
+    return [f"(package({crate}) & test(={name}))" for paths, crate, name in SCANS
+            if files is None or any(f.startswith(paths) for f in files)]
+
+
 def hunk_lines(diff):
     """{path: changed lines and their context lines} of a unified diff."""
     out, cur = {}, None
@@ -276,7 +303,7 @@ def choose_web(files, diff="", say=print):
 
 
 def choose_scenario(files):
-    out = set()
+    out = {s for s in SCENARIO_SCANS if os.path.isfile(s)}
     for s in sorted(Path("tests/scenario").glob("test_*.py")) if Path("tests/scenario").is_dir() else []:
         s = str(s)
         t = Path(s).read_text(errors="replace")
@@ -350,6 +377,11 @@ def main():
         rust = "none"
     else:
         rust = choose_rust(files, file_diffs(diff), Tree(), say)
+    if rust == "all()":
+        print("scans: " + " | ".join(scans()))
+    elif scans(files):
+        print(f"  {len(scans(files))} test(s) that read a whole source folder with a changed file (SCANS)")
+        rust = " | ".join(([] if rust == "none" else [rust]) + scans(files))
     print(f"nextest: {rust}")
     specs, core = choose_web(files, diff)
     print("web: " + (" ".join(specs) or "none"))

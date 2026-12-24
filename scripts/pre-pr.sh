@@ -4,8 +4,9 @@
 # ratchets run beside the other checks. It runs tests and changes no tracked file.
 #   sh scripts/pre-pr.sh [--web] [<base ref>]
 # Base default: github/main when a `github` remote exists (origin may be a private mirror), else origin/main.
-# Rust: the chosen tests run, unless changed-tests chose the whole set (the merge queue runs that). --web also runs the
-# window specs it chose (they build the core: minutes); use it when the change touches web/src.
+# Rust: the chosen tests run; when changed-tests chose the whole set, only the tests that read whole source folders run
+# here (its `scans:` line) and the merge queue runs the rest. --web also runs the window specs it chose (they build
+# the core: minutes); use it when the change touches web/src.
 # Exit 1 when a check failed, 2 on a usage error. CI does not call it.
 set -u
 web=0
@@ -53,7 +54,10 @@ scenario=$(sed -n 's/^scenario: //p' "$tmp/chosen")
 specs=$(sed -n 's/^web: //p' "$tmp/chosen" | sed 's#web/tests/##g')
 case $rust in
   '' | none) ;;
-  'all()') echo "pre-pr: Rust not run here: changed-tests chose the whole set (the merge queue runs it)" ;;
+  'all()')
+    echo "pre-pr: changed-tests chose the whole Rust set: only the source scans run here (the merge queue runs it)"
+    step "source-scan Rust tests" sh scripts/test.sh cargo nextest run --config-file scripts/nextest.toml \
+      -E "$(sed -n 's/^scans: //p' "$tmp/chosen")" ;;
   *) step "chosen Rust tests" sh scripts/test.sh cargo nextest run --config-file scripts/nextest.toml -E "$rust" ;;
 esac
 # One test file or spec a word: the repository's test paths hold no spaces.

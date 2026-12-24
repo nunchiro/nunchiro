@@ -107,3 +107,84 @@ fn an_acp_mode_switch_is_never_refused() {
     until(&mut core, "the agent got the text", &|_| heard());
     let _ = core.handle(Request::Stop);
 }
+
+/// The refusal holds the ledger's lock, so no channel may take that lock again on its way.
+#[test]
+fn a_tool_permission_on_an_open_task_is_refused_over_each_channel() {
+    for channel in ["hook", "screen", "acp"] {
+        let (mut core, id, home) = if channel == "acp" {
+            let home = scratch("unanswered-task-acp");
+            let mut core = Sessions::open(&home).unwrap();
+            let project = fs::canonicalize(&home).unwrap();
+            let (id, _) = next_switch_tests::start_fake_acp(&home, &project, &mut core, &[]);
+            let text = format!("edit:{}", project.join("edited").display());
+            let send = SessionReq::AgentSend {
+                id: id.clone(),
+                text,
+            };
+            core.handle(Request::Session(send)).unwrap();
+            (core, id, home)
+        } else {
+            let drawn = if channel == "screen" {
+                dialog_after(0)
+            } else {
+                vec![]
+            };
+            let body = "cat > got <&0 &\ncat burst\n";
+            let (mut core, id, home) = launch_script("unanswered-task", &drawn, body);
+            core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Claude;
+            if channel == "hook" {
+                core.handle(Request::Session(SessionReq::Hook {
+                    id: id.clone(),
+                    event: "PermissionRequest".into(),
+                    payload: serde_json::json!({
+                        "tool_name": "Bash",
+                        "tool_input": {"command": "rm -r build"},
+                        "nunchiro_event_id": "ev",
+                        "nunchiro_hold": true,
+                    }),
+                }))
+                .unwrap();
+                let now = queue::now_ms();
+                core.queue.connect(now);
+                assert!(core.queue.begin_hook("ev", now));
+                assert!(core.queue.hold_hook_for(Some(&id), "ev", now));
+            }
+            (core, id, home)
+        };
+        let project = core.entries[&id].meta.project.clone();
+        let ledger = crate::ledger::Ledger::open(&home);
+        ledger
+            .set_rule(&project, |p| {
+                p.deny_after_min = Some(15);
+                p.auto = true;
+                Ok(())
+            })
+            .unwrap();
+        let (task, _) = ledger.make(&project, None, "x", &[], true, 1).unwrap();
+        ledger
+            .seat_on(&task.id, &id, "Builder", None, 1, &|_| true)
+            .unwrap();
+        for _ in 0..500 {
+            if !core.queue.items_of(&id).is_empty() {
+                break;
+            }
+            core.tick().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let at = core.queue.items_of(&id).remove(0).observed_at + 15 * 60_000;
+        let (ended, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let raised = core.unattended_denies(at);
+            let _ = ended.send((core, raised));
+        });
+        let (mut core, raised) = end
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("{channel}: the refusal waits for its own lock"));
+        assert_eq!(raised.len(), 1, "{channel}");
+        assert!(raised[0].1.contains("denied it"), "{channel}: {raised:?}");
+        assert!(core.queue.items_of(&id).is_empty(), "{channel}");
+        let _ = fs::write(home.join("stop"), "");
+        let _ = core.handle(Request::Stop);
+    }
+}

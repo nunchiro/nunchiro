@@ -118,7 +118,7 @@ export const en = {
   'lead.coord.from': 'Lead from a session',
   'lead.coord.gone': 'No session leads {project} now.',
   'lead.rules.cardReview': 'Review all changes',
-  'lead.rules.cardChanged': 'The rules file changed after this card was shown. A new card shows it now.',
+  'lead.rules.cardChanged': 'The rules or their file changed after this card was shown. A new card shows it now.',
   'lead.coord.fromAny': 'Lead from…',
   'lead.coord.cmd': 'Lead from this session',
   'lead.coord.stop': 'Stop leading',

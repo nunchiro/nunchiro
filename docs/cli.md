@@ -1215,15 +1215,21 @@ that no one answered in the same time is refused too: first the project's room g
 program when it is known, and the task's number, never a session's name; then the agent hears that the action is still
 not allowed and goes on with other work. Without that line nothing is refused, a prompt that is only on the agent's
 screen stays, and nothing is ever allowed by time. Such a request of a Claude session waits for you also while no window
-is open, at most four at once; they take none of the places in which requests with an open window wait. The profile
+is open, at most four at once; they take none of the places in which requests with an open window wait.
+
+This refusal is also a setting of its own: `deny_after_min = N` (1 to 1440) in the table `[unattended]` of
+`.nunchiro/playbook.toml` starts it in every profile, once you say yes on the Decisions card, and starts nothing else of
+the `unattended` profile. After N minutes without an answer, a waiting permission or outward request of any session in
+the project is refused, also in a session that you work in by hand. Without a value `unattended` refuses after 10
+minutes and the other profiles never refuse. It needs `auto_advance = true`, as every policy does. The refusal
 never denies an Outbox card, a plan, a change of an ACP agent's mode, a question, a dialog, folder trust, a sign-in, a merge card or a request of a
 task that you took. A place with auto-advance off runs no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
 card. When a row reaches its `max`, the item reads `needs_you` with the reason. Policy actions use the lead's
 request path as `policy:<place>`, within the coordinator's limits.
 
 ### `nunchiro task policy list [--project DIR]`
-Owner-only. Prints each place's profile, the policy rows in force (bundle or playbook), who runs them, and the
-unattended deny time.
+Owner-only. Prints each place's profile, the policy rows in force (bundle or playbook), who runs them, and, in every
+profile where one is in force, the time after which a waiting permission or outward request is refused.
 
 ### `nunchiro task prove <id>`
 Runs the place's configured judge in the `judge.rs` sandbox at the item's current clean revision (off the ledger lock) and atomically stores `Receipt { by: Core }` on the item. Required before agent closes when the place rule `proof` is set to `core`.

@@ -866,7 +866,10 @@ fn a_secret_over_a_cut_is_not_shown() {
     assert!(shown[0].contains("; last message: \"xxx"), "{shown:?}");
     assert_eq!(shown[1], "worker w1 ended a turn; last message: \"Ready.\"");
     assert_eq!(shown[2], PLAIN, "no whole line to mask");
-    assert!(shown[3].contains("; last message: \"Key ["), "{shown:?}");
+    assert!(
+        shown[3].ends_with("; last message: \"Key «redacted»\""),
+        "{shown:?}"
+    );
 }
 
 /// The first line with words, in any alphabet; nothing in it closes the quotes.

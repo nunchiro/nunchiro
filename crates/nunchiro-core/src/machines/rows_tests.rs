@@ -88,7 +88,7 @@ fn the_receiver_holds_the_same_rows_after_every_kind_of_change() {
     );
     let grown = session("a", 2, &["one", "more"]);
     let named = labelled(session("b", 5, &[]), "second");
-    let steps: [(&str, Vec<Session>, &[&str]); 7] = [
+    let steps: [(&str, Vec<Session>, &[&str]); 8] = [
         ("start", vec![a.clone(), b.clone()], &["sessions"]),
         ("nothing", vec![a.clone(), b.clone()], &[]),
         ("a row's state", vec![a, named.clone()], &["row"]),
@@ -103,7 +103,16 @@ fn the_receiver_holds_the_same_rows_after_every_kind_of_change() {
             vec![grown.clone(), named.clone(), c.clone()],
             &["sessions"],
         ),
-        ("another order", vec![c, named, grown], &["sessions"]),
+        (
+            "another order",
+            vec![c.clone(), named, grown.clone()],
+            &["sessions"],
+        ),
+        (
+            "another id in the middle",
+            vec![c, session("d", 1, &[]), grown],
+            &["sessions"],
+        ),
     ];
     for (what, rows, types) in steps {
         assert_eq!(link.check(&rows), types, "{what}");

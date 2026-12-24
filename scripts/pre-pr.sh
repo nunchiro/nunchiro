@@ -48,6 +48,18 @@ step "cargo fmt --all --check" cargo fmt --all --check
 step "web typecheck" pnpm --dir web typecheck
 step "page-free web specs" env WEB_CORE_LIST=.github/scripts/page-free.txt \
   sh .github/scripts/web-core.sh --config ../.github/scripts/page-free.config.ts
+# The app check compares the licence notices with the lock files, and it runs only in the merge queue. The same inputs
+# (the list in check-app.sh) decide here. The generator works offline, so every locked crate is fetched first.
+notices() {
+  cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml &&
+    sh scripts/gen-notices.sh --check
+}
+sh scripts/check-app.sh --needed "$base" > "$tmp/needed" 2>&1
+case $? in
+  0) step "licence notices" notices ;;
+  1) ;;
+  *) failed=1; echo "pre-pr: FAIL licence notices: check-app.sh --needed"; cat "$tmp/needed" ;;
+esac
 python3 -B scripts/changed-tests.py "$base" --print > "$tmp/chosen" 2>&1 || { failed=1; cat "$tmp/chosen"; }
 rust=$(sed -n 's/^nextest: //p' "$tmp/chosen")
 scenario=$(sed -n 's/^scenario: //p' "$tmp/chosen")

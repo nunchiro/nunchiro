@@ -60,7 +60,7 @@
 114 crates/nunchiro-core/src/judge.rs::one
 110 crates/nunchiro-core/src/send_command.rs::call_in
 112 crates/nunchiro-core/src/waiting/screen.rs::Screen::csi
-107 crates/nunchiro-core/src/machines/channel.rs::stream
+106 crates/nunchiro-core/src/machines/channel.rs::stream
 110 crates/nunchiro-core/src/problems.rs::ended
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
 105 crates/nunchiro-core/src/widgets/act.rs::web_act

@@ -18,6 +18,7 @@ pub mod read_only;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
 pub mod routes;
+pub mod rows;
 pub(crate) mod settings; // SET-2
 pub mod share; // ticket 1050
 pub mod tailscale;

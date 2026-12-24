@@ -129,6 +129,25 @@ pub fn located_within(to: &str) -> Result<String, String> {
         located(p.to_str().unwrap_or_default())
     })
 }
+/// The ones of `files` that are not in `project`, on the same bounded checks; `None`: the folder itself is not there. A
+/// disk that does not answer tells nothing, so no file counts as gone. The check has a place of its own: the folder's
+/// check in Settings never reads as offline because this one runs.
+pub(crate) fn gone_within(project: &Path, files: Vec<String>) -> Option<BTreeSet<String>> {
+    let root = project.to_path_buf();
+    let place = project.join("cited files");
+    bounded(
+        &place,
+        FOLDER_CHECK_BOUND,
+        Some(BTreeSet::new()),
+        move |_| {
+            #[cfg(test)]
+            stall(&root);
+            use std::io::ErrorKind::{NotADirectory, NotFound};
+            let gone = |p: &Path| matches!(p.symlink_metadata(), Err(e) if matches!(e.kind(), NotFound | NotADirectory));
+            (!gone(&root)).then(|| files.into_iter().filter(|f| gone(&root.join(f))).collect())
+        },
+    )
+}
 /// `check` of `project` on its own thread in a `RUNNING` place, waited on for at most `bound`; `busy` when it is not
 /// started or not done in time.
 fn bounded<T: Clone + Send + 'static>(

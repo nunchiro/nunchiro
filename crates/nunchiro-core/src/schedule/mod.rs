@@ -1646,6 +1646,7 @@ pub(crate) fn spawn(
     std::thread::Builder::new()
         .name("schedule".into())
         .spawn(move || {
+            let mut passes = 0u32;
             while !stopping.load(Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(1000));
                 if let Ok(mut sessions) = registry.lock() {
@@ -1668,8 +1669,13 @@ pub(crate) fn spawn(
                         &home,
                         crate::queue::now_ms(),
                         crate::ledger::lessons::folder_is_there,
-                    )
+                    )?;
+                    if passes.is_multiple_of(5) {
+                        crate::ledger::lessons::look(&home);
+                    }
+                    Ok::<_, String>(())
                 });
+                passes = passes.wrapping_add(1);
             }
         })
 }

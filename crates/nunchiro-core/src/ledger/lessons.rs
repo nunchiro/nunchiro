@@ -12,8 +12,10 @@ use super::redact::sanitize_line;
 use super::{Ledger, Lesson, Task, TaskAsk, View, Who, ops};
 use crate::notes::{self, Note, Notes, Scope, Stored};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 const BYTES_MAX: usize = 1 << 20;
 const WAITING_MAX: usize = 200;
@@ -117,6 +119,14 @@ impl Stored {
     fn item(&mut self, id: &str) -> Option<&mut Item> {
         let mut items = self.weeks.iter_mut().flat_map(|w| &mut w.items);
         items.find(|i| i.id == id)
+    }
+
+    /// The lesson of an item: as it was at the answer, or as it waits.
+    fn lesson<'a>(&'a self, i: &'a Item) -> Option<&'a Entry> {
+        match &i.answer {
+            Some(a) => Some(&a.entry),
+            None => self.waiting.iter().find(|e| e.id == i.id),
+        }
     }
 
     /// The note `id` was used again or edited: it is the user's own now, and no undo takes it away.
@@ -545,6 +555,144 @@ pub(super) fn drop_tasks(home: &Path, tasks: &[String]) {
     if let Err(e) = left {
         eprintln!("lessons of dropped tasks not removed: {e}");
     }
+}
+
+/// The week of one project, as this Mac's window shows it. It goes to the window beside its owner items and not as one of
+/// them: an older window counts every owner item as waiting, also one that it cannot show, and leaves out a field that it
+/// does not know.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct WeekCard {
+    pub project: PathBuf,
+    pub made: u64,
+    pub lessons: Vec<WeekLesson>,
+    /// How many wait in this project, those of the week too.
+    pub waiting: usize,
+    /// The list of all projects takes no proposal now.
+    pub full: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct WeekLesson {
+    pub id: String,
+    /// Every press on it names this number.
+    pub no: u32,
+    pub state: WeekState,
+    pub text: String,
+    pub task: String,
+    /// None: the ledger has the task no more.
+    pub title: Option<String>,
+    pub role: String,
+    pub at: u64,
+    pub evidence: Option<String>,
+    pub outside: Outside,
+    pub cites: Option<String>,
+    /// The cited file was not there at the last look, so no brief has the lesson.
+    pub missing: bool,
+    /// Kept, and an undo leaves the note: it was there before, or somebody used or edited it since.
+    pub note_stays: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WeekState {
+    Waits,
+    Kept,
+    /// Also when the note of a yes was removed since.
+    NotKept,
+}
+
+/// What the last `look` said of each project: its cited files that are gone, or None when its folder is not there.
+static SEEN: Mutex<BTreeMap<PathBuf, Option<BTreeSet<String>>>> = Mutex::new(BTreeMap::new());
+
+fn seen() -> MutexGuard<'static, BTreeMap<PathBuf, Option<BTreeSet<String>>>> {
+    SEEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Asks the disk about each project of a week and the files that its lessons cite. Only the core's regular pass calls it,
+/// off every lock: a disk that hangs costs that pass one bounded wait.
+pub(crate) fn look(home: &Path) {
+    let Ok(s) = Notes::open(home).read() else {
+        return;
+    };
+    for w in s.weeks.iter().filter(|w| !w.items.is_empty()) {
+        let cited = w
+            .items
+            .iter()
+            .filter_map(|i| s.lesson(i)?.lesson.cites.clone());
+        let now = crate::tree::gone_within(&w.project, cited.collect());
+        if seen().insert(w.project.clone(), now.clone()) != Some(now) {
+            notes::moved(home);
+        }
+    }
+}
+
+/// The week of each project that still shows something, from one reading of the file and the last `look`.
+pub(crate) fn week_cards(home: &Path) -> Vec<WeekCard> {
+    let Ok(s) = Notes::open(home).read() else {
+        return vec![];
+    };
+    if s.weeks.iter().all(|w| w.items.is_empty()) {
+        return vec![];
+    }
+    let tasks = Ledger::open(home).list().unwrap_or_default();
+    let (seen, full) = (seen(), full(&s.waiting));
+    let shown = |i: &Item, gone: &BTreeSet<String>| {
+        let e = s.lesson(i)?;
+        let kept = i.answer.as_ref().and_then(|a| a.kept.as_ref());
+        let note = kept.and_then(|k| s.notes.iter().find(|n| n.id == k.note));
+        // Only a note of the project is left out of the briefs with its file.
+        let here = note.is_none_or(|n| matches!(n.scope, Scope::Project { .. }));
+        let title = tasks.iter().find(|t| t.id == e.task);
+        Some(WeekLesson {
+            id: i.id.clone(),
+            no: i.no,
+            state: match (&i.answer, note) {
+                (None, _) => WeekState::Waits,
+                (_, Some(_)) => WeekState::Kept,
+                _ => WeekState::NotKept,
+            },
+            text: e.lesson.text.clone(),
+            task: e.task.clone(),
+            title: title.map(|t| t.title.clone()),
+            role: e.lesson.role.clone(),
+            at: e.lesson.at,
+            evidence: e.evidence.clone(),
+            outside: e.outside,
+            cites: e.lesson.cites.clone(),
+            missing: here && e.lesson.cites.as_ref().is_some_and(|f| gone.contains(f)),
+            note_stays: note.is_some() && kept.is_some_and(|k| !k.own),
+        })
+    };
+    let card = |w: &Week| {
+        let gone = seen.get(&w.project)?.as_ref()?;
+        let lessons: Vec<_> = w.items.iter().filter_map(|i| shown(i, gone)).collect();
+        (!lessons.is_empty()).then(|| WeekCard {
+            project: w.project.clone(),
+            made: w.made,
+            lessons,
+            waiting: s.waiting.iter().filter(|e| e.project == w.project).count(),
+            full,
+        })
+    };
+    s.weeks.iter().filter_map(card).collect()
+}
+
+/// `week_cards` for the window's loop, which asks many times a second: read again when the notes moved, and every two
+/// seconds for the titles in the ledger.
+pub(crate) fn for_window(home: &Path) -> Vec<WeekCard> {
+    type Last = (PathBuf, u64, Instant, Vec<WeekCard>);
+    static LAST: Mutex<Option<Last>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = notes::revision(home); // before the reading: a write during it is read again
+    if let Some((of, at, when, cards)) = &*last
+        && (of.as_path(), *at) == (home, now)
+        && when.elapsed() < Duration::from_secs(2)
+    {
+        return cards.clone();
+    }
+    let cards = week_cards(home);
+    *last = Some((home.into(), now, Instant::now(), cards.clone()));
+    cards
 }
 
 /// The waiting lessons of `task`, oldest first, each with the id that answers it.

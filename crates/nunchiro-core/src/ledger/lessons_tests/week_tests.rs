@@ -823,7 +823,8 @@ fn only_the_window_answers_undoes_and_closes() {
 }
 
 #[test]
-fn over_the_socket_only_the_window_answers() {
+fn over_the_socket_only_the_window_has_the_week_and_answers_it() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
     let home = home("socket");
     let place = home.join("p");
     std::fs::create_dir_all(&place).unwrap();
@@ -832,7 +833,8 @@ fn over_the_socket_only_the_window_answers() {
     weekly(&home, 1).unwrap();
     let registry = std::sync::Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (port, token) = crate::http::spawn(&home, registry, stopping.clone()).unwrap();
+    let (port, token) = crate::http::spawn(&home, registry.clone(), stopping.clone()).unwrap();
+    look(&home);
     let mut feed = crate::http::tests::connect(port, &token);
     let send = |ws: &mut tungstenite::WebSocket<_>, frame: serde_json::Value| {
         let ws: &mut tungstenite::WebSocket<
@@ -861,11 +863,204 @@ fn over_the_socket_only_the_window_answers() {
         Some("a waiting lesson is answered in the Nunchiro window only")
     );
     assert_eq!(bytes(&home), was);
+    // The side socket, and a shell on the core's own socket, ask for the snapshot: no word of the week.
+    let ask = serde_json::json!({"id": 4, "request": {"op": "snapshot"}});
+    let side = send(&mut feed, ask).to_string();
+    let shell = Request::Session(crate::api::SessionReq::Snapshot);
+    let shell = registry.lock().unwrap().handle(shell).unwrap();
+    let shell = serde_json::to_string(&shell).unwrap();
+    for other in [side, shell] {
+        assert!(other.contains("sessions"), "{other}");
+        assert!(!other.contains("lesson_weeks") && !other.contains("\"l1\""));
+    }
     let mut window = crate::http::tests::connect(port, &token);
+    let mut pushed = |of: &dyn Fn(&serde_json::Value) -> bool| loop {
+        let said = window.read().unwrap();
+        let v = serde_json::from_str(said.to_text().unwrap_or_default());
+        if let Ok(v) = v
+            && of(&v)
+        {
+            return v;
+        }
+    };
+    let own = pushed(&|v| v["event"] == "snapshot");
+    let week = &own["lesson_weeks"][0];
+    assert_eq!(week["project"], serde_json::json!(place), "{own}");
+    assert_eq!(week["lessons"][0]["state"], "waits");
+    // What an older window reads: no item, so it counts nothing and shows no line that nobody can answer.
+    assert!(own.get("owner_decisions").is_none() && own.get("asks").is_none());
     let done = send(&mut window, serde_json::json!({"id": 3, "request": nay}));
     assert!(done.get("Ok").is_some(), "{done}");
     assert!(waiting(&home).is_empty());
+    let mut later = crate::http::tests::connect(port, &token);
+    let now = loop {
+        let said = later.read().unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(said.to_text().unwrap_or_default()).unwrap_or_default();
+        if v["event"] == "snapshot" {
+            break v;
+        }
+    };
+    let lesson = &now["lesson_weeks"][0]["lessons"][0];
+    assert_eq!(lesson["state"], "not_kept", "{now}");
     stopping.store(true, Ordering::SeqCst);
+}
+
+/// A project folder with two files, and its week: A and B name a file that is there, C one that is not.
+fn shown_week(name: &str) -> (PathBuf, PathBuf, String) {
+    let home = home(name);
+    let place = home.join("p");
+    std::fs::create_dir_all(place.join("shop")).unwrap();
+    std::fs::write(place.join("shop/tax.py"), "").unwrap();
+    let id = task_at(&home, &place, "Tax");
+    for text in ["A", "B", "C", "D", "E", "F"] {
+        let mut e = entry(&id, text, 7);
+        if text == "A" {
+            (e.evidence, e.outside) = (Some("seen".into()), Outside::Web);
+        }
+        if text == "C" {
+            e.lesson.cites = Some("shop/gone.py".into());
+        }
+        add(&home, e).unwrap();
+    }
+    weekly(&home, 40).unwrap();
+    (home, place, id)
+}
+
+#[test]
+fn the_window_gets_each_week_as_the_file_says_it() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let (home, place, task) = shown_week("cards");
+    look(&home);
+    let card = || week_cards(&home).remove(0);
+    let one = card();
+    assert_eq!(week_cards(&home).len(), 1);
+    assert_eq!((&one.project, one.made), (&place, 40));
+    assert_eq!((one.lessons.len(), one.waiting, one.full), (5, 6, false));
+    let a = WeekLesson {
+        id: "l1".into(),
+        no: no(&home, "l1"),
+        state: WeekState::Waits,
+        text: "A".into(),
+        task: task.clone(),
+        title: Some("Tax".into()),
+        role: "builder".into(),
+        at: 7,
+        evidence: Some("seen".into()),
+        outside: Outside::Web,
+        cites: Some("shop/tax.py".into()),
+        missing: false,
+        note_stays: false,
+    };
+    assert_eq!(one.lessons[0], a);
+    let state = |at: usize| {
+        let l = card().lessons.remove(at);
+        (l.state, l.note_stays)
+    };
+    for id in ["l1", "l4"] {
+        keep_it(&home, id);
+    }
+    decline(&home, "l5", no(&home, "l5")).unwrap();
+    assert_eq!(state(0), (WeekState::Kept, false));
+    assert_eq!(state(4), (WeekState::NotKept, false));
+    assert_eq!(card().waiting, 3);
+    let note = |text: &str| {
+        let all = notes(&home).into_iter();
+        all.into_iter().find(|n| n.text == text).unwrap().id
+    };
+    let edited = Notes::open(&home).edit(&note("D"), Some("D!"), None, 9);
+    edited.unwrap();
+    assert_eq!(state(3), (WeekState::Kept, true), "the user's own now");
+    Notes::open(&home).remove(&note("A")).unwrap();
+    assert_eq!(state(0), (WeekState::NotKept, false), "its note is gone");
+    // The task left the ledger: no title, and the lesson stays.
+    std::fs::remove_file(home.join("ledger.json")).unwrap();
+    assert_eq!(card().lessons[0].title, None);
+    // Closed, or not readable: nothing to show.
+    for id in ["l2", "l3"] {
+        decline(&home, id, no(&home, id)).unwrap();
+    }
+    assert_eq!(card().lessons.len(), 5, "still there for the undo");
+    let nos: Vec<u32> = items(&home).iter().map(|i| i.1).collect();
+    close_week(&home, &nos).unwrap();
+    assert!(week_cards(&home).is_empty());
+    std::fs::write(home.join("notes.json"), "{ not json").unwrap();
+    assert!(week_cards(&home).is_empty());
+}
+
+#[test]
+fn the_window_is_told_full_by_the_rule_that_refuses_a_proposal() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let (home, _, task) = shown_week("card-full");
+    look(&home);
+    for n in 6..200 {
+        add(&home, entry(&task, &format!("more {n}"), 1)).unwrap();
+    }
+    let says = || {
+        let refused = add(&home, entry(&task, "one more", 1));
+        if let Ok(id) = &refused {
+            // Taken back, so the next look finds the list as it was.
+            let took = Notes::open(&home).change(|s| {
+                s.waiting.retain(|e| e.id != *id);
+                Ok(())
+            });
+            took.unwrap();
+        }
+        (week_cards(&home)[0].full, refused.is_err())
+    };
+    assert_eq!(says(), (true, true));
+    decline(&home, "l1", no(&home, "l1")).unwrap();
+    assert_eq!(says(), (false, false), "one answer made room");
+    undo(&home, "l1", no(&home, "l1")).unwrap();
+    assert_eq!(says(), (true, true), "and its undo took it");
+}
+
+#[test]
+fn a_cited_file_is_gone_only_when_the_last_look_saw_it() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let (home, place, _) = shown_week("card-files");
+    assert!(week_cards(&home).is_empty(), "nobody looked yet");
+    let gone = || -> Vec<bool> {
+        let card = week_cards(&home).remove(0);
+        card.lessons.iter().map(|l| l.missing).collect()
+    };
+    look(&home);
+    assert_eq!(gone(), [false, false, true, false, false]);
+    // The window's own reading never asks the disk: only the next look tells it.
+    std::fs::remove_file(place.join("shop/tax.py")).unwrap();
+    assert_eq!(gone(), [false, false, true, false, false]);
+    let before = crate::notes::revision(&home);
+    look(&home);
+    assert!(
+        crate::notes::revision(&home) > before,
+        "the window reads again"
+    );
+    assert_eq!(gone(), [true; 5]);
+    // About the user: every brief has it, whatever became of the file.
+    keep_it(&home, "l1");
+    assert_eq!(gone(), [false, true, true, true, true]);
+    // A disk that hangs: a bounded wait, and nothing is said of the files.
+    crate::tree::STALLED.lock().unwrap().insert(place.clone());
+    let began = std::time::Instant::now();
+    look(&home);
+    look(&home);
+    let took = began.elapsed();
+    crate::tree::STALLED.lock().unwrap().remove(&place);
+    assert!(took < crate::tree::FOLDER_CHECK_BOUND * 2, "{took:?}");
+    assert_eq!(gone(), [false; 5]);
+    // A project that is not there, as after an import on another Mac, shows no card until it is back.
+    let there = home.join("elsewhere");
+    std::fs::rename(&place, &there).unwrap();
+    // The check that hung ends a moment after its disk answers.
+    let away = (0..400).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        look(&home);
+        week_cards(&home).is_empty()
+    });
+    assert!(away);
+    std::fs::rename(&there, &place).unwrap();
+    look(&home);
+    assert_eq!(week_cards(&home).len(), 1);
 }
 
 #[test]
@@ -906,7 +1101,8 @@ fn the_core_makes_the_week_in_its_own_pass() {
     let registry = std::sync::Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pass = crate::schedule::spawn(registry, stopping.clone()).unwrap();
-    let made = || !stored(&home).weeks.is_empty();
+    // The pass also looks at the files, or the window would never show the week.
+    let made = || !stored(&home).weeks.is_empty() && !week_cards(&home).is_empty();
     let there = (0..400).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(25));
         made()

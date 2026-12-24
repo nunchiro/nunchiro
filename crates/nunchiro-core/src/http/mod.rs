@@ -1532,12 +1532,7 @@ fn serve(
                     registry.refresh_queue_client();
                 }
                 fast.in_flight(registry.in_flight());
-                let key = (
-                    registry.revision(),
-                    crate::pty::output_seq(),
-                    crate::board::sources::revision(), // board.json holds the board's decisions
-                    crate::keep_awake::held(),
-                );
+                let key = snapshot_key(&registry, home);
                 // Measured from this pass's start, so the force lands on the pass SNAPSHOT_FORCE later.
                 let fresh = q_due || built != Some(key) || snapshot_at - built_at >= SNAPSHOT_FORCE;
                 if fresh {
@@ -1587,6 +1582,7 @@ fn serve(
                     &owner_decisions,
                     &asks,
                     keep_awake_held,
+                    window.is_some().then_some(home),
                 )?;
                 if event != last_snapshot {
                     ws.send(Message::Text(event.clone().into()))
@@ -1600,6 +1596,17 @@ fn serve(
     Ok(())
 }
 
+/// What moves when a window's snapshot may read something new.
+fn snapshot_key(registry: &Sessions, home: &Path) -> (u64, u64, u64, bool) {
+    (
+        registry.revision(),
+        crate::pty::output_seq(),
+        // board.json holds the board's decisions, notes.json the week's lessons.
+        crate::board::sources::revision() + crate::notes::revision(home),
+        crate::keep_awake::held(),
+    )
+}
+
 /// Serializes one pushed WebSocket snapshot event straight to text without intermediate `serde_json::Value` trees.
 fn snapshot_event(
     sessions: &[crate::api::Session],
@@ -1607,6 +1614,7 @@ fn snapshot_event(
     owner_decisions: &[crate::queue::Decision],
     asks: &[crate::queue::view::AskView],
     keep_awake_held: bool,
+    own_window: Option<&Path>,
 ) -> Result<String, String> {
     #[derive(serde::Serialize)]
     struct Event<'a> {
@@ -1624,6 +1632,9 @@ fn snapshot_event(
         // Menu bar keep-awake hold; omitted when false to keep payloads backward-compatible.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         keep_awake_held: bool,
+        // The week's lessons: this Mac's own window only.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        lesson_weeks: Vec<crate::ledger::lessons::WeekCard>,
     }
     serde_json::to_string(&Event {
         event: "snapshot",
@@ -1632,6 +1643,7 @@ fn snapshot_event(
         owner_decisions,
         asks,
         keep_awake_held,
+        lesson_weeks: own_window.map_or(vec![], crate::ledger::lessons::for_window),
     })
     .map_err(|e| e.to_string())
 }

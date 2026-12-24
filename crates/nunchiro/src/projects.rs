@@ -53,6 +53,7 @@ fn runs_on(home: &Path, args: &[&str]) -> Result<(), String> {
             effort: None,
             package: None,
             why: None,
+            explain: None,
             account: None,
             after: vec![],
             item: None,

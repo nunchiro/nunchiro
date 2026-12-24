@@ -686,6 +686,7 @@ fn mf5_prove_and_core_proof_see_untracked_files_and_rule_changes() {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

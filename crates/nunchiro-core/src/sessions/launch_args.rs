@@ -340,12 +340,38 @@ pub(super) fn persist_daily_grants(home: &Path, id: &str, granted: &[PathBuf]) {
     }
 }
 
-/// True when `args` carry permission-widening flags above `Auto` (matching `machines::admission::mode_from_start`),
-/// while still permitting explicit read-only Codex `--sandbox read-only` / `-s read-only` flags.
-pub(super) fn widens_above_auto(kind: AgentKind, args: &[String]) -> bool {
-    if args.is_empty() {
-        return false;
+/// `args` without the words that set the permission of `kind`.
+pub(super) fn without_mode_words(kind: AgentKind, args: &[String]) -> Vec<String> {
+    if kind != AgentKind::Codex {
+        return super::claude_modes::without_permission_flags(args);
     }
+    let mut left = args.to_vec();
+    crate::agent_permission::strip_codex_stated(&mut left);
+    left
+}
+
+/// `args` up to a prompt behind `--`. Codex never takes `--` as a value; Claude may, right behind an option: then all of
+/// them.
+pub(super) fn before_prompt(kind: AgentKind, args: &[String]) -> &[String] {
+    let ends = |a: &String| kind == AgentKind::Codex || !a.starts_with('-') || a == "--verbose";
+    match args.iter().position(|a| a == "--") {
+        Some(at) if args[..at].last().is_none_or(ends) => &args[..at],
+        _ => args,
+    }
+}
+
+/// True when `args` carry permission-widening flags above `Auto` (matching `machines::admission::mode_from_start`).
+pub(super) fn widens_above_auto(kind: AgentKind, args: &[String]) -> bool {
+    widens_above(kind, PermissionChoice::Auto, args).is_some()
+}
+
+/// The first of `args` that widens the permission above `cap`, while still permitting explicit read-only Codex
+/// `--sandbox read-only` / `-s read-only` flags.
+pub(super) fn widens_above(
+    kind: AgentKind,
+    cap: PermissionChoice,
+    args: &[String],
+) -> Option<String> {
     if kind == AgentKind::Codex && crate::caps::codex_sandbox_stays_read_only(args) {
         let mut stripped = Vec::with_capacity(args.len());
         let mut i = 0;
@@ -365,9 +391,9 @@ pub(super) fn widens_above_auto(kind: AgentKind, args: &[String]) -> bool {
             stripped.push(args[i].clone());
             i += 1;
         }
-        return crate::caps::names_widening(kind, PermissionChoice::Auto, &stripped).is_some();
+        return crate::caps::names_widening(kind, cap, &stripped);
     }
-    crate::caps::names_widening(kind, PermissionChoice::Auto, args).is_some()
+    crate::caps::names_widening(kind, cap, args)
 }
 
 pub(super) fn check_picks(start: &super::StartSession) -> Result<(), String> {

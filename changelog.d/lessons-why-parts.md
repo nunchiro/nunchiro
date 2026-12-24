@@ -1,0 +1,2 @@
+- "Why?" of a lesson in Decisions now says in plain words what happened, what changes if you keep the lesson, and what can happen if you do not. An older lesson still shows its evidence.
+- `nunchiro task learn` takes `--happened`, `--if-kept` and `--if-not` for these three parts.

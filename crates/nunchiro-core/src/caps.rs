@@ -39,6 +39,7 @@ pub use reach::{
 };
 pub(crate) use reach::{check_reach_flag, reach_summary};
 pub use security::{SECURITY_FLAGS, security_value_known};
+pub(crate) use widen::stated_mode;
 pub use widen::{names_reach_widening, names_widening};
 
 /// The `settings.json` `features` key of the depth fence. Only the owner's settings write reaches it

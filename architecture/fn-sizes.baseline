@@ -5,7 +5,7 @@
 770 crates/nunchiro-core/src/server.rs::connection
 797 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 378 crates/nunchiro-core/src/sessions.rs::Sessions::handle
-544 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
+543 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 333 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 326 crates/nunchiro/src/main.rs::run
 341 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
@@ -15,7 +15,7 @@
 202 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
 252 crates/nunchiro-core/src/team.rs::open_seat
 239 crates/nunchiro-core/src/server/listen.rs::serve_locked
-246 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
+245 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 230 crates/nunchiro-core/src/queue/mod.rs::Queue::apply
 200 app/src-tauri/src/main.rs::main
 176 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
@@ -43,7 +43,7 @@
 139 crates/nunchiro-core/src/sandbox/proxy.rs::connect
 137 crates/nunchiro-core/src/process.rs::run_capped
 133 crates/nunchiro-core/src/http/browser.rs::connection
-111 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed
+109 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed
 116 crates/nunchiro-core/src/plugins.rs::gates
 126 crates/nunchiro-core/src/store.rs::load_main
 126 crates/nunchiro-core/src/team.rs::fresh_lead
@@ -60,7 +60,7 @@
 114 crates/nunchiro-core/src/judge.rs::one
 110 crates/nunchiro-core/src/send_command.rs::call_in
 112 crates/nunchiro-core/src/waiting/screen.rs::Screen::csi
-107 crates/nunchiro-core/src/machines/channel.rs::stream
+106 crates/nunchiro-core/src/machines/channel.rs::stream
 110 crates/nunchiro-core/src/problems.rs::ended
 108 crates/nunchiro-core/src/queue/screen.rs::Queue::screen
 105 crates/nunchiro-core/src/widgets/act.rs::web_act

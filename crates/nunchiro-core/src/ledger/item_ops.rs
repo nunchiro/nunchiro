@@ -1120,8 +1120,8 @@ fn start_hand_seat(
         &start,
         folder.as_deref(),
     )?;
-    let launch =
-        writer::hand_launch(&*lock()?, start, follows.as_deref())?.with_folder(folder.clone());
+    let launch = writer::hand_launch(&*lock()?, start, follows.as_deref(), task.lead.as_deref())?
+        .with_folder(folder.clone());
     let mut prepared = writer::prepare_hand_launch(super::staff::attach(launch, reservation)?)?;
     if let Some(from) = &follows {
         writer::check_hand_launch(&mut *lock()?, task, Some(from), &seats, &mut prepared, true)?;

@@ -661,6 +661,7 @@ fn task_request(operation: &str, task: &str, text: &str) -> Request {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

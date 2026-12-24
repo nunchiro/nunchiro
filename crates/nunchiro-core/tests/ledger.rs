@@ -150,11 +150,20 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let home = home::short("ledger-job");
     fs::create_dir_all(home.join("bin")).unwrap();
     let claude = home.join("bin/claude");
+    // Started without a mode, as a schedule opens the lead, it runs in auto and its footer says so.
     fs::write(
         &claude,
         home::signed_in_fake(
-"#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
-),
+            r#"#!/bin/sh
+if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi
+echo "TOKEN=$NUNCHIRO_TOKEN."
+case "$*" in
+*--permission-mode*) echo '❯ ' ;;
+*) printf '%s\n' '────────' '❯ ' '────────' '  ⏵⏵ auto mode on (shift+tab to cycle)' ;;
+esac
+exec cat
+"#,
+        ),
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
@@ -265,6 +274,11 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     });
     let seat = rows(&home).into_iter().find(|r| r.label == "Main").unwrap();
     let lead = token_of(&home, &seat.id);
+    // A seat never starts above its lead's mode, and a lead whose mode is not known counts as manual.
+    wait("the lead's footer was not read", || {
+        let lead = rows(&home).into_iter().find(|r| r.id == seat.id);
+        lead.is_some_and(|r| r.ran_mode.as_deref() == Some("auto"))
+    });
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim();
     let task = |token: &str, request: Value| {
@@ -1222,6 +1236,17 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     // The Reviewer had no transcript to tell by, and a Lead may have started from another one's handoff.
     assert_eq!(marks, ["not_known", "none", "not_known"]);
     assert_eq!(waiting()[2]["name"], "Lead · Main");
+    // The three parts come later only from the session that proposed the lesson, and it alone is written down.
+    let explained = json!({"operation":"learn","text":"Money is integer cents.","why":"x",
+        "explain":{"happened":"A sum was wrong.","keep":"Sums can be right.","leave":"A sum can be wrong."}});
+    let other = task(&reviewer_token, explained.clone());
+    assert_eq!(other["Err"], "this lesson already waits", "{other}");
+    let own = task(&builder_token, explained.clone());
+    assert!(own["Err"].is_null(), "{own}");
+    assert_eq!(waiting()[1]["explain"], explained["explain"]);
+    assert_eq!(waiting()[1]["evidence"], second["evidence"]);
+    let by = |n: usize| waiting()[n]["session"].as_str().map(String::from);
+    assert!(by(0).is_some() && by(1).is_some() && by(0) != by(1));
     assert!(
         !fs::read_to_string(home.join("ledger.json"))
             .unwrap()

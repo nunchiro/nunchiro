@@ -1,0 +1,1 @@
+- Two linked Macs now send each other only the sessions that changed, not the whole list each time. When a message between them is lost, or the other Mac stops answering without closing the connection, the link starts again by itself with a full list. Both Macs need this version; with an older one the link works as before.

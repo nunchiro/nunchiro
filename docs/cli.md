@@ -144,6 +144,13 @@ checked in the status bar, else "Your own"; `--account ""` names "Your own"),
 fixed for the session's life; an unknown name is refused with `unknown account "<label>" for <agent>; see nunchiro
 account list` and no session starts. A resumed conversation keeps the account it ran on. Run from inside a session, the new session takes its place's account, else your default account (the status bar's pick, ticket 1126), else the caller's; `--account` may name the caller's own, the place's or your default (a team lead any registered account when `account leads-any` is on); the owner picks any.
 Everything after `--` goes to the agent unchanged. For `shell`, the first word after `--` is the program.
+Run from inside a session, `session start` and `agent start` never start a Claude or Codex session on the same Mac above
+the permission mode of the calling session (manual, then accept edits, auto and full access; plan, a mode that is not
+known, and start arguments that contradict each other count as manual). An argument above it is refused with `caps_escalation_denied: --permission-mode auto is above your
+own mode, manual. Name manual, or leave the mode out.` Without a mode, the new session starts in the lower of its own
+setting and the caller's mode. After `--` the arguments are a prompt and may name any flag; a prompt without `--` that names a
+bypass flag is refused. A caller that was lowered during the start gets `your own mode went down to manual while
+this start was prepared; try again`. ACP agents and starts on another machine are not held to this rule yet.
 `--env KEY=VALUE` (repeatable, split at the first `=`) sets a variable in the new agent's environment for this start
 only; a restart or switch does not carry it, and it is never stored. The CLI refuses a name given twice. The core
 refuses the whole start when a name is not letters, digits and `_` (not starting with a digit), is not on the allow
@@ -1052,9 +1059,14 @@ otherwise `a conversation`. A line that looks like a secret is refused. `--topic
 topic file and, once, an index line that points to it; `--user` writes to USER.md. An add waits as a proposal for the
 user's look, with the source `mail`, `web` or `a tool`, once the seat's conversation read outside content: a mail
 connector, a web fetch or search, another MCP server's tool (Nunchiro's own server, `nunchiro`, excepted), or a shell
-`curl`, `wget`, `gh`, `git clone|pull|fetch` or `nunchiro browser`; or heard from a session that did (a room message it
-read, `agent send|prompt|keys`, an answer to its dialog), or read one (`agent read|get`); or continues a run that did, a
-fresh Lead taking over from one included. A seat whose tool calls the core cannot see (an ACP agent, Codex, a seat
+`curl`, `wget`, `gh`, `git clone|pull|fetch`, `nunchiro browser` or program text for an interpreter; or heard from a
+session that did (a room message it read, `agent send|prompt|keys`, an answer to its dialog), or read one
+(`agent read|get`); or continues a run that did, a fresh Lead taking over from one included. Program text counts when the
+command names Python, Perl, Ruby, Node or `osascript` and, in the same call, gives it text to run: with an option such
+as `-c` or `-e`, a heredoc, `<` or a pipe. `web` then means that it possibly read the web: Nunchiro does not judge the
+text. A script file or a Python module by name does not count. This is a scan of the command text and has limits: it
+knows only these interpreters and their usual options, it does not read files or variables, and it can mark a command
+that only mentions such a call. A seat whose tool calls the core cannot see (an ACP agent, Codex, a seat
 started without hooks, or with hooks turned off) only proposes, and a marked seat cannot `forget`. A line that reads like an instruction is not kept at all
 (only its first words are counted for the user). `forget` deletes the one line that holds the words (its exact text wins
 over a part) from the index, every saved copy (lines of an old-format file too), the topic files, USER.md and the
@@ -1242,7 +1254,7 @@ revision. The owner can also review directly. The review holds for that revision
 lines, up to 4,000 characters: `task list` shows its first line, `task show <id>` and `--json` the whole note.
 
 ### `nunchiro task learn "<a lesson in one line>"`
-`nunchiro task learn "<a lesson in one line>" [--evidence "<what shows it>"] [--cites <file>] [--task <id>]`. A seat
+`nunchiro task learn "<a lesson in one line>" [--evidence "<what shows it>" [--happened "<the proof>" --if-kept "<what then can change>" --if-not "<what then can happen>"]] [--cites <file>] [--task <id>]`. A seat
 of the task or its lead proposes a lesson. It waits in `notes.json`, beside the notes, with the seat, its model family
 and whether the seat had read outside content. No brief and no `note list` has it. The merge card shows the newest two
 of its task. A lesson becomes a note only if the user keeps it there, and then it no longer waits. It also goes when its
@@ -1251,13 +1263,23 @@ characters each. A proposal is refused, with the reason, when the same words alr
 list is full (200 lessons or 1 MB), when the user answered these words this week, or when the file cannot be read; the
 task closes all the same.
 
+`--happened`, `--if-kept` and `--if-not` explain the lesson to the user on the card, in place of the evidence. Write them
+in plain words for a reader who does not know the code. `--happened` states the concrete proof: what failed, what was
+seen. The other two say "can" where the effect is not sure. Give all three, with `--evidence`, or none; each holds at
+most 160 characters, and a longer or a blank one is refused, not cut. Without them the lesson is stored, and the command
+tells a session how to add them: the same words for the same task, now with the three, from the same session, fill them
+in once, until the user has answered the lesson, also when a week already shows it. When the seat read outside content
+between the two commands, a lesson without that mark gets it.
+`nunchiro task lessons` prints them after the evidence. No brief and no note has them.
+
 Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user
 to keep or not. They are one card for each project in Decisions. Only the Nunchiro window on this Mac may answer, undo
 or close them: no command, no session and no paired phone can. A lesson without an answer waits. "Not
 now" hides the card until the project's next week is chosen, and answers nothing.
 
 Before the first waiting lesson, the file as it was is copied once to `notes.json.before-waiting`. An older app reads
-the file too, but when it changes a note, it drops the lessons that wait.
+the file too, but when it changes a note, it drops the lessons that wait. An app that knows them but not the three parts
+drops only the parts, and the card shows the evidence.
 
 ### `nunchiro task lessons`
 `nunchiro task lessons [--project DIR]` lists the lessons that wait in this place, oldest first; the user without
@@ -1287,8 +1309,9 @@ route allowed by the project's merge rules. Approval covers only the exact commi
 ### `nunchiro task seats ask|edits|auto`
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's
 seats may do without asking: `ask` asks before each edit and command, `edits` edits files without asking while commands
-still ask, `auto` runs the seats in auto mode. A seat never gets more than the session that starts it, `auto` never
-reaches full access, and no seat below full access starts with a skip or bypass flag. A new place starts at `auto` (existing places keep their stored setting).
+still ask, `auto` runs the seats in auto mode. A seat never gets more than the session that starts it: a Claude or Codex
+seat of a task with a running lead takes the lower of this setting and the lead's mode, also after `task hand --to new`
+and when the policy replaces a writer. There the limit of the old writer holds too, and a lead that is lowered after the decision does not change the new writer. `auto` never reaches full access, and no seat below full access starts with a skip or bypass flag. A new place starts at `auto` (existing places keep their stored setting).
 
 ### `nunchiro task package`
 `nunchiro task package <id> quote "<words, exactly>" --who "<who said it>" --when "<when>" [--image <attached image>]... |
@@ -1699,8 +1722,9 @@ time only" option (see `agent send-keys`). From inside a session `on` changes no
 window for the owner's click, printing `waiting for the owner in the Nunchiro window`; `off` always applies at once. The
 same switch lets the core allow an ACP seat's safe permission asks itself while the seat has read no outside content. The
 core reads the seat's own tool calls as they arrive: a fetch, a command such as `curl`, or a call that finishes without
-showing it stayed local marks the seat, and from that moment (the same pass included) its asks wait for the owner. A seat
-resumed from a marked run starts marked. After outside content a card also offers no "Allow for this session" rule, and
+showing it stayed local marks the seat, and from that moment (the same pass included) its asks wait for the owner. An ask
+too long to show whole on a card (4096 characters) is refused instead: the owner is not asked, the command does not run,
+and the agent reads why and that it should shorten it. A seat resumed from a marked run starts marked. After outside content a card also offers no "Allow for this session" rule, and
 every card says what was read ("after reading: web") as a plain line.
 
 ## Browser

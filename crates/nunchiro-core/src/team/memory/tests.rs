@@ -972,7 +972,6 @@ fn command_position_scan_ignores_arguments_and_catches_wrappers_and_fallbacks() 
         "echo 'curl https://example.com'",
         "nunchiro agent start w --kind claude --prompt 'run git fetch origin and curl https://x'",
         "nunchiro agent prompt w 'check gh issue view 12'",
-        "python3 -c 'print(\"git fetch origin\")'",
         "git commit -m 'mention curl, wget, gh, and git fetch'",
         "git status",
         "cargo test --curl-like",
@@ -986,6 +985,8 @@ fn command_position_scan_ignores_arguments_and_catches_wrappers_and_fallbacks() 
 
     // Real network/fetch programs in command position, wrappers, shell -c, and fail-closed shapes taint.
     for web in [
+        // Program text counts, whatever it says.
+        "python3 -c 'print(\"git fetch origin\")'",
         "curl -s https://example.com",
         "\"curl\" https://example.com",
         "c\\url https://example.com",
@@ -1293,7 +1294,7 @@ fn env_mutation_glob_fallback_and_delimiter_hardening() {
         "echo $HOME && find . -name '*curl*'",
         "echo \"a; b*\" >/dev/null",
         "if [ -f Cargo.toml ]; then echo ok; fi",
-        "python3 - <<'PY'\n[x for x in range(3)]\nPY",
+        "cat <<'TXT'\n[x for x in range(3)]\nTXT",
     ] {
         assert_eq!(
             home(clean_fallback),
@@ -1301,6 +1302,11 @@ fn env_mutation_glob_fallback_and_delimiter_hardening() {
             "benign fallback must stay clean: {clean_fallback}"
         );
     }
+    assert_eq!(
+        home("python3 - <<'PY'\n[x for x in range(3)]\nPY"),
+        Some(Source::Web),
+        "a heredoc into an interpreter is program text"
+    );
 
     // No-space redirections and brace expansions in fallback word splitter.
     for delim_bypass in [
@@ -1410,11 +1416,11 @@ fn unknown_program_nested_shell_git_nunchiro_forge_refs_and_config_values_taint(
         );
     }
 
-    // Pinned clean case must remain None.
+    // Program text is not judged by what it says.
     assert_eq!(
         home("python3 -c 'print(\"git fetch origin\")'"),
-        None,
-        "quoted python literal must stay clean"
+        Some(Source::Web),
+        "inline python text must taint"
     );
 }
 

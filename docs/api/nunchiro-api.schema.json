@@ -8080,12 +8080,14 @@
           ]
         },
         "open_work": {
-          "default": [],
-          "description": "Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`).",
+          "description": "Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`). Empty: none.\nAbsent: not looked for, as in every list, because it runs git in each of the item's worktrees.",
           "items": {
             "$ref": "#/$defs/OpenWork"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "ordered": {
           "anyOf": [

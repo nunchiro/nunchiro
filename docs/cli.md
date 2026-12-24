@@ -964,7 +964,8 @@ runs leaves the seat alone and reads `started before "<title>" landed`.
 `nunchiro task list [--all] [--project DIR]` and `nunchiro task show <id> [--json]`. Each task with its state now (`needs`,
 `working`, `review`, `changes`, `approved`, `merge`, `asked` (a seat waits for an answer to its room ask), `idle`, or how
 it closed), its worktrees, its seats, what the user told a seat directly, open questions, the review and proposed
-lessons. `--json` includes derived `status`, `why`, `next_actor`, lineage-collapsed `workers`, `links`, `custody`, `wait`, `ask`, `signal`, and `seq`. The first line says the place's way of working and what its seats may do without asking. `--all` lists closed tasks too.
+lessons. `--json` includes derived `status`, `why`, `next_actor`, lineage-collapsed `workers`, `links`, `custody`, `wait`, `ask`, `signal`, and `seq`. `task show <id> --json` also has `open_work`, what still blocks
+closing the task (empty: nothing); a list does not look for it and leaves the field out. The first line says the place's way of working and what its seats may do without asking. `--all` lists closed tasks too.
 `nunchiro task list --all-places [--all]` is the Home lead's: every place's tasks under each place's folder, read
 only. Every other session and lead is refused. The Home lead also reads one other project with `--project DIR` and
 `nunchiro task show <id>`; a change to another project's task is refused ("the Home lead reads other projects' tasks;

@@ -240,6 +240,23 @@ fn home_view_digest_goal_card_and_read_only_reach() {
         titles(&task(&chief_t, json!({"operation":"show","id":alpha_task}))),
         ["Login page"]
     );
+    // A list does not look for open work (git in every worktree), and says so by leaving the field out; `show` looks.
+    let field = |ask: Value| {
+        task(&chief_t, ask)["Ok"]["tasks"][0]
+            .get("open_work")
+            .cloned()
+    };
+    for list in [
+        json!({"operation":"list"}),
+        json!({"operation":"list","project":alpha}),
+        json!({"operation":"list-all"}),
+    ] {
+        assert_eq!(field(list.clone()), None, "{list}");
+    }
+    assert_eq!(
+        field(json!({"operation":"show","id":alpha_task})),
+        Some(json!([]))
+    );
     let seen = task(&chief_t, json!({"operation":"digest"}));
     assert_eq!(
         seen["Ok"]["projects"].as_array().map(|p| p.len()),

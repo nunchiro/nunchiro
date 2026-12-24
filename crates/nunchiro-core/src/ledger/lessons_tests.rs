@@ -433,6 +433,7 @@ fn lessons_of_an_older_core_stay_on_their_task_and_are_kept_from_their_card() {
         &Mutex::new(Sessions::open(&home).unwrap()),
         &home,
         vec![the_task(&home, &id)],
+        true,
     );
     let learned = shown.unwrap().remove(0).task.learned;
     let ids: Vec<_> = learned.iter().map(|l| l.id.as_deref()).collect();

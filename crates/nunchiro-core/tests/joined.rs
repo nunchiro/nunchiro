@@ -206,6 +206,8 @@ mod waiting_sources;
 mod widgets_run;
 #[path = "widgets_transport.rs"]
 mod widgets_transport;
+#[path = "window_clocks.rs"]
+mod window_clocks;
 #[path = "work_package.rs"]
 mod work_package;
 #[path = "worktree_autoclean.rs"]

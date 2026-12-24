@@ -33,7 +33,7 @@ const prRefusal = (message: string, t: T) => {
   if (Object.hasOwn(PR_REFUSALS, message)) return t(PR_REFUSALS[message]);
   return Object.hasOwn(PR_REFUSALS, text) ? `${t(PR_REFUSALS[text])} (${message.slice(at + 2)})` : plainError(t, message);
 };
-/** How often the list (and its counts) is read again while nothing else asks; each read runs `git status` per worktree. */
+/** How often the visible window reads the list (and its counts) again while nothing else asks; each read runs `git status` per worktree. */
 const REFRESH_MS = 30_000;
 const TOAST_MS = 10_000;
 /** A folder removed outside Nunchiro fades this long, then its record is cleaned up (git metadata is kept). */
@@ -198,8 +198,16 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
   useEffect(() => {
     if (!connected) return;
     refresh();
-    const t = window.setInterval(refresh, REFRESH_MS);
-    return () => window.clearInterval(t);
+    // Hidden, only a changed session asks (above: the core names its branch in that list); shown again, it reads at once.
+    const tick = () => { if (document.visibilityState === 'visible') refresh(); };
+    let t = window.setInterval(tick, REFRESH_MS);
+    // That read starts the 30 s again, so the timer does not ask directly after it.
+    const turned = () => { window.clearInterval(t); t = window.setInterval(tick, REFRESH_MS); tick(); };
+    document.addEventListener('visibilitychange', turned);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', turned);
+    };
   }, [connected, refresh, cwds]);
 
   // V2-CF3: a folder `session start --worktree` made has no record: the core adopts it (the record only), so its row

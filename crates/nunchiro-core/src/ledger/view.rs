@@ -92,7 +92,7 @@ pub fn view(
         why: None,
         next_actor: None,
         workers: vec![],
-        open_work: vec![],
+        open_work: None,
         close_warning: None,
     }
 }
@@ -239,11 +239,13 @@ pub(crate) fn digest(
     rows
 }
 
-/// Each task with its state word now.
+/// Each task with its state word now. `open_work`: look for it too (git in every worktree); a list, which a window reads
+/// again every few seconds, does not, and the field stays absent.
 pub(crate) fn views(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     tasks: Vec<Task>,
+    open_work: bool,
 ) -> Result<Vec<View>, String> {
     // An open task's recorded done signal, newer than its last review.
     let reported: Vec<bool> = tasks
@@ -292,7 +294,7 @@ pub(crate) fn views(
         _ if id == crate::room::PERSON => "the user".to_string(),
         _ => id.chars().take(6).collect(),
     };
-    let mut out: Vec<View> = tasks
+    let out: Vec<View> = tasks
         .into_iter()
         .zip(revisions)
         .zip(reported)
@@ -390,13 +392,21 @@ pub(crate) fn views(
             }
         })
         .collect();
-    enrich_views(&mut out, &now);
-    Ok(finish_views(home, out, &all))
+    Ok(finish_views(home, out, &all, &now, open_work))
 }
 
-fn finish_views(home: &Path, mut out: Vec<View>, all: &[Task]) -> Vec<View> {
+fn finish_views(
+    home: &Path,
+    mut out: Vec<View>,
+    all: &[Task],
+    now: &std::collections::BTreeMap<String, SeatNow>,
+    open_work: bool,
+) -> Vec<View> {
+    enrich_views(&mut out, now);
     lessons::show(home, &mut out);
-    populate_open_work(&mut out, all);
+    if open_work {
+        populate_open_work(&mut out, all);
+    }
     out
 }
 
@@ -404,6 +414,7 @@ fn finish_views(home: &Path, mut out: Vec<View>, all: &[Task]) -> Vec<View> {
 fn populate_open_work(out: &mut [View], all: &[Task]) {
     for v in out.iter_mut() {
         if v.task.closed.is_some() {
+            v.open_work = Some(vec![]);
             continue;
         }
         let open_children: Vec<String> = all
@@ -421,7 +432,7 @@ fn populate_open_work(out: &mut [View], all: &[Task]) {
             unmerged,
             ignore_unmerged: false,
         };
-        v.open_work = super::close::open_work(&v.task, &facts);
+        v.open_work = Some(super::close::open_work(&v.task, &facts));
     }
 }
 

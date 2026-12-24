@@ -11,6 +11,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use std::time::Duration;
 
 #[test]
 fn probing_unlisted_fqdn_before_linking_short_alias_leaves_no_ghost_rows_or_routes() {
@@ -588,7 +589,7 @@ fn a_link_without_a_list_or_without_a_byte_ends_but_sleep_does_not_count() {
         (0..=4 * 3600).find_map(|pass: u32| {
             let at = Duration::from_millis(250) * pass;
             let ended = waits.pass(start + at, heard(pass), held).is_err();
-            ended.then(|| at.as_millis())
+            ended.then_some(at.as_millis())
         })
     };
     assert_eq!(ends(&none, |_| false), Some(60_250));

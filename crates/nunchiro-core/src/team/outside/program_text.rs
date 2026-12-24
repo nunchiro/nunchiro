@@ -39,6 +39,8 @@ enum Token<'a> {
     Input,
     /// Another call starts; true behind a pipe.
     Next(bool),
+    /// A `|` with no space beside it: a pipe, or a character of a search pattern.
+    Tight,
 }
 
 /// One unit of the scan's work; a test counts them.
@@ -77,11 +79,12 @@ fn tokens(raw: &str) -> Vec<Token<'_>> {
             }
             ('|', _) => {
                 chars.next_if(|(_, c)| *c == '&');
-                // With no space beside it, a `|` is taken as part of a search pattern.
                 let open = |c: char| c.is_whitespace() || c == '&';
                 if raw[..at].ends_with(char::is_whitespace) || at == 0 || next.is_some_and(open) {
                     while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
                     out.push(Token::Next(true));
+                } else {
+                    out.push(Token::Tight);
                 }
             }
             ('&', Some('>')) => {}
@@ -171,10 +174,11 @@ pub(super) fn marks(raw: &str) -> bool {
             Token::Output => call.file = true,
             Token::Input if call.interpreter.is_some() => return true,
             Token::Input => (call.input, call.file) = (true, true),
-            Token::Next(_) if sent && call.interpreter.is_some() => return true,
-            Token::Next(piped) => {
+            Token::Tight if call.search || call.git => {}
+            Token::Next(_) | Token::Tight if sent && call.interpreter.is_some() => return true,
+            Token::Next(_) | Token::Tight => {
                 call = Call::default();
-                call.piped = piped;
+                call.piped = !matches!(token, Token::Next(false));
             }
         }
     }

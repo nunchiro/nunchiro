@@ -734,10 +734,8 @@ fn wake_on_done_carries_the_last_message() {
 #[test]
 fn wake_on_done_carries_the_last_message_of_the_transcript() {
     let (mut f, parent, child) = agent_pair("said-records", AgentKind::Claude);
-    let prompt = json!({"type":"user","uuid":"u1","message":{"role":"user","content":"go"}});
-    let end = json!({"type":"assistant","message":{"id":"m1","role":"assistant","stop_reason":"end_turn",
-        "content":[{"type":"text","text":"All tests pass.\nDetails follow."}]}});
-    read(&mut f, &child, vec![prompt, end]);
+    let end = end_record(Some("m1"), Some("All tests pass.\nDetails follow."));
+    read(&mut f, &child, vec![prompt_record(), end]);
     let line = "worker w1 ended a turn; last message: \"All tests pass.\"";
     assert_eq!(told(&mut f, &parent), line);
     // The same turn's Stop hook comes after it: no second line.
@@ -827,7 +825,8 @@ fn a_marked_workers_text_waits_for_a_lead_with_the_mark() {
 #[test]
 fn a_codex_workers_text_counts_as_a_tools() {
     let (mut f, parent, child) = agent_pair("said-codex", AgentKind::Codex);
-    let event = |p: serde_json::Value| json!({"type": "event_msg", "payload": p});
+    let event =
+        |p: serde_json::Value| json!({"type": "event_msg", "timestamp": ENDED, "payload": p});
     let start = event(json!({"type": "task_started", "turn_id": "t1"}));
     let end =
         event(json!({"type": "task_complete", "turn_id": "t1", "last_agent_message": "Done."}));
@@ -842,6 +841,7 @@ fn a_codex_workers_text_counts_as_a_tools() {
 #[test]
 fn a_secret_over_a_cut_is_not_shown() {
     let secret = "k7Qz".repeat(8);
+    let token = ["ghp", "a8Kd03mXq71ZpLw55TnRb92V"].join("_");
     crate::logs::register(&secret, "wake-test");
     let shown = [
         line_for(
@@ -860,16 +860,21 @@ fn a_secret_over_a_cut_is_not_shown() {
             "said-secret-hidden",
             &format!("Key {}\u{200b}{}", &secret[..9], &secret[9..]),
         ),
+        line_for(
+            "said-secret-tail",
+            &format!("{token}\u{202e}cYe64HsUfJgQ ok"),
+        ),
+        line_for("said-secret-soft", &format!("{token}\u{ad}cYe64HsUfJgQ ok")),
+        line_for("said-secret-tab", &format!("{token}\tcYe64HsUfJgQ ok")),
     ];
     crate::logs::unregister(&secret);
     assert!(shown.iter().all(|l| !l.contains("k7Q")), "{shown:?}");
     assert!(shown[0].contains("; last message: \"xxx"), "{shown:?}");
     assert_eq!(shown[1], "worker w1 ended a turn; last message: \"Ready.\"");
     assert_eq!(shown[2], PLAIN, "no whole line to mask");
-    assert!(
-        shown[3].ends_with("; last message: \"Key «redacted»\""),
-        "{shown:?}"
-    );
+    for line in &shown[3..] {
+        assert_eq!(line, PLAIN, "a mask next to a removed character: {shown:?}");
+    }
 }
 
 /// The first line with words, in any alphabet; nothing in it closes the quotes.
@@ -884,7 +889,11 @@ fn the_first_line_with_words_is_quoted() {
         ("#12 is merged", "#12 is merged"),
         ("---\rГотово.\rmore", "Готово."),
         ("```rust\nfn main() {}\n```", "fn main() {}"),
-        ("ok\u{202e}\u{1b}[2J\u{7} fine", "ok[2J fine"),
+        ("ok\u{202e}\u{1b}[2J\u{7} fi\u{ad}ne", "ok[2J fine"),
+        (
+            "password=hunter2hunter2 is set",
+            "password=«redacted» is set",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -943,17 +952,21 @@ fn a_signal_wins_over_the_last_message() {
     );
 }
 
+/// When the records of the fixtures were written: long before the test reads them, as in a batch that is read late.
+const ASKED: &str = "2026-01-01T00:00:01.000Z";
+const ENDED: &str = "2026-01-01T00:00:02.000Z";
+
 /// A Claude record that ends a turn. Claude writes one message as several: its thinking first, then its text.
 fn end_record(message: Option<&str>, text: Option<&str>) -> serde_json::Value {
     let block = match text {
         Some(text) => json!({"type": "text", "text": text}),
         None => json!({"type": "thinking", "thinking": "inner thoughts"}),
     };
-    json!({"type": "assistant", "message": {"id": message, "role": "assistant", "stop_reason": "end_turn",
+    json!({"type": "assistant", "timestamp": ENDED, "message": {"id": message, "role": "assistant", "stop_reason": "end_turn",
         "content": [block]}})
 }
 fn prompt_record() -> serde_json::Value {
-    json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": "go"}})
+    json!({"type": "user", "uuid": "u1", "timestamp": ASKED, "message": {"role": "user", "content": "go"}})
 }
 
 #[test]
@@ -1045,6 +1058,98 @@ fn a_text_record_after_a_new_prompt_fills_nothing() {
         let lines = statuses(&f, &parent);
         assert!(lines.iter().all(|(line, _)| line == PLAIN), "{lines:?}");
     }
+}
+
+/// The transcript end of turn 1, read after the prompt of turn 2, ends turn 2 for the queue. It brings no words: they are
+/// turn 1's. The same when turn 1's own prompt record was read between the two.
+#[test]
+fn an_older_end_brings_no_words_to_the_next_turn() {
+    let codex = json!({"type": "event_msg", "timestamp": ENDED, "payload": {"type": "task_complete",
+        "turn_id": "t1", "last_agent_message": "First answer"}});
+    let claude = end_record(Some("m1"), Some("First answer"));
+    for (n, (kind, end, prompt)) in [
+        (AgentKind::Claude, claude.clone(), None),
+        (AgentKind::Claude, claude, Some(prompt_record())),
+        (AgentKind::Codex, codex, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (mut f, _, child) = agent_pair(&format!("said-older-{n}"), kind);
+        say(&mut f, &child, "First answer");
+        assert_eq!(f.core.queue.said(&child, 1), Some("First answer"));
+        read(&mut f, &child, prompt.into_iter().collect());
+        hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
+        read(&mut f, &child, vec![end]);
+        assert_eq!(f.core.queue.attention(&child).completion_seq, 2);
+        assert_eq!(f.core.queue.said(&child, 2), None, "{n}");
+    }
+}
+
+/// A core that started again in the middle of turn 2 knows its start from the store.
+#[test]
+fn an_older_end_brings_no_words_after_a_restart() {
+    let (mut f, _, child) = agent_pair("said-older-restart", AgentKind::Claude);
+    say(&mut f, &child, "First answer");
+    hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
+    f.core.queue.flush().unwrap();
+    f.core.queue = queue::Queue::open(&f.core.home).unwrap();
+    let end = end_record(Some("m1"), Some("First answer"));
+    read(&mut f, &child, vec![end]);
+    assert_eq!(f.core.queue.attention(&child).completion_seq, 2);
+    assert_eq!(f.core.queue.said(&child, 2), None);
+}
+
+/// No time on the record: nothing shows which turn it ended.
+#[test]
+fn an_end_without_a_time_brings_no_words() {
+    let (mut f, parent, child) = agent_pair("said-no-time", AgentKind::Claude);
+    let mut end = end_record(Some("m1"), Some("Found it."));
+    end["timestamp"] = json!("yesterday");
+    read(&mut f, &child, vec![prompt_record(), end]);
+    assert_eq!(told(&mut f, &parent), PLAIN);
+}
+
+/// A subagent's record in the worker's own transcript ends the turn as before, but its words are not the worker's.
+#[test]
+fn a_subagents_words_are_not_the_workers() {
+    let (mut f, parent, child) = agent_pair("said-sidechain", AgentKind::Claude);
+    let mut end = end_record(Some("m1"), Some("Inner words."));
+    end["isSidechain"] = json!(true);
+    read(&mut f, &child, vec![prompt_record(), end]);
+    assert_eq!(f.core.queue.attention(&child).completion_seq, 1);
+    assert_eq!(told(&mut f, &parent), PLAIN);
+}
+
+/// Every member of the room can read its log, whatever it carries: the log has the line without the worker's words.
+#[test]
+fn the_room_log_has_no_last_message() {
+    use crate::room::{By, Log};
+    let (mut f, parent, child) = agent_pair("said-room", AgentKind::Claude);
+    f.core.entries.get_mut(&child).unwrap().meta.parent = Some(parent.clone());
+    say(&mut f, &child, "Found it.");
+    let line = "worker w1 ended a turn; last message: \"Found it.\"";
+    assert_eq!(told(&mut f, &parent), line);
+    // The user types in the lead's terminal: the next line waits, and the room says so.
+    let key = crate::api::ChatReq::SendText {
+        id: parent.clone(),
+        text: "x".into(),
+        seen: vec![],
+        composer: false,
+        unheard: false,
+    };
+    f.core.handle(Request::Chat(key)).unwrap();
+    say(&mut f, &child, "Found more.");
+    assert!(told(&mut f, &parent).ends_with("\"Found more.\""));
+    let room = Log::open(&f.core.home, &f.core.room_project(&child).unwrap());
+    let kept = room.find(|m| m.created_by == By::Core).unwrap();
+    let kept: Vec<_> = kept.iter().map(|m| m.body.as_str()).collect();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept[0], PLAIN);
+    assert!(
+        kept[1].starts_with(&format!("{PLAIN} (waits: ")),
+        "{kept:?}"
+    );
 }
 
 /// The three lines with a last message or its mark, for the shared fixture: the text holds a semicolon and words of the

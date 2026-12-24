@@ -1176,7 +1176,7 @@ fn a_forged_worktree_pointer_does_not_open_the_codex_start_gate() {
 
 /// A seat of the fixture that draws only what changed, with `typed` in its input box. It has worked for so long that
 /// the output its holder keeps no longer holds the whole screen, and a new core has just taken it over.
-fn taken_over_after_long_work(typed: &str) -> (Harness, String) {
+fn taken_over_after_long_work(typed: &str, asks: bool) -> (Harness, String) {
     let path = format!(
         "{}/tests/fixtures/changed-lines:{}",
         env!("CARGO_MANIFEST_DIR"),
@@ -1192,6 +1192,12 @@ fn taken_over_after_long_work(typed: &str) -> (Harness, String) {
         h.owner(json!({"op":"send_text","id":id,"text":typed}))
             .unwrap();
         h.until(|| h.screen(&id).contains(typed));
+    }
+    if asks {
+        let input =
+            json!({"tool_name":"Bash","tool_input":{"command":"echo A"},"nunchiro_event_id":"a"});
+        h.owner(json!({"op":"hook","id":id,"event":"PermissionRequest","payload":input}))
+            .unwrap();
     }
     fs::write(h.home.join("flood"), "60000").unwrap(); // about 1.8 MB of output; with 100 nothing is lost
     home::wait_for("the long work ends", Duration::from_secs(60), || {
@@ -1216,7 +1222,7 @@ fn sizes(h: &Harness, id: &str) -> Vec<Value> {
 /// drawn once, long ago. The core then found no box: a prompt waited for ever, or its Enter was dropped.
 #[test]
 fn a_prompt_goes_in_after_a_new_core_took_a_long_session_over() {
-    let (h, id) = taken_over_after_long_work("");
+    let (h, id) = taken_over_after_long_work("", false);
     let send = h.taken(json!({"op":"agent_prompt","id":id,"text":"go on"}))["send"].clone();
     home::wait_for("the prompt goes in", Duration::from_secs(8), || {
         recorded(&h, "submits", &id) == [json!("go on")]
@@ -1233,7 +1239,7 @@ fn a_prompt_goes_in_after_a_new_core_took_a_long_session_over() {
 /// The redraw after a takeover types nothing: words the user left in the box stay there, unsent.
 #[test]
 fn a_takeover_leaves_the_users_words_in_the_box() {
-    let (h, id) = taken_over_after_long_work("my own words");
+    let (h, id) = taken_over_after_long_work("my own words", false);
     home::wait_for("the box is read again", Duration::from_secs(8), || {
         let screen = h.screen(&id);
         screen.contains("❯ my own words") && screen.contains("auto mode on")
@@ -1243,4 +1249,21 @@ fn a_takeover_leaves_the_users_words_in_the_box() {
     assert_eq!(h.reads(&id), ["my own words"]);
     assert_eq!(recorded(&h, "submits", &id), Vec::<Value>::new());
     assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+}
+
+/// A question that waits when the core is replaced is not drawn again under the user: its card stays as it was, and
+/// the redraw comes once the card is gone.
+#[test]
+fn a_takeover_redraws_a_waiting_question_only_after_its_card() {
+    let (h, id) = taken_over_after_long_work("", true);
+    let pending = |h: &Harness| h.session(&id)["pending"].as_array().unwrap().len();
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(pending(&h), 1);
+    assert_eq!(sizes(&h, &id), [json!([160, 50]), json!([120, 40])]);
+    h.owner(json!({"op":"hook","id":id,"event":"Stop","payload":{}}))
+        .unwrap();
+    home::wait_for("the redraw", Duration::from_secs(8), || {
+        sizes(&h, &id)[2..] == [json!([120, 39]), json!([120, 40])]
+    });
+    assert_eq!(pending(&h), 0);
 }

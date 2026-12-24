@@ -889,6 +889,17 @@ pub(super) fn reattach(
             entry.observer.screen.started = past.into();
             entry.observer.screen.feed(&pty.snapshot());
             entry.observer.output_offset = pty.end();
+            if matches!(entry.meta.kind, AgentKind::Claude | AgentKind::Codex) {
+                entry.observer.redraw = crate::peer::terminal_size(pty.pid())
+                    .filter(|(_, rows)| *rows > 1)
+                    .map(|size| waiting::Redraw {
+                        size,
+                        asked: None,
+                        back: false,
+                        card: false,
+                    });
+            }
+            entry.observer.behind = entry.observer.stale(false);
             entry.meta.pid = Some(pty.pid());
             entry.meta.state = SessionState::Running;
             entry.meta.holder_status = None;

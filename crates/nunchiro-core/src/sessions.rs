@@ -878,8 +878,7 @@ impl Sessions {
         // Seventh look (B S1-1): a resize blanks the screen model and the agent's redraw fills it again. An agent that
         // draws nothing in the redraw's time (the size it was told is the size it had, a resize there and back it saw
         // as one, a holder that answered late) leaves the terminal showing what it showed, while the model stayed
-        // blank: the next few bytes (the agent's answer to a focus report) were read as "no question", the card went
-        // and every later re-read read the same blank screen. The old screen comes back at the new size.
+        // blank: the next few bytes were read as "no question" and the card went. The old screen comes back (new size).
         for (id, entry) in self.entries.iter_mut() {
             if entry.restore_undrawn() {
                 // V2-1b: the old screen is no fresh output, so it never proves a restored item again (a new id,
@@ -927,6 +926,7 @@ impl Sessions {
                 entry.observer.recheck = true;
             }
         }
+        self.redraw_taken_over();
         self.settle_idle()?;
         settings::tick_agent_auto_update(self);
         // Ticket 999: one save for the whole pass, made before the tick goes on, also when the pass failed half way (its

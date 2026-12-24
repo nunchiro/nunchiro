@@ -28,7 +28,7 @@ export async function mock(app: Page, place: string, lessons: Lesson[], { more =
   const week = () => ({ project: place, made: at(23), lessons: m.lessons, waiting: more + m.lessons.filter((l) => l.state === 'waits').length, full: m.full });
   const serve = (r: Req): string | null => {
     if (m.refuse) return m.refuse;
-    if (r.operation === 'close') {
+    if (r.operation === 'close' || r.operation === 'hide') {
       if (JSON.stringify(r.nos) !== JSON.stringify(m.lessons.map((l) => l.no))) return 'these lessons were changed since';
       m.lessons = [];
       return null;

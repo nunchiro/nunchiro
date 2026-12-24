@@ -86,7 +86,8 @@ function LessonsCard({ w, core, t, say, onClosing }: Props & { w: Week; onClosin
     if (send(pressKey(l), { operation, id: l.id, nos: [l.no], ...scope }, () => pressed.current?.id === l.id && (pressed.current = null))) pressed.current = l;
   };
   const close = () => {
-    if (send('close', { operation: 'close', nos: w.lessons.map((l) => l.no) }, () => onClosing(false))) onClosing(true);
+    // "Not now" hides the week until the next one; it answers nothing.
+    if (send('close', { operation: settled ? 'close' : 'hide', nos: w.lessons.map((l) => l.no) }, () => onClosing(false))) onClosing(true);
   };
   // The second click of a double click would answer or undo with the button that came under the pointer.
   const once = (run: () => void) => (e: MouseEvent) => void (e.detail < 2 && run());
@@ -187,13 +188,11 @@ function LessonsCard({ w, core, t, say, onClosing }: Props & { w: Week; onClosin
       )}
       {settled ? <>{group('lessons.kept', kept)}{group('lessons.notKept', dropped)}</> : <div className="ls-list">{w.lessons.map(row)}</div>}
       <ErrorLine t={t} error={err.close} className="dc-hint err" />
-      {(settled || kept.length > 0) && (
-        <div className="nt-foot">
-          {kept.length > 0 && <button type="button" className="dc-link" onClick={() => openSetting('notes', 'notes')}>{t('lessons.seeNotes')}</button>}
-          <span className="sp" />
-          {settled && <button type="button" className="b" data-act="close" aria-disabled={busy.has('close') || undefined} onClick={once(close)}>{t('lessons.close')}</button>}
-        </div>
-      )}
+      <div className="nt-foot">
+        {kept.length > 0 && <button type="button" className="dc-link" onClick={() => openSetting('notes', 'notes')}>{t('lessons.seeNotes')}</button>}
+        <span className="sp" />
+        <button type="button" className="b" data-act="close" aria-disabled={busy.has('close') || undefined} onClick={once(close)}>{t(settled ? 'lessons.close' : 'lead.roleCard.notNow')}</button>
+      </div>
     </div>
   );
 }

@@ -69,6 +69,9 @@ pub(crate) struct Week {
     /// It has no items any more, and nothing of it can be undone.
     #[serde(default)]
     pub closed: bool,
+    /// "Not now": no window shows it until the next one is chosen. Nothing in it is answered or cleared by that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     pub items: Vec<Item>,
 }
 
@@ -119,6 +122,16 @@ impl Stored {
     fn item(&mut self, id: &str) -> Option<&mut Item> {
         let mut items = self.weeks.iter_mut().flat_map(|w| &mut w.items);
         items.find(|i| i.id == id)
+    }
+
+    /// The week whose items have exactly these numbers, so a press on one that changed since finds none.
+    fn shown_week(&mut self, nos: &[u32]) -> Result<&mut Week, String> {
+        let nos: BTreeSet<u32> = nos.iter().copied().collect();
+        let shown = |w: &&mut Week| w.items.iter().map(|i| i.no).collect::<BTreeSet<_>>() == nos;
+        let mut weeks = self.weeks.iter_mut().filter(|w| !w.items.is_empty());
+        weeks
+            .find(shown)
+            .ok_or_else(|| "these lessons were changed since".into())
     }
 
     /// The lesson of an item: as it was at the answer, or as it waits.
@@ -228,6 +241,7 @@ impl Stored {
                 project,
                 made: now,
                 closed: false,
+                hidden: false,
                 items,
             });
             changed = true;
@@ -257,7 +271,8 @@ impl Stored {
         for w in std::mem::take(&mut self.weeks) {
             if self.weeks.iter().all(|k| k.project != w.project) {
                 self.weeks.push(w);
-            } else if w.items.iter().any(|i| i.answer.is_some()) {
+            } else if !w.hidden && w.items.iter().any(|i| i.answer.is_some()) {
+                // A hidden one gives way: no window shows it, so nobody could undo in it or close it.
                 return Err("both folders have lessons of a week, and the older ones have answers that can still be undone: close them first".into());
             }
         }
@@ -479,19 +494,22 @@ pub(crate) fn undo(home: &Path, id: &str, no: u32) -> Result<Vec<Note>, String> 
 
 /// Closes the week whose items have exactly these numbers, when each has its answer. No answer of it can be undone now.
 pub(crate) fn close_week(home: &Path, nos: &[u32]) -> Result<Vec<Note>, String> {
-    let nos: BTreeSet<u32> = nos.iter().copied().collect();
     let done = Notes::open(home).change(|s| {
-        let shown = |w: &&mut Week| w.items.iter().map(|i| i.no).collect::<BTreeSet<_>>() == nos;
-        let week = s.weeks.iter_mut().filter(|w| !w.items.is_empty());
-        let week = week
-            .into_iter()
-            .find(shown)
-            .ok_or("these lessons were changed since")?;
+        let week = s.shown_week(nos)?;
         if week.items.iter().any(|i| i.answer.is_none()) {
             return Err("a lesson still waits for its answer".into());
         }
         week.items.clear();
         week.closed = true;
+        Ok(())
+    });
+    done.map(|(_, all)| all)
+}
+
+/// "Not now" to the week whose items have exactly these numbers.
+pub(crate) fn hide_week(home: &Path, nos: &[u32]) -> Result<Vec<Note>, String> {
+    let done = Notes::open(home).change(|s| {
+        s.shown_week(nos)?.hidden = true;
         Ok(())
     });
     done.map(|(_, all)| all)
@@ -674,7 +692,11 @@ pub(crate) fn week_cards(home: &Path) -> Vec<WeekCard> {
             full,
         })
     };
-    s.weeks.iter().filter_map(card).collect()
+    s.weeks
+        .iter()
+        .filter(|w| !w.hidden)
+        .filter_map(card)
+        .collect()
 }
 
 /// `week_cards` for the window's loop, which asks many times a second: read again when the notes moved, and every two

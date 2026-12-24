@@ -53,7 +53,7 @@ test('lessons_five: each lesson shows its text, source and two answers of the sa
   await expect(card(app)).toContainText('Agents may use kept lessons in later tasks. Unanswered lessons wait and are not used.');
   await expect(row(app, 'l1')).toContainText(FIVE[0].text);
   await expect(row(app, 'l1')).toContainText('Task t341 · Builder · Dec 22');
-  await expect(card(app).getByRole('button', { name: 'Not now' })).toHaveCount(0);
+  await expect(card(app).getByRole('button', { name: 'Not now' })).toBeVisible();
   await expect(card(app).getByRole('button', { name: /^Close/ })).toHaveCount(0);
   await expect(count(app)).toHaveText('1 waiting');
   await expect(icon(app, 'right', 'Decisions').locator('.wdot')).toHaveCount(1);
@@ -111,6 +111,7 @@ test('lessons_all_answered: the short quiet card waits for nobody, keeps Undo, t
   const m = await mock(app, core.project('nunchiro'), said('kept', 0, 1, 3).map((l, i) => (i === 2 || i === 4 ? { ...l, state: 'not_kept' as const } : l)), { more: 7 });
   await openDecisions(app);
   await expect(card(app)).toHaveAttribute('data-settled', '');
+  await expect(card(app).getByRole('button', { name: 'Not now' })).toHaveCount(0);
   await expect(card(app).locator('.nt-head')).toContainText('All answered · 7 more wait');
   await expect(card(app).getByRole('group', { name: 'Kept', exact: true })).toContainText('Kept · 3');
   await expect(card(app).getByRole('group', { name: 'Not kept' })).toContainText('Not kept · 2');
@@ -237,6 +238,27 @@ test('lessons_close_refused: a close that the core refuses says so, and the card
   m.refuse = undefined;
   await card(app).getByRole('button', { name: 'Close' }).click();
   await expect(card(app)).toHaveCount(0);
+});
+
+test('lessons_not_now: it hides the week with one press, answers nothing, and a refusal keeps the card', async ({ app, core }) => {
+  const m = await mock(app, core.project('nunchiro'), said('kept', 0), { more: 7 });
+  await openDecisions(app);
+  const later = card(app).getByRole('button', { name: 'Not now' });
+  m.refuse = 'these lessons were changed since';
+  await later.click();
+  await expect(card(app).getByRole('alert')).toContainText('This changed since it was shown.');
+  m.refuse = undefined;
+  let go = () => {};
+  m.hold = new Promise<void>((r) => (go = r));
+  await later.press('Enter');
+  await later.press('Enter');
+  go();
+  await expect(card(app)).toHaveCount(0);
+  await expect(sidebar(app, 'right').getByRole('status').filter({ hasText: 'Card closed.' })).toBeFocused();
+  await expect(sidebar(app, 'right').locator('.dw-empty')).toBeVisible();
+  await expect(count(app)).toHaveCount(0);
+  await expect(icon(app, 'right', 'Decisions').locator('.wdot')).toHaveCount(0);
+  expect(m.sent.slice(1)).toEqual([{ op: 'note', operation: 'hide', nos: [1, 2, 3, 4, 5] }]);
 });
 
 test('lessons_keyboard: Why comes before the answers, the focus stays on the lesson, a held Enter counts once', async ({ app, core, browserName }) => {

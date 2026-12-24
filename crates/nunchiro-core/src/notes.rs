@@ -560,7 +560,8 @@ pub(crate) fn serve(
         return Ok(crate::api::Reply::Notes { notes: listed });
     }
     let op = operation.as_str();
-    if !window && (matches!(op, "not_keep" | "undo" | "close") || op == "keep" && id.is_some()) {
+    let of_week = matches!(op, "not_keep" | "undo" | "close" | "hide");
+    if !window && (of_week || op == "keep" && id.is_some()) {
         return Err("a waiting lesson is answered in the Nunchiro window only".into());
     }
     let one = || match (id.as_deref(), &nos[..]) {
@@ -604,6 +605,7 @@ pub(crate) fn serve(
             lessons::undo(&home, id, no)?
         }
         "close" => lessons::close_week(&home, &nos)?,
+        "hide" => lessons::hide_week(&home, &nos)?,
         "edit" => {
             let id = id.as_deref().ok_or("name the note")?;
             notes.edit(id, text.as_deref(), scope, now)?.1

@@ -1710,7 +1710,9 @@ fn a_paired_browser_gets_no_week_of_lessons_and_answers_none() {
     for wire in [theirs, reply(&mut phone, 1).to_string()] {
         assert!(!wire.contains("lesson"), "{wire}");
     }
-    let nay = r#"{"id":2,"request":{"op":"note","operation":"not_keep","id":"l1","nos":[2]}}"#;
-    phone.send(tungstenite::Message::Text(nay.into())).unwrap();
-    assert_eq!(reply(&mut phone, 2)["Err"], "not allowed from the browser");
+    for (id, ask) in [(2, r#""not_keep","id":"l1""#), (3, r#""hide""#)] {
+        let nay = format!(r#"{{"id":{id},"request":{{"op":"note","operation":{ask},"nos":[2]}}}}"#);
+        phone.send(tungstenite::Message::Text(nay.into())).unwrap();
+        assert_eq!(reply(&mut phone, id)["Err"], "not allowed from the browser");
+    }
 }

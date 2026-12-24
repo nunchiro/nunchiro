@@ -775,6 +775,7 @@ fn only_the_window_answers_undoes_and_closes() {
             press("not_keep", Some("l1"), &[open]),
             press("undo", Some("l2"), &[answered]),
             press("close", None, &[open, answered]),
+            press("hide", None, &[open, answered]),
         ]
     };
     let was = bytes(&home);
@@ -818,6 +819,8 @@ fn only_the_window_answers_undoes_and_closes() {
     in_window(&reg, press("not_keep", Some("l1"), &[open])).unwrap();
     in_window(&reg, press("keep", Some("l2"), &[no(&home, "l2")])).unwrap();
     let nos: Vec<u32> = items(&home).iter().map(|i| i.1).collect();
+    in_window(&reg, press("hide", None, &nos)).unwrap();
+    assert!(stored(&home).weeks[0].hidden);
     in_window(&reg, press("close", None, &nos)).unwrap();
     assert_eq!(texts(&home), ["B"]);
 }
@@ -986,6 +989,73 @@ fn the_window_gets_each_week_as_the_file_says_it() {
     assert!(week_cards(&home).is_empty());
     std::fs::write(home.join("notes.json"), "{ not json").unwrap();
     assert!(week_cards(&home).is_empty());
+}
+
+#[test]
+fn not_now_hides_the_week_until_the_next_one_and_answers_nothing() {
+    let _turn = crate::tree::CHECKS_TEST.lock();
+    let (home, _, _) = shown_week("not-now");
+    look(&home);
+    let nos = || items(&home).iter().map(|i| i.1).collect::<Vec<_>>();
+    let late = nos();
+    keep_it(&home, "l1");
+    decline(&home, "l5", no(&home, "l5")).unwrap();
+    let was = bytes(&home);
+    for wrong in [&late[..], &nos()[..1], &[]] {
+        let why = "these lessons were changed since";
+        refused(&home, why, hide_week(&home, wrong), &was);
+    }
+    let before = file(&home);
+    assert!(
+        before["weeks"][0].get("hidden").is_none(),
+        "as an older file"
+    );
+    assert_eq!(week_cards(&home).len(), 1);
+    hide_week(&home, &nos()).unwrap();
+    assert!(week_cards(&home).is_empty());
+    // Only the mark is new: each answer with its undo, and each lesson that waits, are as they were.
+    let mut after = file(&home);
+    let row = after["weeks"][0].as_object_mut().unwrap();
+    assert_eq!(row.remove("hidden"), Some(true.into()));
+    assert_eq!(after, before);
+    // A second press, and a restart, which knows only the file.
+    let was = bytes(&home);
+    hide_week(&home, &nos()).unwrap();
+    crate::ledger::lessons::sweep(&home).unwrap();
+    assert_eq!(bytes(&home), was);
+    look(&home);
+    assert!(week_cards(&home).is_empty());
+    // The next one comes seven days after this one was made, with those that still wait.
+    weekly(&home, 40 + 7 * DAY - 1).unwrap();
+    assert!(week_cards(&home).is_empty());
+    weekly(&home, 40 + 7 * DAY).unwrap();
+    look(&home);
+    let next = week_cards(&home).remove(0);
+    let ids: Vec<_> = next.lessons.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["l6", "l2", "l3", "l4"]);
+}
+
+#[test]
+fn a_hidden_week_stays_hidden_in_a_move_and_never_stops_one() {
+    let (from, to) = (Path::new("/w/shop"), Path::new("/w/new"));
+    let home = home("not-now-move");
+    let id = task_at(&home, from, "shop");
+    add(&home, entry(&id, "A", 2)).unwrap();
+    add(&home, entry(&id, "B", 2)).unwrap();
+    weekly(&home, 1).unwrap();
+    decline(&home, "l1", no(&home, "l1")).unwrap();
+    let nos: Vec<u32> = items(&home).iter().map(|i| i.1).collect();
+    hide_week(&home, &nos).unwrap();
+    Notes::open(&home).moving().unwrap().go(from, to).unwrap();
+    let week = stored(&home).weeks.remove(0);
+    assert!(week.hidden && week.project == to);
+    // The new folder has a later week. No window shows the hidden one, so nobody could close it first.
+    let other = task_at(&home, Path::new("/w/later"), "later");
+    let later = add(&home, entry(&other, "C", 2)).unwrap();
+    weekly(&home, 2).unwrap();
+    let mut moving = Notes::open(&home).moving().unwrap();
+    moving.go(to, Path::new("/w/later")).unwrap();
+    assert_eq!(rows(&home), [("/w/later".into(), 2, vec![later])]);
 }
 
 #[test]

@@ -1241,7 +1241,8 @@ task closes all the same.
 
 Once a week the core chooses up to five waiting lessons of each project, first those that were never chosen, for the user
 to keep or not. They are one card for each project in Decisions. Only the Nunchiro window on this Mac may answer, undo
-or close them: no command, no session and no paired phone can. A lesson without an answer waits.
+or close them: no command, no session and no paired phone can. A lesson without an answer waits. "Not
+now" hides the card until the project's next week is chosen, and answers nothing.
 
 Before the first waiting lesson, the file as it was is copied once to `notes.json.before-waiting`. An older app reads
 the file too, but when it changes a note, it drops the lessons that wait.

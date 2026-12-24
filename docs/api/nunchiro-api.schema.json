@@ -23549,7 +23549,7 @@
           "x-stability": "window"
         },
         {
-          "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the\nwindow showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` (the number of each).",
+          "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the\nwindow showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` and `hide` (the number of each).",
           "properties": {
             "card": {
               "default": null,

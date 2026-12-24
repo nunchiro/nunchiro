@@ -1093,7 +1093,7 @@ pub enum Request {
     /// becomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place
     /// `lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`
     /// (`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the
-    /// window showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` (the number of each).
+    /// window showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` and `hide` (the number of each).
     Note {
         operation: String,
         #[serde(default)]

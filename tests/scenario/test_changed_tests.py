@@ -70,13 +70,21 @@ class ModulePath(unittest.TestCase):
         for path, want in cases.items():
             self.assertEqual(m(path), ("nunchiro" if path.startswith("crates/nunchiro/") else "nunchiro-core", want), path)
 
+    def test_a_file_joined_by_path_takes_the_name_of_its_declaration(self):
+        hands, inner = f"{CORE}/src/server/hands_autonomy_tests.rs", f"{CORE}/src/server/hands_stop_tests.rs"
+        declared = {hands: (f"{CORE}/src/server/hands.rs", "autonomy_tests"), inner: (hands, "stop")}
+        self.assertEqual(load().module_of(inner, declared),
+                         ("nunchiro-core", ["server", "hands", "autonomy_tests", "stop"]))
+
     def test_unit_tests_are_chosen_by_the_top_module(self):
         # team/turnover.rs's tests are team::tests::turnover::*, queue/owner_tests.rs's are queue::owner_tests::*.
         tmp = tempfile.mkdtemp(prefix="changed-tests-units-")
         self.addCleanup(shutil.rmtree, tmp)
         listing = os.path.join(tmp, "files.txt")
         for path, top in ((f"{CORE}/src/team/turnover.rs", "team"), (f"{CORE}/src/queue/owner_tests.rs", "queue"),
-                          (f"{CORE}/src/api/schema_tests.rs", "api"), ("crates/nunchiro/src/main_tests.rs", "tests")):
+                          (f"{CORE}/src/api/schema_tests.rs", "api"), ("crates/nunchiro/src/main_tests.rs", "tests"),
+                          # Joined by another file's `#[path]`: codex_reset::refresh_tests::*, task::tests::*.
+                          (f"{CORE}/src/codex_refresh_tests.rs", "codex_reset"), ("crates/nunchiro/src/task_tests.rs", "task")):
             with self.subTest(path=path):
                 with open(listing, "w") as f:
                     f.write(path + "\n")
@@ -137,7 +145,7 @@ class SourceScans(unittest.TestCase):
             if f in tree.tests:
                 crate, segs = f.split("/")[1], [mod.stem(f)] if f in tree.joined else []
             else:
-                crate, segs = mod.module_of(f)
+                crate, segs = mod.module_of(f, tree.declared)
             for name, mods, reads in rust_tests(f, tree.text[f]):
                 key = crate, "::".join([*segs, *mods, name])
                 tests[key] = tests.get(key, False) or reads  # a second test of the same name hides no scan
@@ -157,7 +165,7 @@ class SourceScans(unittest.TestCase):
         listing = os.path.join(tmp, "files.txt")
         for path, name in ((f"{CORE}/src/machines/transport.rs", "process::tests::core_commands_are_made_by_command"),
                            ("crates/nunchiro/src/hook.rs", "gate_memory_tests::no_gate_reads_bot_memory"),
-                           ("helper/Sources/New.swift", "hands::gate_tests::every_write_call_of_the_helper_asks_its_gate"),
+                           ("helper/Sources/New.swift", "hands::gate::tests::every_write_call_of_the_helper_asks_its_gate"),
                            ("web/src/widgets/api.ts", "widgets_run::widgets_api_enumeration")):
             with self.subTest(path=path):
                 with open(listing, "w") as f:

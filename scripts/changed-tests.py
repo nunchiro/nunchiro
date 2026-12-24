@@ -5,8 +5,8 @@ The change: `git diff --no-renames` from the merge base with <base> (default ori
 plus untracked files; or, to replay a past pull request, --files-from (one path a line) and --diff-from (its diff).
 Rust (cargo-nextest filter expression):
   - a changed crates/<crate>/src file: the unit tests of its top-level module, `package(<crate>) & test(/^<top>::/)`.
-    src/a/b.rs is module a::b, src/a/mod.rs and src/a.rs are a; its top is a. The top, because unit tests live in
-    a/tests.rs, a/tests/*.rs or a/b_tests.rs (a::tests::b::*, a::b_tests::*), not under a::b.
+    src/a/b.rs is module a::b, src/a/mod.rs and src/a.rs are a, unless a `#[path]` declares it; its top is a. The top,
+    because unit tests live in a/tests.rs, a/tests/*.rs or a/b_tests.rs (a::tests::b::*, a::b_tests::*), not under a::b.
   - every integration test file (crates/*/tests/*.rs, `binary(<stem>)`) that names a changed module or its top-level
     module (the path as `a::b`, or in a `use` list after the crate name) or a `pub` item the diff's lines or hunk
     headers touch. For the CLI crate, which has no library, the test files that pass the module's name as a quoted
@@ -51,8 +51,8 @@ SCANS = (
     ((CORE_SRC,), "nunchiro-core", "libs::core_makes_no_other_network_call"),
     ((CORE_SRC,), "nunchiro-core", "pr_live::core_makes_no_other_network_call"),
     ((CORE_SRC + "http/",), "nunchiro-core", "http_auth::server_never_binds_beyond_loopback"),
-    (("helper/Sources/",), "nunchiro-core", "hands::gate_tests::every_job_of_the_helper_is_in_the_table"),
-    (("helper/Sources/",), "nunchiro-core", "hands::gate_tests::every_write_call_of_the_helper_asks_its_gate"),
+    (("helper/Sources/",), "nunchiro-core", "hands::gate::tests::every_job_of_the_helper_is_in_the_table"),
+    (("helper/Sources/",), "nunchiro-core", "hands::gate::tests::every_write_call_of_the_helper_asks_its_gate"),
     (("web/src/widgets/", "web/src/webwidgets/", "web/src/approval/PermissionSheet.tsx"), "nunchiro-core",
      "widgets_run::widgets_api_enumeration"),
     (("crates/nunchiro-safety/src/", "crates/nunchiro-vocab/src/"), "nunchiro-safety",
@@ -70,8 +70,13 @@ def git(*args, cwd=None):
                           check=True).stdout
 
 
-def module_of(path):
-    """crates/<crate>/src/... -> (crate, module path segments); [] is the crate root."""
+def module_of(path, declared={}):
+    """crates/<crate>/src/... -> (crate, module path segments); [] is the crate root. `declared` (Tree) names a file that
+    another file joins with `#[path]`; every other file has the name of its path."""
+    if path in declared:
+        parent, name = declared[path]
+        crate, segs = module_of(parent, declared)
+        return crate, [*segs, name]
     parts = path.split("/")
     segs = parts[3:]
     segs[-1] = segs[-1][:-3]
@@ -97,6 +102,8 @@ class Tree:
                        for path, _ in MOD_DECL.findall(j.read_text(errors="replace")) if path}
         self.srcs = sorted(str(p) for p in Path("crates").glob("*/src/**/*.rs"))
         self.text = {f: Path(f).read_text(errors="replace") for f in self.tests + self.srcs}
+        self.declared = {norm(os.path.join(os.path.dirname(f), path)): (f, name) for f in self.srcs
+                         for path, name in MOD_DECL.findall(self.text[f]) if path}
         self.shared = self._shared()
 
     def _decls(self, f):
@@ -170,7 +177,7 @@ def choose_rust(files, diffs, tree, say):
             binaries.add(tree.term(f))
             why.append(f"{tree.term(f)}: the test file changed")
         elif re.fullmatch(r"crates/[^/]+/src/.+\.rs", f):
-            crate, segs = module_of(f)
+            crate, segs = module_of(f, tree.declared)
             if not segs:
                 units.add((crate, "tests"))
                 why.append(f"{crate} tests::: {f} holds the crate root's unit tests")

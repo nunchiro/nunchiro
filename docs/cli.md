@@ -1212,11 +1212,11 @@ review (max 3)`, `verdict_changes → forward (max 3)`, `settled → close_seat`
 failover (max 2)`, requires core proof, and denies a tool permission prompt no one answered for 10 minutes ("No one
 is here to approve this. Use another way, or settle as blocked."). An outward request (Publish, Send mail and the like)
 that no one answered in the same time is refused too: first the project's room gets a line with the kind of action, the
-program when it is known, and the session's name, then the agent hears that the action is still not allowed and goes on
-with other work. Without that line nothing is refused, a prompt that is only on the agent's screen stays, and nothing is
-ever allowed by time. Such a request of a Claude session waits for you also while no window is open, at most four at
-once. The room line leaves out a session name that the core or the agent made. The profile never denies an Outbox card,
-a plan, a change of an ACP agent's mode, a question, a dialog, folder trust, a sign-in, a merge card or a request of a
+program when it is known, and the task's number, never a session's name; then the agent hears that the action is still
+not allowed and goes on with other work. Without that line nothing is refused, a prompt that is only on the agent's
+screen stays, and nothing is ever allowed by time. Such a request of a Claude session waits for you also while no window
+is open, at most four at once; they take none of the places in which requests with an open window wait. The profile
+never denies an Outbox card, a plan, a change of an ACP agent's mode, a question, a dialog, folder trust, a sign-in, a merge card or a request of a
 task that you took. A place with auto-advance off runs no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
 card. When a row reaches its `max`, the item reads `needs_you` with the reason. Policy actions use the lead's
 request path as `policy:<place>`, within the coordinator's limits.

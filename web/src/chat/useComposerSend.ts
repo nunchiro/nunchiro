@@ -462,6 +462,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       await new Promise((r) => setTimeout(r, 120));
       await core.sendKeys(target.id, ['enter'], seen, true);
       setPendingEnter((p) => { const next = { ...p }; delete next[target.id]; return next; });
+      if (!released) setUncertainSend((p) => (p[target.id] ? { ...p, [target.id]: false } : p)); // the user sent again: the note is answered
     } catch (error) {
       // v25-sendkeys: a write that may have landed partway says `uncertain:`; on anything else the core refuses before
       // writing. A lost answer (socket drop, timeout) proves neither way: given back below, marked as maybe sent.

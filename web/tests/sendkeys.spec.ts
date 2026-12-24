@@ -168,6 +168,11 @@ test('send_lost_reply_gives_text_back: a send whose answer never comes (socket d
   await expect.poll(() => dropped).toBe(true);
   await expect(ta).toHaveValue('keep me');
   await expect(app.locator('.composer')).toContainText('Message may have been sent');
+  // The user sends it again and it goes in: the note is answered, and the words do not come back.
+  await expect(ta).toBeEnabled();
+  await ta.press('Enter');
+  await expect(app.locator('.composer')).not.toContainText('Message may have been sent');
+  await expect(ta).toHaveValue('');
 });
 
 /** Keeps the window waiting for the answer to `op` until the returned call, a refusal before any byte was written. */

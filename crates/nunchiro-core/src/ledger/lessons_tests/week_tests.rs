@@ -384,6 +384,21 @@ fn a_refused_undo_stores_what_it_learned_of_a_dropped_task() {
 }
 
 #[test]
+fn a_refusal_that_rests_on_an_unwritten_cleanup_says_what_failed() {
+    let (home, task) = week("missed-drop-disk", &["A"]);
+    let (shown, was) = (no(&home, "l1"), bytes(&home));
+    Ledger::open(&home).close(&task, "dropped", 4).unwrap();
+    std::fs::write(home.join("notes.json"), &was).unwrap();
+    std::fs::set_permissions(&home, PermissionsExt::from_mode(0o500)).unwrap();
+    let said = decline(&home, "l1", shown).unwrap_err();
+    std::fs::set_permissions(&home, PermissionsExt::from_mode(0o700)).unwrap();
+    assert_eq!(bytes(&home), was);
+    assert!(!said.contains("waits"), "{said}");
+    let said = decline(&home, "l1", shown).unwrap_err();
+    assert!(said.contains("waits"), "{said}");
+}
+
+#[test]
 fn a_project_whose_folder_is_not_there_keeps_its_week_and_its_undo() {
     let home = home("folder");
     let _turn = crate::tree::CHECKS_TEST.lock();
@@ -393,7 +408,7 @@ fn a_project_whose_folder_is_not_there_keeps_its_week_and_its_undo() {
             looked.lock().unwrap().push(p.into());
             // Off the lock of the notes: another change goes on while a disk is slow.
             Notes::open(&home).change(|_| Ok(())).unwrap();
-            folder_is_there(p)
+            crate::tree::folder_opens(p)
         };
         crate::ledger::lessons::weekly(&home, now, look).unwrap();
         std::mem::take(&mut *looked.lock().unwrap())
@@ -430,12 +445,12 @@ fn a_project_whose_folder_is_not_there_keeps_its_week_and_its_undo() {
     assert_eq!((row.made, row.items.len()), (8 * DAY + 2, 2));
     // No answer from the disk is no, not a guess.
     std::fs::set_permissions(&home, PermissionsExt::from_mode(0o000)).unwrap();
-    let unknown = folder_is_there(&away);
+    let unknown = crate::tree::folder_opens(&away);
     std::fs::set_permissions(&home, PermissionsExt::from_mode(0o700)).unwrap();
     assert!(!unknown);
     // The same for a disk that hangs.
     crate::tree::STALLED.lock().unwrap().insert(here.clone());
-    let hangs = folder_is_there(&here);
+    let hangs = crate::tree::folder_opens(&here);
     crate::tree::STALLED.lock().unwrap().remove(&here);
     assert!(!hangs);
 }

@@ -177,9 +177,9 @@ impl Sessions {
                 continue;
             }
             if let Err(error) = crate::pty::write_seat_text(self.live(&id)?, &id, b"\r") {
-                eprintln!("session {id} Enter write failed: {error}");
                 self.entry(&id)?.delivery.input.mark_uncertain();
-                self.finish_send(&id, &enter.send, "failed")?;
+                let status = write_failed(self, &id, &enter.send, &error);
+                self.finish_send(&id, &enter.send, status)?;
                 continue;
             }
             let attention = self.queue.attention(&id);
@@ -238,6 +238,9 @@ impl Sessions {
         }
         let project = self.entry(id)?.meta.project.clone();
         crate::events::send_dropped(&project, id, reason, again || !automatic);
+        if automatic && !again {
+            room::tell_failure(self, id, send_id, "dropped", true);
+        }
         self.finish_send(
             id,
             send_id,
@@ -854,7 +857,9 @@ impl Sessions {
                     continue; // no `at += 1`: the row left the queue and the next one moved into its slot
                 }
                 let send_id = send.id.clone();
-                if self.stop_mismatched_handoff(&id, &send_id) {
+                // A stopped row of the owner writes nothing, so nothing is cleared or brought home for it.
+                let stopped = send.sender == "user" && self.send_meta.spent.contains(&send_id);
+                if self.stop_mismatched_handoff(&id, &send_id) || stopped {
                     at += 1;
                     continue;
                 }
@@ -901,10 +906,6 @@ impl Sessions {
                         self.entries[&id].meta.kind,
                     );
                     let copy = self.needs_clear(&id, shown.as_deref(), n, &content);
-                    if copy {
-                        self.entry(&id)?.observer.clear_box |= n > 0;
-                        self.clear_box_first(&id)?;
-                    }
                     // A row of its own once dropped goes again only into an empty box: Codex's box held the owner's
                     // half-typed words and the copy behind them, read as free of the copy, and took it twice more.
                     let clean = !copy && shown.is_some() && (n == 0 || self.box_empty(&id));
@@ -918,9 +919,15 @@ impl Sessions {
                             CLEAN_WAIT,
                         );
                     }
+                    // The pass that stops the owner's row clears nothing for it.
+                    if copy && (automatic || !give_up) {
+                        self.entry(&id)?.observer.clear_box |= n > 0;
+                        self.clear_box_first(&id)?;
+                    }
                     // The delivery record: the core gives up on it, so it needs a person, once.
                     if give_up && self.send_meta.spent.insert(send_id.clone()) {
                         self.gave_up(&id, &send_id);
+                        room::tell_failure(self, &id, &send_id, "stopped", false);
                     }
                     if self.send_meta.spent.contains(&send_id) && automatic {
                         send::mark_send(self, &id, &send_id, "failed")?;
@@ -1005,10 +1012,7 @@ impl Sessions {
                         Ok(_) => "delivered",
                         // Refused for the box as it is, before a byte was written: it waits on (the hold above).
                         Err(e) if e == crate::delivery::EDITED && self.box_edited(&id) => "queued",
-                        Err(e) => {
-                            eprintln!("session {id} send {} failed: {e}", row.id);
-                            "failed"
-                        }
+                        Err(e) => write_failed(self, &id, &row.id, e),
                     };
                     self.finish_send(&id, &row.id, status)?;
                 }
@@ -1322,6 +1326,16 @@ impl Sessions {
                             })
                         }))
     }
+}
+/// The write of a queued row or of its Enter failed: its sender is told. A refusal comes before any byte; a write that
+/// broke off marks the box (`edited`).
+fn write_failed(s: &mut Sessions, id: &str, send: &str, error: &str) -> &'static str {
+    eprintln!("session {id} send {send} failed: {error}");
+    let e = &s.entries[id];
+    let wrote = e.acp.is_some() || e.delivery.input.edited();
+    let why = if wrote { "write_failed" } else { "stopped" };
+    room::tell_failure(s, id, send, why, wrote);
+    "failed"
 }
 /// Gap rule: a prompt that starts with `/ ! # &` (a command, bash mode, memory, a background run) takes no attachment.
 pub(super) fn joinable(text: &str) -> bool {

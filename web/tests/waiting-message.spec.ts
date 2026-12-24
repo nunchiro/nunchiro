@@ -780,8 +780,30 @@ test('other_mac_has_no_buttons: a row of a session on another Mac offers neither
   expect(w.ops('cancel_send')).toEqual([]);
   await expect(held(app)).toHaveCount(1);
   holds(w, id, [row('m1', 'far away')], (s) => void Object.assign(s, { machine: 'studio', stopped_sends: ['m1'] }));
-  await expect(held(app).locator('b')).toContainText('will not be pasted again');
+  await expect(held(app).locator('b')).toContainText('It will not be sent again by itself');
   await expect(held(app).locator('b')).not.toContainText('Edit');
+});
+
+test('stopped_row_keeps_its_own_text: no other reason promises a later delivery on it, nor on its copy in the list or on a brief', async ({ app, core }) => {
+  const w = await wire(app);
+  const { id } = await start(app, core);
+  const own = 'It is not certain that the agent got this message. It will not be sent again by itself';
+  const ask = { id: 'q1', session_id: id, scope: 'main', kind: 'permission', text: 'Bash ls', choices: [], observed_at: 1, actionable: true };
+  const reasons: [string, (s: Snap) => void][] = [
+    ['stuck', (s) => void (s.attention.stuck = true)],
+    ...['stopping', 'stop_slow', 'terminal_text', 'switch', 'turn'].map((why): [string, (s: Snap) => void] => [why, (s) => void (s.send_waits = { m1: why })]),
+    ['a card', (s) => void (s.pending = [ask])],
+    ['a start', (s) => void Object.assign(s, { start_held: true })],
+  ];
+  const brief = 'You are Lead, a teammate of this user in Nunchiro. This is a standing role.\n## Your job\nLead.';
+  for (const [why, set] of reasons)
+    for (const [content, machine, text] of [['words', undefined, `${own}. Edit puts it back in the box:`], ['words', 'studio', `${own}:`], [brief, undefined, `${own}:`]] as const) {
+      holds(w, id, [row('m1', content)], (s) => (Object.assign(s, { stopped_sends: ['m1'], machine }), set(s)));
+      await expect.soft(held(app).locator('b'), `${why}, ${machine ?? 'here'}, ${content.slice(0, 7)}`).toHaveText(text, { timeout: 1500 });
+    }
+  holds(w, id, [row('m1', 'steered words')], (s) => (Object.assign(s, { stopped_sends: ['m1'] }), working(s)));
+  await seedList(app, id, [steered()]);
+  await expect(app.locator('.composer .qsent')).toHaveText('Stopped');
 });
 
 test('idle_reason: with no turn running and no reason given, the row waits for the input box, not for a turn', async ({ app, core }) => {

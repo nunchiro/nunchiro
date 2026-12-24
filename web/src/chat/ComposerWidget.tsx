@@ -293,6 +293,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const sendWaits = target?.send_waits ?? {};
   const stoppingTurn = Object.values(sendWaits).some((w) => w === 'stopping' || w === 'stop_slow');
   const heldWhy = (id?: string) => {
+    if (id && stopped.includes(id)) return t(canTake ? 'chat.held.stopped' : 'chat.held.stoppedAway'); // first: every other line promises a later delivery
     // A row with no Edit here (a brief, a session on another Mac) does not name it.
     if (target && stuckAgent(target)) return t(canTake && id ? 'chat.held.stuck' : 'knock.why.stuck'); // ticket 1191: held in the core, never pasted
     const wait = id ? sendWaits[id] : undefined;
@@ -302,7 +303,6 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (wait === 'switch') return t('chat.held.switch');
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
-    if (id && stopped.includes(id)) return t(canTake ? 'chat.held.stopped' : 'chat.held.stoppedAway');
     if (id && heldLog.find((r) => r.id === id)?.settle?.startsWith('enter_dropped')) return t('chat.held.retry');
     // A new Codex seat whose start is not over (the core's `start_held`): no turn runs, the core waits out Codex's own start questions.
     if ((target as (Session & { start_held?: boolean }) | null)?.start_held) return t('chat.held.starting');
@@ -458,7 +458,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
                 {Array.from({ length: pics }, (_, k) => (
                   <span className="qimg" key={k}>{t('composer.imageN', { n: k + 1 })}</span>
                 ))}
-                {r.sent ? <span className="qn qsent" role="status">{t('composer.queue.sentWaiting')}</span> : r.kept && <span className="qn qkept" role="status">{t('composer.queue.kept')}</span>}
+                {r.sent ? <span className="qn qsent" role="status">{t(stopped.includes(r.sent.send) ? 'composer.queue.stopped' : 'composer.queue.sentWaiting')}</span> : r.kept && <span className="qn qkept" role="status">{t('composer.queue.kept')}</span>}
                 <WaitingButtons t={t} name={name} disabled={off} onEdit={(b) => editRow(r.id, b)} onDelete={(b) => deleteRow(r.id, b)} />
                 <button className="qa" type="button" disabled={off || (stopShows && stoppingTurn) || (!stopShows && asks(target))} title={rowTip} aria-label={name(rowAct)} onClick={() => void pressRow(target, r.id)}>{rowAct}</button>
               </div>
@@ -598,7 +598,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         )}
         {briefHeld && (
           <p className="queued held" role="status">
-            <b>{heldWhy()}</b> <span className="queued-text">{t('chat.row.brief')}</span>
+            <b>{stopped.some((id) => !cardHeld.some((r) => r.id === id)) ? t('chat.held.stoppedAway') : heldWhy()}</b> <span className="queued-text">{t('chat.row.brief')}</span>
           </p>
         )}
         {cardHeld.map((r, i) => (

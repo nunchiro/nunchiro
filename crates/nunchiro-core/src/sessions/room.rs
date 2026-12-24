@@ -21,6 +21,9 @@ pub(crate) struct State {
     lead: lead_first::State,
     /// Seats whose notice was refused before anything was written (seat blocked, screen behind).
     due: std::collections::BTreeSet<String>,
+    /// Failed send id -> the row it went with and the message for its sender, one try each in the next tick
+    /// (`tell_failure`).
+    failed: BTreeMap<String, (String, Draft)>,
     /// (room, ask id) -> last poll of an `ask --wait` and the asker: its reply comes back as output, so it needs no notice.
     waits: BTreeMap<(PathBuf, String), (Instant, String)>,
     /// Seat -> the newest unread message (id, time) its last PostToolUse context line counted: one line per batch.
@@ -57,6 +60,43 @@ fn is_notice(content: &str) -> bool {
         .strip_suffix(NOTICE_TAIL)
         .or_else(|| content.strip_suffix(NOTICE_ONE))
         .is_some_and(|n| n.trim_end().parse::<u32>().is_ok())
+}
+
+/// The senders of row `head` and of the rows joined to it hear that it ended or was stopped: ids and a fixed reason, no
+/// names or words. Call it before the row leaves the queue. `pasted`: the words may be in the box, where anyone can
+/// press Enter, so it is not certain that they did not go in.
+pub(super) fn tell_failure(s: &mut Sessions, id: &str, head: &str, why: &str, pasted: bool) {
+    let joined = s.joined_rows.get(head);
+    let own = [&s.wake_rows, &s.core_rows, &s.memory_rows];
+    let meta = &s.send_meta;
+    let fate = if pasted || meta.retried.contains(head) || meta.drops.contains_key(head) {
+        "not certain that it was taken"
+    } else {
+        "did not go in"
+    };
+    let queue = s.entries.get(id).map(|e| e.meta.send_queue.iter());
+    let told = (queue.into_iter().flatten())
+        .filter(|row| row.id == head || joined.is_some_and(|j| j.contains(&row.id)))
+        .filter(|row| row.sender != id && row.remote != Some(true) && !is_notice(&row.content))
+        .filter(|row| (s.entries.get(&row.sender)).is_some_and(|e| e.meta.machine.is_none()))
+        .filter(|row| !own.iter().any(|rows| rows.contains(&row.id)))
+        .map(|row| {
+            let draft = Draft {
+                kind: Kind::Message,
+                from: id.into(),
+                to: row.sender.clone(),
+                thread: None,
+                reply_to: None,
+                body: format!(
+                    "Message {} to {id}: {fate} ({why}). It will not be sent again.",
+                    row.id
+                ),
+                created_by: By::Core,
+                peers: false,
+            };
+            (row.id.clone(), (head.to_string(), draft))
+        });
+    s.room.failed.extend(told);
 }
 
 impl Sessions {
@@ -739,11 +779,34 @@ impl Sessions {
             }
         }
     }
+    /// The messages of `tell_failure`. A row that goes on after all (an Esc that was refused) gets none.
+    fn write_failures(&mut self) {
+        for (send, (head, draft)) in std::mem::take(&mut self.room.failed) {
+            let log = self
+                .entries
+                .get(&draft.from)
+                .map(|e| e.meta.send_log.iter());
+            let ended =
+                (log.into_iter().flatten()).any(|s| s.id == send && s.status != "delivered");
+            if !ended && !self.send_meta.spent.contains(&head) {
+                continue;
+            }
+            let to = draft.to.clone();
+            let room = self.room_project(&to).ok_or("session not found".into());
+            match (self.locked_reach(&draft.from, &to).and(room))
+                .and_then(|room| Log::open(&self.home, &room).event(draft))
+            {
+                Ok(_) => drop(self.room.due.insert(to)),
+                Err(e) => eprintln!("room: the sender of {send} was not told that it failed: {e}"),
+            }
+        }
+    }
     /// Each tick: notices that were refused before anything was written.
     pub(super) fn room_notices(&mut self) {
         lead_first::pass(self);
         self.room_lost();
         self.room_timeouts();
+        self.write_failures();
         let due = std::mem::take(&mut self.room.due);
         for seat in due {
             self.room_notify(&seat);

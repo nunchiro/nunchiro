@@ -863,6 +863,11 @@ impl Sessions {
             )?;
             return result;
         }
+        // An Esc or Ctrl+C cancels the due Enter's row (`send_inner`): its sender hears of it.
+        let due = self.entry(id)?.delivery.pending_enter.as_ref();
+        if let Some(send) = due.map(|p| p.send.clone()).filter(|_| interrupt_key(&keys)) {
+            super::room::tell_failure(self, id, &send, "hand", true);
+        }
         self.send(sender, id, String::new(), keys, false)
     }
 }

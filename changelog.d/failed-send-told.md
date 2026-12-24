@@ -1,0 +1,2 @@
+- An agent whose message to another agent failed after it was accepted now gets one room message that says so.
+- A message that Nunchiro stopped sending no longer clears words in the agent's input box, and its line says that it is not certain that the agent got it.

@@ -27,7 +27,9 @@ fn is_slash_command(prompt: &str) -> bool {
 /// A prompt (`p["prompt"]` from a hook; a transcript prompt has none and is never a command). One that starts a turn
 /// may be a slash command Claude answers locally; one that comes while a command runs ends that command state, and
 /// the turn is the prompt's model turn from then on. A transcript record written before the turn began says nothing.
-pub(super) fn prompted(s: &mut State, p: &Value, now: u64) {
+/// `asked`: the prompt's own time; a transcript prompt is read later, at `now`.
+pub(super) fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
+    s.said.asked = s.said.asked.max(asked);
     let slash = p["prompt"].as_str().is_some_and(is_slash_command);
     if !s.attention.working {
         start(s, now);

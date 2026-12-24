@@ -105,8 +105,8 @@ fn claude_events(v: &Value) -> Vec<(String, Value)> {
             .iter()
             .any(|r| message["stop_reason"] == *r)
     {
-        // As the Stop hook names it: the words that this record brings itself.
-        let said = record::claude_text(v);
+        // As the Stop hook names it: the words that this record brings itself. A subagent's are not the session's.
+        let said = (v["isSidechain"] != true).then(|| record::claude_text(v));
         let payload = json!({"last_assistant_message":said,"message_id":message["id"]});
         out.push(("Stop".into(), payload));
     }

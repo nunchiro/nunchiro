@@ -303,10 +303,9 @@ struct State {
     /// and in its transcript (`<local-command-stdout>`) with no model turn and no Stop, which then ends it.
     #[serde(default)]
     local_command: bool,
-    /// The last turn that a Stop ended, for the wake line: its number, the id of the transcript message that ended it, and
-    /// that message's first words. Memory only.
+    /// The first words of the last turn, for the wake line. Memory only.
     #[serde(skip)]
-    said: Option<(u64, Option<String>, Option<String>)>,
+    said: hooks::Said,
 }
 /// A setup ask whose worktree is gone: only a gone folder whose parent is there counts, so a worktree on an unmounted
 /// volume keeps its ask; a lookup that fails (permission, I/O) proves nothing either.
@@ -868,7 +867,7 @@ impl Queue {
                     stop_at: 0,
                     registered: now,
                     local_command: false,
-                    said: None,
+                    said: Default::default(),
                 },
             );
             Ok(())
@@ -907,7 +906,7 @@ impl Queue {
         state.last_event_at = 0;
         state.tasks.clear();
         state.stop_pending = false;
-        state.said = None;
+        state.said = Default::default();
         // shortcut: old mappings count toward store limits; prune them with a coordinated metadata/queue retention operation.
         self.change(|q| {
             q.disk.sessions.insert(new.into(), state);
@@ -1262,7 +1261,7 @@ impl Queue {
                 if let Some(turn) = turn {
                     s.turn = Some(turn.into());
                 }
-                commands::prompted(s, p, now);
+                commands::prompted(s, p, now, asked);
                 s.items
                     .retain(|i| i.scope != "main" && !i.scope.starts_with(ASYNC_SCOPE));
             }

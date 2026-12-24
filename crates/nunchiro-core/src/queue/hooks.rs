@@ -80,6 +80,15 @@ pub(super) fn reset_replaced_item(
     Ok(())
 }
 
+/// What the wake line may show of a session's last turn (`Queue::finish_said`).
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Said {
+    /// The time of the newest prompt: the hook's, or the prompt record's own, never when it was read.
+    pub(super) asked: u64,
+    /// The last turn that a Stop ended: its number, the id of the transcript message that ended it, its first words.
+    ended: Option<(u64, Option<String>, Option<String>)>,
+}
+
 impl Queue {
     pub(super) fn from_disk(home: PathBuf, disk: Disk, foreign_owner: Vec<Value>) -> Self {
         let receipts = receipt::ReceiptRing::open(&home);
@@ -226,15 +235,23 @@ impl Queue {
     /// Ends the turn at the main agent's Stop. Only the record that moves the turn number brings the turn's words: a late
     /// or repeated Stop moves nothing, so it cannot bring an old answer back. One exception: Claude writes a message as
     /// several records, and its thinking, which comes first, already ends the turn; a later transcript record with the
-    /// same message id may fill in that turn's missing words. It never gives them to the next turn.
+    /// same message id may fill in that turn's missing words. It never gives them to the next turn. A transcript record
+    /// that is older than the newest prompt, or has no time, brings no words: it may be the end of the turn before.
     pub(super) fn finish_said(s: &mut State, stop: &Value, source: &str) {
         let turn = s.attention.completion_seq;
         Self::finish(s);
         let moved = s.attention.completion_seq > turn;
         let id = stop["message_id"].as_str();
         let id = id.filter(|_| source == "transcript");
-        let words = || crate::ledger::redact::first_words(stop["last_assistant_message"].as_str()?);
-        match &mut s.said {
+        // 0: this core started after the prompt; the store has the turn's start.
+        let since = match s.said.asked {
+            0 => s.attention.working_since,
+            asked => asked,
+        };
+        let own = source != "transcript" || stop["at"].as_u64().is_some_and(|at| at >= since);
+        let said = stop["last_assistant_message"].as_str().filter(|_| own);
+        let words = || crate::ledger::redact::first_words(said?);
+        match &mut s.said.ended {
             Some((of, by, text)) if id.is_some() && by.as_deref() == id => {
                 if !moved && *of == turn && text.is_none() {
                     *text = words();
@@ -246,7 +263,7 @@ impl Queue {
     }
     /// The words that ended turn `turn`, while no other turn's took their place.
     pub(crate) fn said(&self, id: &str, turn: u64) -> Option<&str> {
-        let (of, _, text) = self.disk.sessions.get(id)?.said.as_ref()?;
+        let (of, _, text) = self.disk.sessions.get(id)?.said.ended.as_ref()?;
         text.as_deref().filter(|_| *of == turn)
     }
     /// Expires stale `compacting` flags after `REPLAY_PROMPT_STALE_MS` so a dropped `PostCompact` never pins it.

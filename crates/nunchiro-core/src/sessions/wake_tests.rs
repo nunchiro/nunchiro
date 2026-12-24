@@ -878,6 +878,7 @@ fn the_first_line_with_words_is_quoted() {
             "He said 'ship it' and 'go'",
         ),
         ("\n\n## 완료했습니다\nmore", "완료했습니다"),
+        ("#12 is merged", "#12 is merged"),
         ("---\rГотово.\rmore", "Готово."),
         ("```rust\nfn main() {}\n```", "fn main() {}"),
         ("ok\u{202e}\u{1b}[2J\u{7} fine", "ok[2J fine"),
@@ -937,4 +938,108 @@ fn a_signal_wins_over_the_last_message() {
         told(&mut f, &parent),
         "worker w1 done; signal: \"done: all green\""
     );
+}
+
+/// A Claude record that ends a turn. Claude writes one message as several: its thinking first, then its text.
+fn end_record(message: Option<&str>, text: Option<&str>) -> serde_json::Value {
+    let block = match text {
+        Some(text) => json!({"type": "text", "text": text}),
+        None => json!({"type": "thinking", "thinking": "inner thoughts"}),
+    };
+    json!({"type": "assistant", "message": {"id": message, "role": "assistant", "stop_reason": "end_turn",
+        "content": [block]}})
+}
+fn prompt_record() -> serde_json::Value {
+    json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": "go"}})
+}
+
+#[test]
+fn the_text_record_after_the_thinking_fills_its_turn() {
+    let (thinking, text) = (
+        end_record(Some("m1"), None),
+        end_record(Some("m1"), Some("Found it.")),
+    );
+    for (n, batches) in [
+        vec![vec![prompt_record(), thinking.clone(), text.clone()]],
+        vec![vec![prompt_record(), thinking], vec![text]],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (mut f, parent, child) = agent_pair(&format!("said-think-{n}"), AgentKind::Claude);
+        for batch in batches {
+            read(&mut f, &child, batch);
+        }
+        assert_eq!(f.core.queue.attention(&child).completion_seq, 1);
+        assert_eq!(
+            told(&mut f, &parent),
+            "worker w1 ended a turn; last message: \"Found it.\""
+        );
+    }
+}
+
+/// Only a transcript record of the message that ended the turn fills its text, and only text that is still missing.
+#[test]
+fn nothing_else_fills_the_text_of_a_turn() {
+    for (n, (first, later)) in [(Some("m1"), Some("m2")), (Some("m1"), None), (None, None)]
+        .into_iter()
+        .enumerate()
+    {
+        let (mut f, parent, child) = agent_pair(&format!("said-other-{n}"), AgentKind::Claude);
+        read(
+            &mut f,
+            &child,
+            vec![prompt_record(), end_record(first, None)],
+        );
+        read(
+            &mut f,
+            &child,
+            vec![end_record(later, Some("Other words."))],
+        );
+        assert_eq!(told(&mut f, &parent), PLAIN, "{first:?} {later:?}");
+    }
+    let (mut f, parent, child) = agent_pair("said-other-hook", AgentKind::Claude);
+    read(
+        &mut f,
+        &child,
+        vec![prompt_record(), end_record(Some("m1"), None)],
+    );
+    let stop = json!({"last_assistant_message": "By the hook.", "message_id": "m1"});
+    hook(&mut f, &child, "Stop", stop);
+    assert_eq!(told(&mut f, &parent), PLAIN, "a hook fills nothing");
+    let (mut f, parent, child) = agent_pair("said-other-full", AgentKind::Claude);
+    let end = |text: &str| end_record(Some("m1"), Some(text));
+    read(
+        &mut f,
+        &child,
+        vec![prompt_record(), end("First."), end("Second.")],
+    );
+    assert_eq!(
+        told(&mut f, &parent),
+        "worker w1 ended a turn; last message: \"First.\""
+    );
+}
+
+/// The text of turn 1's message is read after the prompt of turn 2: neither line has it, whichever record ends turn 2.
+#[test]
+fn a_text_record_after_a_new_prompt_fills_nothing() {
+    for (n, second) in [None, Some(end_record(Some("m2"), None))]
+        .into_iter()
+        .enumerate()
+    {
+        let (mut f, parent, child) = agent_pair(&format!("said-next-{n}"), AgentKind::Claude);
+        read(
+            &mut f,
+            &child,
+            vec![prompt_record(), end_record(Some("m1"), None)],
+        );
+        assert_eq!(told(&mut f, &parent), PLAIN);
+        hook(&mut f, &child, "UserPromptSubmit", json!({"prompt": "go"}));
+        let late = end_record(Some("m1"), Some("Old answer."));
+        read(&mut f, &child, second.into_iter().chain([late]).collect());
+        assert_eq!(f.core.queue.attention(&child).completion_seq, 2);
+        f.core.wake_parents();
+        let lines = statuses(&f, &parent);
+        assert!(lines.iter().all(|(line, _)| line == PLAIN), "{lines:?}");
+    }
 }

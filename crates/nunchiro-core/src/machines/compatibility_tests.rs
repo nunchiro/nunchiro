@@ -1,6 +1,9 @@
 use super::*;
 
+type TestTransport = fn(&Request) -> Reply;
+
 std::thread_local! {
+    pub(super) static TRANSPORT: std::cell::Cell<Option<TestTransport>> = const { std::cell::Cell::new(None) };
     /// Run once by the next `send` on this thread, right after it wrote its request file.
     pub(crate) static AFTER_REQUEST: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
 }
@@ -218,5 +221,37 @@ fn ssh_limit_extends_only_starts_switches_and_restarts() {
         }),
     ] {
         assert_eq!(ssh_limit(&req), quick, "{req:?}");
+    }
+}
+
+#[test]
+fn health_is_allowed_on_every_link_level() {
+    for access in [
+        MachineAccess::ApprovalRequired,
+        MachineAccess::AutoAcceptEdits,
+        MachineAccess::Auto,
+        MachineAccess::FullAccess,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let settings = serde_json::json!({"machines": {"other": {"access": access}}});
+        fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+        let sessions = Sessions::open(home).unwrap();
+        assert_eq!(sessions.machine_config("other").access, access);
+        TRANSPORT.set(Some(|request| {
+            assert!(matches!(request, Request::Machine(MachineReq::Health)));
+            Reply::Ack
+        }));
+        let reply = dispatch(
+            &Mutex::new(sessions),
+            home,
+            true,
+            "",
+            "other".into(),
+            Request::Machine(MachineReq::Health),
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(reply, Ok(Reply::Ack)), "{access:?}: {reply:?}");
+        assert!(TRANSPORT.take().is_none());
     }
 }

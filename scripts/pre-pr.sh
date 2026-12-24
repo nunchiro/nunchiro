@@ -56,8 +56,13 @@ case $rust in
   '' | none) ;;
   'all()')
     echo "pre-pr: changed-tests chose the whole Rust set: only the source scans run here (the merge queue runs it)"
-    step "source-scan Rust tests" sh scripts/test.sh cargo nextest run --config-file scripts/nextest.toml \
-      -E "$(sed -n 's/^scans: //p' "$tmp/chosen")" ;;
+    scans=$(sed -n 's/^scans: //p' "$tmp/chosen")
+    if [ -n "$scans" ]; then
+      step "source-scan Rust tests" sh scripts/test.sh cargo nextest run --config-file scripts/nextest.toml -E "$scans"
+    else
+      failed=1
+      echo "pre-pr: FAIL source-scan Rust tests: changed-tests printed no scans, so none ran"
+    fi ;;
   *) step "chosen Rust tests" sh scripts/test.sh cargo nextest run --config-file scripts/nextest.toml -E "$rust" ;;
 esac
 # One test file or spec a word: the repository's test paths hold no spaces.

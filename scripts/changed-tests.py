@@ -377,11 +377,12 @@ def main():
         rust = "none"
     else:
         rust = choose_rust(files, file_diffs(diff), Tree(), say)
+    scanned = scans(files)
     if rust == "all()":
         print("scans: " + " | ".join(scans()))
-    elif scans(files):
-        print(f"  {len(scans(files))} test(s) that read a whole source folder with a changed file (SCANS)")
-        rust = " | ".join(([] if rust == "none" else [rust]) + scans(files))
+    elif scanned:
+        print(f"  {len(scanned)} test(s) that read a whole source folder with a changed file (SCANS)")
+        rust = " | ".join(([] if rust == "none" else [rust]) + scanned)
     print(f"nextest: {rust}")
     specs, core = choose_web(files, diff)
     print("web: " + (" ".join(specs) or "none"))

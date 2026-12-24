@@ -36,7 +36,10 @@ fn led_writer(
     let writer = &mut core.entries.get_mut(&from).unwrap().meta;
     writer.ran_mode = Some("auto".into());
     assert!(writer.parent.is_none());
-    let lead = cat_as(&mut core, &repo, AgentKind::Claude);
+    // Outside the writer's checkout, which has one writer.
+    let place = home.join("lead");
+    fs::create_dir_all(&place).unwrap();
+    let lead = cat_as(&mut core, &place, AgentKind::Claude);
     core.entries.get_mut(&lead).unwrap().meta.start_mode = Some(mode);
     drop(core);
     ledger
@@ -84,6 +87,37 @@ fn a_refused_hand_keeps_the_old_writer() {
         "seat permissions tightened during hand-off; try again"
     );
     assert!(core.seat_now(&from).live);
+    drop(core);
+    end_handoff(registry, home);
+}
+
+#[test]
+fn a_lead_lowered_after_the_stop_does_not_refuse_the_new_writer() {
+    let (registry, home, task, from, lead) =
+        led_writer("task-hand-lowered-after", PermissionChoice::Auto);
+    let start = claude_start(&task.place, &[]);
+    let launch =
+        writer::hand_launch(&registry.lock().unwrap(), start, Some(&from), Some(&lead)).unwrap();
+    let mut prepared = writer::prepare_hand_launch(launch).unwrap();
+    let check = |core: &mut Sessions, launch: &mut Launch, replacing| {
+        writer::check_hand_launch(core, &task, Some(&from), "auto", launch, replacing)
+    };
+    check(&mut registry.lock().unwrap(), &mut prepared, true).unwrap();
+    let lowered = lead.clone();
+    AFTER_HANDOFF_STOP.set(Some(Box::new(move |registry| {
+        let mut core = registry.lock().unwrap();
+        core.entries.get_mut(&lowered).unwrap().meta.start_mode = Some(PermissionChoice::Ask);
+    })));
+    writer::stop_hand_writer(&registry, &task, &from).unwrap();
+    let mut core = registry.lock().unwrap();
+    assert_eq!(
+        core.entries[&lead].meta.start_mode,
+        Some(PermissionChoice::Ask)
+    );
+    check(&mut core, &mut prepared, false).unwrap();
+    let new = prepared.replace(&mut core, &from).unwrap();
+    prepared.committed = true;
+    assert_eq!(new.start_mode, Some(PermissionChoice::Auto));
     drop(core);
     end_handoff(registry, home);
 }

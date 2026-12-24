@@ -635,6 +635,9 @@ fn start_follows(
         launch_plan::attach(launch, reservation)?
     };
     let mut prepared = launch.prepare()?;
+    // The old writer is stopped already, so the common gate must not refuse this start when the lead is lowered now. Its
+    // mode at `launch_as` stands in the words that `prepare` wrote.
+    prepared.starter = None;
     let ledger = crate::ledger::Ledger::open(home);
     let session = start_follows_locked(
         registry,

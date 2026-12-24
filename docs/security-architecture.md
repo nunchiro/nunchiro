@@ -60,7 +60,8 @@ These rules are enforced by code or by the release build, not by instructions to
   a broader permission mode than the source.
 - **G16. No start above the own mode.** A session cannot start a Claude or Codex session on the same Mac in a higher
   permission mode than its own. A seat that Nunchiro starts for a task takes the lower of the project's seat setting and
-  the lead's mode. Nunchiro checks this again directly before the start. The rule does not cover ACP agents,
+  the lead's mode. Nunchiro checks this again directly before the start. Only for an agent that replaces a stopped
+  writer, the lead's mode at the decision counts, so that the task keeps a writer. The rule does not cover ACP agents,
   starts on another machine, or sessions that already run.
 
 ## What Nunchiro trusts (TCB)

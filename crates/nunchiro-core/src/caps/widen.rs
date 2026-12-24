@@ -191,8 +191,8 @@ fn claude_mode(mode: &str) -> PermissionChoice {
     }
 }
 
-/// The mode the words an agent starts with put it in: the lowest one they name, so that a session never counts as higher
-/// than it runs. None when they name none, and its own configuration decides.
+/// The mode the words an agent starts with put it in. Words that contradict each other count as Ask, so that a session
+/// never counts as higher than it runs. None when they name no mode, and its own configuration decides.
 pub(crate) fn stated_mode(kind: AgentKind, parts: &[&[String]]) -> Option<PermissionChoice> {
     use AgentKind::{Claude, Codex};
     use PermissionChoice::*;
@@ -200,13 +200,15 @@ pub(crate) fn stated_mode(kind: AgentKind, parts: &[&[String]]) -> Option<Permis
     // After `--` comes a prompt, which states nothing.
     args.truncate(args.iter().position(|a| a == "--").unwrap_or(args.len()));
     let at = |i: usize| (unquote(&args[i]), args.get(i + 1).map(|n| unquote(n)));
-    let has = |long, short, want: &str| {
-        (0..args.len())
-            .any(|i| value(at(i).0, at(i).1, long, Some(short)).is_some_and(|(v, _)| v == want))
+    let only = |long, short, want: &str| {
+        let all = (0..args.len()).filter_map(|i| value(at(i).0, at(i).1, long, Some(short)));
+        all.map(|(v, _)| v).eq([want])
     };
-    // Codex's bypass in its two long halves, as a person may type it: one half alone still asks.
-    let full =
-        has("--ask-for-approval", "-a", "never") && has("--sandbox", "-s", "danger-full-access");
+    let key = |a: &String| CODEX_PERMISSION_KEYS.iter().any(|key| a.contains(key));
+    // Codex's bypass in its two long halves, as a person may type it: only when nothing else sets either of them.
+    let full = only("--ask-for-approval", "-a", "never")
+        && only("--sandbox", "-s", "danger-full-access")
+        && !args.iter().any(key);
     let stated = |i: usize| {
         let (t, next) = at(i);
         match (kind, t) {
@@ -223,7 +225,8 @@ pub(crate) fn stated_mode(kind: AgentKind, parts: &[&[String]]) -> Option<Permis
             _ => None,
         }
     };
-    (0..args.len()).filter_map(stated).reduce(super::meet)
+    let same = |a, b| if a == b { a } else { Ask };
+    (0..args.len()).filter_map(stated).reduce(same)
 }
 
 /// A Codex `-c` override below full access: any permission key but the reviewer is refused, whatever its value (as on

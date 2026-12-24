@@ -314,7 +314,18 @@ pub(crate) fn stopped_writer(core: &mut Sessions, id: &str, project: &Path, mode
     let mut row =
         crate::sessions::tests_seed_meta(id, AgentKind::Claude, project, false, false, None);
     row.ran_mode = Some(mode.into());
+    row.state = crate::api::SessionState::Exited;
     core.insert_test_entry(row);
+}
+
+/// The next `prepare` on this thread puts the session `id` down to Ask first, as a user can while a start is prepared.
+pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &str) {
+    let (registry, id) = (registry.clone(), id.to_string());
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || {
+        let mut core = registry.lock().unwrap();
+        core.entries.get_mut(&id).unwrap().meta.start_mode =
+            Some(crate::api::PermissionChoice::Ask);
+    })));
 }
 
 /// Opens a core on `fixture`'s home where seats run in Auto, led by a live Claude session whose start words state `mode`.
@@ -341,6 +352,9 @@ pub(crate) fn led_by(
     let mut launch = core.launch(start).owner_start().prepare().unwrap();
     let lead = core.start(&launch).unwrap().id;
     launch.committed = true;
+    // On another plan than its seats: a plan with unknown limits has room for one agent.
+    let row = &mut core.entries.get_mut(&lead).unwrap().meta;
+    (row.kind, row.config_dir) = (AgentKind::Codex, None);
     ledger
         .change_task_with_wakes(&task.id, |t, _| {
             t.lead = Some(lead.clone());

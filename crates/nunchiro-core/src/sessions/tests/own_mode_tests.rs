@@ -139,7 +139,8 @@ fn a_child_start_without_a_mode_is_not_above_the_starter() {
 fn a_full_access_lead_starts_auto_workers() {
     let own = own(AgentKind::Claude, None, Some("bypass permissions"));
     let named = own.prepared(AgentKind::Claude, &["--permission-mode", "auto"]);
-    assert_eq!(named.stated_mode(), Some(Auto));
+    assert_eq!(named.start_args(), ["--permission-mode", "auto"]);
+    assert!(named.permission.is_empty(), "{:?}", named.permission);
     assert!(own.child(AgentKind::Codex, &["--approve-for-me"]).is_ok());
     // Nothing is stated for a start without a mode, as before.
     let plain = own.prepared(AgentKind::Claude, &[]);
@@ -211,8 +212,9 @@ fn a_refused_start_is_not_counted_by_the_breaker() {
     let launch = launch.prepare().unwrap();
 
     let mut core = registry.lock().unwrap();
-    let cap = Some(8);
+    let cap = Some(1);
     let token = core.reserve_worker_slot(cap).unwrap();
+    assert!(core.reserve_worker_slot(cap).is_err(), "the only slot");
     let mut guard = SlotGuard::new(&registry, token);
     let refusal =
         "your own mode went down to manual while this start was prepared; try again".to_string();
@@ -220,6 +222,8 @@ fn a_refused_start_is_not_counted_by_the_breaker() {
         launch.commit_slot(&mut core, &mut guard, cap, Some(&lead)),
         Err(refusal.clone())
     );
+    let again = core.reserve_worker_slot(cap);
+    core.release_worker_slot(again.expect("the slot is free again"));
     // A start without a reserved slot meets the same check.
     let started = launch.start_as(&mut core, Some("lead"), Admission::PlainChild);
     assert_eq!(started.err(), Some(refusal));
@@ -340,6 +344,17 @@ fn words_after_the_prompt_mark_state_no_mode() {
             "{args:?}"
         );
     }
+    // An option that takes no value has no `--` as its value.
+    let spoken = |kind, switch| own.child(kind, &[switch, "--", "explain --yolo", "--yolo"]);
+    assert!(spoken(AgentKind::Codex, "--search").is_ok());
+    let bypass = ["--verbose", "--", "--dangerously-skip-permissions"];
+    assert!(own.child(AgentKind::Claude, &bypass).is_ok());
+    assert!(spoken(AgentKind::Codex, "--unknown").is_err());
+    let trusted = format!(
+        "[projects.{:?}]\ntrust_level = \"trusted\"\n",
+        own.project.to_str().unwrap()
+    );
+    fs::write(own.user.join(".codex/config.toml"), trusted).unwrap();
     let child = own.prepared(AgentKind::Codex, &["--", "-s", "read-only"]);
     let words = &child.permission;
     assert!(words.iter().any(|a| a == "on-request"), "{words:?}");
@@ -361,6 +376,78 @@ fn codex_words_for_full_access_state_full_access() {
     assert_eq!(stated(&typed), Some(FullAccess));
     assert_eq!(stated(&typed[..2]), Some(Ask));
     assert_eq!(stated(&typed[2..]), Some(Ask));
+    let long = [
+        "--ask-for-approval=never",
+        "--sandbox",
+        "danger-full-access",
+    ];
+    assert_eq!(stated(&long), Some(FullAccess));
+}
+
+#[test]
+fn words_that_contradict_each_other_count_as_ask() {
+    let stated = |kind, args: &str| {
+        let args: Vec<String> = args.split(' ').map(String::from).collect();
+        crate::caps::stated_mode(kind, &[&args])
+    };
+    for more in [
+        "-a on-request",
+        "-s read-only",
+        "--approve-for-me",
+        "-c sandbox_mode=read-only",
+        "-c approval_policy=on-request",
+    ] {
+        let args = format!("-a never -s danger-full-access {more}");
+        assert_eq!(stated(AgentKind::Codex, &args), Some(Ask), "{more}");
+    }
+    let claude = |args| stated(AgentKind::Claude, args);
+    let both = "--permission-mode auto --permission-mode acceptEdits";
+    assert_eq!(claude(both), Some(Ask));
+    assert_eq!(
+        claude("--permission-mode auto --permission-mode auto"),
+        Some(Auto)
+    );
+}
+
+#[test]
+fn the_cores_own_words_are_written_again_at_the_starters_mode() {
+    let own = own(AgentKind::Claude, Some(Ask), None);
+    // A lower word among the caller's arguments hides neither.
+    let prepared = |kind, args: &[&str], core: &[&str]| {
+        let mut launch = own.child(kind, args).unwrap();
+        launch.permission = core.iter().map(|a| a.to_string()).collect();
+        launch.prepare().unwrap()
+    };
+    let text = ["--append-system-prompt", "--permission-mode", "manual"];
+    let claude = prepared(AgentKind::Claude, &text, &["--permission-mode", "auto"]);
+    assert_eq!(claude.permission, ["--permission-mode", "manual"]);
+    let bypass = crate::agent_permission::CODEX_BYPASS;
+    let codex = prepared(AgentKind::Codex, &["-s", "read-only"], &[bypass]);
+    let words = &codex.permission;
+    assert!(!words.iter().any(|a| a == bypass), "{words:?}");
+    assert!(words.iter().any(|a| a == "on-request"), "{words:?}");
+    // A tighter word of the core stays.
+    let plan = prepared(AgentKind::Claude, &[], &["--permission-mode", "plan"]);
+    assert_eq!(plan.permission, ["--permission-mode", "plan"]);
+}
+
+#[test]
+fn a_read_only_codex_child_may_name_on_request() {
+    let own = own(AgentKind::Claude, Some(Ask), None);
+    for args in [
+        &["-a", "on-request", "-s", "read-only"][..],
+        &["--ask-for-approval", "on-request", "-s", "read-only"][..],
+        &["--ask-for-approval=on-request", "--sandbox=read-only"][..],
+    ] {
+        let child = own.prepared(AgentKind::Codex, args);
+        // Codex refuses an option that stands twice.
+        let words = &child.permission;
+        for flag in ["-a", "-s"] {
+            assert!(!words.iter().any(|a| a == flag), "{args:?}: {words:?}");
+        }
+    }
+    let writes = ["-a", "on-request", "-s", "danger-full-access"];
+    assert!(own.child(AgentKind::Codex, &writes).is_err());
 }
 
 /// A row from before `start_mode` was stored.
@@ -380,6 +467,28 @@ fn a_lead_from_an_older_core_keeps_its_stored_mode() {
             assert_eq!(e.contains("not known"), ran != Some("ask"), "{ran:?}: {e}");
         }
     }
+}
+
+#[test]
+fn a_staffed_seat_takes_the_lower_mode_of_the_asker_and_the_lead() {
+    use crate::sessions::launch_plan::tests::{fixture, led_by};
+    let (home, ledger, task) = fixture("own-mode-two-leads");
+    let (mut core, task, _) = led_by(&home, &ledger, &task, "manual");
+    let mut asker = crate::sessions::tests_seed_meta(
+        "asker",
+        AgentKind::Claude,
+        &task.place,
+        false,
+        false,
+        None,
+    );
+    asker.start_mode = Some(FullAccess);
+    core.insert_test_entry(asker);
+    let role = crate::roles::Roles::open(&home).get("Builder").unwrap();
+    let args = writer::staffed_args(&core, &ledger, &task, &role, Some("asker"));
+    let stated = crate::caps::stated_mode(AgentKind::Claude, &[&args]);
+    assert_eq!(stated, Some(Ask), "{args:?}");
+    end_handoff(std::sync::Mutex::new(core), home);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Launch environment, permission flags and folder grants.
 use super::{
     ALLOW_SKIP, AgentKind, BTreeMap, Path, PathBuf, PermissionChoice, START_IN_SKIP, Settings,
+    launch::CODEX_SWITCHES,
 };
 
 pub(super) fn codex_source_home_for(account_dir: Option<&Path>) -> Option<PathBuf> {
@@ -337,6 +338,26 @@ pub(super) fn persist_daily_grants(home: &Path, id: &str, granted: &[PathBuf]) {
     store.removed.retain(|r| !store.granted.contains(r));
     if changed && let Err(e) = crate::folder_grant::save(home, id, &store) {
         eprintln!("session {id}: failed to persist daily grants: {e}");
+    }
+}
+
+/// `args` without the words that set the permission of `kind`.
+pub(super) fn without_mode_words(kind: AgentKind, args: &[String]) -> Vec<String> {
+    if kind != AgentKind::Codex {
+        return super::claude_modes::without_permission_flags(args);
+    }
+    let mut left = args.to_vec();
+    crate::agent_permission::strip_codex_stated(&mut left);
+    left
+}
+
+/// `args` up to a prompt behind `--`. Right behind an option that may take a value, `--` may be that value: then all of
+/// them.
+pub(super) fn before_prompt(args: &[String]) -> &[String] {
+    let switch = |a: &str| !a.starts_with('-') || CODEX_SWITCHES.contains(&a) || a == "--verbose";
+    match args.iter().position(|a| a == "--") {
+        Some(at) if args[..at].last().is_none_or(|a| switch(a)) => &args[..at],
+        _ => args,
     }
 }
 

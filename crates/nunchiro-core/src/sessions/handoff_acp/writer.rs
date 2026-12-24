@@ -67,8 +67,8 @@ pub(crate) fn hand_launch(
     Ok(launch.managed(true))
 }
 
-/// The arguments of a seat that the core staffs: at most the mode of the lead (`by`, else the task's), and at most what
-/// the stopped writer that it replaces was held to, while that row is here.
+/// The arguments of a seat that the core staffs: at most the mode of the session that asks (`by`) and of the task's
+/// lead, and at most what the stopped writer that it replaces was held to, while that row is here.
 pub(crate) fn staffed_args(
     sessions: &Sessions,
     ledger: &Ledger,
@@ -76,7 +76,8 @@ pub(crate) fn staffed_args(
     role: &crate::roles::Role,
     by: Option<&str>,
 ) -> Vec<String> {
-    let lead = lead_mode(sessions, by.or(task.lead.as_deref())).map(|(_, mode)| mode);
+    let leads =
+        [by, task.lead.as_deref()].map(|key| lead_mode(sessions, key).map(|(_, mode)| mode));
     let old = task.replacing.as_ref().map(|p| p.old.as_str());
     let old = old
         .filter(|id| sessions.entries.contains_key(*id))
@@ -84,7 +85,7 @@ pub(crate) fn staffed_args(
             handoff::source_permission_ceiling(sessions, std::slice::from_ref(task), id)
                 .unwrap_or(PermissionChoice::Ask)
         });
-    let limits = lead.into_iter().chain(old);
+    let limits = leads.into_iter().flatten().chain(old);
     let limit = limits.fold(PermissionChoice::FullAccess, crate::caps::meet);
     crate::ledger::staff_args(sessions.home(), ledger, task, role, limit)
 }
@@ -110,9 +111,14 @@ pub(crate) fn check_hand_launch(
     let place = ledger.try_place(&current.place)?;
     if crate::caps::rank(crate::caps::ceiling(&place.seats))
         < crate::caps::rank(crate::caps::ceiling(seats))
-        || check_starter(sessions, launch).is_err()
+        || (replacing && check_starter(sessions, launch).is_err())
     {
         return Err("seat permissions tightened during hand-off; try again".into());
+    }
+    if replacing {
+        // The lead decides here, while the old writer still runs, and its mode stands in the words of this launch. The
+        // common gate must not refuse the start after the stop, or the task has no writer.
+        launch.starter = None;
     }
     let Some(from) = from else {
         sessions.check_launch_checkout(
@@ -132,7 +138,7 @@ pub(crate) fn check_hand_launch(
     }
     super::carry_source_readonly_sandbox(sessions, from, launch);
     let mut ceiling = handoff::source_permission_ceiling(sessions, &all, from)?;
-    if let Some((_, mode)) = lead_mode(sessions, current.lead.as_deref()) {
+    if let Some((_, mode)) = lead_mode(sessions, current.lead.as_deref()).filter(|_| replacing) {
         ceiling = crate::caps::meet(ceiling, mode);
     }
     if crate::caps::rank(crate::caps::ran_choice(launch.ran_mode.as_deref()))

@@ -142,14 +142,25 @@ fn u6_replacement_preserves_custom_writer_role() {
 
 #[test]
 fn a_policy_replacement_is_not_above_the_lead() {
-    use crate::api::{AgentKind, PermissionChoice};
-    use crate::sessions::launch_plan::tests::{fixture, led_by, stopped_writer};
-    // The lead decides, or the stopped writer when that one ran lower.
-    for (n, (mode, old_ran)) in [("manual", "auto"), ("auto", "manual")].iter().enumerate() {
+    use crate::api::{AgentKind, PermissionChoice::Ask, PermissionChoice::Auto};
+    use crate::sessions::launch_plan::tests::{fixture, led_by, lower_in_prepare, stopped_writer};
+    // The lead decides, or the stopped writer when that one ran lower. A lead that is lowered while the replacement is
+    // prepared does not refuse it: the old writer is gone.
+    for (n, (mode, old_ran, lowered, want)) in [
+        ("manual", "auto", false, Ask),
+        ("auto", "manual", false, Ask),
+        ("auto", "auto", true, Auto),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let (home, ledger, task) = fixture(&format!("own-mode-replacement-{n}"));
         let (mut core, task, lead) = led_by(&home, &ledger, &task, mode);
         stopped_writer(&mut core, "stalled", &task.place, old_ran);
-        let registry = std::sync::Mutex::new(core);
+        let registry = std::sync::Arc::new(std::sync::Mutex::new(core));
+        if lowered {
+            lower_in_prepare(&registry, &lead);
+        }
         let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let pid = gone.id();
         let _ = { gone }.wait();
@@ -172,7 +183,9 @@ fn a_policy_replacement_is_not_above_the_lead() {
         let mut core = registry.lock().unwrap();
         let session = core.session_of(&id).unwrap();
         assert_eq!(session.parent.as_deref(), Some(lead.as_str()));
-        assert_eq!(session.start_mode, Some(PermissionChoice::Ask), "{mode}");
+        assert_eq!(session.start_mode, Some(want), "{mode}");
+        let lead_asks = core.session_of(&lead).unwrap().start_mode == Some(Ask);
+        assert_eq!(lead_asks, lowered || mode == "manual");
         let _ = core.stop();
         drop(core);
         let _ = std::fs::remove_dir_all(&home);

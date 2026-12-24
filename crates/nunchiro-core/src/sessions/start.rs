@@ -72,19 +72,23 @@ impl Launch {
         if cap == PermissionChoice::FullAccess {
             return None;
         }
-        let mut args = self.start.args.clone();
-        // After `--` comes a prompt. Right behind an option, `--` may be that option's value: then all of it is read.
-        if let Some(at) = args.iter().position(|a| a == "--")
-            && args[..at].last().is_none_or(|a| !a.starts_with('-'))
-        {
-            args.truncate(at);
-        }
-        // `names_widening` refuses Codex's approval and sandbox flags in any value, also in the core's own words for Ask.
-        let ask = crate::agent_permission::internal_codex_mode(&[]);
-        if self.start.kind == AgentKind::Codex
-            && let Some(at) = args.windows(ask.len()).position(|words| words == ask)
-        {
-            args.drain(at..at + ask.len());
+        let mut args = super::launch::before_prompt(&self.start.args).to_vec();
+        // `names_widening` refuses Codex's approval and sandbox flags in any value, also in the core's own words for Ask
+        // and an `on-request` that no writable sandbox stands beside.
+        if self.start.kind == AgentKind::Codex {
+            let ask = crate::agent_permission::internal_codex_mode(&[]);
+            if let Some(at) = args.windows(ask.len()).position(|words| words == ask) {
+                args.drain(at..at + ask.len());
+            }
+            let asks = ["-a=on-request", "--ask-for-approval=on-request"];
+            for n in [1, 2] {
+                let at = args
+                    .windows(n)
+                    .position(|w| asks.contains(&w.join("=").as_str()));
+                if let Some(at) = at.filter(|_| crate::caps::codex_sandbox_stays_read_only(&args)) {
+                    args.drain(at..at + n);
+                }
+            }
         }
         crate::caps::names_bypass(&args)
             .or_else(|| super::launch::widens_above(self.start.kind, cap, &args))

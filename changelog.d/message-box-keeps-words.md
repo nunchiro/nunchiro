@@ -1,0 +1,3 @@
+- Words that come back to the message box after a refused send now go to the session that they were written for, in front of what you typed since. Before, they could replace the draft of another tab.
+- When the connection breaks while a message is on its way, the message box now says that the message may have been sent, so that you do not send it twice by mistake.
+- A first message that waits behind a start question (for example "Do you trust this folder?") is no longer lost when the window reloads. Its words are back in the message box, and only you send them.

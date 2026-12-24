@@ -70,6 +70,47 @@ fn a_size_the_window_sets_ends_the_redraw() {
     }
 }
 
+/// A holder that does not answer the window's resize may have made it, so the redraw never sets the old size after it.
+#[test]
+fn a_window_size_the_holder_left_unanswered_is_not_undone() {
+    use crate::sessions::reattach_tests::{recorded, silent_holder};
+    let (home, mut agent, _unused, old) = recorded("redraw-silent", crate::holder::frame::PROTOCOL);
+    let _asked = silent_holder(&home.join("holders/old.sock"), agent.id());
+    let mut other = Sessions::open(&home).unwrap();
+    let mut silent = other.entry(&old).unwrap().pty.take();
+    assert!(silent.is_some(), "attached");
+    for (n, (stepped, size, next)) in [
+        (false, (100, 30), None),
+        (true, (100, 30), Some((100, 30))),
+        (true, (100, 1), Some((120, 40))), // no size for a redraw: the old one stays
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut f = taken_over(&format!("redraw-late-{n}"), None);
+        let id = f.id.clone();
+        if stepped {
+            send::redraw_taken_over(&mut f.core);
+            assert_eq!(f.core.entries[&id].pty_size, Some((120, 39)));
+        }
+        std::mem::swap(&mut f.core.entry(&id).unwrap().pty, &mut silent);
+        let late = f.core.resize_pty(&id, size.0, size.1).unwrap_err();
+        assert!(late.contains("did not answer"), "{late}");
+        let entry = f.core.entry(&id).unwrap();
+        std::mem::swap(&mut entry.pty, &mut silent);
+        if let Some(redraw) = &mut entry.observer.redraw {
+            redraw.asked = (redraw.asked).and_then(|at| at.checked_sub(waiting::REDRAW_WAIT));
+        }
+        send::redraw_taken_over(&mut f.core);
+        assert_eq!(f.core.entries[&id].pty_size, next, "case {n}");
+    }
+    drop(silent);
+    drop(other);
+    let _ = agent.kill();
+    let _ = agent.wait();
+    let _ = fs::remove_dir_all(home);
+}
+
 /// A holder that refuses every resize: the redraw ends, and the session takes messages as before it.
 #[test]
 fn a_redraw_that_never_works_is_given_up() {

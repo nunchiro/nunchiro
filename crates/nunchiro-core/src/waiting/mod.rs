@@ -88,7 +88,7 @@ pub struct Observer {
 /// keeps the newest `REPLAY_BYTES` of output, so the screen read from those can lack the input box. Only another size
 /// makes the agent draw everything: one row less, then its own size again (`send::redraw_taken_over`).
 pub struct Redraw {
-    /// The terminal's own size (cols, rows).
+    /// The size (cols, rows) the terminal gets back: its own, or one a window asked for and the holder left unanswered.
     pub size: (u16, u16),
     /// When the last resize was made; `None` before the first.
     pub asked: Option<Instant>,

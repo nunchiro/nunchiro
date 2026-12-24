@@ -96,7 +96,14 @@ impl Sessions {
         let live = self.live(id)?;
         if !same && let Err(e) = live.resize(cols, rows) {
             // A holder reply timeout can leave the real size changed or not: unknown, so the next resize is a real one.
-            self.entry(id)?.pty_size = None;
+            let entry = self.entry(id)?;
+            entry.pty_size = None;
+            // So the redraw after a takeover must not set the old size again: its way back goes to this size, and one
+            // that has made no step ends.
+            if let Some(to) = waiting::Redraw::of(entry.meta.kind, Some((cols, rows))) {
+                let stepped = entry.observer.redraw.take().filter(|r| r.asked.is_some());
+                entry.observer.redraw = stepped.map(|r| waiting::Redraw { size: to.size, ..r });
+            }
             return Err(e);
         }
         let entry = self.entry(id)?;

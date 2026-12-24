@@ -69,17 +69,15 @@ impl Sessions {
         use crate::{policy::gate, room};
         let ledger = crate::ledger::Ledger::open(&self.home);
         let mut failed = UNANSWERABLE.lock().unwrap_or_else(|e| e.into_inner());
-        self.queue.windowless.clear();
         for item in self.queue.items() {
             let hooked = self.queue.hook_live(&item, now);
             let entry = self.entries.get(&item.session_id);
-            let acp = entry.and_then(|e| e.acp.as_ref());
+            let asks_mode = entry.and_then(|e| e.acp.as_ref()?.asks_mode(&item.id));
             let key = (self.home.clone(), item.id.clone());
-            let asks_mode = acp.and_then(|a| a.asks_mode(&item.id));
-            if !hooked && asks_mode != Some(false) || failed.contains(&key) {
-                continue;
-            }
-            let Some((_, after)) = self.outward_rule(&item) else {
+            let live = (hooked || asks_mode == Some(false)) && !failed.contains(&key);
+            let Some((_, after)) = live.then(|| self.outward_rule(&item)).flatten() else {
+                let event = item.hook_event_id.as_deref();
+                self.queue.windowless.remove(event.unwrap_or_default());
                 continue;
             };
             self.queue.wait_windowless(self.claude_hook(&item));

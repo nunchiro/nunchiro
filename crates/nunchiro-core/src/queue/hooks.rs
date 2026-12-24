@@ -26,7 +26,7 @@ pub const HOLD_HOOK_TIMEOUT_SECS: u64 = HOLD_MS / 1_000 + 10;
 /// above it for process start and the stdin read under load: an agent that kills the hook first refuses the tool call.
 pub const HOOK_BOUND_MS: u64 = 1_800;
 const HOLDS: usize = 8;
-/// The most of them that wait without a window, so the other places stay for requests that a window can answer.
+/// The most that wait without a window (`windowless`). They take none of the `HOLDS` places.
 const WINDOWLESS: usize = 4;
 
 /// Whether a screen frame still shows the same hooked MCP tool (`mcp__<server>__<op>`), both zero-arg
@@ -314,7 +314,8 @@ impl Queue {
         let live = &self.hook_until;
         self.long
             .retain(|e| live.get(e).is_some_and(|until| *until > now));
-        if self.long.len() >= HOLDS
+        let others = self.long.difference(&self.windowless).count();
+        if others >= HOLDS && !self.windowless.contains(event_id)
             || self.long.contains(event_id)
             || !self.hook_until.contains_key(event_id)
         {

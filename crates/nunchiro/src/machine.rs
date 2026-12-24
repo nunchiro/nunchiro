@@ -240,11 +240,8 @@ fn format_meta_confirmation(
         .map_or(String::new(), |r| format!("  {r}"));
     format!("{label}  workers:{cap}{role}")
 }
-/// Terminal output moves them.
-const CLOCKS_ALONE_EVERY: Duration = Duration::from_secs(10);
-// V2-12m-a: the long-lived relay on the ControlMaster. It says hello first, then pushes this core's rows whenever
-// they change. The optional first input line names the only reverse link to report.
-// An old master sends nothing. Its open stdin still controls the relay lifetime.
+// The relay on the ControlMaster. Its first input lines are the other Mac's id, the only reverse link to report, and
+// `rows::ASK`; an old master sends one or none. Its open stdin controls the relay's lifetime.
 fn stream(home: &Path) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     let hello = serde_json::json!({
@@ -259,56 +256,47 @@ fn stream(home: &Path) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut input = std::io::stdin().lock();
-        let mut id = String::new();
-        if input.by_ref().take(82).read_line(&mut id).is_ok()
-            && id.ends_with('\n')
-            && machines::health::valid_peer_id(id.trim())
-        {
-            let _ = tx.send(id.trim().to_owned());
+        for _ in 0..2 {
+            let mut said = String::new();
+            if input.by_ref().take(82).read_line(&mut said).is_ok() && said.ends_with('\n') {
+                let _ = tx.send(said.trim().to_owned());
+            }
         }
         let _ = std::io::copy(&mut input, &mut std::io::sink());
         std::process::exit(0);
     });
     super::ensure_core(home)?;
-    let (mut last, mut last_clocks) = (String::new(), Vec::new());
-    let mut clocks_due = std::time::Instant::now();
+    let (mut sent, mut by_row) = (machines::rows::Sent::default(), false);
     let mut peer = None;
     let mut last_link = String::new();
     let mut next_check = std::time::Instant::now();
     loop {
         // shortcut: the core has no push API, so this reads it over the local socket every 200 ms (never an SSH
         // request); upgrade to a core event stream when one exists.
-        let Reply::Snapshot { mut sessions, .. } =
+        let Reply::Snapshot { sessions, .. } =
             super::call(home, Request::Session(SessionReq::List))?
         else {
             return Err("unexpected list reply".into());
         };
-        let clocks: Vec<u64> = sessions
-            .iter_mut()
-            .map(|s| std::mem::take(&mut s.attention.last_activity))
-            .collect();
+        while let Ok(said) = rx.try_recv() {
+            if said == machines::rows::ASK {
+                by_row = true;
+            } else if machines::health::valid_peer_id(&said) {
+                peer = Some(said);
+            }
+        }
         // `ssh_login`: this core cannot read the login keychain; the other side tells the owner (read each
         // time: a restart may move the core there).
         let ssh_login = machines::core_in_ssh_login(home);
-        let line = |sessions: &[Session]| {
-            serde_json::json!({"type":"sessions","sessions":sessions,"ssh_login":ssh_login})
-                .to_string()
-        };
-        let without_clocks = line(&sessions);
-        if without_clocks != last
-            || clocks != last_clocks && std::time::Instant::now() >= clocks_due
+        let now = std::time::Instant::now();
+        if let Some((lines, next)) = sent
+            .lines(sessions, ssh_login, by_row, now)
+            .map_err(|e| e.to_string())?
         {
-            for (s, at) in sessions.iter_mut().zip(&clocks) {
-                s.attention.last_activity = *at;
-            }
-            writeln!(out, "{}", line(&sessions))
+            out.write_all(lines.as_bytes())
                 .and_then(|()| out.flush())
                 .map_err(|e| e.to_string())?;
-            (last, last_clocks) = (without_clocks, clocks);
-            clocks_due = std::time::Instant::now() + CLOCKS_ALONE_EVERY;
-        }
-        if let Ok(id) = rx.try_recv() {
-            peer = Some(id);
+            sent = next;
         }
         if let Some(id) = &peer
             && std::time::Instant::now() >= next_check

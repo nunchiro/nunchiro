@@ -966,13 +966,20 @@ fn project_folders_origin_drops_a_password_with_an_at_sign() {
     assert!(!r.to_string().contains("ss@"), "{r}");
 }
 
-/// A note and a waiting lesson of `project`, as the core stores them.
+/// A note, a waiting lesson and this week's list of `project`, as the core stores them. Without the list, the core's
+/// pass each second adds it, and a slow test finds a file that it did not write.
 fn lessons_of(project: &str) -> Value {
-    json!({"version": 1, "next": 3,
+    static MADE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let made = MADE.get_or_init(|| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        now.unwrap().as_millis() as u64
+    });
+    json!({"version": 1, "next": 4,
         "notes": [{"id": "n1", "text": "Money is cents.", "scope": {"kind": "project", "project": project},
             "source": "the user", "at": 1}],
         "waiting": [{"id": "l2", "project": project, "task": "t1", "text": "x", "name": "Builder",
-            "role": "builder", "at": 1, "outside": "not_known"}]})
+            "role": "builder", "at": 1, "outside": "not_known", "shown": 3}],
+        "weeks": [{"project": project, "made": made, "closed": false, "items": [{"id": "l2", "no": 3}]}]})
 }
 
 #[test]

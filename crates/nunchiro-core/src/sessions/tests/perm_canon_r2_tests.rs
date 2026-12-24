@@ -15,7 +15,7 @@ fn r2_home(tag: &str) -> PathBuf {
     dir
 }
 
-fn set_allow_full(core: &mut Sessions, on: bool) {
+pub(super) fn set_allow_full(core: &mut Sessions, on: bool) {
     let mut features = BTreeMap::new();
     features.insert(
         crate::caps::ALLOW_FULL_ACCESS_KEY.into(),
@@ -30,13 +30,13 @@ fn set_allow_full(core: &mut Sessions, on: bool) {
 
 /// HOME and the agents' config variables point at `user` while it lives, so the host's own `~/.codex` and `~/.claude`
 /// never decide a test. Serialized here; nextest runs each test in its own process besides.
-struct IsolatedHome {
+pub(super) struct IsolatedHome {
     saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl IsolatedHome {
-    fn new(user: &Path) -> Self {
+    pub(super) fn new(user: &Path) -> Self {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let vars = [
@@ -95,7 +95,7 @@ fn owner_prepare(
 const CODEX_PROFILE_YOLO: &str = "profile = \"yolo\"\n\n[profiles.yolo]\napproval_policy = \"never\"\n\
                                   sandbox_mode = \"danger-full-access\"\n";
 
-fn stub_codex(home: &Path) {
+pub(super) fn stub_codex(home: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let fake = home.join("bin/codex");
     fs::create_dir_all(fake.parent().unwrap()).unwrap();

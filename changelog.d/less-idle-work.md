@@ -1,0 +1,1 @@
+- Nunchiro uses much less processor time when you have many worktrees: it asks git about them less often, and a hidden window no longer asks on a timer. A merged worktree's folder now goes 10 to 15 minutes after the merge (before: about 10). `nunchiro task list --json` no longer has `open_work`; `nunchiro task show <id> --json` still does.

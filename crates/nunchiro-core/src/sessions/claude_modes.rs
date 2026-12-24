@@ -815,11 +815,8 @@ impl Sessions {
             .clone()
             .ok_or(format!("{name} has not reported its conversation id yet"))?;
         // v2-2b: the session's account again from the registry, checked before the agent is stopped.
-        let account = meta
-            .config_dir
-            .as_deref()
-            .map(|folder| crate::accounts::folder_again(&self.home, agent, folder))
-            .transpose()?;
+        let again = |folder: &PathBuf| crate::accounts::folder_again(&self.home, agent, folder);
+        let account = meta.config_dir.as_ref().map(again).transpose()?;
         let cwd = restart_cwd(&meta, name)?;
         let RestartLaunch {
             mut args,
@@ -876,6 +873,7 @@ impl Sessions {
             runtime: super::launch_plan::runtime_from_row(meta.skill_seat.clone()),
             handoff_skills_cap: None,
             strict_acp_mode_ceiling: None,
+            starter: None,
             // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
             // R2-MF-2: a reattached run is read-only by its row or by its seat, so `sandbox_kept` refuses it unwrapped.
             read_only: restart_is_read_only(self, id),

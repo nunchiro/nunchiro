@@ -245,7 +245,7 @@ fn crafted(dir: &Path, files: Value) -> PathBuf {
 fn session_row(project: &Path) -> Value {
     json!({"id": "s1", "kind": "claude", "project": project, "cwd": project, "label": "mine", "state": "running",
         "agent_session_id": "c0ffee00-0000-4000-8000-000000000002", "agent_version": null, "untested": false,
-        "pid": 7, "ran_mode": "bypassPermissions", "home_mode": "full", "permission_mode": "bypassPermissions",
+        "pid": 7, "ran_mode": "bypassPermissions", "start_mode": "full-access", "home_mode": "full", "permission_mode": "bypassPermissions",
         "account_tab": true, "no_history": true, "config_dir": "/tmp/elsewhere/accounts/claude/x", "account": "x",
         "send_log": [{"text": "hi"}]})
 }
@@ -266,6 +266,7 @@ fn import_cleans_a_crafted_session_store() {
         "token_sha256",
         "holder.sock",
         "ran_mode",
+        "start_mode",
         "home_mode",
         "permission_mode",
         "bypassPermissions",

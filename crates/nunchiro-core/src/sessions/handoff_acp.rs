@@ -1822,6 +1822,7 @@ impl Sessions {
             turnover: None,
             design_first: false,
             ran_mode: acp.effective_ran_mode(launch.ran_mode.as_deref()),
+            start_mode: None,
             mode_state: None,
             parent: None,
             teammate: self.acp_teammate(launch, prior),
@@ -1931,6 +1932,7 @@ fn failed_session_meta(
         turnover: None,
         design_first: false,
         ran_mode: None,
+        start_mode: None,
         mode_state: None, // CHAT-MODELIST
         parent: None,     // V2.5-30
         teammate: None,

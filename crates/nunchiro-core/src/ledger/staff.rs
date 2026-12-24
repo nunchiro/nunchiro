@@ -144,13 +144,24 @@ pub(super) fn staff_role(
 /// A staffed role's launch args. MF-4: a role that does not write also carries `READ_ONLY_ARG`, so every agent kind
 /// starts read-only by its launch (Codex has no flag of its own): the core records it, refuses its ACP file writes and,
 /// with `orch.seatbelt` on, wraps it in Seatbelt, as `task review` does.
+/// The seat gets the lower of the place's setting and `limit` (`writer::staffed_args`).
 pub(crate) fn staff_args(
     home: &Path,
     ledger: &Ledger,
     task: &Task,
     role: &crate::roles::Role,
+    limit: crate::api::PermissionChoice,
 ) -> Vec<String> {
-    let place = ledger.place(&task.place);
+    use crate::api::PermissionChoice::{AcceptEdits, Auto};
+    let mut place = ledger.place(&task.place);
+    if crate::caps::rank(limit) < crate::caps::rank(crate::caps::ceiling(&place.seats)) {
+        place.seats = match limit {
+            AcceptEdits => "edits",
+            Auto => "auto",
+            _ => "ask",
+        }
+        .into();
+    }
     if role.kind == crate::api::AgentKind::Acp {
         let mut args: Vec<String> = role.agent.clone().into_iter().collect();
         if !crate::caps::staffed(role.kind, role.writes, &place).write {
@@ -551,6 +562,7 @@ pub fn seat_up(
             effort: None,
             package: None,
             why: None,
+            explain: None,
             account: None,
             after: vec![],
             item: None,
@@ -574,6 +586,7 @@ pub fn seat_up(
             effort: None,
             package: None,
             why: None,
+            explain: None,
             account: None,
             after: vec![],
             item: None,

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 // Re-exported from `nunchiro-vocab` and `nunchiro-wire` (ADR 0003, ADR 0004) so all callers
 // across `nunchiro-core`, `nunchiro`, and tests compile unchanged with byte-identical JSON.
+pub use crate::ledger::lessons::Explain;
 pub use nunchiro_vocab::{
     AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,
     PermissionChoice, Refusal, RemoveStep, SessionState, SkipPermissions,
@@ -290,6 +291,10 @@ pub struct Session {
     /// stored choice the owner's start applied (none when the arguments stated the permission, and on older rows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_mode: Option<String>,
+    /// The mode that the words of this run's start state, kept until Claude's footer shows one (Codex has no footer).
+    /// Read only to hold the sessions it starts to its own mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_mode: Option<PermissionChoice>,
     // CHAT-MODELIST (ticket 285): what the mode list may offer this Claude session and how a walk to a picked mode
     // stands; set per snapshot, never stored, omitted when there is nothing to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1067,6 +1072,9 @@ pub enum Request {
         /// lesson (`--evidence`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// `learn`: the lesson in three short parts for the user; all of them, with `why`, or none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        explain: Option<Box<Explain>>,
         /// Ticket 1120, `staff`: the account label the seat starts on (`--account`); absent: the place's account,
         /// else the caller's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]

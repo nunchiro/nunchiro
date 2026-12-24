@@ -13791,6 +13791,11 @@
           "description": "Who added the line (the lead's seat, or the user).",
           "type": "string"
         },
+        "heard": {
+          "default": false,
+          "description": "The core's own finding, written once when the line is added: the words are one whole piece of what the user typed\nto the lead's session in the window. False says \"not checked\", never \"not the user's\".",
+          "type": "boolean"
+        },
         "images": {
           "description": "The owner's attached images, under `<home>/images` only.",
           "items": {

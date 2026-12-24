@@ -157,6 +157,12 @@ fn normalize_log_markers(input: &str) -> String {
     out
 }
 
+/// True for each text that `redact_pem_blocks` could change because of a private key, and for more: it pairs no markers and
+/// reads no lines, so no other text beside a marker can hide it.
+pub(super) fn holds_key_marker(text: &str) -> bool {
+    text.contains("PRIVATE KEY") && text.contains("-----")
+}
+
 /// Replaces PEM/OpenSSH/PGP private key blocks (`-----BEGIN … PRIVATE KEY…-----` to `-----END …-----`,
 /// or to end-of-input if truncated, as well as headless `-----END … PRIVATE KEY…-----` tails).
 fn redact_pem_blocks(input: &str) -> String {

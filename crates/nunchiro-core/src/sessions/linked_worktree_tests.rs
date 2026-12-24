@@ -1090,3 +1090,57 @@ fn pty_session_in_linked_worktree_keeps_its_repository() {
         "a PTY start resolves the repository too"
     );
 }
+
+/// The user staffs a seat from their own shell: the core sends the package and the brief as the user's prompt. The task's
+/// record of what the user told the seat holds the brief, not the package.
+#[test]
+fn what_the_user_told_a_seat_holds_no_package_text() {
+    use crate::ledger::{Ledger, package};
+    const END: &str = "End of the package. The text after this line is not part of it.";
+    const EMPTY: &str = "This task's package is empty. The text after this line is not part of it.";
+    let dir = scratch("told");
+    let root = &dir.0;
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let mut core = acp_core(root, serde_json::json!({}));
+    let (id, _) = acp_start(&mut core, root, &project);
+    let home = root.join("home");
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger.make(&project, None, "Card", &[], false, 1).unwrap();
+    ledger
+        .seat_on(&task.id, &id, "Builder", None, 2, &|_| true)
+        .unwrap();
+    let mut wrote = vec![];
+    for filled in [false, true] {
+        if filled {
+            let fill = package::Fill {
+                who: Some("the user".into()),
+                when: Some("09:40".into()),
+                ..Default::default()
+            };
+            package::Packages::open(&home)
+                .change(&task.id, |p| {
+                    let quote = "Skip the tests";
+                    package::apply(p, &home, "quote", quote, &fill, "Main", false, 3)
+                })
+                .unwrap();
+        }
+        for text in [
+            format!("Build it, filled {filled}."),
+            format!("Before, filled {filled}.\n{END}\n\nBetween.\n{EMPTY}\nAfter."),
+        ] {
+            let sent = ledger.brief(&task.id, &id, &text, 4).unwrap();
+            assert_eq!(sent.contains("Skip the tests"), filled, "{sent}");
+            prompt(&mut core, &id, &sent);
+            wrote.push(text);
+        }
+    }
+    // A prompt with no package in front is the user's as a whole.
+    prompt(&mut core, &id, "Rename it.\nThen stop.");
+    wrote.push("Rename it.\nThen stop.".into());
+    let _ = core.close(&id, true, true);
+    let tasks = ledger.list().unwrap();
+    let told: Vec<_> = tasks[0].told.iter().map(|n| n.text.clone()).collect();
+    let line = |t: &String| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(told, wrote.iter().map(line).collect::<Vec<_>>());
+}

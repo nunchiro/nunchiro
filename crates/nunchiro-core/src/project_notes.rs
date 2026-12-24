@@ -987,6 +987,19 @@ pub(crate) fn user_said(id: &str, quote: &str) -> bool {
                 .any(|m| words(m).windows(q.len()).any(|w| w == q))
         })
 }
+/// Whether `quote` is, whitespace and case aside, one whole stretch the user typed to session `id` in the window. A part
+/// is not enough: "do not drop the old table" without its first words says the opposite.
+pub(crate) fn user_sent(id: &str, quote: &str) -> bool {
+    // A stretch at the cap may have lost its end, so it counts as no whole one.
+    let whole = |m: &String| words(m) == words(quote) && m.chars().count() < HEARD_MAX;
+    let all = HEARD.lock().unwrap_or_else(|e| e.into_inner());
+    all.get(id).is_some_and(|said| said.iter().any(whole))
+}
+/// Empties what the user typed to session `id`, as a restart of the core does.
+#[cfg(test)]
+pub(crate) fn forget_heard(id: &str) {
+    HEARD.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+}
 /// A message's stretches of the user's own words: the lines a quote block (`> `, the window's Quote button) splits it
 /// into, the quoted lines left out.
 fn own_stretches(text: &str) -> Vec<String> {

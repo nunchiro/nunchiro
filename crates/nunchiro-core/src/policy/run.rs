@@ -73,7 +73,7 @@ pub fn listing(places: &[(PathBuf, Place)]) -> String {
         let rows = rules(p);
         if !p.auto {
             out.push("  auto-advance is off: no policy runs, nothing is refused by time".into());
-        } else if rows.is_empty() {
+        } else if rows.is_empty() && deny_after_ms(p).is_none() {
             out.push("  no policy runs".into());
         }
         out.extend(rows.iter().map(|r| format!("  {}", r.line())));
@@ -82,6 +82,9 @@ pub fn listing(places: &[(PathBuf, Place)]) -> String {
                 "  a waiting permission or outward request is refused after {} min, never allowed",
                 ms / 60_000
             ));
+            if rows.is_empty() {
+                out.push("  no other policy runs".into());
+            }
         }
         if core_proof(p) {
             out.push("  an agent's close needs the core's receipt (proof core)".into());

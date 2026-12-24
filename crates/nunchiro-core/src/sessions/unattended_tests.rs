@@ -662,6 +662,76 @@ fn the_card_says_what_the_yes_does() {
 }
 
 #[test]
+fn a_task_taken_while_its_prompt_falls_due_is_left_alone() {
+    let (home, mut core, id, task) = seated("unattended");
+    let item = asked(&mut core, &id, "ev", "rm -r build");
+    let ledger = crate::ledger::Ledger::open(&home);
+    let (taking, taken) = std::sync::mpsc::channel();
+    let (passed, pass) = std::sync::mpsc::channel();
+    let seen = &mut core;
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            taken.recv().unwrap();
+            seen.unattended_denies(item.observed_at + 10 * MIN);
+            let _ = passed.send(());
+        });
+        // The take holds the ledger's lock while the pass reads the old holder and comes to its refusal.
+        ledger
+            .change_task_with_wakes(&task, |t, _| {
+                taking.send(()).unwrap();
+                let _ = pass.recv_timeout(std::time::Duration::from_secs(1));
+                t.custody.holder = CustodyHolder::Owner;
+                Ok(true)
+            })
+            .unwrap();
+    });
+    assert!(core.queue.hook_response("ev").is_none(), "refused");
+    assert_eq!(core.queue.items_of(&id).len(), 1);
+    done(core, home);
+}
+
+#[test]
+fn a_card_from_before_a_change_of_the_rules_applies_nothing() {
+    type Change = fn(&mut crate::ledger::Place);
+    let changes: [(Change, &str); 2] = [
+        (|p| p.auto = false, "auto_advance: false → true"),
+        (|p| p.ask_merge = true, "task_work_ask: true → false"),
+    ];
+    for (change, shows) in changes {
+        let (home, mut core, _) = timed("interactive", true);
+        let ledger = crate::ledger::Ledger::open(&home);
+        crate::playbook::written(&home, &ledger.place(&home));
+        let file = crate::playbook::path(&home);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let edit = text.replace("small_fixes = true", "small_fixes = false");
+        assert_ne!(text, edit);
+        std::fs::write(&file, edit).unwrap();
+        core.playbook_check(&home).unwrap();
+        let old = core.queue.owner_items().remove(0);
+        assert!(!old.text.contains(shows), "{}", old.text);
+        // The user changes a rule, and the file holds the card's bytes again.
+        let rules = ledger
+            .set_rule(&home, |p| {
+                change(p);
+                Ok(())
+            })
+            .unwrap();
+        let refused = core
+            .answer(&old.id, queue::Answer::AllowOnce, true)
+            .unwrap_err();
+        assert!(refused.contains("changed after this card"), "{refused}");
+        assert_eq!(ledger.place(&home), rules, "nothing applied");
+        let cards = core.queue.owner_items();
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].text.contains(shows), "{}", cards[0].text);
+        core.answer(&cards[0].id, queue::Answer::AllowOnce, true)
+            .unwrap();
+        assert!(!ledger.place(&home).small_fixes, "the new card applies");
+        done(core, home);
+    }
+}
+
+#[test]
 fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
     use crate::liveness::shadow::{FEATURE, Mode};
     let (home, mut core, ids, _) = crowd();

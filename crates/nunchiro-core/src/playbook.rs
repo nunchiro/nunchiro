@@ -282,6 +282,15 @@ pub(crate) fn change_list(current: &Place, next: &Place) -> Vec<String> {
             "also in a session that you work in by hand; it is never allowed; this needs auto_advance = true".into(),
         ];
         out.splice(0..0, says);
+    } else if crate::policy::deny_after_ms(current) != crate::policy::deny_after_ms(next) {
+        let says = match crate::policy::deny_after_ms(next) {
+            Some(ms) => format!(
+                "requests that nobody answers are refused after {} minutes",
+                ms / 60_000
+            ),
+            None => "requests that nobody answers wait for you again".into(),
+        };
+        out.insert(0, says);
     }
     // A rule the file drops (no `[[policy]]` row, no `[unattended]` table) goes back to its default: the card names it,
     // or a deletion would pass unseen behind one harmless change (K2).

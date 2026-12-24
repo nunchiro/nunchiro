@@ -90,28 +90,36 @@ pub struct Observer {
 pub struct Redraw {
     /// The terminal's own size (cols, rows).
     pub size: (u16, u16),
-    /// When the last of the two resizes was made; `None` before the first.
+    /// When the last resize was made; `None` before the first.
     pub asked: Option<Instant>,
+    /// The resizes made so far, also those that failed.
+    pub tries: u8,
     /// The terminal has its own size again.
     pub back: bool,
     /// A card waits on this session: its question stays as it is, and the redraw comes after it.
     pub card: bool,
+    /// The last look left output unread.
+    pub unread: bool,
 }
 impl Redraw {
-    /// `None` for a kind whose input box the core does not read, or a terminal whose size it cannot read.
-    pub(crate) fn of(kind: crate::api::AgentKind, pid: u32) -> Option<Self> {
+    /// `None` for a kind whose input box the core does not read, or a size it cannot read or `Pty::resize` refuses.
+    pub(crate) fn of(kind: crate::api::AgentKind, size: Option<(u16, u16)>) -> Option<Self> {
         use crate::api::AgentKind::{Claude, Codex};
-        let size = crate::peer::terminal_size(pid).filter(|(_, rows)| *rows > 1)?;
+        let size = size.filter(|s| matches!(s, (1..=500, 2..=300)))?;
         matches!(kind, Claude | Codex).then_some(Self {
             size,
             asked: None,
+            tries: 0,
             back: false,
             card: false,
+            unread: false,
         })
     }
 }
 /// How long an agent may take to draw its input box after one of these resizes.
 pub(crate) const REDRAW_WAIT: Duration = Duration::from_secs(5);
+/// The redraw is given up after this many resizes, so 20 s after the first at the latest.
+pub(crate) const REDRAW_TRIES: u8 = 4;
 /// An interrupt key the core wrote: the screen may end the turn it stopped, and no other.
 pub struct Interrupt {
     until: Instant,
@@ -186,9 +194,16 @@ impl Default for Observer {
     }
 }
 impl Observer {
-    /// Whether `screen` is not what the terminal shows: output is `unread`, or the redraw after a takeover is not done.
-    pub(crate) fn stale(&self, unread: bool) -> bool {
-        unread || self.redraw.as_ref().is_some_and(|r| !r.card)
+    /// `screen` is not what the terminal shows while output is `unread` or the redraw after a takeover is not done.
+    pub(crate) fn read_to(&mut self, unread: bool) {
+        self.behind = unread || self.redraw.as_ref().is_some_and(|r| !r.card);
+        if let Some(redraw) = &mut self.redraw {
+            redraw.unread = unread;
+        }
+    }
+    /// Whether that redraw is the only reason why the screen is not current.
+    pub(crate) fn only_redraws(&self) -> bool {
+        self.redraw.as_ref().is_some_and(|r| !r.unread)
     }
     /// CHAT-PERMCHIP: a new Claude start whose input box has not shown yet, until the quiet or the silent time ends it.
     pub(crate) fn starting(&self) -> bool {

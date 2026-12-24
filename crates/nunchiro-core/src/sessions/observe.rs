@@ -136,7 +136,7 @@ impl Sessions {
                     truncated,
                 } = pty.read_at_most(entry.observer.output_offset, OBSERVE_BYTES)?
             {
-                entry.observer.behind = entry.observer.stale(start + (data.len() as u64) < end); // v1a-19 r2
+                entry.observer.read_to(start + (data.len() as u64) < end); // v1a-19 r2
                 // w10 item 12: a start question the core answers is read again with no new output.
                 if data.is_empty() && !std::mem::take(&mut entry.observer.recheck) {
                     continue;

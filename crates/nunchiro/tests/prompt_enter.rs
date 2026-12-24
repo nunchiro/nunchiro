@@ -1267,3 +1267,21 @@ fn a_takeover_redraws_a_waiting_question_only_after_its_card() {
     });
     assert_eq!(pending(&h), 0);
 }
+
+/// A window gives the terminal another size while a card still holds the redraw back: the agent has drawn everything
+/// for that size, and the size it had at the takeover never comes back.
+#[test]
+fn a_window_size_set_after_a_takeover_stays() {
+    let (h, id) = taken_over_after_long_work("", true);
+    h.owner(json!({"op":"resize","id":id,"cols":100,"rows":30}))
+        .unwrap();
+    let all = [json!([160, 50]), json!([120, 40]), json!([100, 30])];
+    home::wait_for("the new size", Duration::from_secs(8), || {
+        sizes(&h, &id) == all
+    });
+    h.owner(json!({"op":"hook","id":id,"event":"Stop","payload":{}}))
+        .unwrap();
+    h.until(|| h.session(&id)["pending"].as_array().unwrap().is_empty());
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(sizes(&h, &id), all);
+}

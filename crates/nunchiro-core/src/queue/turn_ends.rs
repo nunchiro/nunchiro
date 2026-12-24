@@ -252,7 +252,11 @@ fn replayed_ids_alone_do_not_rewrite_the_store() {
 /// Test only: the next hook looks at the journal folder, as if the time between two looks had passed.
 #[cfg(test)]
 impl Queue {
-    fn look_due(&mut self) {}
+    fn look_due(&mut self) {
+        if let Some((due, _)) = &mut self.looked {
+            *due = std::time::Instant::now();
+        }
+    }
 }
 /// One hook event, as the hook process makes it.
 fn hook_event(name: &str, created: u64) -> journal::Event {

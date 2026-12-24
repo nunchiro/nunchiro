@@ -1,0 +1,1 @@
+- The window works much less while agents print: output in a terminal alone no longer sends it the whole session list up to ten times a second. A session's "last active" time in the window can now be about 10 seconds old; new states, permission cards and questions still arrive at once.

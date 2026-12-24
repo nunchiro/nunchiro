@@ -1,6 +1,10 @@
-//! Non-snapshot WebSocket event pushes for connected window loops.
-use super::{browser, deadline::Deadline};
-use std::path::Path;
+//! WebSocket event pushes for connected window loops.
+use super::{
+    browser,
+    deadline::{CLOCKS_ALONE_EVERY, Deadline},
+};
+use crate::api::Session;
+use std::{path::Path, time::Instant};
 use tungstenite::Message;
 
 pub(super) struct PushState {
@@ -8,6 +12,10 @@ pub(super) struct PushState {
     last_browser: String,
     last_wait: Option<u64>,
     tree_seq: u64,
+    /// The last snapshot sent, without its clocks (each session's `last_activity`), and those.
+    last_snapshot: String,
+    last_clocks: Vec<u64>,
+    clocks_due: Instant,
 }
 
 impl PushState {
@@ -17,7 +25,39 @@ impl PushState {
             last_browser: String::new(),
             last_wait: None,
             tree_seq: crate::tree::current_seq(),
+            last_snapshot: String::new(),
+            last_clocks: vec![],
+            clocks_due: Instant::now(),
         }
+    }
+
+    /// Pushes the snapshot `event` makes of `sessions` when it changed; a change of the clocks alone waits
+    /// (`CLOCKS_ALONE_EVERY`).
+    pub(super) fn flush_snapshot(
+        &mut self,
+        ws: &mut tungstenite::WebSocket<Deadline>,
+        sessions: &mut [Session],
+        event: impl Fn(&[Session]) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let clocks: Vec<u64> = sessions
+            .iter_mut()
+            .map(|s| std::mem::take(&mut s.attention.last_activity))
+            .collect();
+        let without_clocks = event(sessions);
+        for (s, at) in sessions.iter_mut().zip(&clocks) {
+            s.attention.last_activity = *at;
+        }
+        let without_clocks = without_clocks?;
+        if without_clocks == self.last_snapshot
+            && (clocks == self.last_clocks || Instant::now() < self.clocks_due)
+        {
+            return Ok(());
+        }
+        ws.send(Message::Text(event(sessions)?.into()))
+            .map_err(|e| e.to_string())?;
+        (self.last_snapshot, self.last_clocks) = (without_clocks, clocks);
+        self.clocks_due = Instant::now() + CLOCKS_ALONE_EVERY;
+        Ok(())
     }
 
     /// Pushes a live `tree` event immediately whenever `tree.toml` changes for `home`.

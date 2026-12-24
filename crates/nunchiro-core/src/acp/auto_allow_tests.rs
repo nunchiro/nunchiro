@@ -227,7 +227,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
     elif m == "session/new":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": sid}})
-        clean20k = "python3 - <<'PY'\n# " + ("a" * 20000) + "\nprint('ok')\nPY"
+        clean20k = "cat <<'TXT'\n# " + ("a" * 20000) + "\nok\nTXT"
         ask("r-clean20k", clean20k, clean20k)
         outward5k = "echo " + ("x" * 5000) + "; npm publish"
         ask("r-outward5k", outward5k, outward5k)
@@ -948,8 +948,11 @@ fn acp_raw_input_spaced_command_with_args_and_unpaired_args_taint() {
         );
     }
 
-    // Benign structured python3 script with quoted git text stays clean.
-    let clean_py = json!({"kind": "execute", "title": "Run script",
+    // Structured program text taints, whatever it says.
+    let inline_py = json!({"kind": "execute", "title": "Run script",
         "rawInput": {"command": "python3", "args": ["-c", "print('git fetch origin')"]}});
-    assert_eq!(call_reads(&clean_py, false, false, None), (None, true));
+    assert_eq!(
+        call_reads(&inline_py, false, false, None),
+        (Some(crate::team::Source::Web), false)
+    );
 }

@@ -1,6 +1,11 @@
 //! Program text for an interpreter marks a shell command; a script file, a module or a search for a name does not.
 use super::super::memory::Source;
-use super::outside_of;
+use super::{outside_of, outside_of_argv, program_text};
+
+thread_local! {
+    /// The work of the program text scan on this thread: characters and words that it took.
+    pub(super) static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 const TEXT: &[&str] = &[
     "python3 -c 'x'",
@@ -101,4 +106,49 @@ fn program_text_for_an_interpreter_marks_and_other_calls_do_not() {
         marked.len(),
         NO_TEXT.len()
     );
+}
+
+/// An argument list has no shell quoting; the scan reads it joined with spaces.
+#[test]
+fn program_text_in_an_argument_list_marks() {
+    let mark = |argv: &[&str]| {
+        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        outside_of_argv(&argv, false)
+    };
+    assert_eq!(mark(&["python3", "-c", "print(1)"]), Some(Source::Web));
+    assert_eq!(mark(&["python3", "x.py", "-c", "conf"]), None);
+}
+
+/// Each character and each word is taken once, so the work grows with the length only.
+#[test]
+fn the_program_text_scan_does_linear_work_on_long_input() {
+    for piece in [
+        "a ",
+        "node ",
+        "node -r ",
+        "python3 x.py; ",
+        "python3 -Wa ",
+        "grep node | ",
+        "|\n",
+        "> ",
+        "$(",
+        "=",
+    ] {
+        let command = piece.repeat(200_000 / piece.len());
+        STEPS.set(0);
+        assert!(!program_text::marks(&command), "{piece:?}");
+        let steps = STEPS.get();
+        assert!(
+            (command.len()..=2 * command.len()).contains(&steps),
+            "{piece:?}: {steps} steps for {} characters",
+            command.len()
+        );
+    }
+}
+
+/// The byte limit of the other scans does not cut this one.
+#[test]
+fn program_text_behind_a_long_command_marks() {
+    let command = format!("echo {}; python3 -c x", "a".repeat(100_000));
+    assert_eq!(mark(&command), Some(Source::Web));
 }

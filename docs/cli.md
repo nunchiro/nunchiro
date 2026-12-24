@@ -1051,9 +1051,14 @@ otherwise `a conversation`. A line that looks like a secret is refused. `--topic
 topic file and, once, an index line that points to it; `--user` writes to USER.md. An add waits as a proposal for the
 user's look, with the source `mail`, `web` or `a tool`, once the seat's conversation read outside content: a mail
 connector, a web fetch or search, another MCP server's tool (Nunchiro's own server, `nunchiro`, excepted), or a shell
-`curl`, `wget`, `gh`, `git clone|pull|fetch` or `nunchiro browser`; or heard from a session that did (a room message it
-read, `agent send|prompt|keys`, an answer to its dialog), or read one (`agent read|get`); or continues a run that did, a
-fresh Lead taking over from one included. A seat whose tool calls the core cannot see (an ACP agent, Codex, a seat
+`curl`, `wget`, `gh`, `git clone|pull|fetch`, `nunchiro browser` or program text for an interpreter; or heard from a
+session that did (a room message it read, `agent send|prompt|keys`, an answer to its dialog), or read one
+(`agent read|get`); or continues a run that did, a fresh Lead taking over from one included. Program text counts when the
+command names Python, Perl, Ruby, Node or `osascript` and, in the same call, gives it text to run: with an option such
+as `-c` or `-e`, a heredoc, `<` or a pipe. `web` then means that it possibly read the web: Nunchiro does not judge the
+text. A script file or a Python module by name does not count. This is a scan of the command text and has limits: it
+knows only these interpreters and their usual options, it does not read files or variables, and it can mark a command
+that only mentions such a call. A seat whose tool calls the core cannot see (an ACP agent, Codex, a seat
 started without hooks, or with hooks turned off) only proposes, and a marked seat cannot `forget`. A line that reads like an instruction is not kept at all
 (only its first words are counted for the user). `forget` deletes the one line that holds the words (its exact text wins
 over a part) from the index, every saved copy (lines of an old-format file too), the topic files, USER.md and the

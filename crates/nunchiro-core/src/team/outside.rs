@@ -10,8 +10,11 @@
 //! (with `-C <dir>` and safe sync flags only) while keeping URLs, SCP specs, local paths, unsafe git flags,
 //! env overrides, remote/config mutations, `git clone`, `git ls-remote`, `git submodule`, `curl`, `wget`, `gh`,
 //! web tools, and browsers marked `Source::Web`.
+//!
+//! Program text for an interpreter has its own scan of the plain text (`program_text`), at any length.
 use super::memory::Source;
 
+mod program_text;
 #[cfg(test)]
 mod tests;
 
@@ -34,12 +37,12 @@ pub fn outside_of_argv(argv: &[String], home_lock: bool) -> Option<Source> {
     if argv.is_empty() {
         return None;
     }
-    let total: usize = argv.iter().map(String::len).sum::<usize>() + argv.len().saturating_sub(1);
-    if total > MAX_SHELL_SCAN_BYTES {
-        return whole_text_outside(&argv.join(" "));
-    }
     let raw = argv.join(" ");
-    segment_outside(argv, 0, !home_lock, &raw)
+    let text = program_text::marks(&raw).then_some(Source::Web);
+    if raw.len() > MAX_SHELL_SCAN_BYTES {
+        return whole_text_outside(&raw).max(text);
+    }
+    segment_outside(argv, 0, !home_lock, &raw).max(text)
 }
 
 /// Same as [`outside_of`], parameterized by whether the caller is a Home (`home_lock`) seat.
@@ -82,11 +85,12 @@ pub fn outside_of_with(tool: &str, input: &serde_json::Value, home_lock: bool) -
         Some(_) => return Some(Source::Web),
     };
     if let Some(command) = input["command"].as_str() {
+        let text = program_text::marks(command).then_some(Source::Web);
         if !extra_args.is_empty() {
             let mut argv = Vec::with_capacity(1 + extra_args.len());
             argv.push(command.to_string());
             argv.extend(extra_args);
-            let mut res = outside_of_argv(&argv, home_lock);
+            let mut res = outside_of_argv(&argv, home_lock).max(text);
             if command.chars().any(char::is_whitespace) {
                 let joined = argv.join(" ");
                 res = res
@@ -95,7 +99,7 @@ pub fn outside_of_with(tool: &str, input: &serde_json::Value, home_lock: bool) -
             }
             return res;
         }
-        return shell_command_outside(command, 0, !home_lock, command);
+        return shell_command_outside(command, 0, !home_lock, command).max(text);
     }
     if let Some(arr) = input["command"].as_array() {
         let mut argv = Vec::with_capacity(arr.len() + extra_args.len());

@@ -1,8 +1,10 @@
 //! Shared exit proof and recovery for writer replacement.
 
 use super::super::handoff;
+use super::super::start::{check_starter, lead_mode};
 use super::{AgentKind, Launch, StartSession};
 use super::{HandoffStopGuard, OffLockStop, Sessions, StopHandlesResult, stop_taken_source};
+use crate::api::PermissionChoice;
 use crate::ledger::{Ledger, Task};
 use std::sync::Mutex;
 
@@ -30,24 +32,62 @@ pub(crate) fn hand_launch(
     sessions: &Sessions,
     mut start: StartSession,
     from: Option<&str>,
+    lead: Option<&str>,
 ) -> Result<Launch, String> {
+    let lead = lead_mode(sessions, lead);
+    let cli = matches!(start.kind, AgentKind::Claude | AgentKind::Codex);
+    let starter = lead.clone().filter(|_| cli);
     let Some(from) = from else {
-        return Ok(sessions.launch(start).managed(true));
+        let mut launch = sessions.launch(start).managed(true);
+        launch.starter = starter;
+        return Ok(launch);
     };
     let meta = &sessions.entries.get(from).ok_or("writer disappeared")?.meta;
     let all = Ledger::open(sessions.home()).list()?;
     // Staffing generated these mode flags for the place. Let the hand-off clamp
     // choose one mode, keeping the role's explicit isolation requirements.
-    if matches!(start.kind, AgentKind::Claude | AgentKind::Codex) {
+    if cli {
         start
             .args
             .retain(|arg| arg == crate::api::NO_MCP_ARG || arg == crate::api::READ_ONLY_ARG);
     }
     let mut launch = handoff::handoff_launch_from_meta(sessions, start, meta, false, &all)?;
+    // The clamp read the old writer alone: a lead that runs lower decides.
+    let ceiling = handoff::source_permission_ceiling(sessions, &all, from)?;
+    if let Some((_, mode)) = lead
+        && crate::caps::rank(mode) < crate::caps::rank(ceiling)
+    {
+        let read_only = handoff::source_is_read_only(sessions, &all, from);
+        handoff::apply_handoff_clamped_permission(sessions, &mut launch, read_only, mode);
+    }
+    launch.starter = starter;
     launch.owner = false;
     launch.teammate = None;
     launch.home_lock |= meta.home_lock;
     Ok(launch.managed(true))
+}
+
+/// The arguments of a seat that the core staffs: at most the mode of the session that asks (`by`) and of the task's
+/// lead, and at most what the stopped writer that it replaces was held to, while that row is here.
+pub(crate) fn staffed_args(
+    sessions: &Sessions,
+    ledger: &Ledger,
+    task: &Task,
+    role: &crate::roles::Role,
+    by: Option<&str>,
+) -> Vec<String> {
+    let leads =
+        [by, task.lead.as_deref()].map(|key| lead_mode(sessions, key).map(|(_, mode)| mode));
+    let old = task.replacing.as_ref().map(|p| p.old.as_str());
+    let old = old
+        .filter(|id| sessions.entries.contains_key(*id))
+        .map(|id| {
+            handoff::source_permission_ceiling(sessions, std::slice::from_ref(task), id)
+                .unwrap_or(PermissionChoice::Ask)
+        });
+    let limits = leads.into_iter().flatten().chain(old);
+    let limit = limits.fold(PermissionChoice::FullAccess, crate::caps::meet);
+    crate::ledger::staff_args(sessions.home(), ledger, task, role, limit)
 }
 
 pub(crate) fn check_hand_launch(
@@ -71,8 +111,14 @@ pub(crate) fn check_hand_launch(
     let place = ledger.try_place(&current.place)?;
     if crate::caps::rank(crate::caps::ceiling(&place.seats))
         < crate::caps::rank(crate::caps::ceiling(seats))
+        || (replacing && check_starter(sessions, launch).is_err())
     {
         return Err("seat permissions tightened during hand-off; try again".into());
+    }
+    if replacing {
+        // The lead decides here, while the old writer still runs, and its mode stands in the words of this launch. The
+        // common gate must not refuse the start after the stop, or the task has no writer.
+        launch.starter = None;
     }
     let Some(from) = from else {
         sessions.check_launch_checkout(
@@ -91,7 +137,10 @@ pub(crate) fn check_hand_launch(
         return Err("a sandboxed writer must stay in its checkout".into());
     }
     super::carry_source_readonly_sandbox(sessions, from, launch);
-    let ceiling = handoff::source_permission_ceiling(sessions, &all, from)?;
+    let mut ceiling = handoff::source_permission_ceiling(sessions, &all, from)?;
+    if let Some((_, mode)) = lead_mode(sessions, current.lead.as_deref()).filter(|_| replacing) {
+        ceiling = crate::caps::meet(ceiling, mode);
+    }
     if crate::caps::rank(crate::caps::ran_choice(launch.ran_mode.as_deref()))
         > crate::caps::rank(ceiling)
         || (handoff::source_is_read_only(sessions, &all, from) && !launch.read_only)

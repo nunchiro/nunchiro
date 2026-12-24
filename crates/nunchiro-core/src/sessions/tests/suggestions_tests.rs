@@ -231,7 +231,12 @@ fn the_owners_session_from_another_mac_keeps_suggestions_when_replaced() {
 fn a_staffed_role_without_a_lead_is_managed() {
     let f = Fix::new("handover");
     let hand = |from: Option<&str>| {
-        let launch = writer::hand_launch(&f.reg.lock().unwrap(), f.plain(AgentKind::Claude), from);
+        let launch = writer::hand_launch(
+            &f.reg.lock().unwrap(),
+            f.plain(AgentKind::Claude),
+            from,
+            None,
+        );
         let mut launch = writer::prepare_hand_launch(launch.unwrap()).unwrap();
         let mut core = f.reg.lock().unwrap();
         let session = match from {

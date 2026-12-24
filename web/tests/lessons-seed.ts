@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { icon, sidebar } from './d5b';
 import { expect, openWindow, type Core } from './fixtures';
 
-export type Lesson = { id: string; no: number; state: 'waits' | 'kept' | 'not_kept'; text: string; task: string; title: string | null; role: string; agent: string | null; at: number; evidence: string | null; outside: string; cites: string | null; missing: boolean; note_stays: boolean };
+export type Lesson = { id: string; no: number; state: 'waits' | 'kept' | 'not_kept'; text: string; task: string; title: string | null; role: string; agent: string | null; at: number; evidence: string | null; explain?: { happened: string; keep: string; leave: string }; outside: string; cites: string | null; missing: boolean; note_stays: boolean };
 const at = (day: number) => new Date(2026, 11, day, 12).getTime();
 const lesson = (id: string, task: string, role: string, day: number, title: string, text: string, evidence: string, more: Partial<Lesson> = {}): Lesson => ({ id, no: Number(id.slice(1)), state: 'waits', text, task, title, role, agent: 'claude', at: at(day), evidence, outside: 'none', cites: null, missing: false, note_stays: false, ...more });
 export const FIVE = [
@@ -17,6 +17,9 @@ export const FIVE = [
 export const APFS = lesson('l6', 't333', 'builder', 19, 'Name a notes file', 'On a Mac, two file names that differ only in upper and lower case are normally the same file. Compare them that way.', 'The user named a file "Plan.md" while "plan.md" was there. The write replaced the first file. The agent read a web page about APFS before it proposed this lesson.', { outside: 'web' });
 export const GONE = lesson('l7', 't312', 'builder', 14, 'A question that stayed open', 'Before you blame the code that detects a prompt, replay the saved conversation through the real queue.', 'Two days went into the detection code. A replay through the real queue showed that the queue dropped the answer. The detection was right.', { agent: 'antigravity', cites: 'crates/nunchiro-core/src/queue/replay_probe.rs', missing: true });
 export const LONG = lesson('l8', 't318', 'reviewer', 15, 'Tests that hang after one failure', 'A test that starts a thread must also stop it when the test fails. If not, the thread stays alive and the next test waits for it. Do not take the same lock twice in one line: crates/nunchiro-core/src/sessions/registry_tick_guard_for_tests.rs shows both cases and the safe order.', 'One failed check left the thread in a loop with the lock held. Eleven later tests then waited until the time limit. When the test stopped its thread at the end, only the first test failed. In a second place, one line locked the registry two times and waited for itself, so no error was shown at all.', { agent: 'codex' });
+
+/** The mockup's own words for the first lesson. */
+export const PARTS = { happened: 'A menu ignored the arrow keys in a test, because the click did not put the focus on it.', keep: 'Agents focus the menu first in such tests.', leave: 'The same test can fail again, and an agent looks for the cause again.' };
 
 type Req = { op: string; operation?: string; id?: string; nos?: number[]; [k: string]: unknown };
 export type Mock = { sent: Req[]; lessons: Lesson[]; waiting: number; full: boolean; push: () => void; refuse?: string; hold?: Promise<void>; older?: boolean };

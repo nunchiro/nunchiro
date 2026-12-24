@@ -309,6 +309,61 @@ pub(crate) fn verified(home: &Path, project: &Path, agent: Agent) {
     billing::record(agent, id, SignedIn::Yes, billing::SignIn::Subscription);
 }
 
+/// The row of a stopped Claude writer that ran in `mode`.
+pub(crate) fn stopped_writer(core: &mut Sessions, id: &str, project: &Path, mode: &str) {
+    let mut row =
+        crate::sessions::tests_seed_meta(id, AgentKind::Claude, project, false, false, None);
+    row.ran_mode = Some(mode.into());
+    row.state = crate::api::SessionState::Exited;
+    core.insert_test_entry(row);
+}
+
+/// The next `prepare` on this thread puts the session `id` down to Ask first, as a user can while a start is prepared.
+pub(crate) fn lower_in_prepare(registry: &std::sync::Arc<Mutex<Sessions>>, id: &str) {
+    let (registry, id) = (registry.clone(), id.to_string());
+    crate::sessions::IN_PREPARE.set(Some(Box::new(move || {
+        let mut core = registry.lock().unwrap();
+        core.entries.get_mut(&id).unwrap().meta.start_mode =
+            Some(crate::api::PermissionChoice::Ask);
+    })));
+}
+
+/// Opens a core on `fixture`'s home where seats run in Auto, led by a live Claude session whose start words state `mode`.
+/// The task as stored then, and the lead's id.
+pub(crate) fn led_by(
+    home: &Path,
+    ledger: &Ledger,
+    task: &Task,
+    mode: &str,
+) -> (Sessions, Task, String) {
+    recording_claude(home);
+    verified(home, &task.place, Agent::Claude);
+    ledger
+        .set_rule(&task.place, |rule| {
+            rule.seats = "auto".into();
+            Ok(())
+        })
+        .unwrap();
+    let mut core = Sessions::open(home).unwrap();
+    let start = StartSession {
+        args: vec!["--permission-mode".into(), mode.into()],
+        ..StartSession::empty(AgentKind::Claude, task.place.clone())
+    };
+    let mut launch = core.launch(start).owner_start().prepare().unwrap();
+    let lead = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    // On another plan than its seats: a plan with unknown limits has room for one agent.
+    let row = &mut core.entries.get_mut(&lead).unwrap().meta;
+    (row.kind, row.config_dir) = (AgentKind::Codex, None);
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.lead = Some(lead.clone());
+            Ok(true)
+        })
+        .unwrap();
+    (core, ledger.list().unwrap().remove(0), lead)
+}
+
 /// Approves a fake Claude for `home` that records, per session, how it was started: see `suggestions`.
 pub(crate) fn recording_claude(home: &Path) {
     use std::os::unix::fs::PermissionsExt;

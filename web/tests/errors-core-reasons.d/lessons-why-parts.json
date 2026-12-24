@@ -1,0 +1,4 @@
+{
+ "not stored: the explanation needs {} too": "cli: only `nunchiro task learn` typed by a seat, a lead or the user gets it; the window proposes no lessons",
+ "{} is longer than {} characters": "cli: only `nunchiro task learn` typed by a seat, a lead or the user gets it; the window proposes no lessons"
+}

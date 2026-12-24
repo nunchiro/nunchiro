@@ -1,4 +1,4 @@
-use super::{Channel, ChannelState, Stop, accept, clean, set};
+use super::{Channel, ChannelState, End, Held, Mark, Stop, Waits, clean, set, stream};
 use crate::api::{MachineReq, Request, Session};
 use crate::machines::policy::{Action, LinkAccess};
 use crate::queue::Attention;
@@ -11,6 +11,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use std::time::Duration;
 
 #[test]
 fn probing_unlisted_fqdn_before_linking_short_alias_leaves_no_ghost_rows_or_routes() {
@@ -305,6 +306,9 @@ fn inbound_link_view_is_bound_to_the_connected_alias() {
     });
 }
 
+fn accept(registry: &Mutex<Sessions>, alias: &str, stop: &Stop, line: &[u8]) {
+    super::accept(registry, alias, stop, &mut Held::default(), line).unwrap();
+}
 fn with_peer(check: impl FnOnce(&Mutex<Sessions>, &std::path::Path, &Stop, serde_json::Value)) {
     let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.scratch")
@@ -433,4 +437,175 @@ fn learn_peer_rejects_read_only_host_and_wrong_case_alias() {
         "studio",
         "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     ));
+}
+
+fn asking(id: &str, label: &str, card: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "kind": "claude", "project": "/demo", "cwd": "/demo", "label": label, "state": "running",
+        "agent_session_id": null, "agent_version": null, "untested": false, "pid": null,
+        "pending": [{
+            "id": card, "session_id": id, "scope": "tool", "kind": "permission", "text": "Run ls?", "choices": [],
+            "sources": ["hook"], "observed_at": 1, "actionable": true, "reconciled": false, "hook_event_id": null
+        }]
+    })
+}
+
+// One check is one read of the other core, which may be older than the answer.
+#[test]
+fn an_answered_card_returns_at_the_second_real_change_and_never_for_clocks() {
+    with_peer(|registry, _, stop, _| {
+        let mut held = Held::default();
+        let mut push = |line: serde_json::Value| {
+            let line = line.to_string();
+            super::accept(registry, "studio", stop, &mut held, line.as_bytes()).unwrap();
+        };
+        let cards = || -> Vec<String> {
+            let s = registry.lock().unwrap();
+            let rows = s.remote.cache["studio"].iter();
+            rows.flat_map(|r| r.pending.iter().map(|d| d.id.clone()))
+                .collect()
+        };
+        let row = |seq: u64, more: bool, id: &str, label: &str, card: &str| serde_json::json!({"type":"row","seq":seq,"more":more,"row":asking(id, label, card)});
+        push(
+            serde_json::json!({"type":"sessions","seq":1,"sessions":[asking("a", "1", "card-a"), asking("b", "1", "card-b")]}),
+        );
+        assert_eq!(cards(), ["card-a", "card-b"]);
+        {
+            let mut s = registry.lock().unwrap();
+            let answered = BTreeMap::from([("card-a".to_string(), Mark::Sent)]);
+            s.remote.answered.insert("studio".into(), answered);
+            s.remote.cache.get_mut("studio").unwrap()[0].pending.clear();
+        }
+        let clocks = |at: u64| {
+            let s = registry.lock().unwrap();
+            assert_eq!(s.remote.cache["studio"][0].attention.last_activity, at);
+            s.remote.answered["studio"]["card-a"]
+        };
+        // Two clock messages waited in the pipe while the answer went out.
+        push(serde_json::json!({"type":"clocks","seq":2,"at":{"a":5}}));
+        push(serde_json::json!({"type":"clocks","seq":3,"at":{"a":6}}));
+        assert_eq!((cards(), clocks(6)), (vec!["card-b".into()], Mark::Sent));
+        push(row(4, true, "a", "2", "card-a"));
+        assert_eq!(clocks(6), Mark::Sent, "half a check is not shown");
+        push(row(5, false, "b", "2", "card-b"));
+        push(serde_json::json!({"type":"clocks","seq":6,"at":{"a":7}}));
+        assert_eq!((cards(), clocks(7)), (vec!["card-b".into()], Mark::Seen));
+        push(row(7, false, "b", "3", "card-b"));
+        assert_eq!(cards(), ["card-a", "card-b"], "the other Mac still waits");
+    });
+}
+
+#[test]
+fn a_card_that_came_while_the_machine_file_was_unreadable_shows_at_the_next_clocks() {
+    with_peer(|registry, home, stop, _| {
+        let mut held = Held::default();
+        let mut push = |line: serde_json::Value| {
+            let line = line.to_string();
+            super::accept(registry, "studio", stop, &mut held, line.as_bytes()).unwrap();
+            let s = registry.lock().unwrap();
+            let rows = s.remote.cache.get("studio").into_iter().flatten();
+            rows.map(|r| r.pending.len()).sum::<usize>()
+        };
+        let mut quiet = asking("a", "1", "card-a");
+        quiet["pending"] = serde_json::json!([]);
+        push(serde_json::json!({"type":"sessions","seq":1,"sessions":[quiet]}));
+        let path = home.join("machines.json");
+        let good = fs::read(&path).unwrap();
+        fs::write(&path, "{").unwrap();
+        let row = asking("a", "1", "card-a");
+        assert_eq!(push(serde_json::json!({"type":"row","seq":2,"row":row})), 0);
+        fs::write(&path, good).unwrap();
+        assert_eq!(
+            push(serde_json::json!({"type":"clocks","seq":3,"at":{}})),
+            1
+        );
+    });
+}
+
+/// The end of the connection and the retry step after it (3 before).
+fn after(registry: &Mutex<Sessions>, stop: &Stop, lines: &[&str]) -> (End, usize) {
+    let hello = r#"{"type":"hello","protocol":3,"version":"0"}"#;
+    let mut child = std::process::Command::new("/usr/bin/printf")
+        .arg("%s\\n")
+        .arg(hello)
+        .args(lines)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut step = 3;
+    let end = stream(&mut child, registry, "studio", stop, &mut step, &mut false);
+    child.wait().unwrap();
+    (end, step)
+}
+
+#[test]
+fn a_gap_ends_the_link_and_only_a_link_that_works_retries_fast() {
+    let old = r#"{"type":"sessions","sessions":[]}"#;
+    let first = r#"{"type":"sessions","seq":1,"sessions":[]}"#;
+    let clocks = r#"{"type":"clocks","seq":2,"at":{}}"#;
+    let late = r#"{"type":"clocks","seq":3,"at":{}}"#;
+    let unreadable = r#"{"type":"row","seq":2,"row":"new form"}"#;
+    let unread_list = r#"{"type":"sessions","seq":1,"sessions":"new form"}"#;
+    let peer = r#"{"type":"peer","machine_id":"peer-id","link":null}"#;
+    let unread_peer = r#"{"type":"peer","machine_id":"peer-id","link":"new form"}"#;
+    let cases: [(&[&str], bool, usize); 9] = [
+        (&[], false, 3),
+        (&[peer], false, 3),
+        (&[old], false, 0),
+        (&[first], false, 3),
+        (&[first, peer, clocks], false, 0),
+        (&[first, late], true, 3),
+        (&[first, unreadable, late], true, 3),
+        (&[first, unread_peer, clocks], false, 0),
+        (&[unread_list, clocks], true, 3),
+    ];
+    with_peer(|registry, _, stop, _| {
+        for (lines, gap, retry) in cases {
+            let (end, step) = after(registry, stop, lines);
+            let lost = matches!(&end, End::Lost(e) if e.contains("was lost or cannot be read"));
+            assert_eq!((lost, step), (gap, retry), "{lines:?}");
+            assert!(lost || matches!(end, End::Closed(_)), "{lines:?}");
+        }
+    });
+}
+
+#[test]
+fn a_link_without_a_list_or_without_a_byte_ends_but_sleep_does_not_count() {
+    let start = std::time::Instant::now();
+    let none = Held::default();
+    let old = Held {
+        listed: true,
+        ..Held::default()
+    };
+    let numbered = Held {
+        listed: true,
+        seq: 1,
+        ..Held::default()
+    };
+    // The milliseconds until the link ends, in passes of 250.
+    let ends = |held: &Held, heard: fn(u32) -> bool| {
+        let mut waits = Waits::default();
+        (0..=4 * 3600).find_map(|pass: u32| {
+            let at = Duration::from_millis(250) * pass;
+            let ended = waits.pass(start + at, heard(pass), held).is_err();
+            ended.then_some(at.as_millis())
+        })
+    };
+    assert_eq!(ends(&none, |_| false), Some(60_250));
+    assert_eq!(ends(&none, |_| true), Some(60_250), "bytes, but no list");
+    assert_eq!(ends(&old, |_| false), None);
+    assert_eq!(ends(&numbered, |_| false), Some(90_250));
+    assert_eq!(ends(&numbered, |_| true), None);
+    assert_eq!(ends(&numbered, |pass| pass == 361), Some(180_500));
+    // A clock that counts an hour of sleep.
+    let mut waits = Waits::default();
+    assert!(waits.pass(start, false, &numbered).is_ok());
+    let hour = start + Duration::from_secs(3600);
+    assert!(waits.pass(hour, false, &numbered).is_ok());
+    assert!(
+        waits
+            .pass(hour + Duration::from_secs(1), false, &none)
+            .is_ok()
+    );
 }

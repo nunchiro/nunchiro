@@ -342,10 +342,10 @@ impl Sessions {
                 // Look 11-17 N2: the mode the session runs in, kept for a resume.
                 if let Some(mode) = permission_mode(&text, entry.meta.kind) {
                     entry.observer.footer_seen = true;
-                    if entry.meta.ran_mode.as_ref() != Some(&mode) {
-                        entry.meta.ran_mode = Some(mode);
-                        ran_changed = true;
-                    }
+                    let before = entry.meta.ran_mode.replace(mode);
+                    // The footer takes the place of the mode the start stated, so that it never hides a later change.
+                    let stated = entry.meta.start_mode.take().is_some();
+                    ran_changed |= stated || before != entry.meta.ran_mode;
                 }
                 // Ticket 1100: the canary watches the first session on a new agent version (flags only).
                 if let Some(version) = entry.meta.agent_version.as_deref()

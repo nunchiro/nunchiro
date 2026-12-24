@@ -105,6 +105,7 @@ fn empty_task_ask(op: &str, id: &str, proj: &Path) -> crate::ledger::TaskAsk {
         effort: None,
         package: None,
         why: None,
+        explain: None,
         account: None,
         after: vec![],
         item: None,

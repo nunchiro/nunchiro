@@ -95,6 +95,7 @@ mod no_transcript {
             turnover: None,
             design_first: false,
             ran_mode: None,
+            start_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,
             schedule: None,

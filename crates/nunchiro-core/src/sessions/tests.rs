@@ -11316,6 +11316,7 @@ mod next_switch_tests; // UX-MID-01 §5.1-5.3, §6.4: mid-turn pending switches 
 mod o2_08_r2_tests; // Carbon audit MF-2, MF-4: K4 counts every live writer, read-only kept
 mod o2_10_r1_tests; // ORCH-2 O2-10 R1: regression tests for U-MF-1..U-MF-11
 mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, agent failover
+mod own_mode_tests; // a session never starts a child above its own mode
 mod own_review_tests; // a builder's own review child is its own work
 mod pages_tests;
 mod paste_slash_tests; // bracketed-paste inner slash-line guard and adversarial refusals

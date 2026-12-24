@@ -62,12 +62,22 @@ installs, enables and restarts nothing there.
   and the path stays under the macOS 103-byte socket limit). The `mux` folder is created with mode 0700. If it exists
   as a symlink, is owned by another user, or has any other mode, the channel is refused (state `down`) and the folder
   is left as it is; fix it yourself. A leftover socket in it is removed before a new master binds.
-- **Pushed rows.** The master's session runs `nunchiro machine relay --stream`. It sends a hello line, then the remote
-  core's session rows (with their waiting items) each time they change. The remote side reads its own core over the
-  local socket every 200 ms; nothing crosses SSH unless the rows changed. A change of `last_activity`
-  alone (terminal output moves it) goes about every 10 s; any other change goes at once, with the present times.
-  The local core replaces that alias' rows with each line, so an item appears once however often it is sent.
-  Snapshots no longer start SSH requests.
+- **Pushed rows.** The master's session runs `nunchiro machine relay --stream`. It sends a hello line, then the full
+  list of the remote core's session rows (with their waiting items), and after it only what changed. The remote side
+  reads its own core over the local socket every 200 ms and compares each row with what it sent last. A changed or new
+  row goes at once and whole, but without its log of sent messages when that did not change; a removed row goes as its
+  id. Changes of `last_activity` alone (terminal output moves it) go together about every 10 s. That message goes also
+  when it is empty, as a sign of life. A new `ssh_login` value, or an order of rows that is not "the old ones, then
+  the new ones", sends the full list again. New sessions stand at the end, because the list is in the order of the
+  starts.
+  The local core keeps the rows as received and shows them again as a whole after each finished check, also one with
+  clocks alone, so an item appears once however often it is sent. Clocks alone are no push for the answered cards
+  below: such a card stays hidden. Snapshots no longer start SSH requests.
+- **Numbers.** Full lists and changes are numbered from 1 on each connection. Any other number than the next one means
+  that a change was lost: the connection ends, and the next one starts with a full list.
+- **An older Nunchiro on one side.** The local core asks for single rows with the line `rows 1` after its machine id.
+  An older relay ignores that line and sends full lists without numbers. An older local core does not ask, and gets a
+  full list for each change.
 - **Requests.** `--machine` requests and answers ride the master (`-o ControlMaster=no -o ControlPath=…`) while it is
   up, and open their own connection otherwise. An answer leaves only for an item in the pushed rows and is taken out
   of them as it is sent, so a repeated answer is refused locally; a failed send puts it back. A push built before the
@@ -82,13 +92,15 @@ installs, enables and restarts nothing there.
   holds gets
   `decision not found`, which is refused and drops the row. A local error before sending (such as recording the
   machine) leaves the item listed.
-- **Reconnect.** A dropped master is retried after 1, 2, 4, 8, 16, then every 30 seconds; the first successful hello
-  resets that. On each reconnect the relay sends the full current rows, so items raised during the gap arrive.
-  While it is not up, the last rows stay with a problem card saying why.
-- **Untrusted lines.** Each relay line is data: a malformed, unknown or repeated-hello line is dropped; rows with an
-  invalid or repeated id, and items of another session, are dropped; a line over 8 MiB drops the master. No relay
-  line answers or approves anything locally. ssh's stderr reaches only the status text, without control characters
-  and cut to 512 characters.
+- **Reconnect.** A dropped master is retried after 1, 2, 4, 8, 16, then every 30 seconds. The first message with
+  clocks resets that (from an older relay: the first list). The link also ends when no list that can be read came
+  within 60 s after the hello, or, with a relay that numbers its lines, when no byte came for 90 s. On each reconnect
+  the relay sends the full current rows, so items raised during the gap arrive. While it is not up, the last rows stay
+  with a problem card saying why.
+- **Untrusted lines.** Each relay line is data: a malformed, unknown or repeated-hello line is dropped (when it was a
+  change, the next number shows the gap, after about 10 s at most). Rows with an invalid or repeated id, and
+  items of another session, are dropped; a line over 8 MiB drops the master. No relay line answers or approves
+  anything locally. ssh's stderr reaches only the status text, without control characters and cut to 512 characters.
 - **State.** `nunchiro machine status` reports, for an alias with a channel, `channel`: `state` (`connecting`, `up`,
   `reconnecting`, `down`, `version_mismatch`), `since_ms`, `error`, `local_protocol`, `remote_protocol` and
   `remote_version`, without another SSH request. Settings > Advanced > Machines (V2-12m-b) reads the same.
@@ -120,7 +132,7 @@ do) or whose home is under the temp folder, unless `NUNCHIRO_LAUNCHCTL` names th
 
 ## Version window
 
-Local and remote compare the relay protocol (`nunchiro_core::machines::PROTOCOL`, now 2; 1 was the v1a relay), not
+Local and remote compare the relay protocol (`nunchiro_core::machines::PROTOCOL`, now 3; 1 was the v1a relay), not
 the package version. The local core accepts a remote on its own protocol or the previous one. A remote on an older or
 newer protocol gives `version_mismatch` with both protocols and versions, which the problem card shows; the remote
 core is not restarted, its agents keep running, and no request is sent to it until a later reconnect says hello on an

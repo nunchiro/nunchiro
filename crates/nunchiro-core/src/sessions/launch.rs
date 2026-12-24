@@ -198,6 +198,9 @@ pub struct Launch {
     /// Strict ACP live-mode ceiling enforced for clamped hand-off launches (`ceiling < FullAccess`),
     /// requiring verified live reported ACP mode `<= ceiling` before releasing prompts.
     pub(super) strict_acp_mode_ceiling: Option<crate::api::CanonicalMode>,
+    /// The session on this Mac that starts this Claude or Codex child, and the mode it ran in then: the child never
+    /// starts above it (`lower_to_starter`, `Sessions::check_starter`). None when no session of this Mac starts it.
+    pub(crate) starter: Option<(String, PermissionChoice)>,
 }
 /// The runtime of a launch that continues `prior`.
 pub(super) fn runtime_of_prior(
@@ -710,7 +713,73 @@ impl Launch {
                 }
             }
         }
-        self.settle_no_mcp(limits, &grants)
+        self.settle_no_mcp(limits, &grants)?;
+        self.lower_to_starter(limits);
+        Ok(())
+    }
+    /// The last step of a child's permission: the core's own words are taken out and written again, at most at the
+    /// starter's mode, so that neither they nor the agent's own configuration put it above. A tighter result of the steps
+    /// before stays. The caller's words are `names_above`'s to refuse.
+    fn lower_to_starter(&mut self, limits: crate::agent_permission::ClaudeLimits) {
+        use crate::caps::{meet, ran_choice, rank, resolve_own, stated_mode};
+        use PermissionChoice::Ask;
+        // A starter in Full access changes nothing, and a Home seat's lock states its mode itself.
+        let cap = match self.starter {
+            Some((_, cap)) if cap != PermissionChoice::FullAccess && !self.home_lock => cap,
+            _ => return,
+        };
+        let (kind, config) = (self.start.kind, self.own_config());
+        let codex = kind == AgentKind::Codex;
+        let args = before_prompt(kind, &self.start.args);
+        let core = [&self.permission[..], &self.approved_args[..]].concat();
+        let all = [&core[..], args].concat();
+        let read_only =
+            codex && crate::codex_sandbox::read_only(&all, &self.cwd, config.as_deref());
+        let named = [&core[..], args].map(|words| stated_mode(kind, &[words]));
+        let own = || resolve_own(kind, config.as_deref(), Some(&self.cwd));
+        let mode = named.into_iter().flatten().reduce(meet).unwrap_or_else(own);
+        // No other mode of Codex keeps a read-only sandbox.
+        let mode = meet(if read_only { Ask } else { cap }, mode);
+        let mut words = crate::agent_permission::launch_args(kind, mode, &[], false, limits);
+        words.retain(|word| word != ALLOW_SKIP);
+        if codex {
+            // Codex takes each option once: what the caller states already is left out.
+            let has = |flag: &str| args.iter().any(|a| a.starts_with(flag));
+            let left = |words: &&[String]| match words[0].as_str() {
+                "-a" => !has("-a") && !has("--ask-for-approval"),
+                "-s" => !has("-s") && !has("--sandbox"),
+                "--approve-for-me" => !has("--approve-for-me"),
+                _ => true,
+            };
+            words = words.chunks(2).filter(left).flatten().cloned().collect();
+            if read_only && let Some(at) = words.iter().position(|w| w == "workspace-write") {
+                words[at] = "read-only".into();
+            }
+        } else if core.windows(2).any(|w| w == ["--permission-mode", "plan"]) {
+            words = vec!["--permission-mode".into(), "plan".into()];
+        }
+        if rank(ran_choice(self.ran_mode.as_deref())) > rank(mode) {
+            let codex_mode = crate::agent_permission::codex_mode(mode, &[]).filter(|_| codex);
+            let ran = codex_mode.or_else(|| crate::agent_permission::claude_start_mode(&words));
+            self.ran_mode = ran.map(String::from);
+        }
+        words.extend(without_mode_words(kind, &self.permission));
+        self.permission = words;
+        self.approved_args = without_mode_words(kind, &self.approved_args);
+    }
+    /// The mode that the core's own words state. Codex takes each option once, so there the caller's words count when the
+    /// core left the mode to them; Claude can read a caller's word as the value of another option.
+    pub(super) fn stated_mode(&self) -> Option<PermissionChoice> {
+        let stated = |parts: &[&[String]]| crate::caps::stated_mode(self.start.kind, parts);
+        stated(&[&self.permission, &self.approved_args])
+            .or_else(|| stated(&[&self.start.args]).filter(|_| self.start.kind == AgentKind::Codex))
+    }
+    /// The configuration folder this start's agent reads: its account's, or a paid Codex seat's own.
+    fn own_config(&self) -> Option<PathBuf> {
+        if self.start.kind == AgentKind::Codex && self.runtime.paid.is_some() {
+            return self.effective_codex_home().map(Path::to_owned);
+        }
+        self.config.as_ref().map(|(_, folder)| folder.clone())
     }
     pub(super) fn resolve_launch_grants(
         &mut self,
@@ -852,8 +921,9 @@ impl Launch {
             grants.native_mcp == crate::api::NativeMcp::Off && !grants.mcp_servers.is_empty();
         let servers = home_deny_servers_for_grants(&self.home, &grants);
         let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
-        let mode = match side {
-            true => crate::home_lock::Mode::Ask, // its plan mode stays
+        let starter_asks = matches!(self.starter, Some((_, PermissionChoice::Ask)));
+        let mode = match side || starter_asks {
+            true => crate::home_lock::Mode::Ask, // a side chat's plan mode stays
             false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
         };
         if !self.allow_full_access()
@@ -1591,12 +1661,7 @@ impl Launch {
                 &self.start.args[..],
             ]
             .concat();
-            let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
-            let config = if self.runtime.paid.is_some() {
-                self.effective_codex_home().map(Path::to_owned)
-            } else {
-                config.map(Path::to_owned)
-            };
+            let config = self.own_config();
             let config = config.as_deref();
             self.codex_read_only = Some(crate::codex_sandbox::read_only(&args, &self.cwd, config));
             self.codex_listed = Some(crate::codex_sandbox::listed(&args, &self.cwd, config));

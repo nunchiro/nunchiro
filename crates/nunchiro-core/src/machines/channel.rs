@@ -2,6 +2,7 @@
 //! `nunchiro machine relay --stream`, which pushes the remote core's rows whenever they change; one-shot
 //! requests ride the same master through `ControlPath`. Every relay line is untrusted data: it can only
 //! replace the cached rows of its own alias, never answer or approve anything here.
+use super::rows::{Check, Held, Line, What};
 use crate::{
     api::{Request, Session},
     sessions::Sessions,
@@ -116,6 +117,10 @@ const V1A_RELAY: &str = "use nunchiro machine status";
 const LINE_MAX: usize = 8 * 1024 * 1024;
 // ConnectTimeout plus the remote login shell.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
+const FIRST_LIST_WAIT: Duration = Duration::from_secs(60);
+/// One round of the relay may hold two calls to its core of 15 s each and the wait for a stopping core.
+const SILENCE_MAX: Duration = Duration::from_secs(90);
+const PASS_MAX: Duration = Duration::from_secs(1);
 const BACKOFF_SECS: [u64; 6] = [1, 2, 4, 8, 16, 30];
 /// An idle channel's longest wait between stop, retry and hello checks; relay output ends it at once.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
@@ -584,7 +589,8 @@ fn attempt(
     };
     // Older relays drain stdin. Keep it open as the master's lifetime signal.
     if let Some(input) = child.stdin.as_mut() {
-        let _ = writeln!(input, "{}", super::health::machine_id(home));
+        let id = super::health::machine_id(home);
+        let _ = writeln!(input, "{id}\n{}", super::rows::ASK);
     }
     let end = stream(&mut child, registry, alias, stopping, step, was_up);
     // The master's group ends here, before wait() frees its PID (and with the core: its stdin closes on exit).
@@ -603,6 +609,47 @@ fn attempt(
         )),
         End::Closed(stderr) => End::Lost(format!("machine {alias}: SSH {status}: {stderr}")),
         end => end,
+    }
+}
+fn mismatch(channel: Option<&mut Channel>, protocol: u32, version: String) -> End {
+    if let Some(channel) = channel {
+        channel.remote_protocol = Some(protocol);
+        channel.remote_version = Some(version.clone());
+        channel.remote_chat = false;
+    }
+    End::Mismatch(format!(
+        "version mismatch: remote protocol {protocol} (nunchiro {version}), local protocol \
+         {PROTOCOL} (nunchiro {})",
+        env!("CARGO_PKG_VERSION")
+    ))
+}
+#[derive(Default)]
+struct Waits {
+    passed: Option<Instant>,
+    up: Duration,
+    silent: Duration,
+}
+impl Waits {
+    /// `Instant` stands still while a Mac sleeps. After any other long stop, the bytes that wait are read first.
+    fn pass(&mut self, now: Instant, heard: bool, held: &Held) -> Result<(), String> {
+        let passed = self.passed.replace(now).unwrap_or(now);
+        let took = now.saturating_duration_since(passed).min(PASS_MAX);
+        self.up += took;
+        self.silent = match heard {
+            true => Duration::ZERO,
+            false => self.silent + took,
+        };
+        if !held.listed && self.up > FIRST_LIST_WAIT {
+            return Err(format!(
+                "no session list that can be read within {} s",
+                FIRST_LIST_WAIT.as_secs()
+            ));
+        }
+        // An older relay may have nothing to say for hours.
+        if held.seq > 0 && self.silent > SILENCE_MAX {
+            return Err(format!("nothing heard for {} s", SILENCE_MAX.as_secs()));
+        }
+        Ok(())
     }
 }
 fn stream(
@@ -625,6 +672,7 @@ fn stream(
     }
     let started = Instant::now();
     let mut hello = false;
+    let (mut held, mut waits) = (Held::default(), Waits::default());
     let mut line = Vec::new();
     let mut stderr = Vec::new();
     let mut buf = vec![0; 64 * 1024];
@@ -636,7 +684,7 @@ fn stream(
         if hello && stopping.idle_expired() {
             return End::Idle;
         }
-        let mut progress = false;
+        let (mut progress, mut heard) = (false, false);
         match err.read(&mut buf) {
             // A closed stderr stays readable (EOF) and would make the poll below spin.
             Ok(0) => err_open = false,
@@ -659,7 +707,7 @@ fn stream(
                 return End::Closed(clean_text(&stderr));
             }
             Ok(n) => {
-                progress = true;
+                (progress, heard) = (true, true);
                 for &byte in &buf[..n] {
                     if byte != b'\n' {
                         line.push(byte);
@@ -670,10 +718,13 @@ fn stream(
                     }
                     let text = std::mem::take(&mut line);
                     if hello {
-                        // Q9 pin-J9-1: the backoff resets at the first push, not at the hello, so a relay that greets
-                        // and then exits (its core cannot start) backs off instead of reopening SSH every second.
-                        *step = 0;
-                        accept(registry, alias, stopping, &text);
+                        // Q9 pin-J9-1: not at the hello, so a relay that greets and then exits (its core cannot start),
+                        // or whose list always fails, backs off instead of reopening SSH every second.
+                        match accept(registry, alias, stopping, &mut held, &text) {
+                            Ok(()) if held.steady => *step = 0,
+                            Ok(()) => {}
+                            Err(e) => return End::Lost(format!("machine {alias}: {e}")),
+                        }
                         continue;
                     }
                     match greet(&text) {
@@ -686,18 +737,9 @@ fn stream(
                             record_hello(&mut s, alias, protocol, version, remote_chat, started);
                         }
                         Ok((protocol, version, _)) => {
-                            if let Ok(mut s) = registry.lock()
-                                && let Some(channel) = s.remote.channels.get_mut(alias)
-                            {
-                                channel.remote_protocol = Some(protocol);
-                                channel.remote_version = Some(version.clone());
-                                channel.remote_chat = false;
-                            }
-                            return End::Mismatch(format!(
-                                "version mismatch: remote protocol {protocol} (nunchiro {version}), local protocol \
-                                 {PROTOCOL} (nunchiro {})",
-                                env!("CARGO_PKG_VERSION")
-                            ));
+                            let mut s = registry.lock().ok();
+                            let channel = s.as_mut().and_then(|s| s.remote.channels.get_mut(alias));
+                            return mismatch(channel, protocol, version);
                         }
                         Err(e) => return End::Lost(format!("machine {alias}: {e}")),
                     }
@@ -710,6 +752,9 @@ fn stream(
                 ]
                 .contains(&e.kind()) => {}
             Err(e) => return End::Lost(e.to_string()),
+        }
+        if hello && let Err(e) = waits.pass(Instant::now(), heard, &held) {
+            return End::Lost(format!("machine {alias}: {e}"));
         }
         if !hello && started.elapsed() > HELLO_WAIT {
             return End::Lost(format!(
@@ -819,26 +864,6 @@ fn accept_peer(s: &mut Sessions, alias: &str, stopping: &Stop, id: String, link:
     }
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Line {
-    Hello {
-        protocol: u32,
-        version: String,
-        #[serde(default)]
-        capabilities: Vec<String>,
-    },
-    Peer {
-        machine_id: String,
-        link: Option<super::policy::LinkView>,
-    },
-    Sessions {
-        sessions: Vec<Session>,
-        /// The relay's `core_in_ssh_login`; absent from a relay that does not say.
-        #[serde(default)]
-        ssh_login: bool,
-    },
-}
 fn record_hello(
     s: &mut Sessions,
     alias: &str,
@@ -856,8 +881,8 @@ fn record_hello(
     }
 }
 fn greet(line: &[u8]) -> Result<(u32, String, bool), String> {
-    match serde_json::from_slice(line) {
-        Ok(Line::Hello {
+    match serde_json::from_slice::<Line>(line).map(|line| line.what) {
+        Ok(What::Hello {
             protocol,
             version,
             capabilities,
@@ -878,6 +903,7 @@ fn apply_pushed_rows(
     alias: &str,
     mut rows: Vec<Session>,
     ssh_login: bool,
+    moves_marks: bool,
 ) -> (bool, Option<(PathBuf, super::routes::RouteStore)>) {
     let pushed: BTreeSet<String> = rows
         .iter()
@@ -897,7 +923,7 @@ fn apply_pushed_rows(
     }
     let answered = s.remote.answered.entry(alias.into()).or_default();
     answered.retain(|id, mark| {
-        if unseen_pending.contains(id) && !pushed.contains(id) {
+        if !moves_marks || unseen_pending.contains(id) && !pushed.contains(id) {
             return true;
         }
         let keep = pushed.contains(id) && *mark != Mark::Seen;
@@ -953,35 +979,43 @@ fn apply_pushed_rows(
     (wake, routes_to_save)
 }
 
-// A malformed, unknown or repeated-hello line is dropped; a sessions line replaces this alias' rows.
-fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8]) {
-    let (sessions, ssh_login) = match serde_json::from_slice(line) {
-        Ok(Line::Sessions {
-            sessions,
-            ssh_login,
-        }) => (sessions, ssh_login),
-        Ok(Line::Peer { machine_id, link }) => {
+// A malformed, unknown or repeated-hello line is dropped; a lost change shows at the next number.
+fn accept(
+    registry: &Mutex<Sessions>,
+    alias: &str,
+    stopping: &Stop,
+    held: &mut Held,
+    line: &[u8],
+) -> Result<(), String> {
+    let Ok(line) = serde_json::from_slice::<Line>(line) else {
+        return Ok(());
+    };
+    let moves_marks = match line.what {
+        What::Hello { .. } => return Ok(()),
+        What::Peer { machine_id, link } => {
             if super::health::valid_peer_id(&machine_id) {
                 let link = link.and_then(|l| PeerLink::bounded(&machine_id, l));
                 if let Ok(mut s) = registry.lock() {
                     accept_peer(&mut s, alias, stopping, machine_id, link);
                 }
             }
-            return;
+            return Ok(());
         }
-        _ => return,
+        _ => match held.apply(alias, line)? {
+            Check::Open => return Ok(()),
+            check => check == Check::Rows,
+        },
     };
     let home = {
         let Ok(s) = registry.lock() else {
-            return;
+            return Ok(());
         };
         if stopping.stopped() {
-            return;
+            return Ok(());
         }
         s.remote_home()
     };
     let listed_on_disk = super::is_listed_on_disk(&home, alias);
-    let rows = clean(alias, sessions);
     let mut wake = false;
     let mut routes_to_save = None;
     if let Ok(mut s) = registry.lock()
@@ -989,9 +1023,15 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
     {
         // Only listed/linked machines may own pushed session rows or sticky routes.
         if !listed_on_disk && !s.remote_aliases(Vec::new()).iter().any(|a| a == alias) {
-            return;
+            return Ok(());
         }
-        (wake, routes_to_save) = apply_pushed_rows(&mut s, alias, rows, ssh_login);
+        (wake, routes_to_save) = apply_pushed_rows(
+            &mut s,
+            alias,
+            held.rows.clone(),
+            held.ssh_login,
+            moves_marks,
+        );
     }
     if let Some((home, store)) = routes_to_save
         && let Err(e) = store.save(&home)
@@ -1001,6 +1041,7 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
     if wake {
         crate::pty::wake_windows();
     }
+    Ok(())
 }
 /// Rows keep only well-formed, unique ids, and only the decisions of their own session.
 pub(crate) fn clean(alias: &str, rows: Vec<Session>) -> Vec<Session> {
@@ -1264,8 +1305,8 @@ mod tests {
             pinned: Arc::new(AtomicBool::new(true)),
             last_used: Arc::default(),
         };
-        let sent = Instant::now();
-        accept(&registry, "box", &stop, payload.as_bytes());
+        let (sent, held) = (Instant::now(), &mut Held::default());
+        let _ = accept(&registry, "box", &stop, held, payload.as_bytes());
         let deadline = sent + Duration::from_millis(500);
         let mut received_at = None;
         while Instant::now() < deadline {

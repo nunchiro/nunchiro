@@ -38,10 +38,7 @@ fn an_acp_agent_goes_on_after_its_outward_request_was_refused() {
     assert!(core.queue.items_of(&id).is_empty(), "refused");
     let room = crate::room::Log::open(&home, &project).read().unwrap();
     let lines: Vec<&str> = room.iter().map(|m| m.body.as_str()).collect();
-    assert_eq!(
-        lines,
-        ["Timed out without approval: Publish. Asked by fake."]
-    );
+    assert_eq!(lines, ["Timed out without approval: Publish."]);
     assert!(
         ticks(&mut core, &|c| !c.queue.attention(&id).working),
         "the turn went on to its end"

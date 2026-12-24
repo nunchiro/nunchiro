@@ -33,8 +33,9 @@ pub fn outward_refusal(minutes: u64) -> String {
     )
 }
 
-/// The Room's line for that refusal: the kind, the program and the session's name. The Room is stored: no arguments.
-pub fn outward_line(item: &Decision, session: &str) -> String {
+/// The Room's line for that refusal: the kind, the program and the task's number. The Room is stored: no arguments,
+/// and no session name, which can be the agent's own text.
+pub fn outward_line(item: &Decision, task: Option<String>) -> String {
     let kind = match item.outward.as_deref() {
         Some("publish") => "Publish",
         Some("mail") => "Send mail",
@@ -43,7 +44,8 @@ pub fn outward_line(item: &Decision, session: &str) -> String {
         _ => "an outward action",
     };
     let program = program(item).map_or(String::new(), |p| format!(", {p}"));
-    format!("Timed out without approval: {kind}{program}. Asked by {session}.")
+    let task = task.map_or(String::new(), |t| format!(" Task {t}."));
+    format!("Timed out without approval: {kind}{program}.{task}")
 }
 
 /// The MCP server of the call, or the listed program that publishes.

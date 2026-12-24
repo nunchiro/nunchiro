@@ -38,30 +38,23 @@ impl Sessions {
         let claude = self.entries.get(&item.session_id)?.meta.kind == AgentKind::Claude;
         item.hook_event_id.clone().filter(|_| claude)
     }
-    /// The place whose Room hears of the outward request `item`, and its wait. `None`: the request stays the owner's.
-    fn outward_rule(&self, item: &queue::Decision) -> Option<(PathBuf, u64)> {
+    /// The place whose Room hears of the outward request `item`, its task and its wait. `None`: it stays the owner's.
+    fn outward_rule(&self, item: &queue::Decision) -> Option<(PathBuf, Option<String>, u64)> {
         if !crate::policy::gate::outward_permission(&self.annotated(item.clone())) {
             return None;
         }
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let place = match ledger.standing(&item.session_id).ok()? {
+        let (place, task) = match ledger.standing(&item.session_id).ok()? {
             Some(t) if t.custody.holder == CustodyHolder::Owner => return None,
-            Some(t) => t.place,
+            Some(t) => (t.place, Some(t.id)),
             None => {
                 let (id, project) = (item.session_id.clone(), PathBuf::new());
                 let caller = crate::grants::Caller { id, project };
-                self.task_caller(Some(&caller), None).ok()?.place?
+                (self.task_caller(Some(&caller), None).ok()?.place?, None)
             }
         };
-        crate::policy::deny_after_ms(&ledger.place(&place)).map(|after| (place, after))
-    }
-    /// The session's name, unless the core or the agent made it (from a prompt or the agent's own title). A hand-off
-    /// copies such a name without its mark, so a name that any session has as a made one is left out.
-    fn given_name(&self, id: &str) -> Option<&str> {
-        let name = self.entries.get(id)?.meta.label.as_str();
-        let mut all = self.entries.values().map(|e| &e.meta);
-        let made = all.any(|m| m.auto_label && m.label == name);
-        (!name.is_empty() && !made).then_some(name)
+        let after = crate::policy::deny_after_ms(&ledger.place(&place))?;
+        Some((place, task, after))
     }
     /// Refuses each outward request that waited its place's time, through its own live channel only (never the screen).
     /// The Room's line comes first; without it nothing is refused, and the next pass tries again.
@@ -75,7 +68,7 @@ impl Sessions {
             let asks_mode = entry.and_then(|e| e.acp.as_ref()?.asks_mode(&item.id));
             let key = (self.home.clone(), item.id.clone());
             let live = (hooked || asks_mode == Some(false)) && !failed.contains(&key);
-            let Some((_, after)) = live.then(|| self.outward_rule(&item)).flatten() else {
+            let Some((_, _, after)) = live.then(|| self.outward_rule(&item)).flatten() else {
                 let event = item.hook_event_id.as_deref();
                 self.queue.windowless.remove(event.unwrap_or_default());
                 continue;
@@ -87,12 +80,10 @@ impl Sessions {
             let text = gate::outward_refusal(after / 60_000);
             // Read again under the ledger's lock: the owner cannot take the task between this check and the refusal.
             let refused = ledger.hold_still(|| {
-                let Some((place, _)) = self.outward_rule(&item) else {
+                let Some((place, task, _)) = self.outward_rule(&item) else {
                     return Ok(false);
                 };
-                let name = self.given_name(&item.session_id);
-                let name = name.unwrap_or("a session with no name");
-                let line = gate::outward_line(&self.annotated(item.clone()), name);
+                let line = gate::outward_line(&self.annotated(item.clone()), task);
                 let note = room::advance_note(&line, Some(&item.session_id));
                 room::Log::open(&self.home, &place).team(room::PERSON, line, note)?;
                 self.answer_inner(

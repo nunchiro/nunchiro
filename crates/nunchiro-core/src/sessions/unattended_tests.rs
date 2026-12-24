@@ -263,10 +263,7 @@ fn lead_continues_after_unanswered_outward() {
         serde_json::json!({"behavior": "deny", "message": REFUSED}),
         "no interrupt: the turn goes on"
     );
-    assert_eq!(
-        room(&home),
-        ["Timed out without approval: Publish, npm. Asked by Lead."]
-    );
+    assert_eq!(room(&home), ["Timed out without approval: Publish, npm."]);
     assert!(core.queue.items_of(&id).is_empty());
     done(core, home);
 }
@@ -333,9 +330,7 @@ fn outward_line_holds_no_arguments() {
         core.unattended_denies(queue::now_ms() + 11 * MIN);
         assert_eq!(
             room(&home),
-            [format!(
-                "Timed out without approval: {said}. Asked by Lead."
-            )]
+            [format!("Timed out without approval: {said}.")]
         );
         done(core, home);
     }
@@ -581,20 +576,20 @@ fn the_shadow_kernel_refuses_too() {
 }
 
 #[test]
-fn a_generated_name_is_not_in_the_room_line() {
-    let (home, mut core, id) = lead("unattended");
-    // The same name on another session, as a hand-off copies it without the mark.
-    let copy = seat(&mut core, &home, "unattended");
-    let own = &mut core.entries.get_mut(&id).unwrap().meta;
-    (own.label, own.auto_label) = ("hunter2".into(), true);
-    core.entries.get_mut(&copy).unwrap().meta.label = "hunter2".into();
-    for (n, id) in [&id, &copy].into_iter().enumerate() {
+fn no_name_of_a_session_is_in_the_room_line() {
+    let (home, mut core, id, task) = seated("unattended");
+    let other = seat(&mut core, &home, "unattended");
+    let made = &mut core.entries.get_mut(&id).unwrap().meta;
+    (made.label, made.auto_label) = ("hunter2".into(), true);
+    for (n, id) in [&id, &other].into_iter().enumerate() {
         let item = asked(&mut core, id, &format!("ev{n}"), PUBLISH);
         core.unattended_denies(item.observed_at + 10 * MIN);
-        assert_eq!(room(&home).len(), n + 1);
     }
-    let line = "Timed out without approval: Publish, npm. Asked by a session with no name.";
-    assert_eq!(room(&home), [line, line]);
+    let line = "Timed out without approval: Publish, npm.";
+    assert_eq!(room(&home), [format!("{line} Task {task}."), line.into()]);
+    let log = crate::room::Log::open(&home, &home).dir().join("log.jsonl");
+    let stored = std::fs::read_to_string(log).unwrap();
+    assert!(!stored.contains("hunter2") && !stored.contains("Lead"));
     done(core, home);
 }
 

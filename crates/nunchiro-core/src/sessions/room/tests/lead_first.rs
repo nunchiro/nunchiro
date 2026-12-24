@@ -543,7 +543,7 @@ fn after_a_restart_the_lead_is_asked_again() {
     let ask = asks(&mut f, &worker);
     pass(&mut f);
     restart(&mut f);
-    // While the new core lets the Lead's terminal draw again, the line waits; a later check sends it.
+    // While the new core lets the Lead's terminal draw again, the line waits in its queue.
     let redraw = crate::waiting::Redraw::of(AgentKind::Claude, Some((160, 50)));
     f.core.entries.get_mut(&lead).unwrap().observer.redraw = redraw;
     f.core.observe().unwrap();
@@ -551,7 +551,9 @@ fn after_a_restart_the_lead_is_asked_again() {
     let again = first(&f).clone();
     assert_eq!((f.core.room.lead.list.len(), again.asked.delivery), (1, 2));
     pass(&mut f);
-    assert_eq!(lines(&f, &lead), ["delivered"], "during the redraw");
+    let mut held = lines(&f, &lead);
+    held.sort();
+    assert_eq!(held, ["delivered", "queued"], "during the redraw");
     f.core.entries.get_mut(&lead).unwrap().observer.redraw = None;
     pass(&mut f);
     assert_eq!(

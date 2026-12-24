@@ -890,7 +890,8 @@ pub(super) fn reattach(
             entry.observer.screen.feed(&pty.snapshot());
             entry.observer.output_offset = pty.end();
             let size = crate::peer::terminal_size(pty.pid());
-            entry.observer.redraw = waiting::Redraw::of(entry.meta.kind, size);
+            let whole = whole_box(&entry.observer.screen.text(), entry.meta.kind);
+            entry.observer.redraw = waiting::Redraw::of(entry.meta.kind, size).filter(|_| !whole);
             entry.observer.read_to(false);
             entry.meta.pid = Some(pty.pid());
             entry.meta.state = SessionState::Running;

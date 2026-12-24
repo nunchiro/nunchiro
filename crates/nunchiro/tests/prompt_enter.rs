@@ -1177,6 +1177,10 @@ fn a_forged_worktree_pointer_does_not_open_the_codex_start_gate() {
 /// A seat of the fixture that draws only what changed, with `typed` in its input box. It has worked for so long that
 /// the output its holder keeps no longer holds the whole screen, and a new core has just taken it over.
 fn taken_over_after_long_work(typed: &str, asks: bool) -> (Harness, String) {
+    taken_over_after(60000, typed, asks) // about 1.8 MB of output
+}
+/// The same after `changes` changed lines; with 100 the kept output still holds the whole screen.
+fn taken_over_after(changes: u32, typed: &str, asks: bool) -> (Harness, String) {
     let path = format!(
         "{}/tests/fixtures/changed-lines:{}",
         env!("CARGO_MANIFEST_DIR"),
@@ -1199,11 +1203,12 @@ fn taken_over_after_long_work(typed: &str, asks: bool) -> (Harness, String) {
         h.owner(json!({"op":"hook","id":id,"event":"PermissionRequest","payload":input}))
             .unwrap();
     }
-    fs::write(h.home.join("flood"), "60000").unwrap(); // about 1.8 MB of output; with 100 nothing is lost
+    fs::write(h.home.join("flood"), changes.to_string()).unwrap();
     home::wait_for("the long work ends", Duration::from_secs(60), || {
         !h.home.join("flood").exists()
     });
     h.replace_core(Some(300), &envs);
+    h.taken(json!({"op":"list"})); // the new core answers
     (h, id)
 }
 /// Every line the fixture recorded under `name`.
@@ -1234,6 +1239,51 @@ fn a_prompt_goes_in_after_a_new_core_took_a_long_session_over() {
         "{screen}"
     );
     assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+}
+
+/// The first message after an update is taken at once, not refused for the redraw: it waits in the queue and goes in
+/// once, in order.
+#[test]
+fn a_message_right_after_a_takeover_is_taken_and_goes_in_once() {
+    let (h, id) = taken_over_after_long_work("", false);
+    let sent = h.cli(&["agent", "send", &id, "some words"]);
+    let said = String::from_utf8_lossy(&sent.stderr);
+    assert!(sent.status.success(), "{said}");
+    home::wait_for("the words go in", Duration::from_secs(10), || {
+        !recorded(&h, "submits", &id).is_empty()
+    });
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(recorded(&h, "submits", &id), ["some words"]);
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+
+    let (h, id) = taken_over_after_long_work("", false);
+    for text in ["first", "second"] {
+        // As the window's message box: the text, then its Enter.
+        h.owner(json!({"op":"send_text","id":id,"text":text,"composer":true}))
+            .unwrap();
+        h.owner(json!({"op":"send_keys","id":id,"keys":["enter"],"composer":true}))
+            .unwrap();
+    }
+    // The fixture reports no turn, so the second goes only after the time a silent delivery is given.
+    home::wait_for("both go in", Duration::from_secs(40), || {
+        recorded(&h, "submits", &id).len() >= 2
+    });
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(recorded(&h, "submits", &id), ["first", "second"]);
+    assert_eq!(sizes(&h, &id).last(), Some(&json!([120, 40])));
+}
+
+/// The kept output still holds the whole input box: nothing is drawn again and the message goes in at once.
+#[test]
+fn a_takeover_with_the_whole_box_draws_nothing_again() {
+    let (h, id) = taken_over_after(100, "", false);
+    h.owner(json!({"op":"agent_prompt","id":id,"text":"go on"}))
+        .unwrap();
+    home::wait_for("the prompt goes in", Duration::from_secs(8), || {
+        recorded(&h, "submits", &id) == ["go on"]
+    });
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(sizes(&h, &id), [json!([160, 50]), json!([120, 40])]);
 }
 
 /// The redraw after a takeover types nothing: words the user left in the box stay there, unsent.

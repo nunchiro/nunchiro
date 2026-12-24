@@ -149,17 +149,14 @@ impl Sessions {
     /// ticket 115, 123 and composer text gate: refuse Stop or composer input unless the screen is current and the window has drawn every pending
     /// request (`seen`, empty when the caller sent none): the tick queues a dialog well before the window renders it.
     /// A hook permission whose dialog the screen has not drawn yet also blocks. An Esc on a dialog the window showed
-    /// stays the owner's raw deny. The user's own `stop` key does not wait for the redraw after a takeover: nothing
-    /// would press it again.
-    pub(super) fn key_gate(&mut self, id: &str, seen: &[String], stop: bool) -> Result<(), String> {
+    /// stays the owner's raw deny.
+    pub(super) fn key_gate(&mut self, id: &str, seen: &[String]) -> Result<(), String> {
         let e = self.entry(id)?;
         // Ticket 286: the shell an agent left has no dialog; its closed items guard nothing.
         if e.meta.kind == AgentKind::Shell || e.acp.is_some() || e.agent_ended {
             return Ok(());
         }
-        if !(stop && e.observer.only_redraws()) {
-            self.current(id)?;
-        }
+        self.all_read(id)?;
         for p in self.queue.items() {
             if p.session_id != id
                 || !matches!(
@@ -193,7 +190,7 @@ impl Sessions {
         if entry.acp.is_some() || !matches!(entry.meta.kind, AgentKind::Claude | AgentKind::Codex) {
             return Ok(false);
         }
-        self.current(id)?;
+        self.all_read(id)?;
         let entry = self.entry(id)?;
         let on_screen = entry
             .observer
@@ -338,6 +335,14 @@ impl Sessions {
         }
         Ok(())
     }
+    /// `current` for a message, an answer or a key: the redraw after a takeover alone refuses none of them. A message
+    /// waits for its end in the queue.
+    pub(super) fn all_read(&mut self, id: &str) -> Result<(), String> {
+        if self.entry(id)?.observer.only_redraws() {
+            return Ok(());
+        }
+        self.current(id)
+    }
     pub(super) fn send(
         &mut self,
         sender: &str,
@@ -455,9 +460,12 @@ impl Sessions {
         }
         let snapshot = self.snapshot_session(&meta);
         let interrupt = interrupt_key(&keys);
-        if !interrupt {
-            self.current(id)?; // v1a-19 r2
+        if mode_key {
+            self.current(id)?;
+        } else if !interrupt {
+            self.all_read(id)?; // v1a-19 r2
         }
+        let redrawing = self.entry(id)?.observer.only_redraws();
         if !interrupt && crate::delivery::blocked(&snapshot.pending) {
             return Err("agent_blocked".into());
         }
@@ -489,6 +497,7 @@ impl Sessions {
                 && !waiting
                 && !unread
                 && !behind
+                && !redrawing
                 && !gap;
         if mode_key && !ready {
             return Err("agent is not at its composer (busy); shift+tab not queued".into());
@@ -602,7 +611,7 @@ impl Sessions {
             return acp_steer::acp_steer(self, sender, id, text);
         }
         crate::delivery::check_text(meta.kind, &text)?;
-        self.current(id)?;
+        self.all_read(id)?;
         // Nothing to interrupt: the queue already goes in now.
         let snapshot = self.snapshot_session(&meta);
         if !snapshot.attention.working {
@@ -627,7 +636,7 @@ impl Sessions {
             return Ok(reply);
         }
         // Stop's gate: the Esc below answers whatever is focused, so the window must have drawn every request.
-        self.key_gate(id, seen, false)?;
+        self.key_gate(id, seen)?;
         // The interrupt first, as Claude Code's send-now does; its own Esc refuses when the screen cannot be trusted.
         let esc = self.send(sender, id, String::new(), vec!["esc".into()], false)?;
         if let Reply::Delivery { send } = &esc
@@ -824,7 +833,7 @@ impl Sessions {
         if self.entry(id)?.acp.is_some() {
             return self.send(sender, id, String::new(), keys, false);
         }
-        self.current(id)?; // v1a-19 r2
+        self.all_read(id)?; // v1a-19 r2
         let decision = self
             .queue
             .items()
@@ -1172,7 +1181,7 @@ fn composer_send_text(
         sessions.entry(id)?.delivery.held_enter = true;
         return Ok(Some(Reply::Ack));
     }
-    sessions.key_gate(id, seen, false)?;
+    sessions.key_gate(id, seen)?;
     // The core already pasted a line here and its Enter is pending: typing now would glue the
     // owner's words onto that line and submit both as one message, so queue them after it.
     if sessions.entry(id)?.delivery.pending_enter.is_some() {
@@ -1182,8 +1191,9 @@ fn composer_send_text(
         sessions.entry(id)?.delivery.held_enter = true;
         return Ok(Some(Reply::Ack));
     }
-    // UX-MID-01 §5.3: hold composer text before raw paste while a model switch is due or applying.
-    if next_switch::input_held(sessions, id) {
+    // UX-MID-01 §5.3: hold composer text before raw paste while a model switch is due or applying, or while the agent
+    // draws its screen again after a takeover.
+    if next_switch::input_held(sessions, id) || sessions.entry(id)?.observer.only_redraws() {
         let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
         let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
         if !words.trim().is_empty() {
@@ -1380,7 +1390,7 @@ fn composer_enter_gate(
     if std::mem::take(&mut sessions.entry(id)?.delivery.held_enter) {
         return Ok(true);
     }
-    if let Err(reason) = sessions.key_gate(id, seen, false) {
+    if let Err(reason) = sessions.key_gate(id, seen) {
         let entry = sessions.entry(id)?;
         // A stale screen cannot prove Ctrl+U will miss a dialog; a hook can also queue a request
         // before its dialog draws.
@@ -1443,7 +1453,7 @@ pub(super) fn handle_send_keys(
     }
     // Stop is a lone Esc; one sent before a dialog's snapshot would answer that dialog (deny).
     if has_bare_esc(&keys)? && sessions.entry(&id)?.switch.is_none() {
-        sessions.key_gate(&id, &seen, data == [27])?;
+        sessions.key_gate(&id, &seen)?;
     }
     if composer && composer_enter_gate(sessions, &id, &data, &seen)? {
         return Ok(Reply::Ack);
@@ -1646,7 +1656,7 @@ pub(super) fn cancel_own_queue(sessions: &mut Sessions, id: &str) -> Result<(), 
 }
 
 /// The next step of each full redraw after a takeover (`waiting::Redraw`). Until it is done the screen counts as
-/// not current (`Observer::read_to`), so nothing is typed on a screen that lacks the input box.
+/// not current (`Observer::read_to`), so nothing is typed on a screen that lacks the input box: messages wait in the queue.
 pub(super) fn redraw_taken_over(sessions: &mut Sessions) {
     let due = sessions
         .entries
@@ -1666,6 +1676,10 @@ pub(super) fn redraw_taken_over(sessions: &mut Sessions) {
             continue;
         }
         redraw.card = card;
+        // Once a card is gone the whole box can be there again: then there is nothing to draw.
+        if redraw.asked.is_none() && whole_box(&entry.observer.screen.text(), entry.meta.kind) {
+            continue;
+        }
         // `pty_size` is unknown after a resize that failed: it is tried again after the wait, not at every tick.
         let drawn = entry.pty_size.is_some()
             && (card

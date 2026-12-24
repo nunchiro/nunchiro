@@ -11289,6 +11289,7 @@ mod carry_over_tests; // UX-MID-01 §5.4: restart carry_over for Codex and Claud
 mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
+mod dead_card_tests; // a resume takes no card along and waits for the input box
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
 mod effect_unknown_tests; // an outward action whose result is unknown waits for the owner's word

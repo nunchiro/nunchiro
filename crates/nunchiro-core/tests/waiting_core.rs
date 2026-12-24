@@ -716,7 +716,7 @@ fn queue_write_failure_cannot_prevent_stopping_owned_agents() {
     }
 }
 #[test]
-fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
+fn explicit_resume_takes_no_card_along_and_waits_for_a_new_user_answer() {
     let mut core = Core::new();
     let old = core.start();
     core.pending(&old.id);
@@ -771,20 +771,8 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
     assert_ne!(new.id, old.id);
     assert_eq!(new.completion_seq, 1);
     assert_eq!(new.agent_session_id, old.agent_session_id);
-    let restored = core.pending(&new.id);
-    assert!(restored.reconciled);
-    assert!(!restored.actionable);
-    assert_ne!(restored.id, old_item.id);
-    for item in [old_item.id, restored.id.clone()] {
-        assert!(
-            core.request(Request::Approval(ApprovalReq::Answer {
-                item,
-                answer: nunchiro_core::queue::Answer::AllowOnce,
-                confirmed: true
-            }))
-            .is_err()
-        );
-    }
+    assert!(pending_now(&core, &new).is_empty());
+    assert!(allow(&core, &old_item.id).is_err());
     let Reply::Output { data, .. } = core
         .request(Request::Session(SessionReq::Read {
             id: new.id.clone(),
@@ -805,24 +793,10 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
         "resume replayed input or an approval after the resume marker before a fresh prompt"
     );
     fs::remove_file(core.home.join("hold-screen")).unwrap();
-    let until = Instant::now() + Duration::from_secs(1);
-    let fresh = loop {
-        let i = core.pending(&new.id);
-        if i.actionable && !i.reconciled {
-            break i;
-        }
-        assert!(Instant::now() < until);
-        thread::sleep(Duration::from_millis(10));
-    };
-    assert_ne!(fresh.id, restored.id);
-    assert!(
-        core.request(Request::Approval(ApprovalReq::Answer {
-            item: restored.id,
-            answer: nunchiro_core::queue::Answer::AllowOnce,
-            confirmed: true,
-        }))
-        .is_err()
-    );
+    let fresh = core.pending(&new.id);
+    assert!(fresh.actionable && !fresh.reconciled);
+    assert_ne!(fresh.id, old_item.id);
+    assert!(allow(&core, &old_item.id).is_err());
     let Reply::Output { data, .. } = core
         .request(Request::Session(SessionReq::Read {
             id: new.id.clone(),

@@ -29,7 +29,7 @@ pub(super) fn keep_hold(s: &mut Sessions, payload: &serde_json::Value) {
     if let Some(item) = items.find(|i| event.is_some() && i.hook_event_id.as_deref() == event)
         && s.outward_rule(&item).is_some()
     {
-        s.queue.windowless.extend(s.claude_hook(&item));
+        s.queue.wait_windowless(s.claude_hook(&item));
     }
 }
 
@@ -55,25 +55,34 @@ impl Sessions {
         };
         crate::policy::deny_after_ms(&ledger.place(&place)).map(|after| (place, after))
     }
+    /// The session's name, unless the core or the agent made it (from a prompt or the agent's own title). A hand-off
+    /// copies such a name without its mark, so a name that any session has as a made one is left out.
+    fn given_name(&self, id: &str) -> Option<&str> {
+        let name = self.entries.get(id)?.meta.label.as_str();
+        let mut all = self.entries.values().map(|e| &e.meta);
+        let made = all.any(|m| m.auto_label && m.label == name);
+        (!name.is_empty() && !made).then_some(name)
+    }
     /// Refuses each outward request that waited its place's time, through its own live channel only (never the screen).
     /// The Room's line comes first; without it nothing is refused, and the next pass tries again.
     fn refuse_outward(&mut self, now: u64) {
         use crate::{policy::gate, room};
         let ledger = crate::ledger::Ledger::open(&self.home);
         let mut failed = UNANSWERABLE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut windowless = std::collections::BTreeSet::new();
+        self.queue.windowless.clear();
         for item in self.queue.items() {
             let hooked = self.queue.hook_live(&item, now);
             let entry = self.entries.get(&item.session_id);
             let acp = entry.and_then(|e| e.acp.as_ref());
             let key = (self.home.clone(), item.id.clone());
-            if !hooked && !acp.is_some_and(|a| a.waits_for(&item.id)) || failed.contains(&key) {
+            let asks_mode = acp.and_then(|a| a.asks_mode(&item.id));
+            if !hooked && asks_mode != Some(false) || failed.contains(&key) {
                 continue;
             }
             let Some((_, after)) = self.outward_rule(&item) else {
                 continue;
             };
-            windowless.extend(self.claude_hook(&item));
+            self.queue.wait_windowless(self.claude_hook(&item));
             if now.saturating_sub(item.observed_at) < after {
                 continue;
             }
@@ -83,8 +92,8 @@ impl Sessions {
                 let Some((place, _)) = self.outward_rule(&item) else {
                     return Ok(false);
                 };
-                let name = self.label_of(&item.session_id).filter(|n| !n.is_empty());
-                let name = name.as_deref().unwrap_or("a session with no name");
+                let name = self.given_name(&item.session_id);
+                let name = name.unwrap_or("a session with no name");
                 let line = gate::outward_line(&self.annotated(item.clone()), name);
                 let note = room::advance_note(&line, Some(&item.session_id));
                 room::Log::open(&self.home, &place).team(room::PERSON, line, note)?;
@@ -106,7 +115,6 @@ impl Sessions {
                 Err(e) => eprintln!("policy: outward request {} not refused: {e}", item.id),
             }
         }
-        self.queue.windowless = windowless;
     }
     /// U3: denies each tool permission prompt (`policy::gate::tool_permission`, on the window's annotated copy) whose
     /// session works in a place that denies after a wait (`policy::deny_after_ms`) and that waited that long. Every
@@ -125,6 +133,9 @@ impl Sessions {
             .filter(|i| !failed.contains(&(self.home.clone(), i.id.clone())))
             .filter_map(|i| {
                 let entry = self.entries.get(&i.session_id)?;
+                if entry.acp.as_ref().and_then(|a| a.asks_mode(&i.id)) == Some(true) {
+                    return None; // a change of the agent's mode, as to leave a plan, is the owner's
+                }
                 let task = ledger.of_seat(&i.session_id).filter(|t| t.closed.is_none());
                 if task
                     .as_ref()

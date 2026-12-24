@@ -26,6 +26,8 @@ pub const HOLD_HOOK_TIMEOUT_SECS: u64 = HOLD_MS / 1_000 + 10;
 /// above it for process start and the stdin read under load: an agent that kills the hook first refuses the tool call.
 pub const HOOK_BOUND_MS: u64 = 1_800;
 const HOLDS: usize = 8;
+/// The most of them that wait without a window, so the other places stay for requests that a window can answer.
+const WINDOWLESS: usize = 4;
 
 /// Whether a screen frame still shows the same hooked MCP tool (`mcp__<server>__<op>`), both zero-arg
 /// (`<server> - <op> (MCP)`) and argument-bearing (`<server> - <op>(<args...>) (MCP)`), even when a narrow
@@ -265,6 +267,12 @@ impl Queue {
     }
     pub fn connect(&mut self, now: u64) {
         self.client_until = now + 3000;
+    }
+    /// Lets the hook of `event` wait without a window, while there is a place for it (`WINDOWLESS`).
+    pub(crate) fn wait_windowless(&mut self, event: Option<String>) {
+        if self.windowless.len() < WINDOWLESS {
+            self.windowless.extend(event);
+        }
     }
     pub fn begin_hook(&mut self, event_id: &str, now: u64) -> bool {
         if self.client_until <= now && !self.windowless.contains(event_id) {

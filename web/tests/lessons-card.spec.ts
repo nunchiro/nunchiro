@@ -323,6 +323,23 @@ test('lessons_keyboard: Why comes before the answers, the focus stays on the les
   expect(m.sent).toHaveLength(3);
 });
 
+test('lessons_long_role: a role of 40 characters without a space is cut, and "Why?" stays inside the card and works', async ({ app, core }) => {
+  const role = 'internationalizationaccessibilitybuilder';
+  await mock(app, core.project('nunchiro'), [{ ...FIVE[0], role }, FIVE[1]]);
+  await openDecisions(app);
+  const why = act(app, 'l1', 'why');
+  for (const [i, width] of [208, 250, 344].entries()) {
+    await setWidth(app, width);
+    const [inner, line, next] = [(await why.boundingBox())!, (await row(app, 'l1').boundingBox())!, (await act(app, 'l2', 'why').boundingBox())!];
+    expect(inner.x + inner.width, `${width}`).toBeLessThanOrEqual(line.x + line.width);
+    expect(inner.x, 'in line with the one of a short role').toBeCloseTo(next.x, 0);
+    await why.click();
+    await expect(why).toHaveAttribute('aria-expanded', String(i % 2 === 0));
+  }
+  await expect(row(app, 'l1').locator('.ls-from b')).toHaveAttribute('title', `I${role.slice(1)}`);
+  expect(await row(app, 'l2').locator('.ls-from b').evaluate((b) => b.scrollWidth <= b.clientWidth), 'a short role is whole').toBe(true);
+});
+
 for (const scheme of ['dark', 'light'] as const)
   test(`lessons_look_${scheme}: nothing runs out at 208 to 344 px, each button is 24 px high, the text has its contrast`, async ({ app, core }) => {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });

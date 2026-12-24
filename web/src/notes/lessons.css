@@ -120,7 +120,11 @@
   font-size: var(--fs-12);
 }
 .ls-from > b {
+  min-width: 0;
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ls-from .ls-meta {
   flex: 1;

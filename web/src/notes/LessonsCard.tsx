@@ -127,7 +127,7 @@ function LessonsCard({ w, core, t, say, onClosing }: Props & { w: Week; onClosin
       <div key={l.id} className="ls-row" role="group" aria-label={t('lessons.nth', nth(l))} data-lesson={l.id} data-agent={l.agent} data-said={waits(l) ? undefined : l.state}>
         <div className="ls-from">
           <Mark agent={l.agent} />
-          <b>{titled(l.role)}</b>
+          <b title={titled(l.role)}>{titled(l.role)}</b>
           <span className="ls-meta">{day(l.at)}</span>
           <button type="button" className="b ls-why" data-act="why" aria-expanded={shown} aria-controls={why} aria-label={t('lessons.whyOf', nth(l))} onClick={() => setOpen((o) => ((n) => (n.delete(l.id) || n.add(l.id), n))(new Set(o)))}>
             {t('lessons.why')}

@@ -49,6 +49,7 @@ const TEXT: &[&str] = &[
     "osascript -l JavaScript -e 'x'",
     "python3.12 -Bc 'x'",
     "V=`python3 -c x`",
+    "cat x.py|python3",
 ];
 
 const NO_TEXT: &[&str] = &[
@@ -84,6 +85,7 @@ const NO_TEXT: &[&str] = &[
     "node --enable-source-maps app.js | head",
     "python3 -um pytest",
     "git commit -m 'use python3 -c here'",
+    "git log --grep \"a|node\"",
 ];
 
 fn mark(command: &str) -> Option<Source> {
@@ -130,6 +132,7 @@ fn the_program_text_scan_does_linear_work_on_long_input() {
         "python3 -Wa ",
         "grep node | ",
         "|\n",
+        "a|",
         "> ",
         "$(",
         "=",

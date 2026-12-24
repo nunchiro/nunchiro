@@ -494,6 +494,33 @@ fn an_answered_card_returns_at_the_second_real_change_and_never_for_clocks() {
     });
 }
 
+#[test]
+fn a_card_that_came_while_the_machine_file_was_unreadable_shows_at_the_next_clocks() {
+    with_peer(|registry, home, stop, _| {
+        let mut held = Held::default();
+        let mut push = |line: serde_json::Value| {
+            let line = line.to_string();
+            super::accept(registry, "studio", stop, &mut held, line.as_bytes()).unwrap();
+            let s = registry.lock().unwrap();
+            let rows = s.remote.cache.get("studio").into_iter().flatten();
+            rows.map(|r| r.pending.len()).sum::<usize>()
+        };
+        let mut quiet = asking("a", "1", "card-a");
+        quiet["pending"] = serde_json::json!([]);
+        push(serde_json::json!({"type":"sessions","seq":1,"sessions":[quiet]}));
+        let path = home.join("machines.json");
+        let good = fs::read(&path).unwrap();
+        fs::write(&path, "{").unwrap();
+        let row = asking("a", "1", "card-a");
+        assert_eq!(push(serde_json::json!({"type":"row","seq":2,"row":row})), 0);
+        fs::write(&path, good).unwrap();
+        assert_eq!(
+            push(serde_json::json!({"type":"clocks","seq":3,"at":{}})),
+            1
+        );
+    });
+}
+
 /// The end of the connection and the retry step after it (3 before).
 fn after(registry: &Mutex<Sessions>, stop: &Stop, lines: &[&str]) -> (End, usize) {
     let hello = r#"{"type":"hello","protocol":3,"version":"0"}"#;

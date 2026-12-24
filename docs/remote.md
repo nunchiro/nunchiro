@@ -70,9 +70,9 @@ installs, enables and restarts nothing there.
   when it is empty, as a sign of life. A new `ssh_login` value, or an order of rows that is not "the old ones, then
   the new ones", sends the full list again. New sessions stand at the end, because the list is in the order of the
   starts.
-  The local core keeps the rows as received and shows them again as a whole after each check that changed one, so an item
-  appears once however often it is sent. A message with clocks alone changes only the times shown: it is no push for
-  the cards below. Snapshots no longer start SSH requests.
+  The local core keeps the rows as received and shows them again as a whole after each finished check, also one with
+  clocks alone, so an item appears once however often it is sent. Clocks alone are no push for the answered cards
+  below: such a card stays hidden. Snapshots no longer start SSH requests.
 - **Numbers.** Full lists and changes are numbered from 1 on each connection. Any other number than the next one means
   that a change was lost: the connection ends, and the next one starts with a full list.
 - **An older Nunchiro on one side.** The local core asks for single rows with the line `rows 1` after its machine id.

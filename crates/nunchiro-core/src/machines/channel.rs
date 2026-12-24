@@ -903,6 +903,7 @@ fn apply_pushed_rows(
     alias: &str,
     mut rows: Vec<Session>,
     ssh_login: bool,
+    moves_marks: bool,
 ) -> (bool, Option<(PathBuf, super::routes::RouteStore)>) {
     let pushed: BTreeSet<String> = rows
         .iter()
@@ -922,7 +923,7 @@ fn apply_pushed_rows(
     }
     let answered = s.remote.answered.entry(alias.into()).or_default();
     answered.retain(|id, mark| {
-        if unseen_pending.contains(id) && !pushed.contains(id) {
+        if !moves_marks || unseen_pending.contains(id) && !pushed.contains(id) {
             return true;
         }
         let keep = pushed.contains(id) && *mark != Mark::Seen;
@@ -978,20 +979,6 @@ fn apply_pushed_rows(
     (wake, routes_to_save)
 }
 
-/// Marks and cards stay as they are.
-fn show_clocks(s: &mut Sessions, alias: &str, held: &[Session]) -> bool {
-    let mut moved = false;
-    for row in s.remote.cache.get_mut(alias).into_iter().flatten() {
-        if let Some(held) = held.iter().find(|r| r.id == row.id) {
-            let at = held.attention.last_activity;
-            moved |= std::mem::replace(&mut row.attention.last_activity, at) != at;
-        }
-    }
-    if moved {
-        s.changed();
-    }
-    moved
-}
 // A malformed, unknown or repeated-hello line is dropped; a lost change shows at the next number.
 fn accept(
     registry: &Mutex<Sessions>,
@@ -1003,7 +990,7 @@ fn accept(
     let Ok(line) = serde_json::from_slice::<Line>(line) else {
         return Ok(());
     };
-    match line.what {
+    let moves_marks = match line.what {
         What::Hello { .. } => return Ok(()),
         What::Peer { machine_id, link } => {
             if super::health::valid_peer_id(&machine_id) {
@@ -1016,18 +1003,9 @@ fn accept(
         }
         _ => match held.apply(alias, line)? {
             Check::Open => return Ok(()),
-            Check::Clocks => {
-                let moved = registry.lock().is_ok_and(|mut s| {
-                    !stopping.stopped() && show_clocks(&mut s, alias, &held.rows)
-                });
-                if moved {
-                    crate::pty::wake_windows();
-                }
-                return Ok(());
-            }
-            Check::Rows => {}
+            check => check == Check::Rows,
         },
-    }
+    };
     let home = {
         let Ok(s) = registry.lock() else {
             return Ok(());
@@ -1047,8 +1025,13 @@ fn accept(
         if !listed_on_disk && !s.remote_aliases(Vec::new()).iter().any(|a| a == alias) {
             return Ok(());
         }
-        (wake, routes_to_save) =
-            apply_pushed_rows(&mut s, alias, held.rows.clone(), held.ssh_login);
+        (wake, routes_to_save) = apply_pushed_rows(
+            &mut s,
+            alias,
+            held.rows.clone(),
+            held.ssh_login,
+            moves_marks,
+        );
     }
     if let Some((home, store)) = routes_to_save
         && let Err(e) = store.save(&home)

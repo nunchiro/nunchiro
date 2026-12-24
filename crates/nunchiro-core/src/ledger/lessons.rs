@@ -459,7 +459,7 @@ pub(super) fn propose(
         },
         family: family.or_else(|| seat.and_then(|s| s.family.clone())),
         evidence: ask.why.clone(),
-        explain: ask.explain.clone(),
+        explain: ask.explain.as_deref().cloned(),
         outside,
         shown: None,
     };

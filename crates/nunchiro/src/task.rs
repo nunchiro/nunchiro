@@ -165,7 +165,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     };
     let (mut id, mut text, mut accept, mut project, mut path, mut session) =
         (None, String::new(), vec![], None, None, None);
-    let (mut cites, mut evidence, mut explain) = (None, None, None::<Explain>);
+    let (mut cites, mut evidence, mut explain) = (None, None, None::<Box<Explain>>);
     let (mut prompt, mut level, mut effort) = (None, None, None);
     let (mut who, mut due, mut account) = (None, None, None); // tickets 1003, 1120
     let (mut after, mut none) = (vec![], false);

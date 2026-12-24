@@ -72,7 +72,7 @@ pub(crate) struct Ask {
     pub effort: Option<String>,
     pub package: Option<package::Fill>,
     pub why: Option<String>,
-    pub explain: Option<crate::api::Explain>,
+    pub explain: Option<Box<crate::api::Explain>>,
     pub account: Option<String>,
     pub after: Vec<String>,
     pub item: Option<Box<ItemParams>>,

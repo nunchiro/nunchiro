@@ -1070,7 +1070,7 @@ pub enum Request {
         why: Option<String>,
         /// `learn`: the lesson in three short parts for the user; all of them, with `why`, or none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        explain: Option<Explain>,
+        explain: Option<Box<Explain>>,
         /// Ticket 1120, `staff`: the account label the seat starts on (`--account`); absent: the place's account,
         /// else the caller's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,0 +1,2 @@
+- A Reviewer that Nunchiro starts now reads your own words for the task, the background and what you will see, as the worker does. When a task holds no words of yours, the message says so.
+- When a skill stops the start of a session or a review, the message now names the skill and the reason. Before, it said only `skill_scope_invalid`.

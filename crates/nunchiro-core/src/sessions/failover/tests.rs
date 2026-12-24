@@ -390,7 +390,26 @@ fn a_replaced_run_is_out_of_its_forwarded_leads_reach_after_a_restart() {
 #[test]
 fn a_replacement_reviewer_is_told_the_packages_mockups() {
     use crate::ledger::review::review_tests::{link, names_the_links};
-    let (core, ledger, id) = standalone_run("reviewer-mockup");
+    names_the_links(&replaced_reviewer("reviewer-mockup", |home, task| {
+        link(home, task, "mockup", "docs/design/yes.html", true);
+        link(home, task, "mockup", "docs/design/no.html", false);
+        link(home, task, "doc", "docs/spec.md", false);
+    }));
+}
+
+#[test]
+fn a_replacement_reviewer_keeps_the_rules_beside_long_words() {
+    use crate::ledger::review::review_tests::{crowd, keeps_the_rules};
+    for links in [true, false] {
+        let name = format!("reviewer-crowd-{links}");
+        let sent = replaced_reviewer(&name, |home, task| crowd(home, task, links));
+        keeps_the_rules(&sent, crate::ledger::BUILTIN_REVIEW_MD, links);
+    }
+}
+
+/// The message a replacement Reviewer is sent for a task that `fill` filled.
+fn replaced_reviewer(name: &str, fill: impl Fn(&std::path::Path, &str)) -> String {
+    let (core, ledger, id) = standalone_run(name);
     let home = Home(core.lock().unwrap().home.clone());
     let task = ledger.list().unwrap().remove(0).id;
     ledger
@@ -405,9 +424,7 @@ fn a_replacement_reviewer_is_told_the_packages_mockups() {
             Ok(true)
         })
         .unwrap();
-    link(&home.0, &task, "mockup", "docs/design/yes.html", true);
-    link(&home.0, &task, "mockup", "docs/design/no.html", false);
-    link(&home.0, &task, "doc", "docs/spec.md", false);
+    fill(&home.0, &task);
     let moved = serve(&core, None, &id, Some("plan".into()), None);
     let mut s = core.lock().unwrap();
     let sent = moved.as_ref().ok().and_then(|r| match r {
@@ -419,5 +436,5 @@ fn a_replacement_reviewer_is_told_the_packages_mockups() {
         _ => None,
     });
     let _ = s.handle(Request::Stop);
-    names_the_links(&sent.unwrap_or_else(|| panic!("no message: {moved:?}")));
+    sent.unwrap_or_else(|| panic!("no message: {moved:?}"))
 }

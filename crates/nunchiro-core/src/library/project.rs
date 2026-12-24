@@ -1,6 +1,7 @@
 //! Private runtime copies. Only indexed, verified files enter a seat.
 use super::{
-    ProjectionPlan, SkillEntry, SkillIndex, SkillRoot, SkillRoots, SkillSource, plan::REFUSED,
+    ProjectionPlan, SkillEntry, SkillIndex, SkillRoot, SkillRoots, SkillSource,
+    plan::{REFUSED, refuse},
 };
 use crate::store;
 use serde_json::{Value, json};
@@ -11,18 +12,18 @@ use std::{
 };
 
 pub fn global_skills(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
-    let mut names = BTreeMap::new();
-    let entries = match fs::read_dir(root) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(names),
-        _ => return Err(REFUSED.into()),
+    let names: Option<BTreeMap<_, _>> = match fs::read_dir(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(_) => None,
+        Ok(entries) => entries
+            .map(|child| {
+                let child = child.ok()?;
+                let name = child.file_name().into_string().ok()?;
+                Some((name, child.path().join("SKILL.md")))
+            })
+            .collect(),
     };
-    for child in entries {
-        let child = child.map_err(|_| REFUSED)?;
-        let name = child.file_name().into_string().map_err(|_| REFUSED)?;
-        names.insert(name, child.path().join("SKILL.md"));
-    }
-    Ok(names)
+    names.ok_or("skill_scope_invalid: the personal skills folder cannot be read".into())
 }
 
 pub fn plugins(config: &Path, managed: bool) -> Result<Vec<String>, String> {
@@ -31,14 +32,15 @@ pub fn plugins(config: &Path, managed: bool) -> Result<Vec<String>, String> {
         ("settings.json", "enabledPlugins"),
         ("plugins/installed_plugins.json", "plugins"),
     ] {
+        let bad = || format!("skill_scope_invalid: the plugin list {file} cannot be read");
         let bytes = match store::read_dotfile(&config.join(file), managed) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            _ => return Err(REFUSED.into()),
+            _ => return Err(bad()),
         };
-        let value: Value = serde_json::from_slice(&bytes).map_err(|_| REFUSED)?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|_| bad())?;
         if let Some(v) = value.get(key) {
-            names.extend(v.as_object().ok_or(REFUSED)?.keys().cloned())
+            names.extend(v.as_object().ok_or_else(bad)?.keys().cloned())
         }
     }
     Ok(names)
@@ -52,6 +54,7 @@ pub fn index(root: &Path) -> SkillIndex {
 }
 
 pub(crate) fn verify(root: &Path, entry: &SkillEntry) -> Result<(), String> {
+    let changed = || refuse(&entry.name, "its files changed, or one of them is a link");
     let dir = root.join(&entry.name);
     if dir.canonicalize().ok().as_ref() != Some(&dir)
         || super::scan::scan_skill_bundle(
@@ -62,14 +65,14 @@ pub(crate) fn verify(root: &Path, entry: &SkillEntry) -> Result<(), String> {
         )
         .is_none_or(|e| e.sha256 != entry.sha256 || e.extra_files != entry.extra_files)
     {
-        return Err(REFUSED.into());
+        return changed();
     }
     for file in
         std::iter::once("SKILL.md").chain(entry.extra_files.iter().map(|f| f.rel_path.as_str()))
     {
         let p = dir.join(file);
         if p.canonicalize().ok().as_ref() != Some(&p) {
-            return Err(REFUSED.into());
+            return changed();
         }
     }
     Ok(())

@@ -323,6 +323,15 @@ pub(crate) fn recording_claude(home: &Path) {
         .unwrap();
 }
 
+/// Session `id` runs as the bot `bot`.
+pub(crate) fn run_as(core: &mut Sessions, id: &str, bot: &str) {
+    let skills = crate::team::bot_skills::list_bot_skill_names(&core.home.join("team"), bot);
+    let meta = &mut core.entries.get_mut(id).unwrap().meta;
+    meta.teammate = Some(bot.into());
+    // As the start of a bot's own seat records them.
+    meta.effective_grants.as_mut().unwrap().skills = skills;
+}
+
 /// The suggestion variable session `id`'s `recording_claude` started with, or "unset".
 pub(crate) fn suggestions(home: &Path, id: &str) -> String {
     let file = home.join(format!("recording-claude.{id}"));
@@ -1649,6 +1658,36 @@ fn vault_regression_alias_pin() {
         assert!(projection(&launch, &["inspect".into()]).is_err());
         assert!(verify_scope(&launch).is_err());
     }
+}
+
+#[test]
+fn a_refused_skill_of_a_started_session_gets_a_true_reason() {
+    let (_s, mut launch) = vault_fixture("pin-reasons", false);
+    let refused = |launch: &Launch, name: &str| projection(launch, &[name.into()]).unwrap_err();
+    let pins = |launch: &mut Launch, sha: Option<&str>| {
+        let row = launch.runtime.row.as_mut().unwrap();
+        row.pins = sha
+            .map(|s| ("inspect".into(), s.into()))
+            .into_iter()
+            .collect();
+    };
+    pins(&mut launch, None);
+    let said = refused(&launch, "inspect");
+    assert!(
+        said.ends_with("it was not part of this session when it first started"),
+        "{said}"
+    );
+    pins(&mut launch, Some("another"));
+    let said = refused(&launch, "inspect");
+    assert!(
+        said.ends_with("it changed after this session first started"),
+        "{said}"
+    );
+    let said = refused(&launch, "unknown");
+    assert!(
+        said.ends_with("it was not found among the skills that can be used here"),
+        "{said}"
+    );
 }
 
 #[cfg(target_os = "macos")]

@@ -1346,6 +1346,9 @@ impl Acp {
         queue.acp_turn(&meta.id, true)
     }
 
+    pub(crate) fn waits_for(&self, item: &str) -> bool {
+        self.asks.contains_key(item)
+    }
     /// Answers the agent's request behind queue item `item`: allow once or reject once only, never an always.
     pub fn answer(
         &mut self,

@@ -88,6 +88,7 @@ impl Queue {
             client_until: 0,
             hook_until: BTreeMap::new(),
             long: BTreeSet::new(),
+            windowless: BTreeSet::new(),
             responses: BTreeMap::new(),
             stacked: BTreeSet::new(),
             tools: BTreeMap::new(),
@@ -266,7 +267,7 @@ impl Queue {
         self.client_until = now + 3000;
     }
     pub fn begin_hook(&mut self, event_id: &str, now: u64) -> bool {
-        if self.client_until <= now {
+        if self.client_until <= now && !self.windowless.contains(event_id) {
             return false;
         }
         // A second request for an event that has a long waiter (a replay) does not cut that waiter's time.
@@ -320,9 +321,9 @@ impl Queue {
     pub fn long_held(&self, event_id: &str) -> bool {
         self.long.contains(event_id)
     }
-    /// Whether the hook still waits: inside its time, and a window is still there to answer it.
+    /// Whether the hook still waits: inside its time, and a window is still there to answer it (or `windowless`).
     pub fn hook_waits(&self, event_id: &str, now: u64) -> bool {
-        self.client_until > now
+        (self.client_until > now || self.windowless.contains(event_id))
             && self
                 .hook_until
                 .get(event_id)
@@ -334,6 +335,7 @@ impl Queue {
     pub fn end_hook(&mut self, event_id: &str) {
         self.hook_until.remove(event_id);
         self.long.remove(event_id);
+        self.windowless.remove(event_id);
         self.responses.remove(event_id);
     }
     /// Release any held hook whose card was replaced, cleared, or removed so parallel permission hooks neither block

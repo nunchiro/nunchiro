@@ -897,6 +897,7 @@ impl Sessions {
             self.queue
                 .observe(&id, &event, &payload, "hook", queue::now_ms())?;
         }
+        super::unattended::keep_hold(self, &payload);
         // Look 11-17 v3 P1: hooks run only after the startup questions; the start is over.
         // Look 11-17 v8 N1: not SessionStart. Claude 2.1.327 fires it before it draws its input box (and, on a
         // slow start, before it reads keys at all): the window sent its held first message at that moment.

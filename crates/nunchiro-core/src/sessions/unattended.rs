@@ -1,5 +1,5 @@
 //! ORCH-2 §4.2 (`policy.rs`): what the policy pass reads from the registry, and U3's deny of a tool permission
-//! prompt no one answered in an unattended place.
+//! prompt no one answered in an unattended place, and the refusal of an outward request no one answered there.
 use super::*;
 use crate::ledger::CustodyHolder;
 use std::path::PathBuf;
@@ -15,13 +15,106 @@ const DENIED: &str =
 const UNDENIED: &str = "a tool permission prompt waited with no one to approve it, and the core could not deny it \
      (the screen cannot prove the request): answer it in the agent's terminal (U3)";
 
+/// Without a window Claude's hook would return after seconds and its own dialog would stop the session, so the hook of a
+/// request that `refuse_outward` ends waits on. With `orch.kernel` off no pass runs, so nothing would end it.
+pub(super) fn keep_hold(s: &mut Sessions, payload: &serde_json::Value) {
+    use crate::liveness::shadow::{FEATURE, Mode, mode};
+    if payload["nunchiro_hold"] != true
+        || mode(s.feature::<String>(FEATURE).as_deref()) == Mode::Off
+    {
+        return;
+    }
+    let event = payload["nunchiro_event_id"].as_str();
+    let mut items = s.queue.items().into_iter();
+    if let Some(item) = items.find(|i| event.is_some() && i.hook_event_id.as_deref() == event)
+        && s.outward_rule(&item).is_some()
+    {
+        s.queue.windowless.extend(s.claude_hook(&item));
+    }
+}
+
 impl Sessions {
+    fn claude_hook(&self, item: &queue::Decision) -> Option<String> {
+        let claude = self.entries.get(&item.session_id)?.meta.kind == AgentKind::Claude;
+        item.hook_event_id.clone().filter(|_| claude)
+    }
+    /// The place whose Room hears of the outward request `item`, and its wait. `None`: the request stays the owner's.
+    fn outward_rule(&self, item: &queue::Decision) -> Option<(PathBuf, u64)> {
+        if !crate::policy::gate::outward_permission(&self.annotated(item.clone())) {
+            return None;
+        }
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let place = match ledger.standing(&item.session_id).ok()? {
+            Some(t) if t.custody.holder == CustodyHolder::Owner => return None,
+            Some(t) => t.place,
+            None => {
+                let (id, project) = (item.session_id.clone(), PathBuf::new());
+                let caller = crate::grants::Caller { id, project };
+                self.task_caller(Some(&caller), None).ok()?.place?
+            }
+        };
+        crate::policy::deny_after_ms(&ledger.place(&place)).map(|after| (place, after))
+    }
+    /// Refuses each outward request that waited its place's time, through its own live channel only (never the screen).
+    /// The Room's line comes first; without it nothing is refused, and the next pass tries again.
+    fn refuse_outward(&mut self, now: u64) {
+        use crate::{policy::gate, room};
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let mut failed = UNANSWERABLE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut windowless = std::collections::BTreeSet::new();
+        for item in self.queue.items() {
+            let hooked = self.queue.hook_live(&item, now);
+            let entry = self.entries.get(&item.session_id);
+            let acp = entry.and_then(|e| e.acp.as_ref());
+            let key = (self.home.clone(), item.id.clone());
+            if !hooked && !acp.is_some_and(|a| a.waits_for(&item.id)) || failed.contains(&key) {
+                continue;
+            }
+            let Some((_, after)) = self.outward_rule(&item) else {
+                continue;
+            };
+            windowless.extend(self.claude_hook(&item));
+            if now.saturating_sub(item.observed_at) < after {
+                continue;
+            }
+            let text = gate::outward_refusal(after / 60_000);
+            // Read again under the ledger's lock: the owner cannot take the task between this check and the refusal.
+            let refused = ledger.hold_still(|| {
+                let Some((place, _)) = self.outward_rule(&item) else {
+                    return Ok(false);
+                };
+                let name = self.label_of(&item.session_id).filter(|n| !n.is_empty());
+                let name = name.as_deref().unwrap_or("a session with no name");
+                let line = gate::outward_line(&self.annotated(item.clone()), name);
+                let note = room::advance_note(&line, Some(&item.session_id));
+                room::Log::open(&self.home, &place).team(room::PERSON, line, note)?;
+                self.answer_inner(
+                    &item.id,
+                    queue::Answer::Deny,
+                    false,
+                    Some(&text),
+                    false,
+                    now,
+                )
+                .inspect_err(|_| _ = failed.insert(key))
+                .map(|_| true)
+            });
+            match refused.and_then(|r| r) {
+                // ACP carries no text with a refusal, so it follows as the core's line where the session may get one.
+                Ok(true) if !hooked => drop(self.core_line(&item.session_id, text)),
+                Ok(_) => {}
+                Err(e) => eprintln!("policy: outward request {} not refused: {e}", item.id),
+            }
+        }
+        self.queue.windowless = windowless;
+    }
     /// U3: denies each tool permission prompt (`policy::gate::tool_permission`, on the window's annotated copy) whose
     /// session works in a place that denies after a wait (`policy::deny_after_ms`) and that waited that long. Every
     /// other item (an owner card, an outward call, a plan, a question, a dialog, folder trust, a sign-in) is left for
     /// the owner, and so is every prompt of an item the owner holds (`task take`). Returns the sessions whose item
     /// reads `needs_you`, each with why: a prompt denied, or one the core could not deny (once per prompt, SF-6).
     pub(crate) fn unattended_denies(&mut self, now: u64) -> Vec<(String, &'static str)> {
+        self.refuse_outward(now);
         let ledger = crate::ledger::Ledger::open(&self.home);
         let mut failed = UNANSWERABLE.lock().unwrap_or_else(|e| e.into_inner());
         let items = self.queue.items();

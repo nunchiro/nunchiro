@@ -386,6 +386,8 @@ pub struct Queue {
     pub(crate) hook_until: BTreeMap<String, u64>,
     /// Ticket 991 B3: the events whose hook has a long waiter (`hold_hook`).
     long: BTreeSet<String>,
+    /// The events whose hook waits without a window too (`Sessions::refuse_outward`).
+    pub(crate) windowless: BTreeSet<String>,
     pub(crate) responses: BTreeMap<String, Value>,
     // v1b-30: hook permission items that replaced another still-pending hook permission of their scope (memory only:
     // a restart resets every item anyway).

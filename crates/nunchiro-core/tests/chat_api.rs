@@ -33,6 +33,7 @@ mod no_transcript {
             stopped_sends: Vec::new(),
             codex_home: None,
             skill_seat: None,
+            role_skills: None,
             send_waits: Default::default(),
             side_parent: None,
             teammate: None,

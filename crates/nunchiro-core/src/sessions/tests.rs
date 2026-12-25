@@ -12211,6 +12211,7 @@ fn pasted_1085(name: &str, sender: &str, text: &str, shown: &str) -> Flood {
     if sender == CORE {
         f.core.core_rows.insert(row.id.clone());
     }
+    let row = f.core.headed(&id, row).unwrap();
     assert_eq!(
         f.core.write_send(&id, &row),
         Ok(true),

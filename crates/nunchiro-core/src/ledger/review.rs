@@ -156,7 +156,12 @@ pub fn compose_review_brief(
     let spare = links.first().map_or(0, |_| no_links(links.len()).len());
     let frame = |f: [&str; 2]| f[0].len() + f[1].len();
     let fixed = [&first, &core, RULES, &end, &no_words, NO_CLAIM].map(str::len);
-    let mut left = crate::delivery::SEND_LIMIT.saturating_sub(fixed.iter().sum::<usize>() + spare);
+    // The skills of the reviewer's role go in front of this message.
+    let skilled = (crate::roles::Roles::open(home).get(&verdict_role_name(home)))
+        .is_some_and(|r| !r.skills.is_empty());
+    let head = usize::from(skilled) * (crate::library::role_skills::HEAD_MAX + 16);
+    let room = crate::delivery::SEND_LIMIT - head;
+    let mut left = room.saturating_sub(fixed.iter().sum::<usize>() + spare);
     cut(&mut rules, left);
     left -= rules.len();
     left += if claim.is_empty() { NO_CLAIM.len() } else { 0 };
@@ -499,15 +504,18 @@ fn launch_review_seat(
         }
         let known = sessions.seat_bot(&session.id);
         // Publish the pending round before another start can inspect the registry.
-        if let Err(e) = record_review_seat(
-            ledger,
-            task,
-            &session,
-            spec.folder.as_deref(),
-            known,
-            spec.now,
-            spec.revision,
-        ) {
+        let carried = sessions.carry(&session.id, "reviewer");
+        if let Err(e) = carried.and_then(|()| {
+            record_review_seat(
+                ledger,
+                task,
+                &session,
+                spec.folder.as_deref(),
+                known,
+                spec.now,
+                spec.revision,
+            )
+        }) {
             let _ = sessions.close(&session.id, false, false);
             ledger.retire_unassigned(&task.id, &session.id);
             return Err(e);

@@ -852,7 +852,7 @@ impl Sessions {
                 let send = &self.entries[&id].meta.send_queue[at];
                 // Gap rule: attached, Later, text in the box, or the owner typing.
                 let why = self.gap_hold(&id, &send.id, &send.sender, send.submit, &send.content);
-                let gap = why.is_some();
+                let gap = why.is_some() || self.role_hold(&id, &send.id).is_some();
                 if why == Some("terminal_text") && !wants_home.contains(&id) {
                     wants_home.push(id.clone());
                 }
@@ -921,7 +921,17 @@ impl Sessions {
                     }
                     self.send_meta.clean_wait.remove(&send_id);
                 }
-                let mut row = self.entries[&id].meta.send_queue[at].clone();
+                let row = self.entries[&id].meta.send_queue[at].clone();
+                let send_id = row.id.clone();
+                let mut row = match self.headed(&id, row) {
+                    Ok(row) => row,
+                    Err(why) => {
+                        self.send_meta.role_holds.insert(send_id, why);
+                        self.changed();
+                        at += 1;
+                        continue;
+                    }
+                };
                 // Ticket 1056: queued wake lines go out together as one message, one line per worker; a line whose
                 // worker was closed, or whose task is closed, is dropped.
                 let mut joined = Vec::new();

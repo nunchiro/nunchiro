@@ -1040,6 +1040,7 @@ fn write_row(f: &mut Flood, content: &str, keys: &[&str], submit: bool) -> Resul
         .core
         .begin_send(&id, &id, content.into(), keys, submit, "attempting")
         .unwrap();
+    let row = f.core.headed(&id, row).unwrap();
     f.core.write_send(&id, &row)
 }
 fn slash_refused(result: Result<bool, String>) {

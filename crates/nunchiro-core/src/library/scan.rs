@@ -498,22 +498,37 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// One file's part of a bundle's hash.
+fn frame(hasher: &mut Sha256, path: &str, bytes: &[u8]) {
+    hasher.update((path.len() as u64).to_be_bytes());
+    hasher.update(path.as_bytes());
+    hasher.update((bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
+}
+
+/// The hash of a bundle from bytes already read: `SKILL.md` first, then its other files in the entry's order.
+pub(super) fn sha256_of(files: &[(String, Vec<u8>)]) -> String {
+    let mut hasher = Sha256::new();
+    for (path, bytes) in files {
+        frame(&mut hasher, path, bytes);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn compute_bundle_sha256(
     md_bytes: &[u8],
     paths: Vec<(String, PathBuf)>,
 ) -> Option<(String, Vec<SkillBundleFile>)> {
     let mut hasher = Sha256::new();
-    let mut frame = |path: &str, bytes: &[u8]| {
-        hasher.update((path.len() as u64).to_be_bytes());
-        hasher.update(path.as_bytes());
-        hasher.update((bytes.len() as u64).to_be_bytes());
-        hasher.update(bytes);
-    };
-    frame(SKILL_MD_NAME, md_bytes);
+    frame(&mut hasher, SKILL_MD_NAME, md_bytes);
     let mut files = Vec::new();
     for (rel_path, path) in paths {
         let bytes = read_capped_file(&path, MAX_BUNDLE_FILE_BYTES).ok()?;
-        frame(&rel_path, &bytes);
+        frame(&mut hasher, &rel_path, &bytes);
         files.push(SkillBundleFile {
             rel_path,
             size_bytes: bytes.len() as u64,

@@ -66,6 +66,9 @@ pub(super) struct SendQueueMeta {
     pub(super) later_rows: BTreeMap<String, Option<u64>>,
     /// Gap rule: rows the owner attached to his next prompt; they go in with it, under his words.
     pub(super) attached: BTreeSet<String>,
+    /// Why a row (by send id) cannot go in with the skills of the session's role (`Sessions::headed`). It waits until
+    /// the user chose them again.
+    pub(super) role_holds: BTreeMap<String, String>,
 }
 
 impl SendQueueMeta {
@@ -79,6 +82,7 @@ impl SendQueueMeta {
         self.now_rows.retain(&waits);
         self.later_rows.retain(|send, _| waits(send));
         self.attached.retain(&waits);
+        self.role_holds.retain(|send, _| waits(send));
     }
 
     pub(super) fn clear_idle(&mut self) {
@@ -88,6 +92,7 @@ impl SendQueueMeta {
         self.spent.clear();
         self.now_rows.clear();
         self.attached.clear();
+        self.role_holds.clear();
         self.drops.clear();
         self.retry_at.clear();
         self.clean_wait.clear();

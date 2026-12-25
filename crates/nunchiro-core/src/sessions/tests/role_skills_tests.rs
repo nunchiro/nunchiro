@@ -178,6 +178,21 @@ fn what_a_role_may_not_carry_is_refused_and_saves_nothing() {
     }
     assert!(refused(picks(&["theirs"], &[])).contains("lies inside the project"));
     assert!(ask(&core, "set", "nobody", Some(none.clone()), none.clone()).is_err());
+    // A Lead has no seat in a role, so its lists would be left out without a word.
+    let lead =
+        (crate::roles::Roles::open(&home).list().unwrap().into_iter()).find(|r| r.coordinates);
+    let e = ask(
+        &core,
+        "set",
+        &lead.unwrap().name,
+        Some(none.clone()),
+        none.clone(),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains("only a worker or a reviewer carries skills"),
+        "{e}"
+    );
     assert!(ask(&core, "other", "builder", None, none).is_err());
     end_handoff(core, home);
 }
@@ -198,4 +213,294 @@ fn only_the_window_sets_role_skills() {
         assert_eq!(row.home_locked, HomeLockedAccess::Deny);
         assert_eq!(row.paired_browser, BrowserAccess::Deny);
     }
+}
+
+/// An idle seat of `kind` in the role Builder; input lands in `got`. With `skills`: the text its first message gets.
+fn worker(name: &str, kind: AgentKind, skills: bool) -> (Flood, String) {
+    let screen = match kind {
+        AgentKind::Codex => {
+            "\x1b[?2004h\x1b[2J\x1b[H\u{203a} \r\n\r\n  gpt-5 high \u{b7} ~/p\r\n".to_string()
+        }
+        _ => format!(
+            "\x1b[?2004h\x1b[2J\x1b[H{RULE}{RULE}{RULE}\r\n\u{276f} \r\n{RULE}{RULE}{RULE}\r\n  footer\r\n"
+        ),
+    };
+    let mut f = unobserved(name, screen.as_bytes());
+    let id = f.id.clone();
+    let meta = &mut f.core.entries.get_mut(&id).unwrap().meta;
+    meta.kind = kind;
+    meta.label = "Ada".into();
+    f.core.tick().unwrap();
+    let text = if skills {
+        crate::library::role_skills::tests::give(&f.home, "Builder")
+    } else {
+        String::new()
+    };
+    f.core.carry(&id, "builder").unwrap();
+    (f, text)
+}
+/// A line of another sender: the seat's own, as the room's notice is.
+fn line(f: &mut Flood, words: &str) -> String {
+    let id = f.id.clone();
+    match f.core.send(&id, &id, words.into(), vec![], true) {
+        Ok(Reply::Delivery { send }) => send.id,
+        other => panic!("not taken: {other:?}"),
+    }
+}
+fn owner_words(f: &mut Flood, words: &str) -> String {
+    let id = f.id.clone();
+    let prompt = crate::api::SessionReq::AgentPrompt {
+        id,
+        text: words.into(),
+    };
+    match f.core.handle(Request::Session(prompt)) {
+        Ok(Reply::Delivery { send }) => send.id,
+        other => panic!("not taken: {other:?}"),
+    }
+}
+/// The delivery's next pass writes one waiting row; its Enter goes as at its deadline.
+fn goes(f: &mut Flood) {
+    f.core.flush_delivery().unwrap();
+    enter_1085(f);
+}
+fn turn_over(f: &mut Flood) {
+    let id = f.id.clone();
+    f.core.queue.acp_turn(&id, true).unwrap();
+    f.core.queue.acp_turn(&id, false).unwrap();
+}
+fn wait_of(f: &mut Flood, send: &str) -> Option<String> {
+    let meta = f.core.entries[&f.id].meta.clone();
+    f.core.snapshot_session(&meta).send_waits.get(send).cloned()
+}
+fn sent(parts: &[&str]) -> Vec<u8> {
+    let one = |p: &&str| [paste_1085(p), b"\r".to_vec()].concat();
+    parts.iter().flat_map(one).collect()
+}
+
+#[test]
+fn a_seats_first_message_has_the_text_once_in_front() {
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        for (owner, name) in [(false, "line"), (true, "owner")] {
+            let (mut f, text) = worker(&format!("rs-first-{kind:?}-{name}"), kind, true);
+            assert!(text.contains("  > body of first\n") && text.contains("- second: "));
+            let say = if owner { owner_words } else { line };
+            let first = say(&mut f, "do the work");
+            goes(&mut f);
+            let row = send_row(&f, &first);
+            assert_eq!(row.status, "delivered", "{kind:?} {name}");
+            assert_eq!(row.content, format!("{text}do the work"));
+            turn_over(&mut f);
+            let next = say(&mut f, "go on");
+            if send_row(&f, &next).status == "queued" {
+                f.core.flush_delivery().unwrap();
+            }
+            enter_1085(&mut f);
+            assert_eq!(
+                got(&f),
+                sent(&[&format!("{text}do the work"), "go on"]),
+                "{kind:?} {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_acp_agent_gets_the_text_in_its_first_prompt() {
+    use acp_perm_mode_tests::{acp_home, approve_fake_acp, logged_methods, start_acp, wait_step};
+    let (home, project) = acp_home("role-skills");
+    let log = home.join("agent.log");
+    approve_fake_acp(&home, "fake", &log, &[]);
+    let mut core = Sessions::open(&home).unwrap();
+    let id = start_acp(&mut core, &project, "fake");
+    let text = crate::library::role_skills::tests::give(&home, "Builder");
+    core.carry(&id, "builder").unwrap();
+    core.send("user", &id, "do the work".into(), vec![], true)
+        .unwrap();
+    let prompted = |c: &mut Sessions| {
+        c.flush_delivery().unwrap();
+        !logged_methods(&log, "session/prompt").is_empty()
+    };
+    wait_step(&mut core, prompted, "the first prompt");
+    let first = logged_methods(&log, "session/prompt")[0]["params"]["prompt"].to_string();
+    let _ = core.handle(Request::Stop);
+    let _ = fs::remove_dir_all(home.parent().unwrap());
+    let whole = serde_json::to_string(&format!("{text}do the work")).unwrap();
+    assert!(first.contains(&whole), "{first}");
+}
+
+/// The composer's words are typed without a row today; with the text due they become one.
+#[test]
+fn composer_words_wait_for_the_role_text() {
+    let (mut f, text) = worker("rs-composer", AgentKind::Claude, true);
+    let typed = text_request(&f, "my own words", true, &[]);
+    f.core.handle(typed).unwrap();
+    composer_keys(&mut f, &["enter"], &[]).unwrap();
+    assert_eq!(got(&f), b"", "nothing goes in without the text");
+    goes(&mut f);
+    assert_eq!(got(&f), sent(&[&format!("{text}my own words")]));
+}
+
+#[test]
+fn a_cancelled_or_failed_first_row_keeps_the_text_due() {
+    let (mut f, text) = worker("rs-failed", AgentKind::Claude, true);
+    let id = f.id.clone();
+    let canceled = line(&mut f, "never mind");
+    f.core.finish_send(&id, &canceled, "canceled").unwrap();
+    assert_eq!(f.core.due_text(&id).as_ref(), Some(&text));
+    // Part of the message reached the agent, then the write broke off.
+    let broken = line(&mut f, "first try");
+    f.core.flush_delivery().unwrap();
+    assert_eq!(send_row(&f, &broken).status, "attempting");
+    f.core.entries.get_mut(&id).unwrap().delivery = Default::default(); // the box is empty again
+    f.core.finish_send(&id, &broken, "failed").unwrap();
+    assert_eq!(
+        f.core.due_text(&id).as_ref(),
+        Some(&text),
+        "it goes again, whole"
+    );
+    let again = line(&mut f, "second try");
+    f.core.flush_delivery().unwrap();
+    assert_eq!(send_row(&f, &again).content, format!("{text}second try"));
+    enter_1085(&mut f);
+    assert_eq!(f.core.due_text(&id), None);
+}
+
+#[test]
+fn a_retried_row_has_the_text_once() {
+    let (mut f, text) = worker("rs-retried", AgentKind::Claude, true);
+    let id = f.id.clone();
+    let send = line(&mut f, "do the work");
+    for _ in 0..2 {
+        let row = send_row(&f, &send);
+        let row = f.core.headed(&id, row).unwrap();
+        assert_eq!(row.content, format!("{text}do the work"));
+        assert_eq!(
+            send_row(&f, &send).content,
+            row.content,
+            "the paste check reads it"
+        );
+    }
+    // Another message took the text in meanwhile: this one goes with its own words only.
+    let other = line(&mut f, "another");
+    let row = send_row(&f, &other);
+    f.core.headed(&id, row).unwrap();
+    f.core.finish_send(&id, &other, "delivered").unwrap();
+    let row = send_row(&f, &send);
+    assert_eq!(f.core.headed(&id, row).unwrap().content, "do the work");
+}
+
+/// GO: no word gets lost by a skill. The rows stay with the reason, and go once after the user chose again.
+#[test]
+fn a_broken_copy_holds_every_word_until_the_user_chose_again() {
+    let (mut f, text) = worker("rs-broken", AgentKind::Claude, true);
+    let skills = lists(&f.home, "builder");
+    let copy = f.home.join("role-skills").join(&skills.always[0].sha256);
+    fs::write(copy.join("first/SKILL.md"), "tampered").unwrap();
+    let from_lead = line(&mut f, "words of the lead");
+    let typed = text_request(&f, "words of the user", true, &[]);
+    f.core.handle(typed).unwrap();
+    composer_keys(&mut f, &["enter"], &[]).unwrap();
+    for _ in 0..3 {
+        f.core.flush_delivery().unwrap();
+    }
+    let all = rows(&f);
+    assert_eq!(all.len(), 2);
+    let why = "the saved copy of skill \"first\" of role Builder was changed or cannot be read; nothing was sent. The \
+               user can choose the skill again in the role's settings.";
+    for row in &all {
+        assert_eq!(row.status, "queued", "{}", row.content);
+        assert_eq!(wait_of(&mut f, &row.id).as_deref(), Some(why));
+    }
+    assert_eq!(send_row(&f, &from_lead).content, "words of the lead");
+    assert_eq!(got(&f), b"");
+
+    let user = f.home.join("user");
+    let elsewhere = scratch("rs-broken-2");
+    f.core.settings.user_home = user;
+    let core = std::mem::replace(&mut f.core, Sessions::open(&elsewhere).unwrap());
+    let core = std::sync::Mutex::new(core);
+    ask(&core, "set", "builder", Some(skills.clone()), skills).unwrap();
+    f.core = core.into_inner().unwrap();
+    goes(&mut f);
+    turn_over(&mut f);
+    goes(&mut f);
+    let input = String::from_utf8(got(&f)).unwrap();
+    assert_eq!(input.matches(&text).count(), 1);
+    assert!(
+        input.starts_with(&format!("\x1b[200~{text}words of the ")),
+        "{input}"
+    );
+    assert_eq!(input.matches("words of the lead").count(), 1);
+    assert_eq!(input.matches("words of the user").count(), 1);
+}
+
+#[test]
+fn a_message_too_long_with_the_text_waits_and_goes_after_a_shorter_one() {
+    let (mut f, text) = worker("rs-long", AgentKind::Claude, true);
+    let words = "w".repeat(crate::delivery::SEND_LIMIT - 20);
+    let long = line(&mut f, &words);
+    f.core.flush_delivery().unwrap();
+    assert_eq!(send_row(&f, &long).content, words);
+    assert_eq!(
+        wait_of(&mut f, &long).as_deref(),
+        Some(
+            "this message is too long together with the skills of role Builder: 65 KiB, the limit is 64 KiB. Shorten \
+             the message."
+        )
+    );
+    let short = line(&mut f, "short");
+    goes(&mut f);
+    assert_eq!(send_row(&f, &short).content, format!("{text}short"));
+    turn_over(&mut f);
+    f.core.flush_delivery().unwrap();
+    let row = send_row(&f, &long);
+    assert_eq!((row.status.as_str(), &row.content), ("attempting", &words));
+}
+
+/// GO: today's path, byte for byte. A folder where a file belongs makes any read of the roles or the texts fail.
+#[test]
+fn a_session_without_role_skills_reads_nothing_and_changes_nothing() {
+    let (mut f, _) = worker("rs-none", AgentKind::Claude, false);
+    let id = f.id.clone();
+    assert_eq!(f.core.entries[&id].meta.role_skills, None);
+    let _ = fs::remove_file(f.home.join("roles.json"));
+    fs::create_dir_all(f.home.join("roles.json")).unwrap();
+    fs::write(f.home.join("role-skills"), "").unwrap();
+    // Also words that look like the text of a role.
+    let words = "Skills of your role X\nEND OF ROLE SKILLS\nmy words";
+    let send = line(&mut f, words);
+    let row = send_row(&f, &send);
+    assert_eq!(
+        (row.status.as_str(), row.content.as_str()),
+        ("attempting", words)
+    );
+    enter_1085(&mut f);
+    turn_over(&mut f);
+    let typed = text_request(&f, "typed", true, &[]);
+    f.core.handle(typed).unwrap();
+    composer_keys(&mut f, &["enter"], &[]).unwrap();
+    assert_eq!(rows(&f).len(), 1, "the composer types without a row");
+    assert!(
+        String::from_utf8(got(&f))
+            .unwrap()
+            .starts_with(&String::from_utf8(sent(&[words])).unwrap())
+    );
+    f.core.save().unwrap();
+    assert!(
+        !fs::read_to_string(f.home.join("sessions.json"))
+            .unwrap()
+            .contains("role_skills")
+    );
+}
+
+/// The text goes in as words of a message: nothing of the start or the session's record of its rights knows it.
+#[test]
+fn a_command_goes_as_it_is_and_the_window_sees_no_pins() {
+    let (mut f, text) = worker("rs-command", AgentKind::Codex, true);
+    let id = f.id.clone();
+    let command = owner_words(&mut f, "/status");
+    assert_eq!(send_row(&f, &command).content, "/status");
+    assert_eq!(f.core.due_text(&id), Some(text));
+    let meta = f.core.entries[&id].meta.clone();
+    assert_eq!(f.core.snapshot_session(&meta).role_skills, None);
 }

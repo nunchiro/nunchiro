@@ -1120,6 +1120,7 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
         "hand to seat must queue wake with item links"
     );
 
+    let text = crate::library::role_skills::tests::give(&home, "Builder");
     // Handing to `new` must start a fresh seat on the item, keep Task.lead intact, and queue a wake with links.
     let handed_new = first_view(dispatch(
         &reg,
@@ -1146,6 +1147,11 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
         .last()
         .expect("hand --to new must start and seat a new writer");
     assert!(new_seat.writes);
+    assert_eq!(
+        reg.lock().unwrap().due_text(&new_seat.session),
+        Some(text),
+        "the new worker gets the skills of its role"
+    );
     assert_eq!(handed_new.task.custody.by, new_seat.session);
     assert!(
         ledger
@@ -1999,14 +2005,61 @@ fn the_review_the_core_starts_names_the_packages_mockups_and_their_state() {
     super::review::review_tests::names_the_links(&sent.unwrap().content);
 }
 
+/// The Lead's way: a session is started, then `task assign` seats it. A changed copy is refused before a process starts.
+#[test]
+fn an_assigned_worker_gets_the_skills_and_a_broken_copy_starts_nobody() {
+    let (home, _, task) = crate::sessions::launch_plan::tests::fixture("role-skills-assign");
+    let text = crate::library::role_skills::tests::give(&home, "Builder");
+    crate::library::role_skills::tests::give(&home, "Reviewer");
+    let mut core = Sessions::open(&home).unwrap();
+    let id = start_shell(&mut core, &home, &task.place, "Builder · Implement");
+    let reg = Mutex::new(core);
+    let mut assign = task_req("assign", Some(&task.id), "", &task.place, None);
+    if let Request::Task { session, .. } = &mut assign {
+        *session = Some(id.clone());
+    }
+    dispatch(&reg, None, assign).unwrap();
+    let due = reg.lock().unwrap().due_text(&id);
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let sha = &crate::roles::Roles::open(&home)
+        .get("reviewer")
+        .unwrap()
+        .skills
+        .always[0]
+        .sha256;
+    std::fs::write(
+        home.join("role-skills").join(sha).join("first/SKILL.md"),
+        "tampered",
+    )
+    .unwrap();
+    let (reg, refused) = asked_review(&home, &task, None);
+    let started = Ledger::open(&home).list().unwrap().remove(0).seats.len();
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(due, Some(text));
+    let refused = refused.unwrap_err();
+    assert!(
+        refused.contains("of role Reviewer was changed or cannot be read"),
+        "{refused}"
+    );
+    assert_eq!(started, 1, "only the worker has a seat");
+}
+
 /// A review seat the owner asks for, with no Lead running, is a staffed role: a delegated worker.
 #[test]
 fn a_review_seat_starts_without_suggestions() {
     use crate::sessions::launch_plan::tests::{fixture, suggestions};
     let (home, _, task) = fixture("review-suggestions");
+    let text = crate::library::role_skills::tests::give(&home, "Reviewer");
     let (reg, session) = started_review(&home, &task);
     let shown = suggestions(&home, &session.id);
+    let due = reg.lock().unwrap().due_text(&session.id);
     let _ = reg.lock().unwrap().handle(Request::Stop);
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(shown, "false");
+    assert_eq!(
+        due,
+        Some(text),
+        "the core's reviewer gets the skills of its role"
+    );
 }

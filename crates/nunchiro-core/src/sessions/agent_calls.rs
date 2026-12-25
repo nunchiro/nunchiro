@@ -880,6 +880,10 @@ impl Sessions {
             let seated = self.seat_child(&ledger, cwd, &child, read_only);
             match seated {
                 Some(Ok(task)) => {
+                    let seat = task.seats.iter().find(|s| s.session == child.id);
+                    if let Err(e) = self.carry(&child.id, seat.map_or("", |s| &s.role)) {
+                        eprintln!("session {}: no skills of its role yet: {e}", child.id); // `assign` asks again
+                    }
                     if let Err(e) = ledger.seat_kind(&child.id, child.kind) {
                         eprintln!("ledger seat agent not recorded: {e}");
                     }

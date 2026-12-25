@@ -694,6 +694,7 @@ impl Sessions {
         self.snapshots
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut meta = meta.clone();
+        meta.role_skills = None;
         // The log's rows are shared with the session's, not copied: every `agent get` and every window snapshot
         // comes through here, and a copy per look grew with the log (up to `SEND_LOG_LIMIT` rows a session).
         meta.send_log = meta.send_log.shown_with(&meta.send_queue);
@@ -813,6 +814,9 @@ fn send_waits_of(sessions: &Sessions, meta: &Session, blocked: bool) -> BTreeMap
     (meta.send_queue.iter())
         .filter(|s| s.status == "queued" && !meta.stopped_sends.contains(&s.id))
         .filter_map(|s| {
+            if let Some(why) = sessions.role_hold(&meta.id, &s.id) {
+                return Some((s.id.clone(), why.clone()));
+            }
             let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row
                 .or_else(|| acp_steer::send_wait(sessions, &meta.id, &s.id))
                 .or_else(|| next_switch::send_wait(sessions, &meta.id))

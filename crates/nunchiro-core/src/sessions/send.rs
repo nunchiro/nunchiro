@@ -481,6 +481,7 @@ impl Sessions {
         // his prompt that takes attached messages is joined with them by the delivery walk.
         let gap = !interrupt
             && (self.gap_hold(id, "", sender, submit, &text).is_some()
+                || self.role_due(id, submit, &text)
                 || sender == "user"
                     && submit
                     && !text.trim().is_empty()
@@ -507,7 +508,8 @@ impl Sessions {
             if ready { "attempting" } else { "queued" },
         )?;
         if ready {
-            let result = self.write_send(id, &send);
+            let row = self.headed(id, send.clone())?;
+            let result = self.write_send(id, &row);
             if interrupt && result.is_ok() {
                 self.interrupted(id)?;
             }
@@ -692,8 +694,9 @@ impl Sessions {
     pub(super) fn write_send(
         &mut self,
         id: &str,
-        send: &crate::delivery::Send,
+        send: &role_skills::Headed,
     ) -> Result<bool, String> {
+        let send: &crate::delivery::Send = send;
         if self.entry(id)?.acp.is_some() {
             return self.acp_send(id, send).map(|()| false); // V2-4a
         }
@@ -1223,7 +1226,8 @@ fn composer_send_text(
     if !words.trim().is_empty()
         && (sessions.owner_text(id)
             || sessions.unread_copy(id) && !replaceable_copy(sessions, id)
-            || joinable(&words) && sessions.has_attached(id))
+            || joinable(&words) && sessions.has_attached(id)
+            || sessions.role_due(id, true, &words))
     {
         crate::delivery::check_text(sessions.entry(id)?.meta.kind, &words)?;
         sessions.begin_send("user", id, words, vec![], true, "queued")?;
@@ -1534,6 +1538,9 @@ pub(super) fn mark_send(
         .ok_or("send not found")?;
     if !matches!(status, "queued" | "attempting") {
         let row = meta.send_queue.remove(index);
+        if status == "delivered" {
+            role_skills::went(meta, &row.content);
+        }
         entry.delivery.wake_keys.remove(send);
         let review_delivery = row.sender == CORE && status == "delivered";
         if row.sender == CORE && !review_delivery {

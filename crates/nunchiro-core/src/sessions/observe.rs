@@ -993,6 +993,7 @@ fn claude_ai_title(records: &[serde_json::Value]) -> Option<String> {
         .and_then(auto_title)
 }
 pub(super) fn auto_title(prompt: &str) -> Option<String> {
+    let prompt = crate::library::role_skills::without_head(prompt);
     let first = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
     // Typed words hold no control character: a line with one (a pasted colour code) gives no title. Stripping it
     // would leave its letters joined to the next word, which hid a token from the mask below (after two Codex looks).

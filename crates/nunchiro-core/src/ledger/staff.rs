@@ -114,6 +114,10 @@ pub(super) fn staff_role(
             role.name
         ));
     }
+    if !role.skills.is_empty() {
+        // Before a process starts: a changed copy is refused here, with the words for the user.
+        crate::library::role_skills::head(home, &role.name, &role.skills)?;
+    }
     // Another agent for this seat (the core's Reviewer of another family): the role's own model is that of its agent.
     if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
         role.kind = kind;

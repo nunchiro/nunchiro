@@ -1315,6 +1315,8 @@ pub(crate) fn serve(
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level)?;
+            let seat = seated.seats.iter().find(|s| s.session == session);
+            lock()?.carry(session, seat.map_or("", |s| &s.role))?;
             let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
             // K7 (§2.3): owner explicit seat assignment resets an open start breaker and retires its card.
             if who.session.is_none() && ledger.resume_staffing(&task.id)? {

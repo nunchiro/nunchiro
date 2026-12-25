@@ -3,7 +3,7 @@
 use super::*;
 use crate::api::{CanonicalMode, PermissionChoice, SkipPermissions};
 
-fn acp_home(tag: &str) -> (PathBuf, PathBuf) {
+pub(super) fn acp_home(tag: &str) -> (PathBuf, PathBuf) {
     let base = std::env::temp_dir().join(format!("nunchiro-acp-mode-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let home = base.join("home");
@@ -17,7 +17,7 @@ fn fake_agent_py() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py")
 }
 
-fn approve_fake_acp(home: &Path, name: &str, log: &Path, extra_modes: &[&str]) {
+pub(super) fn approve_fake_acp(home: &Path, name: &str, log: &Path, extra_modes: &[&str]) {
     let mut args = vec![
         fake_agent_py().display().to_string(),
         log.display().to_string(),
@@ -31,7 +31,7 @@ fn approve_fake_acp(home: &Path, name: &str, log: &Path, extra_modes: &[&str]) {
     crate::approval::grant_agent(home, name, &view.hash).unwrap();
 }
 
-fn start_acp(core: &mut Sessions, project: &Path, name: &str) -> String {
+pub(super) fn start_acp(core: &mut Sessions, project: &Path, name: &str) -> String {
     let launch = core
         .launch(StartSession {
             account: None,
@@ -51,7 +51,11 @@ fn start_acp(core: &mut Sessions, project: &Path, name: &str) -> String {
     core.spawn_acp(&launch).unwrap().id
 }
 
-fn wait_step(core: &mut Sessions, mut cond: impl FnMut(&mut Sessions) -> bool, what: &str) {
+pub(super) fn wait_step(
+    core: &mut Sessions,
+    mut cond: impl FnMut(&mut Sessions) -> bool,
+    what: &str,
+) {
     for _ in 0..250 {
         core.refresh().unwrap();
         if cond(core) {
@@ -62,7 +66,7 @@ fn wait_step(core: &mut Sessions, mut cond: impl FnMut(&mut Sessions) -> bool, w
     panic!("timed out waiting for {what}");
 }
 
-fn logged_methods(log: &Path, method: &str) -> Vec<serde_json::Value> {
+pub(super) fn logged_methods(log: &Path, method: &str) -> Vec<serde_json::Value> {
     fs::read_to_string(log)
         .unwrap_or_default()
         .lines()

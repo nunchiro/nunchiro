@@ -44,6 +44,44 @@ impl Fix {
     }
 }
 
+/// Gives `role` the skill "first" always and "second" when needed, from a user's folder of the test's own; the text that
+/// a seat in the role then has in front of its first message.
+pub(crate) fn give(home: &Path, role: &str) -> String {
+    let user = home.join("user");
+    let pin = |name: &str| {
+        skill(
+            &user.join(".agents/skills").join(name),
+            &format!("body of {name}"),
+        );
+        keep(home, &source(home, &user, &BTreeSet::new(), name).unwrap()).unwrap()
+    };
+    let skills = RoleSkills {
+        always: vec![pin("first")],
+        when_needed: vec![pin("second")],
+    };
+    let roles = crate::roles::Roles::open(home);
+    let seen = roles.get(role).unwrap().skills;
+    let role = roles.set_skills(role, skills, &seen).unwrap();
+    head(home, &role.name, &role.skills).unwrap()
+}
+
+/// The text comes from the bytes that were checked: a file changed after the scan, or between two reads, is not used.
+#[test]
+fn a_text_is_used_only_from_the_read_that_was_checked() {
+    let f = fix();
+    skill(&f.own("first"), "as chosen");
+    fs::write(f.own("first").join("more.md"), "more").unwrap();
+    let pin = f.pin("first");
+    let scanned = || open(&f.home, &pin).unwrap();
+    let (md, more) = (scanned(), scanned());
+    assert!(Loaded::of(scanned()).is_some());
+    fs::write(f.copy(&pin).join("more.md"), "swapped").unwrap();
+    assert!(Loaded::of(more).is_none(), "a reference");
+    fs::write(f.copy(&pin).join("more.md"), "more").unwrap();
+    skill(&f.copy(&pin), "swapped");
+    assert!(Loaded::of(md).is_none(), "the text");
+}
+
 #[test]
 fn the_head_holds_the_texts_and_names_the_rest() {
     let f = fix();

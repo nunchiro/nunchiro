@@ -27,6 +27,17 @@ pub struct RolePin {
     pub sha256: String,
 }
 
+/// What a session's seat gave it: the role's lists as they were then. `due`: their text still has to go in, in front of
+/// the session's next message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RoleSeat {
+    pub role: String,
+    #[serde(flatten)]
+    pub skills: RoleSkills,
+    pub due: bool,
+}
+
 /// One skill as the window shows it. `state`: `ok`, `source_changed` (the kept text stays in use) or `broken`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -150,7 +161,8 @@ pub fn source(
     Ok(entry)
 }
 
-/// Every file of the bundle, each as the scan hashed it. No link is followed below the bundle's own folder.
+/// Every file of the bundle, only when these very bytes have the hash of the entry. No link is followed below the
+/// bundle's own folder.
 fn files(entry: &SkillEntry) -> Option<Vec<(String, Vec<u8>)>> {
     let read = |file: &str| {
         store::open_regular(&entry.root_dir.join(file))
@@ -159,10 +171,9 @@ fn files(entry: &SkillEntry) -> Option<Vec<(String, Vec<u8>)>> {
     };
     let mut all = vec![(scan::SKILL_MD_NAME.to_string(), read(scan::SKILL_MD_NAME)?)];
     for file in &entry.extra_files {
-        let bytes = read(&file.rel_path).filter(|b| scan::sha256_hex(b) == file.sha256)?;
-        all.push((file.rel_path.clone(), bytes));
+        all.push((file.rel_path.clone(), read(&file.rel_path)?));
     }
-    Some(all)
+    (scan::sha256_of(&all) == entry.sha256).then_some(all)
 }
 
 /// Takes the text and the references into the core's own folder. A copy that is there and unchanged stays; a changed one
@@ -237,23 +248,17 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// A bundle of `source`, read again: the text is the one the entry was made of.
+    /// The text of a scanned bundle, from the one read that `files` checked against the entry's hash.
     pub fn of(entry: SkillEntry) -> Option<Self> {
         let (_, bytes) = files(&entry)?.swap_remove(0);
         let text = String::from_utf8(bytes).ok()?;
         Some(Self { entry, text })
     }
 
-    /// The kept copy. The text is read before the bundle is checked, so what is used is what was checked.
     pub fn kept(home: &Path, role: &str, pin: &RolePin) -> Result<Self, String> {
-        let path = home.join(DIR).join(&pin.sha256).join(&pin.name);
-        let bytes = store::open_regular(&path.join(scan::SKILL_MD_NAME))
-            .and_then(|f| store::read_capped(f, super::MAX_SKILL_MD_BYTES));
-        let entry = open(home, pin);
-        match (entry, bytes.ok().and_then(|b| String::from_utf8(b).ok())) {
-            (Some(entry), Some(text)) => Ok(Self { entry, text }),
-            _ => Err(broken(role, &pin.name)),
-        }
+        open(home, pin)
+            .and_then(Self::of)
+            .ok_or_else(|| broken(role, &pin.name))
     }
 }
 
@@ -328,7 +333,9 @@ pub fn compose(role: &str, always: &[Loaded], when_needed: &[Loaded]) -> String 
     if !when_needed.is_empty() {
         out += "Read one when you need it: nunchiro skill get <name> --role\n";
         for Loaded { entry, .. } in when_needed {
-            out += &format!("- {}: {}\n", entry.name, entry.description);
+            // One line: a line break here could end the text of the role early.
+            let line: Vec<_> = entry.description.split_whitespace().collect();
+            out += &format!("- {}: {}\n", entry.name, line.join(" "));
         }
     }
     out + &format!("If you cannot run this command, say so in your report.\n{HEAD_END}")
@@ -343,4 +350,4 @@ pub fn without_head(text: &str) -> &str {
 
 #[cfg(test)]
 #[path = "role_skills_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -483,6 +483,7 @@ pub(super) fn prompt(p: &Package, text: &str) -> String {
 /// What the sender of a prompt wrote: the text after the core's line, all of it when there is none. Only the first such
 /// line counts: every field in a package is indented or on the core's own line, and the text may hold the line itself.
 pub(crate) fn own_words(prompt: &str) -> &str {
+    let prompt = crate::library::role_skills::without_head(prompt);
     let mut rest = prompt;
     while let Some((line, after)) = rest.split_once('\n') {
         if line == END || line == EMPTY {

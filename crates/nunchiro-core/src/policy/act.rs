@@ -713,8 +713,11 @@ fn start_follows_locked(
     }
     let known = sessions.seat_bot(&session.id);
     let seat = follows_seat(&session, known, &spec, crate::queue::now_ms());
-    if let Err(e) = commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
-        id != session.id && sessions.seat_now(id).live
+    let carried = sessions.carry(&session.id, spec.role);
+    if let Err(e) = carried.and_then(|()| {
+        commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
+            id != session.id && sessions.seat_now(id).live
+        })
     }) {
         let _ = sessions.close(&session.id, false, false);
         ledger.retire_unassigned(&task.id, &session.id);

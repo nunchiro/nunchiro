@@ -659,6 +659,7 @@ pub(crate) fn recover(
             s.seat_bot(id),
         )?;
         ledger.seat_kind(id, session.kind)?;
+        s.carry(id, &role.name)?;
     }
     Ok(Some(Reply::Started {
         session,

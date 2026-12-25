@@ -1179,6 +1179,7 @@ mod tests {
             .unwrap()
             .clone();
         f.core.finish_send(&parent, &row.id, "attempting").unwrap();
+        let row = f.core.headed(&parent, row).unwrap();
         assert_eq!(f.core.write_send(&parent, &row), Ok(true));
         for _ in 0..40 {
             if f.core.entries[&parent].delivery.pending_enter.is_none() {

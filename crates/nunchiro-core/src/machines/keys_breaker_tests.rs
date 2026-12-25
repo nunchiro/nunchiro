@@ -22,12 +22,15 @@ impl Drop for Bench {
     }
 }
 
+/// Waits up to 20 s. The shared `wait_until` belongs to the integration tests.
 fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < end, "timed out: {what}");
+    for _ in 0..1000 {
+        if done() {
+            return;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
+    panic!("timed out: {what}");
 }
 
 fn key_text() -> Request {

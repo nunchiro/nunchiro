@@ -34,7 +34,8 @@ const NEON: Named = (ANTIGRAVITY, "neon");
 const HELIUM: Named = (ANTIGRAVITY, "helium");
 const CARBON: Named = (ANTIGRAVITY, "carbon");
 const ANTIGRAVITY: &str = "acp:antigravity";
-/// Reviews and security never run on a model outside this list, also when the user changes the row.
+/// Reviews and security never run on a model outside this list, also when the user changes the row. It names what is
+/// allowed, so a new model is refused until somebody adds it here by hand, also a strong one.
 const STRONG: [Named; 5] = [OPUS, FABLE, ASTRA, NEON, CARBON];
 const STRONG_ROWS: [&str; 3] = ["review", "security", "security_review"];
 

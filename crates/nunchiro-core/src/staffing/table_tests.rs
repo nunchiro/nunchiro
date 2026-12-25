@@ -1,0 +1,272 @@
+//! The choice with a row of the model table.
+use super::*;
+use crate::staffing::choose::Table;
+use crate::staffing::rows::{self, Row};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+fn row(id: &str) -> Row {
+    rows::row(&BTreeMap::new(), id).unwrap()
+}
+
+fn changed(id: &str, value: Value) -> Row {
+    rows::row(&[(format!("team.work.{id}"), value)].into(), id).unwrap()
+}
+
+fn model(agent: &str, model: &str) -> Value {
+    json!({"agent": agent, "model": model})
+}
+
+fn listed() -> Vec<String> {
+    ["gpt-5.6-sol", "gpt-6-astra", "gpt-6.1-sol"]
+        .map(String::from)
+        .into()
+}
+
+/// A builder at the light size, no writer before it.
+fn builder() -> World {
+    let mut w = World::new();
+    w.role = RoleFacts {
+        name: "Builder".into(),
+        writes: true,
+        verdict: false,
+        ..reviewer()
+    };
+    w.task = TaskFacts::default();
+    w.asked.level = Some(Level::Light);
+    w
+}
+
+/// A reviewer of a change that a model of `maker` built, where another maker must review.
+fn reviewing(maker: &str) -> World {
+    let mut w = World::new();
+    w.place.different_maker = true;
+    w.task.writers[0].maker = Maker(maker.into());
+    w
+}
+
+impl World {
+    fn by(&self, row: &Row) -> Result<RouteDecision, RouteRefusal> {
+        self.choose_from(&Table {
+            row: Some(row),
+            avoid: &row.avoid,
+            codex: &listed(),
+            plan_only: true,
+        })
+    }
+
+    fn model(&self, row: &Row) -> String {
+        self.by(row).unwrap().stamp.model.unwrap()
+    }
+}
+
+#[test]
+fn row_gives_the_model_and_the_thinking_level() {
+    let stamp = builder().by(&row("code")).unwrap().stamp;
+    assert_eq!(stamp.model.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(stamp.effort.as_deref(), Some("low"));
+    assert_eq!(stamp.level.as_deref(), Some(Level::Light.word()));
+    // The role is a Claude role; the first model of the row is the preferred one all the same.
+    assert_eq!(stamp.harness, h("codex"));
+}
+
+#[test]
+fn order_decides_on_one_plan() {
+    let mut w = builder();
+    w.pools = vec![pool("claude:own", 80)];
+    assert_eq!(w.model(&row("screens")), "opus");
+    let models = json!([
+        model("claude", "opus"),
+        model("claude", "fable"),
+        model("claude", "sonnet")
+    ]);
+    let fable = changed(
+        "screens",
+        json!({"models": models, "prefer": "claude/fable"}),
+    );
+    assert_eq!(w.model(&fable), "fable");
+    let ranked = w.by(&fable).unwrap().ranked;
+    let order: Vec<_> = ranked
+        .iter()
+        .filter_map(|c| c.key.model.as_deref())
+        .collect();
+    assert_eq!(order, ["fable", "opus", "sonnet"]);
+}
+
+#[test]
+fn first_model_that_this_mac_offers_is_the_preferred_one() {
+    // Antigravity is first in the row and not offered: Opus is next, not the plan with more room.
+    let mut w = reviewing("google");
+    w.pools = vec![pool("claude:own", 60), pool("codex:own", 65)];
+    w.pace = pace::forecasts_for_pools(&Default::default(), &w.pools, NOW, 0, true, false);
+    assert_eq!(w.model(&row("review")), "opus");
+}
+
+#[test]
+fn account_off_for_auto_leaves_the_other_models_of_the_row() {
+    let mut w = builder();
+    w.pools[1].auto = false;
+    assert_eq!(w.model(&row("code")), "opus");
+}
+
+#[test]
+fn codex_model_that_is_not_listed_is_no_candidate() {
+    let w = builder();
+    let code = row("code");
+    let table = Table {
+        row: Some(&code),
+        ..Default::default()
+    };
+    let got = w.choose_from(&table).unwrap();
+    assert_eq!(got.stamp.model.as_deref(), Some("opus"));
+    assert!(got.rejected.iter().any(|r| r.codes == ["not_listed"]));
+}
+
+#[test]
+fn review_row_skips_the_builders_maker() {
+    assert_eq!(reviewing("anthropic").model(&row("review")), "gpt-6-astra");
+    assert_eq!(reviewing("openai").model(&row("review")), "opus");
+}
+
+#[test]
+fn security_review_waits_without_another_maker() {
+    let mut w = reviewing("anthropic");
+    w.pools = vec![pool("claude:own", 80)];
+    let refused = w.by(&row("security_review")).unwrap_err();
+    assert_eq!(refused.code, "same_maker");
+    assert!(refused.message.contains("security_review"), "{refused:?}");
+    // The switch does not count for this row, so the text must not offer it.
+    assert!(!refused.message.contains("turn off"), "{refused:?}");
+}
+
+#[test]
+fn reviewer_is_never_below_the_builder() {
+    let mut w = reviewing("anthropic");
+    w.asked.level = Some(Level::Light);
+    let stamp = w.by(&row("review")).unwrap().stamp;
+    assert_eq!(stamp.level.as_deref(), Some(Level::Deep.word()));
+    assert_eq!(stamp.effort.as_deref(), Some("high"));
+}
+
+#[test]
+fn asked_thinking_level_never_lowers_a_review_or_security() {
+    let mut w = builder();
+    for (asked, code, security) in [
+        ("medium", "medium", "high"),
+        ("xhigh", "xhigh", "xhigh"),
+        ("a new word", "a new word", "high"),
+    ] {
+        w.asked.effort = Some(asked.into());
+        let effort = |id| w.by(&row(id)).unwrap().stamp.effort.unwrap();
+        assert_eq!(effort("code"), code);
+        assert_eq!(effort("security"), security);
+    }
+}
+
+#[test]
+fn project_pin_wins_over_the_row() {
+    let mut w = builder();
+    w.asked.pin.harness = Some(h("codex"));
+    assert_eq!(w.model(&row("screens")), "gpt-6-astra");
+    // No Codex model in this row: the level cell of Codex, as without the table.
+    let web = w.by(&row("web")).unwrap().stamp;
+    assert_eq!((web.model, web.effort.as_deref()), (None, Some("low")));
+}
+
+#[test]
+fn pinned_small_model_never_does_security() {
+    let only = |id| changed(id, json!({"models": [model("codex", "astra")]}));
+    let mut w = builder();
+    w.pools = vec![pool("claude:own", 80)];
+    w.asked.pin.harness = Some(h("claude"));
+    // Light is Haiku, Deep is Opus.
+    let refused = w.by(&only("security")).unwrap_err();
+    assert_eq!(refused.rejected[0].codes, ["not_strong"]);
+    assert_eq!(w.model(&only("code")), "haiku");
+    w.asked.level = Some(Level::Deep);
+    assert_eq!(w.model(&only("security")), "opus");
+    // The model that a user wrote into the role stays, whatever it is.
+    w.role.model = Some("sonnet".into());
+    assert_eq!(w.model(&only("security")), "sonnet");
+}
+
+#[test]
+fn used_up_fable_window_stops_fable_only() {
+    let models = json!([model("claude", "fable"), model("claude", "opus")]);
+    let screens = changed("screens", json!({ "models": models }));
+    let mut w = builder();
+    w.pools = vec![pool("claude:own", 80)];
+    assert_eq!(w.model(&screens), "fable");
+    let used_up = window("weekly_fable", 0, Freshness::Exhausted);
+    w.pools[0].windows.push(used_up);
+    let got = w.by(&screens).unwrap();
+    assert_eq!(got.stamp.model.as_deref(), Some("opus"));
+    assert_eq!(got.rejected[0].codes, ["exhausted"]);
+}
+
+#[test]
+fn old_levels_keep_todays_fable_result() {
+    let mut w = builder();
+    w.pools = vec![pool("claude:own", 80)];
+    let used_up = window("weekly_fable", 0, Freshness::Exhausted);
+    w.pools[0].windows.push(used_up);
+    w.role.model = Some("fable".into());
+    let stamp = w.choose().unwrap().stamp;
+    assert_eq!((stamp.model.as_deref(), stamp.level), (Some("fable"), None));
+}
+
+#[test]
+fn seat_that_goes_on_with_fable_keeps_its_level() {
+    let mut w = reviewing("openai");
+    w.pools = vec![pool("claude:own", 80)];
+    w.role.model = Some("fable".into());
+    w.asked.level = Some(Level::Deep);
+    let models = json!([model("claude", "fable")]);
+    let review = changed("review", json!({ "models": models }));
+    assert_eq!(w.model(&review), "fable");
+    assert_eq!(w.choose().unwrap_err().rejected[0].codes, ["below_floor"]);
+}
+
+#[test]
+fn avoid_holds_for_the_level_cells() {
+    let mut w = builder();
+    w.asked.level = Some(Level::Deep);
+    let by = |w: &World, avoid: &str| {
+        w.choose_from(&Table {
+            avoid: &[avoid.to_string()],
+            ..Default::default()
+        })
+        .unwrap()
+        .stamp
+        .harness
+    };
+    assert_eq!(by(&w, "claude/opus"), h("codex"));
+    // Codex picks its own model here, so it could be the one to avoid.
+    assert_eq!(by(&w, "codex/astra"), h("claude"));
+    w.asked.level = Some(Level::Light);
+    assert_eq!(by(&w, "claude/opus"), h("claude"));
+}
+
+#[test]
+fn waiting_rows_never_use_openrouter() {
+    let mut w = builder();
+    let paid = PoolFacts {
+        billing: Billing::Metered,
+        ..pool("codex:api", 90)
+    };
+    w.pools = vec![paid];
+    w.overflow = Some(OverflowFacts {
+        config: None,
+        available_micro_usd: None,
+        pool: p("codex:api"),
+        harness: h("codex"),
+        per_run_micro_usd: 2_000_000,
+        per_day_micro_usd: 10_000_000,
+        spent_micro_usd: 0,
+        reserved_micro_usd: 0,
+    });
+    assert!(w.choose().is_ok());
+    let refused = w.by(&row("research")).unwrap_err();
+    assert!(refused.rejected.is_empty());
+    assert!(refused.message.contains("research"), "{refused:?}");
+}

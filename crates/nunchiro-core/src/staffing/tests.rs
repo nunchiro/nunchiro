@@ -171,6 +171,10 @@ impl World {
     }
 
     fn choose(&self) -> Result<RouteDecision, RouteRefusal> {
+        self.choose_from(&choose::Table::default())
+    }
+
+    fn choose_from(&self, table: &choose::Table) -> Result<RouteDecision, RouteRefusal> {
         let ask = Ask {
             role: &self.role,
             task: &self.task,
@@ -195,7 +199,7 @@ impl World {
             overflow: self.overflow.as_ref(),
             pace: &self.pace,
         };
-        choose(&ask, &facts)
+        choose::choose_from(&ask, &facts, table)
     }
 
     /// The codes that removed the candidate on `pool`.
@@ -1306,3 +1310,5 @@ fn balanced_applies_hysteresis_when_both_pools_qualify_for_expiring_push() {
 
 #[path = "boost_tests.rs"]
 mod boost_tests;
+#[path = "table_tests.rs"]
+mod table_tests;

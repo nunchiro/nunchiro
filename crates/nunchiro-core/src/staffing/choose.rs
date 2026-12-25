@@ -1022,8 +1022,29 @@ fn judge_all(ctx: &Ctx) -> (Vec<Passed>, Vec<Rejected>, Option<u64>) {
     (passed, rejected, retry)
 }
 
-/// Route one start. See the module text for the four steps.
+/// What the model table says for one start. The default says nothing: the level cells decide.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Table<'a> {
+    pub row: Option<&'a super::rows::Row>,
+    /// Models that the user does not want for this work, as `claude/opus`. They hold for the level cells too.
+    pub avoid: &'a [String],
+    /// The Codex models of this Mac, for the families that a row names.
+    pub codex: &'a [String],
+    /// No paid use: the user chose its model for other work.
+    pub plan_only: bool,
+}
+
+/// Route one start by the level cells alone.
 pub fn choose(ask: &Ask, facts: &Facts) -> Result<RouteDecision, RouteRefusal> {
+    choose_from(ask, facts, &Table::default())
+}
+
+/// Route one start. See the module text for the four steps.
+pub fn choose_from(
+    ask: &Ask,
+    facts: &Facts,
+    _table: &Table,
+) -> Result<RouteDecision, RouteRefusal> {
     let asked = !ask.asked.pin.is_empty() || !ask.place.pin.is_empty();
     let ctx = Ctx {
         ask,

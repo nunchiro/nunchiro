@@ -10,22 +10,26 @@ import { PLAIN } from '../../plainText';
 export function AddOne({ label, name, field, placeholder, disabled, add }: { label: string; name: string; field: string; placeholder: string; disabled?: boolean; add: (text: string) => void | Promise<boolean> }) {
   const [text, setText] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const done = useRef(false); // the field closes or its text is being saved: leaving it adds nothing more
+  // The open field, a new object each time; null: closed. `saving`: leaving the field adds nothing more.
+  const draft = useRef<{ saving: boolean } | null>(null);
   const close = (byKey: boolean) => {
-    done.current = true;
+    draft.current = null;
     flushSync(() => setText(null));
     if (byKey) button.current?.focus();
   };
   const save = async (byKey: boolean) => {
-    if (done.current) return;
-    done.current = true;
+    const mine = draft.current;
+    if (!mine || mine.saving) return;
+    mine.saving = true;
     const value = (text ?? '').trim();
-    if (value && (await add(value)) === false) done.current = false;
+    const refused = value && (await add(value)) === false;
+    if (draft.current !== mine) return; // closed while it was saved; a newer field is not this one
+    if (refused) mine.saving = false;
     else close(byKey);
   };
   if (text === null)
     return (
-      <button ref={button} type="button" className="btn sm" aria-label={name} disabled={disabled} onClick={() => ((done.current = false), setText(''))}>
+      <button ref={button} type="button" className="btn sm" aria-label={name} disabled={disabled} onClick={() => ((draft.current = { saving: false }), setText(''))}>
         <Icon name="plus" size={12} />
         {label}
       </button>

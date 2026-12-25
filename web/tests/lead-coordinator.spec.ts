@@ -233,6 +233,35 @@ test('add_path_enter_closes_the_field: Enter with no text or with a path that is
   }
 });
 
+test('add_path_late_answer: the end of a save closes only the field that it belongs to, not a newer one', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  let held: (() => void) | null = null;
+  await app.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      if (JSON.parse(String(m))?.request?.operation === 'review-paths' && !held) held = () => server.send(m);
+      else server.send(m);
+    });
+  });
+  await app.reload();
+  const sec = await openRules(app);
+  const field = sec.getByRole('textbox', { name: 'Path inside the project' });
+  await sec.getByRole('button', { name: 'Add path' }).click();
+  await field.fill('src/first');
+  await field.press('Enter');
+  await expect.poll(() => !!held).toBe(true);
+  await field.press('Escape');
+  await sec.getByRole('button', { name: 'Add path' }).click();
+  await field.fill('src/second');
+  held!();
+  await expect(sec.locator('.place-path')).toHaveText(['src/first']);
+  await expect(field).toHaveValue('src/second');
+  await expect(field).toBeFocused();
+  await field.press('Enter');
+  await expect.poll(() => place(core, project).review_paths).toEqual(['src/first', 'src/second']);
+  await expect(field).toHaveCount(0);
+});
+
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.
 test('lead_structure_shots @shots: F1 before and after the click, F2 the switchboard', async ({ app, core }) => {
   const shots = path.join(REPO, '.scratch/shots');

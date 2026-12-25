@@ -160,7 +160,7 @@ fn run(
 ) -> Response {
     match build_plan(registry, &auth, id, account, model)? {
         PlanResult::ModelOnly { id, model } => {
-            let check_id = id.clone();
+            let (check_id, chosen) = (id.clone(), model.clone());
             super::switch_hooks::switch_model_checked(
                 registry,
                 Request::Session(crate::api::SessionReq::SwitchModel {
@@ -170,7 +170,7 @@ fn run(
                     fast: None,
                     ultracode: None,
                 }),
-                |sessions| recheck_model_only(sessions, &auth, &check_id),
+                |sessions| recheck_model_only(sessions, &auth, &check_id, &chosen, false),
             )
         }
         PlanResult::Account(mut plan) => {
@@ -191,6 +191,8 @@ fn recheck_model_only(
     sessions: &mut Sessions,
     auth: &Authority<'_>,
     id: &str,
+    _model: &str,
+    _protected: bool,
 ) -> Result<(), String> {
     sessions.refresh()?;
     recheck_caller_live(sessions, auth)?;

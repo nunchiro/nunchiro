@@ -1,0 +1,201 @@
+// The model table and a seat that moves to another account or model.
+use super::*;
+use crate::ledger::work::Work;
+use crate::staffing::rows::ON_HERE;
+use serde_json::json;
+
+/// A running Codex seat on a task, with the model table on. The core stops and the home goes when it is dropped.
+struct Run {
+    core: Mutex<Sessions>,
+    ledger: Ledger,
+    task: String,
+    id: String,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let mut s = self.core.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = s.handle(Request::Stop);
+        let _ = std::fs::remove_dir_all(&s.home);
+    }
+}
+
+impl Run {
+    fn new(tag: &str, role: &str, kind: &str) -> Self {
+        ON_HERE.set(true);
+        let (core, ledger, id) = standalone_run(&format!("row-{tag}"));
+        let task = ledger.list().unwrap().remove(0).id;
+        let run = Self {
+            core,
+            ledger,
+            task,
+            id: id.clone(),
+        };
+        run.seat(&id, role, "codex");
+        run.kind(kind);
+        run
+    }
+
+    fn change(&self, change: impl Fn(&mut Task)) {
+        self.ledger
+            .change_task_with_wakes(&self.task, |t, _| {
+                change(t);
+                Ok(true)
+            })
+            .unwrap();
+    }
+
+    fn seat(&self, id: &str, role: &str, agent: &str) {
+        let writes = role != "Reviewer";
+        self.change(|t| {
+            let seat = json!({
+                "session": id, "name": role, "role": role, "writes": writes, "verdict": !writes, "at": 2, "kind": agent
+            });
+            t.seats.push(serde_json::from_value(seat).unwrap());
+        });
+    }
+
+    fn kind(&self, word: &str) {
+        self.change(|t| {
+            t.work = Some(Work {
+                row: word.into(),
+                by_owner: false,
+            });
+        });
+    }
+
+    fn place(&self) -> PathBuf {
+        self.ledger.list().unwrap().remove(0).place
+    }
+
+    /// The core itself asks, not the user.
+    fn asks(&self, account: Option<&str>, model: &str) -> Result<PlanResult, String> {
+        let auth = Authority::Policy {
+            place: self.place(),
+        };
+        let (account, model) = (account.map(String::from), Some(model.into()));
+        build_plan(&self.core, &auth, &self.id, account, model)
+    }
+
+    /// The user moves the seat to the other account.
+    fn planned(&self) -> Result<(Box<Plan>, Launch), String> {
+        let to = Some("plan".into());
+        match build_plan(&self.core, &Authority::Owner, &self.id, to, None)? {
+            PlanResult::Account(mut plan) => {
+                let launch = plan.launch.take().unwrap().prepare()?;
+                Ok((plan, launch))
+            }
+            PlanResult::ModelOnly { .. } => panic!("the account stayed"),
+        }
+    }
+}
+
+/// Astra is in every row that waits and names Codex. The other one is in none of them.
+fn models() -> (String, String) {
+    let all = crate::agent_models::codex().into_iter().map(|m| m.value);
+    let (astra, others): (Vec<_>, Vec<_>) = all.partition(|name| name.ends_with("astra"));
+    (astra[0].clone(), others[0].clone())
+}
+
+#[test]
+fn stale_replacement_leaves_the_working_seat_alone() {
+    let run = Run::new("stale", "Builder", "code");
+    let (plan, mut prepared) = run.planned().unwrap();
+    run.kind("security");
+    let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+    let live = run.core.lock().unwrap().seat_now(&run.id).live;
+    assert!(live, "{moved:?}");
+    let refused = moved.unwrap_err();
+    assert!(refused.contains("work_changed"), "{refused}");
+    // Asked again, the core decides for the work as it is now, and the seat moves.
+    let (plan, mut prepared) = run.planned().unwrap();
+    commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared).unwrap();
+}
+
+#[test]
+fn kind_change_after_the_stop_does_not_lose_the_seat() {
+    let run = Run::new("after-stop", "Builder", "code");
+    let (_plan, mut prepared) = run.planned().unwrap();
+    let mut s = run.core.lock().unwrap();
+    stop_prior_seat(&mut s, &run.id, true).unwrap();
+    run.kind("security");
+    let started = replace_run(&mut s, &mut prepared, &run.id);
+    drop(s);
+    assert!(started.is_ok(), "{started:?}");
+}
+
+/// The switch "another company reviews" is off, and Codex built the change.
+#[test]
+fn replaced_reviewer_of_a_protected_path_needs_another_maker() {
+    let reviewer = |tag: &str, builder: &str| {
+        let run = Run::new(tag, "Reviewer", "code");
+        run.seat("b", "Builder", builder);
+        let rule = |p: &mut crate::ledger::Place| {
+            (p.reviewer_family, p.review_paths) = (false, vec!["src/lock".into()]);
+            Ok(())
+        };
+        run.ledger.set_rule(&run.place(), rule).unwrap();
+        run
+    };
+    let touch = |run: &Run| {
+        run.change(|t| {
+            t.protected_seen = Some(crate::ledger::ProtectedSeen {
+                revision: String::new(),
+                files: vec!["src/lock/key.rs".into()],
+            });
+        });
+    };
+    let same = reviewer("path-same", "codex");
+    assert!(same.planned().is_ok(), "an ordinary path obeys the switch");
+    touch(&same);
+    let refused = same.planned().err().expect("the builder's company reviews");
+    assert!(refused.contains("security_review"), "{refused}");
+    assert!(same.core.lock().unwrap().seat_now(&same.id).live);
+
+    let other = reviewer("path-other", "claude");
+    touch(&other);
+    let (_, launch) = other.planned().unwrap();
+    let held = &launch.routing.as_ref().unwrap().plan;
+    assert!(held.strict, "another model must not take the seat later");
+    assert_eq!(held.stamp.protected, Some(true));
+}
+
+#[test]
+fn failover_model_outside_a_waiting_row_is_refused() {
+    let (astra, other) = models();
+    for kind in ["security", "code"] {
+        let run = Run::new(&format!("model-{kind}"), "Builder", kind);
+        assert!(run.asks(None, &astra).is_ok(), "{kind}");
+        let got = run.asks(None, &other).map(drop);
+        if kind == "code" {
+            got.unwrap();
+            // The kind changes while the switch waits for the lock.
+            run.kind("security");
+            let auth = Authority::Policy { place: run.place() };
+            let mut s = run.core.lock().unwrap();
+            assert!(recheck_model_only(&mut s, &auth, &run.id, &astra, false).is_ok());
+            assert!(recheck_model_only(&mut s, &auth, &run.id, &other, false).is_err());
+        } else {
+            let refused = got.unwrap_err();
+            assert!(refused.contains("model_outside_row"), "{refused}");
+        }
+    }
+}
+
+#[test]
+fn failover_with_account_and_model_obeys_the_row() {
+    let run = Run::new("account-model", "Builder", "security");
+    let refused = run.asks(Some("plan"), &models().1).map(drop).unwrap_err();
+    assert!(refused.contains("model_outside_row"), "{refused}");
+}
+
+#[test]
+fn user_can_choose_a_model_outside_the_row() {
+    let run = Run::new("user-model", "Builder", "security");
+    let other = models().1;
+    let id = &run.id;
+    let plan = build_plan(&run.core, &Authority::Owner, id, None, Some(other.clone()));
+    assert!(plan.is_ok(), "{:?}", plan.err());
+    let mut s = run.core.lock().unwrap();
+    recheck_model_only(&mut s, &Authority::Owner, id, &other, false).unwrap();
+}

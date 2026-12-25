@@ -19,6 +19,9 @@ fn route_vocab_types_enforce_defaults_and_unknown_maker_semantics() {
         why: "other maker than the builder".into(),
         style: "balanced".into(),
         at_ms: 42,
+        work: Some("code".into()),
+        row: Some("review".into()),
+        protected: Some(false),
         maker_seen: Some(Maker("openai".into())),
     };
     assert_eq!(stamp.harness.as_str(), "codex");

@@ -110,6 +110,8 @@ fn nothing_changes_while_the_table_is_off() {
             };
             h.task.work = None;
             let today = pick(&h);
+            let noted = (&today.work, &today.row, today.protected);
+            assert_eq!(noted, (&None, &None, None));
             for (kind, _) in KINDS {
                 h.only_opus(kind);
                 h.kind(kind);
@@ -335,4 +337,135 @@ fn account_off_for_auto_is_never_the_default() {
     }
     h.set(billing::AUTO_KEY, json!([]));
     assert!(h.start("Builder", Level::Light).is_err());
+}
+
+impl Home {
+    /// Changes the stored task, as another program does while a start is on its way.
+    fn change(&self, change: impl Fn(&mut Task)) {
+        let write = |t: &mut Task, _: &mut Vec<crate::ledger::OwedWake>| {
+            change(t);
+            Ok(true)
+        };
+        (self.ledger)
+            .change_task_with_wakes(&self.task.id, write)
+            .unwrap();
+    }
+
+    fn stored_kind(&mut self, word: &str) {
+        self.kind(word);
+        self.change(|t| t.work.clone_from(&self.task.work));
+    }
+
+    fn reserved(&self, role: &str) -> Launch {
+        let role = crate::roles::Roles::open(&self.dir).preview(role).unwrap();
+        planned(&self.core, &self.dir, request(&self.task, &role, ""))
+    }
+
+    fn refused(&self, launch: &Launch) -> String {
+        let mut core = self.core.lock().unwrap();
+        let started = core.start_with_parent(launch, None);
+        let _ = core.handle(crate::api::Request::Stop);
+        started.map(|s| s.id).unwrap_err()
+    }
+}
+
+#[test]
+fn stamp_says_what_the_model_was_chosen_for() {
+    let mut h = home("table-stamp", &[Agent::Claude, Agent::Codex]);
+    let noted = |h: &Home, role: &str| {
+        let stamp = h.start(role, Level::Deep).unwrap();
+        (stamp.work, stamp.row, stamp.protected)
+    };
+    assert_eq!(noted(&h, "Builder"), (None, None, None));
+    h.kind("code");
+    let code = || Some(String::from("code"));
+    assert_eq!(noted(&h, "Builder"), (code(), code(), None));
+    let review = Some("review".into());
+    assert_eq!(noted(&h, "Reviewer"), (code(), review, Some(false)));
+}
+
+#[test]
+fn reserved_seat_does_not_start_after_the_kind_changed() {
+    let mut h = home("table-reserved", &[Agent::Claude, Agent::Codex]);
+    h.stored_kind("code");
+    let launch = h.reserved("Builder").prepare().unwrap();
+    h.stored_kind("security");
+    let refused = h.refused(&launch);
+    assert!(refused.contains("work_changed"), "{refused}");
+}
+
+#[test]
+fn changed_kind_with_the_same_row_decides_again() {
+    // Both kinds are reviewed by the row `review`.
+    let mut h = home("table-same-row", &[Agent::Claude, Agent::Codex]);
+    h.stored_kind("code");
+    let launch = h.reserved("Reviewer").prepare().unwrap();
+    h.stored_kind("small");
+    let refused = h.refused(&launch);
+    assert!(refused.contains("work_changed"), "{refused}");
+}
+
+#[test]
+fn path_protected_after_the_reservation_decides_again() {
+    let mut h = home("table-path-late", &[Agent::Claude, Agent::Codex]);
+    let rule = |p: &mut Place| {
+        p.review_paths = vec!["src/lock".into()];
+        Ok(())
+    };
+    h.ledger.set_rule(&h.task.place, rule).unwrap();
+    h.stored_kind("code");
+    let launch = h.reserved("Reviewer");
+    h.change(|t| {
+        t.protected_seen = Some(crate::ledger::ProtectedSeen {
+            revision: String::new(),
+            files: vec!["src/lock/key.rs".into()],
+        });
+    });
+    let refused = launch.prepare().map(|l| l.id.clone()).unwrap_err();
+    assert!(refused.contains("work_changed"), "{refused}");
+}
+
+#[test]
+fn keyed_retry_decides_again_after_the_kind_changed() {
+    let mut h = home("table-keyed", &[Agent::Claude, Agent::Codex]);
+    let role = crate::roles::Roles::open(&h.dir)
+        .preview("Builder")
+        .unwrap();
+    let ask = |h: &Home| match plan(&h.core, &h.dir, request(&h.task, &role, "k")).unwrap() {
+        Reply::Staff {
+            route: Some(stamp),
+            receipt: Some(receipt),
+            ..
+        } => (stamp, receipt),
+        other => panic!("not staffed: {other:?}"),
+    };
+    h.kind("code");
+    let first = ask(&h);
+    assert_eq!(ask(&h), first, "a retry gets the same answer");
+    h.kind("screens");
+    let (stamp, receipt) = ask(&h);
+    assert_eq!(stamp.model.as_deref(), Some("opus"));
+    assert_eq!(receipt, first.1);
+}
+
+#[test]
+fn verdict_of_a_seat_chosen_for_a_protected_path_needs_another_maker() {
+    let mut h = home("table-path-verdict", &[Agent::Claude]);
+    h.kind("code");
+    h.built_by(AgentKind::Claude);
+    h.cross(false);
+    let place = h.ledger.try_place(&h.task.place).unwrap();
+    let mut route = h.start("Reviewer", Level::Deep).unwrap();
+    let mut verdict = |protected| {
+        route.protected = Some(protected);
+        let seat = crate::ledger::Seat {
+            session: "r".into(),
+            writes: false,
+            route: Some(route.clone()),
+            ..h.task.seats[0].clone()
+        };
+        verify_reviewer(&h.core.lock().unwrap(), &h.task, &seat, &place)
+    };
+    verdict(false).unwrap();
+    assert!(verdict(true).is_err());
 }

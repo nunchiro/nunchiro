@@ -1202,6 +1202,9 @@ pub fn choose_from(ask: &Ask, facts: &Facts, table: &Table) -> Result<RouteDecis
         why: best.why.clone(),
         style: ask.style.word().to_string(),
         at_ms: ask.now_ms,
+        work: None,
+        row: None,
+        protected: None,
         maker_seen: None,
     };
     Ok(RouteDecision {

@@ -191,6 +191,21 @@ fn pinned_small_model_never_does_security() {
 }
 
 #[test]
+fn pinned_small_model_never_does_research() {
+    let research = |agent, name| changed("research", json!({"models": [model(agent, name)]}));
+    let mut w = builder();
+    w.pools = vec![pool("claude:own", 80)];
+    w.asked.pin.harness = Some(h("claude"));
+    let waits = research("codex", "astra");
+    assert_eq!(w.by(&waits).unwrap_err().rejected[0].codes, ["not_strong"]);
+    w.asked.level = Some(Level::Deep);
+    assert_eq!(w.model(&waits), "opus");
+    // A model that the user put into the row is the user's choice.
+    w.asked.level = Some(Level::Light);
+    assert_eq!(w.model(&research("claude", "haiku")), "haiku");
+}
+
+#[test]
 fn used_up_fable_window_stops_fable_only() {
     let models = json!([model("claude", "fable"), model("claude", "opus")]);
     let screens = changed("screens", json!({ "models": models }));

@@ -755,7 +755,12 @@ pub(crate) fn store_ask(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
-        sessions.ask_item(&by, &updated, saved_ask)?;
+        // Read again under this lock: the user may have answered it, and another thread shown a newer question, whose
+        // card this one would replace.
+        let now = ledger.list()?.into_iter().find(|t| t.id == updated.id);
+        if (now.and_then(|t| t.ask)).is_some_and(|open| open.id == saved_ask.id) {
+            sessions.ask_item(&by, &updated, saved_ask)?;
+        }
     }
     Ok(updated)
 }

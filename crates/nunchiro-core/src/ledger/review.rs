@@ -4,6 +4,8 @@ use super::redact;
 use super::*;
 use crate::sessions::{Sessions, launch_plan, review_line};
 type Registry = std::sync::Mutex<Sessions>;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Built-in review prompt instructions; user's `~/.nunchiro/skills/orchestration/review.md` wins when present.
@@ -993,7 +995,42 @@ pub(crate) fn need(
     }
 }
 
-fn siblings(task: &Task, all: &[Task]) -> Option<u32> {
+/// What git said of the items in one pass: each one's revision and changed lines, read at most once, since every item
+/// is compared with its siblings. A failed read stays failed. The pass makes it and drops it; a step reads git again.
+#[derive(Default)]
+pub(crate) struct Reads {
+    revisions: RefCell<BTreeMap<Vec<PathBuf>, Option<String>>>,
+    changes: RefCell<BTreeMap<(PathBuf, Vec<PathBuf>), Diff>>,
+}
+
+impl Reads {
+    /// `revision_of`.
+    pub(crate) fn revision(&self, task: &Task) -> Option<String> {
+        if let Some(known) = self.revisions.borrow().get(&task.worktrees) {
+            return known.clone();
+        }
+        let read = revision_of(task);
+        let mut all = self.revisions.borrow_mut();
+        all.insert(task.worktrees.clone(), read.clone());
+        read
+    }
+
+    /// `changed` at `revision`; unknown without one.
+    pub(crate) fn changed(&self, task: &Task) -> Diff {
+        let Some(pin) = self.revision(task) else {
+            return Diff::Unknown;
+        };
+        let key = (task.place.clone(), task.worktrees.clone());
+        if let Some(known) = self.changes.borrow().get(&key) {
+            return known.clone();
+        }
+        let read = changed(task, Some(&pin));
+        self.changes.borrow_mut().insert(key, read.clone());
+        read
+    }
+}
+
+fn siblings(task: &Task, all: &[Task], reads: &Reads) -> Option<u32> {
     let mut sum = 0u32;
     for other in all
         .iter()
@@ -1008,9 +1045,9 @@ fn siblings(task: &Task, all: &[Task]) -> Option<u32> {
         } else if other.worktrees.is_empty() {
             sum = sum.saturating_add(recorded);
         } else {
-            let pin = revision_of(other)?;
+            let pin = reads.revision(other)?;
             if !passed(other, Some(&pin)) {
-                sum = sum.saturating_add(recorded.max(changed(other, Some(&pin)).lines()?));
+                sum = sum.saturating_add(recorded.max(reads.changed(other).lines()?));
             }
         }
     }
@@ -1025,7 +1062,21 @@ pub(crate) fn assess<T: AsRef<[Task]>>(
     judge: Option<&str>,
     items: impl FnOnce() -> Option<T>,
 ) -> Need {
-    let lines = items().and_then(|all| siblings(task, all.as_ref()));
+    let reads = Reads::default();
+    assess_with(task, rules, revision, diff, judge, &reads, items)
+}
+
+/// `assess` in a pass, with what the pass read already.
+pub(crate) fn assess_with<T: AsRef<[Task]>>(
+    task: &Task,
+    rules: &Place,
+    revision: Option<&str>,
+    diff: &Diff,
+    judge: Option<&str>,
+    reads: &Reads,
+    items: impl FnOnce() -> Option<T>,
+) -> Need {
+    let lines = items().and_then(|all| siblings(task, all.as_ref(), reads));
     need(task, rules, revision, diff, lines, judge)
 }
 
@@ -1443,7 +1494,7 @@ fn open_sibling_totals_exclude_reviewed_and_unrelated_work() {
         item.parent = Some("shared".into());
         let mut sibling = task.clone();
         sibling.parent = item.parent.clone();
-        let sum = |s: &Task| siblings(&item, std::slice::from_ref(s));
+        let sum = |s: &Task| siblings(&item, std::slice::from_ref(s), &Reads::default());
         assert_eq!(sum(&sibling), Some(1));
         sibling.review = Some(Review {
             revision: revision_of(task).unwrap(),
@@ -1572,10 +1623,10 @@ fn regression_closed_sibling_retains_unreviewed_lines() {
         item.proof_lines = None;
         let mut sibling = closed.clone();
         sibling.closed = None;
-        assert_eq!(siblings(&item, &[sibling]), Some(1));
+        assert_eq!(siblings(&item, &[sibling], &Reads::default()), Some(1));
         let mut dropped = closed.clone();
         dropped.closed.as_mut().unwrap().how = "dropped".into();
-        assert_eq!(siblings(&item, &[dropped]), Some(0));
+        assert_eq!(siblings(&item, &[dropped], &Reads::default()), Some(0));
         let all = (0..81)
             .map(|i| {
                 let mut t = closed.clone();

@@ -1,6 +1,7 @@
 //! The policy pass: once per auto-advance pass (`advance::spawn`), over the open items of each place a policy drives
 //! (`policy::drives`). What the registry knows is read under its lock, git with no lock held, then each planned step
 //! runs through the request path a lead's CLI call takes (`act.rs`), and the row's tally is written to the item.
+//! The refusal of what waited too long (`act::refuse_due`) runs on a timer of its own, never behind this pass's git reads.
 //!
 //! Also here: the startup step (U4's `pause_for_unknown` for runs whose end is unknown after a restart), U2's queued line for agents without a blocking hook, U3's deny, and `task policy list`.
 use super::*;
@@ -271,17 +272,16 @@ fn writer_of(sessions: &crate::sessions::Sessions, task: &Task) -> Option<Writer
 /// One pass, reading `orch.kernel` once when invoked directly (tests).
 #[cfg(test)]
 pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now: u64) {
-    let kernel = registry
-        .lock()
-        .ok()
-        .map(|s| {
-            crate::liveness::shadow::mode(
-                s.feature::<String>(crate::liveness::shadow::FEATURE)
-                    .as_deref(),
-            )
-        })
-        .unwrap_or(crate::liveness::shadow::Mode::Live);
+    use crate::liveness::shadow::{FEATURE, mode};
+    let kernel = mode(
+        registry
+            .lock()
+            .unwrap()
+            .feature::<String>(FEATURE)
+            .as_deref(),
+    );
     pass_in_mode(registry, home, kernel, now);
+    super::act::refuse_due(registry, home, now);
 }
 
 /// One pass using the single `orch.kernel` mode read for this tick (`Mode::Off` skips the policy pass).
@@ -292,10 +292,6 @@ pub(crate) fn pass_in_mode(
     now: u64,
 ) {
     if kernel == crate::liveness::shadow::Mode::Off {
-        // No pass refuses now, so a hook that waits without a window would wait on for nothing.
-        if let Ok(mut sessions) = registry.lock() {
-            sessions.queue.windowless.clear();
-        }
         return;
     }
     let quiet_from = WATCHED.lock().unwrap_or_else(|e| e.into_inner()).open(now);
@@ -324,6 +320,7 @@ pub(crate) fn pass_in_mode(
             }
         })
         .collect();
+    let reads = crate::ledger::review::Reads::default();
     for (place, rules_of, rows) in &driven {
         let u2_on = drives_in_shadow(rules_of);
         for task in tasks.iter().filter(|t| {
@@ -331,29 +328,24 @@ pub(crate) fn pass_in_mode(
                 && t.closed.is_none()
                 && t.custody.holder != crate::ledger::CustodyHolder::Owner
         }) {
-            if let Err(e) = item_pass(registry, home, task, rows, u2_on, quiet_from, now) {
+            if let Err(e) = item_pass(registry, home, task, rows, u2_on, quiet_from, &reads, now) {
                 eprintln!("policy: task {}: {e}", task.id);
             }
         }
     }
     super::act::replace_follow_ups(registry, home, now);
-    let denied = match registry.lock() {
-        Ok(mut sessions) => sessions.unattended_denies(now),
-        Err(_) => return,
-    };
-    for (session, why) in denied {
-        super::act::needs_you_for_session(registry, home, &session, why);
-    }
 }
 
 /// One item: facts, plan, steps, tally.
-fn item_pass(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn item_pass(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: &Task,
     rows: &[Rule],
     u2_on: bool,
     quiet_from: u64,
+    reads: &crate::ledger::review::Reads,
     now: u64,
 ) -> Result<(), String> {
     let mut writer = {
@@ -365,7 +357,10 @@ fn item_pass(
     if let Some(w) = writer.as_mut() {
         w.quiet_from = quiet_from;
     }
-    let rev = crate::ledger::round::current(task);
+    let rev = match task.worktrees.is_empty() {
+        true => crate::ledger::round::current(task),
+        false => reads.revision(task),
+    };
     if let Some(w) = writer.as_mut().filter(|w| w.live) {
         if let Some((dirty, head)) = gate::tree_state_bounded(&w.cwd, GIT_WAIT) {
             (w.dirty, w.head) = (dirty, Some(head));
@@ -379,6 +374,11 @@ fn item_pass(
     let steps = plan(rows, &fired(&facts), &task.policy);
     let ledger = Ledger::open(home);
     for step in steps {
+        // The pass may have read the revision long ago, for a sibling, and a judge may have run since. No step acts on
+        // an old one: the next pass plans again.
+        if crate::ledger::round::current(task) != rev {
+            break;
+        }
         let done =
             super::act::run_step(registry, home, task, writer.as_ref(), rev.as_deref(), &step);
         let mut spent = false;

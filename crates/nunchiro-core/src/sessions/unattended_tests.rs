@@ -155,6 +155,105 @@ fn policy_sf3_needs_you_keeps_an_open_ask() {
     }
 }
 
+/// The request that asks the owner `text` on `task`.
+fn asks(home: &Path, task: &str, text: &str) -> crate::ledger::TaskAsk {
+    crate::ledger::TaskAsk {
+        operation: "ask".into(),
+        id: Some(task.into()),
+        text: text.into(),
+        accept: vec![],
+        project: Some(home.into()),
+        path: None,
+        session: None,
+        cites: None,
+        all: false,
+        level: None,
+        who: None,
+        due: None,
+        effort: None,
+        package: None,
+        why: None,
+        explain: None,
+        account: None,
+        after: vec![],
+        item: None,
+    }
+}
+
+/// A question is stored first and shown under a later lock. When the user answered it in between and another thread
+/// asked and showed the next one, the late card does not replace that one. Nor does a question that keeps an open one.
+#[test]
+fn a_question_shown_late_replaces_no_newer_one() {
+    let (home, core, id, task) = seated("unattended");
+    let ledger = crate::ledger::Ledger::open(&home);
+    let mut who = crate::policy::run::who(&home, None);
+    who.session = Some(id.clone());
+    let registry = Mutex::new(core);
+    let ask = |text: &str, keep_open: bool| {
+        let ask = asks(&home, &task, text);
+        crate::ledger::item_ops::store_ask(&registry, &ledger, &who, &ask, keep_open, 2)
+    };
+    let open = || ledger.list().unwrap().remove(0).ask;
+    std::thread::scope(|s| {
+        let mut sessions = registry.lock().unwrap();
+        let late = s.spawn(|| ask("Which port?", false));
+        let stored = &mut || open().is_some();
+        crate::sessions::tests::wait_for("the first question is stored", stored);
+        let next = crate::ledger::Ask::new("ask-b", "Which host?", vec![], id.clone(), 2).unwrap();
+        let now = ledger
+            .change_task_with_wakes(&task, |t, _| {
+                t.ask = None;
+                t.set_ask(next.clone())?;
+                Ok(true)
+            })
+            .unwrap();
+        sessions.ask_item(&id, &now, &next).unwrap();
+        drop(sessions);
+        late.join().unwrap().unwrap();
+    });
+    let stays = |when: &str| {
+        let cards = registry.lock().unwrap().queue.owner_items();
+        assert_eq!(cards.len(), 1, "{when}");
+        let Some(queue::OwnerAsk::ItemAsk { ask_id, .. }) = &cards[0].owner else {
+            panic!("the question's card");
+        };
+        assert_eq!(ask_id, "ask-b", "{when}");
+        assert_eq!(open().unwrap().id, "ask-b", "{when}");
+    };
+    stays("shown late");
+    let kept = ask("Which path?", true).unwrap_err();
+    assert!(kept.contains("open already"), "{kept}");
+    stays("kept open");
+    done(registry.into_inner().unwrap(), home);
+}
+
+/// The ledger is read again before a stored question is shown. When that read fails, the question still gets its card.
+#[test]
+fn a_question_is_shown_when_the_ledger_cannot_be_read_again() {
+    let (home, core, id, task) = seated("unattended");
+    let ledger = crate::ledger::Ledger::open(&home);
+    let mut who = crate::policy::run::who(&home, None);
+    who.session = Some(id);
+    let registry = Mutex::new(core);
+    let ask = asks(&home, &task, "Which port?");
+    std::thread::scope(|s| {
+        let sessions = registry.lock().unwrap();
+        let store = || crate::ledger::item_ops::store_ask(&registry, &ledger, &who, &ask, false, 2);
+        let late = s.spawn(store);
+        let stored = &mut || ledger.list().unwrap()[0].ask.is_some();
+        crate::sessions::tests::wait_for("the question is stored", stored);
+        // Waits for the ledger's lock, so the thread's own change is over before the file breaks.
+        ledger
+            .change_task_with_wakes(&task, |_, _| Ok(false))
+            .unwrap();
+        std::fs::write(home.join("ledger.json"), "not JSON").unwrap();
+        drop(sessions);
+        assert_eq!(late.join().unwrap().map(|_| ()), Ok(()));
+    });
+    assert_eq!(registry.lock().unwrap().queue.owner_items().len(), 1);
+    done(registry.into_inner().unwrap(), home);
+}
+
 /// MF-4: a pending replacement is stored on the item, so a core that restarts still follows it up: with no exit
 /// proof past `STOP_PROOF_MS` the item reads `needs_you` (stop_unknown) and the record goes; an item the owner holds
 /// gets no replacement and no ask.
@@ -817,32 +916,288 @@ fn an_old_card_whose_text_is_refused_now_can_still_be_answered() {
     done(core, home);
 }
 
+const KERNEL: &str = crate::liveness::shadow::FEATURE;
+
 #[test]
 fn a_kernel_that_is_switched_off_ends_the_windowless_holds() {
-    use crate::liveness::shadow::{FEATURE, Mode};
     let (home, mut core, ids, _) = crowd();
     assert!(waiting(&core, &ids, "none") > 0);
     core.settings
         .features
-        .insert(FEATURE.into(), serde_json::json!("off"));
+        .insert(KERNEL.into(), serde_json::json!("off"));
     let registry = Mutex::new(core);
-    crate::policy::run::pass_in_mode(&registry, &home, Mode::Off, queue::now_ms());
+    crate::policy::refuse_due(&registry, &home, queue::now_ms());
     let core = registry.into_inner().unwrap();
     assert_eq!(waiting(&core, &ids, "none"), 0);
     assert!(room(&home).is_empty(), "nothing was refused");
     done(core, home);
 }
 
+/// Plans, questions, sign-ins, owner cards and the work of an owner who took the task stay, however long they wait.
+#[test]
+fn the_timer_leaves_what_is_the_owners() {
+    for mode in ["live", "shadow"] {
+        let (home, mut core, id, task) = seated("unattended");
+        let kernel = serde_json::json!(mode);
+        core.settings.features.insert(KERNEL.into(), kernel);
+        let place = crate::ledger::Ledger::open(&home).place(&home);
+        crate::playbook::written(&home, &place);
+        let file = crate::playbook::path(&home);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let edit = text.replace("small_fixes = true", "small_fixes = false");
+        assert_ne!(text, edit);
+        std::fs::write(&file, edit).unwrap();
+        core.playbook_check(&home).unwrap();
+        let plan = serde_json::json!({ "plan": "Delete the old parser" });
+        let question = serde_json::json!({ "questions": [{ "question": "Which port?" }] });
+        for (event, call) in [
+            ("plan", ("ExitPlanMode", plan)),
+            ("question", ("AskUserQuestion", question)),
+        ] {
+            let other = seat(&mut core, &home, "unattended");
+            core.queue.connect(queue::now_ms());
+            ask(&mut core, &other, event, call);
+            assert_eq!(core.queue.items_of(&other).len(), 1, "{event}");
+        }
+        let other = seat(&mut core, &home, "unattended");
+        let sign_in = "Sign in to continue".into();
+        core.queue
+            .acp_ask(&other, queue::Kind::Permission, sign_in)
+            .unwrap();
+        // The last one is a request that the rule does refuse, but the owner took its task.
+        asked(&mut core, &id, "taken", "rm -r build");
+        custody(&home, &task, CustodyHolder::Owner);
+        let before = core.queue.items().len();
+        assert_eq!(core.queue.owner_items().len(), 1);
+        let registry = Mutex::new(core);
+        let late = queue::now_ms() + 600 * MIN;
+        crate::policy::refuse_due(&registry, &home, late);
+        let core = registry.into_inner().unwrap();
+        assert_eq!(core.queue.items().len(), before, "{mode}");
+        assert_eq!(core.queue.owner_items().len(), 1, "{mode}");
+        done(core, home);
+    }
+}
+
+#[test]
+fn two_passes_at_once_refuse_a_card_once() {
+    let (home, mut core, id) = lead("unattended");
+    let due = asked(&mut core, &id, "ev", PUBLISH).observed_at + 10 * MIN;
+    let registry = Mutex::new(core);
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| crate::policy::refuse_due(&registry, &home, due));
+        }
+    });
+    assert_eq!(room(&home), ["Timed out without approval: Publish, npm."]);
+    done(registry.into_inner().unwrap(), home);
+}
+
+#[test]
+fn a_stop_of_the_core_ends_its_watch_threads() {
+    let (home, core, _) = lead("unattended");
+    let registry = std::sync::Arc::new(Mutex::new(core));
+    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    crate::liveness::live::spawn(registry.clone(), home.clone(), stopping.clone()).unwrap();
+    assert!(std::sync::Arc::strong_count(&registry) > 2);
+    stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::sessions::tests::wait_for("every thread let the registry go", &mut || {
+        std::sync::Arc::strong_count(&registry) == 1
+    });
+    let core = std::sync::Arc::into_inner(registry).unwrap();
+    done(core.into_inner().unwrap(), home);
+}
+
+const GIT_LOG: &str = "NUNCHIRO_TEST_GIT_LOG";
+/// Runs the test `child` of this file with a `git` first in PATH that notes each start and does `then`.
+/// PATH is the whole process's, so the child is a run of this test binary of its own.
+fn with_git(child: &str, then: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("ns-git-{}", crate::store::new_id().unwrap()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = dir.join("git");
+    let script = format!("#!/bin/sh\necho >>\"${GIT_LOG}\"\n{then}\n");
+    std::fs::write(&git, script).unwrap();
+    std::fs::set_permissions(&git, PermissionsExt::from_mode(0o755)).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("sessions::unattended::tests::{child}")])
+        .args(["--nocapture", "--test-threads=1"])
+        .env(GIT_LOG, dir.join("log"))
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .env("NUNCHIRO_ADVANCE_EVERY_MS", "500")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let ran = out.status.success() && text.contains("1 passed");
+    assert!(ran, "{text}{}", String::from_utf8_lossy(&out.stderr));
+}
+/// A tool permission request held by its hook, which has waited for 11 minutes.
+fn overdue(core: &mut Sessions, id: &str, event: &str) {
+    let now = queue::now_ms();
+    let payload = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": "rm -r build" },
+        "nunchiro_event_id": event,
+    });
+    core.queue
+        .observe(id, "PermissionRequest", &payload, "hook", now - 11 * MIN)
+        .unwrap();
+    core.queue.connect(now);
+    assert!(core.queue.begin_hook(event, now) && core.queue.hold_hook_for(Some(id), event, now));
+}
+
+#[test]
+fn a_card_is_refused_in_time_while_git_is_slow() {
+    with_git("slow_git_child", "/bin/sleep 2; exit 1");
+}
+/// One read of each of the 20 items takes 40 s: a refusal behind them misses the 10 s of `wait_for`. Each item has a
+/// folder of its own, so a pass that reads the same folder once saves nothing here.
+#[test]
+fn slow_git_child() {
+    if std::env::var_os(GIT_LOG).is_none() {
+        return;
+    }
+    let (home, mut core, id, _) = seated("unattended");
+    let ledger = crate::ledger::Ledger::open(&home);
+    for n in 0..20 {
+        let (title, tree) = (format!("open {n}"), home.join(format!("tree-{n}")));
+        std::fs::create_dir(&tree).unwrap();
+        let (task, _) = ledger.make(&home, None, &title, &[], false, 1).unwrap();
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.worktrees = vec![tree.clone()];
+                Ok(true)
+            })
+            .unwrap();
+    }
+    overdue(&mut core, &id, "ev");
+    let registry = std::sync::Arc::new(Mutex::new(core));
+    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _watch =
+        crate::liveness::live::spawn(registry.clone(), home.clone(), stopping.clone()).unwrap();
+    let mut answer = None;
+    crate::sessions::tests::wait_for("the card is refused", &mut || {
+        answer = registry.lock().unwrap().queue.hook_response("ev");
+        answer.is_some()
+    });
+    let decision = &answer.unwrap()["hookSpecificOutput"]["decision"];
+    assert_eq!(decision["message"], crate::policy::gate::DENY_TEXT);
+    stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = registry.lock().unwrap().handle(crate::api::Request::Stop);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn the_git_starts_of_a_pass_grow_with_the_items() {
+    with_git("git_starts_child", "exec /usr/bin/git \"$@\"");
+}
+#[test]
+fn git_starts_child() {
+    let Some(log) = std::env::var_os(GIT_LOG) else {
+        return;
+    };
+    let starts = || std::fs::read_to_string(&log).map_or(0, |l| l.lines().count());
+    // One watch pass and one policy pass over `items` open items, each with a worktree that is one commit ahead.
+    let pass = |items: u32| {
+        let (home, core, _) = lead("unattended");
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("/usr/bin/git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        git(&home, &["init", "-q"]);
+        git(&home, &["commit", "--allow-empty", "-qm", "base"]);
+        let ledger = crate::ledger::Ledger::open(&home);
+        ledger
+            .set_rule(&home, |p| {
+                (p.way, p.judge) = ("auto".into(), Some("true".into()));
+                Ok(())
+            })
+            .unwrap();
+        for n in 0..items {
+            let (title, tree) = (format!("open {n}"), home.join(format!("tree-{n}")));
+            git(
+                &home,
+                &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+            );
+            std::fs::write(tree.join("code"), "one\n").unwrap();
+            git(&tree, &["add", "code"]);
+            git(&tree, &["commit", "-qm", "change"]);
+            let (task, _) = ledger.make(&home, None, &title, &[], false, 1).unwrap();
+            let seat: crate::ledger::Seat = serde_json::from_value(serde_json::json!({
+                "session": format!("gone-{n}"), "name": "Builder", "role": "builder", "writes": true, "at": 1
+            }))
+            .unwrap();
+            ledger
+                .change_task_with_wakes(&task.id, |t, _| {
+                    (t.worktrees, t.seats) = (vec![tree.clone()], vec![seat.clone()]);
+                    Ok(true)
+                })
+                .unwrap();
+        }
+        let registry = Mutex::new(core);
+        let (before, now) = (starts(), queue::now_ms());
+        let live = crate::liveness::shadow::Mode::Live;
+        crate::liveness::live::pass_in_mode(&registry, &home, live, now);
+        crate::policy::run::pass_in_mode(&registry, &home, live, now);
+        let started = starts() - before;
+        done(registry.into_inner().unwrap(), home);
+        started
+    };
+    let (four, eight) = (pass(4), pass(8));
+    assert!(four > 0 && eight <= 2 * four, "{four}, then {eight}");
+}
+
+#[test]
+fn a_refusal_starts_no_git() {
+    with_git("refusal_without_git_child", "exit 1");
+}
+#[test]
+fn refusal_without_git_child() {
+    let Some(log) = std::env::var_os(GIT_LOG) else {
+        return;
+    };
+    let starts = || std::fs::read_to_string(&log).map_or(0, |l| l.lines().count());
+    let (home, mut core, id, task) = seated("unattended");
+    // A task with a review: a reply about it would read the revision of its files.
+    let ledger = crate::ledger::Ledger::open(&home);
+    let review: crate::ledger::Review = serde_json::from_value(serde_json::json!({
+        "revision": "r1", "pass": false, "by": "r", "name": "Reviewer", "at": 3
+    }))
+    .unwrap();
+    let reviewed = ledger
+        .change_task_with_wakes(&task, |t, _| {
+            (t.worktrees, t.review) = (vec![home.clone()], Some(review.clone()));
+            Ok(true)
+        })
+        .unwrap();
+    overdue(&mut core, &id, "ev");
+    let registry = Mutex::new(core);
+    let before = starts();
+    crate::policy::refuse_due(&registry, &home, queue::now_ms());
+    assert_eq!(starts(), before, "the refusal started git");
+    assert!(ledger.of_seat(&id).unwrap().ask.is_some(), "needs_you");
+    crate::ledger::revision_of(&reviewed);
+    assert!(starts() > before, "the log sees a start");
+    let mut core = registry.into_inner().unwrap();
+    assert!(core.queue.hook_response("ev").is_some(), "refused");
+    done(core, home);
+}
+
 #[test]
 fn the_shadow_kernel_refuses_too() {
-    use crate::liveness::shadow::{FEATURE, Mode};
     let (home, mut core, id) = lead("unattended");
     let shadow = serde_json::json!("shadow");
-    core.settings.features.insert(FEATURE.into(), shadow);
+    core.settings.features.insert(KERNEL.into(), shadow);
     assert!(ask(&mut core, &id, "ev", bash(PUBLISH)), "held");
     let registry = Mutex::new(core);
     let late = queue::now_ms() + 11 * MIN;
-    crate::policy::run::pass_in_mode(&registry, &home, Mode::Shadow, late);
+    crate::policy::refuse_due(&registry, &home, late);
     let mut core = registry.into_inner().unwrap();
     assert!(core.queue.hook_response("ev").is_some(), "refused");
     assert_eq!(room(&home).len(), 1);

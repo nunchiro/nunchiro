@@ -63,7 +63,7 @@
 480 crates/nunchiro-core/src/ledger/package.rs
 132 crates/nunchiro-core/src/ledger/staff.rs
 199 crates/nunchiro-core/src/libs/mod.rs
-142 crates/nunchiro-core/src/liveness/shadow.rs
+140 crates/nunchiro-core/src/liveness/shadow.rs
 121 crates/nunchiro-core/src/login_path.rs
 95 crates/nunchiro-core/src/logs.rs
 208 crates/nunchiro-core/src/loops.rs

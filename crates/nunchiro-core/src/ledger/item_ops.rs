@@ -260,7 +260,7 @@ pub(crate) fn serve_item_op(
         "settle" => op_settle(registry, &home, &ledger, &who, &ask, now),
         "wait" => op_wait(registry, &home, &ledger, &who, &ask, now),
         "resume" => op_resume(registry, &home, &ledger, &who, &ask, now),
-        "ask" => op_ask(registry, &home, &ledger, &who, &ask, now),
+        "ask" => op_ask(ctx, &who, &ask, now),
         "answer" => op_answer(registry, &home, &ledger, &who, &ask, now),
         "link" => op_link(registry, &home, &ledger, &who, &ask, now),
         "unlink" => op_unlink(registry, &home, &ledger, &who, &ask, now),
@@ -718,20 +718,35 @@ fn op_resume(
     reply_task(registry, home, updated)
 }
 
-fn op_ask(
+fn op_ask(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    let TaskContext {
+        registry,
+        home,
+        ledger,
+    } = ctx;
+    let updated = store_ask(registry, ledger, who, ask, false, now)?;
+    reply_task(registry, home, updated)
+}
+
+/// Stores the question on the item and shows it to the owner. `keep_open`: refused while another question is open,
+/// read under the ledger's lock, since two threads of the core ask. Builds no reply: that would read git.
+pub(crate) fn store_ask(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
     ledger: &Ledger,
     who: &Who,
     ask: &TaskAsk,
+    keep_open: bool,
     now: u64,
-) -> crate::api::Response {
+) -> Result<Task, String> {
     let task = resolve_item(ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "ask the owner on it")?;
     let by = who.session.clone().unwrap_or_else(|| "user".into());
     let ask_id = format!("ask-{}", crate::store::new_id()?);
     let item_ask = Ask::new(ask_id, &ask.text, ask.accept.clone(), &by, now)?;
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        if keep_open && t.ask.is_some() {
+            return Err("a question is open already".into());
+        }
         t.set_ask(item_ask.clone())?;
         t.updated = now;
         Ok(true)
@@ -740,9 +755,14 @@ fn op_ask(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
-        sessions.ask_item(&by, &updated, saved_ask)?;
+        // Read again under this lock: the user may have answered it, and another thread shown a newer question, whose
+        // card this one would replace. When the read fails, it is shown: a stored question must not stay unseen.
+        let held = |t: &Task| (t.ask.as_ref()).is_some_and(|open| open.id == saved_ask.id);
+        if ledger.list().map_or(true, |all| all.iter().any(held)) {
+            sessions.ask_item(&by, &updated, saved_ask)?;
+        }
     }
-    reply_task(registry, home, updated)
+    Ok(updated)
 }
 
 fn op_answer(

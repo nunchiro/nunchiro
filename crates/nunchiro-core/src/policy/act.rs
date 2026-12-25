@@ -163,26 +163,44 @@ fn item_op(
 /// The item reads `needs_you` with `reason`: an open ask, which raises the owner's Decision item. An ask already open
 /// (an agent's question, or one raised before) already reads `needs_you` and is never replaced (SF-3).
 fn raise(registry: &Registry, task: &Task, reason: &str) {
-    // Read now: an earlier step of this pass may have raised one.
-    let home = registry.lock().ok().map(|s| s.home().to_path_buf());
-    let open = home
-        .and_then(|h| crate::ledger::Ledger::open(&h).list().ok())
-        .and_then(|all| all.into_iter().find(|t| t.id == task.id))
-        .map_or(task.ask.is_some(), |t| t.ask.is_some());
-    if open {
-        eprintln!(
-            "policy: task {}: an ask is open; not raised again: {reason}",
-            task.id
-        );
+    let Ok(home) = registry.lock().map(|s| s.home().to_path_buf()) else {
         return;
+    };
+    let ledger = crate::ledger::Ledger::open(&home);
+    let who = who(&task.place, lead_key(registry, task));
+    let ask = ask_for("ask", task, reason.to_string());
+    let now = crate::queue::now_ms();
+    match crate::ledger::item_ops::store_ask(registry, &ledger, &who, &ask, true, now) {
+        Ok(asked) => crate::events::tasks(&asked.place),
+        Err(e) => eprintln!(
+            "policy: task {}: needs_you not raised ({reason}): {e}",
+            task.id
+        ),
     }
-    if let Err(e) = item_op(registry, task, "ask", reason.to_string()) {
-        eprintln!("policy: task {}: needs_you not raised: {e}", task.id);
+}
+
+/// Refuses each request that waited its place's time (`Sessions::unattended_denies`), and raises the item it held up.
+/// Starts no git. One registry lock covers the mode, the look and the answer, so no card is refused twice.
+pub(crate) fn refuse_due(registry: &Registry, home: &Path, now: u64) {
+    use crate::liveness::shadow::{FEATURE, Mode, mode};
+    let denied = {
+        let Ok(mut sessions) = registry.lock() else {
+            return;
+        };
+        if mode(sessions.feature::<String>(FEATURE).as_deref()) == Mode::Off {
+            // Nothing is refused now, so a hook that waits without a window would wait on for nothing.
+            sessions.queue.windowless.clear();
+            return;
+        }
+        sessions.unattended_denies(now)
+    };
+    for (session, why) in denied {
+        needs_you_for_session(registry, home, &session, why);
     }
 }
 
 /// U3: the item a denied session works on reads `needs_you`.
-pub(crate) fn needs_you_for_session(registry: &Registry, home: &Path, session: &str, reason: &str) {
+fn needs_you_for_session(registry: &Registry, home: &Path, session: &str, reason: &str) {
     if let Some(task) = crate::ledger::Ledger::open(home)
         .of_seat(session)
         .filter(|t| t.closed.is_none() && t.custody.holder != crate::ledger::CustodyHolder::Owner)

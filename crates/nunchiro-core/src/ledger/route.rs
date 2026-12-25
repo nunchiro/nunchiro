@@ -299,7 +299,7 @@ pub(crate) struct FileChange {
 }
 
 /// Both listings must be complete and agree on every literal path.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[cfg_attr(test, derive(PartialEq))]
 pub(crate) enum Diff {
     Known { files: Vec<FileChange> },

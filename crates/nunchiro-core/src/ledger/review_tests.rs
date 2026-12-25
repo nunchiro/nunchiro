@@ -349,6 +349,127 @@ fn regression_manual_sibling_floor() {
     }
 }
 #[test]
+fn a_pass_that_reads_once_assesses_as_one_that_reads_each_time() {
+    policy_worktree("auto", |home, ledger, task| {
+        let rules = ledger.place(&task.place);
+        let other = Task {
+            id: "other".into(),
+            ..task.clone()
+        };
+        let lost = Task {
+            id: "lost".into(),
+            worktrees: vec![home.join("lost")],
+            ..task.clone()
+        };
+        let need = |t: &Task, all: &[Task], reads: &Reads| {
+            let (rev, diff) = (reads.revision(t), reads.changed(t));
+            let judge = rules.judge.as_deref();
+            assess_with(t, &rules, rev.as_deref(), &diff, judge, reads, || Some(all))
+        };
+        let unknown = Need::Review(vec![Reason::DiffUnknown]);
+        let whole = [task.clone(), other.clone()];
+        let broken = [task.clone(), other, lost.clone()];
+        let reads = Reads::default();
+        for all in [&whole[..], &broken[..]] {
+            for t in all {
+                let want = need(t, all, &Reads::default());
+                assert_eq!(need(t, all, &reads), want, "{} of {}", t.id, all.len());
+                assert_eq!(want == unknown, all.len() == 3, "{}", t.id);
+            }
+        }
+        // The folder is there now: the pass keeps the failed read, for every item that compares with it.
+        let tree = home.join("lost");
+        policy_git(
+            &task.place,
+            &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+        );
+        assert_eq!(need(task, &broken, &reads), unknown);
+        assert_eq!(need(&lost, &broken, &reads), unknown);
+        assert_eq!(need(task, &broken, &Reads::default()), Need::Proof);
+    });
+}
+
+/// `task` with a clean turn end of its writer at `pin`.
+fn settled(ledger: &Ledger, task: &Task, pin: &str) -> Task {
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            let done = SignalOutcome::Done;
+            t.set_signal(Signal::new("w", done, Some(pin.into()), "done", 2));
+            Ok(true)
+        })
+        .unwrap()
+}
+
+/// The map of a pass can be older than the files: a judge or many slow reads ran since.
+#[test]
+fn no_policy_step_acts_on_an_old_read() {
+    use crate::policy::{Action, Rule, Trigger, run::item_pass};
+    policy_worktree("manual", |home, ledger, task| {
+        let tree = &task.worktrees[0];
+        let reads = Reads::default();
+        let pin = reads.revision(task).unwrap();
+        let task = settled(ledger, task, &pin);
+        let registry = std::sync::Mutex::new(Sessions::open(home).unwrap());
+        let rows = [Rule {
+            on: Trigger::Settled,
+            act: Action::CloseSeat,
+            max: None,
+        }];
+        let acted = || {
+            item_pass(&registry, home, &task, &rows, false, 0, &reads, 3).unwrap();
+            !ledger.list().unwrap()[0].policy.is_empty()
+        };
+        policy_git(tree, &["commit", "--allow-empty", "-qm", "more"]);
+        assert!(!acted(), "the signal was for the commit before");
+        policy_git(tree, &["checkout", "-q", "--detach", &pin]);
+        assert!(acted(), "the read is right again");
+        let _ = registry.lock().unwrap().stop();
+    });
+}
+
+/// A sibling that grew after the pass read it counts: the item asks for its review, and no proof comes instead.
+#[test]
+fn a_review_step_reads_the_siblings_again() {
+    use crate::policy::{Action, Rule, Trigger, run::item_pass};
+    use crate::sessions::launch_plan::tests::{recording_claude, verified};
+    policy_worktree("auto", |home, ledger, task| {
+        let place = &task.place;
+        recording_claude(home);
+        verified(home, place, crate::accounts::Agent::Claude);
+        ledger
+            .set_rule(place, |p| {
+                let claude = crate::api::AgentKind::Claude;
+                p.pins.insert("reviewer".into(), claude);
+                Ok(())
+            })
+            .unwrap();
+        let tree = home.join("other");
+        let add = ["worktree", "add", "-q", "--detach", tree.to_str().unwrap()];
+        policy_git(place, &add);
+        let other = ledger.worktree_made(place, "lead", &tree, "other", 1);
+        let reads = Reads::default();
+        reads.changed(&other.unwrap());
+        let task = settled(ledger, task, &reads.revision(task).unwrap());
+        let more = "x\n".repeat(AUTO_SIBLING_MAX_LINES as usize + 1);
+        std::fs::write(tree.join("more"), more).unwrap();
+        policy_git(&tree, &["add", "more"]);
+        policy_git(&tree, &["commit", "-qm", "more"]);
+        let registry = std::sync::Mutex::new(Sessions::open(home).unwrap());
+        let rows = [Rule {
+            on: Trigger::Settled,
+            act: Action::Review,
+            max: None,
+        }];
+        item_pass(&registry, home, &task, &rows, false, 0, &reads, 3).unwrap();
+        let all = ledger.list().unwrap();
+        let now = all.iter().find(|t| t.id == task.id).unwrap();
+        let asked = now.history.iter().any(|e| e.kind == "review_requested");
+        assert!(asked && now.receipt.is_none(), "{now:?}");
+        let _ = registry.lock().unwrap().stop();
+    });
+}
+
+#[test]
 fn regression_landed_dependency_survives_pruning() {
     let home = temp_home("prune");
     let ledger = Ledger::open(&home);

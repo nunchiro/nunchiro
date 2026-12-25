@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 mod act; // the six actions, as `policy:<place>`
+pub(crate) use act::refuse_due;
 #[cfg(test)]
 pub(crate) use act::{SeatNow, closable};
 pub mod fence; // U7: outside text enters a prompt fenced, as information

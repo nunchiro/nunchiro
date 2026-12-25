@@ -242,31 +242,37 @@ pub fn row_id(work: &str, verdict: bool, protected: bool) -> &'static str {
 
 /// The row as it counts now. An error names the row: its work waits, and no other row takes its place.
 pub fn row(features: &Features, id: &str) -> Result<Row, String> {
-    let (id, models, efforts, fallback) = *shipped(id);
+    let id = shipped(id).0;
     let changed = features
         .get(&format!("{ROW_PREFIX}{id}"))
         .filter(|value| !value.is_null());
-    let (models, avoid) = match changed {
-        Some(value) => {
-            let stored = read(id, value)?;
-            (stored.models, stored.avoid)
-        }
-        None => {
-            let model = |(agent, model): &Named| Model {
-                agent: (*agent).into(),
-                model: (*model).into(),
-            };
-            (models.iter().map(model).collect(), vec![])
-        }
+    let mut row = as_shipped(id);
+    if let Some(value) = changed {
+        let stored = read(id, value)?;
+        (row.models, row.avoid, row.changed) = (stored.models, stored.avoid, true);
+    }
+    Ok(row)
+}
+
+fn as_shipped(id: &str) -> Row {
+    let (id, models, efforts, fallback) = *shipped(id);
+    let model = |(agent, model): &Named| Model {
+        agent: (*agent).into(),
+        model: (*model).into(),
     };
-    Ok(Row {
+    Row {
         id,
-        models,
-        avoid,
+        models: models.iter().map(model).collect(),
+        avoid: vec![],
         efforts,
         fallback,
-        changed: changed.is_some(),
-    })
+        changed: false,
+    }
+}
+
+/// What ordinary work falls back to. Always as shipped: a weaker default of the user must not take its place.
+pub(crate) fn order() -> Row {
+    as_shipped("other")
 }
 
 /// A value that cannot be read counts as absent: it never gives other models than the levels.

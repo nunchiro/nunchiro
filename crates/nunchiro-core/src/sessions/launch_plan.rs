@@ -22,9 +22,11 @@ use std::{
 };
 pub(super) mod metered;
 mod preview;
+mod table;
 use crate::providers::openrouter::meter;
 use preview::decide_pace;
 pub(crate) use preview::simulate;
+use table::other_maker;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -170,7 +172,7 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
         return;
     }
     let h = RoleFacts::of(req.role).harness;
-    let models = cells(s.settings.features.get(crate::team::LEVELS_KEY), h.as_str());
+    let models = table::cells(s, h.as_str());
     if let Some(existing) = world.harnesses.iter_mut().find(|x| x.harness == h) {
         existing.models = models;
     } else {
@@ -195,22 +197,8 @@ fn include_acp(s: &Sessions, req: &Request, world: &mut Supply) {
         overage: billing::Overage::Unknown,
     });
 }
-fn cells(table: Option<&Value>, name: &str) -> Vec<ModelFacts> {
-    [Level::Light, Level::Standard, Level::Deep]
-        .into_iter()
-        .map(|level| {
-            let pick = crate::team::level_pick(table, name, level);
-            ModelFacts {
-                level: Some(level),
-                model: pick.model,
-                effort: pick.effort,
-            }
-        })
-        .collect()
-}
 fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> Supply {
     let features = &s.settings.features;
-    let table = features.get(crate::team::LEVELS_KEY);
     let mut out = Supply {
         overflow: facts::overflow(features)
             .map(|config| s.worker_slots.overflow.facts(&s.home, config)),
@@ -221,7 +209,7 @@ fn supply(s: &Sessions, folder: &Path, rows: &[crate::usage::Row], now: u64) -> 
     for agent in [Agent::Claude, Agent::Codex] {
         let name = accounts::agent_name(agent);
         let harness = Harness(name.into());
-        let models = cells(table, name);
+        let models = table::cells(s, name);
         out.harnesses.push(HarnessFacts {
             harness: harness.clone(),
             models,
@@ -430,7 +418,7 @@ fn decide(
     let role = RoleFacts::of(req.role);
     let (level, _) = level_rule(s, req);
     let task = task_facts(s, req.task);
-    let cross = role.verdict && place.reviewer_family;
+    let cross = other_maker(req.task, place, role.verdict, req.protected);
     let mut asked = Asked {
         owner_move,
         level: Some(level),
@@ -501,7 +489,9 @@ fn decide(
         },
         now_ms: now,
     };
-    choose(
+    table::route(
+        s,
+        req,
         &ask,
         &Facts {
             pools: &world.pools,
@@ -569,6 +559,7 @@ pub(crate) fn explain(
             role.name
         ));
     }
+    let place = Ledger::open(home).try_place(&task.place)?;
     let req = Request {
         task,
         role: &role,
@@ -579,10 +570,9 @@ pub(crate) fn explain(
         effort: None,
         account: None,
         pin: false,
-        protected: false,
+        protected: table::protected(task, &place, role.verdict),
         key: "",
     };
-    let place = Ledger::open(home).try_place(&task.place)?;
     let rows = current_rows(registry)?;
     let s = registry
         .lock()
@@ -669,10 +659,15 @@ pub(crate) fn recover(
         placed: None,
     }))
 }
-pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> crate::api::Response {
+pub(crate) fn plan(
+    registry: &Mutex<Sessions>,
+    home: &Path,
+    mut req: Request,
+) -> crate::api::Response {
     let ledger = Ledger::open(home);
     let task = req.task;
     let place = ledger.try_place(&task.place)?;
+    req.protected = table::protected(task, &place, req.role.verdict);
     let rows = rows_for_staffing(registry, true)?;
     let mut s = registry
         .lock()
@@ -747,7 +742,7 @@ pub(crate) fn plan(registry: &Mutex<Sessions>, home: &Path, req: Request) -> cra
         .find(|p| p.id == stamp.pool && (p.auto || role.kind == AgentKind::Acp))
         .ok_or("operation not granted")?;
     let lease = reserve(&s, &pool)?;
-    let strict = role.model.is_some() || role.verdict && place.reviewer_family;
+    let strict = role.model.is_some() || other_maker(task, &place, role.verdict, req.protected);
     let pending = Pending {
         spend: metered::reserve(&s, &pool)?,
         task: task.id.clone(),
@@ -1142,7 +1137,7 @@ pub(super) fn replacement(
         pool,
         stamp: d.stamp,
         authority: d.authority,
-        strict: meta.model_strict || role.verdict && place.reviewer_family,
+        strict: meta.model_strict || other_maker(task, place, role.verdict, req.protected),
         owner_move,
         expires: Instant::now() + SLOT_LEASE,
         _lease: lease,
@@ -1154,7 +1149,7 @@ pub(crate) fn verify_reviewer(
     s: &Sessions,
     task: &Task,
     seat: &crate::ledger::Seat,
-    cross: bool,
+    place: &Place,
 ) -> Result<(), String> {
     let route = runtime_route(s, &seat.session);
     if let Some(r) = task
@@ -1181,7 +1176,8 @@ pub(crate) fn verify_reviewer(
             return Err("operation not granted".into());
         }
     }
-    if cross {
+    let protected = (task.protected_seen.as_ref()).is_some_and(|seen| !seen.files.is_empty());
+    if other_maker(task, place, true, protected) {
         let maker = seat_maker(s, seat);
         if task
             .writer_facts

@@ -280,6 +280,26 @@ fn security_review_needs_another_maker_with_the_switch_off() {
 }
 
 #[test]
+fn security_verdict_of_the_builders_maker_is_refused() {
+    let mut h = home("table-verdict", &[Agent::Claude]);
+    h.built_by(AgentKind::Claude);
+    h.cross(false);
+    let place = h.ledger.try_place(&h.task.place).unwrap();
+    let seat = crate::ledger::Seat {
+        session: "r".into(),
+        writes: false,
+        ..h.task.seats[0].clone()
+    };
+    let verdict = |h: &Home| verify_reviewer(&h.core.lock().unwrap(), &h.task, &seat, &place);
+    h.kind("code");
+    verdict(&h).unwrap();
+    for kind in ["security", "security_review"] {
+        h.kind(kind);
+        assert!(verdict(&h).is_err(), "{kind}");
+    }
+}
+
+#[test]
 fn review_path_uses_security_review() {
     let mut h = home("table-path", &[Agent::Claude, Agent::Codex]);
     h.kind("code");

@@ -269,3 +269,40 @@ fn rows_breaker_kind_change_does_not_lose_the_replacement_writer() {
         assert_eq!(after.seats.len(), 1, "{next}: {:?}", after.history);
     }
 }
+
+/// The row of the work has no model of the old writer's agent, and this work takes no other model.
+#[test]
+fn replacement_on_a_waiting_row_can_be_another_agent() {
+    use crate::api::AgentKind::{Claude, Codex};
+    use crate::sessions::launch_plan::tests::{fixture, recording_claude, verified};
+    crate::staffing::rows::ON_HERE.set(true);
+    let (home, ledger, task) = fixture("replacement-waiting-row");
+    recording_claude(&home);
+    verified(&home, &task.place, crate::accounts::Agent::Claude);
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = gone.id();
+    let _ = { gone }.wait();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.work = Some(crate::ledger::work::Work {
+                row: "research".into(),
+                by_owner: false,
+            });
+            t.replacing = Some(PendingReplace {
+                old: "stalled".into(),
+                name: "Builder".into(),
+                kind: Some(Codex),
+                proc_id: crate::proc_id::ProcId::leader(pid, Some(1)),
+                at: 1,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    replace_follow_ups(&registry, &home, crate::queue::now_ms());
+    let after = ledger.list().unwrap().remove(0);
+    let _ = registry.lock().unwrap().stop();
+    let _ = std::fs::remove_dir_all(&home);
+    let kinds: Vec<_> = after.seats.iter().map(|seat| seat.kind).collect();
+    assert_eq!(kinds, [Some(Claude)], "{:?}", after.history);
+}

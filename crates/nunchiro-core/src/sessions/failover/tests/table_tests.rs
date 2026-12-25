@@ -252,6 +252,30 @@ fn rows_breaker_reviewer_without_a_model_name_can_move() {
     }
 }
 
+/// The same for a seat that was strict before. The start names the model that the stamp names.
+#[test]
+fn strict_reviewer_without_a_model_name_moves_to_the_chosen_model() {
+    let run = Run::new("unnamed-strict", "Reviewer", "code");
+    run.seat("b", "Builder", "claude");
+    let rule = |p: &mut crate::ledger::Place| {
+        p.reviewer_family = true;
+        Ok(())
+    };
+    run.ledger.set_rule(&run.place(), rule).unwrap();
+    {
+        let mut s = run.core.lock().unwrap();
+        let meta = &mut s.entries.get_mut(&run.id).unwrap().meta;
+        (meta.model, meta.model_strict) = (None, true);
+    }
+    let asked = run.asks(Some("plan"), &models().0).map(drop);
+    assert!(asked.is_err(), "an asked model does not get this way");
+    let (plan, mut prepared) = run.planned().unwrap();
+    let chosen = &prepared.routing.as_ref().unwrap().plan.stamp.model;
+    assert_eq!(chosen.as_ref(), Some(&models().0));
+    assert_eq!(&prepared.start.model, chosen);
+    commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared).unwrap();
+}
+
 /// A Lead started Codex without a model name. Nobody knows the model, so the task must not look as if all is well.
 #[test]
 fn rows_breaker_seat_without_a_model_name_is_named_on_the_task() {

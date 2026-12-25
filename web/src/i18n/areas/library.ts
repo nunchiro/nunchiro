@@ -448,7 +448,7 @@ export const es = {
   'library.skill_changed': "La habilidad cambió. Vuelve a revisar la carpeta.",
   'library.config_changed': "La configuración cambió. Solicita otra propuesta.",
   'library.config_reason_invalid': "Indica el motivo en una línea de hasta 160 caracteres.",
-  'library.independent': "Inicia sesión con otro proveedor y confía en la carpeta o desactiva «Revisor de otra familia de modelos» en Ajustes > Proyectos, en la página del proyecto.",
+  'library.independent': "Inicia sesión con otro proveedor y confía en la carpeta o desactiva “Revisor de otra familia de modelos” en Ajustes > Proyectos, en la página del proyecto.",
   'library.title': "Biblioteca de habilidades",
   'library.roots': "Carpetas de habilidades",
   'library.full': "Alcance completo",

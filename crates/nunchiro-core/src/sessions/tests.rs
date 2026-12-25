@@ -3600,10 +3600,10 @@ fn n6_a_codex_session_is_titled_by_its_first_own_message() {
         user("Reply with only the word pong."),
     ];
     assert_eq!(
-        codex_title(&records).as_deref(),
+        codex_title(&records, false).as_deref(),
         Some("Reply with only the word pong.")
     );
-    assert_eq!(codex_title(&records[..1]), None);
+    assert_eq!(codex_title(&records[..1], false), None);
 }
 #[test]
 fn auto_title_cuts_at_a_word_and_skips_non_prompts() {

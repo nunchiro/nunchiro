@@ -508,7 +508,11 @@ impl Sessions {
             if ready { "attempting" } else { "queued" },
         )?;
         if ready {
-            let row = role_skills::headed(self, id, send.clone())?;
+            let Some(row) = role_skills::next(self, id, &send.id) else {
+                send.status = "queued".into(); // held with its reason, as any other row
+                self.finish_send(id, &send.id, &send.status)?;
+                return Ok(Reply::Delivery { send });
+            };
             let result = self.write_send(id, &row);
             if interrupt && result.is_ok() {
                 self.interrupted(id)?;

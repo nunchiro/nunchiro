@@ -69,7 +69,8 @@ pub(super) struct SendQueueMeta {
     /// Why a row (by send id) cannot go in with the skills of the session's role (`role_skills::headed`). It waits until
     /// the user chose them again.
     pub(super) role_holds: BTreeMap<String, String>,
-    /// Rows (send id) on which the core put that text in front.
+    /// Rows (send id) on which the core put that text in front. In memory only: a restart cancels every row
+    /// (`cancel_queue`), so none that has the text goes out after it.
     pub(super) role_rows: BTreeSet<String>,
 }
 

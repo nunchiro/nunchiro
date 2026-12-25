@@ -359,10 +359,15 @@ pub(super) fn assign_seat(
     )?;
     let (running, known) = super::record::seat_facts(&sessions, &task, session);
     let live = |s: &str| running.contains(s);
-    // A role named with the request, as `task staff` names it. It gives no right that the launch does not have.
-    let role = crate::roles::Roles::open(sessions.home()).get(named);
-    let role = role.filter(|r| !r.coordinates);
-    let task = match role.as_ref().filter(|r| r.writes == writes) {
+    // A role named with the request, as `task staff` names it. It gives no right that the launch does not have. Roles
+    // that cannot be read refuse here, before the seat is written.
+    let mut roles = crate::roles::Roles::open(sessions.home())
+        .list()?
+        .into_iter();
+    let named = named.to_lowercase();
+    let role =
+        roles.find(|r| r.name.to_lowercase() == named && !r.coordinates && r.writes == writes);
+    let task = match &role {
         Some(r) => {
             let (name, verdict) = (r.name.to_lowercase(), (!writes).then_some(r.verdict));
             ctx.ledger.seat_with_role_verdict(

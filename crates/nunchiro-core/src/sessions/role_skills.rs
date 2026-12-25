@@ -39,7 +39,9 @@ pub(super) fn carry(sessions: &mut Sessions, id: &str, role: &str) -> Result<(),
     };
     let plain = ["builder", "reader", "reviewer"].contains(&role);
     let label = entry.meta.label.split_once('·').filter(|_| plain);
+    // Not a role that the seat itself did not get, because it writes and the session does not, or the other way round.
     let named = label.and_then(|n| find(n.0));
+    let named = named.filter(|r| r.writes == (role == "builder"));
     let keep = plain && named.is_none();
     let Some(role) = named.or_else(|| find(role)) else {
         return Ok(());
@@ -67,6 +69,7 @@ pub(super) fn carry_child(sessions: &mut Sessions, id: &str, role: &str) {
 /// conversation has the seat already; a new one gets the same skills, as they were chosen then, once more.
 pub(super) fn follow(sessions: &mut Sessions, seat: Option<RoleSeat>, id: &str) {
     let entry = sessions.entries.get_mut(id).filter(|e| !hat(e));
+    let seat = seat.filter(|seat| !seat.skills.is_empty());
     let (Some(seat), Some(entry)) = (seat, entry) else {
         return;
     };
@@ -109,10 +112,11 @@ pub(super) fn due(sessions: &Sessions, id: &str, submit: bool, text: &str) -> bo
         && !command(text)
         && seat(sessions, id).is_some_and(|seat| seat.due)
 }
-/// `!…`, or `/name`: a second `/` in the first word makes it a path.
+/// `!…`, or `/name`: a second `/` in the first word makes it a path, and `![` starts a picture.
 fn command(text: &str) -> bool {
     let word = text.split_whitespace().next().unwrap_or_default();
-    word.starts_with('!') || word.starts_with('/') && !word[1..].contains('/')
+    word.starts_with('!') && !word.starts_with("![")
+        || word.starts_with('/') && !word[1..].contains('/')
 }
 /// Why the queued row `send` cannot go in with the text of the role; nothing once the text went in with another.
 pub(super) fn hold<'a>(sessions: &'a Sessions, id: &str, send: &str) -> Option<&'a String> {
@@ -120,28 +124,38 @@ pub(super) fn hold<'a>(sessions: &'a Sessions, id: &str, send: &str) -> Option<&
     sessions.send_meta.role_holds.get(send)
 }
 
-/// The row at `at` as the delivery writes it; nothing when it has to wait, with the reason (`hold`).
-pub(super) fn next(sessions: &mut Sessions, id: &str, at: usize) -> Option<Headed> {
-    let row = sessions.entries[id].meta.send_queue[at].clone();
-    let send = row.id.clone();
+/// The row `send` as the delivery writes it; nothing when it has to wait, with the reason (`hold`).
+pub(super) fn next(sessions: &mut Sessions, id: &str, send: &str) -> Option<Headed> {
+    let mut queue = sessions.entries[id].meta.send_queue.iter();
+    let row = queue.find(|row| row.id == send)?.clone();
     let row = headed(sessions, id, row);
     row.map_err(|why| {
-        sessions.send_meta.role_holds.insert(send, why);
+        sessions.send_meta.role_holds.insert(send.into(), why);
         sessions.changed();
     })
     .ok()
+}
+/// The sender's own words of a row, without the text that the core put in front of them.
+pub(super) fn words<'a>(sessions: &Sessions, send: &'a Send) -> &'a str {
+    match sessions.send_meta.role_rows.contains(&send.id) {
+        true => role_skills::without_head(&send.content),
+        false => &send.content,
+    }
 }
 /// The row with the text of the role in front when that is due: once, also for a row that was tried before
 /// (`role_rows`). Nothing is taken off any other row: words that look like the text are the sender's own. An error leaves
 /// the row as it is.
 pub(super) fn headed(sessions: &mut Sessions, id: &str, mut send: Send) -> Result<Headed, String> {
     let Some(seat) = seat(sessions, id) else {
+        // The user took every skill away after this row had the text.
+        if sessions.send_meta.role_rows.contains(&send.id) {
+            send.content = words(sessions, &send).into();
+            sessions.send_meta.role_rows.remove(&send.id);
+            to_queue(sessions, id, &send);
+        }
         return Ok(Headed(send));
     };
-    let words = match sessions.send_meta.role_rows.contains(&send.id) {
-        true => role_skills::without_head(&send.content),
-        false => &send.content,
-    };
+    let words = words(sessions, &send);
     let content = if due(sessions, id, send.submit, words) {
         let mut text = role_skills::head(&sessions.home, &seat.role, &seat.skills)?;
         // A row that starts with this very text (sent again after a restart, or pasted) has it already.
@@ -176,14 +190,23 @@ pub(super) fn to_queue(sessions: &mut Sessions, id: &str, send: &Send) {
     }
 }
 
-/// The user chose the skills of `role` again: a session that waits for its first message takes them. Every held row is
-/// looked at again, whatever its role is called now: the choice may have repaired its copy.
+/// The user chose the skills of `role` again: a session that waits for its first message takes them, or none when the
+/// role has no more. One whose text is in the box already keeps what that text says. Every held row is looked at again,
+/// whatever its role is called now: the choice may have repaired its copy.
 pub(super) fn chosen(sessions: &mut Sessions, role: &str, skills: &RoleSkills) {
     for entry in sessions.entries.values_mut() {
-        let seat = entry.meta.role_skills.as_mut();
-        if let Some(seat) = seat.filter(|s| s.due && same(&s.role, role)) {
-            seat.skills = skills.clone();
-            seat.due = !skills.is_empty();
+        let meta = &mut entry.meta;
+        let rows = &sessions.send_meta.role_rows;
+        let in_box = |s: &Send| s.status == "attempting" && rows.contains(&s.id);
+        if meta.send_queue.iter().any(in_box) {
+            continue;
+        }
+        let waits = |s: &mut RoleSeat| s.due && same(&s.role, role);
+        if let Some(seat) = meta.role_skills.take_if(waits)
+            && !skills.is_empty()
+        {
+            let skills = skills.clone();
+            meta.role_skills = Some(RoleSeat { skills, ..seat });
         }
     }
     sessions.send_meta.role_holds.clear();

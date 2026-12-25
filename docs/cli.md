@@ -1525,7 +1525,8 @@ line for each other skill in front of its first message, once: a worker, a revie
 a hand-off to one. After a change of account or of the agent, a new conversation gets the same texts again. They are
 words of a message and give no right, tool or folder. When a kept copy was changed or cannot be read, or the message is
 too long together with the texts, the message waits in the queue with the reason (`send_waits`) and goes after the user
-chose the skills again; a start by `task staff` or `task review` is refused before a process runs. A command (`!…`, or
+chose the skills again; a start by `task staff` or `task review` is refused before a process runs. A review brief that
+does not fit into 64 KiB together with the skills is shortened, as a brief over 64 KiB is today. A command (`!…`, or
 `/name` with no second `/` in its first word) goes in as it is, and so do keys typed directly in the terminal (also
 `session send-text`); the texts then go with the next message that is a row in the queue. After `/clear` the new
 conversation gets the texts again, after `/compact` it does not.

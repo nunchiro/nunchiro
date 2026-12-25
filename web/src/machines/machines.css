@@ -336,11 +336,14 @@
 
 /* Settings > Projects: Machines section. */
 .mach-across { display: inline-flex; align-items: center; gap: var(--sp-6); margin: 0 0 var(--sp-8); font-size: var(--fs-13); color: var(--muted); }
-.mach-folders { padding: var(--sp-8) 0; }
+.mach-folders { padding: var(--sp-8) var(--row-px) var(--sp-12); }
 .mach-fhead { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: 0 0 var(--sp-6); }
 .mach-ftable { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
 .mach-ftable th, .mach-ftable td { padding: var(--sp-4) var(--sp-8); border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
-.mach-ftable th { font-weight: 600; white-space: nowrap; }
+.mach-ftable th { padding-inline-start: 0; font-weight: 600; white-space: nowrap; }
+.mach-ftable td:last-child { padding-inline-end: 0; }
+.settings[role='region'] .pj-one .mach-coll { margin: 0; padding: var(--sp-8) var(--row-px); }
+.settings[role='region'] .pj-one .mach-cbody { padding: 0 var(--row-px) var(--sp-12); }
 .mach-ftable td.mut { color: var(--muted); }
 .mach-facts { text-align: right; white-space: nowrap; }
 .mach-choose { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-8); margin: var(--sp-8) 0 0; }

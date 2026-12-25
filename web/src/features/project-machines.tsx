@@ -1,7 +1,7 @@
 // Settings > Projects, the one home of a project's folders on each machine and of `Runs on`. Machines shows only a
 // read-only count. `Config.projects` stays the one store that grants a start in a folder: a found folder is never
 // mapped until the owner presses `Use this folder`.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CoreClient, FolderProbeResult } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
@@ -84,7 +84,7 @@ export function FolderChip({ t, state }: { t: T; state: FolderState }) {
 
 /** One project's `Machines` section: `Runs on`, the `Folders` table with `Find folders`, and `Needs`. Absent with no
  *  linked machine. */
-export function ProjectMachines({ core, t, project }: { core: CoreClient; t: T; project: string }) {
+export function ProjectMachines({ core, t, project, home }: { core: CoreClient; t: T; project: string; home: ReactNode }) {
   const fleet = useFleetHere(core, t);
   const [place, setPlace] = useState<Place>({});
   const [found, setFound] = useState<Record<string, string[]>>({});
@@ -200,6 +200,7 @@ export function ProjectMachines({ core, t, project }: { core: CoreClient; t: T; 
                   {f.state === 'ready' && f.source === 'auto' && <small className="mach-quiet"> {t('machineUi.matchedAtLink')}</small>}
                 </td>
                 <td className="mach-facts">
+                  {m.local && home}
                   {f.state === 'found' && <button type="button" className="btn" disabled={busy} onClick={() => void folderSet(m.alias!, f.path!)}>{t('machineUi.useFolder')}</button>}
                   {['no_folder', 'several', 'different_repo', 'removed'].includes(f.state) && <button type="button" className="btn" onClick={() => setChoosing({ alias: m.alias!, path: f.paths?.[0] ?? '' })}>{t('machineUi.choose')}</button>}
                   {f.state === 'ready' && !m.local && <>

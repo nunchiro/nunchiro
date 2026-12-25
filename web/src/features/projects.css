@@ -187,6 +187,9 @@
 .settings[role='region'] .sbody .pj-one:not(:has([data-sfilter])) .pj-off {
   display: none;
 }
+.settings[role='region'] .pj-one textarea:placeholder-shown {
+  overflow: hidden; /* an empty box draws no scroll bars */
+}
 .pj-banner {
   display: flex;
   align-items: center;

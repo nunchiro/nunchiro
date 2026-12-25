@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { expect, openWindow, test, type Core } from './fixtures';
 import type { Page } from '@playwright/test';
 import { owner } from './leader-990';
+import { localProject, mockMachines, row as machine } from './machines-mock';
 import { goPage, projectTab } from './settings-nav';
 import { openSettings } from './settings-modal';
 
@@ -111,4 +112,37 @@ test('project_merge_ask_is_one_control: a choice sets both stored rules, the not
   await expect.poll(rules).toEqual([true, true]);
   await row.getByRole('button', { name: /Reset/ }).click();
   await expect.poll(rules).toEqual([true, false]);
+});
+
+test('project_machines_card_is_aligned: with a linked machine the folder of this Mac is in the Machines card, and all its parts start where the rows start', async ({ app, core }) => {
+  const dir = localProject(core);
+  await mockMachines(app, [machine('macbook', 'up', { projects: { [dir]: '/srv/demo' } })]);
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'projects');
+  await app.locator('.pj-open').first().click();
+  const card = one(app).getByRole('region', { name: 'Machines', exact: true });
+  await expect(card.getByRole('row', { name: /This Mac/ }).getByRole('button', { name: 'Copy path' })).toBeVisible();
+  await expect(one(app).locator('[data-row="projects.folder"]')).toHaveCount(0);
+  await card.locator('.mach-coll').click();
+  const starts = await card.evaluate((el) => {
+    const textLeft = (sel: string) => {
+      const range = document.createRange();
+      range.selectNodeContents(el.querySelector(sel)!);
+      return Math.round(range.getBoundingClientRect().left);
+    };
+    return ['.srow .snm', '.mach-fhead .mach-help', '.mach-ftable th', '.mach-coll', '.mach-cbody .mach-help'].map(textLeft);
+  });
+  expect(new Set(starts).size, starts.join()).toBe(1);
+});
+
+test('project_script_boxes_have_no_scroll_bars_when_empty', async ({ app, core }) => {
+  await openProject(app, core);
+  const wt = await projectTab(app, 'Worktrees');
+  for (const name of ['Setup script', 'Cleanup script']) {
+    const box = wt.getByLabel(name, { exact: true });
+    await expect(box).toHaveValue('');
+    await expect(box).toHaveCSS('overflow', 'hidden');
+    expect(await box.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth), name).toBe(true);
+  }
 });

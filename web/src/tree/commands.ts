@@ -3,7 +3,7 @@
 import type { Command } from '../keys';
 import { FILING, FOLDER, SURFACES } from '../menu/surfaces';
 import { askAddProject } from '../NewSession';
-import { EXPAND_ALL, projectName } from '../tree';
+import { EXPAND_ALL, pinEdit, projectName } from '../tree';
 import type { Session } from '../types';
 import { moveProject } from './dragProject';
 import { enT, type ProjectTree, type T } from './state';
@@ -46,7 +46,7 @@ export function projectCommands(pt: ProjectTree, current: Session | null, sessio
   return [
     { id: 'group.move', title: t('tree.group.move'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'move', project: p })) },
     { id: 'group.create', title: t('tree.group.new'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'create', project: p })) },
-    { id: 'project.pin', title: t(shownPinned ? 'tree.unpin' : 'tree.pin'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => void pt.edit({ op: 'pin', project: p, pinned: !pt.tree.pins.includes(p) })) },
+    { id: 'project.pin', title: t(shownPinned ? 'tree.unpin' : 'tree.pin'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => void pt.edit(pinEdit(p, !pt.tree.pins.includes(p)))) },
     { id: 'project.rename', title: t('tree.project.rename'), enabled: !!shown, why: noProject, enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'name', project: p })) },
     // Look 1117 v12 Home S3-3: Home is no project in the tree; its palette row offered "Remove 'home' from the tree?".
     { id: 'project.remove', title: t('tree.project.remove'), enabled: !!shown && shown !== home && !sessions.some((s) => s.project === shown && s.machine), why: !shown ? noProject : shown === home ? t('palette.why.home') : t('palette.why.remoteSessions'), enabledFor: some, run: onProject((p) => pt.setAsk({ kind: 'remove', project: p })) },

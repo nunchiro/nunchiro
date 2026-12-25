@@ -31,6 +31,7 @@ declare module '../index' {
     'projectsPage.name': true;
     'projectsPage.nameDesc': true;
     'projectsPage.icon': true;
+    'projectsPage.pinDesc': true;
     'projectsPage.iconDesc': true;
     'projectsPage.iconPick': true;
     'projectsPage.folder': true;
@@ -93,6 +94,7 @@ export const en = {
   'projectsPage.name': 'Name',
   'projectsPage.nameDesc': 'Shown in the tree and on tabs. Empty returns to the folder name.',
   'projectsPage.icon': 'Icon',
+  'projectsPage.pinDesc': 'Keeps the project at the top of the tree, or of its group.',
   'projectsPage.iconDesc': 'A PNG, JPEG or SVG image up to 256 KB, shown beside the project in the tree.',
   'projectsPage.iconPick': 'Choose image…',
   'projectsPage.folder': 'Folder',

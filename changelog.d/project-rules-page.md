@@ -1,0 +1,3 @@
+- The page of a project in Settings > Projects has three tabs: General, Worktrees, and Lead and rules. The rules of a project moved there from Staffing; your settings stay as they are.
+- "Ask me before a merge" is one control: Default branch, Every merge or Never. The line under it says what happens.
+- You can pin a project on its page. The project list names the machine when two projects have the same name.

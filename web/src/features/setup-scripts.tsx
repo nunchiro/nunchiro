@@ -63,7 +63,7 @@ export function SetupScripts({ t, project }: { t: T; project: string }) {
         extra={
           <>
             <ErrorLine t={t} error={error} retry={retry} className="err" />
-            <Script key={`s-${project}`} setting="setupScript" label={t('field.setupScript')} value={v.setup} onSave={(setup) => save({ setup })} />
+            <Script key={`s-${project}`} setting="setupScript" label={t('field.setupScript')} placeholder="pnpm install" value={v.setup} onSave={(setup) => save({ setup })} />
           </>
         }
       />

@@ -19,13 +19,14 @@ import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newD
 import { LeadCard } from '../lead/LeadCard';
 import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
 import { tasksChanged } from '../lead/tasks';
+import { multiMachine } from '../machines/fleet';
 import { PageTabs } from '../settings/shell/PageTabs';
-import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
+import { Reset, Row, Sec, Select, Switch, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
-import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
+import { basename, EMPTY_TREE, pinEdit, projectName, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
 import { iconChanged, pickIcon, ProjectIcon } from '../tree/ProjectTools';
 import type { TreeState } from '../types';
@@ -315,6 +316,9 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
   const [off] = useFeatureSetting(AGENTS_OFF);
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
   const [iconError, setIconError] = useState('');
+  const [pinError, setPinError] = useState('');
+  const fleet = useFleetHere(core, t);
+  const linked = !!fleet && multiMachine(fleet.machines); // the folder of this Mac is then a row of the Machines card
   const file = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLButtonElement>(null);
   useEffect(() => top.current?.focus(), [project]);
@@ -322,6 +326,11 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
     core.treeEdit({ op: 'project_name', project, name: next }).then(
       (now) => (window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now })), null),
       (e) => plainError(t, e),
+    );
+  const pin = (pinned: boolean) =>
+    void core.treeEdit(pinEdit(project, pinned)).then(
+      (now) => (setPinError(''), window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now }))),
+      (e) => setPinError(plainError(t, e)),
     );
   const mine = stored.projects[project] ?? {};
   const clear = (kind: AgentCli) => {
@@ -343,6 +352,20 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
     <button type="button" className={primary ? 'btn p' : 'btn'} onClick={locate}>
       {t('projectsPage.locate')}
     </button>
+  );
+  const folderButtons = (
+    <>
+      <button type="button" className="btn pj-ghost" onClick={() => void copyText(project)}>
+        {t('projectsPage.copyPath')}
+      </button>
+      {folder === 'missing'
+        ? locateButton()
+        : '__TAURI_INTERNALS__' in window && (
+            <button type="button" className="btn" disabled={folder !== 'ok'} onClick={() => void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(project)).catch(() => {})}>
+              {t('projectsPage.reveal')}
+            </button>
+          )}
+    </>
   );
   const rules = { core, t, project, sessions: ctx.sessions ?? [] };
   const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
@@ -411,31 +434,27 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
             }
           />
           <Row
-            setting="projects.folder"
-            label={t('projectsPage.folder')}
-            desc={
-              <span className={folder === 'missing' ? 'pj-gone' : undefined}>
-                <code>{tilde(project)}</code>
-                {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
-              </span>
-            }
-            control={
-              <>
-                <button type="button" className="btn pj-ghost" onClick={() => void copyText(project)}>
-                  {t('projectsPage.copyPath')}
-                </button>
-                {folder === 'missing'
-                  ? locateButton()
-                  : '__TAURI_INTERNALS__' in window && (
-                      <button type="button" className="btn" disabled={folder !== 'ok'} onClick={() => void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(project)).catch(() => {})}>
-                        {t('projectsPage.reveal')}
-                      </button>
-                    )}
-              </>
-            }
+            setting="projects.pin"
+            label={t('tree.pin')}
+            desc={t('projectsPage.pinDesc')}
+            extra={<ErrorLine t={t} error={pinError} className="err" />}
+            control={<Switch checked={tree.pins.includes(project)} label={t('tree.pin')} onChange={pin} />}
           />
+          {!linked && (
+            <Row
+              setting="projects.folder"
+              label={t('projectsPage.folder')}
+              desc={
+                <span className={folder === 'missing' ? 'pj-gone' : undefined}>
+                  <code>{tilde(project)}</code>
+                  {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
+                </span>
+              }
+              control={folderButtons}
+            />
+          )}
         </Sec>
-        <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} />
+        <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} home={folderButtons} />
         <Sec
           id="h-pj-sessions"
           title={t('projectsPage.card.yourSessions')}

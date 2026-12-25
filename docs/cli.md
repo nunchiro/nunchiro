@@ -1387,7 +1387,8 @@ single digest notice.
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
-file back). `.nunchiro/playbook.toml` and the project notes (exactly `.nunchiro/notes/decisions.md`, `roadmap.md`
+file back). Settings shows `main-ask` ("Into main: ask me") and `merge-ask` ("Task work: ask me") as one control, "Ask me
+before a merge". `.nunchiro/playbook.toml` and the project notes (exactly `.nunchiro/notes/decisions.md`, `roadmap.md`
 and `progress.md`) are the only files of the project a clean check (the automatic pull, a judge's tree) leaves aside.
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
   review must still have passed and the place must have a judge (the one set with `judge` below, else the project's

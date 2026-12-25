@@ -47,6 +47,18 @@ impl Pair {
             clock,
         }
     }
+    /// The core starts again; the times after it are later than its start.
+    fn restart(&mut self) {
+        self.f.core.queue.flush().unwrap();
+        self.f.core.queue = queue::Queue::open(&self.f.home).unwrap();
+        self.clock = queue::now_ms() + 1_000;
+    }
+    /// Turn `turn` ended with no words.
+    fn silent(&self, turn: u64, why: &str) {
+        let queue = &self.f.core.queue;
+        assert_eq!(queue.attention(&self.worker).completion_seq, turn, "{why}");
+        assert_eq!(queue.said(&self.worker, turn), None, "{why}");
+    }
     /// A later time (ms) on each call, always in the past.
     fn at(&mut self) -> u64 {
         self.clock += 100;
@@ -725,8 +737,7 @@ fn a_turn_read_after_a_restart_does_not_tell_its_words_twice() {
     let (a, b) = (p.at(), p.at());
     p.stop("p1", Some("old words"));
     assert_eq!(p.line(), with("old words"));
-    p.f.core.queue.flush().unwrap();
-    p.f.core.queue = queue::Queue::open(&p.f.home).unwrap();
+    p.restart();
     p.records(&[
         user(a, "u1"),
         said(b, "m1", Some("old words"), Some("end_turn")),
@@ -734,7 +745,6 @@ fn a_turn_read_after_a_restart_does_not_tell_its_words_twice() {
     assert_eq!(p.f.core.queue.attention(&p.worker).completion_seq, 2);
     assert_eq!(p.f.core.queue.said(&p.worker, 2), None);
     // The next real turn has its words.
-    p.clock = queue::now_ms() + 1_000;
     p.prompt("p2");
     p.stop("p2", Some("new words"));
     assert_eq!(p.f.core.queue.said(&p.worker, 3), Some("new words"));
@@ -791,4 +801,222 @@ fn a_command_that_becomes_a_turn_has_its_words() {
         said(d, "m2", Some("new words"), Some("end_turn")),
     ]);
     assert_eq!(p.line(), with("new words"));
+}
+
+// Repairs 3: what the outside check found.
+
+/// Turn 1 is told by its records. Its prompt hook comes late, the core starts again, and its Stop hook comes.
+#[test]
+fn a_restart_between_two_late_hooks_does_not_tell_the_words_twice() {
+    let mut p = Pair::new("restart-hooks", AgentKind::Claude);
+    let (asked, a, b, stopped) = (p.at(), p.at(), p.at(), p.at());
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", Some("old words"), Some("end_turn")),
+    ]);
+    assert_eq!(p.line(), with("old words"));
+    let go = json!({"prompt_id": "p1", "prompt": "go"});
+    p.hook_at(asked, &store::new_id().unwrap(), "UserPromptSubmit", go);
+    p.restart();
+    let end = stop("p1", Some("old words"));
+    p.hook_at(stopped, &store::new_id().unwrap(), "Stop", end);
+    p.silent(2, "the late Stop hook");
+}
+
+/// A command that became turn 1 is read late, the core starts again, and turn 1's last record is read.
+#[test]
+fn a_late_command_across_a_restart_does_not_tell_the_words_twice() {
+    let mut p = Pair::new("restart-command", AgentKind::Claude);
+    p.prompt("p1");
+    let (a, b) = (p.at(), p.at());
+    p.stop("p1", Some("old words"));
+    assert_eq!(p.line(), with("old words"));
+    let review = "<command-name>/review</command-name>";
+    p.records(&[system(a, "local_command", review)]);
+    p.restart();
+    p.records(&[said(b, "m1", Some("old words"), Some("end_turn"))]);
+    p.silent(2, "the late record");
+}
+
+/// What the words need is memory only: an event that changes nothing else writes no file, as before the words.
+#[test]
+fn the_times_of_the_words_write_no_file() {
+    use std::os::unix::fs::MetadataExt;
+    let mut p = Pair::new("no-save", AgentKind::Claude);
+    p.prompt("p1");
+    let (first, asked, now) = (p.clock, p.at(), p.at());
+    let tool = json!({"tool_name": "Read", "tool_use_id": "c1"});
+    p.hook_at(now, &store::new_id().unwrap(), "PreToolUse", tool);
+    // Each save puts a new file in the place of the old one.
+    let written = |p: &Pair| fs::metadata(p.f.home.join("queue.json")).unwrap().ino();
+    let before = written(&p);
+    let again = json!({"prompt_id": "p1", "at": asked});
+    let queue = &mut p.f.core.queue;
+    (queue.observe(&p.worker, "UserPromptSubmit", &again, "transcript", now)).unwrap();
+    assert_eq!(written(&p), before, "a later time of the same prompt");
+    p.restart();
+    let before = written(&p);
+    let again = json!({"prompt_id": "p1", "at": first});
+    let queue = &mut p.f.core.queue;
+    (queue.observe(&p.worker, "UserPromptSubmit", &again, "transcript", now)).unwrap();
+    assert_eq!(written(&p), before, "a prompt read again after a start");
+}
+
+/// Turn 1 ends in every way that is no Stop of its own, then its records are read.
+#[test]
+fn every_end_of_a_turn_counts_before_its_late_records() {
+    for end in ["task", "interrupt", "command", "tick", "deadline", "prompt"] {
+        let mut p = Pair::new(&format!("end-{end}"), AgentKind::Claude);
+        let slash = matches!(end, "command" | "deadline");
+        let go = json!({"prompt_id": "p1", "prompt": if slash { "/review" } else { "go" }});
+        p.hook("UserPromptSubmit", go);
+        let (a, b) = (p.at(), p.at());
+        if matches!(end, "task" | "tick" | "prompt") {
+            let mut held = stop("p1", Some("old words"));
+            held["background_tasks"] = json!([{"id": "b1", "status": "running"}]);
+            p.hook("Stop", held);
+        }
+        let now = p.at();
+        let queue = &mut p.f.core.queue;
+        let live = std::collections::BTreeSet::from([p.worker.clone()]);
+        match end {
+            "task" => p.hook_at(
+                now,
+                &store::new_id().unwrap(),
+                "SubagentStop",
+                json!({"agent_id": "b1"}),
+            ),
+            "interrupt" => {
+                (queue.observe(&p.worker, "Interrupted", &json!({}), "hook", now)).unwrap()
+            }
+            "command" => {
+                (queue.observe(&p.worker, "CommandDone", &json!({}), "hook", now)).unwrap()
+            }
+            // Its own prompt record names another turn, so it ends the held one.
+            "prompt" => {}
+            _ => queue.tick(now + 200_000, u64::MAX, &live).unwrap(),
+        }
+        if end != "prompt" {
+            p.silent(1, end);
+        }
+        p.records(&[
+            user(a, "u1"),
+            said(b, "m1", Some("old words"), Some("end_turn")),
+        ]);
+        p.silent(2, end);
+    }
+}
+
+/// The thinking of m1 ended turn 1; its text comes after the prompt of turn 2, and is written after it too.
+#[test]
+fn a_message_that_ended_a_turn_gives_the_next_one_nothing() {
+    let mut p = Pair::new("one-id", AgentKind::Claude);
+    let (a, b) = (p.at(), p.at());
+    p.records(&[user(a, "u1"), said(b, "m1", None, Some("end_turn"))]);
+    p.prompt("p2");
+    let c = p.at();
+    p.records(&[said(c, "m1", Some("first words"), Some("end_turn"))]);
+    p.silent(2, "the text of m1");
+    p.prompt("p3");
+    p.stop("p3", Some("third words"));
+    assert_eq!(p.line(), with("third words"));
+}
+
+/// A prompt of the same millisecond as the last end may be older than it.
+#[test]
+fn a_prompt_at_the_time_of_the_last_end_is_not_newer() {
+    let mut p = Pair::new("same-ms", AgentKind::Claude);
+    p.prompt("p1");
+    p.stop("p1", Some("first words"));
+    let (asked, id) = (p.clock, store::new_id().unwrap());
+    p.hook_at(asked, &id, "UserPromptSubmit", json!({"prompt_id": "p2"}));
+    p.stop("p2", Some("other words"));
+    p.silent(2, "in doubt");
+}
+
+/// The net under the rules: the same words as the last ones do not come again. The lines themselves stay: one for each
+/// turn, at the same look of the core.
+#[test]
+fn the_same_words_do_not_come_twice_in_a_row() {
+    let walk = |name: &str, texts: [&str; 4]| {
+        let mut p = Pair::new(name, AgentKind::Claude);
+        let mut lines = vec![];
+        for (n, text) in texts.into_iter().enumerate() {
+            p.prompt(&format!("p{n}"));
+            assert!(p.lines().is_empty(), "turn {n} runs");
+            p.stop(&format!("p{n}"), Some(text));
+            lines.push((p.line(), p.made()));
+        }
+        lines
+    };
+    let same = walk("same-words", ["Done.", "Done.", "Done.", "More."]);
+    let other = walk("other-words", ["One.", "Two.", "Three.", "Four."]);
+    let texts: Vec<&str> = same.iter().map(|(l, _)| l.as_str()).collect();
+    let (done, more) = (with("Done."), with("More."));
+    assert_eq!(texts, [done.as_str(), PLAIN, PLAIN, more.as_str()]);
+    let made = |lines: &[(String, usize)]| lines.iter().map(|l| l.1).collect::<Vec<_>>();
+    assert_eq!(made(&same), made(&other));
+}
+
+/// A message with a secret anywhere in it has no words: no part of it can be trusted to be clean.
+#[test]
+fn a_message_with_a_secret_is_not_quoted() {
+    // Built at run time so that no secret scanner flags the fixture.
+    let word = "hunter2hunter2";
+    let token = format!("gh{}{}", "p_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let key = |end: &str| format!("-----{end} {} KEY-----", "PRIVATE");
+    let (begin, end, body) = (key("BEGIN"), key("END"), "MIIEvQIBADANBgkqhkiG9w0BAQEF");
+    let long = format!("{body}\n").repeat(200);
+    let mut shown = vec![];
+    for (name, text) in [
+        ("first line", format!("password={word} is set")),
+        ("later line", format!("Ready.\npassword={word}")),
+        (
+            "after the cut",
+            format!("Ready.\n{}{token}", "a ".repeat(3000)),
+        ),
+        ("label on a fence", format!("```password:\n{word}\n```")),
+        (
+            "label on a tilde fence",
+            format!("~~~ password:\n{word}\n~~~"),
+        ),
+        (
+            "label, then a fence",
+            format!("Password:\n```\n{word}\n```"),
+        ),
+        (
+            "key begins on a fence",
+            format!("```{begin}\n{body}\n{end}\n```"),
+        ),
+        ("key ends on a fence", format!("{begin}\n{body}\n```{end}")),
+        (
+            "only its end, on a fence",
+            format!("{body}\n{body}\n```{end}"),
+        ),
+        ("key with \\r\\n", format!("{begin}\r\n{body}\r\n{end}\r\n")),
+        ("end with \\r\\n", format!("{body}\r\n{body}\r\n{end}\r\n")),
+        ("label with \\r\\n", format!("password:\r\n{word}\r\n")),
+        ("label with \\r", format!("password:\r{word}")),
+        ("long key", format!("{begin}\n{long}{end}")),
+        ("end of a long key", format!("{long}{end}")),
+        (
+            "address",
+            format!("Ready.\npostgres://app:{word}@db.local/x"),
+        ),
+        (
+            "bold address",
+            format!("Ready.\npostgres://app:**{word}**@db.local/x"),
+        ),
+        ("bold", format!("Ready.\n**Password:** {word}")),
+        ("bold with __", format!("Ready.\n__Password:__ {word}")),
+        (
+            "unseen",
+            format!("Ready.\n{}\u{200b}{}", &token[..9], &token[9..]),
+        ),
+    ] {
+        if let Some(words) = crate::ledger::redact::first_words(&text) {
+            shown.push((name, words.chars().take(40).collect::<String>()));
+        }
+    }
+    assert!(shown.is_empty(), "{shown:#?}");
 }

@@ -907,6 +907,19 @@ fn every_end_of_a_turn_counts_before_its_late_records() {
     }
 }
 
+/// A prompt that ends a held turn is newer than that end: its own turn has its words.
+#[test]
+fn the_turn_after_a_held_one_has_its_words() {
+    let mut p = Pair::new("after-held", AgentKind::Claude);
+    p.prompt("p1");
+    let mut held = stop("p1", Some("Build started."));
+    held["background_tasks"] = json!([{"id": "b1", "status": "running"}]);
+    p.hook("Stop", held);
+    p.prompt("p2");
+    p.stop("p2", Some("second words"));
+    assert_eq!(p.line(), with("second words"));
+}
+
 /// The thinking of m1 ended turn 1; its text comes after the prompt of turn 2, and is written after it too.
 #[test]
 fn a_message_that_ended_a_turn_gives_the_next_one_nothing() {
@@ -932,6 +945,21 @@ fn a_prompt_at_the_time_of_the_last_end_is_not_newer() {
     p.hook_at(asked, &id, "UserPromptSubmit", json!({"prompt_id": "p2"}));
     p.stop("p2", Some("other words"));
     p.silent(2, "in doubt");
+}
+
+/// While turn 3 runs, the record that ended turn 1 is read. Its words are not the last ones, so only its time stops them.
+#[test]
+fn an_answer_from_two_turns_ago_does_not_come_back() {
+    let mut p = Pair::new("two-ago", AgentKind::Claude);
+    p.prompt("p1");
+    let b = p.at();
+    p.stop("p1", Some("first words"));
+    p.prompt("p2");
+    p.stop("p2", Some("second words"));
+    assert_eq!(p.line(), with("second words"));
+    p.prompt("p3");
+    p.records(&[said(b, "m1", Some("first words"), Some("end_turn"))]);
+    p.silent(3, "the first answer");
 }
 
 /// The net under the rules: the same words as the last ones do not come again. The lines themselves stay: one for each

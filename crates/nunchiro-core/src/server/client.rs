@@ -108,16 +108,19 @@ pub fn call_browser(home: &Path, request: nunchiro_wire::BrowserReq) -> Response
 }
 /// Local-only typed client for `nunchiro_wire::PageReq` over `core.sock`.
 pub fn call_page(home: &Path, request: nunchiro_wire::PageReq) -> Response {
-    call_here(home, request, "pages are local to this Mac")
+    if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
+        return Err("pages are local to this Mac".into());
+    }
+    call_here(home, request)
 }
 /// Local-only typed client for `nunchiro_wire::RoleSkillReq` over `core.sock`.
 pub fn call_role_skill(home: &Path, request: nunchiro_wire::RoleSkillReq) -> Response {
-    call_here(home, request, "the skills of a role are local to this Mac")
-}
-fn call_here<Req: serde::Serialize>(home: &Path, request: Req, local_only: &str) -> Response {
     if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
-        return Err(local_only.into());
+        return Err("the skills of a role are local to this Mac".into());
     }
+    call_here(home, request)
+}
+fn call_here<Req: serde::Serialize>(home: &Path, request: Req) -> Response {
     let token = std::env::var("NUNCHIRO_TOKEN")
         .or_else(|_| fs::read_to_string(home.join("core.token")))
         .map_err(|e| e.to_string())?;

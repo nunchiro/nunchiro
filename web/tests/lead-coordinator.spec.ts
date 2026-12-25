@@ -180,7 +180,7 @@ test('rules_switchboard_failed: a rule the core refuses says so on its own row',
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const frame = JSON.parse(String(m));
-      if (['small-fixes', 'main-ask', 'heavy', 'playbook-file'].includes(frame?.request?.operation)) ws.send(JSON.stringify({ id: frame.id, response: { Err: 'refused' } }));
+      if (['small-fixes', 'merge-rule', 'heavy', 'playbook-file'].includes(frame?.request?.operation)) ws.send(JSON.stringify({ id: frame.id, response: { Err: 'refused' } }));
       else server.send(m);
     });
   });

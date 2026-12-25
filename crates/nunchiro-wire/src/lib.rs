@@ -17,6 +17,7 @@ pub mod page;
 pub mod permission;
 pub mod providers;
 pub mod refusal;
+pub mod role_skills;
 pub mod schedule;
 pub mod session;
 pub mod settings;
@@ -60,6 +61,7 @@ pub use refusal::{
     CoreRefusalCode, RefusalCode, WireRefusalCode, WsRefusal, is_unknown_variant_error,
     is_unknown_variant_of, is_unsupported_version_error, ws_refusal_frame, ws_reply_frame,
 };
+pub use role_skills::{ROLE_SKILL_ALL_OPS, RolePin, RoleSkillReq, RoleSkills};
 pub use schedule::{Level as TeamLevel, Run as ScheduleRun, SCHEDULE_ALL_OPS, ScheduleReq};
 pub use session::{
     Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, HANDS_ARG, KEEP_OPEN_ARG, ModeState,

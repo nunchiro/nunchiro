@@ -551,7 +551,7 @@ fn rejected(rows: &[Rejected]) -> Vec<Value> {
         })
         .collect()
 }
-type Registry = Mutex<Sessions>;
+pub(super) type Registry = Mutex<Sessions>;
 pub(crate) fn explain(
     registry: &Registry,
     home: &Path,

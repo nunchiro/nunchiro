@@ -1,6 +1,6 @@
 //! The skills a role carries: chosen in the window, put once before the first message of each of its seats.
 use super::*;
-use crate::library::role_skills::{RolePin, RoleSkillRow, RoleSkills};
+use crate::library::role_skills::{RolePin, RoleSkillReq, RoleSkillRow, RoleSkills};
 
 /// A user's own skill folder in the test's home; nothing of this Mac's user is read.
 fn own_skill(core: &mut Sessions, home: &Path, name: &str, body: &str) -> PathBuf {
@@ -37,10 +37,10 @@ fn ask(
     skills: Option<RoleSkills>,
     seen: RoleSkills,
 ) -> Result<Shown, String> {
-    match crate::ledger::dispatch(
+    match role_skills::dispatch(
         core,
         None,
-        Request::RoleSkills {
+        RoleSkillReq::RoleSkills {
             operation: operation.into(),
             role: role.into(),
             skills,
@@ -195,24 +195,6 @@ fn what_a_role_may_not_carry_is_refused_and_saves_nothing() {
     );
     assert!(ask(&core, "other", "builder", None, none).is_err());
     end_handoff(core, home);
-}
-
-#[test]
-fn only_the_window_sets_role_skills() {
-    use nunchiro_vocab::{AgentAccess, BrowserAccess, HomeLockedAccess, OwnerAccess, TokenAccess};
-    for operation in ["preview", "set"] {
-        let row = crate::access::access_row(&Request::RoleSkills {
-            operation: operation.into(),
-            role: "builder".into(),
-            skills: None,
-            seen: RoleSkills::default(),
-        });
-        assert_eq!(row.owner, OwnerAccess::WindowOnly);
-        assert_eq!(row.agent_session, AgentAccess::Deny);
-        assert_eq!(row.token_session, TokenAccess::Never);
-        assert_eq!(row.home_locked, HomeLockedAccess::Deny);
-        assert_eq!(row.paired_browser, BrowserAccess::Deny);
-    }
 }
 
 /// An idle seat of `kind` in the role Builder; input lands in `got`. With `skills`: the text its first message gets.
@@ -639,11 +621,11 @@ fn a_seat_reads_its_own_skills_and_no_other() {
             id: id.into(),
             project: home.to_path_buf(),
         });
-        let request = Request::RoleSkillRead {
+        let request = RoleSkillReq::RoleSkillRead {
             name: name.into(),
             file: file.map(Into::into),
         };
-        match crate::ledger::dispatch(&core, caller.as_ref(), request)? {
+        match role_skills::dispatch(&core, caller.as_ref(), request)? {
             Reply::Text { text } => Ok(text),
             other => panic!("{other:?}"),
         }

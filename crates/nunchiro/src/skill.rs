@@ -5,6 +5,7 @@
 //! `<home>/skills/orchestration/` replaces the built-in one. That folder is the user's: `get` only reads it, and
 //! only the listed names, never through a link, and never more than `MAX_BYTES`.
 use nunchiro_core::api::{Reply, Request};
+pub(crate) use nunchiro_core::library::role_skills::RoleSkillReq;
 use nunchiro_core::library::{SkillEntry, SkillIndex, SkillRoots};
 use std::{
     collections::HashSet,
@@ -404,7 +405,7 @@ fn get(home: &Path, args: &[String]) -> Result<String, String> {
     let flags = parse_get_flags(rest, usage)?;
     if flags.role {
         let (name, file) = (name.to_string(), flags.file);
-        return match super::call(home, Request::RoleSkillRead { name, file })? {
+        return match super::call_role_skill(home, RoleSkillReq::RoleSkillRead { name, file })? {
             Reply::Text { text } => Ok(text),
             _ => Err("invalid skill reply".into()),
         };

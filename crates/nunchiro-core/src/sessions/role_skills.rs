@@ -1,16 +1,14 @@
 //! The skills of a role (`library/role_skills.rs`) at the sessions: the window's request for them, and their text in
 //! front of the first message of each session that has a seat in the role.
-use super::{Entry, Sessions, deliver::joinable};
+use super::{Entry, Sessions, deliver::joinable, launch_plan::Registry};
 use crate::{
-    api::{Reply, Request, Response, Session},
+    api::{Reply, Response, Session},
     delivery::{SEND_LIMIT, Send},
-    library::role_skills::{self, Loaded, RolePin, RoleSeat, RoleSkillRow, RoleSkills},
+    library::role_skills::{
+        self, Loaded, RolePin, RoleSeat, RoleSkillReq, RoleSkillRow, RoleSkills,
+    },
 };
-use std::{
-    collections::BTreeSet,
-    path::PathBuf,
-    sync::{Mutex, atomic::Ordering},
-};
+use std::{collections::BTreeSet, path::PathBuf, sync::atomic::Ordering};
 
 /// A row as it goes into the agent. Only `headed` makes one and `write_send` takes nothing else, so no way to
 /// write a message can leave out the text of the role.
@@ -175,9 +173,29 @@ pub(super) fn went(meta: &mut Session, content: &str) {
     }
 }
 
-/// `Request::RoleSkillRead`: only what the caller's own seat was given, off the registry lock.
-pub(crate) fn read(
-    registry: &Mutex<Sessions>,
+/// The requests of this domain, off the registry lock: they read and copy the user's files. The access rows let only the
+/// owner's window choose.
+pub(crate) fn dispatch(
+    registry: &Registry,
+    caller: Option<&crate::grants::Caller>,
+    request: RoleSkillReq,
+) -> Response {
+    match request {
+        RoleSkillReq::RoleSkillRead { name, file } => {
+            read(registry, caller, &name, file.as_deref())
+        }
+        RoleSkillReq::RoleSkills {
+            operation,
+            role,
+            skills,
+            seen,
+        } => choose(registry, &operation, &role, skills, &seen),
+    }
+}
+
+/// Only what the caller's own seat was given.
+fn read(
+    registry: &Registry,
     caller: Option<&crate::grants::Caller>,
     name: &str,
     file: Option<&str>,
@@ -268,19 +286,14 @@ impl Choice {
     }
 }
 
-/// `Request::RoleSkills`, off the registry lock: it reads and copies the user's files. The access table lets only the
-/// owner's window in.
-pub(crate) fn serve(registry: &Mutex<Sessions>, request: Request) -> Response {
-    let Request::RoleSkills {
-        operation,
-        role,
-        skills,
-        seen,
-    } = request
-    else {
-        return Err("not a request for the skills of a role".into());
-    };
-    let set = match operation.as_str() {
+fn choose(
+    registry: &Registry,
+    operation: &str,
+    role: &str,
+    skills: Option<RoleSkills>,
+    seen: &RoleSkills,
+) -> Response {
+    let set = match operation {
         "set" => true,
         "preview" => false,
         _ => return Err("unknown role skill operation".into()),
@@ -291,7 +304,7 @@ pub(crate) fn serve(registry: &Mutex<Sessions>, request: Request) -> Response {
             .map_err(|_| "session registry unavailable")?;
         let roles = crate::roles::Roles::open(&sessions.home);
         Choice {
-            role: (roles.get(&role)).ok_or_else(|| format!("no role named {}", role.trim()))?,
+            role: (roles.get(role)).ok_or_else(|| format!("no role named {}", role.trim()))?,
             home: sessions.home.clone(),
             user_home: sessions.settings.user_home.clone(),
             projects: (sessions.editor_roots().into_iter().map(PathBuf::from)).collect(),
@@ -327,7 +340,7 @@ pub(crate) fn serve(registry: &Mutex<Sessions>, request: Request) -> Response {
             always: pins(&rows),
             when_needed: pins(&more),
         };
-        crate::roles::Roles::open(&choice.home).set_skills(&role.name, skills.clone(), &seen)?;
+        crate::roles::Roles::open(&choice.home).set_skills(&role.name, skills.clone(), seen)?;
         let sessions = registry.lock();
         let mut sessions = sessions.map_err(|_| "session registry unavailable")?;
         chosen(&mut sessions, &role.name, &skills);

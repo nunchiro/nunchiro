@@ -315,12 +315,6 @@ pub(crate) fn dispatch(
             r
         }
         note @ Request::Note { .. } => crate::notes::serve(registry, caller, false, note),
-        Request::RoleSkillRead { name, file } => {
-            crate::sessions::role_skills::read(registry, caller, &name, file.as_deref())
-        }
-        request @ Request::RoleSkills { .. } => {
-            crate::sessions::role_skills::serve(registry, request)
-        }
         Request::Role {
             operation,
             role,

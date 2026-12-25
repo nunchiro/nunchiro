@@ -17281,7 +17281,7 @@
           "type": "object"
         },
         {
-          "description": "The skills of a role and the part of a first message they take (`Request::RoleSkills`).",
+          "description": "The skills of a role and the part of a first message they take (`RoleSkillReq::RoleSkills`).",
           "properties": {
             "head_bytes": {
               "format": "uint",
@@ -23632,68 +23632,6 @@
           "x-stability": "window"
         },
         {
-          "description": "A skill of the role that the calling session has a seat in, or one of its files, from the kept copy.",
-          "properties": {
-            "file": {
-              "default": null,
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "name": {
-              "type": "string"
-            },
-            "op": {
-              "const": "role_skill_read",
-              "type": "string"
-            }
-          },
-          "required": [
-            "op",
-            "name"
-          ],
-          "type": "object",
-          "x-stability": "window"
-        },
-        {
-          "description": "The skills a role carries (`sessions/role_skills.rs`), the owner window's only. `preview`: what the lists in\n`skills` hold and how much of a message they take (absent: the role's own lists). `set`: puts them on the role\nand keeps their text; `seen` are the lists the window showed before. A skill without a hash is a new pick.",
-          "properties": {
-            "op": {
-              "const": "role_skills",
-              "type": "string"
-            },
-            "operation": {
-              "type": "string"
-            },
-            "role": {
-              "type": "string"
-            },
-            "seen": {
-              "$ref": "#/$defs/RoleSkills",
-              "default": {}
-            },
-            "skills": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/RoleSkills"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            }
-          },
-          "required": [
-            "op",
-            "operation",
-            "role"
-          ],
-          "type": "object",
-          "x-stability": "window"
-        },
-        {
           "description": "Ticket 990 slice h: accepted notes (`notes.rs`). `list`: the owner reads every note (flagged when its cited file\nis gone); a session reads the ones for its place and role. The owner's only: `keep` (the waiting lesson `id`\nbecomes a note in `scope`; one that stands on task `task` is named by its merge card `card` and its place\n`lesson` there; `text` with neither is the user's own note), `edit` (`id`, `text` and/or `scope`), `remove`\n(`id`). In the window only: `keep` with an `id`, and the answers to a week's lessons, which name the number the\nwindow showed in `nos`: `keep`, `not_keep` and `undo` (`id` and its number) and `close` and `hide` (the number of each).",
           "properties": {
             "card": {
@@ -24369,24 +24307,6 @@
         "tokens",
         "files"
       ],
-      "type": "object"
-    },
-    "RoleSkills": {
-      "description": "The two lists of a role, flat in its row of `roles.json`. An older build drops them when it writes that file.",
-      "properties": {
-        "skills_always": {
-          "items": {
-            "$ref": "#/$defs/RolePin"
-          },
-          "type": "array"
-        },
-        "skills_when_needed": {
-          "items": {
-            "$ref": "#/$defs/RolePin"
-          },
-          "type": "array"
-        }
-      },
       "type": "object"
     },
     "RoomKind": {

@@ -5,8 +5,8 @@ use crate::api::{Reply, Response};
 use nunchiro_safety::authorize::{CallerClass, authorize};
 use nunchiro_wire::{
     BOT_SKILL_ALL_OPS, BROWSER_ALL_OPS, BotSkillReq, BrowserReq, HANDS_ALL_OPS, HandsReply,
-    HandsReq, PAGE_ALL_OPS, PROVIDER_ALL_OPS, PageReq, ProviderReply, ProviderReq, STEP_ALL_OPS,
-    StepReq, WireResponse,
+    HandsReq, PAGE_ALL_OPS, PROVIDER_ALL_OPS, PageReq, ProviderReply, ProviderReq,
+    ROLE_SKILL_ALL_OPS, RoleSkillReq, STEP_ALL_OPS, StepReq, WireResponse,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -28,6 +28,7 @@ enum Domain {
     Page,
     Hands,
     BotSkills,
+    RoleSkills,
     Providers,
 }
 
@@ -51,6 +52,8 @@ fn peek_frame_domain(text: &str) -> Option<Domain> {
         Some(Domain::Hands)
     } else if BOT_SKILL_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::BotSkills)
+    } else if ROLE_SKILL_ALL_OPS.contains(&op.as_str()) {
+        Some(Domain::RoleSkills)
     } else if PROVIDER_ALL_OPS.contains(&op.as_str()) {
         Some(Domain::Providers)
     } else {
@@ -67,6 +70,8 @@ enum WindowFrame {
     AsyncBotSkills { id: u64, req: BotSkillReq },
     /// Owner-window native provider frame (OpenRouter PKCE, Keychain, credits) that runs off-loop via `jobs.spawn_result`.
     AsyncProviders { id: u64, req: ProviderReq },
+    /// Owner-window frame for the skills of a role (it reads and copies files) that runs off-loop.
+    AsyncRoleSkills(WindowWireFrame<RoleSkillReq>),
 }
 
 fn run_owner_window_hands(
@@ -190,6 +195,7 @@ fn try_route_window_frame(
                 req: frame.request,
             })
         }
+        Domain::RoleSkills => (serde_json::from_str(text).ok()).map(WindowFrame::AsyncRoleSkills),
         Domain::Providers => {
             let frame = serde_json::from_str::<WindowWireFrame<ProviderReq>>(text).ok()?;
             Some(WindowFrame::AsyncProviders {
@@ -211,6 +217,11 @@ fn run_owner_window_bot_skills(
 fn run_owner_window_providers(home: &Path, req: ProviderReq) -> WireResponse<ProviderReply> {
     let authed = authorize(req, CallerClass::OwnerWindow).map_err(|e| e.to_string())?;
     crate::providers::openrouter::handle_request(home, authed.into_request())
+}
+
+fn run_owner_window_role_skills(registry: &Registry, req: RoleSkillReq) -> Response {
+    let authed = authorize(req, CallerClass::OwnerWindow).map_err(|e| e.to_string())?;
+    crate::sessions::role_skills::dispatch(registry, None, authed.into_request())
 }
 
 /// Dispatches an owner-window WebSocket frame (`EditFrame`, `BrowserReq`, `StepReq`, `PageReq`,
@@ -242,6 +253,11 @@ pub(super) fn try_dispatch(
             let home = home.to_path_buf();
             Some(jobs.spawn_result(id, move || run_owner_window_providers(&home, req)))
         }
+        WindowFrame::AsyncRoleSkills(frame) => {
+            let registry = registry.clone();
+            let run = move || run_owner_window_role_skills(&registry, frame.request);
+            Some(jobs.spawn_result(frame.id, run))
+        }
     }
 }
 
@@ -266,6 +282,10 @@ pub(crate) fn try_handle_window_frame(
         WindowFrame::AsyncProviders { id, req } => {
             let response = run_owner_window_providers(home, req);
             Some(super::refusal::reply_frame(id, &response))
+        }
+        WindowFrame::AsyncRoleSkills(frame) => {
+            let response = run_owner_window_role_skills(registry, frame.request);
+            Some(super::refusal::reply_frame(frame.id, &response))
         }
     }
 }

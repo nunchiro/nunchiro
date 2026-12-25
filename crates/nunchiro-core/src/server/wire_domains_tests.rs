@@ -829,6 +829,45 @@ fn unix_list_omits_persisted_post_v010_owner_asks_after_rollback() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The window's connection alone reaches the skills of a role; on the socket only a session of this Mac reads its own.
+#[test]
+fn role_skill_requests_reach_the_window_and_a_session_and_nobody_else() {
+    let home = scratch_home("role-skills-auth");
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let preview =
+        serde_json::json!({"op": "role_skills", "operation": "preview", "role": "builder"});
+    let read = serde_json::json!({"op": "role_skill_read", "name": "first"});
+    let frame = serde_json::json!({"id": 7, "request": preview}).to_string();
+    let shown = crate::http::wire_domains::try_handle_window_frame(&frame, &sessions, &home);
+    let shown = shown.expect("the window's frame is served")["response"]["Ok"].clone();
+    assert_eq!(
+        (&shown["type"], &shown["role"]),
+        (&"role_skills".into(), &"Builder".into())
+    );
+
+    let (stopping, quitting) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
+    let ask = |token: &str, request: &serde_json::Value| {
+        let line = serde_json::json!({"token": token, "request": request}).to_string() + "\n";
+        send_raw(&home, &sessions, &stopping, &quitting, None, "owner", &line)
+    };
+    let outside = format!("{}outside-test", crate::tokens::SECRET_PREFIX);
+    for token in ["owner", "no-session", outside.as_str()] {
+        assert!(
+            !ask(token, &preview).contains("\"Ok\""),
+            "{token} on the socket"
+        );
+    }
+    for token in ["no-session", outside.as_str()] {
+        assert!(!ask(token, &read).contains("\"Ok\""), "{token}");
+    }
+    assert!(ask("owner", &read).contains("only a session reads"));
+    for request in [&preview, &read] {
+        let forwarded = serde_json::json!({"op": "remote", "request": request});
+        assert!(ask("owner", &forwarded).contains("remote forwarding is not permitted"));
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn bot_skill_rpcs_are_strictly_owner_only_and_refuse_agents_tokens_and_browsers() {
     use nunchiro_wire::{BotSkillReply, BotSkillReq, LocalSkillSource, SkillAttachMode};

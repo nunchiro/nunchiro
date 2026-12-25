@@ -2,6 +2,7 @@
 //! bundle, `<home>/role-skills/<sha256>/<name>/`. Text only: nothing here gives a session a right, a hook or a tool.
 use super::{SkillEntry, SkillRoot, SkillRoots, SkillSource, project, scan, vault};
 use crate::store;
+pub use nunchiro_wire::role_skills::{RolePin, RoleSkillReq, RoleSkills};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -10,22 +11,10 @@ use std::{
 };
 
 const DIR: &str = "role-skills";
-pub const MAX_ALWAYS: usize = 3;
-pub const MAX_WHEN_NEEDED: usize = 8;
 /// What the text of a role may take of one message (`delivery::SEND_LIMIT`, 64 KiB).
 pub const HEAD_MAX: usize = 24 * 1024;
 const BUNDLE_FILES: usize = 64;
 const BUNDLE_BYTES: u64 = 1024 * 1024;
-
-/// One chosen skill: its name and the hash of the copy the core keeps.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct RolePin {
-    pub name: String,
-    /// Empty only in a request, for a skill the user just picked.
-    #[serde(default)]
-    pub sha256: String,
-}
 
 /// What a session's seat gave it: the role's lists as they were then. `due`: their text still has to go in, in front of
 /// the session's next message.
@@ -51,48 +40,6 @@ pub struct RoleSkillRow {
     pub bytes: usize,
     pub tokens: usize,
     pub files: usize,
-}
-
-/// The two lists of a role, flat in its row of `roles.json`. An older build drops them when it writes that file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct RoleSkills {
-    #[serde(
-        rename = "skills_always",
-        default,
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub always: Vec<RolePin>,
-    #[serde(
-        rename = "skills_when_needed",
-        default,
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub when_needed: Vec<RolePin>,
-}
-
-impl RoleSkills {
-    pub fn is_empty(&self) -> bool {
-        self.always.is_empty() && self.when_needed.is_empty()
-    }
-
-    pub fn pins(&self) -> impl Iterator<Item = &RolePin> {
-        self.always.iter().chain(&self.when_needed)
-    }
-
-    /// Few, and each once.
-    pub fn check(&self) -> Result<(), String> {
-        if self.always.len() > MAX_ALWAYS || self.when_needed.len() > MAX_WHEN_NEEDED {
-            return Err(format!(
-                "a role can carry {MAX_ALWAYS} skills \"always\" and {MAX_WHEN_NEEDED} \"when needed\""
-            ));
-        }
-        let mut names = BTreeSet::new();
-        match self.pins().find(|p| !names.insert(&p.name)) {
-            Some(twice) => Err(format!("skill \"{}\" is chosen twice", twice.name)),
-            None => Ok(()),
-        }
-    }
 }
 
 /// The user's own skill `name`, as a role may carry it: never from a project, never a restricted import, and small.

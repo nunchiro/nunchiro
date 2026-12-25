@@ -751,7 +751,7 @@ pub enum Reply {
     Roles {
         roles: Vec<crate::roles::Role>,
     },
-    /// The skills of a role and the part of a first message they take (`Request::RoleSkills`).
+    /// The skills of a role and the part of a first message they take (`RoleSkillReq::RoleSkills`).
     RoleSkills {
         role: String,
         skills: Vec<crate::library::role_skills::RoleSkillRow>,

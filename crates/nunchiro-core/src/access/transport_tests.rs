@@ -452,6 +452,14 @@ fn migrated_browser_step_page_ops_refuse_paired_browsers_and_outside_tokens() {
             serde_json::to_value(PageReq::PageList).unwrap(),
         ),
         (
+            "role_skills",
+            serde_json::json!({"op": "role_skills", "operation": "preview", "role": "builder"}),
+        ),
+        (
+            "role_skill_read",
+            serde_json::json!({"op": "role_skill_read", "name": "first"}),
+        ),
+        (
             "page_get",
             serde_json::to_value(PageReq::PageGet { id: "p1".into() }).unwrap(),
         ),

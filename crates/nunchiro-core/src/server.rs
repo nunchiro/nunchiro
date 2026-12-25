@@ -33,7 +33,7 @@ pub(crate) fn call_on_for_test(stream: UnixStream, token: &str, request: Request
 pub(crate) use client::call_with_token;
 pub use client::{
     call, call_browser, call_by, call_hands, call_hands_with_token, call_hands_within, call_local,
-    call_page, call_provider, call_value,
+    call_page, call_provider, call_role_skill, call_value,
 };
 pub(crate) use listen::wait_readable;
 #[cfg(test)]
@@ -773,11 +773,7 @@ fn connection(
         // Ticket 990 slices g to i: the ledger, notes and roles read git and small files, off the lock.
         if matches!(
             env.request,
-            Request::Task { .. }
-                | Request::Note { .. }
-                | Request::Role { .. }
-                | Request::RoleSkillRead { .. }
-                | Request::RoleSkills { .. }
+            Request::Task { .. } | Request::Note { .. } | Request::Role { .. }
         ) {
             drop(sessions);
             return crate::ledger::dispatch(registry, caller.as_ref(), env.request);

@@ -1097,11 +1097,7 @@ fn serve(
                         if matches!(
                             frame.request,
                             Some(
-                                Request::Task { .. }
-                                    | Request::Note { .. }
-                                    | Request::Role { .. }
-                                    | Request::RoleSkillRead { .. }
-                                    | Request::RoleSkills { .. }
+                                Request::Task { .. } | Request::Note { .. } | Request::Role { .. }
                             )
                         ) =>
                     {

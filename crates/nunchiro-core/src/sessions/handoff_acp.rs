@@ -1400,16 +1400,6 @@ fn failed_card(
     (acp_agent, problem)
 }
 
-fn clear_acp_prior(queue: &mut queue::Queue, old: &str, id: &str) -> Result<(), String> {
-    queue.prepare_resume(old, id)?;
-    for item in queue.items_of(id) {
-        if item.scope == "acp" {
-            queue.remove(&item.id)?;
-        }
-    }
-    Ok(())
-}
-
 fn verify_acp_home_isolation(home: &Path, acp_agent: &str, launch: &Launch) -> Result<(), String> {
     let parent_off = launch
         .parent_grants
@@ -1616,7 +1606,7 @@ impl Sessions {
         }
         let id = launch.id.clone();
         match prior.first() {
-            Some(old) => clear_acp_prior(&mut self.queue, old, &id)?,
+            Some(old) => self.queue.prepare_resume(old, &id)?,
             None => self.queue.register(&id, AgentKind::Acp, queue::now_ms())?,
         }
         // In memory only: the agent never sees it (its env is the allowed names); an inside peer's owner token is
@@ -1658,13 +1648,12 @@ impl Sessions {
                 let screen = entry.observer.screen.text();
                 // Over once: a later question (a turn's permission prompt) restarts the quiet time, and no hold.
                 entry.observer.unlisted = entry.observer.start_holds();
+                // After a resume too the first message waits for the input box: a start question may still come.
+                let mut attention = snapshot.attention.clone();
+                attention.completion_seq =
+                    (attention.completion_seq).saturating_sub(entry.observer.start_seq);
                 !entry.observer.unlisted
-                    && crate::delivery::ready(
-                        snapshot.kind,
-                        &snapshot.attention,
-                        &snapshot.pending,
-                        &screen,
-                    )
+                    && crate::delivery::ready(snapshot.kind, &attention, &snapshot.pending, &screen)
                     && !dialog_up(&screen, snapshot.kind)
                     && !shown_settling(entry)
             }

@@ -11289,6 +11289,7 @@ mod carry_over_tests; // UX-MID-01 §5.4: restart carry_over for Codex and Claud
 mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
+mod dead_card_tests; // a resume takes no card along and waits for the input box
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod delivery_state_tests; // Delivery state, queueing, in-flight correlation, cancel/interrupt and pending-Enter outcomes
 mod effect_unknown_tests; // an outward action whose result is unknown waits for the owner's word
@@ -11325,6 +11326,7 @@ mod perm_canon_r2_tests; // R2 security closure tests for PERM-CANON-01
 mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access master lock
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod redraw_tests; // the full redraw after a core took a session over
+mod resume_card_order_tests; // more orders of events for a resume without old cards
 mod role_skills_tests; // the text of a role's skills before the first message of its seats
 mod scratch_cleanup_tests; // RAII and unwind cleanup for per-test .scratch/ directories
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region

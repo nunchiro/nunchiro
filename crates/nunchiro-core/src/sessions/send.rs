@@ -1205,8 +1205,14 @@ fn composer_send_text(
         s.sender == "user" && s.status == "queued" && !passed
     });
     // UX-MID-01 §5.3: hold composer text before raw paste while a model switch is due or applying, or while the agent
-    // draws its screen again after a takeover.
-    if row || next_switch::input_held(sessions, id) || sessions.entry(id)?.observer.only_redraws() {
+    // draws its screen again after a takeover. Also while a resumed agent has written nothing yet: it may still set its
+    // terminal up, which throws away what was typed.
+    let entry = sessions.entry(id)?;
+    let undrawn = !entry.meta.resumed_from.is_empty()
+        && matches!(entry.meta.kind, AgentKind::Claude | AgentKind::Codex)
+        && entry.observer.silent_since.is_some();
+    let redraws = entry.observer.only_redraws();
+    if row || undrawn || redraws || next_switch::input_held(sessions, id) {
         let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
         let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
         if !words.trim().is_empty() {

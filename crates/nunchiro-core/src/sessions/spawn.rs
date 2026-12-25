@@ -586,10 +586,9 @@ impl Sessions {
                 identified.clone(),
             );
         }
-        if let Some(old) = &resumed {
-            self.queue.prepare_resume(old, id)?;
-        } else {
-            self.queue.register(id, start.kind, queue::now_ms())?;
+        match &resumed {
+            Some(old) => self.queue.prepare_resume(old, id)?,
+            None => self.queue.register(id, start.kind, queue::now_ms())?,
         }
         if let Some(v) = &version {
             crate::agent_canary::version_seen(&self.home, start.kind, v); // ticket 1100
@@ -735,6 +734,7 @@ impl Sessions {
                     own_folder: (start.kind == AgentKind::Claude).then(std::time::Instant::now),
                     before_box: start.kind == AgentKind::Claude,
                     silent_since: Some(std::time::Instant::now()),
+                    start_seq: self.queue.attention(id).completion_seq,
                     unlisted: start.kind == AgentKind::Codex
                         && !codex_listed.unwrap_or_else(|| {
                             crate::codex_sandbox::listed(

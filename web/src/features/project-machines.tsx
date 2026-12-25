@@ -2,7 +2,7 @@
 // read-only count. `Config.projects` stays the one store that grants a start in a folder: a found folder is never
 // mapped until the owner presses `Use this folder`.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { CoreClient, FolderProbeResult } from '../api';
+import { busyRetry, type CoreClient, type FolderProbeResult } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
 import { machineOrder, multiMachine, readFleet, useFleet, type Fleet, type FleetMachine } from '../machines/fleet';
@@ -101,7 +101,7 @@ export function ProjectMachines({ core, t, project, home }: { core: CoreClient; 
   useEffect(() => {
     let live = true;
     const n = ++seq.current;
-    void machineCall(core, 'task', { operation: 'list', project, all: true }).then((r) => live && n === seq.current && setPlace((r as { place?: Place }).place ?? {}), () => {});
+    void busyRetry(() => machineCall(core, 'task', { operation: 'list', project, all: true })).then((r) => live && n === seq.current && setPlace((r as { place?: Place }).place ?? {}), () => {});
     return () => void (live = false);
   }, [core, project, tick]);
   if (!fleet || !multiMachine(fleet.machines)) return null;

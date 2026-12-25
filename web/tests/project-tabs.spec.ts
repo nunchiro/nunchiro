@@ -115,6 +115,37 @@ test('project_merge_ask_is_one_control: a choice sets both stored rules, the not
   await expect.poll(rules).toEqual([true, false]);
 });
 
+test('project_page_reads_again_when_the_core_is_busy: a refused read of the default branch, the branches or the Lead does not leave a wrong value', async ({ app, core }) => {
+  const dir = core.project('alpha');
+  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'first']);
+  owner(core, { op: 'task', operation: 'default-branch', project: dir, text: 'main' });
+  // Each of these reads in the half second after the page opens is refused, as the core refuses one past its limit.
+  let open = 0;
+  const refused = new Set<string>();
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      const read = [f?.request?.op, f?.request?.operation].filter(Boolean).join(' ');
+      if (open && Date.now() < open + 500 && ['task list', 'worktree branches', 'team_list'].includes(read)) return void (refused.add(read), ws.send(JSON.stringify({ id: f.id, response: { Err: 'too many requests in flight; try again' } })));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  core.shell(dir, 'a');
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'projects');
+  await expect(app.locator('.pj-row')).toHaveCount(1);
+  open = Date.now();
+  await app.locator('.pj-row .pj-open').click();
+  const branch = (await projectTab(app, 'Worktrees')).getByRole('combobox', { name: 'Default branch', exact: true });
+  await expect(branch).toHaveValue('main', { timeout: 4_000 });
+  await expect(branch.locator('option')).toHaveCount(2);
+  expect([...refused].sort()).toEqual(['task list', 'team_list', 'worktree branches']);
+});
+
 test('project_machines_card_is_aligned: with a linked machine the folder of this Mac is in the Machines card, and all its parts start where the rows start', async ({ app, core }) => {
   const dir = localProject(core);
   await mockMachines(app, [machine('macbook', 'up', { projects: { [dir]: '/srv/demo' } })]);

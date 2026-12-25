@@ -52,7 +52,7 @@ export type Place = { way: 'auto' | 'team' | 'solo' | 'strict'; seats: 'ask' | '
 /** ledger/goal.rs `Direction`: a goal run's direction; `started` absent: the card waits for the user's Start. */
 export type Direction = { goal: string; done?: string[]; judge?: string; stop?: string; by: string; at: number; started?: number; report?: boolean; ended?: number; stop_at?: number; stopped?: number; judged?: string; shown?: string; unreviewed?: string[]; unreviewed_count?: number; untrusted?: boolean };
 /** The place ops the user's window sends (ledger/ops.rs); the core refuses each from an agent. */
-export type PlaceOp = 'way' | 'grant' | 'auto' | 'account' | 'merge-ask' | 'main-ask' | 'coordinator' | 'judge' | 'review-paths' | 'unattended' | 'small-fixes' | 'reviewer-family' | 'heavy' | 'direction-judge' | 'direction-start' | 'direction-drop';
+export type PlaceOp = 'way' | 'grant' | 'auto' | 'account' | 'merge-ask' | 'main-ask' | 'default-branch' | 'coordinator' | 'judge' | 'review-paths' | 'unattended' | 'small-fixes' | 'reviewer-family' | 'heavy' | 'direction-judge' | 'direction-start' | 'direction-drop';
 export type Role = { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean };
 
 type Snapshot = { tasks: TaskView[]; place: Place | null };

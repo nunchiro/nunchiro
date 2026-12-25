@@ -18,7 +18,7 @@ import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
 import { LeadCard } from '../lead/LeadCard';
 import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
-import { tasksChanged } from '../lead/tasks';
+import { setPlace, useTasks } from '../lead/tasks';
 import { multiMachine } from '../machines/fleet';
 import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, Switch, tilde } from '../settings/shell/Row';
@@ -29,7 +29,7 @@ import { copyText } from '../terminal/clipboard';
 import { basename, EMPTY_TREE, pinEdit, projectName, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
 import { iconChanged, pickIcon, ProjectIcon } from '../tree/ProjectTools';
-import type { TreeState } from '../types';
+import type { Session, TreeState } from '../types';
 import { registerSettingsPage, registerSettingsSection, type PageContext } from './registry';
 import { SetupScripts } from './setup-scripts';
 import { SharedFiles } from './wt-files';
@@ -178,23 +178,19 @@ function moveWindowValues(from: string, to: string) {
   if (mine) writeFeature(NEW_DEFAULTS, { ...stored, projects: { ...rest, [to]: mine } });
 }
 
-function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; project: string }) {
-  const [value, setValue] = useState<string>('');
+function DefaultBaseBranchRow({ core, t, project, sessions }: { core: CoreClient; t: T; project: string; sessions: Session[] }) {
+  const { place } = useTasks(core, project, true, sessions);
+  const stored = place?.default_branch ?? '';
+  const [picked, setPicked] = useState<string | null>(null); // shown from the choice until the stored value is read again
+  const value = picked ?? stored;
   const [branches, setBranches] = useState<string[]>([]);
   const [autoBase, setAutoBase] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => setPicked(null), [stored]);
 
   useEffect(() => {
     let live = true;
-    void core
-      .request({ op: 'task', operation: 'list', project, all: true })
-      .then((r) => {
-        if (!live) return;
-        const db = (r as { place?: { default_branch?: string | null } }).place?.default_branch ?? '';
-        setValue(db);
-      })
-      .catch(() => {});
     void core
       .worktree({ operation: 'branches', project })
       .then((r) => {
@@ -211,21 +207,13 @@ function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; pr
   }, [core, project]);
 
   const save = async (next: string) => {
-    const prev = value;
-    setValue(next);
+    setPicked(next);
     setBusy(true);
     setError('');
     try {
-      const r = (await core.request({
-        op: 'task',
-        operation: 'default-branch',
-        project,
-        text: next,
-      })) as { place?: { default_branch?: string | null } };
-      setValue(r.place?.default_branch ?? next);
-      tasksChanged();
+      await setPlace(core, project, 'default-branch', next);
     } catch (e) {
-      setValue(prev);
+      setPicked(null);
       setError(plainError(t, e));
     } finally {
       setBusy(false);
@@ -248,7 +236,7 @@ function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; pr
         <Select
           label={t('projectsPage.defaultBranch')}
           value={value}
-          disabled={busy}
+          disabled={busy || !place}
           onChange={(v) => void save(v)}
         >
           <option value="">{autoLabel}</option>
@@ -495,7 +483,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
       </div>
       <div {...panel('worktrees')}>
         <Sec id="h-pj-branch" title={t('projectsPage.card.branch')}>
-          <DefaultBaseBranchRow key={`b:${project}`} core={core} t={t} project={project} />
+          <DefaultBaseBranchRow key={`b:${project}`} {...rules} />
           <MergeRules key={`g:${project}`} {...rules} />
         </Sec>
         <Sec id="h-pj-setup" title={t('projectsPage.card.setup')}>

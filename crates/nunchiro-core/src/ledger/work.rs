@@ -103,7 +103,11 @@ impl Named<'_> {
                     list()
                 ));
             }
-            return Ok(parent.cloned());
+            // The user named the parent's kind, not this one.
+            return Ok(parent.map(|p| Work {
+                by_owner: false,
+                ..p.clone()
+            }));
         };
         // Below a parent that is no security work every kind is free. Who named the parent's does not count here: a
         // review of the user's security work is a child too.

@@ -1,4 +1,5 @@
 //! Writer exclusion, place start budgets and atomic work item admission.
+use super::work::{Named, Work};
 use super::*;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -455,6 +456,7 @@ struct PlannedSeat {
     parent: Option<String>,
     #[serde(default)]
     after: Vec<String>,
+    work: Option<String>,
 }
 
 impl Fanout {
@@ -476,6 +478,9 @@ impl Fanout {
                 return Err("invalid fanout plan".into());
             }
             task_text(&seat.prompt, &[])?;
+            if let Some(word) = seat.work.as_deref().filter(|word| !word.is_empty()) {
+                work::check(word).map_err(|e| seat.refusal(e))?;
+            }
         }
         let mut sorted = std::collections::BTreeSet::new();
         while sorted.len() < ids.len() {
@@ -495,6 +500,25 @@ impl Fanout {
             }
         }
         Ok(plan)
+    }
+
+    fn work(&self, seat: &PlannedSeat, asked: Named) -> Result<Option<Work>, String> {
+        let parent = (self.agent.iter()).find(|other| Some(&other.id) == seat.parent.as_ref());
+        let above = match parent {
+            Some(parent) => self.work(parent, asked)?,
+            None => None,
+        };
+        let named = Named {
+            word: seat.work.as_deref().or(asked.word),
+            ..asked
+        };
+        named.for_new(above.as_ref()).map_err(|e| seat.refusal(e))
+    }
+}
+
+impl PlannedSeat {
+    fn refusal(&self, why: String) -> String {
+        format!("agent \"{}\": {why}", self.id)
     }
 }
 
@@ -517,6 +541,7 @@ impl Ledger {
         who: &Who,
         text: &str,
         preview: bool,
+        asked: Named,
         now: u64,
     ) -> Result<Vec<Task>, String> {
         if !who.decides {
@@ -530,6 +555,9 @@ impl Ledger {
         if preview {
             return Ok(vec![]);
         }
+        let kinds = (plan.agent.iter())
+            .map(|seat| plan.work(seat, asked))
+            .collect::<Result<Vec<_>, _>>()?;
         self.change_then(
             |s| {
                 if open_non_manual_count(&s.tasks) + plan.agent.len() > OPEN_MAX {
@@ -542,7 +570,7 @@ impl Ledger {
                     .map(|(i, seat)| (&seat.id, format!("t{}", s.next + i as u32)))
                     .collect();
                 let mut created = vec![];
-                for seat in &plan.agent {
+                for (seat, work) in plan.agent.iter().zip(kinds) {
                     let (title, accept) = task_text(&seat.prompt, &[])?;
                     let after = seat.after.iter().map(|id| ids[id].clone()).collect();
                     let parent = seat.parent.as_ref().map(|id| ids[id].as_str());
@@ -560,6 +588,7 @@ impl Ledger {
                         &who.name,
                         now,
                     )?;
+                    task.work = work;
                     self.stamp_skills(&mut task);
                     created.push(task.id.clone());
                     s.tasks.push(task);

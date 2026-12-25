@@ -1173,7 +1173,7 @@ pub(crate) fn serve(
         }
         "claim" => writers::claim(ctx, &who, &ask, now)?,
         "check_staff" => return Ok(crate::api::Reply::Ack),
-        "fanout" => ledger.fanout(&who, &ask.text, ask.all, now)?,
+        "fanout" => ledger.fanout(&who, &ask.text, ask.all, who.work(&ask), now)?,
         "new" => super::item_ops::create_task(&ledger, &who, &ask, orderer, now)?,
         // What a task waits for, set as a whole; none clears it. The lead of the place and the user.
         "after" => {

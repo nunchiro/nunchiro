@@ -428,6 +428,24 @@ class Wired(unittest.TestCase):
     MAC_ACTIONS = {"actions/checkout", "Swatinem/rust-cache", "taiki-e/install-action", "pnpm/action-setup",
                    "actions/setup-node", "actions/upload-artifact", "actions/download-artifact", "actions/cache"}
 
+    # Where the pnpm store is cached. The lists that a self-hosted Mac shares cache it on GitHub's runners only.
+    PNPM_CACHE = {"rust-build": "runner.arch == 'ARM64' && runner.environment == 'github-hosted'",
+                  "web": "runner.arch == 'ARM64' && runner.environment == 'github-hosted'",
+                  "app": "runner.arch == 'ARM64'"}
+
+    def test_a_self_hosted_mac_uploads_no_pnpm_store(self):
+        # its store stays on its disk, and no other run can read the copy that a merge-queue run saves
+        for _, twin, _ in self.MAC.values():
+            (step,) = [s for s in self.steps(self.job(twin)) if "actions/setup-node@" in s]
+            cond = re.search(r"\n          cache: \$\{\{ (.*) && 'pnpm' \|\| '' \}\}(?:\n|$)", step).group(1)
+            terms = [re.fullmatch(r"runner\.(arch|environment) == '([^']+)'", t).groups() for t in cond.split(" && ")]
+            cached = lambda **runner: all(runner[key] == want for key, want in terms)
+            self.assertTrue(cached(arch="ARM64", environment="github-hosted"), twin)
+            self.assertFalse(cached(arch="X64", environment="github-hosted"), twin)
+            self.assertFalse(cached(arch="ARM64", environment="self-hosted"), twin)
+        # with an empty `cache`, setup-node v7 caches by itself only when package.json names npm
+        self.assertTrue(json.loads((ROOT / "package.json").read_text())["packageManager"].startswith("pnpm@"))
+
     def test_an_intel_job_restores_no_arm64_cache_and_saves_none(self):
         seen = set()
         for base in self.RETRY:
@@ -445,7 +463,7 @@ class Wired(unittest.TestCase):
                                   ("false", "${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}"), base)
                 if action == "actions/setup-node":
                     # the pnpm store: an Intel job has no cache of it on main, so it would save one on every run
-                    self.assertIn("\n          cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}\n", step + "\n", base)
+                    self.assertIn(f"\n          cache: ${{{{ {self.PNPM_CACHE[base]} && 'pnpm' || '' }}}}\n", step + "\n", base)
                 if action == "actions/cache":
                     # Playwright's browsers: this key holds no architecture, and an arm64 browser does not start on Intel
                     self.assertIn("\n        if: runner.arch == 'ARM64'\n", step, base)

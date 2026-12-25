@@ -235,7 +235,8 @@ jobs:
         if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         with:
           node-version: 26
-          cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
+          # GitHub's arm64 Macs only: our own Macs keep the pnpm store on disk, and no run reads the copy they would upload.
+          cache: ${{ runner.arch == 'ARM64' && runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - name: Packages and web/dist (the core embeds it)
         if: ${{ !(github.event_name == 'push' && needs.changes.outputs.queued == 'true') }}
         run: scripts/setup-worktree.sh
@@ -622,7 +623,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
+          # GitHub's arm64 Macs only: our own Macs keep the pnpm store on disk, and no run reads the copy they would upload.
+          cache: ${{ runner.arch == 'ARM64' && runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - run: scripts/setup-worktree.sh
       # A file of this job, for this step and the ones after it: on the MacBook the runner's account is a person's, and
       # `--global` alone would rewrite that account's ~/.gitconfig.

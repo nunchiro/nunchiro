@@ -176,6 +176,8 @@ pub struct Task {
     /// Managed skills active during this task's runs as `(skill_name, hash8)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<super::work::Work>,
 }
 
 impl Task {

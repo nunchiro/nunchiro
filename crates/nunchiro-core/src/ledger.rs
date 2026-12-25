@@ -34,6 +34,7 @@ pub(crate) mod round;
 mod staff; // a place's defaults and their serde helpers
 pub use defaults::SAFETY_LIMIT;
 mod view;
+pub(crate) mod work;
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::Ask as TaskAsk; // a policy builds its requests as a lead's CLI call
 pub(crate) use ops::*;
@@ -673,6 +674,7 @@ impl Ledger {
         let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
         let after = item.as_ref().map_or(&[][..], |i| i.after);
         let orderer = item.as_ref().map_or("", |i| i.orderer);
+        let named = item.as_ref().map(|i| i.work).unwrap_or_default();
         let (title, accept) = task_text(title, accept)?;
         self.change_then(
             |s| {
@@ -695,6 +697,7 @@ impl Ledger {
                 {
                     return Err(format!("no open parent task {pid} in this place"));
                 }
+                let above = work::of(&s.tasks, parent);
                 let after_ids = if after.is_empty() {
                     vec![]
                 } else {
@@ -720,6 +723,7 @@ impl Ledger {
                         check_after(&s.tasks, Some(&s.tasks[index].id), place, &after_ids)?;
                     }
                     let t = &mut s.tasks[index];
+                    let changed = named.apply(t, above.as_ref())? || promote;
                     if promote {
                         t.auto = false;
                         t.accept = accept;
@@ -732,7 +736,7 @@ impl Ledger {
                         }
                         t.updated = now;
                     }
-                    return Ok(((t.id.clone(), false), promote));
+                    return Ok(((t.id.clone(), false), changed));
                 }
                 if open_non_manual_count(&s.tasks) >= OPEN_MAX {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
@@ -752,6 +756,7 @@ impl Ledger {
                     orderer,
                     now,
                 )?;
+                named.apply(&mut task, above.as_ref())?;
                 task.checkout_base = checkout_base;
                 self.stamp_skills(&mut task);
                 s.next += 1;
@@ -1641,6 +1646,7 @@ pub(crate) struct NewItem<'a> {
     pub request_id: Option<&'a str>,
     pub after: &'a [String],
     pub orderer: &'a str,
+    pub work: work::Named<'a>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1712,6 +1718,7 @@ fn build_new_task(
         policy: vec![],
         replacing: None,
         skills: vec![],
+        work: None,
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;
@@ -1791,8 +1798,6 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
 #[cfg(test)]
 mod item_ops_tests;
 #[cfg(test)]
-mod work_tests;
-#[cfg(test)]
 mod item_reply_tests;
 #[cfg(test)]
 mod lessons_tests;
@@ -1810,3 +1815,5 @@ mod package_tests;
 mod standing_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod work_tests;

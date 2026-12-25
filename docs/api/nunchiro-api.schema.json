@@ -7515,6 +7515,12 @@
               "type": "null"
             }
           ]
+        },
+        "work": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -8348,6 +8354,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "work": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Work"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "workers": {
@@ -29253,6 +29269,22 @@
         "tokens",
         "cost_micro",
         "unpriced"
+      ],
+      "type": "object"
+    },
+    "Work": {
+      "description": "`Task.work`. `Task.kind` is another thing: the files that the task touched.",
+      "properties": {
+        "by_owner": {
+          "type": "boolean"
+        },
+        "row": {
+          "description": "Text, not an enum: a word of a newer app must survive a write of this one.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "row"
       ],
       "type": "object"
     },

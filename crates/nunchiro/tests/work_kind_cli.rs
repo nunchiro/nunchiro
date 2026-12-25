@@ -118,7 +118,7 @@ fn refused_agent_start_starts_no_session() {
         let head = ["agent", "start", "w1", "--kind", "shell", "--project", p];
         let run = [
             "--env",
-            "KEY=value-of-key",
+            "MODE=value-of-mode",
             "--",
             "/bin/sh",
             "-c",
@@ -129,14 +129,16 @@ fn refused_agent_start_starts_no_session() {
     let sessions = || desk.count(&["agent", "list", "--json"], "sessions");
     let tasks = || desk.count(&["task", "list", "--json"], "tasks");
     let before = sessions();
+    // The same command with a kind starts below, so only the missing kind can stop this one.
     let refused = start(&["--item", "new:Fix the lexer"]).unwrap_err();
+    assert!(refused.contains("work_needed: "), "{refused}");
     assert!(refused.contains("--item 'new:Fix the lexer'"), "{refused}");
     // The kind stands before the agent's own words, and no value of a variable is repeated.
     assert!(
-        refused.contains("--env KEY=... --work <kind> -- /bin/sh"),
+        refused.contains("--env MODE=... --work <kind> -- /bin/sh"),
         "{refused}"
     );
-    assert!(!refused.contains("value-of-key"), "{refused}");
+    assert!(!refused.contains("value-of-mode"), "{refused}");
     let old = start(&["--work", "code"]).unwrap_err();
     assert!(old.contains("--work"), "{old}");
     assert_eq!((sessions(), tasks()), (before, 0));
@@ -154,15 +156,21 @@ fn refused_agent_start_starts_no_session() {
 fn fanout_without_a_kind_starts_nothing() {
     let desk = Desk::new("workfan");
     let plan = desk.project.join("plan.toml");
-    fs::write(&plan, "[[agent]]\nid='a'\nprompt='Build'\n").unwrap();
+    let send = |kind: &str| {
+        fs::write(&plan, format!("[[agent]]\nid='a'\nprompt='Build'\n{kind}")).unwrap();
+        desk.lead(&["agent", "fanout", "--plan", plan.to_str().unwrap()])
+            .unwrap_err()
+    };
     let before = desk.count(&["agent", "list", "--json"], "sessions");
-    let refused = desk
-        .lead(&["agent", "fanout", "--plan", plan.to_str().unwrap()])
-        .unwrap_err();
+    let refused = send("");
     assert!(
-        refused.contains("agent \"a\"") && refused.contains("\n  code: "),
+        refused.contains("agent \"a\": work_needed: ") && refused.contains("\n  code: "),
         "{refused}"
     );
     assert_eq!(desk.count(&["agent", "list", "--json"], "sessions"), before);
     assert_eq!(desk.count(&["task", "list", "--json"], "tasks"), 0);
+    // With a kind the plan gets past that place: its task exists, and only an agent program is missing in this home.
+    let later = send("work='code'\n");
+    assert!(later.contains("Nothing can run Builder here"), "{later}");
+    assert_eq!(desk.count(&["task", "list", "--json"], "tasks"), 1);
 }

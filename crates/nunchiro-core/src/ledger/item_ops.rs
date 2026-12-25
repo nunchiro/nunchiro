@@ -4,6 +4,7 @@
 use super::links::{WorkerState, lineage_root, workers};
 use super::ops::{Ask as TaskAsk, TaskContext, Who};
 use super::redact;
+use super::work::Work;
 use super::*;
 use crate::sessions::writer;
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// Task operations handled directly by this module (never bloated into `ops::serve`).
 pub(crate) const ITEM_OPS: &[&str] = &[
     "settle", "wait", "resume", "ask", "answer", "link", "unlink", "take", "hand", "profile",
-    "review", "prove", "policy",
+    "review", "prove", "policy", "work",
 ];
 
 /// Additive M2 parameters carried on `Request::Task.item` (§3.7).
@@ -50,6 +51,8 @@ pub struct ItemParams {
     /// Server always stamps `ReceiptBy::Seat`; only `task prove` produces `ReceiptBy::Core`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<crate::board::Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
 }
 
 /// Parses `--outcome done|failed|blocked`.
@@ -268,6 +271,7 @@ pub(crate) fn serve_item_op(
         "hand" => op_hand(ctx, &who, &ask, now),
         "profile" => op_profile(&ledger, &who, &ask),
         "policy" => op_policy(&ledger, &who, &ask),
+        "work" => op_work(ctx, &who, &ask, now),
         "review" => super::review::op_review(registry, &home, &who, &ask, now),
         "prove" => super::close::op_prove(registry, &home, &ledger, &who, &ask, now),
         _ => Err("unknown task operation".into()),
@@ -306,6 +310,7 @@ pub(crate) fn create_task(
             request_id: params.and_then(|p| p.request_id.as_deref()),
             after: &ask.after,
             orderer,
+            work: who.work(ask),
         }),
         now,
     )?;
@@ -716,6 +721,28 @@ fn op_resume(
         let _ = sessions.retire_item_ask(&updated.id);
     }
     reply_task(registry, home, updated)
+}
+
+fn op_work(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {
+    if !who.decides {
+        return Err(
+            "only the coordinator of a place or the user may change the kind of work".into(),
+        );
+    }
+    let task = resolve_item(ctx.ledger, who, &ask.id, false)?;
+    let updated = ctx.ledger.change_task_with_wakes(&task.id, |t, _| {
+        if t.closed.is_some() {
+            return Err(format!("task {} is closed", t.id));
+        }
+        let work = Work::change(t.work.as_ref(), &ask.text, who.session.is_none())?;
+        if t.work.as_ref() == Some(&work) {
+            return Ok(false);
+        }
+        t.work = Some(work);
+        t.updated = now;
+        Ok(true)
+    })?;
+    reply_task(ctx.registry, ctx.home, updated)
 }
 
 fn op_ask(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk, now: u64) -> crate::api::Response {

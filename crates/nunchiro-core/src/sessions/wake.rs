@@ -167,7 +167,7 @@ impl Sessions {
     /// (parent gone, outside the worker's grants, refused after a possible write) is dropped, never redirected; one
     /// refused before anything was written (parent blocked, screen behind) is tried again next tick.
     pub(crate) fn wake_parents(&mut self) {
-        self.record_turns();
+        turns::record(self);
         let entries = &self.entries;
         self.wakes.retain(|id, _| entries.contains_key(id));
         let mut due = Vec::new();

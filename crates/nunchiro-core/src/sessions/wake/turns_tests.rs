@@ -34,7 +34,7 @@ fn ended_turn_tells_the_task_the_model_that_really_ran() {
         meta.model = Some(model.into());
         core.queue.acp_turn(&id, true).unwrap();
         core.queue.acp_turn(&id, false).unwrap();
-        core.record_turns();
+        record(&mut core);
     }
     let result = ledger.list().unwrap().remove(0).result;
     let _ = core.handle(Request::Stop);

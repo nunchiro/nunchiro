@@ -30,9 +30,6 @@ impl Worked {
     }
 
     pub(super) fn end(&mut self, since: u64, at: u64) {
-        if true {
-            return;
-        }
         self.wait(false, at);
         let waited = std::mem::take(&mut self.waited);
         if since > 0 {

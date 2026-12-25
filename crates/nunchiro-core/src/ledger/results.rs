@@ -130,9 +130,6 @@ fn change(home: &Path, f: impl FnOnce(&mut WorkResults)) {
 
 /// Marks the tasks that this write closed and that never counted. A card with no writing seat had no model at work.
 pub(super) fn mark(before: &HashMap<String, Task>, tasks: &mut [Task]) -> Vec<Counted> {
-    if true {
-        return Vec::new();
-    }
     let was_open = |id: &str| before.get(id).is_none_or(|t| t.closed.is_none());
     let mut counted = Vec::new();
     for task in tasks.iter_mut().filter(|t| was_open(&t.id)) {
@@ -213,9 +210,6 @@ pub(super) fn add(home: &Path, counted: Vec<Counted>) {
 
 /// The user changed the kind `from` that an agent had named.
 pub(super) fn corrected(home: &Path, from: &str) {
-    if true {
-        return;
-    }
     change(home, |all| {
         *all.kind_corrected.entry(kind_word(from)).or_default() += 1;
     });
@@ -230,9 +224,6 @@ impl Ledger {
         size: Option<Level>,
         ms: u64,
     ) -> Result<(), String> {
-        if true {
-            return Ok(());
-        }
         let writes = |t: &Task| t.seats.iter().any(|s| s.session == session && s.writes);
         let Some(task) = self.of_seat(session).filter(writes) else {
             return Ok(());

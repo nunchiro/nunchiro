@@ -714,3 +714,81 @@ fn breaker_2_a_clock_that_goes_back_brings_no_old_words() {
     let line = p.line();
     assert!(!line.contains("old words"), "{line}");
 }
+
+// Repairs 2: the same trap in three more orders.
+
+/// A core that started again after turn 1 reads that turn's records only then: they are older than what the store saw.
+#[test]
+fn a_turn_read_after_a_restart_does_not_tell_its_words_twice() {
+    let mut p = Pair::new("read-restart", AgentKind::Claude);
+    p.prompt("p1");
+    let (a, b) = (p.at(), p.at());
+    p.stop("p1", Some("old words"));
+    assert_eq!(p.line(), with("old words"));
+    p.f.core.queue.flush().unwrap();
+    p.f.core.queue = queue::Queue::open(&p.f.home).unwrap();
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", Some("old words"), Some("end_turn")),
+    ]);
+    assert_eq!(p.f.core.queue.attention(&p.worker).completion_seq, 2);
+    assert_eq!(p.f.core.queue.said(&p.worker, 2), None);
+    // The next real turn has its words.
+    p.clock = queue::now_ms() + 1_000;
+    p.prompt("p2");
+    p.stop("p2", Some("new words"));
+    assert_eq!(p.f.core.queue.said(&p.worker, 3), Some("new words"));
+}
+
+/// The records of turn 1 are read before its two hooks, which come slowly: they open and end a turn that never was.
+#[test]
+fn slow_hooks_after_the_records_do_not_tell_the_words_twice() {
+    let mut p = Pair::new("slow-hooks", AgentKind::Claude);
+    let (asked, a, b, stopped) = (p.at(), p.at(), p.at(), p.at());
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", Some("old words"), Some("end_turn")),
+    ]);
+    assert_eq!(p.line(), with("old words"));
+    let go = json!({"prompt_id": "p1", "prompt": "go"});
+    p.hook_at(asked, &store::new_id().unwrap(), "UserPromptSubmit", go);
+    let end = stop("p1", Some("old words"));
+    p.hook_at(stopped, &store::new_id().unwrap(), "Stop", end);
+    assert_eq!(p.f.core.queue.attention(&p.worker).completion_seq, 2);
+    assert_eq!(p.f.core.queue.said(&p.worker, 2), None);
+}
+
+/// Turn 1 is read late, and its message has a thinking record and a text record: the second fills in nothing either.
+#[test]
+fn a_split_message_read_late_does_not_tell_its_words_twice() {
+    let mut p = Pair::new("split-twice", AgentKind::Claude);
+    p.prompt("p1");
+    let (a, b, c) = (p.at(), p.at(), p.at());
+    p.stop("p1", Some("old words"));
+    assert_eq!(p.line(), with("old words"));
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", None, Some("end_turn")),
+        said(c, "m1", Some("old words"), Some("end_turn")),
+    ]);
+    assert_eq!(p.f.core.queue.attention(&p.worker).completion_seq, 2);
+    assert_eq!(p.f.core.queue.said(&p.worker, 2), None);
+}
+
+/// A slash command that goes on to a model turn is asked for like a prompt: its end has its words, by its records alone.
+#[test]
+fn a_command_that_becomes_a_turn_has_its_words() {
+    let mut p = Pair::new("command-turn", AgentKind::Claude);
+    let (a, b, c, d) = (p.at(), p.at(), p.at(), p.at());
+    p.records(&[
+        user(a, "u1"),
+        said(b, "m1", Some("old words"), Some("end_turn")),
+    ]);
+    assert_eq!(p.line(), with("old words"));
+    let review = "<command-name>/review</command-name>";
+    p.records(&[
+        system(c, "local_command", review),
+        said(d, "m2", Some("new words"), Some("end_turn")),
+    ]);
+    assert_eq!(p.line(), with("new words"));
+}

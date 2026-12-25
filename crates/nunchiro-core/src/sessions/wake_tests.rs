@@ -887,6 +887,8 @@ fn the_first_line_with_words_is_quoted() {
         ),
         ("\n\n## 완료했습니다\nmore", "완료했습니다"),
         ("#12 is merged", "#12 is merged"),
+        ("# **Done:** `__init__` *works*", "Done: __init__ works"),
+        ("see https://a.b:80/x@y", "see https://a.b:80/x@y"),
         ("---\rГотово.\rmore", "Готово."),
         ("```rust\nfn main() {}\n```", "fn main() {}"),
         ("ok\u{202e}\u{1b}[2J\u{7} fi\u{ad}ne", "ok[2J fine"),
@@ -905,7 +907,9 @@ fn the_first_line_with_words_is_quoted() {
     }
     let long = line_for("said-words-long", &"가".repeat(400));
     assert_eq!(long.matches('가').count(), 200);
-    for (n, text) in ["", " \n\n", "---\n…"].into_iter().enumerate() {
+    let bold = "__Password:__ hunter2hunter2";
+    let other = "__Password__: hunter2hunter2";
+    for (n, text) in ["", " \n\n", "---\n…", bold, other].into_iter().enumerate() {
         assert_eq!(line_for(&format!("said-words-none-{n}"), text), PLAIN);
     }
 }
@@ -919,6 +923,15 @@ fn a_resumed_run_has_no_old_text() {
     f.core.queue.prepare_resume(&child, "resumed1").unwrap();
     assert_eq!(f.core.queue.attention("resumed1").completion_seq, 1);
     assert_eq!(f.core.queue.said("resumed1", 1), None);
+    // The transcript that it goes on with is read from its start: the old turn ends once more, with no words.
+    let old = [prompt_record(), end_record(Some("m1"), Some("old answer"))];
+    let (key, now) = ("fixture:2:2".to_string(), queue::now_ms());
+    f.core
+        .queue
+        .transcript("resumed1", key, 2, &old, now)
+        .unwrap();
+    assert_eq!(f.core.queue.attention("resumed1").completion_seq, 2);
+    assert_eq!(f.core.queue.said("resumed1", 2), None);
 }
 
 /// A signal of the turn is told instead of the last message.

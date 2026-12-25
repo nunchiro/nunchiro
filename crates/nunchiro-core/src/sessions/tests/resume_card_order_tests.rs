@@ -711,3 +711,60 @@ fn the_old_input_box_in_the_kept_text_is_not_the_new_one() {
     r.draw(&new, &input_box());
     r.delivered_once(&new, "go on", "after the box");
 }
+
+/// The window's message box types straight into the terminal. An agent that has shown nothing yet may still throw away
+/// what is typed (it sets its terminal up first), so the words wait in the queue until its box shows.
+#[test]
+fn the_message_box_types_nothing_before_the_resumed_agent_draws() {
+    for (kind, by_hook) in [
+        (AgentKind::Codex, false),
+        (AgentKind::Codex, true),
+        (AgentKind::Claude, false),
+    ] {
+        let mut r = Rig::of(&format!("quiet{kind:?}{by_hook}"), kind);
+        let folder = r.home.to_str().unwrap().to_string();
+        let codex_home = r.home.join("codex-home");
+        fs::create_dir_all(&codex_home).unwrap();
+        let trusted = format!("[projects.{folder:?}]\ntrust_level = \"trusted\"\n");
+        fs::write(codex_home.join("config.toml"), trusted).unwrap();
+        crate::agent_permission::CODEX_HOME_IN_TEST.set(Some(codex_home));
+        let input = match kind {
+            AgentKind::Codex => {
+                b"\x1b[2J\x1b[H\xe2\x80\xba \r\n\r\n  gpt-5 medium \xc2\xb7 ~/p\r\n".to_vec()
+            }
+            _ => input_box(),
+        };
+        let old = r.start(&input, None);
+        r.turn(&old);
+        let conversation = store::new_id().unwrap();
+        r.c().entries.get_mut(&old).unwrap().meta.agent_session_id = Some(conversation.clone());
+        if by_hook {
+            r.ask(&old, "old");
+        }
+        r.end(&old, "closed");
+        let id = r.start(b"", Some(&conversation));
+        let text = serde_json::from_value(serde_json::json!({
+            "op": "send_text", "id": id, "text": "\x1b[200~go on\x1b[201~", "composer": true, "seen": [],
+        }));
+        r.c().handle(text.unwrap()).unwrap();
+        let enter = Request::Chat(crate::api::ChatReq::SendKeys {
+            id: id.clone(),
+            keys: vec!["enter".into()],
+            seen: vec![],
+            composer: true,
+        });
+        r.c().handle(enter).unwrap();
+        r.ticks(1000);
+        assert_eq!(
+            r.typed(&id),
+            "",
+            "{kind:?}: typed before the agent showed anything"
+        );
+        r.draw(&id, &input);
+        r.until("the message goes in", |r| r.typed(&id).contains("go on"));
+        r.ticks(1000);
+        assert_eq!(r.typed(&id).matches("go on").count(), 1, "{kind:?}");
+        assert!(r.typed(&id).ends_with('\r'), "{kind:?}: {:?}", r.typed(&id));
+        crate::agent_permission::CODEX_HOME_IN_TEST.set(None);
+    }
+}

@@ -389,6 +389,17 @@ fn a_pass_that_reads_once_assesses_as_one_that_reads_each_time() {
     });
 }
 
+/// `task` with a clean turn end of its writer at `pin`.
+fn settled(ledger: &Ledger, task: &Task, pin: &str) -> Task {
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            let done = SignalOutcome::Done;
+            t.set_signal(Signal::new("w", done, Some(pin.into()), "done", 2));
+            Ok(true)
+        })
+        .unwrap()
+}
+
 /// The map of a pass can be older than the files: a judge or many slow reads ran since.
 #[test]
 fn no_policy_step_acts_on_an_old_read() {
@@ -397,13 +408,7 @@ fn no_policy_step_acts_on_an_old_read() {
         let tree = &task.worktrees[0];
         let reads = Reads::default();
         let pin = reads.revision(task).unwrap();
-        let task = ledger
-            .change_task_with_wakes(&task.id, |t, _| {
-                let done = SignalOutcome::Done;
-                t.set_signal(Signal::new("w", done, Some(pin.clone()), "done", 2));
-                Ok(true)
-            })
-            .unwrap();
+        let task = settled(ledger, task, &pin);
         let registry = std::sync::Mutex::new(Sessions::open(home).unwrap());
         let rows = [Rule {
             on: Trigger::Settled,
@@ -418,6 +423,48 @@ fn no_policy_step_acts_on_an_old_read() {
         assert!(!acted(), "the signal was for the commit before");
         policy_git(tree, &["checkout", "-q", "--detach", &pin]);
         assert!(acted(), "the read is right again");
+        let _ = registry.lock().unwrap().stop();
+    });
+}
+
+/// A sibling that grew after the pass read it counts: the item asks for its review, and no proof comes instead.
+#[test]
+fn a_review_step_reads_the_siblings_again() {
+    use crate::policy::{Action, Rule, Trigger, run::item_pass};
+    use crate::sessions::launch_plan::tests::{recording_claude, verified};
+    policy_worktree("auto", |home, ledger, task| {
+        let place = &task.place;
+        recording_claude(home);
+        verified(home, place, crate::accounts::Agent::Claude);
+        ledger
+            .set_rule(place, |p| {
+                let claude = crate::api::AgentKind::Claude;
+                p.pins.insert("reviewer".into(), claude);
+                Ok(())
+            })
+            .unwrap();
+        let tree = home.join("other");
+        let add = ["worktree", "add", "-q", "--detach", tree.to_str().unwrap()];
+        policy_git(place, &add);
+        let other = ledger.worktree_made(place, "lead", &tree, "other", 1);
+        let reads = Reads::default();
+        reads.changed(&other.unwrap());
+        let task = settled(ledger, task, &reads.revision(task).unwrap());
+        let more = "x\n".repeat(AUTO_SIBLING_MAX_LINES as usize + 1);
+        std::fs::write(tree.join("more"), more).unwrap();
+        policy_git(&tree, &["add", "more"]);
+        policy_git(&tree, &["commit", "-qm", "more"]);
+        let registry = std::sync::Mutex::new(Sessions::open(home).unwrap());
+        let rows = [Rule {
+            on: Trigger::Settled,
+            act: Action::Review,
+            max: None,
+        }];
+        item_pass(&registry, home, &task, &rows, false, 0, &reads, 3).unwrap();
+        let all = ledger.list().unwrap();
+        let now = all.iter().find(|t| t.id == task.id).unwrap();
+        let asked = now.history.iter().any(|e| e.kind == "review_requested");
+        assert!(asked && now.receipt.is_none(), "{now:?}");
         let _ = registry.lock().unwrap().stop();
     });
 }

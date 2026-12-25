@@ -206,7 +206,7 @@ const mergeRow = (app: Page) => one(app).locator('[data-row="projects.mergeAsk"]
 test('project_merge_ask_partly_saved: when the second rule is refused the default branch still asks and the error says that a part was saved', async ({ app, core }) => {
   const { rules } = await everyMerge(app, core, (operation, send, refuse) => (operation === 'main-ask' ? refuse() : send()));
   await mergeRow(app).getByRole('radio', { name: 'Never' }).click();
-  await expect(mergeRow(app).getByRole('status')).toHaveText('Not all of this was saved. The row shows what is in force now.');
+  await expect(mergeRow(app).getByRole('status')).toHaveText('Not all of this was saved. Choose again.');
   await expect(mergeRow(app).getByRole('radio', { name: 'Default branch' })).toBeChecked();
   expect(rules()).toEqual([true, false]);
 });

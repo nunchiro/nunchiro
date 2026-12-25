@@ -102,7 +102,7 @@ export const en = {
   'lead.merge.noteCustom': 'You get asked when task work joins the branch of the Lead. The default branch does not ask after the test command and the reviews pass.',
   'lead.merge.noteAutomatic': 'With an automatic branch, every merge asks you. Choose a branch to change that.',
   'lead.merge.noteManual': 'With Reviews on Manual, a change that had no review still asks you.',
-  'lead.merge.part': 'Not all of this was saved. The row shows what is in force now.',
+  'lead.merge.part': 'Not all of this was saved. Choose again.',
   'lead.rules.checks': 'Checks',
   'lead.rules.while': 'While it works',
   'lead.rules.noLead': 'No Lead yet',

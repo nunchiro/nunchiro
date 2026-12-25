@@ -1,0 +1,2 @@
+- A resumed session no longer keeps an unanswered question of the run that ended: the old card refused every new message. When the agent asks again, a new card shows.
+- The first message to a resumed session now waits until the agent shows its input box, so it cannot answer a question that the agent asks while it starts.

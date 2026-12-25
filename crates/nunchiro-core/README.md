@@ -203,10 +203,11 @@ Valid events replay idempotently and acknowledged files are removed. A recovery/
 filesystem failure is logged and flagged rather than keeping the core down; no rejected event
 is approved or replayed. Queue-store corruption still fails closed as described above.
 Pending evidence survives restart, marked reconciled and non-actionable until seen by a live
-session again. Explicit resume copies prior pending evidence and the completion counter to
-new decision/session identities; old choices, screen bindings and hook-response authority are
-cleared. The old mapping remains durable if the session metadata commit fails and counts
-against store limits until coordinated retention is available. Replaying never writes PTY
+session again. Explicit resume starts a new process, so it copies the completion counter but no
+pending evidence: the new process asks again through its own hook or screen. Its first message
+waits for the input box, as after a fresh start. The old mapping, with its evidence, remains
+durable if the session metadata commit fails and counts against store limits until coordinated
+retention is available. Replaying never writes PTY
 bytes or replays an approval. Core death loses the PTY owner; surviving process continuity
 is not claimed, and sessions require explicit resume.
 

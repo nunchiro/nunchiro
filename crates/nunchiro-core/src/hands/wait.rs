@@ -98,6 +98,12 @@ impl Drop for Place {
     }
 }
 
+/// A test that takes the place to find out turns the call away when both come at once.
+#[cfg(test)]
+pub(crate) fn waits(home: &Path, session_id: &str, card_id: &str) -> bool {
+    waiting().contains_key(&key(home, session_id, card_id))
+}
+
 /// Gives the outcome to the call of `session_id` that waits for this card. `Err`: nobody waits, so it is the session's.
 pub fn hand_over(
     home: &Path,

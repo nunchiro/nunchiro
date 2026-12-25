@@ -340,6 +340,11 @@ pub fn local_offset(t: i64) -> i64 {
 
 /// The window's reply: a row for each agent's "Your own" folder, then for each registered account.
 fn own_folder(agent: Agent) -> Option<PathBuf> {
+    // A unit test runs on somebody's Mac: their real session files are large, and the limits in them would choose the
+    // account. A test of the reading hands its own folder to `rows` or `detail`.
+    if cfg!(test) {
+        return None;
+    }
     std::env::var_os(variable(agent))
         .map(PathBuf::from)
         .or_else(|| {

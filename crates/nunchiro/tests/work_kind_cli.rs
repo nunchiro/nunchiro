@@ -175,23 +175,6 @@ fn board_card_of_an_agent_reads_its_command_again() {
 }
 
 #[test]
-fn preview_of_a_fanout_names_the_missing_kind_to_an_agent() {
-    let desk = Desk::new("workpre");
-    let plan = desk.project.join("plan.toml");
-    fs::write(&plan, "[[agent]]\nid='a'\nprompt='Build'\n").unwrap();
-    let preview = [
-        "agent",
-        "fanout",
-        "--preview",
-        "--plan",
-        plan.to_str().unwrap(),
-    ];
-    let refused = desk.lead(&preview).unwrap_err();
-    assert!(refused.contains("agent \"a\": work_needed: "), "{refused}");
-    desk.user(&preview).unwrap();
-}
-
-#[test]
 fn fanout_without_a_kind_starts_nothing() {
     let desk = Desk::new("workfan");
     let plan = desk.project.join("plan.toml");

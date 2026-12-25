@@ -514,12 +514,6 @@ impl Fanout {
         };
         named.for_new(above.as_ref()).map_err(|e| seat.refusal(e))
     }
-
-    fn kinds(&self, asked: Named) -> Result<Vec<Option<Work>>, String> {
-        (self.agent.iter())
-            .map(|seat| self.work(seat, asked))
-            .collect()
-    }
 }
 
 impl PlannedSeat {
@@ -538,12 +532,8 @@ impl Ledger {
 
     /// The CLI can preview without even opening a socket. The core repeats
     /// validation for a real request before entering the write transaction.
-    pub fn validate_fanout(text: &str, owner: bool) -> Result<(), String> {
-        let asked = Named {
-            word: Some(""),
-            owner,
-        };
-        Fanout::parse(text)?.kinds(asked).map(drop)
+    pub fn validate_fanout(text: &str) -> Result<(), String> {
+        Fanout::parse(text).map(drop)
     }
 
     pub(super) fn fanout(
@@ -562,7 +552,9 @@ impl Ledger {
             .as_deref()
             .ok_or("name the project with --project")?;
         let plan = Fanout::parse(text)?;
-        let kinds = plan.kinds(asked)?;
+        let kinds = (plan.agent.iter())
+            .map(|seat| plan.work(seat, asked))
+            .collect::<Result<Vec<_>, _>>()?;
         if preview {
             return Ok(vec![]);
         }

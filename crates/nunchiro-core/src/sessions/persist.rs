@@ -1,5 +1,6 @@
 //! Opening the registry from the store, saving it, reattaching held sessions and scrollback files.
 use super::*;
+use crate::staffing::rows;
 impl Sessions {
     /// Ticket 1083: a core that treats `user_home` as the user's home (tests give a temp folder; the default
     /// worktrees folder is `<user home>/nunchiro/worktrees`).
@@ -417,7 +418,13 @@ impl Sessions {
                 key.into(),
                 serde_json::Value::String(crate::browser::AGENT_DEFAULT_SEALED.into()),
             );
-            self.persist_new_install_agent_default();
+            if rows::table_on() && !self.home.join(crate::export::IMPORTED_MARK).exists() {
+                (self.settings.features).insert(rows::DEFAULT_KEY.into(), "order".into());
+            }
+            // Not in the file: the next start would take the levels, so this one does too.
+            if !self.persist_new_install_agent_default() {
+                self.settings.features.remove(rows::DEFAULT_KEY);
+            }
             return;
         }
         if let Err(e) = self
@@ -427,27 +434,27 @@ impl Sessions {
             eprintln!("seal agent browser card not queued: {e}");
         }
     }
-    fn persist_new_install_agent_default(&self) {
+    /// Both first values of a new home in one write; true when this call wrote them.
+    fn persist_new_install_agent_default(&self) -> bool {
         let path = self.home.join("settings.json");
         if path.exists() {
-            return;
+            return false;
         }
         if !self.home.exists() && store::private_dir(&self.home).is_err() {
-            return;
+            return false;
         }
-        let Some(val) = self
-            .settings
-            .features
-            .get(crate::browser::AGENT_DEFAULT_KEY)
-        else {
-            return;
+        let features = &self.settings.features;
+        let Some(val) = features.get(crate::browser::AGENT_DEFAULT_KEY) else {
+            return false;
         };
-        let file = serde_json::json!({
+        let mut file = serde_json::json!({
             "features": { crate::browser::AGENT_DEFAULT_KEY: val }
         });
-        if let Ok(bytes) = serde_json::to_vec_pretty(&file) {
-            let _ = store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX);
+        if let Some(order) = features.get(rows::DEFAULT_KEY) {
+            file["features"][rows::DEFAULT_KEY] = order.clone();
         }
+        serde_json::to_vec_pretty(&file)
+            .is_ok_and(|bytes| store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX).is_ok())
     }
     pub(super) fn save(&self) -> Result<(), String> {
         self.changed();

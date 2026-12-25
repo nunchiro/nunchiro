@@ -27,6 +27,8 @@ const FILES: [&str; 8] = [
     "project-notes.json",
     "import.json",
 ];
+/// In a home that an import made: its user had tasks before, so it is no new home for the default of the model table.
+pub(crate) const IMPORTED_MARK: &str = "imported-home";
 /// The folders whose text files are carried: the bots (`team/`) and the decisions record.
 const DIRS: [&str; 2] = ["team", "project-notes"];
 /// Portrait staging and chunked-upload cache folders under `team/` that stay home.
@@ -382,6 +384,8 @@ fn land(
             ));
         }
     }
+    note(home.join(IMPORTED_MARK), made);
+    store::atomic_write(&home.join(IMPORTED_MARK), b"")?;
     // The checked files first, so a refused one stops the import before the rest.
     if let Some(text) = files.get("sessions.json") {
         note(home.join("sessions.json"), made);
@@ -416,7 +420,28 @@ fn land(
         note(path.clone(), made);
         store::atomic_write(&path, text.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
     }
+    forget_order(home)?;
     Ok(schedules)
+}
+
+/// A start before the import took this home for a new one. Last, so a failed import leaves the settings as they were.
+fn forget_order(home: &Path) -> Result<(), String> {
+    use crate::staffing::rows::DEFAULT_KEY;
+    let path = home.join("settings.json");
+    let Ok(bytes) = store::read_settings(&path) else {
+        return Ok(());
+    };
+    let Ok(mut file) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(());
+    };
+    let features = file.get_mut("features").and_then(Value::as_object_mut);
+    if features.is_none_or(|f| {
+        f.get(DEFAULT_KEY) != Some(&json!("order")) || f.remove(DEFAULT_KEY).is_none()
+    }) {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+    store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX)
 }
 
 /// Records a path the import is about to make (one already there is never removed).

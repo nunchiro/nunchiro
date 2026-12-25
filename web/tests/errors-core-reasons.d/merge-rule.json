@@ -1,0 +1,3 @@
+{
+  "asking before a merge is default, every or never": "guard: the \"Ask me before a merge\" control sends only default, every or never (lead/mergeAsk.ts), so it does not trip"
+}

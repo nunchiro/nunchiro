@@ -484,7 +484,7 @@ impl Sessions {
                 } else {
                     ledger.place(place)
                 };
-                playbook::written(place, &now);
+                playbook::write_in_force(place, &ledger);
                 crate::events::tasks(place);
                 self.queue.answer_owner(|i| i.id == id)?;
                 if let Some(lead) = self.coordinator_key(place) {

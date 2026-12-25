@@ -189,6 +189,34 @@ fn failover_with_account_and_model_obeys_the_row() {
     assert!(refused.contains("model_outside_row"), "{refused}");
 }
 
+/// A Lead can start a seat itself, or give the task a seat that runs already. Nothing chose the model of that seat.
+#[test]
+fn seat_outside_the_row_is_named_on_the_task() {
+    let (astra, other) = models();
+    for (kind, model, named) in [
+        ("security", &other, true),
+        ("security", &astra, false),
+        ("code", &other, false),
+    ] {
+        let run = Run::new(&format!("off-{kind}-{named}"), "Builder", kind);
+        let home = {
+            let mut s = run.core.lock().unwrap();
+            let meta = &mut s.entries.get_mut(&run.id).unwrap().meta;
+            meta.model = Some(model.clone());
+            s.home.clone()
+        };
+        let task = run.ledger.list().unwrap().remove(0);
+        let explain = crate::sessions::launch_plan::explain;
+        let explained = explain(&run.core, &home, &task, "Builder", None).unwrap();
+        let view = crate::ledger::views(&run.core, &home, vec![task], false)
+            .unwrap()
+            .remove(0);
+        assert_eq!(explained["off_row"].as_str(), view.off_row.as_deref());
+        let said = view.off_row.is_some_and(|line| line.contains(model));
+        assert_eq!(said, named, "{kind} {model}");
+    }
+}
+
 #[test]
 fn user_can_choose_a_model_outside_the_row() {
     let run = Run::new("user-model", "Builder", "security");

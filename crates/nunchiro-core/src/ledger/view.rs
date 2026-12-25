@@ -80,6 +80,7 @@ pub fn view(
         asks: asks.into_iter().map(|(_, line)| line).collect(),
         asking: waiting,
         floor: None,
+        off_row: None,
         seen: Default::default(),
         waits: None,
         package: None,

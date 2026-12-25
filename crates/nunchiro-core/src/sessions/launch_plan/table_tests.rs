@@ -469,3 +469,75 @@ fn verdict_of_a_seat_chosen_for_a_protected_path_needs_another_maker() {
     verdict(false).unwrap();
     assert!(verdict(true).is_err());
 }
+
+impl Home {
+    fn pin(&self, agent: Option<AgentKind>) {
+        let rule = |p: &mut Place| {
+            p.pins.clear();
+            for role in ["builder", "reviewer"] {
+                p.pins.extend(agent.map(|kind| (role.into(), kind)));
+            }
+            Ok(())
+        };
+        self.ledger.set_rule(&self.task.place, rule).unwrap();
+    }
+
+    /// What `task explain` says and what `task staff` then starts. No model: refused.
+    fn both(&self, role: &str) -> [Value; 2] {
+        let short = |stamp: &Value| {
+            let of = |key: &str| stamp[key].clone();
+            json!([of("harness"), of("model"), of("effort"), of("row")])
+        };
+        // The slot that an earlier start holds here would count in the preview only.
+        self.core.lock().unwrap().worker_slots.pending.clear();
+        let said = explain(&self.core, &self.dir, &self.task, role, None).unwrap();
+        let purpose = crate::ledger::StaffFor::Request(None);
+        let (core, dir, task) = (&self.core, &self.dir, &self.task);
+        let real =
+            crate::ledger::staff_plan(core, dir, task, role, None, None, None, None, None, purpose);
+        let real = match real {
+            Ok(Reply::Staff { route, .. }) => serde_json::to_value(route).unwrap(),
+            _ => Value::Null,
+        };
+        [short(&said["winner"]), short(&real)]
+    }
+}
+
+#[test]
+fn preview_equals_the_real_start() {
+    let mut h = home("table-preview", &[Agent::Claude, Agent::Codex]);
+    for pin in [None, Some(AgentKind::Codex), Some(AgentKind::Claude)] {
+        h.pin(pin);
+        for default in [Value::Null, json!("order")] {
+            h.set(DEFAULT_KEY, default.clone());
+            h.task.work = None;
+            let page = simulate(&h.core.lock().unwrap(), &h.task.place).unwrap();
+            let [said, _] = h.both("Builder");
+            assert_eq!(page["winner"]["harness"], said[0], "{pin:?} {default}");
+            assert_eq!(page["winner"]["model"], said[1], "{pin:?} {default}");
+            for role in ["Builder", "Reviewer"] {
+                h.task.work = None;
+                let [said, real] = h.both(role);
+                assert_eq!(said, real, "{role} {pin:?} {default}");
+                for (kind, _) in KINDS {
+                    h.kind(kind);
+                    let [said, real] = h.both(role);
+                    assert_eq!(said, real, "{role} {pin:?} {default} {kind}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn project_pin_is_in_the_preview_while_the_table_is_off() {
+    let h = home("table-off-pin", &[Agent::Claude, Agent::Codex]);
+    ON_HERE.set(false);
+    let page = |h: &Home| simulate(&h.core.lock().unwrap(), &h.task.place).unwrap();
+    assert_eq!(page(&h)["winner"]["harness"], "claude");
+    h.pin(Some(AgentKind::Codex));
+    let [said, real] = h.both("Builder");
+    assert_eq!(said, real);
+    assert_eq!(said[0], "codex");
+    assert_eq!(page(&h)["winner"]["harness"], "codex");
+}

@@ -1010,6 +1010,8 @@ pub struct View {
     /// could not apply. One plain line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_row: Option<String>,
     /// Ticket 1081: each seat's last activity (ms), for "N min ago".
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub seen: std::collections::BTreeMap<String, u64>,

@@ -49,7 +49,8 @@ test('project_tabs_follow_a_search_result: the tab of the setting opens and the 
   await search.fill('cleanup script');
   // While the search stands, its match shows although General is the open tab.
   await expect(one(app).getByLabel('Cleanup script', { exact: true })).toBeVisible();
-  await expect(one(app).getByLabel('Setup script', { exact: true })).toBeHidden();
+  // Settings keeps the whole card of a match, and no other card of any tab.
+  await expect(titles(app)).toHaveText(['Setup']);
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Cleanup script/ }).click();
   await expect(tab(app, 'Worktrees')).toHaveAttribute('aria-selected', 'true');
   await expect(one(app).getByLabel('Cleanup script', { exact: true })).toBeFocused();

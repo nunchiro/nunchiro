@@ -379,8 +379,8 @@ pub(crate) fn item_pass(
         if crate::ledger::round::current(task) != rev {
             break;
         }
-        let at = (rev.as_deref(), reads);
-        let done = super::act::run_step(registry, home, task, writer.as_ref(), at, &step);
+        let done =
+            super::act::run_step(registry, home, task, writer.as_ref(), rev.as_deref(), &step);
         let mut spent = false;
         ledger.change_task_with_wakes(&task.id, |t, _| {
             spent = record(&mut t.policy, &step, done);

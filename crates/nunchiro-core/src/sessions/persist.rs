@@ -1085,6 +1085,10 @@ fn keeps_home(meta: &Session, key: &str) -> bool {
         || meta.skill_seat.as_ref().is_some_and(|r| r.key == key)
 }
 
+#[cfg(test)]
+#[path = "work_default_tests.rs"]
+mod work_default_tests;
+
 #[test]
 fn scoped_worker_orphans() {
     let (home, _, _) = super::launch_plan::tests::fixture("orphans");

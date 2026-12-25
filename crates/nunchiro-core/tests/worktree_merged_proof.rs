@@ -1,0 +1,616 @@
+//! `facts.merged` of the worktree list: the core's proof that the work of a folder is merged. Each test runs a real
+//! `nunchiro serve` on a short temp home with its own repositories; `hub` stands in for GitHub, and a `gh` shim answers
+//! the question about merged pull requests. Every "not merged" case has a folder beside it that is proved.
+#[path = "fixtures/home.rs"]
+mod home;
+use home::{git_env::scrubbed, spawn_serve, wait_until};
+use nunchiro_core::{
+    api::*,
+    server::call,
+    worktree_clean::{Cleaner, DELAY_MS, merged, pass},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    net::TcpStream,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
+
+const ACME: &str = "https://github.com/acme/app.git";
+const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = scrubbed("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=f@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+fn commit(dir: &Path, file: &str, text: &str) {
+    fs::write(dir.join(file), text).unwrap();
+    git(dir, &["add", file]);
+    git(dir, &["commit", "-q", "-m", text]);
+}
+fn tip(dir: &Path) -> String {
+    git(dir, &["rev-parse", "HEAD"])
+}
+/// One row of `gh pr list --json`: pull request `n` of acme/app, merged into main with this head.
+fn pull(n: u64, head: &str) -> Value {
+    json!({"number":n,"url":format!("https://github.com/acme/app/pull/{n}"),"state":"MERGED","baseRefName":"main","headRefOid":head})
+}
+
+type Proofs = BTreeMap<PathBuf, Value>;
+/// The folders a list must prove, each with its present tip and, for the exact head of a pull request, its number.
+fn proved(folders: &[(&Path, Option<u64>)]) -> Proofs {
+    folders
+        .iter()
+        .map(|(path, pr)| {
+            let mut proof = json!({"tip": tip(path)});
+            if let Some(n) = pr {
+                proof["pr"] = json!(n);
+            }
+            (path.to_path_buf(), proof)
+        })
+        .collect()
+}
+
+struct Core {
+    home: PathBuf,
+    repo: PathBuf,
+    hub: PathBuf,
+    serve: home::ServeGuard,
+}
+impl Core {
+    /// A project with one commit and no remote.
+    fn new() -> Self {
+        let home = home::short("wtmp");
+        let (repo, hub, bin) = (home.join("repo"), home.join("hub"), home.join("bin"));
+        for dir in [&repo, &bin] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        git(&repo, &["init", "-q", "-b", "main"]);
+        commit(&repo, "a.txt", "initial");
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let serve = spawn_serve(&home, &[("PATH", &path)]);
+        Self {
+            home,
+            repo,
+            hub,
+            serve,
+        }
+    }
+    /// The project's origin is acme/app, and `hub` holds what was last fetched from it. No test asks the network: the
+    /// remote-tracking refs are written from `hub`.
+    fn on_github() -> Self {
+        let core = Self::new();
+        git(
+            &core.home,
+            &[
+                "clone",
+                "-q",
+                core.repo.to_str().unwrap(),
+                core.hub.to_str().unwrap(),
+            ],
+        );
+        git(&core.repo, &["remote", "add", "origin", ACME]);
+        core.fetched();
+        git(&core.repo, &["symbolic-ref", ORIGIN_HEAD, ORIGIN_MAIN]);
+        core
+    }
+    fn fetched(&self) {
+        let spec = ["+refs/heads/main:", ORIGIN_MAIN].concat();
+        let hub = self.hub.to_str().unwrap();
+        git(&self.repo, &["fetch", "-q", "--no-tags", hub, &spec]);
+    }
+    /// Merges `branch` on the hub, then changes the same file there, so the content of the branch is not in main any
+    /// more; the project fetches it. Its checkout stays where it was.
+    fn land(&self, branch: &str, squash: bool) {
+        let head = ["refs/heads/", branch].concat();
+        git(
+            &self.hub,
+            &["fetch", "-q", self.repo.to_str().unwrap(), &head],
+        );
+        if squash {
+            git(&self.hub, &["merge", "-q", "--squash", "FETCH_HEAD"]);
+            git(&self.hub, &["commit", "-q", "-m", "squashed"]);
+        } else {
+            let merge = ["merge", "-q", "--no-ff", "-m", "merged", "FETCH_HEAD"];
+            git(&self.hub, &merge);
+        }
+        commit(&self.hub, &format!("{branch}.txt"), "changed later");
+        self.fetched();
+    }
+    fn wt(&self, operation: &str, extra: Value) -> Vec<Value> {
+        let mut r = json!({"op":"worktree","operation":operation,"project":self.repo,"path":null,"branch":null,"base":"HEAD","label":""});
+        for (k, v) in extra.as_object().unwrap() {
+            r[k] = v.clone();
+        }
+        let reply = call(&self.home, serde_json::from_value(r).unwrap()).unwrap();
+        let reply = serde_json::to_value(reply).unwrap();
+        reply["worktrees"].as_array().unwrap().clone()
+    }
+    /// A worktree on `branch`, made at `base` when the branch is new.
+    fn create(&self, branch: &str, base: &str) -> PathBuf {
+        let made = self.wt("create", json!({"branch":branch,"base":base}));
+        let row = made.iter().find(|w| w["branch"] == branch).unwrap();
+        PathBuf::from(row["path"].as_str().unwrap())
+    }
+    /// A new worktree with one commit of its own, which adds `<branch>.txt`.
+    fn work(&self, branch: &str) -> PathBuf {
+        let path = self.create(branch, "HEAD");
+        commit(&path, &format!("{branch}.txt"), branch);
+        path
+    }
+    /// The folders one list proves, with the proof as sent. Every folder must have its counts, so a folder that could
+    /// not be read never passes for one that is not merged.
+    fn proofs(&self) -> Proofs {
+        self.wt("list", json!({}))
+            .into_iter()
+            .filter_map(|w| {
+                assert!(w["facts"].is_object(), "no facts: {w}");
+                let proof = w["facts"]["merged"].clone();
+                let path = PathBuf::from(w["path"].as_str().unwrap());
+                (!proof.is_null()).then_some((path, proof))
+            })
+            .collect()
+    }
+    fn window(&self, request: Value) {
+        let info = serde_json::to_value(call(&self.home, Request::WindowAuth).unwrap()).unwrap();
+        let port = info["port"].as_u64().unwrap() as u16;
+        let mut req = format!("ws://127.0.0.1:{port}/ws")
+            .into_client_request()
+            .unwrap();
+        let token = info["token"].as_str().unwrap();
+        let protocol = format!("nunchiro.v1, nunchiro.token.{token}");
+        for (name, value) in [
+            ("Origin", "tauri://localhost"),
+            ("Sec-WebSocket-Protocol", protocol.as_str()),
+        ] {
+            req.headers_mut()
+                .insert(name, HeaderValue::from_str(value).unwrap());
+        }
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        let mut ws = tungstenite::client(req, stream).unwrap().0;
+        let sent = json!({"id":7,"request":request}).to_string();
+        ws.send(Message::Text(sent.into())).unwrap();
+        loop {
+            if let Message::Text(t) = ws.read().unwrap() {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v["id"] == 7 {
+                    assert!(v["response"]["Ok"].is_object(), "{request}: {v}");
+                    return;
+                }
+            }
+        }
+    }
+    /// A `gh` that logs its arguments and answers the question about merged pull requests with `rows`.
+    fn gh(&self, rows: Value) {
+        let (gh, answer) = (self.home.join("bin/gh"), self.home.join("merged.json"));
+        fs::write(&answer, rows.to_string()).unwrap();
+        let script = format!(
+            "#!/bin/sh\nprintf '%s|' \"$@\" >> '{log}'\nprintf '\\n' >> '{log}'\ncase \"$*\" in\n  *'--state merged'*) exec /bin/cat '{answer}' ;;\n  *) printf '[]' ;;\nesac\n",
+            log = self.home.join("gh.log").display(),
+            answer = answer.display(),
+        );
+        fs::write(&gh, script).unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+        // macOS checks a new executable at its first run: that run is this one, outside the core's time limit.
+        assert!(std::process::Command::new(&gh).status().unwrap().success());
+        fs::remove_file(self.home.join("gh.log")).unwrap();
+    }
+    /// The questions about merged pull requests that were asked, one line of arguments each.
+    fn asked(&self) -> Vec<String> {
+        fs::read_to_string(self.home.join("gh.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains("|--state|merged|"))
+            .map(String::from)
+            .collect()
+    }
+    /// The user watches a pull request of acme/app, so the core shows this repository.
+    fn watch(&self) {
+        self.window(json!({"op":"pr_watch","url":"https://github.com/acme/app/pull/1","on":true}));
+    }
+    /// Live status on, the repository shown, the window in front.
+    fn live(&self) {
+        self.window(json!({"op":"pr_live_set","on":true}));
+        self.watch();
+        self.window(json!({"op":"pr_front","front":true}));
+    }
+    /// The first list that proves `path`: the answer of `gh` comes after the list that asked for it.
+    fn proofs_with(&self, path: &Path) -> Proofs {
+        let what = format!("a proof for {}", path.display());
+        wait_until(&what, Duration::from_secs(20), || {
+            let proofs = self.proofs();
+            if proofs.contains_key(path) {
+                Ok(proofs)
+            } else {
+                Err((proofs, self.asked()))
+            }
+        })
+    }
+}
+impl Drop for Core {
+    fn drop(&mut self) {
+        self.serve.stop();
+        if !std::thread::panicking() {
+            // A core on its own home makes its worktrees beside that home, under this name.
+            let name = self.home.file_name().unwrap().to_string_lossy();
+            let _ = fs::remove_dir_all(self.home.with_file_name(format!("{name}-worktrees")));
+            let _ = fs::remove_dir_all(&self.home);
+        }
+    }
+}
+
+#[test]
+fn work_in_githubs_default_branch_is_merged_with_a_checkout_far_behind() {
+    let core = Core::on_github();
+    let before = tip(&core.repo);
+    let landed = core.work("landed");
+    let more = core.work("more");
+    let open = core.work("open");
+    core.land("landed", false);
+    core.land("more", false);
+    assert_eq!(core.proofs(), proved(&[(&landed, None), (&more, None)]));
+    // A commit after the merge, and a branch that was never merged: the tip is what counts.
+    commit(&more, "after.txt", "after the merge");
+    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+    assert!(open.exists());
+    assert_eq!(tip(&core.repo), before, "the checkout moved");
+}
+
+#[test]
+fn work_merged_in_the_checkout_is_proved_without_a_remote() {
+    let core = Core::new();
+    let plain = core.work("plain");
+    let squashed = core.work("squashed");
+    core.work("open");
+    git(
+        &core.repo,
+        &["merge", "-q", "--no-ff", "-m", "merged", "plain"],
+    );
+    git(&core.repo, &["merge", "-q", "--squash", "squashed"]);
+    git(&core.repo, &["commit", "-q", "-m", "squashed"]);
+    assert_eq!(core.proofs(), proved(&[(&plain, None), (&squashed, None)]));
+}
+
+#[test]
+fn a_merged_pull_request_proves_its_head_and_older_commits() {
+    let core = Core::on_github();
+    let older = core.work("older");
+    let head = core.create("head", "older");
+    commit(&head, "head.txt", "the last repair");
+    let later = core.work("later");
+    let merged_later = tip(&later);
+    // A name used twice: the pull request merged the first branch of this name, the folder is on the second.
+    git(&core.repo, &["switch", "-q", "-c", "reused"]);
+    commit(&core.repo, "first.txt", "first use of the name");
+    let first = tip(&core.repo);
+    git(&core.repo, &["switch", "-q", "main"]);
+    git(&core.repo, &["branch", "-q", "-D", "reused"]);
+    core.work("reused");
+    for branch in ["head", "later"] {
+        core.land(branch, true);
+    }
+    commit(&later, "after.txt", "after the merge");
+    core.gh(json!([
+        pull(12, &tip(&head)),
+        pull(13, &merged_later),
+        pull(14, &first)
+    ]));
+    assert_eq!(core.proofs(), Proofs::new(), "proved before gh was asked");
+    core.live();
+    assert_eq!(
+        core.proofs_with(&head),
+        proved(&[(&head, Some(12)), (&older, None)])
+    );
+}
+
+#[test]
+fn only_merged_rows_of_this_repository_and_base_count() {
+    let core = Core::on_github();
+    let good = core.work("good");
+    let mut rows = vec![];
+    for (n, (name, field, value)) in [
+        ("open", "state", "OPEN"),
+        ("closed", "state", "CLOSED"),
+        ("other-base", "baseRefName", "release"),
+        (
+            "other-repository",
+            "url",
+            "https://github.com/acme/other/pull/2",
+        ),
+        ("not-a-pull", "url", "https://github.com/acme/app/issues/2"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut row = pull(n as u64 + 20, &tip(&core.work(name)));
+        row[field] = json!(value);
+        rows.push(row);
+    }
+    // A head that is no full commit id never reaches git, not even as an option or a branch name.
+    let short = core.work("short");
+    for head in [&tip(&short)[..12], "short", "refs/heads/short", "--all", ""] {
+        rows.push(pull(30, head));
+    }
+    rows.push(pull(12, &tip(&good)));
+    core.gh(json!(rows));
+    core.live();
+    assert_eq!(core.proofs_with(&good), proved(&[(&good, Some(12))]));
+}
+
+#[test]
+fn a_missing_head_does_not_hide_the_others() {
+    let core = Core::on_github();
+    let first = core.work("first");
+    let last = core.work("last");
+    core.gh(json!([
+        pull(12, &tip(&first)),
+        pull(13, &"0123456789".repeat(4)),
+        pull(14, &tip(&last))
+    ]));
+    core.live();
+    assert_eq!(
+        core.proofs_with(&last),
+        proved(&[(&first, Some(12)), (&last, Some(14))])
+    );
+}
+
+#[test]
+fn a_folder_without_own_commits_is_never_merged_work() {
+    let core = Core::on_github();
+    let real = core.work("real");
+    let no_log = core.work("no-log");
+    let forwarded = core.create("forwarded", "HEAD");
+    core.land("real", false);
+    core.land("no-log", false);
+    // The checkout has all of it too, so no proof may accept these folders.
+    git(&core.repo, &["merge", "-q", "--ff-only", ORIGIN_MAIN]);
+    core.create("unused", "HEAD");
+    let renamed = core.create("made-up-name", "HEAD");
+    git(&renamed, &["branch", "-m", "made-up-name", "from-a-title"]);
+    let stacked = core.create("stacked", "real");
+    let reset = core.work("reset");
+    git(&reset, &["reset", "-q", "--hard", "real"]);
+    git(&forwarded, &["merge", "-q", "--ff-only", "main"]);
+    // Without the branch's log nobody can tell whose commits they are.
+    assert!(no_log.exists());
+    fs::remove_file(core.repo.join(".git/logs/refs/heads/no-log")).unwrap();
+    assert_eq!(core.proofs(), proved(&[(&real, None)]));
+    // The first own commit is not merged yet.
+    commit(&stacked, "stacked.txt", "stacked");
+    assert_eq!(core.proofs(), proved(&[(&real, None)]));
+}
+
+#[test]
+fn the_proof_is_for_the_branch_and_the_folder_together() {
+    let core = Core::on_github();
+    let on_branch = core.work("on-branch");
+    let detached = core.work("detached");
+    let elsewhere = core.work("elsewhere");
+    for branch in ["on-branch", "detached", "elsewhere"] {
+        core.land(branch, false);
+    }
+    git(&detached, &["switch", "-q", "--detach"]);
+    git(&elsewhere, &["switch", "-q", "--detach", "HEAD~1"]);
+    assert_eq!(core.proofs(), proved(&[(&on_branch, None)]));
+    // A folder on the default branch itself is no finished work, although all its commits are there.
+    git(&core.repo, &["switch", "-q", "-c", "dev"]);
+    let default = core.create("main", "HEAD");
+    commit(&default, "main.txt", "committed on main");
+    core.land("main", false);
+    assert_eq!(core.proofs(), proved(&[(&on_branch, None)]));
+}
+
+#[test]
+fn a_commit_only_the_folders_own_log_knows_keeps_the_folder() {
+    let core = Core::on_github();
+    let amended = core.work("amended");
+    git(&amended, &["commit", "-q", "--amend", "-m", "better words"]);
+    let stray = core.work("stray");
+    core.land("amended", false);
+    core.land("stray", false);
+    // An amended commit is in the log of the branch, which stays with the branch.
+    let both = proved(&[(&amended, None), (&stray, None)]);
+    assert_eq!(core.proofs(), both);
+    git(&stray, &["switch", "-q", "--detach"]);
+    commit(&stray, "stray.txt", "on no branch");
+    git(&stray, &["switch", "-q", "stray"]);
+    assert_eq!(core.proofs(), proved(&[(&amended, None)]));
+    // Kept by a branch: nothing is only here any more.
+    git(&stray, &["branch", "rescued", "HEAD@{1}"]);
+    assert_eq!(core.proofs(), both);
+}
+
+#[test]
+fn a_remote_that_is_not_the_one_repository_is_never_used() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    let ssh = "git@github.com:acme/app.git";
+    let mirror_main = "refs/remotes/mirror/main";
+    let mirror_dev = "refs/remotes/mirror/develop";
+    let mirror_head = "refs/remotes/mirror/HEAD";
+    let mirror = ["remote", "add", "mirror", ssh];
+    let no_mirror: &[&[&str]] = &[&["remote", "remove", "mirror"]];
+    let head_back: &[&[&str]] = &[&["symbolic-ref", ORIGIN_HEAD, ORIGIN_MAIN]];
+    let cases: [(&str, bool, &[&[&str]], &[&[&str]]); 7] = [
+        (
+            "two remotes of one repository",
+            true,
+            &[
+                &mirror,
+                &["update-ref", mirror_main, ORIGIN_MAIN],
+                &["symbolic-ref", mirror_head, mirror_main],
+            ],
+            no_mirror,
+        ),
+        (
+            "a remote on another host",
+            true,
+            &[&["remote", "add", "mirror", "https://gitlab.com/acme/app.git"]],
+            no_mirror,
+        ),
+        (
+            "a fork and its source",
+            false,
+            &[&["remote", "add", "mirror", "https://github.com/me/app.git"]],
+            no_mirror,
+        ),
+        (
+            "two default branches",
+            false,
+            &[
+                &mirror,
+                &["update-ref", mirror_dev, ORIGIN_MAIN],
+                &["symbolic-ref", mirror_head, mirror_dev],
+            ],
+            no_mirror,
+        ),
+        (
+            "no default branch recorded",
+            false,
+            &[&["symbolic-ref", "-d", ORIGIN_HEAD]],
+            head_back,
+        ),
+        (
+            "a default branch outside the remote",
+            false,
+            &[&["symbolic-ref", ORIGIN_HEAD, "refs/heads/landed"]],
+            head_back,
+        ),
+        (
+            "an address git rewrites to another place",
+            false,
+            &[&["config", "url./elsewhere/.insteadOf", "https://github.com/"]],
+            &[&["config", "--unset", "url./elsewhere/.insteadOf"]],
+        ),
+    ];
+    let one = proved(&[(&landed, None)]);
+    for (name, counts, change, back) in cases {
+        assert_eq!(core.proofs(), one, "before: {name}");
+        change.iter().for_each(|args| drop(git(&core.repo, args)));
+        let want = if counts { one.clone() } else { Proofs::new() };
+        assert_eq!(core.proofs(), want, "{name}");
+        back.iter().for_each(|args| drop(git(&core.repo, args)));
+    }
+    assert_eq!(core.proofs(), one);
+}
+
+#[test]
+fn gh_is_asked_once_and_only_while_live_status_is_on_and_the_window_in_front() {
+    let core = Core::on_github();
+    let squashed = core.work("squashed");
+    core.land("squashed", true);
+    core.gh(json!([pull(12, &tip(&squashed))]));
+    let quiet = |when: &str| {
+        for _ in 0..3 {
+            assert_eq!(core.proofs(), Proofs::new(), "{when}");
+        }
+        assert_eq!(core.asked(), Vec::<String>::new(), "{when}");
+    };
+    quiet("live status off");
+    core.window(json!({"op":"pr_live_set","on":true}));
+    core.window(json!({"op":"pr_front","front":true}));
+    quiet("the core shows nothing of this repository");
+    core.window(json!({"op":"pr_front","front":false}));
+    core.watch();
+    quiet("the window is not in front");
+    core.window(json!({"op":"pr_front","front":true}));
+    let one = proved(&[(&squashed, Some(12))]);
+    assert_eq!(core.proofs_with(&squashed), one);
+    // A new folder to prove does not ask again within ten minutes.
+    core.work("open");
+    assert_eq!(core.proofs(), one);
+    assert_eq!(
+        core.asked(),
+        [
+            "pr|list|--repo|acme/app|--state|merged|--base|main|--limit|300|--json|number,url,state,baseRefName,headRefOid|"
+        ]
+    );
+    // Turned off, the answer is forgotten.
+    core.window(json!({"op":"pr_live_set","on":false}));
+    assert_eq!(core.proofs(), Proofs::new());
+}
+
+#[test]
+fn gh_is_not_asked_with_nothing_left_to_prove() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    let dirty = core.work("dirty");
+    fs::write(dirty.join("wip.txt"), "x").unwrap();
+    core.gh(json!([]));
+    core.live();
+    for _ in 0..3 {
+        assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+    }
+    assert_eq!(core.asked(), Vec::<String>::new());
+    core.work("open");
+    wait_until("the question", Duration::from_secs(20), || {
+        core.proofs();
+        match core.asked().len() {
+            1 => Ok(()),
+            n => Err(n),
+        }
+    });
+}
+
+/// The automatic clean keeps its own rule: it compares with the checkout only, and takes no proof from GitHub.
+#[test]
+fn the_automatic_clean_does_not_use_the_new_proof() {
+    let core = Core::on_github();
+    let landed = core.work("landed");
+    core.land("landed", false);
+    let local = core.work("local");
+    git(
+        &core.repo,
+        &["merge", "-q", "--no-ff", "-m", "merged", "local"],
+    );
+    let mut cleaner = Cleaner::default();
+    let mut look = |now| {
+        pass(
+            &core.home,
+            &core.home.join("worktrees"),
+            true,
+            now,
+            &[],
+            &mut cleaner,
+            &mut |_| Ok(()),
+            &mut |_| {},
+            &|| false,
+        )
+    };
+    assert!(look(1_000_000_000).is_empty());
+    let done = look(1_000_000_000 + DELAY_MS);
+    assert_eq!(
+        done.iter().map(|d| &d.path).collect::<Vec<_>>(),
+        [&local],
+        "only what the checkout has"
+    );
+    assert!(landed.exists());
+    assert!(!merged(&core.repo, "landed"));
+    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+}

@@ -172,7 +172,8 @@ test('role_skills_broken: a damaged copy is chosen again, or only removed when i
   await app.getByRole('button', { name: 'Choose again' }).click();
   await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: the saved copy of unslop cannot be read. Choose it again or remove it first.');
   await pick(app, 'unslop', 'Remove from Builder');
-  await expect(app.locator('.rs').getByRole('alert')).toHaveText('Not saved: the saved copy of tdd cannot be read. Choose it again or remove it first.');
+  await expect(role(app)).toHaveText(/Makes the change\s*1 skill$/); // the refused press had already repaired tdd's copy
+  await expect(app.locator('.rs').getByRole('alert')).toHaveCount(0);
 });
 
 test('role_skills_too_long: a refused press leaves the lists as they were', async ({ app, core }) => {

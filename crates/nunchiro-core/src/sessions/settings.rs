@@ -240,7 +240,9 @@ impl Sessions {
                 ));
             }
             // Ticket 992: a level's model and effort are what a session start would take.
-            if k == crate::team::LEVELS_KEY && !v.is_null() {
+            if k == crate::team::LEVELS_KEY && !v.is_null()
+                || k == crate::staffing::rows::DEFAULT_KEY && v.is_object()
+            {
                 crate::team::check_levels(v, |kind, m, e| self.check_stored_model(kind, m, e))?;
             }
             if k == crate::team::WORKERS_KEY && !v.is_null() {

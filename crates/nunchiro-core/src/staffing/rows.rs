@@ -1,8 +1,8 @@
 //! The table of models for each kind of work: the shipped rows, the rows that the user changed, and the default for work
 //! without a kind. Pure: settings in, rows out. The words of the rows are the kinds of `ledger::work`.
-use crate::team::{LEVELS_KEY, Level};
+use crate::team::{LEVELS_KEY, Level, readable_levels};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Off until the page shows the table: a home that is made before must not get other models later.
@@ -40,7 +40,7 @@ const STRONG_ROWS: [&str; 3] = ["review", "security", "security_review"];
 
 type Shipped = (&'static str, &'static [Named], [&'static str; 3], Fallback);
 /// The row, its models in order, the thinking level at Light, Standard and Deep, and its fallback.
-const SHIPPED: [Shipped; 13] = {
+static SHIPPED: [Shipped; 13] = {
     use Fallback::{Default, Order, Waits};
     const RISING: [&str; 3] = ["low", "medium", "high"];
     const STEADY: [&str; 3] = ["medium", "medium", "high"];
@@ -138,38 +138,150 @@ impl Model {
 }
 
 impl Row {
-    pub fn effort(&self, _model: &str, _level: Level) -> Option<&'static str> {
-        None
+    /// Haiku has no thinking level.
+    pub fn effort(&self, model: &str, level: Level) -> Option<&'static str> {
+        (!of_family(model, "haiku")).then_some(self.efforts[level as usize])
     }
 }
 
+fn of_family(model: &str, family: &str) -> bool {
+    model.split(['-', '[']).any(|part| part == family)
+}
+
+/// A word that this build does not know is routed as `other`.
+fn shipped(id: &str) -> &'static Shipped {
+    SHIPPED
+        .iter()
+        .find(|row| row.0 == id)
+        .unwrap_or(&SHIPPED[SHIPPED.len() - 1])
+}
+
+fn read(id: &str, value: &Value) -> Result<Stored, String> {
+    let bad = |why: String| format!("{ROW_PREFIX}{id}: {why}");
+    // Serde would also read a plain list.
+    if !value.is_object() {
+        return Err(bad("expected models, prefer and avoid".into()));
+    }
+    let mut row = Stored::deserialize(value).map_err(|e| bad(e.to_string()))?;
+    if row.models.len() > MODELS_MAX {
+        return Err(bad(format!("at most {MODELS_MAX} models")));
+    }
+    for (at, model) in row.models.iter().enumerate() {
+        let name = &model.model;
+        if !["claude", "codex", ANTIGRAVITY].contains(&model.agent.as_str())
+            || !(1..=100).contains(&name.len())
+            || name.chars().any(char::is_control)
+        {
+            return Err(bad("unknown agent or model".into()));
+        }
+        if row.models[..at].contains(model) {
+            return Err(bad(format!("{} is there twice", model.key())));
+        }
+        let strong = |of: &Named| of.0 == model.agent && of_family(name, of.1);
+        if STRONG_ROWS.contains(&id) && !STRONG.iter().any(strong) {
+            return Err(bad(format!("{name} is not strong enough for this work")));
+        }
+    }
+    row.models.retain(|model| !row.avoid.contains(&model.key()));
+    if row.models.is_empty() {
+        return Err(bad("no model is left".into()));
+    }
+    if let Some(first) = &row.prefer {
+        let at = (row.models.iter())
+            .position(|model| model.key() == *first)
+            .ok_or_else(|| bad(format!("{first} is not one of its models")))?;
+        row.models[..=at].rotate_right(1);
+    }
+    Ok(row)
+}
+
 /// The row of a seat. `verdict`: the seat reviews. `protected`: the change touches a path of `review_paths`.
-pub fn row_id(_work: &str, _verdict: bool, _protected: bool) -> &'static str {
-    "other"
+pub fn row_id(work: &str, verdict: bool, protected: bool) -> &'static str {
+    match verdict {
+        true if protected || work.starts_with("security") => "security_review",
+        true => "review",
+        false => shipped(work).0,
+    }
 }
 
 /// The row as it counts now. An error names the row: its work waits, and no other row takes its place.
-pub fn row(_features: &Features, _id: &str) -> Result<Row, String> {
-    Err(String::new())
+pub fn row(features: &Features, id: &str) -> Result<Row, String> {
+    let (id, models, efforts, fallback) = *shipped(id);
+    let changed = features
+        .get(&format!("{ROW_PREFIX}{id}"))
+        .filter(|value| !value.is_null());
+    let (models, avoid) = match changed {
+        Some(value) => {
+            let stored = read(id, value)?;
+            (stored.models, stored.avoid)
+        }
+        None => {
+            let model = |(agent, model): &Named| Model {
+                agent: (*agent).into(),
+                model: (*model).into(),
+            };
+            (models.iter().map(model).collect(), vec![])
+        }
+    };
+    Ok(Row {
+        id,
+        models,
+        avoid,
+        efforts,
+        fallback,
+        changed: changed.is_some(),
+    })
 }
 
-pub fn work_default(_features: &Features) -> WorkDefault {
-    WorkDefault::Order
+/// A value that cannot be read counts as absent: it never gives other models than the levels.
+pub fn work_default(features: &Features) -> WorkDefault {
+    match features.get(DEFAULT_KEY) {
+        Some(Value::String(word)) if word == "order" => WorkDefault::Order,
+        Some(own) if own.is_object() && readable_levels(own) => WorkDefault::Own,
+        _ => WorkDefault::Levels,
+    }
 }
 
 /// The level cells for work without a kind: `team.levels` with the user's own cells of `team.work_default` over them.
-pub fn level_table(_features: &Features) -> Option<Value> {
-    None
+pub fn level_table(features: &Features) -> Option<Value> {
+    let levels = features.get(LEVELS_KEY).cloned();
+    if work_default(features) != WorkDefault::Own {
+        return levels;
+    }
+    let mut all = levels.filter(readable_levels).unwrap_or_else(|| json!({}));
+    for (agent, cells) in features.get(DEFAULT_KEY)?.as_object()? {
+        for (level, cell) in cells.as_object()? {
+            all[agent.as_str()][level.as_str()] = cell.clone();
+        }
+    }
+    Some(all)
 }
 
 /// The newest listed Codex model of a family; a full name stands for itself. None: Codex does not list it.
-pub fn resolve(_model: &str, _listed: &[String]) -> Option<String> {
-    None
+pub fn resolve(model: &str, listed: &[String]) -> Option<String> {
+    let version = |slug: &str| -> Vec<u32> {
+        let parts = slug.split(['-', '.']);
+        parts.filter_map(|part| part.parse().ok()).collect()
+    };
+    listed
+        .iter()
+        .filter(|slug| *slug == model || slug.rsplit('-').next() == Some(model))
+        .max_by_key(|slug| version(slug))
+        .cloned()
 }
 
 /// The check before Settings writes a row or the default. The cells of an own default are checked as `team.levels` is.
-pub(crate) fn check(_key: &str, _value: &Value) -> Result<(), String> {
-    Ok(())
+pub(crate) fn check(key: &str, value: &Value) -> Result<(), String> {
+    if key == DEFAULT_KEY && *value != "order" && !(value.is_object() && readable_levels(value)) {
+        return Err(format!("{DEFAULT_KEY}: expected \"order\" or level cells"));
+    }
+    let Some(id) = key.strip_prefix(ROW_PREFIX) else {
+        return Ok(());
+    };
+    if !SHIPPED.iter().any(|row| row.0 == id) {
+        return Err(format!("no kind of work {id:?} in the model table"));
+    }
+    read(id, value).map(drop)
 }
 
 #[cfg(test)]

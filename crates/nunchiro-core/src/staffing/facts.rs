@@ -95,7 +95,7 @@ pub(crate) fn check_feature(key: &str, value: &Value) -> Result<(), String> {
             Err("invalid team.overflow settings".into())
         }
         billing::AUTO_KEY | billing::METERED_KEY => billing::check_pools(key, value),
-        _ => Ok(()),
+        _ => super::rows::check(key, value),
     }
 }
 

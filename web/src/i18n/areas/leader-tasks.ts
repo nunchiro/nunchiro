@@ -68,8 +68,6 @@ declare module '../index' {
     'lead.place.seatsEdits': true;
     'lead.place.seatsAuto': true;
     'lead.place.autoNote': true;
-    'lead.mergeAsk.group': true;
-    'lead.mergeAsk.note': true;
     'lead.account.group': true;
     'lead.account.note': true;
     'lead.account.own': true;
@@ -120,11 +118,11 @@ export const en = {
   'lead.way.autoNote': 'A reviewer checks a change when it is risky. Other changes need a test run that Nunchiro runs itself.',
   'lead.way.teamNote': 'A fresh reviewer checks every change before the merge.',
   'lead.way.soloNote': 'Nothing is checked for you. You see each merge card and decide.',
-  'lead.way.pathsNote': 'A reviewer always checks changes under these paths.',
+  'lead.way.pathsNote': 'A reviewer always checks changes here.',
   'lead.way.menu': 'Working mode of this project',
-  'lead.way.group': 'Way of working',
+  'lead.way.group': 'Reviews',
   'lead.way.failed': 'That did not change. Try again.',
-  'lead.seats.group': 'What seats may do',
+  'lead.seats.group': 'What workers may do',
   'lead.seats.ask': 'Ask before each edit and command',
   'lead.seats.edits': 'Edit files without asking; commands still ask',
   'lead.seats.note': 'A role has no permissions of its own. The project gives them.',
@@ -141,12 +139,10 @@ export const en = {
   'lead.place.project': 'Project',
   'lead.place.quiet': 'Only you change these. Saved in .nunchiro/playbook.toml; an edit an agent makes there comes to Decisions first.',
   // The approved mockup's sentences (cohesion-1099 panel 1).
-  'lead.place.seatsAsk': 'Seats ask you before each edit and command.',
-  'lead.place.seatsEdits': 'Seats edit files without asking. Commands still ask you.',
-  'lead.place.seatsAuto': 'Seats run in Auto mode, never Full access. Outward actions still ask you.',
-  'lead.place.autoNote': 'A stalled seat gets one nudge; if it stays stalled, you get asked.',
-  'lead.mergeAsk.group': 'Task work: ask me',
-  'lead.mergeAsk.note': "Into the lead's working branch. Off: reviewed work merges without a card.",
+  'lead.place.seatsAsk': 'Workers ask you before each edit and command.',
+  'lead.place.seatsEdits': 'Workers edit files without asking. Commands still ask you.',
+  'lead.place.seatsAuto': 'Never full access. Outward actions still ask you.',
+  'lead.place.autoNote': 'A stalled worker gets one reminder. Then you get asked.',
   // Ticket 1120: English only until ticket 1035's pass.
   'lead.account.group': 'Seats run on',
   'lead.account.note': "The account a Builder or Reviewer seat here starts on. A lead can use it as its own.",
@@ -285,8 +281,6 @@ export const ko = {
   'lead.place.seatsEdits': '자리가 묻지 않고 파일을 편집합니다. 명령은 여전히 묻습니다.',
   'lead.place.seatsAuto': '자리가 자동 모드로 실행되며 전체 접근에는 도달하지 않습니다. 외부 작업은 계속 나에게 묻습니다.',
   'lead.place.autoNote': '멈춘 자리는 한 번 재촉받고, 계속 멈춰 있으면 나에게 묻습니다.',
-  'lead.mergeAsk.group': '작업 결과: 나에게 묻기',
-  'lead.mergeAsk.note': '리더의 작업 브랜치로. 끄면 검토된 작업은 카드 없이 병합됩니다.',
   'lead.account.group': '자리 실행 계정',
   'lead.account.note': '여기서 빌더나 검토자 자리가 시작하는 계정입니다. 리더는 이를 자기 계정으로 쓸 수 있습니다.',
   'lead.account.own': '리더 자신의 계정',
@@ -380,8 +374,6 @@ export const ja = {
   'lead.place.seatsEdits': '席は確認せずにファイルを編集します。コマンドは引き続き確認します。',
   'lead.place.seatsAuto': '席は自動モードで動き、フルアクセスにはなりません。外部操作は引き続き確認します。',
   'lead.place.autoNote': '止まった席は一度催促され、止まったままならあなたに確認が届きます。',
-  'lead.mergeAsk.group': 'タスク作業：毎回確認',
-  'lead.mergeAsk.note': 'リーダーの作業ブランチへ。オフ：レビュー済みの作業はカードなしでマージされます。',
   'lead.account.group': '席の実行アカウント',
   'lead.account.note': 'ここでビルダーまたはレビュアーの席が開始するアカウント。リーダーは自身のアカウントとしても使えます。',
   'lead.account.own': 'リーダー自身のアカウント',
@@ -475,8 +467,6 @@ export const zhHans = {
   'lead.place.seatsEdits': '岗位编辑文件时不询问。命令仍会询问你。',
   'lead.place.seatsAuto': '岗位以自动模式运行，不会获得完全访问权限。对外操作仍会询问你。',
   'lead.place.autoNote': '停滞的岗位会收到一次提醒；如果仍停滞，就会询问你。',
-  'lead.mergeAsk.group': '任务工作：问我',
-  'lead.mergeAsk.note': '合并到负责人的工作分支。关闭：审查过的工作无需卡片即合并。',
   'lead.account.group': '岗位运行于',
   'lead.account.note': '这里的构建者或审查者岗位启动时使用的账户。负责人可以把它当作自己的账户使用。',
   'lead.account.own': '负责人自己的账户',
@@ -570,8 +560,6 @@ export const zhHant = {
   'lead.place.seatsEdits': '職位不詢問就編輯檔案。指令仍會詢問你。',
   'lead.place.seatsAuto': '職位以自動模式執行，不會取得完整存取權限。對外操作仍會詢問你。',
   'lead.place.autoNote': '停滯的職位會收到一次提醒；若持續停滯，會詢問你。',
-  'lead.mergeAsk.group': '任務工作：詢問我',
-  'lead.mergeAsk.note': '合併到負責人的工作分支。關閉：已審查的工作不需卡片即合併。',
   'lead.account.group': '職位執行於',
   'lead.account.note': '此處建構者或審查者職位啟動時使用的帳戶。負責人可將其當作自己的帳戶使用。',
   'lead.account.own': '負責人自己的帳戶',
@@ -665,8 +653,6 @@ export const es = {
   'lead.place.seatsEdits': 'Los puestos editan archivos sin preguntar. Los comandos te siguen preguntando.',
   'lead.place.seatsAuto': 'Los puestos se ejecutan en modo automático, nunca con acceso total. Las acciones externas te siguen preguntando.',
   'lead.place.autoNote': 'Un puesto estancado recibe un aviso; si sigue estancado, se te pregunta.',
-  'lead.mergeAsk.group': 'Trabajo de tareas: pregúntame',
-  'lead.mergeAsk.note': 'Hacia la rama de trabajo del líder. Desactivado: el trabajo revisado se fusiona sin tarjeta.',
   'lead.account.group': 'Los puestos se ejecutan en',
   'lead.account.note': 'La cuenta con la que empieza aquí un puesto de Constructor o Revisor. Un líder puede usarla como propia.',
   'lead.account.own': 'La cuenta propia del líder',
@@ -760,8 +746,6 @@ export const fr = {
   'lead.place.seatsEdits': 'Les postes modifient les fichiers sans demander. Les commandes vous demandent toujours.',
   'lead.place.seatsAuto': 'Les postes fonctionnent en mode automatique, jamais en accès complet. Les actions externes vous demandent toujours.',
   'lead.place.autoNote': 'Un poste bloqué reçoit une relance ; s’il reste bloqué, on vous demande.',
-  'lead.mergeAsk.group': 'Travail des tâches : me demander',
-  'lead.mergeAsk.note': 'Vers la branche de travail du responsable. Désactivé : le travail relu est fusionné sans carte.',
   'lead.account.group': 'Les postes fonctionnent sur',
   'lead.account.note': 'Le compte sur lequel démarre ici un poste Développeur ou Relecteur. Un responsable peut l’utiliser comme le sien.',
   'lead.account.own': 'Le propre compte du responsable',
@@ -855,8 +839,6 @@ export const pt = {
   'lead.place.seatsEdits': 'Os postos editam arquivos sem perguntar. Comandos ainda perguntam a você.',
   'lead.place.seatsAuto': 'Os postos executam no modo automático, nunca com acesso total. Ações externas ainda perguntam a você.',
   'lead.place.autoNote': 'Um posto travado recebe uma cutucada; se continuar travado, perguntam a você.',
-  'lead.mergeAsk.group': 'Trabalho de tarefas: perguntar a mim',
-  'lead.mergeAsk.note': 'No branch de trabalho do líder. Desligado: o trabalho revisado é mesclado sem cartão.',
   'lead.account.group': 'Os postos executam em',
   'lead.account.note': 'A conta em que um posto de Construtor ou Revisor daqui começa. Um líder pode usá-la como a sua.',
   'lead.account.own': 'A própria conta do líder',

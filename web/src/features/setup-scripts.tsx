@@ -63,17 +63,9 @@ export function SetupScripts({ t, project }: { t: T; project: string }) {
         extra={
           <>
             <ErrorLine t={t} error={error} retry={retry} className="err" />
-            <Script key={`s-${project}`} setting="setupScript" label={t('field.setupScript')} value={v.setup} onSave={(setup) => save({ setup })} />
+            <Script key={`s-${project}`} setting="setupScript" label={t('field.setupScript')} placeholder="pnpm install" value={v.setup} onSave={(setup) => save({ setup })} />
           </>
         }
-      />
-      <Row
-        top
-        setting="worktree.scripts.cleanup"
-        label={t('field.cleanupScript')}
-        desc={t('setupScripts.cleanupDesc')}
-        reset={<Reset t={t} label={t('field.cleanupScript')} show={!!v.cleanup} run={() => save({ cleanup: '' })} />}
-        extra={<Script key={`c-${project}`} setting="cleanupScript" label={t('field.cleanupScript')} placeholder={t('projectsPage.noCleanup')} value={v.cleanup} onSave={(cleanup) => save({ cleanup })} />}
       />
       <Row
         setting="worktree.scripts.policy"
@@ -101,6 +93,14 @@ export function SetupScripts({ t, project }: { t: T; project: string }) {
         desc={t('setupScripts.waitDesc')}
         reset={<Reset t={t} label={t('field.setupWait')} show={v.wait} run={() => save({ wait: false })} />}
         control={<Switch label={t('field.setupWait')} setting="setupWait" checked={v.wait} onChange={(wait) => save({ wait })} />}
+      />
+      <Row
+        top
+        setting="worktree.scripts.cleanup"
+        label={t('field.cleanupScript')}
+        desc={t('setupScripts.cleanupDesc')}
+        reset={<Reset t={t} label={t('field.cleanupScript')} show={!!v.cleanup} run={() => save({ cleanup: '' })} />}
+        extra={<Script key={`c-${project}`} setting="cleanupScript" label={t('field.cleanupScript')} placeholder={t('projectsPage.noCleanup')} value={v.cleanup} onSave={(cleanup) => save({ cleanup })} />}
       />
     </>
   );

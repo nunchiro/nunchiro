@@ -7,7 +7,7 @@ import { type Core, expect, nunchiro, openWindow } from './fixtures';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
-type Mate = { id: string; name: string; job?: string; kind?: string; project?: string; lead?: boolean };
+type Mate = { id: string; name: string; job?: string; kind?: string; model?: string; effort?: string; project?: string; lead?: boolean };
 export function mates(core: Core, list: Mate[]) {
   fs.mkdirSync(path.join(core.home, 'team'), { recursive: true });
   fs.rmSync(path.join(core.home, 'team', 'bots.json'), { force: true }); // ticket 1168: a home from before the move reads team.json

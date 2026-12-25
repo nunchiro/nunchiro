@@ -61,10 +61,12 @@ interface Props {
 // An unlisted field (V1A-73) carries its DOM label; a listed one is named from the catalogue.
 type Field = (typeof FIELDS)[number] & { label?: string };
 
-/** D3: section anchors that moved to another page keep redirecting cleanly. */
+/** D3: section anchors and fields that moved to another page keep redirecting cleanly. */
 const ANCHOR_REDIRECT: Record<string, SettingsPage> = {
   'general#h-digest': 'alerts',
+  'team:place': 'projects',
 };
+const anchorOf = (page: string, key: string, at?: string) => `${page}${at ?? (key.startsWith('#') ? key : `:${key}`)}`;
 
 /** The pages that predate the registry; a feature added later registers its own (features/registry.ts). */
 const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
@@ -184,7 +186,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
     linked.focus = focus.n;
-    const anchorKey = `${page}${focus.at ?? (focus.key.startsWith('#') ? focus.key : '')}`;
+    const anchorKey = anchorOf(page, focus.key, focus.at);
     if (Object.hasOwn(ANCHOR_REDIRECT, anchorKey)) {
       update({ settingsPage: ANCHOR_REDIRECT[anchorKey]! });
     }
@@ -303,7 +305,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     box.current?.focus();
   };
   const open = (settingsPage: SettingsPage, key: string, at?: string) => {
-    const anchorKey = `${settingsPage}${at ?? (key.startsWith('#') ? key : '')}`;
+    const anchorKey = anchorOf(settingsPage, key, at);
     const redirected = Object.hasOwn(ANCHOR_REDIRECT, anchorKey) ? ANCHOR_REDIRECT[anchorKey]! : settingsPage;
     const nextPage = Object.hasOwn(MOVED_PAGES, redirected) ? MOVED_PAGES[redirected]! : redirected;
     setQuery('');

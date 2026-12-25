@@ -220,6 +220,7 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     // The invariant: no session, the coordinator included, changes a rule, the coordinator or the judge.
     for (op, text) in [
         ("main-ask", "off"),
+        ("merge-rule", "never"),
         ("coordinator", beta.as_str()),
         ("coordinator", ""),
         ("judge", "true"),
@@ -2227,6 +2228,80 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     assert!(place()["direction"].is_null());
 
     raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// "Ask me before a merge" is one write: two windows that choose at the same moment leave one of the two whole choices,
+/// and `playbook.toml` says the same. An unknown word changes nothing.
+#[test]
+fn merge_rule_two_callers_at_once_leave_one_whole_choice() {
+    let home = home::short("merge-rule");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    let mut core = home::spawn_serve(&home, &[]);
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let user = |op: &str, text: &str| {
+        raw(
+            &home,
+            owner.trim(),
+            json!({"op":"task","operation":op,"project":proj,"text":text}),
+        )
+    };
+    let choose = |choice: &str| {
+        let r = user("merge-rule", choice);
+        assert!(r["Ok"]["place"].is_object(), "{choice}: {r}");
+    };
+    // The stored pair (into the default branch, task work), and the same pair in the file.
+    let pairs = || {
+        let p = user("list", "")["Ok"]["place"].clone();
+        let file = fs::read_to_string(proj.join(".nunchiro/playbook.toml")).unwrap();
+        (
+            (p["ask_main"] != json!(false), p["ask_merge"] == json!(true)),
+            (
+                file.contains("into_main_ask = true"),
+                file.contains("task_work_ask = true"),
+            ),
+        )
+    };
+    for (choice, pair) in [
+        ("default", (true, false)),
+        ("every", (true, true)),
+        ("never", (false, false)),
+    ] {
+        choose(choice);
+        assert_eq!(pairs(), (pair, pair), "{choice}");
+    }
+
+    let mut wrong = vec![];
+    for round in 0..60 {
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for choice in ["never", "every"] {
+                let (start, choose) = (&start, &choose);
+                scope.spawn(move || {
+                    start.wait();
+                    choose(choice);
+                });
+            }
+        });
+        let (stored, file) = pairs();
+        if ![(false, false), (true, true)].contains(&stored) || file != stored {
+            wrong.push((round, stored, file));
+        }
+    }
+    assert!(wrong.is_empty(), "round, stored, file: {wrong:?}");
+
+    let before = pairs();
+    let r = user("merge-rule", "sometimes");
+    assert!(
+        r["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("default, every or never")),
+        "{r}"
+    );
+    assert_eq!(pairs(), before, "an unknown word changes nothing");
     core.stop();
     let _ = fs::remove_dir_all(&home);
 }

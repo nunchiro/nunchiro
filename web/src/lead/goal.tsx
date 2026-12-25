@@ -1,5 +1,5 @@
 // Lead structure stage 2 (mockup docs/design/lead-structure-m1 F3): a goal run. Above the coordinator's composer a chip
-// offers depth when the message about to be sent has cheap, fixed signals (no model decides): "Set a judge" (or Enter)
+// offers depth when the message about to be sent has cheap, fixed signals (no model decides): "Set a test command" (or Enter)
 // sends it with the core's direction step, "Just do it" sends it as it is and hides the chip for that session. The
 // coordinator then drafts the Direction card (`nunchiro task direction`); the core keeps it, and nothing staffs a seat
 // until the user presses Start here (a user-only op). Under "Act, then report" the card is the run's report.
@@ -27,9 +27,9 @@ export function goalSignal(text: string, others: Session[], tasks: string[] = []
   return new Set(names.filter(named)).size >= 2;
 }
 
-/** What "Set a judge" (or Enter while the chip shows) adds to the message: the core's direction step, for the agent. */
+/** What "Set a test command" (or Enter while the chip shows) adds to the message: the core's direction step, for the agent. */
 export const DIRECTION_STEP =
-  '\n\n(Nunchiro: this is a goal run. Before any seat starts, write its direction: `nunchiro task direction "<the goal in one line>" --accept "<what done means>"... [--due HH:MM]`. The judge comes from the user\'s rules; the user starts it.)';
+  '\n\n(Nunchiro: this is a goal run. Before any seat starts, write its direction: `nunchiro task direction "<the goal in one line>" --accept "<what done means>"... [--due HH:MM]`. The test command comes from the user\'s rules; the user starts it.)';
 
 // Per session: "Just do it" hides the chip there for good (this window's storage; memory only when it is blocked).
 const KEY = 'nunchiro.goalChip.off';

@@ -12,6 +12,10 @@ fn short_home(tag: &str) -> PathBuf {
 
 fn idle_script(home: &Path) -> PathBuf {
     let script = home.join("idle.sh");
+    // Written once: a second write empties the file for a moment, and the first shell, just starting, reads it and ends.
+    if script.exists() {
+        return script;
+    }
     fs::write(
         &script,
         "#!/bin/sh\nstty raw -echo\ni=0; while [ ! -f stop ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done\n",

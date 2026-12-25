@@ -17,7 +17,16 @@ declare module '../index' {
     'projectsPage.locate': true;
     'projectsPage.back': true;
     'projectsPage.card.project': true;
-    'projectsPage.card.sessions': true;
+    'projectsPage.tabs': true;
+    'projectsPage.tab.general': true;
+    'projectsPage.tab.lead': true;
+    'projectsPage.card.yourSessions': true;
+    'projectsPage.card.yourSessionsNote': true;
+    'projectsPage.sessionsSame': true;
+    'projectsPage.sessionsUnread': true;
+    'projectsPage.card.branch': true;
+    'projectsPage.card.setup': true;
+    'projectsPage.card.files': true;
     'projectsPage.card.sessionsNote': true;
     'projectsPage.card.worktrees': true;
     'projectsPage.card.remove': true;
@@ -72,14 +81,23 @@ export const en = {
   'projectsPage.locate': 'Locate…',
   'projectsPage.back': 'Projects',
   'projectsPage.card.project': 'Project',
-  'projectsPage.card.sessions': 'New sessions',
+  'projectsPage.tabs': 'Parts of the project page',
+  'projectsPage.tab.general': 'General',
+  'projectsPage.tab.lead': 'Lead and rules',
+  'projectsPage.card.yourSessions': 'Sessions you start',
+  'projectsPage.card.yourSessionsNote': 'Only for sessions that you open yourself. The Lead and workers use Staffing.',
+  'projectsPage.sessionsSame': 'Same as all projects',
+  'projectsPage.sessionsUnread': 'Saved values could not be read',
+  'projectsPage.card.branch': 'Branch and merging',
+  'projectsPage.card.setup': 'Setup',
+  'projectsPage.card.files': 'Files',
   'projectsPage.card.sessionsNote': '"Follow All projects" uses the value on Settings > Providers.',
   'projectsPage.card.worktrees': 'Worktrees',
   'projectsPage.card.remove': 'Remove',
   'projectsPage.name': 'Name',
-  'projectsPage.nameDesc': 'Shown in the tree and on tabs. Empty returns to the folder name.',
+  'projectsPage.nameDesc': 'Shown in the tree and on tabs.',
   'projectsPage.icon': 'Icon',
-  'projectsPage.iconDesc': 'A PNG, JPEG or SVG image up to 256 KB, shown beside the project in the tree.',
+  'projectsPage.iconDesc': 'PNG, JPEG or SVG, up to 256 KB.',
   'projectsPage.iconPick': 'Choose image…',
   'projectsPage.folder': 'Folder',
   'projectsPage.notFound': 'not found',
@@ -93,8 +111,8 @@ export const en = {
   'projectsPage.banner.no_access': 'macOS does not let Nunchiro read this folder.',
   'projectsPage.openPermissions': 'Open Permissions',
   'projectsPage.remove': 'Remove from Nunchiro',
-  'projectsPage.removeDesc': 'Closes this project’s sessions and deletes their history. The folder and its files stay on disk.',
-  'projectsPage.removeAction': 'Remove from Nunchiro…',
+  'projectsPage.removeDesc': 'Closes its sessions and deletes their history. Files stay on disk.',
+  'projectsPage.removeAction': 'Remove…',
   'projectsPage.locate.title': 'Use this folder for ‘{name}’?',
   'projectsPage.locate.was': 'Was',
   'projectsPage.locate.now': 'Now',
@@ -126,7 +144,6 @@ export const ko = {
   'projectsPage.locate': '찾기…',
   'projectsPage.back': '프로젝트',
   'projectsPage.card.project': '프로젝트',
-  'projectsPage.card.sessions': '새 세션',
   'projectsPage.card.sessionsNote': '“모든 프로젝트 따르기”는 설정 > 프로바이더의 값을 씁니다.',
   'projectsPage.card.worktrees': '워크트리',
   'projectsPage.card.remove': '제거',
@@ -180,7 +197,6 @@ export const ja = {
   'projectsPage.locate': '場所を指定…',
   'projectsPage.back': 'プロジェクト',
   'projectsPage.card.project': 'プロジェクト',
-  'projectsPage.card.sessions': '新規セッション',
   'projectsPage.card.sessionsNote': '「すべてのプロジェクトに従う」は設定 > プロバイダーの値を使います。',
   'projectsPage.card.worktrees': 'ワークツリー',
   'projectsPage.card.remove': '削除',
@@ -234,7 +250,6 @@ export const zhHans = {
   'projectsPage.locate': '查找…',
   'projectsPage.back': '项目',
   'projectsPage.card.project': '项目',
-  'projectsPage.card.sessions': '新会话',
   'projectsPage.card.sessionsNote': '“跟随所有项目”使用“设置 > 提供方”中的值。',
   'projectsPage.card.worktrees': '工作树',
   'projectsPage.card.remove': '移除',
@@ -288,7 +303,6 @@ export const zhHant = {
   'projectsPage.locate': '尋找…',
   'projectsPage.back': '專案',
   'projectsPage.card.project': '專案',
-  'projectsPage.card.sessions': '新工作階段',
   'projectsPage.card.sessionsNote': '「遵循所有專案」使用「設定 > 提供者」中的值。',
   'projectsPage.card.worktrees': '工作樹',
   'projectsPage.card.remove': '移除',
@@ -342,7 +356,6 @@ export const es = {
   'projectsPage.locate': 'Localizar…',
   'projectsPage.back': 'Proyectos',
   'projectsPage.card.project': 'Proyecto',
-  'projectsPage.card.sessions': 'Sesiones nuevas',
   'projectsPage.card.sessionsNote': '“Seguir Todos los proyectos” usa el valor de Ajustes > Proveedores.',
   'projectsPage.card.worktrees': 'Árboles de trabajo',
   'projectsPage.card.remove': 'Quitar',
@@ -396,7 +409,6 @@ export const fr = {
   'projectsPage.locate': 'Localiser…',
   'projectsPage.back': 'Projets',
   'projectsPage.card.project': 'Projet',
-  'projectsPage.card.sessions': 'Nouvelles sessions',
   'projectsPage.card.sessionsNote': '« Suivre Tous les projets » utilise la valeur de Réglages > Fournisseurs.',
   'projectsPage.card.worktrees': 'Arbres de travail',
   'projectsPage.card.remove': 'Retirer',
@@ -450,7 +462,6 @@ export const pt = {
   'projectsPage.locate': 'Encontrar pasta…',
   'projectsPage.back': 'Projetos',
   'projectsPage.card.project': 'Projeto',
-  'projectsPage.card.sessions': 'Novas sessões',
   'projectsPage.card.sessionsNote': '“Seguir Todos os projetos” usa o valor de Configurações > Provedores.',
   'projectsPage.card.worktrees': 'Árvores de trabalho',
   'projectsPage.card.remove': 'Remover',

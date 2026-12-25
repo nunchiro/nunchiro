@@ -15,16 +15,22 @@ import { pickFolder } from '../pickFolder';
 import { PLAIN } from '../plainText';
 import { AcrossFilter, FoldersCount, ProjectMachines, useFleetHere } from './project-machines';
 import { ModelDefaults } from '../settings/accounts/defaults';
-import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
+import { AGENTS_OFF, MODELS_OFF, NEW_DEFAULTS, useCustomModels, type AgentCli } from '../settings/agents/newDefaults';
+import { sessionsSummary } from '../settings/agents/sessionsSummary';
+import { LeadCard } from '../lead/LeadCard';
+import { MergeRules, PLACE_FIELD, PlaceRules } from '../lead/place';
+import { setPlace, useTasks } from '../lead/tasks';
+import { multiMachine } from '../machines/fleet';
+import { PageTabs } from '../settings/shell/PageTabs';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
-import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
+import { currentFeature, useFeatureSetting, useStoredFeature, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
-import { basename, EMPTY_TREE, projectName, TREE_SET } from '../tree';
+import { basename, EMPTY_TREE, projectName, TREE_SET, type ProjectHome } from '../tree';
 import { AlertSheet, askRemoveProject } from '../tree/Dialogs';
 import { iconChanged, pickIcon, ProjectIcon } from '../tree/ProjectTools';
-import type { TreeState } from '../types';
+import type { Session, TreeState } from '../types';
 import { registerSettingsPage, registerSettingsSection, type PageContext } from './registry';
 import { SetupScripts } from './setup-scripts';
 import { SharedFiles } from './wt-files';
@@ -43,6 +49,8 @@ const diskOf = (p: string) => /^\/Volumes\/([^/]+)/.exec(p)?.[1] ?? '';
  *  core says them (English only until ticket 1035; a line of the error catalogue needs all eight languages). */
 const LOCATE_SAYS = ['That folder is already a project in Nunchiro.', "Stop this project's sessions, then try again.", "That folder's disk did not answer. Try again."];
 const groupOf = (tree: TreeState, p: string) => tree.groups.find((g) => g.projects.includes(p))?.name;
+/** A remote project whose name another machine also has: its row names the machine. */
+const sharesName = (h: ProjectHome, homes: ProjectHome[]) => !!h.machine && homes.some((q) => q.machine !== h.machine && basename(q.project) === basename(h.project));
 /** The tree's order (tree.ts `place`): the ungrouped projects, then each group; pinned ones lead their part. */
 function treeOrder(projects: string[], tree: TreeState) {
   const part = (ps: string[]) => [...ps.filter((p) => tree.pins.includes(p)), ...ps.filter((p) => !tree.pins.includes(p))];
@@ -171,23 +179,19 @@ function moveWindowValues(from: string, to: string) {
   if (mine) writeFeature(NEW_DEFAULTS, { ...stored, projects: { ...rest, [to]: mine } });
 }
 
-function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; project: string }) {
-  const [value, setValue] = useState<string>('');
+function DefaultBaseBranchRow({ core, t, project, sessions }: { core: CoreClient; t: T; project: string; sessions: Session[] }) {
+  const { place } = useTasks(core, project, true, sessions);
+  const stored = place?.default_branch ?? '';
+  const [picked, setPicked] = useState<string | null>(null); // shown from the choice until the stored value is read again
+  const value = picked ?? stored;
   const [branches, setBranches] = useState<string[]>([]);
   const [autoBase, setAutoBase] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => setPicked(null), [stored]);
 
   useEffect(() => {
     let live = true;
-    void core
-      .request({ op: 'task', operation: 'list', project, all: true })
-      .then((r) => {
-        if (!live) return;
-        const db = (r as { place?: { default_branch?: string | null } }).place?.default_branch ?? '';
-        setValue(db);
-      })
-      .catch(() => {});
     void core
       .worktree({ operation: 'branches', project })
       .then((r) => {
@@ -204,20 +208,13 @@ function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; pr
   }, [core, project]);
 
   const save = async (next: string) => {
-    const prev = value;
-    setValue(next);
+    setPicked(next);
     setBusy(true);
     setError('');
     try {
-      const r = (await core.request({
-        op: 'task',
-        operation: 'default-branch',
-        project,
-        text: next,
-      })) as { place?: { default_branch?: string | null } };
-      setValue(r.place?.default_branch ?? next);
+      await setPlace(core, project, 'default-branch', next);
     } catch (e) {
-      setValue(prev);
+      setPicked(null);
       setError(plainError(t, e));
     } finally {
       setBusy(false);
@@ -240,7 +237,7 @@ function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; pr
         <Select
           label={t('projectsPage.defaultBranch')}
           value={value}
-          disabled={busy}
+          disabled={busy || !place}
           onChange={(v) => void save(v)}
         >
           <option value="">{autoLabel}</option>
@@ -267,27 +264,53 @@ function Name({ t, value, folderName, save }: { t: T; value: string; folderName:
   };
   return (
     <>
-      <input {...PLAIN} className="sinp pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && commit())} />
+      <input {...PLAIN} className="sinp pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} placeholder={folderName} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => (imeKey(e) ? e.key === 'Escape' && e.stopPropagation() : e.key === 'Enter' && commit())} />
       <ErrorLine t={t} error={error} className="err" />
     </>
   );
 }
 
-function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageContext; project: string; tree: TreeState; folder: Folder; back: () => void; locate: () => void }) {
-  const { core, t } = ctx;
-  const name = projectName(tree, project);
-  const group = groupOf(tree, project);
+type ProjectTab = 'general' | 'worktrees' | 'lead';
+/** The fields of a project's page and the tab that holds each. */
+const PAGE_FIELDS: { key: string; at: string; tab: ProjectTab }[] = [
+  { key: PLACE_FIELD, at: '[data-setting="place"]', tab: 'lead' },
+  { key: 'testCommand', at: '[data-row="projects.testCommand"] > .sctl :is(select, input)', tab: 'lead' },
+  { key: 'workerRights', at: '[data-row="projects.workerRights"] input', tab: 'lead' },
+  { key: 'unattendedRun', at: '[data-row="projects.unattendedRun"] input', tab: 'lead' },
+  { key: 'smallFixes', at: '[data-row="projects.smallFixes"] input', tab: 'lead' },
+  { key: 'autoAdvance', at: '[data-row="projects.autoAdvance"] input', tab: 'lead' },
+  { key: 'writers', at: '[data-row="projects.writers"] .place-enforced', tab: 'lead' },
+  { key: 'setupScript', at: '[data-setting="setupScript"]', tab: 'worktrees' },
+  { key: 'cleanupScript', at: '[data-setting="cleanupScript"]', tab: 'worktrees' },
+  { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked', tab: 'worktrees' },
+  { key: 'setupWait', at: '[data-setting="setupWait"]', tab: 'worktrees' },
+  // data-row: a data-setting key belongs in the static FIELDS list.
+  { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] > .sctl button', tab: 'worktrees' },
+  { key: 'sparsePreset', at: '[data-row="worktree.shared.sparse"] .btn', tab: 'worktrees' },
+];
+
+let answered: PageContext['focus'] = null;
+/** The shown tab. Set while rendering: Settings focuses the asked field right after, and a hidden one takes no focus. */
+function useProjectTab(focus: PageContext['focus']) {
+  const asked = focus === answered ? undefined : PAGE_FIELDS.find((f) => f.key === focus?.key)?.tab;
+  const [tab, setTab] = useState<ProjectTab>(asked ?? 'general');
+  const [seen, setSeen] = useState(focus);
+  if (focus !== seen) {
+    setSeen(focus);
+    if (asked) setTab(asked);
+  }
+  useEffect(() => void (answered = focus), [focus]);
+  return [tab, setTab] as const;
+}
+
+/** Sessions you start: one row that says what this project stores, and Claude's and Codex's own rows behind its button. */
+function YourSessions({ core, t, project }: { core: CoreClient; t: T; project: string }) {
+  const [open, setOpen] = useState(false);
   const [off] = useFeatureSetting(AGENTS_OFF);
+  const [modelsOff] = useFeatureSetting(MODELS_OFF);
+  const custom = useCustomModels(core);
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
-  const [iconError, setIconError] = useState('');
-  const file = useRef<HTMLInputElement>(null);
-  const top = useRef<HTMLButtonElement>(null);
-  useEffect(() => top.current?.focus(), [project]);
-  const rename = (next: string) =>
-    core.treeEdit({ op: 'project_name', project, name: next }).then(
-      (now) => (window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now })), null),
-      (e) => plainError(t, e),
-    );
+  const from = useStoredFeature(NEW_DEFAULTS);
   const mine = stored.projects[project] ?? {};
   const clear = (kind: AgentCli) => {
     const { [kind]: _gone, ...rest } = mine;
@@ -303,23 +326,113 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
     const { [project]: _gone, ...others } = stored.projects;
     setStored({ ...stored, projects: others });
   });
+  const title = t('projectsPage.card.yourSessions');
+  const shut = open ? undefined : 'pj-off'; // hidden, not absent: a Settings search finds these rows too
+  return (
+    <Sec
+      id="h-pj-sessions"
+      title={title}
+      lede={
+        <>
+          {t('projectsPage.card.yourSessionsNote')} {open && t('projectsPage.card.sessionsNote')}
+        </>
+      }
+    >
+      <Row
+        setting="projects.sessions"
+        label={sessionsSummary(t, { ...from, project, agentsOff: off, modelsOff, custom })}
+        control={
+          <button type="button" className="btn" aria-label={`${t('bots.new.change')} ${title}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+            {t('bots.new.change')}
+          </button>
+        }
+      />
+      {CLIS.filter(([kind]) => !off.includes(kind)).map(([kind, agent]) => (
+        <Row
+          key={kind}
+          className={shut}
+          setting={`projects.defaults.${kind}`}
+          label={agent}
+          control={
+            <div className="pj-defaults">
+              <ModelDefaults t={t} core={core} kind={kind} name={agent} project={project} />
+              {/* One reset for the pair, at the row's end. */}
+              <Reset t={t} label={t('projectsPage.modelAndEffort', { name: agent })} show={!!mine[kind]?.model || !!mine[kind]?.effort} run={() => clear(kind)} />
+            </div>
+          }
+        />
+      ))}
+      {CLIS.every(([kind]) => off.includes(kind)) && <Row className={shut} label={t('projectsPage.noAgents')} />}
+    </Sec>
+  );
+}
+
+function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageContext; project: string; tree: TreeState; folder: Folder; back: () => void; locate: () => void }) {
+  const { core, t } = ctx;
+  const [tab, setTab] = useProjectTab(ctx.focus);
+  const name = projectName(tree, project);
+  const group = groupOf(tree, project);
+  const [iconError, setIconError] = useState('');
+  const fleet = useFleetHere(core, t);
+  const linked = !!fleet && multiMachine(fleet.machines); // the folder of this Mac is then a row of the Machines card
+  const file = useRef<HTMLInputElement>(null);
+  const top = useRef<HTMLButtonElement>(null);
+  useEffect(() => top.current?.focus(), [project]);
+  const rename = (next: string) =>
+    core.treeEdit({ op: 'project_name', project, name: next }).then(
+      (now) => (window.dispatchEvent(new CustomEvent(TREE_SET, { detail: now })), null),
+      (e) => plainError(t, e),
+    );
   const disk = diskOf(project);
   const locateButton = (primary?: boolean) => (
     <button type="button" className={primary ? 'btn p' : 'btn'} onClick={locate}>
       {t('projectsPage.locate')}
     </button>
   );
+  const folderButtons = (
+    <>
+      <button type="button" className="btn pj-ghost" onClick={() => void copyText(project)}>
+        {t('projectsPage.copyPath')}
+      </button>
+      {folder === 'missing'
+        ? locateButton()
+        : '__TAURI_INTERNALS__' in window && (
+            <button type="button" className="btn" disabled={folder !== 'ok'} onClick={() => void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(project)).catch(() => {})}>
+              {t('projectsPage.reveal')}
+            </button>
+          )}
+    </>
+  );
+  const folderPath = (
+    <span className={folder === 'missing' ? 'pj-gone' : undefined}>
+      <code>{tilde(project)}</code>
+      {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
+    </span>
+  );
+  const rules = { core, t, project, sessions: ctx.sessions ?? [] };
+  const panel = (id: ProjectTab) => ({ role: 'tabpanel', id: `pj-panel-${id}`, 'aria-labelledby': `pj-tab-${id}`, className: tab === id ? undefined : 'pj-off' });
   return (
     <div className="pj-one" data-project={project}>
-      <button ref={top} type="button" className="pj-crumb" onClick={back}>
-        <span aria-hidden>‹ </span>
-        {t('projectsPage.back')}
-      </button>
       <div className="pj-head">
+        <button ref={top} type="button" className="btn icon pj-crumb" aria-label={t('projectsPage.back')} onClick={back}>
+          <span aria-hidden>‹</span>
+        </button>
         <Mark core={core} project={project} name={name} />
         <h2>{name}</h2>
         {group && <span className="pj-chip">{group}</span>}
         <StateChip t={t} folder={folder} />
+        <PageTabs
+          label={t('projectsPage.tabs')}
+          tabs={[
+            ['general', t('projectsPage.tab.general')],
+            ['worktrees', t('projectsPage.card.worktrees')],
+            ['lead', t('projectsPage.tab.lead')],
+          ]}
+          tab={tab}
+          onPick={setTab}
+          prefix="pj-tab"
+          panel={(id) => `pj-panel-${id}`}
+        />
       </div>
       {folder !== 'ok' && (
         <div className={`pj-banner ${folder === 'missing' ? 'bad' : 'warn'}`} role="alert">
@@ -343,96 +456,71 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
           )}
         </div>
       )}
-      <Sec id="h-pj-project" title={t('projectsPage.card.project')}>
-        <Row setting="projects.name" label={t('projectsPage.name')} desc={t('projectsPage.nameDesc')} control={<Name key={project} t={t} value={name} folderName={basename(project)} save={rename} />} />
-        <Row
-          setting="projects.icon"
-          label={t('projectsPage.icon')}
-          desc={t('projectsPage.iconDesc')}
-          extra={<ErrorLine t={t} error={iconError} className="err" />}
-          control={
-            <>
-              <Mark core={core} project={project} name={name} />
-              <button type="button" className="btn" onClick={() => file.current?.click()}>
-                {t('projectsPage.iconPick')}
-              </button>
-              <input ref={file} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={t('projectsPage.icon')} onChange={(e) => (void pickIcon(core, project, e.target.files?.[0], setIconError, t), (e.target.value = ''))} />
-            </>
-          }
-        />
-        <Row
-          setting="projects.folder"
-          label={t('projectsPage.folder')}
-          desc={
-            <span className={folder === 'missing' ? 'pj-gone' : undefined}>
-              <code>{tilde(project)}</code>
-              {folder === 'missing' && ` · ${t('projectsPage.notFound')}`}
-            </span>
-          }
-          control={
-            <>
-              <button type="button" className="btn pj-ghost" onClick={() => void copyText(project)}>
-                {t('projectsPage.copyPath')}
-              </button>
-              {folder === 'missing'
-                ? locateButton()
-                : '__TAURI_INTERNALS__' in window && (
-                    <button type="button" className="btn" disabled={folder !== 'ok'} onClick={() => void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(project)).catch(() => {})}>
-                      {t('projectsPage.reveal')}
-                    </button>
-                  )}
-            </>
-          }
-        />
-      </Sec>
-      <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} />
-      <Sec
-        label={t('projectsPage.card.sessions')}
-        title={
-          <>
-            {t('projectsPage.card.sessions')} <small className="pj-note">{t('projectsPage.card.sessionsNote')}</small>
-          </>
-        }
-      >
-        {CLIS.filter(([kind]) => !off.includes(kind)).map(([kind, agent]) => (
+      <div {...panel('general')}>
+        <Sec id="h-pj-project" title={t('projectsPage.card.project')}>
+          <Row setting="projects.name" label={t('projectsPage.name')} desc={t('projectsPage.nameDesc')} control={<Name key={project} t={t} value={name} folderName={basename(project)} save={rename} />} />
           <Row
-            key={kind}
-            setting={`projects.defaults.${kind}`}
-            label={agent}
+            setting="projects.icon"
+            label={t('projectsPage.icon')}
+            desc={t('projectsPage.iconDesc')}
+            extra={<ErrorLine t={t} error={iconError} className="err" />}
             control={
-              <div className="pj-defaults">
-                <ModelDefaults t={t} core={core} kind={kind} name={agent} project={project} />
-                {/* One reset for the pair, at the row's end (mockup frame 2), not the kit's place after the label. */}
-                <Reset t={t} label={t('projectsPage.modelAndEffort', { name: agent })} show={!!mine[kind]?.model || !!mine[kind]?.effort} run={() => clear(kind)} />
-              </div>
+              <>
+                <Mark core={core} project={project} name={name} />
+                <button type="button" className="btn" onClick={() => file.current?.click()}>
+                  {t('projectsPage.iconPick')}
+                </button>
+                <input ref={file} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={t('projectsPage.icon')} onChange={(e) => (void pickIcon(core, project, e.target.files?.[0], setIconError, t), (e.target.value = ''))} />
+              </>
             }
           />
-        ))}
-        {CLIS.every(([kind]) => off.includes(kind)) && <Row label={t('projectsPage.noAgents')} />}
-      </Sec>
-      <Sec id="h-pj-worktrees" title={t('projectsPage.card.worktrees')}>
-        <DefaultBaseBranchRow key={`b:${project}`} core={core} t={t} project={project} />
-        <SetupScripts key={`s:${project}`} t={t} project={project} />
-        <SharedFiles key={`f:${project}`} t={t} project={project} />
-      </Sec>
-      <Sec id="h-pj-remove" title={t('projectsPage.card.remove')} className="pj-danger">
-        <Row
-          setting="projects.remove"
-          label={t('projectsPage.remove')}
-          desc={t('projectsPage.removeDesc')}
-          control={
-            <button type="button" className="btn pj-x" onClick={() => askRemoveProject(project)}>
-              {t('projectsPage.removeAction')}
-            </button>
-          }
-        />
-      </Sec>
+          {!linked && (
+            <Row
+              setting="projects.folder"
+              label={t('projectsPage.folder')}
+              desc={folderPath}
+              control={folderButtons}
+            />
+          )}
+        </Sec>
+        <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} home={{ path: folderPath, buttons: folderButtons }} />
+        <YourSessions key={`y:${project}`} core={core} t={t} project={project} />
+        <Sec id="h-pj-remove" title={t('projectsPage.card.remove')} className="pj-danger">
+          <Row
+            setting="projects.remove"
+            label={t('projectsPage.remove')}
+            desc={t('projectsPage.removeDesc')}
+            control={
+              <button type="button" className="btn pj-x" onClick={() => askRemoveProject(project)}>
+                {t('projectsPage.removeAction')}
+              </button>
+            }
+          />
+        </Sec>
+      </div>
+      <div {...panel('worktrees')}>
+        <Sec id="h-pj-branch" title={t('projectsPage.card.branch')}>
+          <DefaultBaseBranchRow key={`b:${project}`} {...rules} />
+          <MergeRules key={`g:${project}`} {...rules} />
+        </Sec>
+        <Sec id="h-pj-setup" title={t('projectsPage.card.setup')}>
+          <SetupScripts key={`s:${project}`} t={t} project={project} />
+        </Sec>
+        <Sec id="h-pj-files" title={t('projectsPage.card.files')}>
+          <SharedFiles key={`f:${project}`} t={t} project={project} />
+        </Sec>
+      </div>
+      <div {...panel('lead')}>
+        <LeadCard {...rules} place={name} />
+        <PlaceRules key={`p:${project}`} {...rules} />
+      </div>
     </div>
   );
 }
 
 function ProjectsPage(ctx: PageContext) {
-  const { core, t, projects } = ctx;
+  const { core, t } = ctx;
+  const projects = [...new Set(ctx.projects)]; // one path on two machines is one page
   const { tree, folders, read } = useProjects(core, projects.join('\n'));
   const { project: scopeProject, setProject } = useScope();
   const [asking, setAsking] = useState<{ project: string; to: string } | null>(null);
@@ -504,6 +592,11 @@ function ProjectsPage(ctx: PageContext) {
                     <span className="pj-name">{name}</span>
                     {name !== basename(p) && <span className="pj-was">{t('projectsPage.wasFolder', { name: basename(p) })}</span>}
                     {group && <span className="pj-chip">{group}</span>}
+                    {ctx.homes.filter((h) => h.project === p && sharesName(h, ctx.homes)).map((h) => (
+                      <span key={h.machine} className="sbar-local-tag" data-machine-badge>
+                        {h.machine}
+                      </span>
+                    ))}
                   </span>
                   {folder === 'offline' ? <span className="pj-path disk">{t('projectsPage.onDisk', { name: basename(p), disk: diskOf(p) })}</span> : <code className="pj-path">{tilde(p)}</code>}
                 </button>
@@ -536,15 +629,7 @@ registerSettingsPage({
   order: 0,
   // The moved fields (ticket 1040): found by the settings search and the palette as before; with no project open the
   // page shows the list, as a field of one project needs a project first.
-  fields: [
-    { key: 'setupScript', at: '[data-setting="setupScript"]' },
-    { key: 'cleanupScript', at: '[data-setting="cleanupScript"]' },
-    { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked' },
-    { key: 'setupWait', at: '[data-setting="setupWait"]' },
-    // data-row, not data-setting: a data-setting key must be in the static FIELDS list (settings-search spec, 11-20 gate red).
-    { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] input' },
-    { key: 'sparsePreset', at: '[data-row="worktree.shared.sparse"] textarea' },
-  ],
+  fields: PAGE_FIELDS.map(({ key, at }) => ({ key, at })),
   render: (ctx) => <ProjectsPage {...ctx} />,
 });
 

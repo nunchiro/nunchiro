@@ -2,7 +2,7 @@
 // and the few questions every leader view asks of it. A place is a project folder, or '' for Home (no project). Every new
 // piece of the window keys on a `lead` teammate or on a Home teammate: with neither, nothing new is drawn.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import type { CoreClient } from '../api';
+import { busyRetry, type CoreClient } from '../api';
 import type { ListedWorktree } from '../tree';
 import { agentState, type Session } from '../types';
 import type { Bot, FaceSidecar, TrackRecord } from '../bots/bots';
@@ -29,7 +29,7 @@ export async function refreshTeam(core: CoreClient | null = client) {
   if (!core) return;
   client = core;
   try {
-    setTeam((await core.request({ op: 'team_list' })) as Team);
+    setTeam((await busyRetry(() => core.request({ op: 'team_list' }))) as Team);
   } catch {
     // A core without the team ops has no teammates: nothing new is drawn.
   }

@@ -203,8 +203,17 @@ fn apply_unattended(p: &mut Place, u: Option<UnattendedRules>) -> Result<(), Str
     Ok(())
 }
 
-/// Writes the file from the rules in force (after the user changed one in Settings, or said no to an edit). The
-/// folder is made when missing; the file is replaced, never written through a link.
+/// Writes the file from the rules in force (after the user changed one in Settings, or said no to an edit). They are
+/// read again here, one writer at a time: of two changes at the same moment, the last write holds both. When that read
+/// fails, `stored` (what the caller just stored) is written, so the file never offers the old rule on a card.
+pub(crate) fn write_in_force(project: &Path, ledger: &crate::ledger::Ledger, stored: &Place) {
+    static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = ledger.try_place(project);
+    written(project, now.as_ref().unwrap_or(stored));
+}
+
+/// Writes the file from `p`. The folder is made when missing; the file is replaced, never written through a link.
 pub(crate) fn written(project: &Path, p: &Place) {
     let file = path(project);
     let dir = file.parent().unwrap_or(project);

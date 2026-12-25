@@ -5,6 +5,7 @@
 import type { Locator } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { asSeat, leaderScene, made, mates, openSeat, openTeam, owner, repo, sessions, tokenClaude, tokenOf } from './leader-990';
+import { rulesPanel } from './settings-nav';
 
 test('room_lead (990 c2): a lone shell is no lead and the composer says so; the lead teammate\'s seat is the lead over an earlier root agent', async ({ app, core }) => {
   const project = core.project('demo');
@@ -96,7 +97,7 @@ test('lead_header_team_chip (990 c5, owner 11-17): a lead\'s seat wears a Lead t
   const defaults = place();
   expect(defaults).toMatchObject({ way: 'auto', seats: 'auto' });
   await card.getByRole('button', { name: 'Change' }).click();
-  await app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Always', exact: true }).click();
+  await rulesPanel(app).getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Always', exact: true }).click();
   await app.keyboard.press('Escape');
   await expect(card.locator('[data-way-line]')).toContainText('Reviewers check each task automatically');
   expect(place()).toEqual({ ...defaults, way: 'team' });

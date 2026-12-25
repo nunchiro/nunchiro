@@ -562,6 +562,15 @@ pub(crate) fn rule(
     };
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
+        // Both merge rules as one choice, so two windows never leave a mix of two choices.
+        "merge-rule" => {
+            (p.ask_main, p.ask_merge) = match text {
+                "default" => (true, false),
+                "every" => (true, true),
+                "never" => (false, false),
+                _ => return Err("asking before a merge is default, every or never".into()),
+            }
+        }
         // Empty: none named again. That the branch exists is the caller's check (it has the project).
         "default-branch" => p.default_branch = Some(text.to_string()).filter(|t| !t.is_empty()),
         "default-machine" | "runs-on" | "needs" => apply_place_machine_rule(p, op, text)?,

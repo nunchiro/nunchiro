@@ -1385,12 +1385,13 @@ a named alias must already be configured or remembered on this Mac and must have
 project's `playbook.toml`. When a paired machine is removed, any project referencing it resets to This Mac with a
 single digest notice.
 
-### `nunchiro task main-ask on|off | coordinator <session id>|""`
-### The place's rules (Settings > Team > How this place works)
+### `nunchiro task main-ask on|off | merge-rule default|every|never | coordinator <session id>|""`
+### The place's rules (Settings > Projects > a project > Lead and rules)
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
-file back). `.nunchiro/playbook.toml` and the project notes (exactly `.nunchiro/notes/decisions.md`, `roadmap.md`
+file back). Settings shows `main-ask` ("Into main: ask me") and `merge-ask` ("Task work: ask me") as one control, "Ask me
+before a merge", and sets both with `merge-rule`. `.nunchiro/playbook.toml` and the project notes (exactly `.nunchiro/notes/decisions.md`, `roadmap.md`
 and `progress.md`) are the only files of the project a clean check (the automatic pull, a judge's tree) leaves aside.
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
   review must still have passed and the place must have a judge (the one set with `judge` below, else the project's
@@ -1412,6 +1413,8 @@ and `progress.md`) are the only files of the project a clean check (the automati
   later gone or turned into a folder, the rule gives no local merge; the owner's card stays and says so, and the
   owner's yes on it is the way through. Any remote on a host counts as "changes only through pull requests": the core
   does not read the host's branch rules.
+- `merge-rule default|every|never` (default): "Ask me before a merge", which sets `main-ask` and `merge-ask` in one
+  write. `default`: on and off; `every`: on and on; `never`: off and off.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
   coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
   itself included: only the owner's close of that session clears the choice.

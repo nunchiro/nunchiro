@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, stripOnTop, test, type Core } from './fixtures';
+import { projectTab } from './settings-nav';
 import { repo } from './setup-scripts-seed';
 
 const stored = (core: Core) => {
@@ -24,8 +25,8 @@ test('setup_scripts_rows_on_project_page_and_searchable', async ({ app, core }) 
   await expect(app.locator('.settings .phd h1')).toHaveText('Projects');
   await app.waitForTimeout(3100); // a search hit keeps looking for its field for 3 s (SettingsView `want`) and would take the focus from the typing below
   await app.locator('.pj-row[data-project="' + dir + '"] .pj-open').click();
-  const sec = app.locator('.spage > .sbody').getByRole('region', { name: 'Worktrees' });
-  await expect(sec.locator('.srow .snm')).toHaveText(['Project default branch', 'Setup script', 'Cleanup script', 'Repo setup script', 'Agent waits for setup', 'Shared files', 'Sparse checkout']);
+  const sec = await projectTab(app, 'Worktrees');
+  await expect(sec.locator('.srow .snm')).toHaveText(['Default branch', 'Ask me before a merge', 'Setup script', 'Script from the repository', 'Agent waits for setup', 'Cleanup script', 'Shared files', 'Sparse checkout']);
   // Each value saves to the core's map for this project.
   await sec.getByLabel('Setup script', { exact: true }).fill('pnpm install');
   await sec.getByLabel('Cleanup script', { exact: true }).click(); // the box saves when it loses focus
@@ -35,7 +36,7 @@ test('setup_scripts_rows_on_project_page_and_searchable', async ({ app, core }) 
   await sec.getByRole('switch', { name: 'Agent waits for setup' }).click();
   await expect.poll(() => stored(core)?.[dir]?.wait).toBe(true);
   // Back to the defaults: the project's entry goes away.
-  for (const label of ['Setup script', 'Repo setup script', 'Agent waits for setup']) await sec.getByRole('button', { name: new RegExp(`Reset ${label}`) }).click();
+  for (const label of ['Setup script', 'Script from the repository', 'Agent waits for setup']) await sec.getByRole('button', { name: new RegExp(`Reset ${label}`) }).click();
   await expect.poll(() => stored(core)).toBeUndefined();
 });
 

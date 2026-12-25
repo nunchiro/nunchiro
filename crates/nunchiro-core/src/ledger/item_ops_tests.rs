@@ -65,6 +65,10 @@ fn task_req(
 
 fn make_idle_script(home: &Path) -> PathBuf {
     let script = home.join("idle.sh");
+    // Written once: a second write empties the file for a moment, and the first shell, just starting, reads it and ends.
+    if script.exists() {
+        return script;
+    }
     std::fs::write(
         &script,
         "#!/bin/sh\nstty raw -echo\ni=0; while [ ! -f stop ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",

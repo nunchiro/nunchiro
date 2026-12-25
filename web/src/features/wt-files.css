@@ -1,11 +1,10 @@
-/* Ticket 253: Shared files' path list: the path, its Link/Copy choice and remove on one line; the add box under it. */
+/* Ticket 253: Shared files' path list: the path, its Link/Copy choice and remove on one line. */
 .wtfiles {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.wtfiles li,
-.wtfiles-add {
+.wtfiles li {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -15,8 +14,4 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.wtfiles-add > input {
-  flex: 1;
-  min-width: 0;
 }

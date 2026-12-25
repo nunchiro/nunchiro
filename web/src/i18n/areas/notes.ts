@@ -160,8 +160,8 @@ export const en = {
   "notes.err.twoWeeks": "Both folders have lessons of a week, and the older ones have answers that can still be undone. Close them first.",
   "notes.err.waits": "Not kept, the lesson still waits: {reason}.",
   "notes.err.unknown": "It is not known whether this was saved. Look at the notes.",
-  "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Staffing > How this place works (Judge).",
-  "notes.merge.hostGone": "\"Into main: ask me\" is off, but this project's remote on a host is gone, so this merge asks you: its way into main was a pull request.",
+  "notes.merge.noJudge": "Your merge rule does not ask here, but no test command is set for this project, so this merge still asks you. Set one in Settings > Projects, on the page of the project, under Lead and rules (Test command).",
+  "notes.merge.hostGone": "Your merge rule does not ask here, but this project's remote on a host is gone, so this merge asks you: its way into main was a pull request.",
   "notes.merge.onCard": "Merge from its card in Decisions",
   "lessons.title.one": "{n} lesson for {project}",
   "lessons.title.other": "{n} lessons for {project}",
@@ -262,7 +262,7 @@ export const ko = {
   "notes.err.gone": "이 교훈은 더 이상 대기 중이 아닙니다.",
   "notes.err.waits": "저장되지 않았고 교훈은 아직 대기 중입니다: {reason}.",
   "notes.err.unknown": "저장되었는지 알 수 없습니다. 노트를 확인하세요.",
-  "notes.merge.noJudge": "“main에 병합: 나에게 묻기”가 꺼져 있지만 이곳에 테스트 명령이 설정되어 있지 않아 이 병합은 여전히 나에게 묻습니다. 설정 > 배정 > 작업 방식(판정자)에서 설정하세요.",
+  "notes.merge.noJudge": "병합 규칙은 여기서 묻지 않지만, 이 프로젝트에 테스트 명령이 설정되어 있지 않아 이 병합은 여전히 나에게 묻습니다. 설정 > 프로젝트에서 이 프로젝트의 페이지를 열고 “테스트 명령”을 설정하세요.",
   "notes.merge.hostGone": "“main에 병합: 나에게 묻기”가 꺼져 있지만 이 프로젝트의 호스트 원격이 사라져 이 병합은 나에게 묻습니다. main으로 들어가는 경로가 풀 리퀘스트였기 때문입니다.",
   "notes.merge.onCard": "결정의 카드에서 병합하세요",
 };
@@ -320,7 +320,7 @@ export const ja = {
   "notes.err.gone": "この教訓はもう待機していません。",
   "notes.err.waits": "保存されませんでした。教訓はまだ待機中です：{reason}。",
   "notes.err.unknown": "保存されたかどうか分かりません。ノートを確認してください。",
-  "notes.merge.noJudge": "「main へ：毎回確認」はオフですが、この場にはテストコマンドが設定されていないため、このマージでは引き続き確認します。設定 > 割り当て > この場の仕組み（判定）で設定してください。",
+  "notes.merge.noJudge": "マージのルールではここで確認しませんが、このプロジェクトにはテストコマンドが設定されていないため、このマージでは引き続き確認します。設定 > プロジェクトでこのプロジェクトのページを開き、「テストコマンド」を設定してください。",
   "notes.merge.hostGone": "「main へ：毎回確認」はオフですが、このプロジェクトのホスト上のリモートがなくなっているため、このマージでは確認します。main への取り込み方法はプルリクエストでした。",
   "notes.merge.onCard": "「判断」のカードからマージしてください",
 };
@@ -378,7 +378,7 @@ export const zhHans = {
   "notes.err.gone": "这条经验已不再等待。",
   "notes.err.waits": "未保存，这条经验仍在等待：{reason}。",
   "notes.err.unknown": "无法确定是否已保存。请查看笔记。",
-  "notes.merge.noJudge": "“合并到 main：问我”已关闭，但此处未设置测试命令，因此这次合并仍会询问你。请在设置 > 分配 > 此处的工作方式（评判）中设置。",
+  "notes.merge.noJudge": "你的合并规则在此处不询问，但此项目未设置测试命令，因此这次合并仍会询问你。请在设置 > 项目中打开此项目的页面，设置“测试命令”。",
   "notes.merge.hostGone": "“合并到 main：问我”已关闭，但此项目在主机上的远程已不存在，因此这次合并仍会询问你：它合入 main 的方式是拉取请求。",
   "notes.merge.onCard": "请在决策小组件的卡片中合并",
 };
@@ -436,7 +436,7 @@ export const zhHant = {
   "notes.err.gone": "這條經驗已不再等待。",
   "notes.err.waits": "未儲存，這條經驗仍在等待：{reason}。",
   "notes.err.unknown": "無法確定是否已儲存。請查看筆記。",
-  "notes.merge.noJudge": "「合併到 main：詢問我」已關閉，但此處尚未設定測試指令，因此這次合併仍會詢問你。請在設定 > 分派 > 此處的運作方式（評審）中設定。",
+  "notes.merge.noJudge": "你的合併規則在此處不詢問，但此專案尚未設定測試指令，因此這次合併仍會詢問你。請在設定 > 專案中開啟此專案的頁面，設定「測試指令」。",
   "notes.merge.hostGone": "「合併到 main：詢問我」已關閉，但此專案在主機上的遠端已不存在，因此這次合併會詢問你：它進入 main 的方式是 Pull Request。",
   "notes.merge.onCard": "請在「決策」的卡片上合併",
 };
@@ -494,7 +494,7 @@ export const es = {
   "notes.err.gone": "Esta lección ya no está en espera.",
   "notes.err.waits": "No se guardó, la lección sigue en espera: {reason}.",
   "notes.err.unknown": "No se sabe si esto se guardó. Mira las notas.",
-  "notes.merge.noJudge": "“Hacia main: pregúntame” está desactivado, pero no hay ningún comando de pruebas configurado para este lugar, así que esta fusión todavía te pregunta. Configura uno en Ajustes > Asignación > Cómo funciona este lugar (Juez).",
+  "notes.merge.noJudge": "Tu regla de fusión no pregunta aquí, pero este proyecto no tiene ningún comando de pruebas, así que esta fusión todavía te pregunta. Configura uno en Ajustes > Proyectos, en la página del proyecto (Comando de pruebas).",
   "notes.merge.hostGone": "“Hacia main: pregúntame” está desactivado, pero el remoto en un host de este proyecto ya no está, así que esta fusión te pregunta: su vía hacia main era un pull request.",
   "notes.merge.onCard": "Fusiona desde su tarjeta en Decisiones",
 };
@@ -552,7 +552,7 @@ export const fr = {
   "notes.err.gone": "Cette leçon n’attend plus.",
   "notes.err.waits": "Pas gardée, la leçon attend toujours : {reason}.",
   "notes.err.unknown": "On ne sait pas si cela a été enregistré. Regardez les notes.",
-  "notes.merge.noJudge": "« Vers main : me demander » est désactivé, mais aucune commande de test n’est définie pour ce lieu, donc cette fusion vous demande encore confirmation. Définissez-en une dans Réglages > Affectation > Fonctionnement de ce lieu (Juge).",
+  "notes.merge.noJudge": "Votre règle de fusion ne demande rien ici, mais aucune commande de test n’est définie pour ce projet, donc cette fusion vous demande encore confirmation. Définissez-en une dans Réglages > Projets, sur la page du projet (Commande de test).",
   "notes.merge.hostGone": "« Vers main : me demander » est désactivé, mais le dépôt distant de ce projet sur un hôte n’est plus là, donc cette fusion vous demande confirmation : sa voie vers main était une pull request.",
   "notes.merge.onCard": "Fusionnez depuis sa carte dans Décisions",
 };
@@ -610,7 +610,7 @@ export const pt = {
   "notes.err.gone": "Esta lição não espera mais.",
   "notes.err.waits": "Não foi salva, a lição ainda espera: {reason}.",
   "notes.err.unknown": "Não se sabe se isto foi salvo. Veja as notas.",
-  "notes.merge.noJudge": "“No main: perguntar a mim” está desligado, mas nenhum comando de teste está definido para este lugar, então esta mesclagem ainda pergunta a você. Defina um em Configurações > Alocação > Como este lugar funciona (Juiz).",
+  "notes.merge.noJudge": "Sua regra de mesclagem não pergunta aqui, mas nenhum comando de teste está definido para este projeto, então esta mesclagem ainda pergunta a você. Defina um em Configurações > Projetos, na página do projeto (Comando de teste).",
   "notes.merge.hostGone": "“No main: perguntar a mim” está desligado, mas o remoto deste projeto em um host não existe mais, então esta mesclagem pergunta a você: o caminho dele para o main era um pull request.",
   "notes.merge.onCard": "Mescle pelo cartão em Decisões",
 };

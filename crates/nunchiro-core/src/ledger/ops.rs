@@ -976,8 +976,8 @@ pub(crate) fn serve(
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
-        op @ ("main-ask" | "default-branch" | "default-machine" | "runs-on" | "needs"
-        | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
+        op @ ("main-ask" | "merge-rule" | "default-branch" | "default-machine" | "runs-on"
+        | "needs" | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
         | "small-fixes" | "reviewer-family" | "turn-budget" | "context-handover"
         | "proof" | "playbook-file") => {
             if who.session.is_some() {
@@ -1076,7 +1076,7 @@ pub(crate) fn serve(
             }
             // Coordinator and host-local placement rules are not playbook file rules: leave project files alone.
             if !matches!(op, "coordinator" | "default-machine" | "runs-on" | "needs") {
-                crate::playbook::written(place, &now_is);
+                crate::playbook::write_in_force(place, &ledger, &now_is);
             }
             return Ok(crate::api::Reply::Tasks {
                 tasks: vec![],
@@ -1165,7 +1165,7 @@ pub(crate) fn serve(
                     },
                 );
             }
-            crate::playbook::written(place, &now_is);
+            crate::playbook::write_in_force(place, &ledger, &now_is);
             return Ok(crate::api::Reply::Tasks {
                 tasks: vec![],
                 place: Some(now_is),

@@ -1,7 +1,5 @@
-// Settings > Staffing (page id `team`): project rules (how each project's lead works) and the way to levels / worker models.
-// Bots themselves live in the Bots view (bots/BotsView.tsx); the shared level/model form controls
-// exported below (`Draft`, `draftOf`, `saveOp`, `UpTo`, `LevelRule`, `LevelTable`, `MatePicks`)
-// are reused by the Bots view, New bot dialog, and Leader dialog.
+// Settings > Staffing (page id `team`), and the level and model form controls that the Bots view, the New bot dialog
+// and the Leader dialog share.
 import { AutoAccounts } from './AutoAccounts';
 import { StylePresets } from './SkillLibrary';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -16,10 +14,9 @@ import { Reset, Row, Sec, SecReset, Seg, Select, Why } from '../settings/shell/R
 import { PageActions, PageSummary } from '../settings/shell/PageActions';
 import { useScope } from '../settings/shell/scope';
 import { agentKey, Bars, barsText, defaultPair, LEVELS, LEVELS_KEY, LevelMark, RuleText, isLevel, levelWord, oneLevel, samePair, setLevelTable, slotPair, slotText, useLevels, type Level, type LevelTable as Table, type Pair } from '../lead/level';
-import { basename } from '../tree';
 import { useTeam, type Teammate } from '../lead/lead';
-import { PLACE_FIELD, PlaceSection } from '../lead/place';
-import type { Place } from '../lead/tasks';
+import { PLACE_FIELD } from '../lead/place';
+import { openSetting } from '../settings/agents/open';
 import { registerSettingsPage, type PageContext } from './registry';
 import { OpenBots } from '../bots/BotsMoved'; // ticket 1168
 import { LEVELS_FOLD, openBots } from '../bots/bots';
@@ -61,20 +58,28 @@ const Field = ({ caption, info, children }: { caption: string; info?: ReactNode;
   </div>
 );
 
-function TeamPage({ core, t, projects, homes, sessions }: Pick<PageContext, 'core' | 't' | 'projects' | 'homes' | 'sessions'>) {
+function TeamPage({ core, t, projects }: Pick<PageContext, 'core' | 't' | 'projects'>) {
   const { project: scopeProject } = useScope();
-  const [placeSum, setPlaceSum] = useState<{ project: string; place: Place } | null>(null); // ticket 1099
   const team = useTeam(core, true);
   return (
     <div className="ssec-group">
       <PageActions>
         <OpenBots t={t} />
       </PageActions>
-      <PageSummary parts={[[t('summary.teammates'), team.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
-      {/* Project rules: how each project's lead works. */}
-      <PlaceSection core={core} t={t} projects={projects} homes={homes} sessions={sessions ?? []} onSummary={setPlaceSum} />
+      <PageSummary parts={[[t('summary.teammates'), team.teammates.length]]} />
+      <Sec id="h-place" title={t('lead.place.title')}>
+        <Row
+          setting="projects.rules"
+          label={t('lead.place.moved')}
+          control={
+            <button type="button" className="btn" onClick={() => openSetting('projects', PLACE_FIELD)}>
+              {t('projectsPage.open')}
+            </button>
+          }
+        />
+      </Sec>
       <AutoAccounts core={core} t={t} />
-      <StylePresets core={core} t={t} project={scopeProject || placeSum?.project || projects[0]} />
+      <StylePresets core={core} t={t} project={scopeProject || projects[0]} />
       {/* The level table and Worker models are in the Bots view (Models and limits): one line that goes there. */}
       <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
         <Row
@@ -420,8 +425,7 @@ registerSettingsPage({
   group: 'agents',
   order: 5,
   fields: [
-    { key: PLACE_FIELD, at: '[data-setting="place"]' },
     { key: 'levels', at: '[data-setting="levels"]' },
   ],
-  render: (ctx) => <TeamPage core={ctx.core} t={ctx.t} projects={ctx.projects} homes={ctx.homes} sessions={ctx.sessions} />,
+  render: (ctx) => <TeamPage core={ctx.core} t={ctx.t} projects={ctx.projects} />,
 });

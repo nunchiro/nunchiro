@@ -1,5 +1,5 @@
 // Lead structure stage 2 (mockup docs/design/lead-structure-m1 F3): the goal-run chip over the coordinator's composer
-// (fixed signals, no model), "Just do it" sends as it is and hides the chip for that session, "Set a judge" sends the
+// (fixed signals, no model), "Just do it" sends as it is and hides the chip for that session, "Set a test command" sends the
 // core's direction step; the Direction card waits for the user's Start (Edit inline, ⌘↩), and "Act, then report" posts it.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -47,7 +47,7 @@ async function watch(app: Page) {
   return sent;
 }
 
-test('goal_chip: fixed signals show it on the coordinator only; Just do it sends as it is and hides it there; Set a judge adds the direction step', async ({ app, core }) => {
+test('goal_chip: fixed signals show it on the coordinator only; Just do it sends as it is and hides it there; Set a test command adds the direction step', async ({ app, core }) => {
   const { b, sent } = await scene(app, core);
   const said = () => sent.join('\n');
   const chip = app.locator('[data-goal-chip]');
@@ -55,13 +55,13 @@ test('goal_chip: fixed signals show it on the coordinator only; Just do it sends
   await expect(chip).toHaveCount(0);
   // Away words.
   await box(app).fill("Finish all of settings search tonight while I'm away");
-  await expect(chip).toContainText('This looks like a goal run: set a judge?');
+  await expect(chip).toContainText('This looks like a goal run: set a test command?');
   await box(app).fill('Tidy the readme');
   await expect(chip).toHaveCount(0);
   // Two other open sessions named.
   await box(app).fill('Pull Search index and Keyboard map together');
   await expect(chip).toBeVisible();
-  await chip.getByRole('button', { name: 'Set a judge' }).click();
+  await chip.getByRole('button', { name: 'Set a test command' }).click();
   await expect.poll(said).toContain('nunchiro task direction');
   await box(app).fill('Keep going overnight');
   await chip.getByRole('button', { name: 'Just do it' }).click();
@@ -84,7 +84,7 @@ test('goal_signal_names: two open tasks named are a signal, as two sessions are;
   expect(goalSignal('Fix the docs and the docs', [], tasks)).toBe(false); // short names and repeats do not count
 });
 
-test('goal_chip_enter: Enter sends exactly what was typed, chip or not; only Set a judge adds the direction step', async ({ app, core }) => {
+test('goal_chip_enter: Enter sends exactly what was typed, chip or not; only Set a test command adds the direction step', async ({ app, core }) => {
   const { sent } = await scene(app, core);
   await box(app).fill("Keep the build green while I'm away");
   await expect(app.locator('[data-goal-chip]')).toBeVisible();
@@ -115,7 +115,7 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (⌘�
   await expect(card).toContainText('Merging into main, anything outward');
   await card.getByRole('button', { name: 'Edit' }).click();
   await card.getByRole('textbox', { name: 'Goal' }).fill('Settings search ships, keyboard first');
-  await card.getByRole('textbox', { name: 'Judge' }).fill('pnpm test');
+  await card.getByRole('textbox', { name: 'Test command' }).fill('pnpm test');
   await card.getByRole('textbox', { name: 'Stop at' }).fill('7pm');
   await expect(card.getByRole('button', { name: /^Start/ })).toBeDisabled();
   await card.getByRole('textbox', { name: 'Stop at' }).fill('06:30');

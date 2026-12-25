@@ -1033,8 +1033,9 @@ export class CoreClient {
   /** V2-8a: `worktree` list, create (`from` = the one field), open, rename, remove (`confirm` = the loss shown), restore. */
   worktree(op: WorktreeOp): Promise<WorktreeReply> {
     const req = { op: 'worktree', project: null, path: null, branch: null, base: 'HEAD', label: '', ...op };
-    // The connect burst can meet the core's in-flight cap: a refused list left the tree without worktrees until the next refresh.
-    return (op.operation === 'list' ? this.busyRetry(req) : this.request(req)) as Promise<WorktreeReply>;
+    // The connect burst can meet the core's in-flight cap: a refused list left the tree without worktrees until the
+    // next refresh, and a branch field with no branch to choose.
+    return (op.operation === 'list' || op.operation === 'branches' ? this.busyRetry(req) : this.request(req)) as Promise<WorktreeReply>;
   }
 
   async tree(): Promise<TreeState> {

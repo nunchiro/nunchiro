@@ -1,8 +1,9 @@
-// Ticket 1120: Settings > Team > How this place works sets the account the place's seats start on (`task account`).
+// The project's page in Settings sets the account that the project's workers start on (`task account`).
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, owner, repo, tokenClaude } from './leader-990';
+import { rulesPanel } from './settings-nav';
 import type { Core } from './fixtures';
 
 const ID = '00000000-0000-4000-8000-000000001120';
@@ -18,7 +19,7 @@ test('place_account_row: the row lists the registered accounts; picking one sets
   await openSeat(app, core, 'Main');
   const team = await openTeam(app);
   await team.locator('.teamv-head [data-place-gear]').click();
-  const sec = app.locator('.settings .place-sec');
+  const sec = rulesPanel(app);
   const row = sec.getByRole('combobox', { name: 'Seats run on' });
   await expect(row).toHaveValue('');
   await expect(row.locator('option')).toHaveText(["The lead's own account", 'official']);

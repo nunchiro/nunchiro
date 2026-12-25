@@ -731,6 +731,46 @@ fn a_card_from_before_a_change_of_the_rules_applies_nothing() {
     }
 }
 
+/// A ledger that does not read for a moment leaves neither an old rule nor the defaults in the playbook file: the next
+/// list would offer them on a card.
+#[test]
+fn the_playbook_file_never_goes_back_when_the_ledger_does_not_read() {
+    let (home, mut core, _) = timed("interactive", true);
+    let ledger = crate::ledger::Ledger::open(&home);
+    let file = crate::playbook::path(&home);
+    crate::playbook::written(&home, &ledger.place(&home));
+    let stored = ledger
+        .set_rule(&home, |p| {
+            p.ask_merge = true;
+            Ok(())
+        })
+        .unwrap();
+    let json = home.join("ledger.json");
+    let good = std::fs::read(&json).unwrap();
+    // The read after the rule was stored fails.
+    std::fs::write(&json, "{").unwrap();
+    crate::playbook::write_in_force(&home, &ledger, &stored);
+    std::fs::write(&json, &good).unwrap();
+    core.playbook_check(&home).unwrap();
+    let cards = core.queue.owner_items();
+    assert!(cards.is_empty(), "{:?}", cards[0].text);
+    // A no to an edit: the card stays until the rules read again, and then the file is written back from them.
+    let text = std::fs::read_to_string(&file).unwrap();
+    let edit = text.replace("small_fixes = true", "small_fixes = false");
+    assert_ne!(text, edit);
+    std::fs::write(&file, &edit).unwrap();
+    core.playbook_check(&home).unwrap();
+    let card = core.queue.owner_items().remove(0).id;
+    std::fs::write(&json, "{").unwrap();
+    let no = core.answer(&card, queue::Answer::Deny, true);
+    std::fs::write(&json, &good).unwrap();
+    assert!(no.is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edit);
+    core.answer(&card, queue::Answer::Deny, true).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    done(core, home);
+}
+
 /// The user's own judge may hold a character that no card may bring in: once it is not in force, the old card's text
 /// fails that check, and the card must still end.
 #[test]

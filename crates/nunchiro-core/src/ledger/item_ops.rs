@@ -756,9 +756,9 @@ pub(crate) fn store_ask(
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
         // Read again under this lock: the user may have answered it, and another thread shown a newer question, whose
-        // card this one would replace.
-        let now = ledger.list()?.into_iter().find(|t| t.id == updated.id);
-        if (now.and_then(|t| t.ask)).is_some_and(|open| open.id == saved_ask.id) {
+        // card this one would replace. When the read fails, it is shown: a stored question must not stay unseen.
+        let held = |t: &Task| (t.ask.as_ref()).is_some_and(|open| open.id == saved_ask.id);
+        if ledger.list().map_or(true, |all| all.iter().any(held)) {
             sessions.ask_item(&by, &updated, saved_ask)?;
         }
     }

@@ -84,6 +84,7 @@ pub(crate) fn staff_plan(
             effort: asked_effort,
             account: asked_account,
             pin: asked_kind.is_some(),
+            protected: false,
             key,
         },
     )

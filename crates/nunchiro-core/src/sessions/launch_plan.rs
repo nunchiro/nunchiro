@@ -329,6 +329,8 @@ pub(crate) struct Request<'a> {
     pub effort: Option<String>,
     pub account: Option<String>,
     pub pin: bool,
+    /// The change touches a path that the project protects. `plan` and `explain` read it, a caller says false.
+    pub protected: bool,
     pub key: &'a str,
 }
 fn machines(place: &Place) -> [Candidate; 1] {
@@ -577,6 +579,7 @@ pub(crate) fn explain(
         effort: None,
         account: None,
         pin: false,
+        protected: false,
         key: "",
     };
     let place = Ledger::open(home).try_place(&task.place)?;
@@ -1074,6 +1077,7 @@ pub(super) fn replacement(
         effort: meta.effort.clone(),
         account: account.map(String::from),
         pin: true,
+        protected: false,
         key: &meta.id,
     };
     let mut world = supply(s, &meta.cwd, rows, now);

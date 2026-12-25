@@ -124,6 +124,7 @@ pub(crate) fn simulate(s: &Sessions, project: &Path) -> Result<Value, String> {
         effort: None,
         account: None,
         pin: false,
+        protected: false,
         key: "",
     };
     let place = Ledger::open(&s.home).try_place(project)?;

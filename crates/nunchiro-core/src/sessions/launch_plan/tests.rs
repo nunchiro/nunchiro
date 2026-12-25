@@ -13,6 +13,7 @@ fn request<'a>(task: &'a Task, role: &'a crate::roles::Role, key: &'a str) -> Re
         effort: None,
         account: None,
         pin: false,
+        protected: false,
     }
 }
 
@@ -1906,4 +1907,6 @@ fn launch_plan_persists_pace_history_only_when_enabled_and_forget_wipes_it() {
 }
 
 #[path = "auto_tests.rs"]
-mod auto_tests; // the list "Auto may use" at the choice, the reservation and the last check
+mod auto_tests;
+#[path = "table_tests.rs"]
+mod table_tests; // the model table: rows, the default, the fallback // the list "Auto may use" at the choice, the reservation and the last check

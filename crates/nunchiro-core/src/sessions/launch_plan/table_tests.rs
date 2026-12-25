@@ -1,0 +1,318 @@
+// The model table at a start: which row a task reads, and what happens when no model of the row can work.
+use super::*;
+use crate::ledger::work::{KINDS, Work};
+use crate::staffing::rows::{DEFAULT_KEY, ON_HERE};
+use crate::team::LEVELS_KEY;
+
+struct Home {
+    dir: PathBuf,
+    ledger: Ledger,
+    task: Task,
+    core: Mutex<Sessions>,
+}
+
+/// A home where `agents` have a verified plan. The table is on for this test's thread.
+fn home(name: &str, agents: &[Agent]) -> Home {
+    ON_HERE.set(true);
+    crate::sessions::tests::fake_agents();
+    let (dir, ledger, task) = fixture(name);
+    let (mut accounts, mut features) = (String::from("version = 1\n"), serde_json::Map::new());
+    for agent in agents {
+        verified(&dir, &task.place, *agent);
+        let text = std::fs::read_to_string(dir.join("accounts.toml")).unwrap();
+        accounts += text.strip_prefix("version = 1\n").unwrap();
+        let settings: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap();
+        features.extend(settings["features"].as_object().unwrap().clone());
+    }
+    std::fs::write(dir.join("accounts.toml"), accounts).unwrap();
+    let settings = json!({ "features": features }).to_string();
+    std::fs::write(dir.join("settings.json"), settings).unwrap();
+    let core = Mutex::new(Sessions::open(&dir).unwrap());
+    Home {
+        dir,
+        ledger,
+        task,
+        core,
+    }
+}
+
+impl Home {
+    fn set(&self, key: &str, value: Value) {
+        let mut core = self.core.lock().unwrap();
+        core.settings.features.insert(key.into(), value);
+    }
+
+    /// Only this Claude model for the work: with a Codex plan alone, no model of the row can work.
+    fn only_opus(&self, id: &str) {
+        let models = json!({"models": [{"agent": "claude", "model": "opus"}]});
+        self.set(&format!("team.work.{id}"), models);
+    }
+
+    fn kind(&mut self, word: &str) {
+        self.task.work = Some(Work {
+            row: word.into(),
+            by_owner: false,
+        });
+    }
+
+    fn start(&self, role: &str, level: Level) -> Result<nunchiro_vocab::RouteStamp, String> {
+        let role = crate::roles::Roles::open(&self.dir).preview(role).unwrap();
+        let request = Request {
+            level: Some(level),
+            ..request(&self.task, &role, "")
+        };
+        match plan(&self.core, &self.dir, request)? {
+            Reply::Staff {
+                route: Some(stamp), ..
+            } => Ok(stamp),
+            other => panic!("not staffed: {other:?}"),
+        }
+    }
+
+    fn model(&self, role: &str, level: Level) -> Option<String> {
+        self.start(role, level).unwrap().model
+    }
+
+    fn cross(&self, on: bool) {
+        let rule = |p: &mut Place| {
+            p.reviewer_family = on;
+            Ok(())
+        };
+        self.ledger.set_rule(&self.task.place, rule).unwrap();
+    }
+
+    fn built_by(&mut self, kind: AgentKind) {
+        let id = &self.task.id;
+        (self.ledger)
+            .seat_as(id, "b", "Builder · X", None, 2, &|_| false, false, None)
+            .unwrap();
+        self.ledger.seat_kind("b", kind).unwrap();
+        let work = self.task.work.take();
+        self.task = self.ledger.list().unwrap().remove(0);
+        self.task.work = work;
+    }
+}
+
+const SIZES: [Level; 3] = [Level::Light, Level::Standard, Level::Deep];
+
+#[test]
+fn nothing_changes_while_the_table_is_off() {
+    let mut h = home("table-off", &[Agent::Claude, Agent::Codex]);
+    ON_HERE.set(false);
+    h.set(DEFAULT_KEY, json!("order"));
+    for role in ["Builder", "Reviewer"] {
+        for level in SIZES {
+            let pick = |h: &Home| {
+                let mut stamp = h.start(role, level).unwrap();
+                stamp.at_ms = 0;
+                stamp
+            };
+            h.task.work = None;
+            let today = pick(&h);
+            for (kind, _) in KINDS {
+                h.only_opus(kind);
+                h.kind(kind);
+                assert_eq!(pick(&h), today, "{role} {level:?} {kind}");
+            }
+        }
+    }
+}
+
+#[test]
+fn existing_home_keeps_haiku_sonnet_opus_without_a_kind() {
+    let mut h = home("table-existing", &[Agent::Claude, Agent::Codex]);
+    let models = || SIZES.map(|level| h.model("Builder", level).unwrap());
+    assert_eq!(models(), ["haiku", "sonnet", "opus"]);
+    h.set(
+        LEVELS_KEY,
+        json!({"claude": {"light": {"model": "sonnet"}}}),
+    );
+    assert_eq!(models(), ["sonnet", "sonnet", "opus"]);
+    h.set(
+        DEFAULT_KEY,
+        json!({"claude": {"standard": {"model": "opus"}}}),
+    );
+    assert_eq!(models(), ["sonnet", "opus", "opus"]);
+    h.kind("other");
+    assert_eq!(h.model("Builder", Level::Light).unwrap(), "sonnet");
+}
+
+#[test]
+fn new_home_starts_with_opus() {
+    let h = home("table-new", &[Agent::Claude, Agent::Codex]);
+    h.set(DEFAULT_KEY, json!("order"));
+    for level in SIZES {
+        assert_eq!(h.model("Builder", level).unwrap(), "opus");
+    }
+}
+
+#[test]
+fn kind_gives_the_first_model_of_its_row() {
+    let mut h = home("table-kind", &[Agent::Claude, Agent::Codex]);
+    h.kind("code");
+    let stamp = h.start("Builder", Level::Deep).unwrap();
+    assert!(stamp.model.as_deref().unwrap().ends_with("astra"));
+    assert_eq!(stamp.effort.as_deref(), Some("high"));
+    assert!(stamp.why.contains("Work: code"), "{}", stamp.why);
+    h.kind("web");
+    assert_eq!(h.model("Builder", Level::Light).unwrap(), "sonnet");
+}
+
+/// A Codex plan with a usable default, and a row that has only a Claude model.
+fn waits(id: &str, role: &str) {
+    let mut h = home(&format!("table-waits-{id}"), &[Agent::Codex]);
+    h.only_opus(id);
+    assert!(h.start(role, Level::Deep).is_ok(), "the default works");
+    h.kind(id);
+    let refused = h.start(role, Level::Deep).unwrap_err();
+    assert!(refused.contains(&format!("\"{id}\"")), "{refused}");
+}
+
+#[test]
+fn review_waits_and_never_uses_everything_else() {
+    waits("review", "Reviewer");
+}
+
+#[test]
+fn security_waits_and_never_uses_everything_else() {
+    waits("security", "Builder");
+}
+
+#[test]
+fn security_review_waits_and_never_uses_everything_else() {
+    waits("security_review", "Reviewer");
+}
+
+#[test]
+fn research_waits_and_never_uses_everything_else() {
+    waits("research", "Builder");
+}
+
+#[test]
+fn small_and_read_fall_back_to_the_users_default() {
+    let mut h = home("table-small", &[Agent::Codex]);
+    for id in ["small", "read"] {
+        h.only_opus(id);
+        h.kind(id);
+        let stamp = h.start("Builder", Level::Light).unwrap();
+        // The level cell of Codex names no model.
+        assert_eq!((stamp.model, stamp.effort.as_deref()), (None, Some("low")));
+        assert!(stamp.why.contains("Your default"), "{}", stamp.why);
+    }
+}
+
+#[test]
+fn other_rows_never_fall_back_to_a_weaker_default() {
+    let mut h = home("table-order", &[Agent::Codex]);
+    for id in ["code", "screens", "web", "writing", "stuck", "apps"] {
+        h.only_opus(id);
+        h.kind(id);
+        let stamp = h.start("Builder", Level::Light).unwrap();
+        assert!(stamp.model.as_deref().unwrap().ends_with("astra"), "{id}");
+        assert!(stamp.why.contains(id), "{}", stamp.why);
+    }
+}
+
+#[test]
+fn avoid_holds_in_the_fallback() {
+    let mut h = home("table-avoid", &[Agent::Codex]);
+    let models = json!([{"agent": "claude", "model": "opus"}]);
+    for id in ["code", "small"] {
+        h.set(
+            &format!("team.work.{id}"),
+            json!({"models": models, "avoid": ["codex/astra"]}),
+        );
+        h.kind(id);
+        assert!(h.start("Builder", Level::Deep).is_err(), "{id}");
+    }
+}
+
+#[test]
+fn unreadable_row_waits_and_names_itself() {
+    let mut h = home("table-unread", &[Agent::Claude, Agent::Codex]);
+    h.set("team.work.code", json!({"models": "opus"}));
+    h.kind("code");
+    let refused = h.start("Builder", Level::Deep).unwrap_err();
+    assert!(refused.contains("team.work.code"), "{refused}");
+    h.kind("web");
+    assert!(h.start("Builder", Level::Deep).is_ok());
+}
+
+#[test]
+fn review_of_a_task_without_a_kind_is_as_today() {
+    let mut h = home("table-review", &[Agent::Claude, Agent::Codex]);
+    h.built_by(AgentKind::Codex);
+    let review = |h: &Home| h.model("Reviewer", Level::Light).unwrap();
+    ON_HERE.set(false);
+    let today = review(&h);
+    ON_HERE.set(true);
+    assert_eq!(review(&h), today);
+    h.kind("other");
+    assert_eq!(
+        review(&h),
+        "opus",
+        "`other` was named, so its review has a row"
+    );
+}
+
+#[test]
+fn review_of_code_obeys_the_switch() {
+    let mut h = home("table-switch", &[Agent::Claude]);
+    h.kind("code");
+    h.built_by(AgentKind::Claude);
+    assert!(h.start("Reviewer", Level::Deep).is_err());
+    h.cross(false);
+    assert_eq!(h.model("Reviewer", Level::Deep).unwrap(), "opus");
+}
+
+#[test]
+fn security_review_needs_another_maker_with_the_switch_off() {
+    let mut h = home("table-security", &[Agent::Claude, Agent::Codex]);
+    h.kind("security");
+    h.built_by(AgentKind::Claude);
+    h.cross(false);
+    let model = h.model("Reviewer", Level::Deep).unwrap();
+    assert!(model.ends_with("astra"), "{model}");
+    let core = h.core.lock().unwrap();
+    let held = core.worker_slots.pending.values().next().unwrap();
+    assert!(held.strict, "another model must not take the seat later");
+}
+
+#[test]
+fn review_path_uses_security_review() {
+    let mut h = home("table-path", &[Agent::Claude, Agent::Codex]);
+    h.kind("code");
+    h.built_by(AgentKind::Claude);
+    let rule = |p: &mut Place| {
+        (p.reviewer_family, p.review_paths) = (false, vec!["src/lock".into()]);
+        Ok(())
+    };
+    h.ledger.set_rule(&h.task.place, rule).unwrap();
+    assert_eq!(h.model("Reviewer", Level::Deep).unwrap(), "opus");
+    h.task.protected_seen = Some(crate::ledger::ProtectedSeen {
+        revision: String::new(),
+        files: vec!["src/lock/key.rs".into()],
+    });
+    let stamp = h.start("Reviewer", Level::Deep).unwrap();
+    assert!(stamp.why.contains("security_review"), "{}", stamp.why);
+    assert_eq!(stamp.harness.as_str(), "codex");
+}
+
+#[test]
+fn account_off_for_auto_is_never_the_default() {
+    let mut h = home("table-off-account", &[Agent::Claude, Agent::Codex]);
+    let codex = h.core.lock().unwrap().settings.features["accounts.default.codex"].clone();
+    let only = json!([format!("codex:{}", codex.as_str().unwrap())]);
+    h.set(billing::AUTO_KEY, only);
+    for kind in [None, Some("other"), Some("small"), Some("read")] {
+        h.task.work = None;
+        if let Some(kind) = kind {
+            h.kind(kind);
+        }
+        let stamp = h.start("Builder", Level::Light).unwrap();
+        assert_eq!(stamp.harness.as_str(), "codex", "{kind:?}");
+    }
+    h.set(billing::AUTO_KEY, json!([]));
+    assert!(h.start("Builder", Level::Light).is_err());
+}

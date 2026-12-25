@@ -33,15 +33,31 @@ impl World {
 
     /// A task of the kind `code` with the writing seat `w1`.
     fn task(&self, title: &str) -> String {
-        let made = self.ledger.make(&self.place, None, title, &[], false, 1);
-        let id = made.unwrap().0.id;
-        let code = work::Work {
-            row: "code".into(),
-            by_owner: false,
-        };
-        self.edit(&id, |t| t.work = Some(code));
+        let id = self.unseated(title, "code");
         self.seat(&id, "w1");
         id
+    }
+
+    fn unseated(&self, title: &str, kind: &str) -> String {
+        let made = self.ledger.make(&self.place, None, title, &[], false, 1);
+        let id = made.unwrap().0.id;
+        let kind = work::Work {
+            row: kind.into(),
+            by_owner: false,
+        };
+        self.edit(&id, |t| t.work = Some(kind));
+        id
+    }
+
+    fn reader(&self, id: &str, session: &str) {
+        let seated = (self.ledger).seat_as(id, session, "Reader", None, 3, &|_| true, true, None);
+        seated.unwrap();
+    }
+
+    fn settle(&self, id: &str, session: &str) {
+        self.edit(id, |t| {
+            t.set_signal(Signal::new(session, SignalOutcome::Done, None, "", 3));
+        });
     }
 
     fn edit(&self, id: &str, f: impl FnOnce(&mut Task)) {
@@ -218,6 +234,92 @@ fn turn_of_a_reading_seat_is_no_work_on_the_task() {
     w.turn("w1", "haiku", 1);
     let read = (w.ledger).seat_as(&id, "r1", "Reviewer", None, 3, &|_| true, true, None);
     read.unwrap();
+    w.turn("r1", "opus", 50);
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((&*row.model, row.good, row.worked[0]), ("haiku", 1, 1));
+}
+
+#[test]
+fn reader_counts_when_no_seat_writes() {
+    for kind in ["review", "security_review", "research", "read"] {
+        let w = World::new(&format!("results-only-reader-{kind}"));
+        let id = w.unseated("Look at the lexer", kind);
+        w.reader(&id, "r1");
+        w.turn("r1", "sonnet", 3);
+        w.close(&id, "done");
+        let row = w.row();
+        assert_eq!((&*row.kind, &*row.model, row.good), (kind, "sonnet", 1));
+        assert_eq!(row.worked, [0, 1, 0, 0, 0, 0, 0, 0]);
+    }
+    let w = World::new("results-code-reader");
+    let id = w.unseated("Fix the lexer", "code");
+    w.reader(&id, "r1");
+    w.turn("r1", "sonnet", 3);
+    w.close(&id, "done");
+    assert!(w.rows().is_empty(), "nobody built it: {:?}", w.rows());
+}
+
+#[test]
+fn of_two_readers_the_one_that_settled_counts() {
+    let w = World::new("results-two-readers");
+    let id = w.unseated("Compare the lexers", "research");
+    w.reader(&id, "r1");
+    w.reader(&id, "r2");
+    w.turn("r1", "haiku", 1);
+    w.turn("r2", "opus", 50);
+    w.settle(&id, "r1");
+    w.turn("r1", "haiku", 3);
+    w.turn("r2", "opus", 50);
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((&*row.model, row.good, row.worked[1]), ("haiku", 1, 1));
+    assert_eq!(row.stronger.len(), 0);
+}
+
+#[test]
+fn settled_reader_counts_before_its_turn_ends() {
+    let w = World::new("results-settled-first");
+    let id = w.unseated("Compare the lexers", "research");
+    w.reader(&id, "r1");
+    w.reader(&id, "r2");
+    w.turn("r2", "opus", 50);
+    w.settle(&id, "r1");
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((&*row.model, row.good), ("other", 1));
+    assert_eq!(row.worked, [0; 8], "the time of the other seat");
+}
+
+#[test]
+fn unsettled_task_counts_the_reader_that_ended_last() {
+    let w = World::new("results-last-reader");
+    let id = w.unseated("Compare the lexers", "research");
+    w.reader(&id, "r1");
+    w.turn("r1", "haiku", 50);
+    w.reader(&id, "r2");
+    w.turn("r2", "sonnet", 1);
+    // The Lead is no seat: its word names nobody.
+    w.settle(&id, "lead");
+    // Another run of the same worker, on a stronger model.
+    w.reader(&id, "r3");
+    w.edit(&id, |t| t.seats[2].follows = Some("r2".into()));
+    w.turn("r3", "opus", 1);
+    w.close(&id, "done");
+    let row = w.row();
+    assert_eq!((&*row.model, row.good), ("sonnet", 0));
+    assert_eq!(row.stronger, [("opus".to_string(), 1)].into());
+}
+
+#[test]
+fn writer_that_comes_later_takes_the_count() {
+    let w = World::new("results-late-writer");
+    let id = w.unseated("Read the lexer", "read");
+    w.reader(&id, "r1");
+    w.turn("r1", "opus", 50);
+    w.settle(&id, "r1");
+    w.seat(&id, "w1");
+    w.turn("w1", "haiku", 1);
     w.turn("r1", "opus", 50);
     w.close(&id, "done");
     let row = w.row();

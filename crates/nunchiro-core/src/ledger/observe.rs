@@ -46,6 +46,7 @@ pub struct ManualItemSync {
     pub created: u64,
     pub updated: u64,
     pub closed: Option<Closed>,
+    pub work: Option<super::work::Work>,
 }
 
 /// Counts open non-manual tasks subject to `OPEN_MAX` (excludes non-code board manual items).
@@ -255,6 +256,7 @@ impl Ledger {
                 task.updated = spec.updated;
                 task.column = Some(spec.column.clone());
                 task.receipt = spec.receipt.clone();
+                task.work = spec.work.clone();
                 s.tasks.push(task);
                 migrated.push(spec.id.clone());
                 changed = true;

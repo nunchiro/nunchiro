@@ -116,6 +116,8 @@ pub enum BoardReq {
         note: String,
         session_id: Option<String>,
         column: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work: Option<String>,
     },
     BoardDelete {
         id: String,
@@ -181,6 +183,8 @@ pub enum BoardReq {
         waits_on: Option<Vec<String>>,
         #[serde(default)]
         attachments: Option<Vec<Attachment>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work: Option<String>,
     },
     // V2.5-35: the caller's attached card (a snapshot with that one card, or none); sessions only.
     BoardSelf,
@@ -329,6 +333,7 @@ impl BoardReq {
                 note: take_default(fields, "note")?,
                 session_id: take_opt(fields, "session_id")?,
                 column: take_opt(fields, "column")?,
+                work: take_opt(fields, "work")?,
             }),
             "board_delete" => Ok(BoardReq::BoardDelete {
                 id: take_typed(fields, "id")?,
@@ -373,6 +378,7 @@ impl BoardReq {
                 reference: take_opt(fields, "ref")?,
                 waits_on: take_opt(fields, "waits_on")?,
                 attachments: take_opt(fields, "attachments")?,
+                work: take_opt(fields, "work")?,
             }),
             "board_self" => Ok(BoardReq::BoardSelf),
             "board_source_status" => Ok(BoardReq::BoardSourceStatus {

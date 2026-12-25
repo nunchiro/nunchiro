@@ -383,7 +383,7 @@ fn run() -> Result<(), String> {
     }
     // V2.5-35
     if args.first().map(String::as_str) == Some("board") {
-        return board::run(&home, &args[1..]);
+        return board::run(&home, &args[1..]).map_err(|e| work::with_command(e, &args));
     }
     if args.first().map(String::as_str) == Some("agent") {
         return agent::run(&home, &args[1..]).map_err(|e| work::with_command(e, &args));

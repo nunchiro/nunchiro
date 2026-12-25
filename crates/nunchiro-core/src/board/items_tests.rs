@@ -388,6 +388,7 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
             reference: None,
             waits_on: None,
             attachments: None,
+            work: None,
         }),
     )
     .unwrap();
@@ -406,6 +407,7 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
             reference: Some("docs/spec.md".into()),
             waits_on: Some(vec![blocker_id.clone()]),
             attachments: None,
+            work: None,
         }),
     )
     .unwrap();
@@ -747,6 +749,7 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
             reference: None,
             waits_on: None,
             attachments: None,
+            work: None,
         }),
     )
     .unwrap() else {
@@ -764,6 +767,7 @@ fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
             reference: None,
             waits_on: None,
             attachments: None,
+            work: None,
         }),
     )
     .unwrap() else {
@@ -1038,6 +1042,7 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
                 note: String::new(),
                 session_id: None,
                 column: Some("done".into()),
+                work: None,
             }),
         )
         .unwrap();

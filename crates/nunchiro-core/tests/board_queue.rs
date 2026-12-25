@@ -153,6 +153,7 @@ fn board_queue_column_kind_manual_and_integration_raise() {
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }))
         .unwrap()
     else {
@@ -254,6 +255,7 @@ fn board_queue_leaving_deleted_or_removed_source_drops_without_resolving() {
             note: String::new(),
             session_id: None,
             column: Some("ask".into()),
+            work: None,
         }))
         .unwrap()
     else {
@@ -452,6 +454,7 @@ fn board_queue_project_comes_from_the_card_or_the_linked_session() {
         note: String::new(),
         session_id: Some("s".into()),
         column: Some("ask".into()),
+        work: None,
     }))
     .unwrap();
     let d = core.within_1s("three items", |d| d.len() == 3);

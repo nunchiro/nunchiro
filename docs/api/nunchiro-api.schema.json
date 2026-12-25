@@ -20143,6 +20143,12 @@
             },
             "title": {
               "type": "string"
+            },
+            "work": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -20423,6 +20429,12 @@
               },
               "type": [
                 "array",
+                "null"
+              ]
+            },
+            "work": {
+              "type": [
+                "string",
                 "null"
               ]
             }

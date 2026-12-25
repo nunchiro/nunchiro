@@ -95,7 +95,7 @@ impl Who {
 
 impl Named<'_> {
     /// The kind of a new task under `parent`, whose kind it takes when it names none.
-    pub(super) fn for_new(self, parent: Option<&Work>) -> Result<Option<Work>, String> {
+    pub(crate) fn for_new(self, parent: Option<&Work>) -> Result<Option<Work>, String> {
         let Some(word) = self.word.filter(|word| !word.is_empty()) else {
             if parent.is_none() && self.word.is_some() && !self.owner {
                 return Err(format!(

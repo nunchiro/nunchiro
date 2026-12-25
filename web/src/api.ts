@@ -194,6 +194,7 @@ import type { AskView, BoardDecision, Decision, Session, TreeEdit, TreeState } f
 import { setAsks } from './ask/asks';
 import { setWeeks, type Week } from './notes/weeks';
 import { on } from './files/api';
+import { knowSessions, ordered } from './terminal/keys';
 import type { ListedWorktree } from './tree';
 import { makeT, type Language } from './i18n';
 
@@ -818,6 +819,7 @@ export class CoreClient {
           b: share(this.last.b, Array.isArray(msg.board_decisions) ? (msg.board_decisions as BoardDecision[]) : []),
           o: share(this.last.o, [...(Array.isArray(msg.owner_decisions) ? (msg.owner_decisions as Decision[]) : []), ...setWeeks(Array.isArray(msg.lesson_weeks) ? (msg.lesson_weeks as Week[]) : [])]),
         };
+        knowSessions(l.s);
         this.onSnapshot(l.s, l.b, l.o); // v1b-18; v1a-23
         for (const f of this.snaps) f();
         this.snapped = this.opened; // 392: after onSnapshot, so the render it causes sees it
@@ -936,7 +938,7 @@ export class CoreClient {
     // Ticket 1193 (queue/notify.tsx ANSWERED_EVENT): the owner answered (a card, or keys into the session); its next question rings again.
     const answered = request.op === 'answer' ? request.item : request.op === 'send_text' || request.op === 'send_keys' ? request.id : null;
     if (answered) globalThis.dispatchEvent?.(new CustomEvent('nunchiro:answered', { detail: answered }));
-    return this.send({ request });
+    return ordered(request, (r) => this.send({ request: r }));
   }
 
   /** V2.5-15: web access control and the pairing sheet (window only; a browser is refused). */

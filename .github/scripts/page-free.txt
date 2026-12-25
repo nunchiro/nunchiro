@@ -15,5 +15,6 @@ after-reading-calm.spec.ts
 semantic-controls.spec.ts
 design-foundation-lint.spec.ts
 wire-refusals-compat.spec.ts
+remote-keys-model.spec.ts
 merge-ask.spec.ts
 sessions-summary.spec.ts

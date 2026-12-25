@@ -1,12 +1,69 @@
 //! Bounded SSH capture; unlike launch version probes, snapshots may reach 8 MiB.
+use super::SendError;
 use std::{
-    io::Read,
+    fs::File,
+    io::{Read, Seek},
     os::{fd::AsRawFd, unix::process::CommandExt},
+    path::Path,
     process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+
+/// The first error line of an ssh whose master got no more sessions from sshd (`MaxSessions`, 10 by default).
+const REFUSED: &[u8] =
+    b"mux_client_request_session: session request failed: Session open refused by peer";
+
+/// Whether the request goes once more: ssh ended because its session on the master never opened, and time is left. The
+/// other side can print the same words, so `file` counts too: ssh shares its offset, and it is still 0 only when not one
+/// byte of the request was sent.
+fn goes_alone(output: &Output, file: &mut File, deadline: Instant) -> bool {
+    let first = output.stderr.split(|b| *b == b'\n').next();
+    output.status.code() == Some(255)
+        && output.stdout.is_empty()
+        && first.map(|l| l.strip_suffix(b"\r").unwrap_or(l)) == Some(REFUSED)
+        && file.stream_position().is_ok_and(|at| at == 0)
+        && Instant::now() < deadline
+}
+
+/// Sends the request in `file` with the ssh that `ssh` builds, on `master` or alone, and gives what came back. A
+/// request that got no session on the master goes once more, alone; `limit` holds for both together.
+pub(super) fn request(
+    alias: &str,
+    mut file: File,
+    limit: Duration,
+    master: Option<&Path>,
+    ssh: impl Fn(Option<&Path>) -> Result<Command, SendError>,
+) -> Result<Vec<u8>, SendError> {
+    let deadline = Instant::now() + limit;
+    // Both wordings stand where web/tests/core-reasons.ts finds them: the window has a line for each.
+    let run = |file: &File, master| {
+        let mut command = ssh(master)?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        let stdin = file.try_clone().map_err(|e| e.to_string());
+        stdin
+            .and_then(|stdin| {
+                command.stdin(stdin);
+                output(command, left)
+            })
+            .map_err(|e| format!("machine {alias}: SSH {e}"))
+            .map_err(SendError::Transport)
+    };
+    let mut output = run(&file, master)?;
+    if master.is_some() && goes_alone(&output, &mut file, deadline) {
+        output = run(&file, None)?;
+    }
+    if !output.status.success() {
+        return Err(format!(
+            "machine {alias}: SSH {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+        .map_err(SendError::Transport);
+    }
+    Ok(output.stdout)
+}
 
 pub fn output(mut command: Command, timeout: Duration) -> Result<Output, String> {
     let child = command
@@ -147,4 +204,22 @@ fn exited_child_drains_buffered_output_at_deadline() {
     assert!(output.status.success());
     assert_eq!(output.stdout, b"reply");
     assert_eq!(output.stderr, b"diagnostic");
+}
+
+#[test]
+fn no_second_send_when_no_time_is_left() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut file = tempfile::tempfile().unwrap();
+    let refused = Output {
+        status: std::process::ExitStatus::from_raw(255 << 8),
+        stdout: vec![],
+        stderr: REFUSED.to_vec(),
+    };
+    let now = Instant::now();
+    assert!(goes_alone(
+        &refused,
+        &mut file,
+        now + Duration::from_secs(60)
+    ));
+    assert!(!goes_alone(&refused, &mut file, now));
 }

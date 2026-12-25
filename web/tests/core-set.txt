@@ -125,3 +125,6 @@ turn-rail-model.spec.ts
 # the short ways to a thing and back (sidebar menus, the Bots head, the main bot's title, Digest reopen, Bots from the Settings search); no other core spec holds them, and only the weekly run did
 golden-journeys.spec.ts
 set-parity.spec.ts | skill library stays inside the same 21 Settings rows
+
+# keys typed in a terminal of another Mac: one text at a time, in order, and nothing goes out behind a lost one
+remote-keys-model.spec.ts

@@ -1,0 +1,2 @@
+- Typing in a terminal of a linked Mac no longer reads your ssh settings again for every key, so a slow setting (for example a `Match exec` command) does not delay each key.
+- When a key may not have reached the other Mac, the terminal now says "The last keys may not have arrived." The keys typed behind it are not sent.

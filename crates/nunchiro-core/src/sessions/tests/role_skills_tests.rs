@@ -199,6 +199,93 @@ fn what_a_role_may_not_carry_is_refused_and_saves_nothing() {
     end_handoff(core, home);
 }
 
+/// The picker's list: every skill of the user's own folders once, what a role cannot take with its reason.
+#[test]
+fn choices_lists_own_skills_with_size_and_reason() {
+    let (core, home, _id) = handoff_core("roleskills-choices");
+    let source = {
+        let mut core = core.lock().unwrap();
+        own_skill(&mut core, &home, "second", "second body");
+        own_skill(&mut core, &home, "outside", "from outside");
+        // Nunchiro's own skills reach a worker another way, so the list leaves out their names.
+        for name in ["nunchiro", "artifacts", "orchestration"] {
+            own_skill(&mut core, &home, name, "a copy");
+        }
+        own_skill(&mut core, &home, "first", "first body")
+    };
+    fs::create_dir_all(home.join("user/.agents/skills/no-skill")).unwrap();
+    fs::create_dir_all(home.join("library/vault/outside")).unwrap();
+    fs::write(source.join("more.md"), "more").unwrap();
+    let none = RoleSkills::default();
+    let (rows, _) = ask(&core, "choices", "builder", None, none.clone()).unwrap();
+    let shown: Vec<_> = (rows.iter())
+        .map(|r| (r.name.as_str(), r.state.as_str(), r.line.as_str()))
+        .collect();
+    let why = "skill \"outside\" is a restricted import; a role cannot carry it";
+    assert_eq!(
+        shown,
+        [
+            ("first", "ok", "About first."),
+            ("outside", "refused", why),
+            ("second", "ok", "About second."),
+        ]
+    );
+    let text = fs::read_to_string(source.join("SKILL.md")).unwrap();
+    assert_eq!((rows[0].bytes, rows[0].files), (text.len(), 2));
+    assert!(lists(&home, "builder").is_empty() && !home.join("role-skills").exists());
+
+    // The hash of the row is the pick: the same text is taken, another one is not.
+    let pick = RoleSkills {
+        always: vec![],
+        when_needed: vec![RolePin {
+            name: "first".into(),
+            sha256: rows[0].sha256.clone(),
+        }],
+    };
+    fs::write(source.join("SKILL.md"), "changed since the list").unwrap();
+    let late = ask(&core, "set", "builder", Some(pick.clone()), none.clone()).unwrap_err();
+    assert!(late.contains("changed while you chose it"), "{late}");
+    fs::write(source.join("SKILL.md"), text).unwrap();
+    ask(&core, "set", "builder", Some(pick.clone()), none).unwrap();
+    assert_eq!(lists(&home, "builder"), pick);
+    end_handoff(core, home);
+}
+
+/// The kept text stays in use when the original is gone, and the window can tell that from a change.
+#[test]
+fn a_deleted_original_is_gone_not_changed() {
+    let (core, home, _id) = handoff_core("roleskills-gone");
+    let source = own_skill(&mut core.lock().unwrap(), &home, "first", "first body");
+    let none = RoleSkills::default();
+    let first = picks(&["first"], &[]);
+    ask(&core, "set", "builder", Some(first), none.clone()).unwrap();
+    let chosen = lists(&home, "builder");
+    let state = || {
+        let (rows, _) = ask(&core, "preview", "builder", None, none.clone()).unwrap();
+        (rows[0].state.clone(), rows[0].line.clone())
+    };
+    let about = "About first.".to_string();
+    // A source that is there and cannot be taken is no missing one.
+    fs::write(source.join("SKILL.md"), [0xff, 0xfe]).unwrap();
+    assert_eq!(state(), ("source_changed".into(), about.clone()));
+    fs::remove_dir_all(&source).unwrap();
+    assert_eq!(state(), ("gone".into(), about.clone()));
+    // A link to a folder that was moved away.
+    std::os::unix::fs::symlink(home.join("moved"), &source).unwrap();
+    assert_eq!(state(), ("gone".into(), about));
+
+    // It can still move to the other list; after its removal it cannot be chosen again.
+    let moved = RoleSkills {
+        always: vec![],
+        when_needed: chosen.always.clone(),
+    };
+    ask(&core, "set", "builder", Some(moved.clone()), chosen).unwrap();
+    ask(&core, "set", "builder", Some(none.clone()), moved).unwrap();
+    let again = ask(&core, "set", "builder", Some(picks(&[], &["first"])), none);
+    assert!(again.is_err());
+    end_handoff(core, home);
+}
+
 /// An idle seat of `kind` in the role Builder; input lands in `got`. With `skills`: the text its first message gets.
 fn worker(name: &str, kind: AgentKind, skills: bool) -> (Flood, String) {
     let screen = match kind {

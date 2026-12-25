@@ -311,6 +311,8 @@ fn review_path_uses_security_review() {
         Ok(())
     };
     h.ledger.set_rule(&h.task.place, rule).unwrap();
+    // The test folder lies in the repository of this code. Work in a checkout itself counts as protected.
+    h.task.checkout_base = None;
     assert_eq!(h.model("Reviewer", Level::Deep).unwrap(), "opus");
     h.task.protected_seen = Some(crate::ledger::ProtectedSeen {
         revision: String::new(),
@@ -413,6 +415,9 @@ fn path_protected_after_the_reservation_decides_again() {
         Ok(())
     };
     h.ledger.set_rule(&h.task.place, rule).unwrap();
+    // Else the path counts as protected from the start: the test folder lies in the repository of this code.
+    h.task.checkout_base = None;
+    h.change(|t| t.checkout_base = None);
     h.stored_kind("code");
     let launch = h.reserved("Reviewer");
     h.change(|t| {
@@ -482,24 +487,33 @@ impl Home {
         self.ledger.set_rule(&self.task.place, rule).unwrap();
     }
 
-    /// What `task explain` says and what `task staff` then starts. No model: refused.
+    /// The slot that an earlier start holds would count in the next choice.
+    fn free(&self) {
+        self.core.lock().unwrap().worker_slots.pending.clear();
+    }
+
+    /// What `task explain` says and what `task staff` then starts, or why nothing can start.
     fn both(&self, role: &str) -> [Value; 2] {
         let short = |stamp: &Value| {
             let of = |key: &str| stamp[key].clone();
             json!([of("harness"), of("model"), of("effort"), of("row")])
         };
-        // The slot that an earlier start holds here would count in the preview only.
-        self.core.lock().unwrap().worker_slots.pending.clear();
+        self.free();
         let said = explain(&self.core, &self.dir, &self.task, role, None).unwrap();
         let purpose = crate::ledger::StaffFor::Request(None);
         let (core, dir, task) = (&self.core, &self.dir, &self.task);
         let real =
             crate::ledger::staff_plan(core, dir, task, role, None, None, None, None, None, purpose);
         let real = match real {
-            Ok(Reply::Staff { route, .. }) => serde_json::to_value(route).unwrap(),
-            _ => Value::Null,
+            Ok(Reply::Staff { route, .. }) => short(&serde_json::to_value(route).unwrap()),
+            Ok(other) => panic!("not staffed: {other:?}"),
+            Err(why) => why.into(),
         };
-        [short(&said["winner"]), short(&real)]
+        let said = match &said["winner"] {
+            Value::Null => said["line"].clone(),
+            winner => short(winner),
+        };
+        [said, real]
     }
 }
 
@@ -511,6 +525,7 @@ fn preview_equals_the_real_start() {
         for default in [Value::Null, json!("order")] {
             h.set(DEFAULT_KEY, default.clone());
             h.task.work = None;
+            h.free();
             let page = simulate(&h.core.lock().unwrap(), &h.task.place).unwrap();
             let [said, _] = h.both("Builder");
             assert_eq!(page["winner"]["harness"], said[0], "{pin:?} {default}");
@@ -538,6 +553,7 @@ fn project_pin_is_in_the_preview_while_the_table_is_off() {
     h.pin(Some(AgentKind::Codex));
     let [said, real] = h.both("Builder");
     assert_eq!(said, real);
-    assert_eq!(said[0], "codex");
+    assert_eq!(said[0], "codex", "{said}");
+    h.free();
     assert_eq!(page(&h)["winner"]["harness"], "codex");
 }

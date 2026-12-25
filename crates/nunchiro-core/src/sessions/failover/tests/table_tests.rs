@@ -100,9 +100,13 @@ fn models() -> (String, String) {
 #[test]
 fn stale_replacement_leaves_the_working_seat_alone() {
     let run = Run::new("stale", "Builder", "code");
-    let (plan, mut prepared) = run.planned().unwrap();
+    let stale = run.planned().unwrap();
     run.kind("security");
-    let moved = commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared);
+    let moved = {
+        // The refused move gives its place on the account back.
+        let (plan, mut prepared) = stale;
+        commit_failover(&run.core, &Authority::Owner, &plan, &mut prepared)
+    };
     let live = run.core.lock().unwrap().seat_now(&run.id).live;
     assert!(live, "{moved:?}");
     let refused = moved.unwrap_err();
@@ -135,6 +139,8 @@ fn replaced_reviewer_of_a_protected_path_needs_another_maker() {
             Ok(())
         };
         run.ledger.set_rule(&run.place(), rule).unwrap();
+        // The test folder lies in the repository of this code. Work in a checkout itself counts as protected.
+        run.change(|t| t.checkout_base = None);
         run
     };
     let touch = |run: &Run| {

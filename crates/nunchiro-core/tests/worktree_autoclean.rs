@@ -395,6 +395,46 @@ fn auto_clean_nonforce_branch_kept_one_toast() {
 }
 
 #[test]
+fn an_undone_removal_waits_ten_minutes_again() {
+    let core = Core::new();
+    let path = core.merged_worktree("undone");
+    let mut c = Cleaner::default();
+    assert!(core.pass(&mut c, true, T0, &[]).is_empty());
+    assert_eq!(core.pass(&mut c, true, T0 + DELAY_MS, &[]).len(), 1);
+    assert!(!path.exists());
+    // Undo before the next look, so no look saw the folder gone.
+    core.wt("restore", json!({"path":path,"branch":"undone"}))
+        .unwrap();
+    let back = T0 + DELAY_MS + DELAY_MS / 2;
+    for now in [back, back + DELAY_MS - 1] {
+        let done = core.pass(&mut c, true, now, &[]);
+        assert!(done.is_empty(), "removed again too early: {done:?}");
+    }
+    assert!(path.exists());
+    assert_eq!(core.pass(&mut c, true, back + DELAY_MS, &[]).len(), 1);
+}
+
+#[test]
+fn a_failed_list_starts_the_ten_minutes_again() {
+    let core = Core::new();
+    let path = core.merged_worktree("listed");
+    let mut c = Cleaner::default();
+    assert!(core.pass(&mut c, true, T0, &[]).is_empty());
+    let store = core.home.join("worktrees.json");
+    let good = fs::read(&store).unwrap();
+    fs::write(&store, "not json").unwrap();
+    assert!(core.pass(&mut c, true, T0 + 1, &[]).is_empty());
+    fs::write(&store, good).unwrap();
+    let back = T0 + DELAY_MS;
+    for now in [back, back + DELAY_MS - 1] {
+        let done = core.pass(&mut c, true, now, &[]);
+        assert!(done.is_empty(), "the old time was kept: {done:?}");
+    }
+    assert!(path.exists());
+    assert_eq!(core.pass(&mut c, true, back + DELAY_MS, &[]).len(), 1);
+}
+
+#[test]
 fn auto_clean_removes_a_squash_merged_worktree_whose_commits_are_not_pushed() {
     // The common GitHub flow: squash-merged, the remote branch deleted, the local commits never "pushed" anywhere.
     let core = Core::new();

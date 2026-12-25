@@ -631,7 +631,8 @@ win over `--settings`; a managed `disableAllHooks: true` turns the outward ask o
 A shell command that this check stops is one of two things, in Claude, Codex and ACP sessions alike. The check reads
 the command of `Bash`, in Claude of `Monitor` too, and an ACP agent's `terminal/create`.
 - One plain command (one program with its words: no second command, pipe, line end, redirection, variable or
-  here-document; `2>/dev/null` is fine): your card comes at once.
+  here-document; `2>/dev/null` is fine): your card comes at once. Quoted text without a line end is one word, also a
+  script for `sh -c`, and so is each argument that an ACP agent sends.
 - Any other form: it does not run and goes back to the agent, which is told to use its own tools for files and to put
   an outward act alone in its own command. After two returns in one turn your card comes, with the whole command. The
   core counts the turns and the returns for each session; nothing of the command is kept for it.

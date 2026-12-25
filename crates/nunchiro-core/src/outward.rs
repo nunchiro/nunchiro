@@ -375,14 +375,21 @@ pub fn acp_command(params: &Value) -> String {
 /// Whether an ACP agent's `terminal/create` is outward, and whether it is one plain command. The command line is judged
 /// alone, then with the variables that the agent sets in front of it, since the command can run what they hold. A hit
 /// of that second text is not plain. A name that no shell takes as a variable cannot be read, so it counts as a hit.
+/// Only for "plain" the arguments are quoted: the agent sends them apart, so text in one of them joins no commands.
 pub(crate) fn acp_kind(params: &Value, home: bool) -> Option<(Kind, bool)> {
     let judge = |text: &str| match home {
         true => classify_tool_in_home("Bash", Some(text)),
         false => classify_tool("Bash", Some(text)),
     };
+    // Quoted as a shell needs it: a `'` in the text must not end the quote and turn the rest into commands.
+    let quoted = |v: &Value| v.as_str().unwrap_or_default().replace('\'', r"'\''");
     let command = acp_command(params);
     if let Some(kind) = judge(&command) {
-        return Some((kind, one_plain_command(&command)));
+        let mut parts = params["command"].as_str().unwrap_or_default().to_string();
+        for arg in params["args"].as_array().into_iter().flatten() {
+            parts.push_str(&format!(" '{}'", quoted(arg)));
+        }
+        return Some((kind, one_plain_command(&parts)));
     }
     let mut line = String::new();
     for set in params["env"].as_array().into_iter().flatten() {
@@ -390,9 +397,7 @@ pub(crate) fn acp_kind(params: &Value, home: bool) -> Option<(Kind, bool)> {
         if name.contains('=') || !is_env_assignment(&format!("{name}=")) {
             return Some((Kind::Publish, false));
         }
-        // Quoted as a shell needs it: a `'` in the value must not end the quote and turn the rest into commands.
-        let value = set["value"].as_str().unwrap_or_default();
-        line.push_str(&format!("{name}='{}' ", value.replace('\'', r"'\''")));
+        line.push_str(&format!("{name}='{}' ", quoted(&set["value"])));
     }
     line.push_str(&command);
     judge(&line).map(|kind| (kind, false))

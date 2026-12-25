@@ -29,7 +29,9 @@ fn an_acp_command_is_judged_alone_and_with_its_variables() {
     // The command is the hit: plain or not is its own form, whatever the variables hold.
     assert_eq!(judge("npm", &["publish"], &[]), Some(true));
     assert_eq!(judge("npm", &["publish"], &[("A", "x\ny; z")]), Some(true));
-    assert_eq!(judge("sh", &["-c", "true; npm publish"], &[]), Some(false));
+    assert_eq!(judge("sh", &["-c", "true\nnpm publish"], &[]), Some(false));
+    assert_eq!(judge("true; npm publish", &[], &[]), Some(false));
+    assert_eq!(judge("npm publish; true", &["x"], &[]), Some(false));
     // Only the variables are the hit.
     for value in [
         "npm publish",
@@ -54,4 +56,34 @@ fn an_acp_command_is_judged_alone_and_with_its_variables() {
     }
     assert_eq!(judge("true", &[], &[("A", "wren"), ("_b1", "")]), None);
     assert_eq!(judge("cargo", &["build"], &[]), None);
+}
+
+/// One program with its own argument list is one plain command, whatever text an argument holds.
+#[test]
+fn one_acp_act_with_text_in_an_argument_is_plain() {
+    for notes in ["it's ready", "First; second", "Lark & Wren", "Costs $5"] {
+        let params =
+            json!({"command": "gh", "args": ["release", "create", "v7", "--notes", notes]});
+        let plain = acp_kind(&params, false).map(|(_, plain)| plain);
+        assert_eq!(plain, Some(true), "{notes}");
+    }
+}
+
+/// A script in an argument is still read by the check: the command stops. It is one program with its words, so it is a
+/// card at once, as `sh -c '...'` is in the other agents.
+#[test]
+fn an_act_in_the_script_of_an_argument_still_stops() {
+    for shell in ["sh", "/bin/bash"] {
+        for script in [
+            "a; npm publish",
+            "a && npm publish",
+            "echo 'a'; npm publish",
+        ] {
+            for home in [false, true] {
+                let params = json!({"command": shell, "args": ["-c", script]});
+                let stop = Some((Kind::Publish, true));
+                assert_eq!(acp_kind(&params, home), stop, "{shell} {script}");
+            }
+        }
+    }
 }

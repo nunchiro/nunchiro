@@ -1034,7 +1034,7 @@ fn a_stopped_acp_command_goes_back_twice_and_then_asks() {
     let core = Core::new("acpu", FAKE);
     let id = started(&core);
     let ran = core.home.join("ran");
-    let script = format!("touch {}; true npm publish", ran.display());
+    let script = format!("touch {}\ntrue npm publish", ran.display());
     let params = json!({"command": "/bin/sh", "args": ["-c", script]});
     core.prompt(&id, &format!("terminal:3:{params}"));
     let (item, _) = core.next_item(&id, &[]);
@@ -1061,7 +1061,7 @@ fn a_stopped_acp_command_goes_back_twice_and_then_asks() {
 fn each_acp_session_has_its_own_returns() {
     let core = Core::new("acpv", FAKE);
     let (first, second) = (started(&core), started(&core));
-    let params = json!({"command": "/bin/sh", "args": ["-c", "true; true npm publish"]});
+    let params = json!({"command": "/bin/sh", "args": ["-c", "true\ntrue npm publish"]});
     for id in [&first, &second] {
         core.prompt(id, &format!("terminal:3:{params}"));
         let (item, _) = core.next_item(id, &[]);
@@ -1128,7 +1128,7 @@ fn a_stopped_acp_command_of_a_home_seat_asks_at_once() {
         .as_str()
         .unwrap_or_else(|| panic!("start: {reply}"))
         .to_string();
-    let params = json!({"command": "/bin/sh", "args": ["-c", "true; true npm publish"]});
+    let params = json!({"command": "/bin/sh", "args": ["-c", "true\ntrue npm publish"]});
     core.prompt(&id, &format!("terminal:1:{params}"));
     let (item, _) = core.next_item(&id, &[]);
     assert_eq!(item["outward"], "publish", "{item}");

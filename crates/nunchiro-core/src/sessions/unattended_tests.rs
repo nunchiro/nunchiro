@@ -155,6 +155,31 @@ fn policy_sf3_needs_you_keeps_an_open_ask() {
     }
 }
 
+/// The request that asks the owner `text` on `task`.
+fn asks(home: &Path, task: &str, text: &str) -> crate::ledger::TaskAsk {
+    crate::ledger::TaskAsk {
+        operation: "ask".into(),
+        id: Some(task.into()),
+        text: text.into(),
+        accept: vec![],
+        project: Some(home.into()),
+        path: None,
+        session: None,
+        cites: None,
+        all: false,
+        level: None,
+        who: None,
+        due: None,
+        effort: None,
+        package: None,
+        why: None,
+        explain: None,
+        account: None,
+        after: vec![],
+        item: None,
+    }
+}
+
 /// A question is stored first and shown under a later lock. When the user answered it in between and another thread
 /// asked and showed the next one, the late card does not replace that one. Nor does a question that keeps an open one.
 #[test]
@@ -165,27 +190,7 @@ fn a_question_shown_late_replaces_no_newer_one() {
     who.session = Some(id.clone());
     let registry = Mutex::new(core);
     let ask = |text: &str, keep_open: bool| {
-        let ask = crate::ledger::TaskAsk {
-            operation: "ask".into(),
-            id: Some(task.clone()),
-            text: text.into(),
-            accept: vec![],
-            project: Some(home.clone()),
-            path: None,
-            session: None,
-            cites: None,
-            all: false,
-            level: None,
-            who: None,
-            due: None,
-            effort: None,
-            package: None,
-            why: None,
-            explain: None,
-            account: None,
-            after: vec![],
-            item: None,
-        };
+        let ask = asks(&home, &task, text);
         crate::ledger::item_ops::store_ask(&registry, &ledger, &who, &ask, keep_open, 2)
     };
     let open = || ledger.list().unwrap().remove(0).ask;
@@ -219,6 +224,33 @@ fn a_question_shown_late_replaces_no_newer_one() {
     let kept = ask("Which path?", true).unwrap_err();
     assert!(kept.contains("open already"), "{kept}");
     stays("kept open");
+    done(registry.into_inner().unwrap(), home);
+}
+
+/// The ledger is read again before a stored question is shown. When that read fails, the question still gets its card.
+#[test]
+fn a_question_is_shown_when_the_ledger_cannot_be_read_again() {
+    let (home, core, id, task) = seated("unattended");
+    let ledger = crate::ledger::Ledger::open(&home);
+    let mut who = crate::policy::run::who(&home, None);
+    who.session = Some(id);
+    let registry = Mutex::new(core);
+    let ask = asks(&home, &task, "Which port?");
+    std::thread::scope(|s| {
+        let sessions = registry.lock().unwrap();
+        let store = || crate::ledger::item_ops::store_ask(&registry, &ledger, &who, &ask, false, 2);
+        let late = s.spawn(store);
+        let stored = &mut || ledger.list().unwrap()[0].ask.is_some();
+        crate::sessions::tests::wait_for("the question is stored", stored);
+        // Waits for the ledger's lock, so the thread's own change is over before the file breaks.
+        ledger
+            .change_task_with_wakes(&task, |_, _| Ok(false))
+            .unwrap();
+        std::fs::write(home.join("ledger.json"), "not JSON").unwrap();
+        drop(sessions);
+        assert_eq!(late.join().unwrap().map(|_| ()), Ok(()));
+    });
+    assert_eq!(registry.lock().unwrap().queue.owner_items().len(), 1);
     done(registry.into_inner().unwrap(), home);
 }
 

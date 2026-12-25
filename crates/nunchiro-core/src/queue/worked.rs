@@ -22,7 +22,7 @@ impl Worked {
         match (open, self.wait_from) {
             (true, 0) => self.wait_from = at,
             (false, from) if from > 0 => {
-                self.waited += at.saturating_sub(from);
+                self.waited = self.waited.saturating_add(at.saturating_sub(from));
                 self.wait_from = 0;
             }
             _ => {}
@@ -34,7 +34,7 @@ impl Worked {
         let waited = std::mem::take(&mut self.waited);
         if since > 0 {
             let turn = at.saturating_sub(since).saturating_sub(waited);
-            *self.ended.get_or_insert(0) += turn;
+            self.ended = Some(self.ended.unwrap_or(0).saturating_add(turn));
         }
     }
 }
@@ -64,7 +64,7 @@ impl Queue {
     pub(crate) fn asked(&mut self, id: &str, ms: u64) {
         let state = self.disk.sessions.get_mut(id);
         if let Some(s) = state.filter(|s| s.attention.working) {
-            s.worked.waited += ms;
+            s.worked.waited = s.worked.waited.saturating_add(ms);
         }
     }
 

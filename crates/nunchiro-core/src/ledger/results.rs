@@ -243,6 +243,11 @@ fn planned(task: &Task, seat: &Seat) -> Ran {
     }
 }
 
+/// A stored count can be anything; an overflow would stop the write of the ledger that it follows.
+fn more(count: &mut u32, by: u32) {
+    *count = count.saturating_add(by);
+}
+
 pub(super) fn add(home: &Path, counted: Vec<Counted>) {
     if counted.is_empty() {
         return;
@@ -261,17 +266,17 @@ pub(super) fn add(home: &Path, counted: Vec<Counted>) {
                 all.rows.len() - 1
             });
             let row = &mut all.rows[at];
-            row.good += new.good;
-            row.dropped += new.dropped;
-            row.failed_test += new.failed_test;
-            row.fix_rounds += new.fix_rounds;
+            more(&mut row.good, new.good);
+            more(&mut row.dropped, new.dropped);
+            more(&mut row.failed_test, new.failed_test);
+            more(&mut row.fix_rounds, new.fix_rounds);
             row.last_ms = new.last_ms;
             for (model, n) in new.stronger {
-                *row.stronger.entry(model).or_default() += n;
+                more(row.stronger.entry(model).or_default(), n);
             }
             if new.good > 0 && result.first.is_some() {
                 let step = STEPS.iter().position(|m| result.worked_ms <= m * 60_000);
-                row.worked[step.unwrap_or(STEPS.len())] += 1;
+                more(&mut row.worked[step.unwrap_or(STEPS.len())], 1);
             }
         }
     });
@@ -280,7 +285,7 @@ pub(super) fn add(home: &Path, counted: Vec<Counted>) {
 /// The user changed the kind `from` that an agent had named.
 pub(super) fn corrected(home: &Path, from: &str) {
     change(home, |all| {
-        *all.kind_corrected.entry(kind_word(from)).or_default() += 1;
+        more(all.kind_corrected.entry(kind_word(from)).or_default(), 1);
     });
 }
 
@@ -304,8 +309,9 @@ impl Ledger {
             }
             let r = t.result.get_or_insert_default();
             r.belongs_to(own);
-            r.size = r.size.or(size);
-            r.first.get_or_insert_with(|| ran.clone());
+            if r.first.is_none() {
+                (r.first, r.size) = (Some(ran.clone()), size);
+            }
             r.last = Some(ran.clone());
             r.worked_ms = r.worked_ms.saturating_add(ms);
             true
@@ -322,7 +328,7 @@ impl Ledger {
             !matches!(code, "126" | "127" | "a signal") && !rest.starts_with("; the sandbox denied")
         });
         let count = |t: &mut Task| {
-            t.result.get_or_insert_default().failed_tests += 1;
+            more(&mut t.result.get_or_insert_default().failed_tests, 1);
             true
         };
         if failed && let Err(e) = self.change_result(id, count) {

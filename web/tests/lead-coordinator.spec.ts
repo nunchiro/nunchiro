@@ -211,7 +211,7 @@ test('review_paths_are_never_cut: a path at the limit of the core is stored whol
   await sec.getByRole('button', { name: 'Add path' }).click();
   await field.pressSequentially(`${full}er`);
   await field.press('Enter');
-  const row = sec.locator('.srow').filter({ has: field });
+  const row = sec.locator('.srow').filter({ has: app.getByRole('textbox', { name: 'Path inside the project' }) });
   await expect(row.locator('.place-err')).toHaveText('That did not change. Try again.');
   await expect(field).toHaveValue(`${full}er`);
   expect(place(core, project).review_paths).toEqual([full]);

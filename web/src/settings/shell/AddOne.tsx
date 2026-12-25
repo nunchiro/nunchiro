@@ -42,7 +42,7 @@ export function AddOne({ label, name, field, placeholder, disabled, add }: { lab
       onBlur={() => void save(false)}
       onKeyDown={(e) => {
         if (imeKey(e)) return void (e.key === 'Escape' && e.stopPropagation());
-        if (e.key === 'Enter') void save(true);
+        if (e.key === 'Enter') (e.preventDefault(), void save(true)); // else the same key presses the button that gets the focus
         else if (e.key === 'Escape') (e.stopPropagation(), close(true));
       }}
     />

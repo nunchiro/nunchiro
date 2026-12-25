@@ -217,6 +217,22 @@ test('review_paths_are_never_cut: a path at the limit of the core is stored whol
   expect(place(core, project).review_paths).toEqual([full]);
 });
 
+test('add_path_enter_closes_the_field: Enter with no text or with a path that is there gives the focus to the button and does not press it', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  owner(core, { op: 'task', operation: 'review-paths', project, text: 'src/auth' });
+  const sec = await openRules(app);
+  const button = sec.getByRole('button', { name: 'Add path' });
+  const field = sec.getByRole('textbox', { name: 'Path inside the project' });
+  await expect(sec.locator('.place-path')).toHaveCount(1);
+  for (const text of ['', 'src/auth']) {
+    await button.click();
+    await field.fill(text);
+    await field.press('Enter');
+    await expect(button).toBeFocused();
+    await expect(field).toHaveCount(0);
+  }
+});
+
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g lead_structure_shots (light and dark), for the mockup check.
 test('lead_structure_shots @shots: F1 before and after the click, F2 the switchboard', async ({ app, core }) => {
   const shots = path.join(REPO, '.scratch/shots');

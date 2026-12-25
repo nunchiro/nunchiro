@@ -242,7 +242,7 @@ test('cleanable_counts_merged_and_gone: the clean-up selector lists only worktre
   expect(cleanable(g, facts, NOW).map((x) => x.w.name)).toEqual(['a', 'b']);
   expect(cleanable(g, new Map(), NOW)).toEqual([]);
   // The same path on another Mac is another folder: this Mac's facts say nothing about it.
-  const [away] = groupsOf([session('/p/r', { cwd: '/p/r/a', machine: 'mini' })]);
+  const [away] = buildTree([session('/p/r', { cwd: '/p/r/a', machine: 'mini' })], []).flatMap((m) => m.groups);
   expect(cleanable(away, facts, NOW)).toEqual([]);
 });
 

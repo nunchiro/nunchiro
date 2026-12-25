@@ -19,6 +19,19 @@ const closed = (core: Core, p: string, branch: string) => {
   core.windowClose(openIn(core, w));
   return w;
 };
+/** A worktree whose session failed: its agent is not installed. */
+const failed = (core: Core, p: string) => {
+  fs.rmSync(path.join(core.home, 'bin/claude'));
+  let out = '';
+  try {
+    core.cli('session', 'start', '--kind', 'claude', '--project', p, '--worktree', '--label', 'broke-b');
+  } catch (e) {
+    out = String((e as { stdout?: unknown }).stdout);
+  }
+  const s = JSON.parse(out).session as { state: string; cwd: string };
+  expect([s.state, s.cwd === p]).toEqual(['failed', false]);
+  return { path: s.cwd, branch: git(s.cwd, 'branch', '--show-current').trim() };
+};
 const state = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === id)?.state;
 const tip = (w: Listed) => git(w.path, 'rev-parse', 'HEAD').trim();
 const row = (app: Page, name: string) => app.locator('.tree .row.wt2', { hasText: name });
@@ -196,7 +209,7 @@ test('the_line_by_keyboard: the arrows reach it, Enter opens the panel, Escape c
   await app.keyboard.press('End');
   await expect(line(app)).toBeFocused();
   await app.keyboard.press('Enter');
-  await expect(panel(app)).toBeVisible();
+  await expect(panel(app).getByRole('button', { name: 'Cancel' })).toBeFocused();
   await app.keyboard.press('Escape');
   await expect(panel(app)).toHaveCount(0);
   await expect(line(app)).toBeFocused();
@@ -205,11 +218,8 @@ test('the_line_by_keyboard: the arrows reach it, Enter opens the panel, Escape c
 test('clear_finished_takes_what_starts_checked: a merged folder whose session failed keeps its folder', async ({ app, core }) => {
   const p = repo(core);
   const done = closed(core, p, 'done-a');
-  const broke = create(core, p, 'broke-b');
+  const broke = failed(core, p);
   land(p, done, broke);
-  const s = openIn(core, broke);
-  core.cli('session', 'send-text', s, 'exit 3\r');
-  await expect.poll(() => state(core, s)).toBe('failed');
   await start(app, core, p);
   await expect(line(app)).toHaveText('2 finished folders');
   await app.locator('.grp[data-project="repo"] > .row.head [data-menu]').first().click({ button: 'right' });

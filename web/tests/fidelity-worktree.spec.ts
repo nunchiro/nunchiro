@@ -141,6 +141,11 @@ async function tidyPanel(app: Page, core: Core, scheme: Scheme) {
   await clean(app);
   return d;
 }
+/** The button row as finished-folders-1226.html has it, which is newer than this drawing: it stays in view, under a line of its own. */
+const tidyButtons = (m: Page) => m.locator(TIDY).first().evaluate((e) => {
+  (e as HTMLElement).style.paddingBottom = '0';
+  (e.querySelector('.actions') as HTMLElement).style.cssText += ';margin:8px -12px 0;padding:10px 12px;border-top:1px solid var(--line)';
+});
 const tidyFill = (d: Locator) => async (m: Page) => {
   await bookPalette(d, m);
   const a = await d.evaluate((e) => ({
@@ -293,7 +298,7 @@ for (const scheme of SCHEMES) {
     test('tidy panel', async ({ app, core }) => {
       const d = await tidyPanel(app, core, scheme);
       // Design book (controls): the mockup's buttons and checks take the app's book buttons and checks.
-      await expectMatchesMockup(app, FILE, TIDY, d, { name: 'tidy', prepare: async (m) => (await on(tidyFill(d))(m), await bookControls(d, 'input[type=checkbox]', m.locator(TIDY).first(), 'input[type=checkbox]'), await bookControls(d, '.btn:not([aria-pressed])', m.locator(TIDY).first(), 'button'), await bookSurface(d, m.locator(TIDY).first())) });
+      await expectMatchesMockup(app, FILE, TIDY, d, { name: 'tidy', prepare: async (m) => (await on(tidyFill(d))(m), await bookControls(d, 'input[type=checkbox]', m.locator(TIDY).first(), 'input[type=checkbox]'), await bookControls(d, '.btn:not([aria-pressed])', m.locator(TIDY).first(), 'button'), await bookSurface(d, m.locator(TIDY).first()), await tidyButtons(m)) });
     });
 
     // Design book (toasts): the toast is a solid --raised pill, never glass (was WTDIALOGS' dark bar, then glass); its

@@ -13,13 +13,11 @@ const ONLY_HERE: &str = "the folder has a commit that is on no branch; nothing w
 /// Logs longer than this together are not compared: the folder stays.
 const LOG_MAX: usize = 2000;
 
-/// Fills in `facts.merged` for the folders without uncommitted files, and asks GitHub when one stays unproved.
+/// Fills in `facts.merged`, and asks GitHub when a folder without uncommitted files stays unproved.
 pub(crate) fn prove(worktrees: &mut [Worktree]) {
     let mut projects: BTreeMap<PathBuf, Vec<&mut Worktree>> = BTreeMap::new();
     for w in worktrees {
-        if w.facts.as_ref().is_some_and(|f| f.uncommitted == 0) {
-            projects.entry(w.project.clone()).or_default().push(w);
-        }
+        projects.entry(w.project.clone()).or_default().push(w);
     }
     for (project, folders) in projects {
         let Some(proof) = Proof::of(&project) else {
@@ -27,10 +25,9 @@ pub(crate) fn prove(worktrees: &mut [Worktree]) {
         };
         let mut open = false;
         for w in folders {
-            let found = proof.holds(&w.path);
-            open |= found.is_none();
             if let Some(facts) = &mut w.facts {
-                facts.merged = found;
+                facts.merged = proof.holds(&w.path);
+                open |= facts.merged.is_none() && facts.uncommitted == 0;
             }
         }
         if open {

@@ -283,7 +283,7 @@ test('tidy_reachable_in_two_clicks: the labelled project menu item opens it; the
   await palette(app, 'worktree.tidy');
   await expect(panel(app)).toBeVisible();
   const inside = () => app.evaluate(() => !!document.activeElement?.closest('[role=dialog][aria-label^="Tidy"]'));
-  expect(await inside()).toBe(true);
+  await expect.poll(inside).toBe(true); // the panel takes the focus one tick after it shows
   for (let i = 0; i < 12; i++) {
     await app.keyboard.press('Tab');
     expect(await inside(), `Tab ${i}`).toBe(true);

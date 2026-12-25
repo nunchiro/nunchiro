@@ -305,6 +305,9 @@ fn work_in_githubs_default_branch_is_merged_with_a_checkout_far_behind() {
     // A commit after the merge, and a branch that was never merged: the tip is what counts.
     commit(&more, "after.txt", "after the merge");
     assert_eq!(core.proofs(), proved(&[(&landed, None)]));
+    // With a file that is not committed the work is merged all the same: the window keeps the folder's row for it.
+    fs::write(landed.join("wip.txt"), "x").unwrap();
+    assert_eq!(core.proofs(), proved(&[(&landed, None)]));
     assert!(open.exists());
     assert_eq!(tip(&core.repo), before, "the checkout moved");
 }

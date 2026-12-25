@@ -635,10 +635,10 @@ fn a_rider_skips_the_settings_only_when_the_control_socket_is_there() {
     assert_eq!(text(false), alone, "a file is no socket");
     fs::remove_file(&path).unwrap();
     let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    // Both come first: ssh keeps the first value of an option.
+    // They come first: ssh keeps the first value of an option.
     assert_eq!(
         text(false),
-        format!("-F none -o ProxyCommand=/usr/bin/false {alone}")
+        format!("-F none -o ProxyCommand=/usr/bin/false -o SendEnv=LANG -o SendEnv=LC_* {alone}")
     );
     let master = text(true);
     assert!(!master.contains("-F ") && !master.contains("ProxyCommand"));

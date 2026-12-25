@@ -37,7 +37,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -310,23 +309,6 @@ pub(crate) fn send(home: &Path, alias: &str, request: Request, master: Option<&P
     send_raw(home, alias, request, master).map_err(SendError::into_string)
 }
 
-fn run_ssh_transport(
-    alias: &str,
-    command: std::process::Command,
-    limit: Duration,
-) -> Result<Vec<u8>, String> {
-    let output =
-        transport::output(command, limit).map_err(|e| format!("machine {alias}: SSH {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "machine {alias}: SSH {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(output.stdout)
-}
-
 fn send_raw(
     home: &Path,
     alias: &str,
@@ -366,19 +348,21 @@ fn send_raw_with_user(
         if let Some(swap) = compatibility_tests::AFTER_REQUEST.take() {
             swap(&path);
         }
-        let mut command = crate::process::command(
-            std::env::var_os("NUNCHIRO_SSH").unwrap_or_else(|| "ssh".into()),
-        );
-        let master = master.map(|path| (path, false));
-        command
-            .args(
-                channel::remote_argv_with_user(home, alias, user, link, master)
-                    .map_err(SendError::Local)?,
-            )
-            .env_remove("NUNCHIRO_TOKEN")
-            .env_remove("NUNCHIRO_MACHINE")
-            .stdin(Stdio::from(file));
-        let stdout = run_ssh_transport(alias, command, limit).map_err(SendError::Transport)?;
+        let ssh = |master: Option<&Path>| {
+            let mut command = crate::process::command(
+                std::env::var_os("NUNCHIRO_SSH").unwrap_or_else(|| "ssh".into()),
+            );
+            let master = master.map(|path| (path, false));
+            command
+                .args(
+                    channel::remote_argv_with_user(home, alias, user, link, master)
+                        .map_err(SendError::Local)?,
+                )
+                .env_remove("NUNCHIRO_TOKEN")
+                .env_remove("NUNCHIRO_MACHINE");
+            Ok(command)
+        };
+        let stdout = transport::request(alias, file, limit, master, ssh)?;
         chat_relay::decode_remote_reply(alias, &request, &stdout)
     })();
     let _ = fs::remove_file(path);

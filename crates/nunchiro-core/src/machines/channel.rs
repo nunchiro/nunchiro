@@ -329,11 +329,14 @@ pub(crate) fn remote_argv_with_user(
     let stream = matches!(master, Some((_, true)));
     let mut args = Vec::new();
     // The master alone reads the user's ssh settings (a slow `Match exec` ran for every key). Without them a rider must
-    // never connect by itself, so its fallback fails. With no socket it connects as a one-shot does, settings and all.
+    // never connect by itself, so its fallback fails (`transport::request` may send it again). With no socket it
+    // connects as a one-shot does, settings and all.
     if let Some((path, false)) = master
         && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket())
     {
         args.extend(["-F", "none", "-o", "ProxyCommand=/usr/bin/false"].map(OsString::from));
+        // A request may start the other core, which keeps its locale. The master passes on those its settings name.
+        args.extend(["-o", "SendEnv=LANG", "-o", "SendEnv=LC_*"].map(OsString::from));
     }
     if let Some(u) = user {
         super::discovery::validate(alias, Some(u), None)?;

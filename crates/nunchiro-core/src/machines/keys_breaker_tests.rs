@@ -2,7 +2,7 @@
 //! own keys, and every file in a temporary folder. The user's ssh folder is neither read nor written: the ssh here
 //! gets a config file and names every key and host file itself.
 use super::*;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 
 const READS: &str = "reads";
 const RELAYED: &str = "relayed";
@@ -79,12 +79,16 @@ impl Bench {
   printf '%s\n' '{{"type":"hello","protocol":{PROTOCOL},"version":"0"}}' '{{"type":"sessions","seq":1,"sessions":[]}}'
   exec cat >/dev/null ;;
 *)
+  printf '%s\n' "$LANG" >> '{langs}'
+  if [ -e '{hook}' ]; then . '{hook}'; fi
   request=$(cat)
   printf '%s\n' "$request" >> '{relayed}'
   case "$request" in *'"op":"read"'*) cat '{output}' ;; *) cat '{ack}' ;; esac ;;
 esac
 "#,
                 relayed = at(RELAYED),
+                langs = at("langs"),
+                hook = at("hook"),
                 output = at("output.json"),
                 ack = at("ack.json"),
             ),
@@ -93,7 +97,7 @@ esac
         put(
             "config",
             format!(
-                "Match originalhost box exec \"/bin/sh {}\"\n  Compression no\n",
+                "SendEnv LANG LC_*\nMatch originalhost box exec \"/bin/sh {}\"\n  Compression no\n",
                 at("seen")
             ),
         );
@@ -107,7 +111,7 @@ esac
             format!(
                 "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile none\nAuthorizedKeysFile {}\nStrictModes no\n\
                  UsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel VERBOSE\n\
-                 MaxSessions {max_sessions}\nForceCommand /bin/sh {}\n",
+                 MaxSessions {max_sessions}\nAcceptEnv LANG LC_*\nForceCommand /bin/sh {}\n",
                 at("host"),
                 at("authorized"),
                 at("relay"),
@@ -275,18 +279,175 @@ fn a_killed_master_s_socket_file_fails_the_request_and_opens_no_connection() {
     }
 }
 
-// The master is alive, but sshd refuses one more session on it (MaxSessions). ssh then connects by itself, by default.
+const REFUSED: &str =
+    "mux_client_request_session: session request failed: Session open refused by peer";
+
+// The master is alive, but sshd refuses one more session on it (MaxSessions). The request goes once more, over a
+// connection of its own with the user's settings. Here that one gets no session either.
 #[test]
-fn a_live_master_that_gets_no_session_fails_the_request_and_opens_no_connection() {
+fn a_request_refused_on_the_master_and_alone_ends_with_the_second_error() {
     let mut bench = Bench::new(0);
     let path = bench.master(0);
-    let before = bench.counts();
-    keeps_the_terminal(send(&bench.home, "box", key_text(), Some(&path)));
+    assert_eq!(bench.counts(), (1, 1, 0));
+    let error = send(&bench.home, "box", key_text(), Some(&path)).unwrap_err();
+    assert!(
+        error.starts_with("machine box: SSH exit status: 255: "),
+        "{error}"
+    );
+    assert!(
+        error.contains("open failed") && !error.contains("mux_client"),
+        "{error}"
+    );
     assert_eq!(
         bench.counts(),
-        before,
+        (2, 2, 0),
         "(settings read, connections, requests)"
     );
+}
+
+#[test]
+fn more_requests_than_the_master_has_sessions_all_arrive_once() {
+    let mut bench = Bench::new(10);
+    let path = bench.master(0);
+    // Each request holds its session, so that they are all there at once.
+    fs::write(bench.path("hook"), "sleep 1\n").unwrap();
+    let ask = |text: String| {
+        let id = store::new_id().unwrap();
+        let request = serde_json::json!({"op":"send_text","id":id,"text":text});
+        let request = serde_json::from_value(request).unwrap();
+        send(&bench.home, "box", request, Some(&path))
+    };
+    std::thread::scope(|scope| {
+        let ask = &ask;
+        let commands: Vec<_> = (0..12)
+            .map(|n| scope.spawn(move || ask(format!("<{n}>"))))
+            .collect();
+        std::thread::sleep(Duration::from_millis(300));
+        let key = ask("<key>".into());
+        assert!(matches!(key, Ok(Reply::Ack)), "the window's key: {key:?}");
+        for command in commands {
+            let got = command.join().unwrap();
+            assert!(matches!(got, Ok(Reply::Ack)), "{got:?}");
+        }
+    });
+    let relayed = bench.text(RELAYED);
+    for text in (0..12).map(|n| format!("<{n}>")).chain(["<key>".into()]) {
+        assert_eq!(relayed.matches(&text).count(), 1, "{text}");
+    }
+    let connections = bench.counts().1;
+    assert!(
+        (2..=6).contains(&connections),
+        "the master takes 10 of 13: {connections}"
+    );
+}
+
+// The other side can print what it likes: a request that got there is never sent again.
+#[test]
+fn the_words_of_a_refusal_from_the_other_side_send_nothing_twice() {
+    let mut bench = Bench::new(10);
+    let path = bench.master(0);
+    let ran = bench.path("ran");
+    for (n, (what, script)) in [
+        ("its first error line", format!("echo '{REFUSED}' >&2")),
+        (
+            "with the line end of ssh",
+            format!("printf '{REFUSED}\\r\\n' >&2"),
+        ),
+        (
+            "after the request was read",
+            format!("cat >/dev/null; echo '{REFUSED}' >&2"),
+        ),
+        (
+            "after another line",
+            format!("echo hello >&2; echo '{REFUSED}' >&2"),
+        ),
+        ("as the answer", format!("echo '{REFUSED}'")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hook = format!("echo ran >> '{}'\n{script}\nexit 255\n", ran.display());
+        fs::write(bench.path("hook"), hook).unwrap();
+        keeps_the_terminal(send(&bench.home, "box", key_text(), Some(&path)));
+        let runs = fs::read_to_string(&ran).unwrap().lines().count();
+        assert_eq!((runs, bench.counts().1), (n + 1, 1), "{what}");
+    }
+}
+
+/// `transport::request` with a shell in place of ssh: how often it ran alone, and what came.
+fn refused_by(script: &str, alone: &str, limit: u64) -> (usize, Result<Vec<u8>, String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = request_file(&dir.path().join("r"), b"request").unwrap();
+    let count = std::cell::Cell::new(0);
+    let limit = Duration::from_millis(limit);
+    let got = transport::request("box", file, limit, Some(dir.path()), |master| {
+        let script = if master.is_some() {
+            script
+        } else {
+            count.set(count.get() + 1);
+            alone
+        };
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        Ok(command)
+    });
+    (count.get(), got.map_err(SendError::into_string))
+}
+
+#[test]
+fn only_a_session_that_never_opened_gives_a_second_send() {
+    let said = format!("printf '{REFUSED}\\r\\nmore\\r\\n' >&2");
+    let (alone, got) = refused_by(&format!("{said}; exit 255"), "cat", 5000);
+    assert_eq!((alone, got), (1, Ok(b"request".to_vec())), "whole, once");
+    for (what, script) in [
+        ("another status", format!("{said}; exit 1")),
+        ("success", format!("{said}; exit 0")),
+        ("a signal", format!("{said}; kill -9 $$")),
+        ("a byte of an answer", format!("{said}; printf x; exit 255")),
+        (
+            "the request was read",
+            format!("cat >/dev/null; {said}; exit 255"),
+        ),
+        (
+            "a line before it",
+            format!("echo hello >&2; {said}; exit 255"),
+        ),
+        (
+            "a space before it",
+            format!("printf ' ' >&2; {said}; exit 255"),
+        ),
+        (
+            "a longer line",
+            format!("echo '{REFUSED} today' >&2; exit 255"),
+        ),
+        ("silence", "exit 255".into()),
+    ] {
+        assert_eq!(refused_by(&script, "cat", 5000).0, 0, "{what}");
+    }
+    let twice = format!("{said}; exit 255");
+    let (alone, got) = refused_by(&twice, &twice, 5000);
+    assert!(alone == 1 && got.is_err(), "only once: {alone} {got:?}");
+}
+
+#[test]
+fn both_sends_together_keep_the_time_limit() {
+    let started = Instant::now();
+    let first = format!("sleep 1.5; echo '{REFUSED}' >&2; exit 255");
+    let (alone, got) = refused_by(&first, "exec sleep 20", 2000);
+    let took = started.elapsed();
+    assert!(alone == 1 && got.is_err(), "{alone} {got:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
+// A request may start the other core, which keeps the locale it was started with. The master passes on only what its own
+// settings name, so the settings here hold the line that macOS has in /etc/ssh/ssh_config.d.
+#[test]
+fn a_rider_brings_the_locale_of_this_core() {
+    let mut bench = Bench::new(10);
+    unsafe { std::env::set_var("LANG", "ko_KR.UTF-8") };
+    let path = bench.master(0);
+    send(&bench.home, "box", key_text(), Some(&path)).unwrap();
+    assert_eq!(bench.text("langs"), "ko_KR.UTF-8\n");
 }
 
 // The socket is there when the core looks and gone when ssh does. The request may fail, or connect as one without a

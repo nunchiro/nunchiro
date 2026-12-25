@@ -1062,6 +1062,7 @@ impl Queue {
         self.compacting.remove(id);
         self.change(|q| {
             if let Some(s) = q.disk.sessions.get_mut(id) {
+                worked::cut(s, q.activity.get(id).copied().unwrap_or(0));
                 s.attention.failed = failed;
                 s.attention.working = false;
                 s.attention.waiting = false;
@@ -1121,7 +1122,7 @@ impl Queue {
             self.change(|q| {
                 for id in &held {
                     if let Some(s) = q.disk.sessions.get_mut(id) {
-                        Self::finish(s, now);
+                        Self::finish(s, s.stop_at);
                         worked::set_waiting(s, now);
                     }
                 }

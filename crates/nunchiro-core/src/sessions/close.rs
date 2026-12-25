@@ -846,6 +846,7 @@ impl Sessions {
 /// Closes the session's decision queue and cancels any queued/attempting sends synchronously.
 pub(super) fn close_session_queues(sessions: &mut Sessions, id: &str) {
     close_queue(&mut sessions.queue, id, false);
+    super::wake::turns::record(sessions);
     if let Some(entry) = sessions.entries.get_mut(id) {
         let canceled: Vec<String> = entry.meta.send_queue.iter().map(|s| s.id.clone()).collect();
         cancel_queue(entry);

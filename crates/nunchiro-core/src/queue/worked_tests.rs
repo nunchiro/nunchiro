@@ -60,6 +60,46 @@ fn turn_that_ended_before_a_restart_is_told_after_it() {
     assert_eq!(q.take_worked(), [("s".to_string(), 900)]);
 }
 
+/// An account move and a stop end a session in the middle of its turn.
+#[test]
+fn turn_that_a_close_cuts_off_is_told() {
+    let (_home, mut q) = queue("worked-cut");
+    hook(&mut q, "UserPromptSubmit", 100);
+    q.disk
+        .sessions
+        .get_mut("s")
+        .unwrap()
+        .attention
+        .last_activity = 700;
+    q.activity.insert("s".into(), 900);
+    q.close("s", false).unwrap();
+    // Until its last output, not until this close.
+    assert_eq!(q.take_worked(), [("s".to_string(), 800)]);
+    q.close("s", false).unwrap();
+    assert!(q.take_worked().is_empty(), "no turn was open any more");
+}
+
+/// The next prompt ends a held turn at its Stop; the tick and a close must not add the idle time.
+#[test]
+fn idle_time_after_a_held_stop_is_not_work() {
+    let held = |tag| {
+        let (home, mut q) = queue(tag);
+        hook(&mut q, "UserPromptSubmit", 100);
+        let p = json!({"turn_id": "t1", "background_tasks": [{"id": "b1", "status": "running"}]});
+        q.observe("s", "Stop", &p, "hook", 1000).unwrap();
+        (home, q)
+    };
+    let (_home, mut q) = held("worked-held");
+    let live = std::collections::BTreeSet::from(["s".to_string()]);
+    let later = 1000 + crate::queue::HELD_STOP_MS;
+    q.tick(later, 600_000, &live).unwrap();
+    assert_eq!(q.take_worked(), [("s".to_string(), 900)]);
+    let (_home, mut q) = held("worked-held-close");
+    q.activity.insert("s".into(), later);
+    q.close("s", false).unwrap();
+    assert_eq!(q.take_worked(), [("s".to_string(), 900)]);
+}
+
 /// The real way of a card: it opens and closes inside a turn.
 #[test]
 fn open_card_stops_the_clock_of_its_turn() {

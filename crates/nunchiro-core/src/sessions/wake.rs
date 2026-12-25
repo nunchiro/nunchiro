@@ -2,7 +2,7 @@
 //! blocked, failed or exited, through the ordinary delivery queue. The target is only ever `Grants.parents`.
 use super::*;
 
-mod turns;
+pub(super) mod turns;
 
 /// The states that wake a parent, in the words of `agent wait`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

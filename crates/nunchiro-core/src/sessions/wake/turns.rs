@@ -3,8 +3,9 @@ use crate::ledger::{Ledger, Ran};
 use crate::sessions::Sessions;
 use nunchiro_vocab::Harness;
 
-/// Runs before a waiting model switch goes on: `meta` still names the model that ran the turn.
-pub(super) fn record(s: &mut Sessions) {
+/// Runs before a waiting model switch goes on, and before a session loses its row or its seat to the run that continues
+/// it: `meta` still names the model that ran the turn, and the seat is still found.
+pub(in crate::sessions) fn record(s: &mut Sessions) {
     for (id, ms) in s.queue.take_worked() {
         let Some(meta) = s.entries.get(&id).map(|e| &e.meta) else {
             continue;

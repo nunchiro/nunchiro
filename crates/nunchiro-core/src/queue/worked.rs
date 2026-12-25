@@ -39,6 +39,18 @@ impl Worked {
     }
 }
 
+/// The session ended in the middle of a turn. Its work stopped at its last sign of life (`seen`: its output), not at this
+/// call: that can come hours later, when the core starts again.
+pub(super) fn cut(s: &mut State, seen: u64) {
+    if s.attention.working {
+        let at = match s.stop_pending {
+            true => s.stop_at,
+            false => s.attention.last_activity.max(seen),
+        };
+        s.worked.end(s.attention.working_since, at);
+    }
+}
+
 /// The one place that sets `Attention.waiting` from the open items, so no wait is missed.
 pub(super) fn set_waiting(s: &mut State, at: u64) {
     s.attention.waiting = waits(&s.items);

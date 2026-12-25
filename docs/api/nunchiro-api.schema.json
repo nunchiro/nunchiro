@@ -29333,8 +29333,15 @@
       "type": "object"
     },
     "WorkResult": {
-      "description": "`Task.result`: what the core itself saw of the work until the task closed. Never what an agent said.",
+      "description": "`Task.result`: what the core itself saw of the work until the task closed. The word of an agent only tells which of\nseveral reading seats counts.",
       "properties": {
+        "by": {
+          "description": "The first session of the reading seat that these turns belong to; absent when they belong to the seats that write.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "counted": {
           "default": false,
           "description": "Set in the write that closed the task, so a task that opens and closes again counts once.",
@@ -29378,6 +29385,7 @@
         },
         "worked_ms": {
           "default": 0,
+          "description": "Working time of the ended turns. Only a good result takes it into the counts.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

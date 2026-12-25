@@ -1,6 +1,6 @@
 //! Results by kind of work, size and model (`work-results.json`): how often the model that started a task also finished it,
 //! and how long the good ones took. Counts and closed words only: no title, path, session or account.
-use super::{Ledger, Seat, Task};
+use super::{Ledger, Seat, SignalOutcome, Task, breaker};
 use crate::staffing::makers::level_of;
 use crate::store;
 use crate::team::Level;
@@ -15,6 +15,8 @@ pub(super) const FILE: &str = "work-results.json";
 pub(super) const FILE_MAX: u64 = 512 << 10;
 const VERSION: u32 = 1;
 const OTHER: &str = "other";
+/// The kinds that a seat can finish without a write.
+const READING: [&str; 4] = ["review", "security_review", "research", "read"];
 pub(super) const MODELS: [&str; 9] = [
     "opus", "sonnet", "haiku", "fable", "astra", "sol", "neon", "helium", "carbon",
 ];
@@ -44,21 +46,40 @@ impl Ran {
     }
 }
 
-/// `Task.result`: what the core itself saw of the work until the task closed. Never what an agent said.
+/// `Task.result`: what the core itself saw of the work until the task closed. The word of an agent only tells which of
+/// several reading seats counts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct WorkResult {
+    /// The first session of the reading seat that these turns belong to; absent when they belong to the seats that write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first: Option<Ran>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last: Option<Ran>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<Level>,
+    /// Working time of the ended turns. Only a good result takes it into the counts.
     pub worked_ms: u64,
     pub failed_tests: u32,
     /// Set in the write that closed the task, so a task that opens and closes again counts once.
     pub counted: bool,
+}
+
+impl WorkResult {
+    /// The turns of another seat go: two seats never share one result.
+    fn belongs_to(&mut self, by: Option<String>) {
+        if self.by != by {
+            *self = Self {
+                by,
+                failed_tests: self.failed_tests,
+                counted: self.counted,
+                ..Self::default()
+            };
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -128,16 +149,38 @@ fn change(home: &Path, f: impl FnOnce(&mut WorkResults)) {
     }
 }
 
-/// Marks the tasks that this write closed and that never counted. A card with no writing seat had no model at work.
+/// The seat whose work a task counts, and `WorkResult.by` for it. Seats that write come first. Without one it is a single
+/// reading seat: the one that settled the task as done, else `last`, the one whose turn ended last.
+fn counted_seat<'a>(task: &'a Task, last: Option<&str>) -> Option<(&'a Seat, Option<String>)> {
+    if let Some(writer) = task.seats.iter().find(|s| s.writes) {
+        return Some((writer, None));
+    }
+    let root = |s: &Seat| breaker::seat_lineage_root(task, &s.session);
+    let seat = |id: &str| (task.seats.iter()).find(|s| s.session == id || root(s) == id);
+    let done = (task.signal.as_ref()).filter(|s| s.outcome == SignalOutcome::Done);
+    let reader = done
+        .and_then(|s| seat(&s.by))
+        .or_else(|| last.and_then(seat))
+        .or(task.seats.last())?;
+    Some((reader, Some(root(reader))))
+}
+
+/// Marks the tasks that this write closed and that never counted. A card with no seat had no model at work.
 pub(super) fn mark(before: &HashMap<String, Task>, tasks: &mut [Task]) -> Vec<Counted> {
     let was_open = |id: &str| before.get(id).is_none_or(|t| t.closed.is_none());
     let mut counted = Vec::new();
     for task in tasks.iter_mut().filter(|t| was_open(&t.id)) {
-        let (Some(closed), Some(seat)) = (&task.closed, task.seats.iter().find(|s| s.writes))
+        let mut result = task.result.clone().unwrap_or_default();
+        let (Some(closed), Some((seat, by))) =
+            (&task.closed, counted_seat(task, result.by.as_deref()))
         else {
             continue;
         };
-        let mut result = task.result.clone().unwrap_or_default();
+        let kind = kind_word(task.work.as_ref().map_or(OTHER, |w| &w.row));
+        if by.is_some() && !READING.contains(&&*kind) {
+            continue;
+        }
+        result.belongs_to(by);
         if std::mem::replace(&mut result.counted, true) {
             continue;
         }
@@ -145,7 +188,7 @@ pub(super) fn mark(before: &HashMap<String, Task>, tasks: &mut [Task]) -> Vec<Co
         let first = result.first.clone().unwrap_or_else(|| planned(task, seat));
         let size = result.size.or(first.level).unwrap_or(Level::Standard);
         let mut row = Row {
-            kind: kind_word(task.work.as_ref().map_or(OTHER, |w| &w.row)),
+            kind,
             size: size.word().into(),
             failed_test: result.failed_tests,
             fix_rounds: task.fixes,
@@ -216,7 +259,7 @@ pub(super) fn corrected(home: &Path, from: &str) {
 }
 
 impl Ledger {
-    /// A turn of `session` ended after `ms` of work. Only a seat that writes does the work of its task.
+    /// A turn of `session` ended after `ms` of work. It counts only for the seat that does the work of its task.
     pub(crate) fn turn_ended(
         &self,
         session: &str,
@@ -224,15 +267,22 @@ impl Ledger {
         size: Option<Level>,
         ms: u64,
     ) -> Result<(), String> {
-        let writes = |t: &Task| t.seats.iter().any(|s| s.session == session && s.writes);
-        let Some(task) = self.of_seat(session).filter(writes) else {
+        let Some(task) = self.of_seat(session) else {
             return Ok(());
         };
-        self.change_result(&task.id, |r| {
+        self.change_result(&task.id, |t| {
+            let writes = (t.seats.iter()).any(|s| s.session == session && s.writes);
+            let own = (!writes).then(|| breaker::seat_lineage_root(t, session));
+            if counted_seat(t, Some(session)).is_none_or(|(_, by)| by != own) {
+                return false;
+            }
+            let r = t.result.get_or_insert_default();
+            r.belongs_to(own);
             r.size = r.size.or(size);
             r.first.get_or_insert_with(|| ran.clone());
             r.last = Some(ran.clone());
             r.worked_ms = r.worked_ms.saturating_add(ms);
+            true
         })
     }
 
@@ -245,19 +295,18 @@ impl Ledger {
         let failed = end.is_some_and(|(code, rest)| {
             !matches!(code, "126" | "127" | "a signal") && !rest.starts_with("; the sandbox denied")
         });
-        if failed && let Err(e) = self.change_result(id, |r| r.failed_tests += 1) {
+        let count = |t: &mut Task| {
+            t.result.get_or_insert_default().failed_tests += 1;
+            true
+        };
+        if failed && let Err(e) = self.change_result(id, count) {
             eprintln!("failed test of {id} not counted: {e}");
         }
     }
 
-    fn change_result(&self, id: &str, f: impl FnOnce(&mut WorkResult)) -> Result<(), String> {
-        let changed = self.change_task_with_wakes(id, |t, _| {
-            if t.closed.is_some() {
-                return Ok(false);
-            }
-            f(t.result.get_or_insert_default());
-            Ok(true)
-        });
+    /// `f` tells whether it changed the task.
+    fn change_result(&self, id: &str, f: impl FnOnce(&mut Task) -> bool) -> Result<(), String> {
+        let changed = self.change_task_with_wakes(id, |t, _| Ok(t.closed.is_none() && f(t)));
         changed.map(drop)
     }
 }

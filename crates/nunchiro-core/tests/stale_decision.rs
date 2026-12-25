@@ -136,8 +136,7 @@ fn assert_ended_clear(home: &Path, id: &str) {
     assert!(!s.attention.waiting);
 }
 fn ended(home: &Path, id: &str) {
-    until("the session to end", || {
-        // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
+    let type_exit = || {
         let _ = call(
             home,
             Request::Chat(nunchiro_core::api::ChatReq::SendText {
@@ -148,9 +147,13 @@ fn ended(home: &Path, id: &str) {
                 seen: vec![],
             }),
         );
-        thread::sleep(Duration::from_millis(1500));
-        session(home, id).state != SessionState::Running
-    });
+    };
+    home::wait_exited(
+        "the session to end",
+        Duration::from_secs(10),
+        type_exit,
+        || session(home, id).state != SessionState::Running,
+    );
 }
 
 #[test]

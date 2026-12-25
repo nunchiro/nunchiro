@@ -170,10 +170,7 @@ impl Core {
         self.sessions().into_iter().find(|s| s.id == id).unwrap()
     }
     fn exited(&self, id: &str) {
-        let until = Instant::now() + Duration::from_secs(15);
-        while self.session(id).state == SessionState::Running {
-            assert!(Instant::now() < until, "session {id} never exited");
-            // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
+        let type_exit = || {
             let _ = call(
                 &self.home,
                 Request::Chat(nunchiro_core::api::ChatReq::SendText {
@@ -184,8 +181,13 @@ impl Core {
                     seen: vec![],
                 }),
             );
-            thread::sleep(Duration::from_millis(1500));
-        }
+        };
+        home::wait_exited(
+            "the session to end",
+            Duration::from_secs(15),
+            type_exit,
+            || self.session(id).state != SessionState::Running,
+        );
     }
     /// Ends a fake agent (its one line) and waits until the core sees it exit.
     fn end(&self, id: &str) {

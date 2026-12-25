@@ -16,12 +16,23 @@ function naming(homes: string[]) {
   return ps.split('\n').filter((l) => l.includes(`${path.sep}.scratch${path.sep}p`) && homes.some((h) => l.includes(h + path.sep)));
 }
 
+/** Only the Core fixture makes `core.log` in the home; a core that a CLI command started has just `logs/core.log`. */
+function coreNote(home: string): string | null {
+  const at = fs.statSync(path.join(home, 'core.sock'), { throwIfNoEntry: false })?.birthtime;
+  if (!at) return null;
+  const by = fs.existsSync(path.join(home, 'core.log')) ? 'the core.log of the Core fixture is there' : 'no core.log of the Core fixture: something else started it';
+  const log = path.join(home, 'logs/core.log');
+  const last = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trimEnd().split('\n').slice(-10) : ['(no logs/core.log)'];
+  return [`  started ${at.toISOString()}; ${by}`, ...last.map((l) => `  | ${l}`)].join('\n');
+}
+
 /** The end of a run: fails, naming them, when a test home still has a process, a core or session holders. A core is
  *  stopped and holders are let go here all the same (scripts/web-test-homes.sh, which prints a line for each), so a
  *  failed run leaves nothing either. Looks only at this run's homes. */
-async function leftovers(list: string, bin: string) {
+export async function leftovers(list: string, bin: string) {
   const homes = [...new Set(fs.readFileSync(list, 'utf8').split('\n').filter(Boolean))];
-  const swept = execFileSync('/bin/sh', [path.join(REPO, 'scripts/web-test-homes.sh'), 'sweep', list, bin], { encoding: 'utf8' }).split('\n').filter(Boolean);
+  const notes = new Map(homes.map((h) => [`a core on ${h}`, coreNote(h)])); // the sweep stops the core
+  const swept = execFileSync('/bin/sh', [path.join(REPO, 'scripts/web-test-homes.sh'), 'sweep', list, bin], { encoding: 'utf8' }).split('\n').filter(Boolean).map((l) => (notes.get(l) ? `${l}\n${notes.get(l)}` : l));
   // An agent whose core died in its test (a spec's kill -9) ends with its holder: 30 s after its socket went, plus the holder's ticks.
   let left = naming(homes);
   for (const end = Date.now() + 45_000; left.length && Date.now() < end; left = naming(homes)) await new Promise((r) => setTimeout(r, 250));

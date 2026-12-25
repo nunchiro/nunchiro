@@ -292,7 +292,7 @@ test('ready_bar_shows_it_opens_something_and_marks_who_waits', async ({ page, ch
   expect((await page.evaluate(lowContrast)).filter((l) => l.includes('needs you'))).toEqual([]);
 });
 
-test('held_message_reads_notice_then_words_with_cancel_beside_them', async ({ page, chatCore }) => {
+test('held_message_reads_notice_then_words_with_its_icons_beside_them', async ({ page, chatCore }) => {
   const s = chatCore.chat('held', false);
   const w = await wire(page);
   const words = 'First fix the row height in web/src/tree/tp2.css, then compare both themes, and wait for me before the merge.';
@@ -300,10 +300,11 @@ test('held_message_reads_notice_then_words_with_cancel_beside_them', async ({ pa
   await open(page, s.id);
   const row = page.locator('.composer .queued.held');
   await expect(row).toContainText(words);
-  const [notice, text, cancel, input] = await Promise.all([box(row.locator('b')), box(row.locator('.queued-text')), box(row.locator('.steer')), page.locator('.composer textarea').first().evaluate((e) => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft))]);
+  const [notice, text, icons, input] = await Promise.all([box(row.locator('b')), box(row.locator('.queued-text')), box(row.locator('.wacts')), page.locator('.composer textarea').first().evaluate((e) => e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft))]);
   expect(text.top, 'the words start under the notice').toBeGreaterThanOrEqual(notice.bottom - 0.5);
-  expect(cancel.left, 'Cancel is beside the words, not after them').toBeGreaterThanOrEqual(text.right - 0.5);
-  expect(cancel.height).toBeGreaterThanOrEqual(24);
+  expect(icons.left, 'Edit and Delete are beside the words, not after them').toBeGreaterThanOrEqual(text.right - 0.5);
+  await expect(row.locator('.wbtn')).toHaveCount(2);
+  for (const icon of await row.locator('.wbtn').all()) expect((await box(icon)).height).toBeGreaterThanOrEqual(24);
   expect(Math.abs(notice.left - input), 'the row starts where the typed text starts').toBeLessThanOrEqual(1);
 });
 

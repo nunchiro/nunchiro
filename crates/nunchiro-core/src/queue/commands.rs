@@ -33,6 +33,7 @@ pub(super) fn prompted(s: &mut State, p: &Value, now: u64, asked: u64) {
     let slash = p["prompt"].as_str().is_some_and(is_slash_command);
     if !s.attention.working {
         start(s, now);
+        s.worked.begin(asked, s.said.stopped);
         s.local_command = slash;
     } else if !slash && written_since(s, p) {
         s.local_command = false;

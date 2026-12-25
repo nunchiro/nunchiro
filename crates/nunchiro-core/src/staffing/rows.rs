@@ -158,6 +158,10 @@ impl Row {
         Some(kept.unwrap_or(own).into())
     }
 
+    pub(crate) fn has(&self, agent: &str, model: &str) -> bool {
+        (self.models.iter()).any(|m| m.agent == agent && named(&m.model, model))
+    }
+
     /// This work never goes to a model outside its row. `other` has no row behind it, but it is ordinary work.
     pub fn waits(&self) -> bool {
         self.fallback == Fallback::Waits && self.id != "other"
@@ -175,10 +179,9 @@ pub(super) fn avoids(avoid: &[String], agent: &str, model: Option<&str>) -> bool
         .any(|(by, word)| by == agent && model.is_none_or(|model| named(word, model)))
 }
 
-/// False: this model is too weak for a review or for security. A model without a name is not known, so it is too weak.
-pub(super) fn strong_enough(id: &str, agent: &str, model: Option<&str>) -> bool {
-    let strong = |name: &str| STRONG.iter().any(|s| s.0 == agent && of_family(name, s.1));
-    !STRONG_ROWS.contains(&id) || model.is_some_and(strong)
+/// A model without a name is not known, so it is not strong.
+pub(super) fn strong(agent: &str, model: Option<&str>) -> bool {
+    model.is_some_and(|name| STRONG.iter().any(|s| s.0 == agent && of_family(name, s.1)))
 }
 
 fn of_family(model: &str, family: &str) -> bool {
@@ -214,7 +217,7 @@ fn read(id: &str, value: &Value) -> Result<Stored, String> {
         if row.models[..at].contains(model) {
             return Err(bad(format!("{} is there twice", model.key())));
         }
-        if !strong_enough(id, &model.agent, Some(name)) {
+        if STRONG_ROWS.contains(&id) && !strong(&model.agent, Some(name)) {
             return Err(bad(format!("{name} is not strong enough for this work")));
         }
     }

@@ -27,6 +27,7 @@ use crate::providers::openrouter::meter;
 use preview::decide_pace;
 pub(crate) use preview::simulate;
 use table::other_maker;
+pub(super) use table::{kind_still, model_allowed, protected_seat};
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -690,7 +691,9 @@ pub(crate) fn plan(
         if p.caller.as_deref() != req.caller || p.folder != req.folder {
             return Err("operation not granted".into());
         }
-        if !req.key.is_empty() {
+        let same = table::same_work(&p.stamp, task)
+            && p.stamp.protected.is_none_or(|was| was == req.protected);
+        if !req.key.is_empty() && same {
             return reply(p, &receipt);
         }
         // Only a keyed request is a retry. An ask without a key is a new one: its level, effort, account or the
@@ -1046,6 +1049,7 @@ pub(super) fn replacement(
     model: Option<&str>,
     caller: Option<&str>,
     owner_move: bool,
+    protected: bool,
     rows: &[crate::usage::Row],
 ) -> Result<(String, Reservation), String> {
     let now = crate::queue::now_ms();
@@ -1072,7 +1076,7 @@ pub(super) fn replacement(
         effort: meta.effort.clone(),
         account: account.map(String::from),
         pin: true,
-        protected: false,
+        protected,
         key: &meta.id,
     };
     let mut world = supply(s, &meta.cwd, rows, now);
@@ -1176,7 +1180,8 @@ pub(crate) fn verify_reviewer(
             return Err("operation not granted".into());
         }
     }
-    let protected = (task.protected_seen.as_ref()).is_some_and(|seen| !seen.files.is_empty());
+    let protected = (task.protected_seen.as_ref()).is_some_and(|seen| !seen.files.is_empty())
+        || (seat.route.as_ref()).is_some_and(|route| route.protected == Some(true));
     if other_maker(task, place, true, protected) {
         let maker = seat_maker(s, seat);
         if task
@@ -1379,6 +1384,7 @@ pub(super) fn runtime_from_row(row: Option<crate::api::SkillSeat>) -> Runtime {
 }
 
 pub(super) fn take_scope(launch: &mut Launch) -> Result<(), String> {
+    table::path_still(launch)?;
     let runtime = &mut launch.runtime;
     for arg in std::mem::take(&mut launch.start.args) {
         if let Some(name) = arg.strip_prefix("--nunchiro-skill=") {

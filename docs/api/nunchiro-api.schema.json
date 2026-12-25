@@ -24588,6 +24588,19 @@
         "pool": {
           "$ref": "#/$defs/PoolId"
         },
+        "protected": {
+          "description": "For a review: whether the change touched a path that the project protects.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "row": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "rule": {
           "description": "Closed decision rule code: `\"pin\"`, `\"cross_maker\"`, `\"same_maker_fresh\"`, `\"follow\"`, `\"failover\"`, `\"overflow\"`.",
           "type": "string"
@@ -24598,6 +24611,13 @@
         "why": {
           "description": "Core-composed one-line explanation (at most `ROUTE_LINE_MAX` chars, never agent text).",
           "type": "string"
+        },
+        "work": {
+          "description": "What the model was chosen for: the kind of work of the task and its row of models. None: no model table.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

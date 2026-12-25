@@ -180,10 +180,7 @@ fn wanted(ask: &Ask) -> Level {
 fn named_model(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts) -> Option<ModelFacts> {
     let (ask, name) = (ctx.ask, &harness.harness);
     // In a row the level is the size of the work, not the model family, so a seat that goes on keeps its level.
-    let in_row = |model: &str| {
-        let mut models = ctx.table.row.iter().flat_map(|row| &row.models);
-        models.any(|m| m.agent == name.as_str() && rows::named(&m.model, model))
-    };
+    let in_row = |model: &str| (ctx.table.row).is_some_and(|row| row.has(name.as_str(), model));
     let named = |model: &str, effort: Option<String>| ModelFacts {
         level: if in_row(model) {
             Some(wanted(ask))
@@ -248,10 +245,11 @@ fn picks(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts, pool: &PoolF
             }
         })
         .collect();
-    // A project names only the agent. When the row has no model of that agent, its level cell counts.
+    // A project names only the agent. When the row has no model of that agent, its level cell counts, but work that
+    // waits for its own models does not go to a small one.
     if picks.is_empty() && ctx.pin.harness.as_ref() == Some(&harness.harness) {
         let model = cell.model.as_deref();
-        let weak = !rows::strong_enough(row.id, agent, model);
+        let weak = row.waits() && !rows::strong(agent, model);
         let code = weak.then_some("not_strong").or(avoid(model));
         return one(cell, code);
     }

@@ -1,11 +1,12 @@
 //! What the model table says for one start: the row of its work, and what comes after the row when none of its models
 //! can work. `staffing::choose` stays the one that judges and ranks.
 use super::{
-    Ask, Facts, Level, ModelFacts, Place, Request, RouteDecision, RouteRefusal, Sessions, Task,
-    Value, choose,
+    Ask, Facts, Launch, Ledger, Level, ModelFacts, Place, Registry, Request, RouteDecision,
+    RouteRefusal, Session, Sessions, Task, Value, choose,
 };
 use crate::staffing::choose::{Table, choose_from};
 use crate::staffing::rows::{self, Fallback, Row, WorkDefault};
+use nunchiro_vocab::RouteStamp;
 use std::collections::BTreeMap;
 
 /// None: the table is off, or the task has no kind.
@@ -65,6 +66,7 @@ fn default_row(features: &BTreeMap<String, Value>) -> Result<Option<Row>, RouteR
     }
 }
 
+/// Chooses, and notes in the stamp what the choice was made for: `same_work` and `path_still` compare it later.
 pub(super) fn route(
     s: &Sessions,
     req: &Request,
@@ -74,6 +76,20 @@ pub(super) fn route(
     if !rows::table_on() {
         return choose(ask, facts);
     }
+    let row = row_of(req.task, ask.role.verdict, req.protected);
+    let mut d = by_row(s, row, ask, facts)?;
+    d.stamp.work = req.task.work.as_ref().map(|work| work.row.clone());
+    d.stamp.row = row.map(String::from);
+    d.stamp.protected = row.filter(|_| ask.role.verdict).map(|_| req.protected);
+    Ok(d)
+}
+
+fn by_row(
+    s: &Sessions,
+    row: Option<&'static str>,
+    ask: &Ask,
+    facts: &Facts,
+) -> Result<RouteDecision, RouteRefusal> {
     let features = &s.settings.features;
     let codex: Vec<String> = (crate::agent_models::codex().into_iter())
         .map(|model| model.value)
@@ -91,8 +107,7 @@ pub(super) fn route(
             },
         )
     };
-    let id = row_of(req.task, ask.role.verdict, req.protected).filter(|id| *id != "other");
-    let Some(id) = id else {
+    let Some(id) = row.filter(|id| *id != "other") else {
         let row = default_row(features)?;
         let avoid = row.as_ref().map_or(&[][..], |row| &row.avoid);
         return by(row.as_ref(), avoid, false);
@@ -129,4 +144,87 @@ pub(super) fn route(
     };
     out.rejected.extend(other.rejected);
     Err(out)
+}
+
+const CHANGED: &str = "work_changed: the kind of work, or whether it touches a protected path, changed after the model was chosen. Start it again.";
+
+/// The model was chosen for the kind that the task has now. Another kind with the same row counts as a change too.
+pub(super) fn same_work(stamp: &RouteStamp, task: &Task) -> bool {
+    !rows::table_on() || stamp.work.as_ref() == task.work.as_ref().map(|work| &work.row)
+}
+
+/// The task of a routed launch as it is stored now. None: the table is off, or nobody routed this launch.
+fn stored(launch: &Launch) -> Result<Option<(&RouteStamp, Ledger, Task)>, String> {
+    let Some(r) = launch.routing.as_ref().filter(|_| rows::table_on()) else {
+        return Ok(None);
+    };
+    let ledger = Ledger::open(&launch.home);
+    let task = ledger.list()?.into_iter().find(|t| t.id == r.plan.task);
+    let task = task.ok_or("operation not granted")?;
+    Ok(Some((&r.plan.stamp, ledger, task)))
+}
+
+/// Before a seat starts, and before a replacement stops the running one. Never after that stop: the task would lose
+/// its seat, so a kind that changes in that moment counts for the next seat.
+pub(in crate::sessions) fn kind_still(launch: &Launch) -> Result<(), String> {
+    match stored(launch)? {
+        Some((stamp, _, task)) if !same_work(stamp, &task) => Err(CHANGED.into()),
+        _ => Ok(()),
+    }
+}
+
+/// The same for the path result of a review. It reads git, so it runs where a launch is prepared: outside every lock.
+pub(super) fn path_still(launch: &Launch) -> Result<(), String> {
+    let Some((stamp, ledger, task)) = stored(launch)? else {
+        return Ok(());
+    };
+    match stamp.protected {
+        Some(was) if protected(&task, &ledger.try_place(&task.place)?, true) != was => {
+            Err(CHANGED.into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The path result for the running seat `id`. It reads git: ask before the registry lock.
+pub(in crate::sessions) fn protected_seat(registry: &Registry, id: &str) -> Result<bool, String> {
+    if !rows::table_on() {
+        return Ok(false);
+    }
+    let home = (registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?)
+    .home
+    .clone();
+    let ledger = Ledger::open(&home);
+    let Some(task) = ledger.of_seat(id).filter(|t| t.closed.is_none()) else {
+        return Ok(false);
+    };
+    let verdict = (task.seats.iter()).any(|s| s.session == id && s.counts_as_verdict());
+    Ok(protected(&task, &ledger.try_place(&task.place)?, verdict))
+}
+
+/// Work that waits for its own models does not go on with another one, except when the user chooses it.
+pub(in crate::sessions) fn model_allowed(
+    s: &Sessions,
+    task: Option<&Task>,
+    meta: &Session,
+    model: &str,
+    protected: bool,
+) -> Result<(), String> {
+    let seat = |t: &&Task| t.seats.iter().find(|seat| seat.session == meta.id).cloned();
+    let Some((task, seat)) = task.and_then(|t| Some((t, seat(&t)?))) else {
+        return Ok(());
+    };
+    let Some(id) = row_of(task, seat.counts_as_verdict(), protected) else {
+        return Ok(());
+    };
+    let row = rows::row(&s.settings.features, id).map_err(|why| unreadable(why).message)?;
+    let agent = crate::team::agent_key(meta.kind, meta.acp_agent.as_deref());
+    if !row.waits() || row.has(&agent, model) {
+        return Ok(());
+    }
+    Err(format!(
+        "model_outside_row: {model} is not one of the models for {id} work. Only the user can choose it."
+    ))
 }

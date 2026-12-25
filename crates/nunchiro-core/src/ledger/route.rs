@@ -479,6 +479,7 @@ pub(crate) fn judge_task(
         .collect();
     let log = home.join("judge").join(format!("{}.log", task.id));
     crate::judge::run(judge, &trees, home, crate::judge::LIMIT, &log)
+        .inspect_err(|e| Ledger::open(home).judged(&task.id, judge, e))
 }
 
 /// The room line a session gets when the user names it the coordinator: its place, the rules and where to start.

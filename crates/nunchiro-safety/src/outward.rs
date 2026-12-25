@@ -1010,7 +1010,7 @@ fn quiet_nunchiro_start(tail: &[&str], out: &mut Vec<String>) -> Option<()> {
         match x {
             "--" => return None,
             "--read-only" | "--keep-open" => out.push(x.to_string()),
-            "--item" | "--preset" | "--follows" => {
+            "--item" | "--work" | "--preset" | "--follows" => {
                 let v = *it.next()?;
                 out.extend([x, v].map(str::to_string));
             }

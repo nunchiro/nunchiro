@@ -482,6 +482,9 @@ impl Sessions {
                     .get_mut(&job.session.id)
                     .ok_or("session not found")?;
                 entry.observer.read_prompts(entry.meta.kind, &batch.records);
+                let codex = entry.meta.kind == AgentKind::Codex;
+                let ran = crate::session_context::last_model(&batch.records, codex);
+                entry.observer.ran = ran.or(entry.observer.ran.take());
                 self.queue
                     .transcript_batch(&entry.meta.id, batch, queue::now_ms())?;
                 self.queue.observer_error(&entry.meta.id, None)?;

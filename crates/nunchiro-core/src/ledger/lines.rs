@@ -122,6 +122,14 @@ fn append_item_lines(out: &mut String, t: &Task, open_work: &[close::OpenWork]) 
     if let Some(parent) = &t.parent {
         *out += &format!("  parent: {parent}\n");
     }
+    if let Some(work) = &t.work {
+        let by = if work.by_owner {
+            " (named by the user)"
+        } else {
+            ""
+        };
+        *out += &format!("  kind of work: {}{by}\n", work.row);
+    }
     if t.custody.holder == CustodyHolder::Owner {
         *out += "  custody: owner\n";
     }

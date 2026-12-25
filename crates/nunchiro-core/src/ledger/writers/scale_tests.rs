@@ -17,7 +17,8 @@ fn fanout_validates_dag_atomically_and_preview_starts_nothing() {
         session: None,
         name: "owner".into(),
     };
-    let submit = |text: &str, preview: bool| ledger.fanout(&who, text, preview, 1);
+    let submit =
+        |text: &str, preview: bool| ledger.fanout(&who, text, preview, Default::default(), 1);
     let plan = "[[agent]]\nid='a'\nprompt='Build'\n[[agent]]\nid='b'\nprompt='Test'\nafter=['a']";
     let cycle = plan.replace("prompt='Build'", "prompt='Build'\nafter=['b']");
     assert!(submit(&cycle, false).is_err());

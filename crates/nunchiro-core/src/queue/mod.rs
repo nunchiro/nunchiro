@@ -51,6 +51,7 @@ mod screen;
 mod seen;
 mod session_scope; // ticket 1030
 pub mod view;
+mod worked;
 pub use hooks::{
     ELICITATION, HOLD_HOOK_TIMEOUT_SECS, HOLD_MS, HOOK_BOUND_MS, LEGACY_HOLD_MS, SESSION_ALLOW,
 };
@@ -303,6 +304,8 @@ struct State {
     /// and in its transcript (`<local-command-stdout>`) with no model turn and no Stop, which then ends it.
     #[serde(default)]
     local_command: bool,
+    #[serde(default, skip_serializing_if = "worked::Worked::is_empty")]
+    worked: worked::Worked,
     /// The first words of the last turn, for the wake line. Memory only.
     #[serde(skip)]
     said: hooks::Said,
@@ -867,6 +870,7 @@ impl Queue {
                     stop_at: 0,
                     registered: now,
                     local_command: false,
+                    worked: Default::default(),
                     said: Default::default(),
                 },
             );
@@ -894,6 +898,7 @@ impl Queue {
         state.attention.observer_error = None;
         state.attention.working = false;
         state.attention.waiting = false;
+        state.worked = Default::default();
         state.attention.stale = false;
         state.attention.background = 0;
         state.attention.last_activity = now_ms();
@@ -1057,6 +1062,7 @@ impl Queue {
         self.compacting.remove(id);
         self.change(|q| {
             if let Some(s) = q.disk.sessions.get_mut(id) {
+                worked::cut(s, q.activity.get(id).copied().unwrap_or(0));
                 s.attention.failed = failed;
                 s.attention.working = false;
                 s.attention.waiting = false;
@@ -1116,8 +1122,8 @@ impl Queue {
             self.change(|q| {
                 for id in &held {
                     if let Some(s) = q.disk.sessions.get_mut(id) {
-                        Self::finish(s, now);
-                        s.attention.waiting = waits(&s.items);
+                        Self::finish(s, s.stop_at);
+                        worked::set_waiting(s, now);
                     }
                 }
                 Ok(())
@@ -1222,7 +1228,7 @@ impl Queue {
                 .get_mut(id)
                 .ok_or("queue session missing")?;
             s.items.extend(later);
-            s.attention.waiting = waits(&s.items);
+            worked::set_waiting(s, now);
             return result;
         }
         if source == "hook" && !carries_no_turn_state(event, p) {
@@ -1432,7 +1438,7 @@ impl Queue {
             .get_mut(id)
             .ok_or("queue session missing")?;
         end_view_only(&mut s.items, &self.stacked); // v1b-32 r6
-        s.attention.waiting = waits(&s.items);
+        worked::set_waiting(s, now);
         Ok(())
     }
     /// `at`: when the turn ended, by the event's own time.
@@ -1441,6 +1447,7 @@ impl Queue {
         // Stop with background work is not a finished turn; duplicate finish signals are inert.
         if s.attention.working {
             s.attention.completion_seq += 1;
+            s.worked.end(s.attention.working_since, at);
         }
         if let Some(turn) = s.turn.take() {
             s.finished.insert(turn);
@@ -1562,7 +1569,7 @@ impl Queue {
                     });
                 }
             }
-            s.attention.waiting = waits(&s.items);
+            worked::set_waiting(s, now);
             return Ok(());
         }
         // v1b-32 r6: a view-only card is never continued, upgraded or re-keyed: past the hold it goes.
@@ -1588,7 +1595,7 @@ impl Queue {
                     item.sources.insert(source.into());
                     item.choices = choices;
                     item.screen_text = screen_text;
-                    s.attention.waiting = waits(&s.items);
+                    worked::set_waiting(s, now);
                     return Ok(());
                 }
                 if item
@@ -1696,7 +1703,7 @@ impl Queue {
                 item.screen_text = None;
             }
         }
-        s.attention.waiting = waits(&s.items);
+        worked::set_waiting(s, now);
         Ok(())
     }
     pub fn replay(&mut self, event: &journal::Event) -> Result<(), String> {
@@ -1839,7 +1846,7 @@ impl Queue {
                 after_reading: None,
                 terminal_only: false,
             });
-            s.attention.waiting = true;
+            worked::set_waiting(s, now);
             Ok(())
         })?;
         Ok(item)
@@ -1860,7 +1867,7 @@ impl Queue {
             } else {
                 Self::finish(s, now);
             }
-            s.attention.waiting = waits(&s.items);
+            worked::set_waiting(s, now);
             Ok(())
         })
     }
@@ -1875,7 +1882,7 @@ impl Queue {
             for s in q.disk.sessions.values_mut() {
                 s.items.retain(|i| i.id != id);
                 end_view_only(&mut s.items, &q.stacked); // v1b-32 r6
-                s.attention.waiting = waits(&s.items);
+                worked::set_waiting(s, now_ms());
             }
             Ok(())
         })

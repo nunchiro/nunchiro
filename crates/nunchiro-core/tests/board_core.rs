@@ -273,6 +273,7 @@ fn board_manual_card_create_edit_link_move_delete_survives_restart() {
             note: "Check evidence".into(),
             session_id: Some(s.id.clone()),
             column: None,
+            work: None,
         }),
     );
     let card = created
@@ -292,6 +293,7 @@ fn board_manual_card_create_edit_link_move_delete_survives_restart() {
             note: "Done".into(),
             session_id: None,
             column: Some("review".into()),
+            work: None,
         }),
     );
     let card = edited
@@ -349,6 +351,7 @@ fn board_card_edit_keeps_a_link_whose_session_is_gone() {
             note: String::new(),
             session_id: Some(s.id.clone()),
             column: None,
+            work: None,
         }),
     );
     let manual = |b: &board::Snapshot| {
@@ -366,6 +369,7 @@ fn board_card_edit_keeps_a_link_whose_session_is_gone() {
             note: String::new(),
             session_id: Some(session.into()),
             column: None,
+            work: None,
         })
     };
     let edited = home.request(&[], put(Some(id.clone()), "linked"));
@@ -437,6 +441,7 @@ fn board_broken_and_newer_store_is_refused_without_changing_its_bytes() {
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }),
     );
     let path = home.0.join("board.json");
@@ -486,6 +491,7 @@ fn board_invalid_requests_leave_store_unchanged_and_updates_preserve_extra_field
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }),
     );
     let path = home.0.join("board.json");
@@ -502,6 +508,7 @@ fn board_invalid_requests_leave_store_unchanged_and_updates_preserve_extra_field
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }),
         Request::Board(BoardReq::BoardPut {
             id: None,
@@ -509,6 +516,7 @@ fn board_invalid_requests_leave_store_unchanged_and_updates_preserve_extra_field
             note: String::new(),
             session_id: Some("missing".into()),
             column: None,
+            work: None,
         }),
         Request::Board(BoardReq::BoardPut {
             id: Some("missing".into()),
@@ -516,6 +524,7 @@ fn board_invalid_requests_leave_store_unchanged_and_updates_preserve_extra_field
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }),
         Request::Board(BoardReq::BoardMove {
             source: board::Source::Manual,
@@ -587,6 +596,7 @@ fn board_unchanged_snapshots_and_noop_manual_updates_do_not_rewrite_store() {
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }),
     );
     let path = home.0.join("board.json");
@@ -601,6 +611,7 @@ fn board_unchanged_snapshots_and_noop_manual_updates_do_not_rewrite_store() {
             note: String::new(),
             session_id: None,
             column: None,
+            work: None,
         }),
     );
     assert_eq!(board.cards, first.cards);

@@ -355,7 +355,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off`
 restores the default. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--parent <id>] [--after <id[,id...]>] [--read-only] [--no-mcp] [--skill <name>]... [--skills <name,...>] [--mcp <name>]... [--hat <bot-id>] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--work <kind>] [--parent <id>] [--after <id[,id...]>] [--read-only] [--no-mcp] [--skill <name>]... [--skills <name,...>] [--mcp <name>]... [--hat <bot-id>] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -390,6 +390,8 @@ worker from `task done`.
 
 Use `--parent` to group a new item under an open item in this project. Use `--after` to wait for other items to land.
 With either option, the new item uses the agent name as its outcome unless you supply `--item new:"<outcome>"`.
+`--work <kind>` names the kind of work of the new item (see `task new`); without a new item it is refused. A session
+that makes an item without a kind is refused before anything is created or started.
 While dependencies are open, the reply gives the item ID and `waiting`. Retry with the same receipt after they land.
 
 ### `nunchiro agent fanout --plan <file.toml> [--max-parallel <n>] [--preview]` <!-- pending: help -->
@@ -397,20 +399,24 @@ While dependencies are open, the reply gives the item ID and `waiting`. Retry wi
 Run from the project root with a regular plan file of at most 256 KiB. Set `--max-parallel` from 1 to 32.
 Each `[[agent]]` needs a unique ID and a one-line prompt of up to 200 characters.
 Optional `parent` and `after` refer to IDs in the same plan. Forward references are allowed.
+`work` names the kind of work (see `task new`). A session must give it for each entry, except under a `parent` that
+has one; an entry without it rejects the entire plan.
 
 ```toml
 [[agent]]
 id = "build"
 prompt = "Add the export command"
+work = "code"
 
 [[agent]]
 id = "guide"
 prompt = "Document the export command"
+work = "writing"
 after = ["build"]
 ```
 
-`--preview` validates and prints the plan without contacting the core. A missing dependency, duplicate ID or cycle rejects
-the entire plan. The core creates all items in one write. The command then staffs ready items with the Builder preset,
+`--preview` validates and prints the plan without contacting the core. It does not check `work`.
+A missing dependency, duplicate ID or cycle rejects the entire plan. The core creates all items in one write. The command then staffs ready items with the Builder preset,
 up to four live seats by default. Concurrent Builders use separate managed Git worktrees. In a plain folder
 the command runs one writer at a time. It waits for capacity and for dependencies to land. Interrupting the command stops
 dispatch. Items already created and seats already started remain available through `task list`.
@@ -955,9 +961,21 @@ outcome with acceptance conditions that uses zero or more worktrees. The owner's
 with `--project DIR`); a session reaches the tasks of its own place. Add `--json` for the record as JSON.
 
 ### `nunchiro task new "<outcome>"`
-`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--project DIR]`. For the lead of a place and the owner.
+`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--work <kind>] [--project DIR]`. For the lead of a place and the owner.
+`--work` names the kind of work: `code`, `small` (a clear small fix, or tests), `review` (review code that another agent
+wrote), `security` (build or change something that protects data, access or secrets), `security_review`, `screens` (design
+or build screens), `web` (a small fix on a web page), `writing`, `research`, `read` (read and summarize), `stuck` (an
+earlier attempt did not solve it), `apps` (use apps or the browser) or `other`. A session must name it; without it the
+call is refused with this list and the full command to repeat, and nothing is created. The owner's shell never must. A
+task under `--parent` takes the kind of its parent when it names none; under a security parent a session cannot choose
+another kind. The kind changes no permission and no review.
 Asked twice with the same outcome (or the same `--request <id>`), it gives the same open task back. `--parent <id>` links the item under an open parent item in the same place, and `--ref <path|url>` attaches an initial link (URL credentials are redacted before writing). A worktree a lead makes joins the open task of
 its name, else gets a task of its own. `--after` names a task of the same place this one waits for (see `task after`).
+
+### `nunchiro task work <id> <kind>`
+Changes the kind of work of an open task. For the lead of a place and the owner. A session may always change it to
+`security` or `security_review`; it cannot take security work down to another kind, and cannot replace a kind that the
+owner chose. `task show` prints the kind, with `(named by the user)` when the owner chose it.
 
 ### `nunchiro task after`
 `nunchiro task after <id> <id>... | --none` sets the tasks of the same place that task `<id>` waits for, at most 8, as a
@@ -1708,7 +1726,7 @@ default 7), else empty. An archived card is only hidden in the window's Done col
 nothing is deleted, and the card still counts in lane progress. `--json` prints the whole board snapshot the window
 reads, with `"archived": true|false` and `done_at` (when the card arrived in Done, else null) added to each card.
 
-### `nunchiro board create <title> [--column <column>] [--why <line>] [--group <id>] [--ref <path|url>] [--waits-on <card>]... [--attach <session> [--role <role>]]... [--json]`
+### `nunchiro board create <title> [--work <kind>] [--column <column>] [--why <line>] [--group <id>] [--ref <path|url>] [--waits-on <card>]... [--attach <session> [--role <role>]]... [--json]`
 Places a card, with its task fields in the same write: all or nothing (an unknown `--column`, `--waits-on` card or
 attached session leaves no card). `--column` and `--why` are a second write after the card exists: a core that refuses
 it (a rights refusal) leaves the card in the first column without its line, and the command exits 1. Only the
@@ -1716,7 +1734,9 @@ coordinator and the owner create or note cards; any other session moves only its
 column shows; `--column needs-you` puts a blocked-on-you item in the column whose cards raise decisions. `--why` is the
 one line that says why the card waits (it becomes the card's note; a line break is refused). A session's card is
 linked to that session, so it belongs to its project and that is the only project it can write to. Prints the new
-card's line, or the card with `--json`.
+card's line, or the card with `--json`. `--work` names the kind of work (see `task new`), and the task that the card
+becomes keeps it. A session must name it, `other` for a question or a note. A card that exists changes its kind with
+`nunchiro task work <id> <kind>`.
 
 ### `nunchiro board add <title> [...]`
 The same as `create` (kept so existing scripts and prompts keep working).

@@ -29,11 +29,13 @@ mod ops;
 pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
+mod results;
 pub mod review;
 pub(crate) mod round;
 mod staff; // a place's defaults and their serde helpers
 pub use defaults::SAFETY_LIMIT;
 mod view;
+pub(crate) mod work;
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::Ask as TaskAsk; // a policy builds its requests as a lead's CLI call
 pub(crate) use ops::*;
@@ -69,6 +71,7 @@ pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
 use observe::open_non_manual_count;
 pub use observe::{ITEMS_FEATURE, ManualItemSync, ObservedSession, items_enabled};
 pub use redact::{REDACTED, redact_secrets};
+pub(crate) use results::Ran;
 pub use review::{
     BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
 };
@@ -366,6 +369,7 @@ impl Ledger {
             .map_err(|_| "ledger unavailable".to_string())?;
         let mut stored = self.read()?;
         let (mut dropped, mut written) = (vec![], Ok(()));
+        let home = self.file.parent().unwrap_or(Path::new(""));
         let before: std::collections::HashMap<String, Task> = stored
             .tasks
             .iter()
@@ -376,6 +380,7 @@ impl Ledger {
         if changed {
             dropped = lessons::dropped(&before, &stored.tasks);
             finalize_tasks(&before, &mut stored.tasks);
+            let counted = results::mark(&before, &mut stored.tasks);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
             // Non-code board manual items are excluded so they never evict closed code-task history.
@@ -428,6 +433,9 @@ impl Ledger {
             }
             self.ensure_pre_m2_backup()?;
             written = store::write_capped(&self.file, &bytes, FILE_MAX);
+            if written.is_ok() {
+                results::add(home, counted);
+            }
             let now = standings(&stored);
             let moved = |of: &&String| stood.get(*of) != now.get(*of);
             self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
@@ -435,7 +443,7 @@ impl Ledger {
         let out = written.and_then(|()| project(&stored, meta));
         drop(one); // the notes lock is never taken under this one
         // Also after an error: it can come after the rename, and this reads what the file really holds.
-        lessons::drop_tasks(self.file.parent().unwrap_or(Path::new("")), &dropped);
+        lessons::drop_tasks(home, &dropped);
         out
     }
 
@@ -673,6 +681,7 @@ impl Ledger {
         let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
         let after = item.as_ref().map_or(&[][..], |i| i.after);
         let orderer = item.as_ref().map_or("", |i| i.orderer);
+        let named = item.as_ref().map(|i| i.work).unwrap_or_default();
         let (title, accept) = task_text(title, accept)?;
         self.change_then(
             |s| {
@@ -719,7 +728,9 @@ impl Ledger {
                     if promote && !after_ids.is_empty() {
                         check_after(&s.tasks, Some(&s.tasks[index].id), place, &after_ids)?;
                     }
+                    let above = work::of(&s.tasks, s.tasks[index].parent.as_deref());
                     let t = &mut s.tasks[index];
+                    let changed = named.again(t, above.as_ref())? || promote;
                     if promote {
                         t.auto = false;
                         t.accept = accept;
@@ -732,7 +743,7 @@ impl Ledger {
                         }
                         t.updated = now;
                     }
-                    return Ok(((t.id.clone(), false), promote));
+                    return Ok(((t.id.clone(), false), changed));
                 }
                 if open_non_manual_count(&s.tasks) >= OPEN_MAX {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
@@ -752,6 +763,7 @@ impl Ledger {
                     orderer,
                     now,
                 )?;
+                task.work = named.for_new(work::of(&s.tasks, parent).as_ref())?;
                 task.checkout_base = checkout_base;
                 self.stamp_skills(&mut task);
                 s.next += 1;
@@ -1641,6 +1653,7 @@ pub(crate) struct NewItem<'a> {
     pub request_id: Option<&'a str>,
     pub after: &'a [String],
     pub orderer: &'a str,
+    pub work: work::Named<'a>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1712,6 +1725,8 @@ fn build_new_task(
         policy: vec![],
         replacing: None,
         skills: vec![],
+        work: None,
+        result: None,
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;
@@ -1725,7 +1740,7 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
         match before.get(&task.id) {
             None => task.redact_text(),
             // A reservation alone changes no work item state. Keep the hand-off snapshot valid.
-            Some(prev) if task.staffing != prev.staffing && routing::only_receipts(task, prev) => {}
+            Some(prev) if task != prev && routing::only_receipts(task, prev) => {}
             Some(prev) if task != prev => {
                 routing::remember(task, prev);
                 if task.review != prev.review
@@ -1805,6 +1820,10 @@ mod observe_tests;
 #[cfg(test)]
 mod package_tests;
 #[cfg(test)]
+mod results_tests;
+#[cfg(test)]
 mod standing_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod work_tests;

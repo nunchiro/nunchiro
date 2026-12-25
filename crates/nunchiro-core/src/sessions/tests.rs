@@ -9436,6 +9436,7 @@ fn undo_restores_exactly() {
         note: String::new(),
         session_id: Some(id.clone()),
         column: None,
+        work: None,
     }))
     .unwrap();
     // The session's own card, dragged to another column: a drag holds while the session is unchanged.
@@ -11785,6 +11786,7 @@ fn a_task_card_needs_the_person_only_while_its_merge_card_waits() {
     };
     core.handle(Request::Board(BoardReq::BoardAdd {
         title: "Task C".into(),
+        work: None,
         group: None,
         reference: None,
         waits_on: None,

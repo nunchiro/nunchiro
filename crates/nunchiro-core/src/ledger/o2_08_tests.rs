@@ -742,6 +742,7 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
             note: String::new(),
             session_id: Some(w1.clone()),
             column: Some("todo".into()),
+            work: None,
         }),
         "owner",
     )

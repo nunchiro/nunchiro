@@ -91,6 +91,7 @@
 //! nothing to undo; one step; on one of the last 32 deleted cards it restores the card whole, at its place, and
 //! the waits on it). A write that changes nothing records nothing.
 use crate::api::{BoardTaskRequest, Reply, Request, Response, Session, SessionState};
+use crate::ledger::work::Work;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 // v1b-17
@@ -113,6 +114,8 @@ pub(crate) fn needs_projection(request: &Request) -> bool {
 mod items;
 #[cfg(test)]
 mod items_tests;
+#[cfg(test)]
+mod work_tests;
 pub use items::CODE_ITEM_MOVE_REFUSED;
 // V2.5-35 (ticket 183): who may write which card; every board request goes through `rights::serve`.
 pub mod rights;
@@ -332,6 +335,7 @@ fn run(
             note,
             session_id,
             column,
+            work,
         } => {
             validate_text(&title, &note)?;
             // A new link must name a live session; one the edited card already has may outlive it (ticket 621 drops
@@ -382,14 +386,12 @@ fn run(
                     }],
                     column,
                     updated_at: now,
-                    group: String::new(),
-                    reference: String::new(),
-                    receipt: None,
-                    waits_on: vec![],
-                    attachments: vec![],
                     last_moved_at: now,
-                    undo: None,
-                    extra: Default::default(),
+                    work: work.filter(|word| !word.is_empty()).map(|row| Work {
+                        row,
+                        by_owner: actor == "owner",
+                    }),
+                    ..Default::default()
                 });
             }
         }
@@ -504,7 +506,18 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
         .iter()
         .position(|c| c.id == id)
         .ok_or("manual card not found")?;
-    let card = disk.manual.remove(at);
+    let mut card = disk.manual.remove(at);
+    let ledger = crate::ledger::Ledger::open(home);
+    // Read first: the removal can tell an error after its write, and then the task is gone.
+    let tasks = ledger.list().unwrap_or_default();
+    if let Some(task) = tasks.into_iter().find(|t| t.id == id) {
+        card.work = task.work;
+    }
+    if crate::ledger::items_enabled(home)
+        && let Ok(Some(task)) = ledger.remove_manual_item(id)
+    {
+        card.work = task.work;
+    }
     let mut waited_by = vec![];
     // V2.5-36: no card keeps waiting on a deleted one.
     for card in &mut disk.manual {
@@ -524,9 +537,6 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
     if let Some(meta) = disk.item_meta.get_mut(id) {
         meta.migrated = false;
         meta.undo = None;
-    }
-    if crate::ledger::items_enabled(home) {
-        let _ = crate::ledger::Ledger::open(home).remove_manual_item(id);
     }
     Ok(())
 }
@@ -953,6 +963,7 @@ fn move_task_cards(
             attachments,
             last_moved_at: now,
             undo: None,
+            work: None,
             extra: Default::default(),
         };
         validate_task(&card)?;

@@ -41,6 +41,7 @@ mod update; // ticket 1082
 mod update_bin_sync_tests;
 mod update_claims; // ticket 1082 round 3: shared with the app
 mod widget;
+mod work;
 mod worktree;
 use nunchiro_core::{
     accounts::{SignedIn, agent_name},
@@ -324,7 +325,7 @@ fn run() -> Result<(), String> {
     }
     // Ticket 990 slice g: the job ledger.
     if matches!(args.first().map(String::as_str), Some("task" | "lead")) {
-        return task::dispatch(&home, &args);
+        return task::dispatch(&home, &args).map_err(|e| work::with_command(e, &args));
     }
     // Ticket 993: schedules, read by the user and a place's lead; a lead's proposal is the user's card.
     if args.first().map(String::as_str) == Some("schedule") {
@@ -382,10 +383,10 @@ fn run() -> Result<(), String> {
     }
     // V2.5-35
     if args.first().map(String::as_str) == Some("board") {
-        return board::run(&home, &args[1..]);
+        return board::run(&home, &args[1..]).map_err(|e| work::with_command(e, &args));
     }
     if args.first().map(String::as_str) == Some("agent") {
-        return agent::run(&home, &args[1..]);
+        return agent::run(&home, &args[1..]).map_err(|e| work::with_command(e, &args));
     }
     // Ticket 573: the MCP server runs this binary per tool call, so a core starts on the first call, not here.
     if args == ["mcp"] {

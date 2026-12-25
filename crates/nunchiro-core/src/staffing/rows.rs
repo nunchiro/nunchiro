@@ -143,6 +143,42 @@ impl Row {
     pub fn effort(&self, model: &str, level: Level) -> Option<&'static str> {
         (!of_family(model, "haiku")).then_some(self.efforts[level as usize])
     }
+
+    /// The level of the row, or the one that the start asked for. A review and security never think less than the row.
+    pub(super) fn thinking(
+        &self,
+        model: &str,
+        level: Level,
+        asked: Option<&str>,
+    ) -> Option<String> {
+        const RISING: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+        let own = self.effort(model, level)?;
+        let at = |word: &str| RISING.iter().position(|w| *w == word);
+        let kept = asked.filter(|word| !STRONG_ROWS.contains(&self.id) || at(word) >= at(own));
+        Some(kept.unwrap_or(own).into())
+    }
+
+    /// This work never goes to a model outside its row. `other` has no row behind it, but it is ordinary work.
+    pub fn waits(&self) -> bool {
+        self.fallback == Fallback::Waits && self.id != "other"
+    }
+}
+
+/// `model` is the one that a row or an `avoid` names: by its family or by its full name.
+pub(super) fn named(word: &str, model: &str) -> bool {
+    word == model || of_family(model, word)
+}
+
+/// The user does not want this model. No name: the agent picks, and it can pick the one to avoid.
+pub(super) fn avoids(avoid: &[String], agent: &str, model: Option<&str>) -> bool {
+    (avoid.iter().filter_map(|key| key.split_once('/')))
+        .any(|(by, word)| by == agent && model.is_none_or(|model| named(word, model)))
+}
+
+/// False: this model is too weak for a review or for security. A model without a name is not known, so it is too weak.
+pub(super) fn strong_enough(id: &str, agent: &str, model: Option<&str>) -> bool {
+    let strong = |name: &str| STRONG.iter().any(|s| s.0 == agent && of_family(name, s.1));
+    !STRONG_ROWS.contains(&id) || model.is_some_and(strong)
 }
 
 fn of_family(model: &str, family: &str) -> bool {
@@ -178,8 +214,7 @@ fn read(id: &str, value: &Value) -> Result<Stored, String> {
         if row.models[..at].contains(model) {
             return Err(bad(format!("{} is there twice", model.key())));
         }
-        let strong = |of: &Named| of.0 == model.agent && of_family(name, of.1);
-        if STRONG_ROWS.contains(&id) && !STRONG.iter().any(strong) {
+        if !strong_enough(id, &model.agent, Some(name)) {
             return Err(bad(format!("{name} is not strong enough for this work")));
         }
     }

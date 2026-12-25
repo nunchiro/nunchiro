@@ -189,15 +189,22 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
             machine: "peer".into(),
             inner: Box::new(Request::AccountList),
         }),
+        Request::RoleSkillsSeen,
+        Request::Machine(crate::api::MachineReq::MachineSettings {
+            machine: String::new(),
+            inner: Box::new(Request::RoleSkillsSeen),
+        }),
         Request::Session(crate::api::SessionReq::StartOrWait {
             start: Box::new(sample_start_req(AgentKind::Claude)),
         }),
     ];
     for req in nested_non_owner {
-        assert!(
-            crate::server::call_with_token(&home.path, &full_secret, req).is_err(),
-            "real socket must refuse nested envelope for non-owner"
-        );
+        for token in [full_secret.as_str(), session_secret] {
+            assert!(
+                crate::server::call_with_token(&home.path, token, req.clone()).is_err(),
+                "real socket must refuse nested envelope for non-owner"
+            );
+        }
     }
     assert!(
         crate::server::call(

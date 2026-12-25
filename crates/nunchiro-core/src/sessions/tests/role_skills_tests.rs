@@ -251,6 +251,62 @@ fn choices_lists_own_skills_with_size_and_reason() {
     end_handoff(core, home);
 }
 
+/// What the window of the user's other Mac gets: names, lines, sizes and states. No hash, path, text or secret.
+#[test]
+fn another_mac_sees_names_lines_sizes_and_states_only() {
+    let (core, home, _id) = handoff_core("roleskills-seen");
+    let command = "Say /handoff when the work moves.";
+    let write = |name: &str, line: &str| {
+        let at = own_skill(&mut core.lock().unwrap(), &home, name, "");
+        let text = format!("---\nname: {name}\ndescription: {line}\n---\nthe full text\n");
+        fs::write(at.join("SKILL.md"), &text).unwrap();
+        text.len()
+    };
+    let bytes = [
+        write("first", command),
+        write("second", "Reads ~/notes first."),
+        write("third", "Look in (/private/notes) first."),
+        write("fourth", &format!("Send ghp_{}.", "a1".repeat(18))),
+    ];
+    let set = picks(&["first"], &["second", "third", "fourth"]);
+    let (_, head) = ask(&core, "set", "builder", Some(set), RoleSkills::default()).unwrap();
+    let seen = || serde_json::to_value(role_skills::seen(&core).unwrap()).unwrap();
+    let row = |name: &str, state: &str, line: &str, bytes: usize| {
+        serde_json::json!({
+            "name": name, "always": name == "first", "state": state, "line": line, "bytes": bytes,
+        })
+    };
+    let none = |role: &str| serde_json::json!({ "role": role, "head_bytes": 0, "skills": [] });
+    let builder = serde_json::json!({ "role": "Builder", "head_bytes": head, "skills": [
+        row("first", "ok", command, bytes[0]),
+        row("second", "ok", "", bytes[1]),
+        row("third", "ok", "", bytes[2]),
+        row("fourth", "ok", "", bytes[3]),
+    ]});
+    let all = serde_json::json!([builder, none("Reviewer"), none("Scout")]);
+    assert_eq!(
+        (&seen()["type"], &seen()["roles"]),
+        (&"role_skills_seen".into(), &all)
+    );
+
+    // A broken copy: no reason and no size, only the line of its original.
+    let pin = lists(&home, "builder").always.remove(0).sha256;
+    let kept = home.join("role-skills").join(pin).join("first/SKILL.md");
+    fs::write(kept, "tampered").unwrap();
+    fs::remove_dir_all(home.join("user/.agents/skills/second")).unwrap();
+    write("third", "Another line.");
+    let now = seen()["roles"][0]["skills"].clone();
+    assert_eq!(now[0], row("first", "broken", command, 0));
+    assert_eq!(now[1], row("second", "gone", "", bytes[1]));
+    assert_eq!(now[2], row("third", "source_changed", "", bytes[2]));
+
+    // A file that cannot be read is an error without its text, never a role without skills.
+    fs::write(home.join("roles.json"), "{").unwrap();
+    let why = role_skills::seen(&core).unwrap_err();
+    assert_eq!(why, "the roles of this Mac cannot be read");
+    end_handoff(core, home);
+}
+
 /// The kept text stays in use when the original is gone, and the window can tell that from a change.
 #[test]
 fn a_deleted_original_is_gone_not_changed() {

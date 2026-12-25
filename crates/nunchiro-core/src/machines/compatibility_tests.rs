@@ -255,3 +255,45 @@ fn health_is_allowed_on_every_link_level() {
         assert!(TRANSPORT.take().is_none());
     }
 }
+
+/// The skills of the other Mac's roles: an older app, another answer and one that cannot be read are errors, so the
+/// window never shows an empty list for them.
+#[test]
+fn the_role_skills_of_another_mac_are_its_answer_or_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::write(home.join("settings.json"), r#"{"machines":{"other":{}}}"#).unwrap();
+    let sessions = Mutex::new(Sessions::open(home).unwrap());
+    const READ: &str =
+        r#"{"op":"machine_settings","machine":"","inner":{"op":"role_skills_seen"}}"#;
+    TRANSPORT.set(Some(|request| {
+        assert_eq!(serde_json::to_string(request).unwrap(), READ);
+        Reply::Ack
+    }));
+    let (off, read) = (AtomicBool::new(false), Request::RoleSkillsSeen);
+    let wrong = settings::dispatch(&sessions, home, true, "other".into(), read, &off);
+    assert!(wrong.unwrap_err().contains("cannot be read"));
+
+    // A row without its state is no answer. Fields that a later version adds stay outside.
+    let decode = |row: &str| {
+        let roles = format!(r#"[{{"role":"Builder","head_bytes":1,"skills":[{row}]}}]"#);
+        let answer = format!(r#"{{"Ok":{{"type":"role_skills_seen","roles":{roles}}}}}"#);
+        crate::api::decode_response(&answer)
+    };
+    let row = r#"{"name":"a","always":true,"line":"","bytes":1,"sha256":"0f""#;
+    assert!(decode(&format!("{row}}}")).is_err());
+    let more = decode(&format!(r#"{row},"state":"ok"}}"#)).unwrap();
+    assert!(!format!("{more:?}").contains("0f"));
+
+    let later = READ.replace("skills_seen", "later");
+    let unknown = serde_json::from_str::<Request>(&later).unwrap_err();
+    let old = settings::map_dispatch_error("other", unknown.to_string());
+    assert!(old.starts_with("unsupported_version: other runs an older"));
+
+    // The closed list takes this read alone: no other request for a role, and no way on to a third Mac.
+    let nested = serde_json::from_str::<Request>(READ).unwrap();
+    let role = serde_json::from_str::<Request>(r#"{"op":"role","operation":"list"}"#).unwrap();
+    assert!(settings::validate_inner(&nested).is_err() && settings::validate_inner(&role).is_err());
+    let set = READ.replace("_seen\"", r#"","operation":"set","role":"Builder""#);
+    assert!(serde_json::from_str::<Request>(&set).is_err());
+}

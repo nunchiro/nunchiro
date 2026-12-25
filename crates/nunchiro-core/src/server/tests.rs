@@ -977,5 +977,24 @@ fn machine_settings_socket_authority_unwrap_and_nesting_refusals() {
         "Remote {{ MachineSettings }} must be refused with exact error"
     );
 
+    // 7. The skills of the roles go only to the relay of the user's other Mac: not to this socket, bare, wrapped, for
+    // this Mac or for a named one, and to no other caller.
+    let read = serde_json::json!({ "op": "role_skills_seen" });
+    let settings = |machine: &str| serde_json::json!({ "op": "machine_settings", "machine": machine, "inner": read });
+    let caller = serde_json::json!({ "id": "s1", "project": fwd_proj });
+    let forwarded = serde_json::json!({ "op": "forwarded", "caller": caller, "request": read });
+    let remote = serde_json::json!({ "op": "remote", "machine": "mbp", "request": read });
+    for (token, request, want) in [
+        (owner_token, read.clone(), "run off the registry lock"),
+        (owner_token, settings(""), "operation not granted"),
+        (owner_token, settings("mbp"), "operation not granted"),
+        ("session-token-123", settings(""), "operation not granted"),
+        (owner_token, forwarded, "operation not granted"),
+        (owner_token, remote, "remote forwarding is not permitted"),
+    ] {
+        let err = send_one(token, request.clone()).unwrap_err();
+        assert!(err.contains(want), "{request}: {err}");
+    }
+
     let _ = fs::remove_dir_all(&home);
 }

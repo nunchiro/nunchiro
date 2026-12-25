@@ -60,7 +60,7 @@ export function MergeRules({ core, t, project, sessions }: RulesProps) {
   const choose = async (want: MergeChoice | 'custom') => {
     if (!place || want === 'custom') return;
     setFailed(false);
-    await saveChoice(core, project, place, want, (op, value) => setPlace(core, project, op, value)).catch((e) => setFailed(e instanceof PartSaved ? 'lead.merge.part' : 'lead.way.failed'));
+    await saveChoice(core, project, want, (op, value) => setPlace(core, project, op, value)).catch((e) => setFailed(e instanceof PartSaved ? 'lead.merge.part' : 'lead.way.failed'));
   };
   return (
     <Row

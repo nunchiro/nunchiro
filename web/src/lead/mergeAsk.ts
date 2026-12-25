@@ -4,12 +4,6 @@ import type { Place, PlaceOp } from './tasks';
 type Rules = Pick<Place, 'ask_main' | 'ask_merge'>;
 export type MergeChoice = 'default' | 'every' | 'never';
 
-const ASKS: Record<MergeChoice, { main: boolean; task: boolean }> = {
-  default: { main: true, task: false },
-  every: { main: true, task: true },
-  never: { main: false, task: false },
-};
-
 /** The stored pair as one choice; `custom` is the pair that no choice makes. */
 export function choiceOf(p: Rules): MergeChoice | 'custom' {
   const [main, task] = [p.ask_main !== false, p.ask_merge === true];
@@ -17,46 +11,46 @@ export function choiceOf(p: Rules): MergeChoice | 'custom' {
 }
 
 type Write = [Extract<PlaceOp, 'main-ask' | 'merge-ask'>, 'on' | 'off'];
-/** The next write towards `want`. Asking goes on before it goes off, and the default branch stops asking last: a failure
- *  in between asks more, not less. */
-function nextWrite(p: Rules, want: MergeChoice): Write | null {
-  const { main, task } = ASKS[want];
-  const [mainNow, taskNow] = [p.ask_main !== false, p.ask_merge === true];
-  if (main && !mainNow) return ['main-ask', 'on'];
-  if (task !== taskNow) return ['merge-ask', task ? 'on' : 'off'];
-  return mainNow && !main ? ['main-ask', 'off'] : null;
-}
+/** A choice always writes both rules, whatever is stored. Asking goes on before it goes off, and the default branch stops
+ *  asking last: a failure in between asks more, not less. */
+const WRITES: Record<MergeChoice, [Write, Write]> = {
+  default: [['main-ask', 'on'], ['merge-ask', 'off']],
+  every: [['main-ask', 'on'], ['merge-ask', 'on']],
+  never: [['merge-ask', 'off'], ['main-ask', 'off']],
+};
 
-/** The core took a write of the choice, and the stored pair is still not the choice. */
+/** The core took a write, but not both of the choice. */
 export class PartSaved extends Error {}
 
-type Save = { want: MergeChoice; done: Promise<void> };
-type Send = (...w: Write) => Promise<Rules | null>;
+type Save = { writes: Write[]; done: Promise<void> };
+type Send = (...w: Write) => Promise<unknown>;
 const saves = new WeakMap<object, Map<string, Save>>(); // the save that runs for a project, also after its page is gone
 
-/** Stores `want` for `project`. The newest choice wins: one made while a save runs turns that save. */
-export function saveChoice(core: object, project: string, p: Rules, want: MergeChoice, send: Send): Promise<void> {
+/** Stores `want` for `project`. The newest choice wins: one made while a save runs starts its own writes in that save. */
+export function saveChoice(core: object, project: string, want: MergeChoice, send: Send): Promise<void> {
   const ofCore = saves.get(core) ?? new Map<string, Save>();
   saves.set(core, ofCore);
+  const writes = [...WRITES[want]]; // a new list for each choice, so `run` sees a newer one, also of the same name
   const runs = ofCore.get(project);
-  if (runs) return (runs.want = want), runs.done;
-  const save: Save = { want, done: Promise.resolve() };
+  if (runs) return (runs.writes = writes), runs.done;
+  const save: Save = { writes, done: Promise.resolve() };
   ofCore.set(project, save);
-  return (save.done = run(p, save, send, () => ofCore.delete(project)));
+  return (save.done = run(save, send, () => ofCore.delete(project)));
 }
 
-/** Writes until the stored pair is `save.want`; each step starts from the answer of the one before. */
-async function run(now: Rules, save: Save, send: Send, end: () => void) {
-  let [want, left, saved] = [save.want, 3, false];
+async function run(save: Save, send: Send, end: () => void) {
+  let some = false;
   try {
-    for (let w; (w = nextWrite(now, save.want)); ) {
-      if (want !== save.want) [want, left] = [save.want, 3];
+    for (let writes: Write[] = []; writes !== save.writes; ) {
+      writes = save.writes;
       try {
-        const got = left-- ? await send(...w) : null;
-        if (!got) throw new PartSaved();
-        [now, saved] = [got, true];
+        for (const w of writes) {
+          await send(...w);
+          some = true;
+          if (writes !== save.writes) break;
+        }
       } catch (e) {
-        if (want === save.want) throw saved ? new PartSaved() : e;
+        if (writes === save.writes) throw some ? new PartSaved() : e; // else it was an older choice
       }
     }
   } finally {

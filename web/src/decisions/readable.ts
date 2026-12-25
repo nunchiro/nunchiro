@@ -77,8 +77,8 @@ export function readable(d: Item, t: T): { what: string; body: string; path?: st
     const file = str(v.file_path) || str(v.notebook_path);
     // A field the words below do not show (`replace_all: true` turns one replacement into every occurrence, a command
     // may ask to run outside the sandbox) keeps the request whole: the words stand for the request only when they
-    // say all of it. A command's description and timeout change nothing it does.
-    const only = (o: Record<string, unknown>, keys: string[]) => Object.entries(o).every(([k, x]) => keys.includes(k) || x == null);
+    // say all of it. A command's description and timeout change nothing it does; nor does a known switch that is off.
+    const only = (o: Record<string, unknown>, keys: string[]) => Object.entries(o).every(([k, x]) => keys.includes(k) || x == null || (x === false && ['replace_all', 'run_in_background', 'dangerouslyDisableSandbox'].includes(k)));
     // Look 1117 v10 N10-S2-5: Claude's plan approval (ExitPlanMode) shows its plan as written, line by line.
     if (typeof v.plan === 'string') return { what: planTitle(v.plan) || t('decisions.kindQuestion'), body: v.plan };
     if (typeof v.command === 'string') return { what: v.command.split('\n')[0], body: only(v, ['command', 'description', 'timeout']) ? v.command : JSON.stringify(v, null, 2) };

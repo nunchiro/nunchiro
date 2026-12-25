@@ -300,6 +300,10 @@ test('q_perm_card_shows_the_whole_path_and_unknown_requests_whole', async () => 
   expect(card({ command: 'ls', description: 'List', timeout: 1000 }).body).toBe('ls');
   expect(card({ command: 'ls', dangerouslyDisableSandbox: true }).body).toContain('"dangerouslyDisableSandbox": true');
   expect(card({ questions: [null] }).body).toContain('"questions"');
+  // A known switch that is off changes nothing; an unknown field that is false still shows.
+  expect(card({ file_path: '/work/app/a.txt', edits: [{ old_string: 'a', new_string: 'b' }], replace_all: false }).body).toBe('/work/app/a.txt\n-a\n+b');
+  expect(card({ command: 'ls', run_in_background: false, dangerouslyDisableSandbox: false }).body).toBe('ls');
+  expect(card({ command: 'ls', sandbox: false }).body).toContain('"sandbox": false');
   // An input of two shapes shows both, whole.
   for (const two of [{ command: 'ls', plan: 'Read' }, { command: 'ls', questions: [{ question: 'Now?' }] }, { command: 'ls', file_path: '/w/a', content: 'x' }, { plan: 'Read', file_path: '/w/a', content: 'x' }]) expect(card(two).body).toBe(JSON.stringify(two, null, 2));
   expect(card({ file_path: '/work/app/a.txt', edits: [{ old_string: 'a', new_string: 'b', replace_all: true }] }).body).toBe('/work/app/a.txt\ndecisions.everyPlace:\n-a\n+b');
@@ -397,7 +401,7 @@ async function held(page: Page, pc: PermCore, tool: string, input: unknown) {
 const isCut = (line: Locator) => line.evaluate((e) => e.scrollWidth > e.clientWidth);
 
 t('docked_command_of_one_line_looks_as_before: no box', async ({ page, pc }) => {
-  const { line, box } = await held(page, pc, 'Bash', { command: 'npm run lark', description: 'Run lark', timeout: 1000 });
+  const { line, box } = await held(page, pc, 'Bash', { command: 'npm run lark', description: 'Run lark', timeout: 1000, run_in_background: false, dangerouslyDisableSandbox: false });
   await expect(line).toContainText('Bash · npm run lark');
   expect(await isCut(line)).toBe(false);
   await expect(box).toHaveCount(0);
@@ -450,19 +454,41 @@ t('docked_command_that_the_layout_cuts_has_the_box: it comes and goes with the w
   await expect(box).toHaveCount(0);
 });
 
-t('docked_command_of_200_lines_keeps_its_buttons_in_view: the box scrolls in a narrow window', async ({ page, pc }) => {
-  await page.setViewportSize({ width: 800, height: 600 });
-  const { docked, box } = await held(page, pc, 'Bash', { command: Array.from({ length: 200 }, (_, i) => `echo line-${i + 1}`).join('\n') });
-  await expect(box).toContainText('line-200');
-  expect(await box.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
-  const card = (await docked.boundingBox())!;
-  for (const act of ['allow', 'deny']) {
-    const b = (await docked.locator(`[data-act="${act}"]`).boundingBox())!;
-    expect(b.y).toBeGreaterThanOrEqual(Math.max(0, card.y));
-    expect(b.y + b.height).toBeLessThanOrEqual(Math.min(600, card.y + card.height));
-    expect(b.x).toBeGreaterThanOrEqual(card.x);
-    expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
-  }
+// The core calls every command with a line break risky, so a long plain one is one line of many words.
+for (const [name, command, risky, last] of [
+  ['risky_command_of_200_lines', Array.from({ length: 200 }, (_, i) => `rm -rf build-${i + 1}`).join('\n'), 1, 'build-200'],
+  ['plain_command_of_400_words', `echo ${Array.from({ length: 400 }, (_, i) => `wren-${i + 1}`).join(' ')}`, 0, 'wren-400'],
+] as const)
+  t(`docked_${name}_keeps_its_buttons_in_view: the box scrolls in a narrow window`, async ({ page, pc }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    const { docked, box } = await held(page, pc, 'Bash', { command });
+    await expect(docked.locator('.dc-item.risky')).toHaveCount(risky);
+    await expect(docked.locator('[data-act="allow"]')).toContainText(risky ? 'Hold to allow' : 'Allow once');
+    await expect(box).toContainText(last);
+    expect(await box.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+    const card = (await docked.boundingBox())!;
+    for (const act of ['allow', 'deny']) {
+      const b = (await docked.locator(`[data-act="${act}"]`).boundingBox())!;
+      expect(b.y).toBeGreaterThanOrEqual(Math.max(0, card.y));
+      expect(b.y + b.height).toBeLessThanOrEqual(Math.min(600, card.y + card.height));
+      expect(b.x).toBeGreaterThanOrEqual(card.x);
+      expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
+    }
+  });
+
+t('edit_with_replace_all_false_looks_as_before: its diff and no box above the composer, its lines in Decisions', async ({ page, pc }) => {
+  const s = pc.chat('held');
+  const front = pc.chat('front', true, false, 'held');
+  await openChat(page, s.id);
+  await pc.hold(s.id, 'Edit', { file_path: path.join(s.cwd, 'a.txt'), old_string: 'one', new_string: 'two', replace_all: false });
+  const docked = page.locator(`.composer .deccard.docked[data-session="${s.id}"]`);
+  await expect(docked.locator('.dcard .dl > div')).toHaveText(['-one', '+two']);
+  await expect(docked.locator('.dc-what')).toContainText('Edit · a.txt');
+  await expect(docked.locator('.dc-every')).toHaveCount(0);
+  await expect(docked.locator('.dc-code')).toHaveCount(0);
+  await openChat(page, front.id); // behind another chat, its card is in Decisions
+  const item = await card(page, pc, s.id);
+  await expect(item.locator('.dc-code')).toHaveText(`${path.join(s.cwd, 'a.txt')}\n-one\n+two`, { useInnerText: true });
 });
 
 test('docked_acp_command_shows_its_folder_and_variables', async ({ app, core }) => {

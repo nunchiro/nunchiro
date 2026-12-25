@@ -377,6 +377,28 @@ pub fn wait_until<T, S: std::fmt::Debug>(
     }
 }
 
+/// Ends a session whose agent ended: its wrapper leaves a shell, and `exit` quits it. The wrapper first drops what is
+/// typed until one second was quiet, so `exit` goes only every 1.5 s, but the state is looked at on every poll.
+#[allow(dead_code)]
+pub fn wait_exited(
+    what: &str,
+    deadline: Duration,
+    mut type_exit: impl FnMut(),
+    mut exited: impl FnMut() -> bool,
+) {
+    let mut typed: Option<Instant> = None;
+    wait_for(what, deadline, || {
+        if exited() {
+            return true;
+        }
+        if typed.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500)) {
+            typed = Some(Instant::now());
+            type_exit();
+        }
+        false
+    });
+}
+
 /// `wait_until` for a yes/no condition; the last observed state is how many checks said no.
 #[allow(dead_code)]
 pub fn wait_for(what: &str, deadline: Duration, mut done: impl FnMut() -> bool) {

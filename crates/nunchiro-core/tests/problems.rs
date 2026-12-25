@@ -93,17 +93,16 @@ impl Core {
             .unwrap_or(Value::Null)
     }
     fn ended(&self, id: &str) -> Value {
-        let until = Instant::now() + Duration::from_secs(30);
-        loop {
-            let s = self.session(id);
-            if s["state"] != "running" {
-                return s;
-            }
-            assert!(Instant::now() < until, "{id} never ended: {s}");
-            // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
+        let type_exit = || {
             self.call(json!({"op":"send_text","id":id,"text":"exit\r"}));
-            thread::sleep(Duration::from_millis(1500));
-        }
+        };
+        home::wait_exited(
+            "the session to end",
+            Duration::from_secs(30),
+            type_exit,
+            || self.session(id)["state"] != "running",
+        );
+        self.session(id)
     }
 }
 impl Drop for Core {

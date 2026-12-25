@@ -183,10 +183,7 @@ impl Core {
             }),
         )
         .unwrap();
-        let until = Instant::now() + Duration::from_secs(15);
-        while self.session(id).state == SessionState::Running {
-            assert!(Instant::now() < until, "session {id} never exited");
-            // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
+        let type_exit = || {
             let _ = call(
                 &self.home,
                 Request::Chat(ChatReq::SendText {
@@ -197,8 +194,13 @@ impl Core {
                     seen: vec![],
                 }),
             );
-            thread::sleep(Duration::from_millis(1500));
-        }
+        };
+        home::wait_exited(
+            "the session to end",
+            Duration::from_secs(15),
+            type_exit,
+            || self.session(id).state != SessionState::Running,
+        );
     }
     /// The session token a fake agent was started with, from the env it recorded.
     fn token(&self, id: &str) -> String {
